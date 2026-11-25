@@ -61,19 +61,16 @@ def main() -> None:
         print(f"[ok] token 对应用户: {user}")
         arg_shift = 0
     argv = sys.argv[1 + arg_shift:]
-    version = argv[0].strip() if len(argv) > 0 else "1.5.0"
+    version = argv[0].strip() if len(argv) > 0 else "1.5.1"
     default_download = "https://pan.quark.cn/s/4fd6c99d415d"
     download = argv[1].strip() if len(argv) > 1 else default_download
 
     notes = (
-        "v1.5.0：还原改为先暂存再移回、失败自动回滚；批量撤销失败可见。"
-        "原地改写与 JAR 重打包备份失败即中止，API Key 迁移回读确认后才清明文。"
-        "翻译记忆存盘失败会提示，任务中心新增陈旧任务检测，崩溃兜底无条件安装，"
-        "SHA256 校验失败给出官方哈希与重新下载入口。"
-        "启动不再为计数实例化 10 万词条，翻译记忆改倒排索引，游戏扫描用定点探测。"
-        "新增目标语言配置（简中/繁中/日文/英文）贯通全部引擎，"
-        "Java 探测按真实盘符生成候选。工程治理：重打包去重、zip 路径校验收拢、"
-        "jar 原地改写补回归测试，并修正 CFPA 与版本号文档口径。"
+        "v1.5.1：安全与稳定性加固。打开网页改用 Windows ShellExecuteW 结构化传参，"
+        "根治 URL 命令注入；翻译缓存按后端/模型/地址/目标语言/提示词指纹分区并加 5 万条上限"
+        "与原子写；API Key 三槽位严格写入并回读确认后才更新配置；"
+        "修复失败页重试与查看失败项灰屏；免费翻译冷启动探测窗口延长到 10 秒避免误判；"
+        "新增词库试译。安装器改为强制关闭正在运行的旧版实例，不再提示手动退出。"
     )
     # 第三个可选参数：当前 version 对应安装包的 SHA256（用于设置页「校验安装包」）。
     # 发新版时务必传入该版本安装包算出的真实哈希，否则校验会失败。
