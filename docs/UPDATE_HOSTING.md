@@ -1,0 +1,56 @@
+# 更新检查地址（version.json）部署说明
+
+软件的「检查更新」会向一个 URL 发起 GET，期望拿到**纯 JSON**（不是网页）。拿到后与当前版本比较，有新版则提示。因此这个地址必须满足三点：
+
+1. 返回 `application/json` 或纯文本 JSON，**不能是 HTML 页面**；
+2. 无需登录即可匿名访问、无 Referer 校验、无短期签名过期；
+3. 你能长期更新其内容（每次发新版改一下版本号）。
+
+## 推荐方案：GitHub 公开仓库 + raw 直链
+
+免费、稳定、国内多数网络可直连，`raw.githubusercontent.com` 返回纯文本、无 Referer 校验，正好符合要求。
+
+### 步骤
+
+1. 新建一个 **公开（public）** 仓库，例如 `mc-workshop-update`（仓库名随意）。
+2. 在仓库里新建文件 `version.json`，内容从本目录的 `version.template.json` 复制，按当前最新版本改：
+   ```json
+   {
+     "version": "2.7.0",
+     "url": "https://pan.quark.cn/s/你的分享链接",
+     "notes": "本次更新说明"
+   }
+   ```
+   - `version`：语义化版本号，如 `2.7.0`（带不带 `v` 前缀都能比较）。
+   - `url`：用户点下载时打开的地址，填夸克网盘分享链接即可。
+   - `notes`：更新说明，会显示在提示里。
+   - `sha256`（可选，v2.9 起）：当前版本**安装包文件**的 SHA256（小写十六进制）。软件检查到新版后显示该值，用户下载完可在设置页点「校验安装包」选文件核对，防止下载损坏或下错版本。用 `sha256sum 安装包.exe` 或 PowerShell `Get-FileHash -Algorithm SHA256` 得到。老版本软件会忽略这个字段，不影响兼容性。
+3. 提交后，点仓库里的 `version.json` → 右上角 **Raw**，浏览器地址栏得到直链，形如：
+   ```
+   https://raw.githubusercontent.com/<你的用户名>/mc-workshop-update/main/version.json
+   ```
+4. 二选一启用：
+   - **不改代码**：把上面这条直链填进软件「设置 → 更新检查 → version.json 地址」，点「检查更新」验证；填一次会持久化。
+   - **开箱即用（所有用户默认生效）**：把直链填进 `lib/core/update_checker.dart` 的 `kDefaultUpdateUrl` 常量，重新打包发布。
+5. 以后每次发新版：只需在仓库里编辑 `version.json` 的 `version` / `url` / `notes` 并提交，所有用户下次检查更新即可看到提示，无需重新打包软件。
+
+### 自检
+
+在浏览器打开第 3 步的直链，应看到一大段纯 JSON 文本（看到网页登录框/404 页面就说明地址不对）。也可用命令行验证：
+
+```bash
+curl -sS "https://raw.githubusercontent.com/<用户>/<仓库>/main/version.json"
+```
+
+## 不推荐的托管方式
+
+- **夸克 / 百度网盘分享页**：返回的是网页 HTML，程序解析不出 JSON。
+- **Gitee raw**：公开仓库 raw 数据会 302 到带短期签名的链接，且对站外 Referer 返回 403，程序内 GET 不稳定。
+- **GitHub Releases 的 `latest` API**：可用但要按 API 返回的 JSON 结构适配（本项目 `UpdateInfo.fromJson` 已兼容 `tag` / `body` / `download` 等别名，可作为备选）。
+- **第三方匿名 JSON 托管**（jsonbin 等）：免费额度与长期稳定性无保障，不适合作为软件默认地址。
+
+## 相关代码
+
+- `lib/core/update_checker.dart`：`kDefaultUpdateUrl` 常量、`UpdateInfo` 解析（含 `sha256`）、版本比较、联网 GET、流式 `sha256File` / `verifyInstallerSha256`。
+- `lib/settings_tab.dart`：设置页「更新检查」区块，用户可覆盖默认地址，发现新版时自动把 `url` 填入下载页输入框；「校验安装包」按钮选本地 exe 与官方 SHA256 比对。
+- `scripts/setup_update_repo.py`：把 version.json 写入仓库；第三个可选参数是该版本安装包 SHA256。

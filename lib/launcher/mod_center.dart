@@ -1,0 +1,1038 @@
+/// PCL 风格「下载中心」：Mod / 资源包 / 光影 / 整合包的搜索、筛选、下载与安装。
+///
+/// - Modrinth：官方 v2 API（免 key），文件自带 SHA1，交给 [NetFile] 校验。
+/// - CurseForge：走 PCL 源码注释里记录的国内镜像 mod.mcimirror.top，免 key；
+///   CDN 也按 PCL 的映射替换为同一镜像加速。
+/// - 整合包：Modrinth .mrpack 与 CurseForge manifest.zip，装进当前选中的实例。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+
+import '../core/data_source.dart'
+    show DataSourceParseException, SourceId, looksLikeModrinthSearch;
+import '../core/download.dart' show assertWithinDir, loaderModrinth;
+import '../core/http_client.dart' show newHttpClient;
+import '../core/modpack.dart' show safeModpackTarget;
+import 'net_engine.dart';
+
+const _mrApi = 'https://api.modrinth.com/v2';
+const _cfApi = 'https://mod.mcimirror.top/curseforge/v1';
+const _cfMirror = 'https://mod.mcimirror.top';
+const _cfGameId = 432;
+
+const _ua = {
+  'User-Agent': 'MCModLocalizer/4.0 (download center)',
+  'Accept': 'application/json',
+};
+
+enum CenterKind { mod, resourcepack, shader, modpack, datapack }
+
+/// both = Modrinth + CurseForge；mcmod = 仅 MC百科中文检索（跳转网页下载）。
+enum CenterPlatform { both, modrinth, curseforge, mcmod }
+
+/// 排序维度：两个平台的排序参数不同，这里统一成三种常用口径。
+enum CenterSort { relevance, downloads, updated }
+
+extension CenterSortX on CenterSort {
+  /// Modrinth `search.index` 参数。
+  String get mrIndex => switch (this) {
+        CenterSort.relevance => 'relevance',
+        CenterSort.downloads => 'downloads',
+        CenterSort.updated => 'updated',
+      };
+
+  /// CurseForge `sortField` 参数（1=Featured 近似相关度，2=热度，3=最近更新）。
+  int get cfSortField => switch (this) {
+        CenterSort.relevance => 1,
+        CenterSort.downloads => 2,
+        CenterSort.updated => 3,
+      };
+}
+
+/// 一条资源类别：用统一 key 标识，同时携带两平台的筛选值。
+class CenterCategory {
+  const CenterCategory(
+    this.key,
+    this.label,
+    this.mrSlug,
+    this.cfId,
+  );
+
+  /// 统一标识（传给 [searchCenter.category]）。
+  final String key;
+  final String label;
+
+  /// Modrinth facet 使用的分类 slug；空串表示该平台无对应类别。
+  final String mrSlug;
+
+  /// CurseForge 的 categoryId；null 表示该平台无对应类别。
+  final int? cfId;
+}
+
+/// Mod 常用类别（MR slug / CF categoryId 已按实际接口核对）。
+const List<CenterCategory> kModCategories = [
+  CenterCategory('technology', '科技', 'technology', 412),
+  CenterCategory('magic', '魔法', 'magic', 419),
+  CenterCategory('adventure', '冒险', 'adventure', 422),
+  CenterCategory('optimization', '优化', 'optimization', 6814),
+  CenterCategory('storage', '存储', 'storage', 420),
+  CenterCategory('utility', '实用', 'utility', 5191),
+  CenterCategory('library', '库', 'library', 421),
+  CenterCategory('decoration', '装饰', 'decoration', 424),
+  CenterCategory('worldgen', '世界生成', 'worldgen', 406),
+  CenterCategory('food', '食物', 'food', 436),
+];
+
+/// 整合包常用类别。
+const List<CenterCategory> kModpackCategories = [
+  CenterCategory('technology', '科技', 'technology', 4472),
+  CenterCategory('magic', '魔法', 'magic', 4473),
+  CenterCategory('adventure', '冒险', 'adventure', 4475),
+  CenterCategory('quests', '任务', 'quests', 4478),
+  CenterCategory('lightweight', '轻量', 'lightweight', 4481),
+  CenterCategory('multiplayer', '多人', 'multiplayer', 4484),
+  CenterCategory('challenging', '挑战', 'challenging', 4479),
+  CenterCategory('combat', '战斗', 'combat', 4483),
+];
+
+/// 资源包常用类别（按分辨率，两平台口径最一致）。
+const List<CenterCategory> kResourcePackCategories = [
+  CenterCategory('16x', '16x', '16x', 393),
+  CenterCategory('32x', '32x', '32x', 394),
+  CenterCategory('64x', '64x', '64x', 395),
+  CenterCategory('128x', '128x', '128x', 396),
+  CenterCategory('256x', '256x', '256x', 397),
+  CenterCategory('512x', '512x+', '512x+', 398),
+  CenterCategory('realistic', '写实', 'realistic', 400),
+  CenterCategory('animated', '动态', 'animated', 404),
+];
+
+/// 光影常用类别。
+const List<CenterCategory> kShaderCategories = [
+  CenterCategory('realistic', '写实', 'realistic', 6553),
+  CenterCategory('fantasy', '幻想', 'fantasy', 6554),
+  CenterCategory('vanilla', '原版', 'vanilla-like', 6555),
+  CenterCategory('performance', '低配', 'potato', null),
+  CenterCategory('reflections', '反射', 'reflections', null),
+];
+
+/// 数据包常用类别（MR datapack 项目类型 slug；CF 的 Data Packs class 只有
+/// 少数稳定子分类，其余留 null 表示该平台不按此类别筛选）。
+const List<CenterCategory> kDatapackCategories = [
+  CenterCategory('adventure', '冒险', 'adventure', 406),
+  CenterCategory('technology', '科技', 'technology', 412),
+  CenterCategory('magic', '魔法', 'magic', 419),
+  CenterCategory('worldgen', '世界生成', 'worldgen', 409),
+  CenterCategory('optimization', '优化', 'optimization', null),
+  CenterCategory('utility', '实用', 'utility', null),
+  CenterCategory('storage', '存储', 'storage', null),
+  CenterCategory('food', '食物', 'food', null),
+];
+
+/// 取某分类下的可选类别列表。
+List<CenterCategory> centerCategories(CenterKind kind) => switch (kind) {
+      CenterKind.mod => kModCategories,
+      CenterKind.modpack => kModpackCategories,
+      CenterKind.resourcepack => kResourcePackCategories,
+      CenterKind.shader => kShaderCategories,
+      CenterKind.datapack => kDatapackCategories,
+    };
+
+/// 按统一 key 找类别；找不到返回 null（表示不筛选类别）。
+CenterCategory? centerCategoryByKey(CenterKind kind, String key) {
+  if (key.isEmpty) return null;
+  for (final cat in centerCategories(kind)) {
+    if (cat.key == key) return cat;
+  }
+  return null;
+}
+
+/// 常用 MC 版本，作为「游戏版本」筛选下拉的固定选项。
+const List<String> kCenterVersions = [
+  '1.21.4',
+  '1.21.1',
+  '1.20.6',
+  '1.20.4',
+  '1.20.1',
+  '1.19.4',
+  '1.18.2',
+  '1.16.5',
+  '1.12.2',
+];
+
+/// 常用加载器筛选值（空串表示跟随当前实例）。
+const List<String> kCenterLoaders = ['forge', 'fabric', 'neoforge', 'quilt'];
+
+/// 游戏类别英文 slug → 中文标签（科技 / 魔法 / 冒险 等）。
+/// 优先复用各类别常量的 label，再补充搜索 API 常见但筛选栏没有的类别。
+const Map<String, String> kGameCategoryZh = {
+  'technology': '科技',
+  'magic': '魔法',
+  'adventure': '冒险',
+  'optimization': '优化',
+  'storage': '存储',
+  'utility': '实用',
+  'library': '库',
+  'decoration': '装饰',
+  'worldgen': '世界生成',
+  'food': '食物',
+  'quests': '任务',
+  'lightweight': '轻量',
+  'multiplayer': '多人',
+  'challenging': '挑战',
+  'combat': '战斗',
+  'exploration': '探索',
+  'building': '建筑',
+  'server': '服务器',
+  'client': '客户端',
+  'kitchen-sink': '大杂烩',
+  'hardcore': '硬核',
+  'pvp': 'PVP',
+  'survival': '生存',
+  'realistic': '写实',
+  'fantasy': '幻想',
+  'animated': '动态',
+  'modded': '整合',
+};
+
+/// 从平台返回的分类提取「游戏类别」中文标签（排除加载器/环境类 slug）。
+/// [categories] 元素可以是字符串（Modrinth）或含 name/slug 的 Map（CurseForge）。
+List<String> extractGameCategories(Object? categories) {
+  if (categories is! List) return const [];
+  final out = <String>[];
+  final seen = <String>{};
+  for (final raw in categories) {
+    String key;
+    if (raw is String) {
+      key = raw.toLowerCase().trim();
+    } else if (raw is Map) {
+      key = '${raw['slug'] ?? raw['name'] ?? ''}'.toLowerCase().trim();
+    } else {
+      continue;
+    }
+    final zh = kGameCategoryZh[key];
+    if (zh != null && !seen.contains(zh)) {
+      seen.add(zh);
+      out.add(zh);
+    }
+  }
+  return out;
+}
+
+/// 从平台返回的分类数组里提取加载器类型（forge / fabric / neoforge / quilt）。
+///
+/// Modrinth 的 `display_categories` 是展示分类（technology / lightweight 等），
+/// 真正的加载器放在 `categories` 里；早期误用 display_categories 当 loaders，
+/// 导致结果行和版本筛选都拿不到加载器类型。这里统一归一化为小写并按
+/// neoforge → forge → fabric → quilt 的常见优先级去重返回。
+List<String> extractLoaders(Object? categories) {
+  if (categories is! List) return const [];
+  final found = <String>{};
+  for (final raw in categories) {
+    final s = '$raw'.toLowerCase().trim();
+    if (kCenterLoaders.contains(s)) found.add(s);
+  }
+  // 保持稳定的展示顺序，避免不同命中顺序导致 UI 抖动。
+  return [
+    for (final l in kCenterLoaders)
+      if (found.contains(l)) l,
+  ];
+}
+
+/// 组装搜索结果列表：可直下结果（Modrinth / CurseForge）永远排在前面，
+/// MC百科「网页资料」结果排到末尾兜底。
+///
+/// 背景：中文检索时 MC百科结果曾排首位，而它的按钮也写着「下载」，
+/// 点开却只有网页面板、看不到版本列表——用户以为「下载 bug 没修好」。
+/// 现在把能真正下载、能展开版本列表的结果放前面，MC百科资料沉到末尾；
+/// 单平台 `mcmod`（用户主动选中文资料站）时保持原样，全部都是 MC百科结果。
+///
+/// - [base]：海外平台可直下结果
+/// - [zh]：MC百科中文资料结果（不可直下，需网页验证码下载）
+/// - [platform]：当前来源筛选
+List<CenterItem> assembleSearchResults(
+  List<CenterItem> base,
+  List<CenterItem> zh,
+  CenterPlatform platform,
+) {
+  if (platform == CenterPlatform.mcmod) {
+    // 用户主动选了中文资料站：结果本就来自 searchMcmod，base 为空。
+    return [...base, ...zh];
+  }
+  if (platform == CenterPlatform.both) {
+    // 双平台 + 中文检索：可直下优先，MC百科资料置后作补充。
+    return [...base, ...zh];
+  }
+  // Modrinth / CurseForge 单平台：不混入其他来源的结果。
+  return base;
+}
+
+class CenterItem {
+  final String platform;
+  final String id;
+  final String slug;
+  final String title;
+  final String description;
+  final String author;
+  final List<String> loaders;
+  final List<String> gameVersions;
+  final int downloads;
+  final String? iconUrl;
+  final String pageUrl;
+
+  /// 关注/收藏数（Modrinth hits 的 follows），用于结果行展示热度。
+  final int follows;
+
+  /// 项目类型（mod / modpack / resourcepack / shader / datapack）。
+  final String projectType;
+
+  /// 游戏类别中文标签（科技 / 魔法 / 冒险 等）。
+  final List<String> gameCategories;
+
+  /// MC百科反查到的中文名（仅 Modrinth / CurseForge 结果有值）。
+  final String? zhName;
+
+  const CenterItem({
+    required this.platform,
+    required this.id,
+    this.slug = '',
+    this.title = '',
+    this.description = '',
+    this.author = '',
+    this.loaders = const [],
+    this.gameVersions = const [],
+    this.downloads = 0,
+    this.iconUrl,
+    this.pageUrl = '',
+    this.follows = 0,
+    this.projectType = '',
+    this.gameCategories = const [],
+    this.zhName,
+  });
+
+  CenterItem copyWith({String? zhName}) => CenterItem(
+        platform: platform,
+        id: id,
+        slug: slug,
+        title: title,
+        description: description,
+        author: author,
+        loaders: loaders,
+        gameVersions: gameVersions,
+        downloads: downloads,
+        iconUrl: iconUrl,
+        pageUrl: pageUrl,
+        follows: follows,
+        projectType: projectType,
+        gameCategories: gameCategories,
+        zhName: zhName ?? this.zhName,
+      );
+
+  String get platformLabel => switch (platform) {
+        'modrinth' => 'Modrinth',
+        'mcmod' => 'MC百科',
+        _ => 'CurseForge',
+      };
+}
+
+class CenterFile {
+  final String name;
+  final String url;
+  final int size;
+  final String? sha1;
+  final String version;
+  final String releaseType;
+  final List<String> gameVersions;
+  final List<String> loaders;
+
+  const CenterFile({
+    required this.name,
+    required this.url,
+    this.size = 0,
+    this.sha1,
+    this.version = '',
+    this.releaseType = 'release',
+    this.gameVersions = const [],
+    this.loaders = const [],
+  });
+}
+
+/// 搜索。任一平台失败不影响另一个；两个都失败才抛。
+Future<List<CenterItem>> searchCenter(
+  String query, {
+  CenterKind kind = CenterKind.mod,
+  String gameVersion = '',
+  String loader = '',
+  CenterPlatform platform = CenterPlatform.both,
+  String category = '',
+  CenterSort sort = CenterSort.relevance,
+  int limit = 20,
+}) async {
+  // 统一 key → 平台各自的值；无效 key 视为不筛选。
+  final cat = centerCategoryByKey(kind, category);
+  final results = <CenterItem>[];
+  Object? lastError;
+  if (platform != CenterPlatform.curseforge) {
+    try {
+      results.addAll(
+        await _mrSearch(
+          query,
+          kind: kind,
+          gameVersion: gameVersion,
+          loader: loader,
+          mrCategory: cat?.mrSlug ?? '',
+          sort: sort,
+          limit: limit,
+        ),
+      );
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  if (platform != CenterPlatform.modrinth) {
+    try {
+      results.addAll(
+        await _cfSearch(
+          query,
+          kind: kind,
+          gameVersion: gameVersion,
+          loader: loader,
+          cfCategory: cat?.cfId,
+          sort: sort,
+          limit: limit,
+        ),
+      );
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  if (results.isEmpty && lastError != null) throw lastError;
+  return results;
+}
+
+Future<List<CenterItem>> _mrSearch(
+  String query, {
+  required CenterKind kind,
+  required String gameVersion,
+  required String loader,
+  required String mrCategory,
+  required CenterSort sort,
+  required int limit,
+}) async {
+  final facets = <List<String>>[
+    ['project_type:${_mrType(kind)}'],
+  ];
+  if (gameVersion.isNotEmpty) facets.add(['versions:$gameVersion']);
+  final mrLoader = loaderModrinth[loader];
+  if (mrLoader != null && mrLoader.isNotEmpty) {
+    facets.add(['categories:$mrLoader']);
+  }
+  if (mrCategory.isNotEmpty) facets.add(['categories:$mrCategory']);
+  final qs = <(String, String)>[
+    ('query', query),
+    ('limit', '$limit'),
+    ('index', sort.mrIndex),
+    ('facets', jsonEncode(facets)),
+  ];
+  final url = '$_mrApi/search?${qs.map((p) => '${p.$1}=${Uri.encodeQueryComponent(p.$2)}').join('&')}';
+  final data = await _getJson(url);
+  if (!looksLikeModrinthSearch(data)) {
+    throw DataSourceParseException(
+      SourceId.modrinth,
+      '搜索接口未返回 hits 列表（可能已变更）',
+    );
+  }
+  final hits = data['hits'] as List;
+  return hits.whereType<Map<String, dynamic>>().map((h) {
+    final slug = '${h['slug'] ?? ''}';
+    return CenterItem(
+      platform: 'modrinth',
+      id: '${h['project_id'] ?? ''}',
+      slug: slug,
+      title: '${h['title'] ?? slug}',
+      description: '${h['description'] ?? ''}',
+      author: '${h['author'] ?? ''}',
+      // 加载器在 categories（display_categories 是 technology/lightweight 等展示分类）。
+      loaders: extractLoaders(h['categories']),
+      gameVersions: (h['versions'] as List? ?? const [])
+          .map((e) => '$e')
+          .toList(),
+      downloads: h['downloads'] as int? ?? 0,
+      follows: h['follows'] as int? ?? 0,
+      projectType: '${h['project_type'] ?? ''}',
+      gameCategories: extractGameCategories(h['categories']),
+      iconUrl: h['icon_url'] as String?,
+      pageUrl: slug.isEmpty ? '' : 'https://modrinth.com/${_mrType(kind)}/$slug',
+    );
+  }).toList();
+}
+
+Future<List<CenterItem>> _cfSearch(
+  String query, {
+  required CenterKind kind,
+  required String gameVersion,
+  required String loader,
+  required int? cfCategory,
+  required CenterSort sort,
+  required int limit,
+}) async {
+  final params = <(String, String)>[
+    ('gameId', '$_cfGameId'),
+    ('classId', '${_cfClass(kind)}'),
+    ('pageSize', '$limit'),
+    ('sortField', '${sort.cfSortField}'),
+    ('sortOrder', 'desc'),
+  ];
+  if (query.trim().isNotEmpty) params.add(('searchFilter', query.trim()));
+  if (gameVersion.isNotEmpty) params.add(('gameVersion', gameVersion));
+  if (cfCategory != null) params.add(('categoryId', '$cfCategory'));
+  final lt = _cfLoader(loader);
+  if (lt != null) params.add(('modLoaderType', '$lt'));
+  final url = '$_cfApi/mods/search?${params.map((p) => '${p.$1}=${Uri.encodeQueryComponent(p.$2)}').join('&')}';
+  final data = await _getJson(url);
+  final mods = data['data'];
+  if (mods is! List) return const [];
+  return mods.whereType<Map<String, dynamic>>().map((m) {
+    final links = m['links'];
+    final slug = '${m['slug'] ?? ''}';
+    final logo = m['logo'];
+    // latestFilesIndexes 同时带 MC 版本和加载器类型（modLoader 数字码）。
+    final indexes = (m['latestFilesIndexes'] as List?) ?? const [];
+    final versions = <String>{};
+    final loaders = <String>{};
+    for (final ix in indexes.whereType<Map<String, dynamic>>()) {
+      final gv = ix['gameVersion'];
+      if (gv != null && '$gv'.isNotEmpty) versions.add('$gv');
+      final loader = _cfLoaderName((ix['modLoader'] as num?)?.toInt() ?? 0);
+      if (loader.isNotEmpty) loaders.add(loader);
+    }
+    return CenterItem(
+      platform: 'curseforge',
+      id: '${m['id'] ?? ''}',
+      slug: slug,
+      title: '${m['name'] ?? slug}',
+      description: '${m['summary'] ?? ''}',
+      author: '',
+      loaders: [
+        for (final l in kCenterLoaders)
+          if (loaders.contains(l)) l,
+      ],
+      gameVersions: versions.toList(),
+      downloads: m['downloadCount'] as int? ?? 0,
+      follows: m['favoriteCount'] as int? ?? 0,
+      projectType: _cfPath(kind),
+      gameCategories: extractGameCategories(m['categories']),
+      iconUrl: logo is Map ? logo['url'] as String? : null,
+      pageUrl: links is Map
+          ? '${links['websiteUrl'] ?? ''}'
+          : 'https://www.curseforge.com/minecraft/${_cfPath(kind)}/$slug',
+    );
+  }).toList();
+}
+
+/// 拉某个项目的版本列表，统一成 [CenterFile]。
+Future<List<CenterFile>> fetchCenterFiles(
+  CenterItem item, {
+  int limit = 30,
+}) async {
+  if (item.id.isEmpty) return const [];
+  if (item.platform == 'modrinth') {
+    final data = await _getJson('$_mrApi/project/${item.id}/version?limit=$limit');
+    if (data is! List) return const [];
+    return data.whereType<Map<String, dynamic>>().map((v) {
+      final files = (v['files'] as List?) ?? const [];
+      final f = files.isNotEmpty && files.first is Map
+          ? Map<String, dynamic>.from(files.first as Map)
+          : <String, dynamic>{};
+      final hashes = f['hashes'];
+      return CenterFile(
+        name: '${f['filename'] ?? ''}',
+        url: '${f['url'] ?? ''}',
+        size: (f['size'] as num?)?.toInt() ?? 0,
+        sha1: hashes is Map ? hashes['sha1'] as String? : null,
+        version: '${v['version_number'] ?? v['name'] ?? ''}',
+        releaseType: '${v['version_type'] ?? 'release'}',
+        gameVersions: (v['game_versions'] as List? ?? const [])
+            .map((e) => '$e')
+            .toList(),
+        loaders: (v['loaders'] as List? ?? const [])
+            .map((e) => '$e')
+            .toList(),
+      );
+    }).where((f) => f.name.isNotEmpty && f.url.isNotEmpty).toList();
+  }
+
+  final data = await _getJson('$_cfApi/mods/${item.id}/files?pageSize=$limit');
+  final files = data['data'];
+  if (files is! List) return const [];
+  return files.whereType<Map<String, dynamic>>().map((f) {
+    final url = f['downloadUrl'];
+    final hashes = (f['hashes'] as List?) ?? const [];
+    String? sha1;
+    for (final h in hashes.whereType<Map<String, dynamic>>()) {
+      final algo = (h['algo'] as num?)?.toInt() ?? 0;
+      if (algo == 1) sha1 = h['value'] as String?;
+    }
+    return CenterFile(
+      name: '${f['fileName'] ?? ''}',
+      url: url is String ? url : '',
+      size: (f['fileLength'] as num?)?.toInt() ?? 0,
+      sha1: sha1,
+      version: '${f['displayName'] ?? ''}',
+      releaseType: (f['releaseType'] as num?)?.toInt() == 1
+          ? 'release'
+          : (f['releaseType'] as num?)?.toInt() == 2
+              ? 'beta'
+              : 'alpha',
+      gameVersions: (f['gameVersions'] as List? ?? const [])
+          .map((e) => '$e')
+          .toList(),
+      loaders: const [],
+    );
+  }).where((f) => f.name.isNotEmpty && f.url.isNotEmpty).toList();
+}
+
+/// 从版本列表里挑最合适的一个：优先版本匹配 + loader 匹配 + release。
+CenterFile? pickCenterFile(
+  List<CenterFile> files, {
+  String gameVersion = '',
+  String loader = '',
+  bool preferRelease = true,
+}) {
+  if (files.isEmpty) return null;
+  int score(CenterFile f) {
+    var s = 0;
+    if (gameVersion.isNotEmpty && f.gameVersions.contains(gameVersion)) s += 8;
+    if (loader.isNotEmpty) {
+      final l = loader.toLowerCase();
+      if (f.loaders.any((x) => x.toLowerCase() == l) ||
+          f.gameVersions.any((x) => x.toLowerCase() == l)) {
+        s += 4;
+      }
+    }
+    if (preferRelease && f.releaseType == 'release') s += 2;
+    return s;
+  }
+
+  var best = files.first;
+  var bestScore = score(best);
+  for (final f in files.skip(1)) {
+    final sc = score(f);
+    if (sc > bestScore) {
+      best = f;
+      bestScore = sc;
+    }
+  }
+  return best;
+}
+
+/// 下载一个搜索结果文件到 [dir]，走 PCL 引擎（镜像 + SHA1 校验）。
+Future<String> downloadCenterFile(
+  CenterFile file,
+  String dir, {
+  void Function(NetProgress)? onProgress,
+  bool Function()? cancel,
+}) async {
+  if (!Directory(dir).existsSync()) Directory(dir).createSync(recursive: true);
+  final name = file.name.split(RegExp(r'[\\/]')).last;
+  if (name.isEmpty) throw Exception('远端返回了空文件名');
+  final out = '$dir${Platform.pathSeparator}$name';
+  assertWithinDir(dir, out);
+
+  final srcs = <String>[];
+  final direct = file.url;
+  // PCL 的 DlSourceModGet：把 forgcdn 换成国内镜像，原址兜底。
+  final mirrored = direct
+      .replaceFirst('https://edge.forgecdn.net', _cfMirror)
+      .replaceFirst('https://media.forgecdn.net', _cfMirror)
+      .replaceFirst('https://mediafilez.forgecdn.net', _cfMirror);
+  if (mirrored != direct) srcs.add(mirrored);
+  srcs.add(direct);
+
+  final nf = NetFile(
+    srcs,
+    out,
+    checker: FileChecker(
+      minSize: file.size > 0 ? file.size : 1,
+      actualSize: file.size,
+      hash: file.sha1,
+    ),
+  );
+  await nf.download(onProgress: onProgress, cancel: cancel);
+  return out;
+}
+
+/// 统一整合包安装入口：按压缩包内容识别 Modrinth / CurseForge。
+///
+/// 整合并包包页签与下载中心到这一个实现：不再靠扩展名判断（改名、
+/// 大小写、双重扩展都能正确处理），也不再有两份 overrides 逻辑。
+/// 返回 (已安装文件数, 实例名)。
+Future<(int, String)> installModpack(
+  String archivePath,
+  String mcDir, {
+  void Function(NetProgress)? onProgress,
+  bool Function()? cancel,
+  void Function(int failed)? onFailures,
+
+  /// 已安装游戏版本的目录（通常是游戏中心的 .minecraft 根）。整合包可以
+  /// 装到独立目录，但依赖的 Minecraft 版本在游戏目录里，校验要看这里。
+  /// 可传多个（PCL 导入的多个游戏根）。为空时只查 [mcDir]，兼容旧调用。
+  List<String> versionRoots = const [],
+}) async {
+  final f = File(archivePath);
+  if (!f.existsSync()) {
+    if (Directory(archivePath).existsSync()) {
+      throw Exception('这是整合包目录，请先重打包为 .mrpack 再安装');
+    }
+    throw Exception('整合包文件不存在：$archivePath');
+  }
+  if (mcDir.isEmpty || !Directory(mcDir).existsSync()) {
+    throw Exception('游戏目录不存在：$mcDir');
+  }
+  final bytes = f.readAsBytesSync();
+  final zip = ZipDecoder().decodeBytes(bytes);
+  final names = {for (final e in zip.files) e.name.toLowerCase(): e.name};
+  if (names.containsKey('modrinth.index.json')) {
+    return _installMrpackBytes(
+      bytes,
+      mcDir,
+      onProgress: onProgress,
+      cancel: cancel,
+      onFailures: onFailures,
+      versionRoots: versionRoots,
+    );
+  }
+  if (names.containsKey('manifest.json')) {
+    return _installCurseforgeBytes(
+      bytes,
+      mcDir,
+      onProgress: onProgress,
+      cancel: cancel,
+      onFailures: onFailures,
+      versionRoots: versionRoots,
+    );
+  }
+  throw Exception('未识别的整合包：需要 modrinth.index.json 或 manifest.json');
+}
+
+/// 检查某个 Minecraft 版本是否已安装。
+///
+/// 依次在 [mcDir] 与 [versionRoots]（游戏目录）下查 `versions/<包含版本号>/`。
+/// 整合包可以装到任意独立目录，但依赖版本一定在游戏目录里，所以两边都要看；
+/// 否则用户明明在版本管理里装了对应版本，安装整合包却报「请先安装版本」。
+bool _hasInstalledVersion(
+  String required,
+  String mcDir,
+  List<String> versionRoots,
+) {
+  if (required.isEmpty) return true;
+  final roots = <String>[mcDir, ...versionRoots];
+  for (final root in roots) {
+    if (root.trim().isEmpty) continue;
+    try {
+      final versionsDir = Directory('$root${Platform.pathSeparator}versions');
+      if (!versionsDir.existsSync()) continue;
+      final has = versionsDir.listSync().any(
+            (e) =>
+                e is Directory &&
+                e.path.split(Platform.pathSeparator).last.contains(required),
+          );
+      if (has) return true;
+    } catch (_) {
+      // 单个目录不可读（权限/移动盘）不影响其它候选根。
+    }
+  }
+  return false;
+}
+
+/// 安装 Modrinth .mrpack：下载全部文件 + 复制 overrides 到当前实例目录。
+///
+/// 返回 (已安装文件数, 实例名)。不创建新版本，依赖加载器由用户先装好。
+Future<(int, String)> installMrpack(
+  String archivePath,
+  String mcDir, {
+  void Function(NetProgress)? onProgress,
+  bool Function()? cancel,
+  void Function(int failed)? onFailures,
+  List<String> versionRoots = const [],
+}) async {
+  final f = File(archivePath);
+  if (!f.existsSync()) throw Exception('整合包文件不存在：$archivePath');
+  return _installMrpackBytes(
+    f.readAsBytesSync(),
+    mcDir,
+    onProgress: onProgress,
+    cancel: cancel,
+    onFailures: onFailures,
+    versionRoots: versionRoots,
+  );
+}
+
+Future<(int, String)> _installMrpackBytes(
+  List<int> bytes,
+  String mcDir, {
+  void Function(NetProgress)? onProgress,
+  bool Function()? cancel,
+  void Function(int failed)? onFailures,
+  List<String> versionRoots = const [],
+}) async {
+  final zip = ZipDecoder().decodeBytes(bytes);
+  ArchiveFile? indexRec;
+  for (final f in zip.files) {
+    if (f.name.toLowerCase() == 'modrinth.index.json') {
+      indexRec = f;
+      break;
+    }
+  }
+  if (indexRec == null) throw Exception('不是有效的 .mrpack（缺 modrinth.index.json）');
+  final idx = jsonDecode(utf8.decode(indexRec.content ?? const <int>[]));
+  if (idx is! Map) throw Exception('mrpack 索引格式异常');
+  final name = '${idx['name'] ?? 'modpack'}';
+  final deps = idx['dependencies'];
+  final requiredMc = deps is Map ? '${deps['minecraft'] ?? ''}' : '';
+  if (!_hasInstalledVersion(requiredMc, mcDir, versionRoots)) {
+    throw Exception('整合包需要 Minecraft $requiredMc，请先在游戏中心安装该版本及其加载器');
+  }
+
+  final rawFiles = idx['files'];
+  final tasks = <NetFile>[];
+  if (rawFiles is List) {
+    for (final e in rawFiles.whereType<Map<String, dynamic>>()) {
+      final rel = '${e['path'] ?? ''}'.replaceAll('\\', '/');
+      // 与整合包页签共用同一套白名单校验（release 下 assert 不可靠）。
+      final out = rel.isEmpty ? null : safeModpackTarget(mcDir, rel);
+      if (out == null) throw Exception('整合包含非法文件路径：$rel');
+      final hashes = e['hashes'];
+      final sha = hashes is Map ? hashes['sha1'] as String? : null;
+      final downloads = e['downloads'];
+      final urls = downloads is List
+          ? downloads.whereType<String>().toList()
+          : <String>[];
+      if (urls.isEmpty) continue;
+      tasks.add(
+        NetFile(
+          urls,
+          out,
+          checker: FileChecker(
+            actualSize: (e['fileSize'] as num?)?.toInt() ?? 0,
+            hash: sha,
+          ),
+        ),
+      );
+    }
+  }
+  final task = NetTask(tasks);
+  await task.run(
+    onProgress: onProgress,
+    cancel: cancel,
+  );
+  if (task.isCancelled) throw const NetCancelled();
+  if (task.failed > 0) onFailures?.call(task.failed);
+
+  var copied = 0;
+  // 客户端侧同时接受 overrides/ 与 client-overrides/，忽略 server-overrides/。
+  const prefixes = ['overrides/', 'client-overrides/'];
+  for (final f in zip.files) {
+    final n = f.name.replaceAll('\\', '/');
+    if (n.endsWith('/')) continue;
+    final low = n.toLowerCase();
+    String? rel;
+    for (final p in prefixes) {
+      if (low.startsWith(p)) {
+        rel = n.substring(p.length);
+        break;
+      }
+    }
+    if (rel == null || rel.isEmpty) continue;
+    final out = safeModpackTarget(mcDir, rel);
+    if (out == null) throw Exception('整合包 overrides 含非法路径：$rel');
+    final parent = Directory(File(out).parent.path);
+    if (!parent.existsSync()) parent.createSync(recursive: true);
+    File(out).writeAsBytesSync(f.content ?? const <int>[]);
+    copied++;
+  }
+  return (tasks.length - task.failed + copied, name);
+}
+
+/// 安装 CurseForge 整合包（manifest.zip）：按 projectID/fileID 解析下载地址。
+Future<(int, String)> installCurseforgePack(
+  String archivePath,
+  String mcDir, {
+  void Function(NetProgress)? onProgress,
+  bool Function()? cancel,
+  void Function(int failed)? onFailures,
+  List<String> versionRoots = const [],
+}) async {
+  final f = File(archivePath);
+  if (!f.existsSync()) throw Exception('整合包文件不存在：$archivePath');
+  return _installCurseforgeBytes(
+    f.readAsBytesSync(),
+    mcDir,
+    onProgress: onProgress,
+    cancel: cancel,
+    onFailures: onFailures,
+    versionRoots: versionRoots,
+  );
+}
+
+Future<(int, String)> _installCurseforgeBytes(
+  List<int> bytes,
+  String mcDir, {
+  void Function(NetProgress)? onProgress,
+  bool Function()? cancel,
+  void Function(int failed)? onFailures,
+  List<String> versionRoots = const [],
+}) async {
+  final zip = ZipDecoder().decodeBytes(bytes);
+  ArchiveFile? manifestRec;
+  for (final f in zip.files) {
+    if (f.name.toLowerCase() == 'manifest.json') {
+      manifestRec = f;
+      break;
+    }
+  }
+  if (manifestRec == null) {
+    throw Exception('不是有效的 CurseForge 整合包（缺 manifest.json）');
+  }
+  final m = jsonDecode(utf8.decode(manifestRec.content ?? const <int>[]));
+  if (m is! Map) throw Exception('整合包清单格式异常');
+  final name = '${m['name'] ?? 'modpack'}';
+  final minecraft = m['minecraft'];
+  final mcVersion = minecraft is Map ? '${minecraft['version'] ?? ''}' : '';
+  if (!_hasInstalledVersion(mcVersion, mcDir, versionRoots)) {
+    throw Exception('整合包需要 Minecraft $mcVersion，请先在游戏中心安装该版本');
+  }
+
+  final raw = m['files'];
+  final modsDir = '$mcDir${Platform.pathSeparator}mods';
+  if (!Directory(modsDir).existsSync()) Directory(modsDir).createSync(recursive: true);
+  final files = <CenterFile>[];
+  if (raw is List) {
+    for (final e in raw.whereType<Map<String, dynamic>>()) {
+      final pid = e['projectID'];
+      final fid = e['fileID'];
+      if (pid == null || fid == null) continue;
+      try {
+        final d = await _getJson('$_cfApi/mods/$pid/files/$fid');
+        final j = d['data'];
+        if (j is! Map) continue;
+        final u = j['downloadUrl'];
+        if (u is! String || u.isEmpty) continue;
+        files.add(
+          CenterFile(
+            name: '${j['fileName'] ?? 'mod-$pid-$fid.jar'}',
+            url: u,
+            size: (j['fileLength'] as num?)?.toInt() ?? 0,
+          ),
+        );
+      } catch (_) {
+        // 单个模组解析失败不中断整个包。
+      }
+      if (cancel?.call() == true) throw const NetCancelled();
+    }
+  }
+  final tasks = <NetFile>[];
+  for (final f in files) {
+    final name = f.name.split(RegExp(r'[\\/]')).last;
+    final out = safeModpackTarget(modsDir, name);
+    if (out == null) continue;
+    final mirrored = f.url
+        .replaceFirst('https://edge.forgecdn.net', _cfMirror)
+        .replaceFirst('https://media.forgecdn.net', _cfMirror)
+        .replaceFirst('https://mediafilez.forgecdn.net', _cfMirror);
+    tasks.add(
+      NetFile(
+        mirrored == f.url ? [f.url] : [mirrored, f.url],
+        out,
+        checker: FileChecker(actualSize: f.size),
+      ),
+    );
+  }
+  final task = NetTask(tasks);
+  await task.run(onProgress: onProgress, cancel: cancel);
+  if (task.isCancelled) throw const NetCancelled();
+  if (task.failed > 0) onFailures?.call(task.failed);
+
+  // manifest 里 overrides 可写成 "overrides/sub"：整段都是包内前缀，
+  // 剥掉它之后才是相对游戏根目录的路径（旧实现 replaceAll('/', '') 是错的）。
+  final ovParts = '${m['overrides'] ?? 'overrides'}'
+      .replaceAll('\\', '/')
+      .split('/')
+      .where((s) => s.isNotEmpty && s != '.' && s != '..')
+      .toList();
+  final prefix = '${ovParts.isEmpty ? 'overrides' : ovParts.join('/')}/';
+  final prefixLow = prefix.toLowerCase();
+  var copied = 0;
+  for (final f in zip.files) {
+    final n = f.name.replaceAll('\\', '/');
+    if (n.endsWith('/') || !n.toLowerCase().startsWith(prefixLow)) continue;
+    final rel = n.substring(prefix.length);
+    if (rel.isEmpty) continue;
+    final out = safeModpackTarget(mcDir, rel);
+    if (out == null) throw Exception('整合包 overrides 含非法路径：$rel');
+    final parent = Directory(File(out).parent.path);
+    if (!parent.existsSync()) parent.createSync(recursive: true);
+    File(out).writeAsBytesSync(f.content ?? const <int>[]);
+    copied++;
+  }
+  return (tasks.length - task.failed + copied, name);
+}
+
+String _mrType(CenterKind k) => switch (k) {
+      CenterKind.mod => 'mod',
+      CenterKind.resourcepack => 'resourcepack',
+      CenterKind.shader => 'shaderpack',
+      CenterKind.modpack => 'modpack',
+      CenterKind.datapack => 'datapack',
+    };
+
+int _cfClass(CenterKind k) => switch (k) {
+      CenterKind.mod => 6,
+      CenterKind.resourcepack => 12,
+      CenterKind.shader => 6552,
+      CenterKind.modpack => 4471,
+      CenterKind.datapack => 6945,
+    };
+
+String _cfPath(CenterKind k) => switch (k) {
+      CenterKind.mod => 'mc-mods',
+      CenterKind.resourcepack => 'texture-packs',
+      CenterKind.shader => 'shader-packs',
+      CenterKind.modpack => 'modpacks',
+      CenterKind.datapack => 'data-packs',
+    };
+
+int? _cfLoader(String loader) => switch (loader.toLowerCase()) {
+      'forge' => 1,
+      'fabric' => 4,
+      'quilt' => 5,
+      'neoforge' => 6,
+      _ => null,
+    };
+
+/// CurseForge 搜索结果 latestFilesIndexes[].modLoader 数字码 → 统一小写名。
+String _cfLoaderName(int code) => switch (code) {
+      1 => 'forge',
+      4 => 'fabric',
+      5 => 'quilt',
+      6 => 'neoforge',
+      _ => '',
+    };
+
+Future<dynamic> _getJson(String url) async {
+  final client = newHttpClient();
+  try {
+    final r = await client
+        .get(Uri.parse(url), headers: _ua)
+        .timeout(const Duration(seconds: 30));
+    if (r.statusCode != 200) {
+      throw Exception('HTTP ${r.statusCode}：$url');
+    }
+    return jsonDecode(utf8.decode(r.bodyBytes));
+  } finally {
+    client.close();
+  }
+}

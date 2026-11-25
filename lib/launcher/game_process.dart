@@ -1,0 +1,273 @@
+/// 游戏进程的启动、日志采集与退出判定。
+///
+/// 只负责「把计划跑起来并如实汇报」：不改参数、不猜结果。
+/// 崩溃归因在 crash_analyzer.dart 里做。
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'launch_plan.dart';
+
+enum GamePhase {
+  idle('未启动'),
+  preparing('准备资源'),
+  starting('启动中'),
+  running('运行中'),
+  exited('已退出');
+
+  final String label;
+  const GamePhase(this.label);
+}
+
+class GameResult {
+  final int exitCode;
+  final Duration duration;
+  final bool crashed;
+  final bool stoppedByUser;
+  final String? crashReportPath;
+  final String tail; // 日志尾部
+  const GameResult({
+    required this.exitCode,
+    required this.duration,
+    required this.crashed,
+    required this.crashReportPath,
+    required this.tail,
+    this.stoppedByUser = false,
+  });
+}
+
+/// 一次启动会话。UI 持有它来显示日志、停止游戏。
+class GameRunner {
+  final List<String> lines = [];
+  final _lineCtrl = StreamController<String>.broadcast();
+  final _phaseCtrl = StreamController<GamePhase>.broadcast();
+
+  Process? _process;
+  GamePhase _phase = GamePhase.idle;
+  DateTime? _startedAt;
+  bool _stopping = false;
+  bool _menuLogged = false;
+
+  static const int _maxLines = 4000;
+
+  GamePhase get phase => _phase;
+  bool get running => _process != null;
+  Stream<String> get output => _lineCtrl.stream;
+  Stream<GamePhase> get phases => _phaseCtrl.stream;
+  int? get pid => _process?.pid;
+
+  void _emit(String line) {
+    lines.add(line);
+    if (lines.length > _maxLines) {
+      lines.removeRange(0, lines.length - _maxLines);
+    }
+    if (!_lineCtrl.isClosed) _lineCtrl.add(line);
+  }
+
+  void _setPhase(GamePhase p) {
+    if (_phase == p) return;
+    _phase = p;
+    if (!_phaseCtrl.isClosed) _phaseCtrl.add(p);
+  }
+
+  /// 启动游戏。[plan.ready] 必须为 true（缺文件时调用方应先补全）。
+  ///
+  /// [onPhase] 在准备阶段就会收到 preparing，方便 UI 立刻给出反馈。
+  Future<GameResult> launch(
+    LaunchPlan plan, {
+    void Function(GamePhase)? onPhase,
+  }) async {
+    if (running) throw StateError('游戏已在运行');
+    if (plan.javaPath.isEmpty) throw StateError('未指定 Java 运行时');
+    _stopping = false;
+    _menuLogged = false;
+    _startedAt = DateTime.now();
+    _setPhase(GamePhase.preparing);
+    onPhase?.call(_phase);
+
+    final (_, nativeErrors) = await extractNatives(plan);
+    for (final e in nativeErrors) {
+      _emit('[启动器] $e');
+    }
+
+    _setPhase(GamePhase.starting);
+    onPhase?.call(_phase);
+    _emit('[启动器] Java: ${plan.javaPath}');
+    _emit('[启动器] 主类: ${plan.mainClass}');
+    _emit('[启动器] 游戏目录: ${plan.workingDir}');
+    _emit('[启动器] 命令行长度: ${plan.commandLine.join(' ').length} 字符');
+
+    final args = plan.commandLine.sublist(1);
+    final Process p;
+    try {
+      p = await Process.start(
+        plan.javaPath,
+        args,
+        workingDirectory: plan.workingDir,
+        runInShell: false,
+        environment: ({
+          ...Platform.environment,
+        }..remove('JAVA_TOOL_OPTIONS')
+          ..remove('_JAVA_OPTIONS')), // 避免外部注入参数污染启动命令行
+      );
+    } catch (e) {
+      _setPhase(GamePhase.exited);
+      _emit('[启动器] 启动失败：$e');
+      return GameResult(
+        exitCode: -1,
+        duration: Duration.zero,
+        crashed: true,
+        crashReportPath: null,
+        tail: lines.join('\n'),
+      );
+    }
+
+    _process = p;
+    final phaseSub = p.stdout
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen(_onStdoutLine);
+    final errSub = p.stderr
+        .transform(const Utf8Decoder(allowMalformed: true))
+        .transform(const LineSplitter())
+        .listen(_onStdoutLine);
+
+    final code = await p.exitCode;
+    await phaseSub.cancel();
+    await errSub.cancel();
+    _process = null;
+    final dur = DateTime.now().difference(_startedAt ?? DateTime.now());
+    final crashed = code != 0 && !_stopping;
+    _setPhase(GamePhase.exited);
+    onPhase?.call(_phase);
+    _emit('[启动器] 游戏${crashed ? '异常退出' : '已退出'}，退出码 $code，'
+        '时长 ${_fmtDuration(dur)}');
+
+    String? report;
+    if (crashed) {
+      report = _latestCrashReport(plan.workingDir, since: _startedAt);
+      if (report != null) _emit('[启动器] 崩溃报告：$report');
+    }
+    return GameResult(
+      exitCode: code,
+      duration: dur,
+      crashed: crashed,
+      stoppedByUser: _stopping,
+      crashReportPath: report,
+      tail: lines.length > 200
+          ? lines.sublist(lines.length - 200).join('\n')
+          : lines.join('\n'),
+    );
+  }
+
+  void _onStdoutLine(String line) {
+    if (line.trim().isEmpty) return;
+    _emit(line);
+    // 阶段判定：这些是 MC / 加载器日志里比较稳定的里程碑。
+    if (_phase == GamePhase.starting &&
+        (line.contains('Setting user:') ||
+            line.contains('Backend library:') ||
+            line.contains('Loading Minecraft'))) {
+      _setPhase(GamePhase.running);
+    }
+    if (_phase == GamePhase.running && !_menuLogged &&
+        (line.contains('Sound engine started') ||
+            line.contains('OpenAL initialized') ||
+            line.contains('Narrator library'))) {
+      _menuLogged = true;
+      _emit('[启动器] 已进入游戏主界面');
+    }
+  }
+
+  /// 停止游戏：优先走 taskkill 结束进程树（Windows 上 java 会派生子进程）。
+  Future<void> stop() async {
+    final p = _process;
+    if (p == null) return;
+    var killed = false;
+    try {
+      if (Platform.isWindows) {
+        final r = await Process.run(
+          'taskkill',
+          ['/PID', '${p.pid}', '/T', '/F'],
+        );
+        // 进程已经自行退出时 taskkill 会失败。此时不能标记「用户停止」，
+        // 否则恰好发生在点击停止前的真实崩溃会被吞掉诊断。
+        killed = r.exitCode == 0;
+      } else {
+        killed = p.kill(ProcessSignal.sigterm);
+      }
+    } catch (_) {
+      try {
+        killed = p.kill();
+      } catch (_) {}
+    }
+    if (killed) _stopping = true;
+    // 等到进程确实退出再返回，调用方 stop() 后立刻 launch() 不会撞上
+    // 「游戏已在运行」的状态检查。
+    try {
+      await p.exitCode.timeout(const Duration(seconds: 10));
+    } catch (_) {}
+    if (identical(_process, p)) _process = null;
+  }
+
+  void dispose() {
+    _lineCtrl.close();
+    _phaseCtrl.close();
+  }
+}
+
+String _fmtDuration(Duration d) {
+  final m = d.inMinutes;
+  final s = d.inSeconds % 60;
+  if (m <= 0) return '$s 秒';
+  return '$m 分 $s 秒';
+}
+
+/// 找到最近修改的 crash-report（内含 "Minecraft Crash Report" 才算）。
+String? _latestCrashReport(String gameDir, {DateTime? since}) {
+  final dir = Directory('$gameDir${Platform.pathSeparator}crash-reports');
+  if (!dir.existsSync()) return null;
+  File? best;
+  DateTime? bestTime;
+  try {
+    for (final e in dir.listSync()) {
+      if (e is! File || !e.path.toLowerCase().endsWith('.txt')) continue;
+      final t = e.lastModifiedSync();
+      if (bestTime == null || t.isAfter(bestTime)) {
+        best = e;
+        bestTime = t;
+      }
+    }
+  } catch (_) {}
+  if (best == null) return null;
+  if (bestTime != null) {
+    // 必须是本次启动之后写出的报告，避免把上一次崩溃的诊断张冠李戴。
+    // 放宽 2 秒以容忍文件系统时间戳精度。
+    if (since != null &&
+        !bestTime.isAfter(since.subtract(const Duration(seconds: 2)))) {
+      return null;
+    }
+    // 只认最近 10 分钟内的报告，避免把上个月的崩溃算到这次头上。
+    if (DateTime.now().difference(bestTime) > const Duration(minutes: 10)) {
+      return null;
+    }
+  }
+  return best.path;
+}
+
+/// 读取实例的 logs/latest.log 尾部（崩溃分析 / 用户排查用）。
+String readLogTail(String gameDir, {int lines = 200}) {
+  final f = File(
+    '$gameDir${Platform.pathSeparator}logs${Platform.pathSeparator}latest.log',
+  );
+  if (!f.existsSync()) return '';
+  try {
+    final all = f.readAsLinesSync();
+    final start = all.length > lines ? all.length - lines : 0;
+    return all.sublist(start).join('\n');
+  } catch (_) {
+    return '';
+  }
+}

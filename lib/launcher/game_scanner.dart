@@ -1,0 +1,331 @@
+/// 磁盘游戏扫描：递归扫描用户所选文件夹 / 盘符，找出所有 Minecraft 游戏版本。
+///
+/// 与 [discoverMinecraftDirs] / [discoverPclGameRoots] 的区别：那两个只查
+/// 固定候选路径（AppData、各盘 PCL2 目录等），本模块从用户指定的任意起点
+/// **递归下钻**，能找到散落在其它目录 / 移动硬盘里的 .minecraft。
+///
+/// 判定「一个版本存在」的口径与 instance.dart 完全一致：
+/// `<root>/versions/<id>/<id>.json` 存在即算一个可识别版本。
+/// 解析详细信息复用 [scanInstances]，保证 loader / mcVersion / javaMajor 等
+/// 与既有实例列表同源，不重复实现。
+///
+/// 纯 Dart、可注入（起点路径 / 最大深度 / 跳过目录名），便于单测；
+/// UI 侧应把 [scanGameVersions] 放进 isolate，避免整盘扫描卡住主线程。
+library;
+
+import 'dart:io';
+import 'dart:isolate';
+
+import 'instance.dart';
+
+/// 在独立 isolate 里递归扫描游戏版本（顶层包装，避免捕获 State 的 this）。
+/// 详见 mod_manager.loadModsInIsolate / java_runtime.findJavaRuntimesInIsolate
+/// 的注释：闭包必须写在顶层函数里，否则序列化时会连带捕获不可发送的
+/// WidgetsFlutterBinding，运行期报「object is unsendable」。
+Future<List<GameScanEntry>> scanGameVersionsInIsolate(String start) =>
+    Isolate.run(() => scanGameVersions(start));
+
+/// 同上：在 isolate 里计算扫描指纹。
+Future<String> gameScanSignatureInIsolate(String start) =>
+    Isolate.run(() => gameScanSignature(start));
+
+/// 取路径最后一段文件夹名（兼容 / 与 \ 两种分隔符）。
+String lastFolderName(String path) {
+  final normalized = path.replaceAll('\\', '/');
+  final parts = normalized.split('/').where((p) => p.isNotEmpty).toList();
+  return parts.isEmpty ? '' : parts.last;
+}
+
+/// 末段是 .minecraft / minecraft 的，是常规游戏根，不是整合包子文件夹。
+bool isMinecraftRoot(String path) {
+  final name = lastFolderName(path).toLowerCase();
+  return name == '.minecraft' || name == 'minecraft';
+}
+
+/// 纯原版版本号形态（1.21.1 / 26.1.1 等）：自包含整合包的 id。
+/// 带字母后缀的（1.20.1-forge / 1.21.1-NeoForge_x）是加载器版本名，不算。
+bool _looksLikeVanillaId(String id) =>
+    RegExp(r'^\d+\.\d+(\.\d+)?$').hasMatch(id.trim());
+
+/// 扫描到的一个游戏版本（扁平的一行）。
+class GameScanEntry {
+  /// 稳定唯一键：`<.minecraft 根>|<版本 id>`，大小写归一，用于去重与持久化。
+  final String key;
+
+  /// 版本所属 `.minecraft` 根目录（绝对路径）。
+  final String root;
+
+  final String id;
+
+  /// 面向用户的展示名（如「NeoForge 20.4 · 1.20.4」）。
+  final String displayName;
+
+  /// 版本管理主标题的自定义显示名。
+  ///
+  /// 自包含整合包安装到 `<安装根>/<包名>/` 后，[id] 是被依赖的 MC 版本号
+  /// （启动定位要用 `versions/<id>/`，不能改），用户想看到的其实是包名文件夹。
+  /// 该字段非空时 [versionFolderName] 优先显示它；普通版本留空即可。
+  final String displayFolder;
+  final String mcVersion;
+  final String loader;
+  final int modsCount;
+  final bool launchable;
+
+  /// 用户收藏标记（版本管理里置顶分组）。老配置无此键时默认 false。
+  final bool isStar;
+
+  const GameScanEntry({
+    required this.key,
+    required this.root,
+    required this.id,
+    required this.displayName,
+    required this.mcVersion,
+    required this.loader,
+    required this.modsCount,
+    required this.launchable,
+    this.displayFolder = '',
+    this.isStar = false,
+  });
+
+  /// 派生一个新实例，只改指定字段（收藏切换 / 显示名覆盖用，其余不变）。
+  GameScanEntry copyWith({bool? isStar, String? displayFolder}) => GameScanEntry(
+    key: key,
+    root: root,
+    id: id,
+    displayName: displayName,
+    mcVersion: mcVersion,
+    loader: loader,
+    modsCount: modsCount,
+    launchable: launchable,
+    displayFolder: displayFolder ?? this.displayFolder,
+    isStar: isStar ?? this.isStar,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'key': key,
+    'root': root,
+    'id': id,
+    'displayName': displayName,
+    'displayFolder': displayFolder,
+    'mcVersion': mcVersion,
+    'loader': loader,
+    'modsCount': modsCount,
+    'launchable': launchable,
+    'isStar': isStar,
+  };
+
+  factory GameScanEntry.fromJson(Map<String, dynamic> j) {
+    final root = (j['root'] as String?) ?? '';
+    final id = (j['id'] as String?) ?? '';
+    final saved = (j['displayFolder'] as String?) ?? '';
+    // 兼容老数据：已装的自包含整合包没有 displayFolder 键，按目录特征补出
+    // 包名（root 末段不是 .minecraft/minecraft，且 id 是 MC 版本号）。
+    final inferred = saved.isNotEmpty
+        ? saved
+        : (_looksLikeVanillaId(id) && !isMinecraftRoot(root))
+            ? lastFolderName(root)
+            : '';
+    return GameScanEntry(
+      key: (j['key'] as String?) ?? '',
+      root: root,
+      id: id,
+      displayName: (j['displayName'] as String?) ?? '',
+      displayFolder: inferred,
+      mcVersion: (j['mcVersion'] as String?) ?? '',
+      loader: (j['loader'] as String?) ?? '',
+      modsCount: (j['modsCount'] as num?)?.toInt() ?? 0,
+      launchable: (j['launchable'] as bool?) ?? false,
+      isStar: (j['isStar'] as bool?) ?? false,
+    );
+  }
+
+  @override
+  String toString() => '$displayName ($root)';
+}
+
+/// 某个扫描条目对应的版本目录：`<root>/versions/<id>`。
+/// 「打开文件夹」「删除磁盘」都作用在这一层，不误伤整个 .minecraft 根。
+String versionDirOf(GameScanEntry e) {
+  final sep = Platform.pathSeparator;
+  return '${e.root}${sep}versions$sep${e.id}';
+}
+
+/// 默认跳过的目录名（大小写不敏感）：系统目录、依赖缓存、版本控制等。
+/// 整盘扫描时这些目录既不可能藏游戏，又会拖慢速度。
+const Set<String> kDefaultSkipDirNames = {
+  'windows',
+  'program files',
+  'program files (x86)',
+  'programdata',
+  r'$recycle.bin',
+  'system volume information',
+  'node_modules',
+  '.git',
+  '.svn',
+  '.idea',
+  '.vscode',
+  'appdata', // 官方 .minecraft 会由固定候选探测覆盖；整盘递归不深入用户AppData。
+  'temp',
+  'tmp',
+  'cache',
+};
+
+/// 游戏条目的稳定唯一键：`<.minecraft 根>|<版本 id>`，大小写与斜杠归一。
+/// UI 用它判断某一行是否为当前选中实例。
+String gameKey(String root, String id) =>
+    '${root.replaceAll('\\', '/').toLowerCase()}|${id.toLowerCase()}';
+
+/// 判断 [dir] 是否是一个 Minecraft 游戏根：其 versions/ 下至少有一个
+/// `<id>/<id>.json`（与 instance.dart 口径一致），或根下有 launcher_profiles.json。
+bool _looksLikeGameRoot(String dir, String sep) {
+  try {
+    final versions = Directory('$dir${sep}versions');
+    if (versions.existsSync()) {
+      for (final e in versions.listSync()) {
+        if (e is! Directory) continue;
+        final name = e.path.split(sep).last;
+        if (File('${e.path}$sep$name.json').existsSync()) return true;
+      }
+    }
+    // 定点探测标志文件即可：此前对每个候选目录 listSync() 全量列举，
+    // 整盘扫描时这是最贵的一笔 I/O。Windows 文件系统大小写不敏感，
+    // existsSync 对 Launcher_Profiles.json 等变体同样命中。
+    if (File('$dir${sep}launcher_profiles.json').existsSync()) return true;
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// 从单个游戏根读取全部版本，转成扁平扫描条目。
+List<GameScanEntry> _entriesFromRoot(String root) {
+  final out = <GameScanEntry>[];
+  for (final inst in scanInstances(root)) {
+    out.add(
+      GameScanEntry(
+        key: gameKey(root, inst.id),
+        root: root,
+        id: inst.id,
+        displayName: inst.displayName,
+        mcVersion: inst.mcVersion,
+        loader: inst.loader,
+        modsCount: inst.modsEnabled,
+        launchable: inst.launchable,
+      ),
+    );
+  }
+  return out;
+}
+
+/// 计算某个游戏根的「目录指纹」：只列 versions/ 下的目录名 + 各版本目录的
+/// 最后修改时间，不解析任何 json/模组。借鉴 PCL2 的 VersionCache 思路——
+/// 指纹一致就说明版本文件夹没变化，可以直接复用上次扫描结果，省去重扫。
+///
+/// 纯 Dart，返回空串表示目录不存在/无版本。放 isolate 里调用避免卡 UI。
+String gameRootFingerprint(String root) {
+  try {
+    final sep = Platform.pathSeparator;
+    final versions = Directory('$root${sep}versions');
+    if (!versions.existsSync()) return '';
+    final ids = <String>[];
+    for (final e in versions.listSync()) {
+      if (e is! Directory) continue;
+      final id = e.path.split(sep).last;
+      // 目录名 + 最后修改毫秒，既是身份也是「内容变动」的近似信号。
+      // 新增/删除版本会改变目录名集合；改 json/加模组会更新目录 mtime。
+      ids.add('$id@${e.statSync().modified.millisecondsSinceEpoch}');
+    }
+    if (ids.isEmpty) return '';
+    ids.sort();
+    return ids.join('|');
+  } catch (_) {
+    return '';
+  }
+}
+
+/// 递归找出 [start] 下所有 Minecraft 游戏根（命中即停，不深入版本目录）。
+/// 扫描与指纹共用同一套遍历口径，保证两者看到的游戏根一致。
+List<String> findGameRoots(
+  String start, {
+  int maxDepth = 5,
+  Set<String>? skipDirNames,
+}) {
+  final root = start.trim();
+  if (root.isEmpty) return const [];
+  final startDir = Directory(root);
+  if (!startDir.existsSync()) return const [];
+  final sep = Platform.pathSeparator;
+  final skip = skipDirNames ?? kDefaultSkipDirNames;
+  final roots = <String>[];
+
+  void visit(String dir, int depth) {
+    if (depth > maxDepth) return;
+    try {
+      if (_looksLikeGameRoot(dir, sep)) {
+        roots.add(dir);
+        return; // 命中即停。
+      }
+      if (depth == maxDepth) return;
+      for (final e in Directory(dir).listSync(followLinks: false)) {
+        if (e is! Directory) continue;
+        final name = e.path.split(sep).last;
+        if (skip.contains(name.toLowerCase())) continue;
+        visit(e.path, depth + 1);
+      }
+    } catch (_) {
+      // 单个目录权限/IO 异常不影响整体。
+    }
+  }
+
+  visit(startDir.path, 0);
+  return roots;
+}
+
+/// 对扫描起点做整体指纹：递归找到所有游戏根，再拼每个根的目录指纹。
+/// 比逐版本解析 json 轻得多——指纹一致即可复用上次扫描结果。
+/// [maxDepth]/[skipDirNames] 需与实际扫描时一致。
+String gameScanSignature(
+  String start, {
+  int maxDepth = 5,
+  Set<String>? skipDirNames,
+}) {
+  final roots = findGameRoots(start,
+      maxDepth: maxDepth, skipDirNames: skipDirNames);
+  final parts = <String>[];
+  for (final r in roots) {
+    final fp = gameRootFingerprint(r);
+    if (fp.isNotEmpty) parts.add('${r.toLowerCase()}=$fp');
+  }
+  if (parts.isEmpty) return '';
+  parts.sort();
+  return parts.join(';');
+}
+
+/// 递归扫描 [start] 下所有 Minecraft 游戏版本。
+///
+/// [maxDepth] 限制递归层数（默认 5，整盘扫描也不至于失控）；
+/// [skipDirNames] 是要跳过的目录名集合，传空集合可关闭跳过（测试用）。
+///
+/// 命中一个游戏根后**不再深入它的子目录**（版本目录里不会再套 .minecraft），
+/// 避免重复与无谓遍历。结果按 key 去重、按 root 再 id 排序。
+List<GameScanEntry> scanGameVersions(
+  String start, {
+  int maxDepth = 5,
+  Set<String>? skipDirNames,
+}) {
+  final found = <String, GameScanEntry>{};
+  for (final gameRoot in findGameRoots(start,
+      maxDepth: maxDepth, skipDirNames: skipDirNames)) {
+    for (final e in _entriesFromRoot(gameRoot)) {
+      found.putIfAbsent(e.key, () => e);
+    }
+  }
+
+  final out = found.values.toList()
+    ..sort((a, b) {
+      final c = a.root.toLowerCase().compareTo(b.root.toLowerCase());
+      if (c != 0) return c;
+      return a.id.toLowerCase().compareTo(b.id.toLowerCase());
+    });
+  return out;
+}

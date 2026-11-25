@@ -1,0 +1,531 @@
+/// 「联机」子页：服务器列表一键加入 / 局域网助手 / 内网穿透引导。
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'core/web_launcher.dart';
+import 'launcher/instance.dart';
+import 'launcher/multiplayer.dart';
+import 'launcher_panels.dart' show smallBtn;
+import 'ui/theme.dart';
+import 'ui/widgets.dart';
+
+class MultiplayerPanel extends StatefulWidget {
+  const MultiplayerPanel({
+    super.key,
+    required this.c,
+    required this.store,
+    required this.instance,
+    required this.modsDir,
+    required this.gameVersion,
+    required this.offlineNickname,
+    this.hasInstance = true,
+    required this.onJoin,
+    required this.onLog,
+    required this.onWarn,
+  });
+
+  final McColors c;
+  final MpServerStore store;
+  final InstanceInfo? instance;
+  final String modsDir;
+  final String gameVersion;
+  /// 当前离线账号昵称（用于加入前预检提示）。
+  final String offlineNickname;
+  /// 是否已选好可启动实例。
+  final bool hasInstance;
+  /// 一键加入：把地址交给启动流程，由它启动游戏。
+  final void Function(String address) onJoin;
+  final void Function(String) onLog;
+  final void Function(String) onWarn;
+
+  @override
+  State<MultiplayerPanel> createState() => _MultiplayerPanelState();
+}
+
+class _MultiplayerPanelState extends State<MultiplayerPanel> {
+  final TextEditingController _nameCtl = TextEditingController();
+  final TextEditingController _addrCtl = TextEditingController();
+  final TextEditingController _compareCtl = TextEditingController();
+  List<(String, String)> _ips = const [];
+  MpFingerprint? _fp;
+  bool? _compareResult;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshLan();
+  }
+
+  @override
+  void dispose() {
+    _nameCtl.dispose();
+    _addrCtl.dispose();
+    _compareCtl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshLan() async {
+    final ips = await lanAddresses();
+    final fp = buildFingerprint(widget.instance, widget.modsDir);
+    if (!mounted) return;
+    setState(() {
+      _ips = ips;
+      _fp = fp;
+    });
+  }
+
+  Future<void> _copy(String text, String what) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) widget.onLog('已复制$what到剪贴板');
+  }
+
+  static void _openUrl(String url) => openWebUrl(url);
+
+  void _addServer() {
+    final addr = MpServerStore.normalizeAddress(_addrCtl.text);
+    final err = MpServerStore.validateAddress(addr);
+    if (err != null) {
+      widget.onWarn('服务器地址无效：$err');
+      return;
+    }
+    final name = _nameCtl.text.trim().isEmpty ? addr : _nameCtl.text.trim();
+    widget.store.add(
+      MpServer(
+        name: name,
+        address: addr,
+        gameVersion: widget.gameVersion,
+      ),
+    );
+    _nameCtl.clear();
+    _addrCtl.clear();
+    setState(() {});
+    widget.onLog('已保存服务器：$name ($addr)');
+  }
+
+  void _join(MpServer s, int index) {
+    // 预检：把可能导致"启动后黑屏/进不去"的原因提前用中文告诉用户。
+    // 注意这些是提醒（除地址错误与无实例外不阻断），用户仍可选择继续尝试。
+    final reason = preflightJoin(
+      address: s.address,
+      gameVersion: widget.gameVersion,
+      hasInstance: widget.hasInstance,
+      offlineNickname: widget.offlineNickname,
+      serverVersion: s.gameVersion,
+    );
+    if (reason != null) {
+      // 硬性阻断：地址非法 / 无实例；其余为提醒但从 onWarn 走同样可见。
+      if (!widget.hasInstance ||
+          MpServerStore.validateAddress(
+                MpServerStore.normalizeAddress(s.address),
+              ) !=
+              null) {
+        widget.onWarn(reason);
+        return;
+      }
+      widget.onWarn('联机提醒：$reason（仍会尝试加入）');
+    }
+    widget.store.touch(index);
+    setState(() {});
+    widget.onLog('加入服务器 ${s.name}（${s.address}）…');
+    widget.onJoin(s.address);
+  }
+
+  IconData _toolIcon(IconHint h) => switch (h) {
+        IconHint.shield => Icons.shield_outlined,
+        IconHint.router => Icons.router_outlined,
+        IconHint.cloud => Icons.cloud_outlined,
+        IconHint.link => Icons.link,
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.c;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
+      children: [
+        _noticeBar(c),
+        const SizedBox(height: 12),
+        _serverPanel(c),
+        const SizedBox(height: 12),
+        _lanPanel(c),
+        const SizedBox(height: 12),
+        _tunnelPanel(c),
+      ],
+    );
+  }
+
+  /// 顶部醒目提示：离线账号的能力边界，避免用户带着错误预期进服后黑屏。
+  Widget _noticeBar(McColors c) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.gold.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline, size: 17, color: c.gold),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Text(
+              '本工具使用离线账号登录，只能加入「允许离线/正版验证关闭」的服务器；'
+              '需要微软正版账号验证的服务器（如多数大型商业服）无法进入，'
+              '这属于账号体系限制，不是联机功能故障。局域网与内网穿透联机不受此限制。',
+              style: TextStyle(fontSize: 11.5, color: c.text2, height: 1.35),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _serverPanel(McColors c) {
+    return McPanel(
+      title: '服务器列表',
+      note: '${widget.store.servers.length} 个 · 一键加入',
+      icon: Icons.dns_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '保存常用服务器地址，点「加入」会用 quickPlay 参数直接进服'
+            '（ Minecraft 1.20.2+；旧版回退到 --server 参数）。'
+            '首次加入需要先在设置里选好离线游戏昵称。',
+            style: TextStyle(fontSize: 11.5, color: c.muted),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              SizedBox(
+                width: 150,
+                child: TextField(
+                  controller: _nameCtl,
+                  decoration: const InputDecoration(
+                    hintText: '备注名（可选）',
+                    isDense: true,
+                  ),
+                  onSubmitted: (_) => _addServer(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _addrCtl,
+                  decoration: const InputDecoration(
+                    hintText: '地址，如 mc.example.com:25565',
+                    isDense: true,
+                  ),
+                  onSubmitted: (_) => _addServer(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              smallBtn(
+                context,
+                label: '添加',
+                icon: Icons.add,
+                primary: true,
+                onTap: _addServer,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (widget.store.servers.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: c.card2,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                '还没有服务器，先在上面添加一个',
+                style: TextStyle(fontSize: 11.5, color: c.muted),
+              ),
+            )
+          else
+            Column(
+              children: [
+                for (var i = 0; i < widget.store.servers.length; i++)
+                  _serverRow(c, widget.store.servers[i], i),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _serverRow(McColors c, MpServer s, int index) {
+    final used = s.lastUsedMs > 0
+        ? DateTime.fromMillisecondsSinceEpoch(s.lastUsedMs)
+            .toLocal()
+            .toString()
+            .substring(0, 16)
+        : '从未';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.line2),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.public, size: 16, color: c.diamond),
+          const SizedBox(width: 9),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  s.name,
+                  style: TextStyle(fontSize: 12, color: c.text),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${s.address}  ·  上次 $used',
+                  style: TextStyle(fontSize: 10.5, color: c.muted),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          smallBtn(
+            context,
+            label: '复制',
+            onTap: () => _copy(s.address, '服务器地址'),
+          ),
+          const SizedBox(width: 6),
+          smallBtn(
+            context,
+            label: '加入',
+            primary: true,
+            onTap: () => _join(s, index),
+          ),
+          const SizedBox(width: 4),
+          InkWell(
+            borderRadius: BorderRadius.circular(5),
+            onTap: () {
+              widget.store.removeAt(index);
+              setState(() {});
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Icon(Icons.close, size: 14, color: c.muted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _lanPanel(McColors c) {
+    final fp = _fp;
+    return McPanel(
+      title: '局域网联机助手',
+      note: 'Open to LAN',
+      icon: Icons.wifi_tethering_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('① 房主进游戏后：单人游戏 → Esc → 对局域网开放 → 创建局域网世界。',
+              style: TextStyle(fontSize: 11.5, color: c.text2)),
+          const SizedBox(height: 4),
+          Text('② 好友在多人游戏列表里找到房主的世界即可加入（同一网络下）。',
+              style: TextStyle(fontSize: 11.5, color: c.text2)),
+          const SizedBox(height: 4),
+          Text('③ 不在同一网络？用下方内网穿透工具，或双方装同一个虚拟局域网。',
+              style: TextStyle(fontSize: 11.5, color: c.text2)),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Text('本机局域网 IP', style: TextStyle(fontSize: 11.5, color: c.muted)),
+              const Spacer(),
+              smallBtn(
+                context,
+                label: '刷新',
+                icon: Icons.refresh,
+                onTap: _refreshLan,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (_ips.isEmpty)
+            Text('未检测到局域网 IP（可能只连了 VPN 或没有网络）',
+                style: TextStyle(fontSize: 11, color: c.gold))
+          else
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final (iface, ip) in _ips)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(5),
+                    onTap: () => _copy(ip, 'IP $ip'),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: c.card2,
+                        border: Border.all(color: c.line2),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        '$ip  ($iface)',
+                        style: TextStyle(fontSize: 11, color: c.diamond),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          const SizedBox(height: 14),
+          Text(
+            '联机配置指纹 —— 发给好友对比，一致才不会进不去',
+            style: TextStyle(fontSize: 11.5, color: c.muted),
+          ),
+          const SizedBox(height: 6),
+          if (fp == null)
+            Text('选择实例后显示', style: TextStyle(fontSize: 11, color: c.muted))
+          else
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: c.card2,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: c.line2),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      McPill('MC ${fp.mcVersion}', tone: McTone.ok),
+                      const SizedBox(width: 6),
+                      McPill(fp.loader, tone: McTone.run),
+                      const SizedBox(width: 6),
+                      McPill('${fp.modCount} 模组'),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  SelectableText(
+                    fp.hash,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: c.grass,
+                      letterSpacing: 1.5,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      smallBtn(
+                        context,
+                        label: '复制指纹',
+                        icon: Icons.copy,
+                        onTap: () => _copy(fp.shareText, '联机配置'),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: _compareCtl,
+                          decoration: const InputDecoration(
+                            hintText: '粘贴好友的指纹来比对',
+                            isDense: true,
+                          ),
+                          onChanged: (v) => setState(() {
+                            _compareResult =
+                                v.trim().isEmpty ? null : fingerprintMatches(fp.hash, v);
+                          }),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_compareResult != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _compareResult! ? '✓ 配置一致，可以联机' : '✗ 配置不同，模组/版本需先对齐',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: _compareResult! ? c.grass : c.red,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tunnelPanel(McColors c) {
+    return McPanel(
+      title: '内网穿透工具',
+      note: '异地联机',
+      icon: Icons.hub_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '不在同一局域网时，用这些工具把双方放进同一个网络，或把本机端口映射到公网。'
+            '本工具只做引导，账号请到各官网注册。',
+            style: TextStyle(fontSize: 11.5, color: c.muted),
+          ),
+          const SizedBox(height: 10),
+          for (final t in kTunnelTools)
+            Container(
+              margin: const EdgeInsets.only(bottom: 7),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: c.card2,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: c.line2),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(_toolIcon(t.icon), size: 17, color: c.grass),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          t.name,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: c.text,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          t.desc,
+                          style: TextStyle(fontSize: 11, color: c.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  smallBtn(
+                    context,
+                    label: '官网',
+                    icon: Icons.open_in_new,
+                    onTap: () => _openUrl(t.url),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

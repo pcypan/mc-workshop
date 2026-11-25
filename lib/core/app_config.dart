@@ -1,0 +1,698 @@
+// 全局配置模型：路径、后端、引擎、词库开关、主题壁纸。
+// 纯 Dart（仅 dart:io/dart:convert + core 模块），与 Flutter 解耦以便单测。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+
+import 'api_key_placeholder.dart';
+import 'backend_factory.dart';
+import 'engines.dart';
+import 'glossary.dart';
+import 'glossary_audit.dart';
+import 'jar_utils.dart' show JarBackupMode;
+import 'target_language.dart';
+import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
+
+/// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
+const String kAppVersionShort = '1.5.1';
+
+class AppConfig {
+  final String dataDir;
+  final String configPath;
+  late String glossaryPath;
+  final EngineConfig engine = EngineConfig();
+  BackendKind backend = BackendKind.freeOnline;
+  Map<String, String> glossary = {};
+  Set<String> glossaryIgnore = {};
+  bool useBuiltinGlossary = true;
+  bool useFuzzy = true;
+  bool useCache = true;
+  bool mergeBack = true;
+  // 模糊替换参与的词条类型：all / phrase / word（默认 all，与历史行为一致）
+  String fuzzyTermMode = 'all';
+  bool localizeBackToOriginal = false;
+  // 翻译后原版备份方式：'copy'（默认，复制成 PCL 的 xxx.jar.disabled）
+  // / 'disable'（翻译即把原版重命名为 xxx.jar.disabled，不额外复制）。
+  String backupMode = 'copy';
+  bool showPreview = true;
+  // 翻译产物输出模式：'inPlace'（默认，原文件名 + .disabled 备份）
+  // / 'resourcePack'（标准资源包 ZIP，原 JAR 完全不动）。
+  String outputMode = 'inPlace';
+  String lastJarPath = '';
+  String themeMode = 'system';
+
+  /// 强调色方案：grass（默认）/ blue / purple / orange / cyan。
+  String accentColor = 'grass';
+  String wallpaperPath = '';
+
+  /// 检查更新用的 version.json 地址（内置默认值开箱即用，用户可覆盖）。
+  String updateUrl = kDefaultUpdateUrl;
+
+  /// 下载页地址（如夸克分享链接），有更新时可跳转；内置默认 + 用户可覆盖。
+  String downloadUrl = kDefaultDownloadUrl;
+
+  /// 匿名使用统计开关（只上报随机设备ID做去重计数，默认开启，用户可关闭）。
+  bool usageStatsEnabled = true;
+
+  /// 汉化工坊：上次扫描的目录与资源包导出位置（空值时由界面给默认值）。
+  String workshopInputDir = '';
+  String workshopOutputDir = '';
+
+  /// 汉化工坊：上一键应用到的游戏实例目录（空值时回退启动器 minecraftDir）。
+  String workshopInstanceDir = '';
+
+  /// 汉化工坊：目标 MC 版本，用于推导资源包 pack_format。
+  String workshopMcVersion = '1.20.4';
+
+  /// 汉化工坊：增量翻译策略（append / skipCovered / force），存字符串解耦。
+  String workshopTranslateMode = 'append';
+
+  // ===== 汉化质量增强（借鉴 AiNiee / Crowdin / Aaalice）=====
+  /// 翻译记忆库（TM）：跨会话复用历史译文 + 相似度模糊匹配。
+  bool useTranslationMemory = true;
+
+  /// 翻译前预检：检测 Mod 自带 zh_cn 并提示跳过，避免重复劳动。
+  bool preflightSkipLocalized = true;
+
+  /// 上下文提示词增强：把词条批次 + 术语表注入 system prompt。
+  bool useContextPrompt = true;
+
+  /// 多 API Key 轮询池：逗号/换行分隔的多个 Key，绕限流提吞吐。
+  /// 为空时回退到 engine.apiKey（单 Key，兼容旧配置）。
+  String extraApiKeys = '';
+
+  /// 双模型交叉验证：主模型翻完后再用次模型复核，成本翻倍但更准。
+  bool useDualVerification = false;
+
+  /// 次模型配置（交叉验证用），为空时回退到主模型 base/key/不同 model。
+  String verifyModel = '';
+  String verifyApiKey = '';
+  String verifyBaseUrl = '';
+
+  /// 翻译记忆库落盘路径。
+  String get translationMemoryPath =>
+      '$dataDir${Platform.pathSeparator}translation_memory.json';
+
+  /// 返回所有可用的 API Key（主 Key 在前，去重去空）。
+  List<String> get apiKeys {
+    final keys = <String>[];
+    final primary = engine.apiKey.trim();
+    if (primary.isNotEmpty) keys.add(primary);
+    for (final k in extraApiKeys.split(RegExp(r'[,\n]'))) {
+      final t = k.trim();
+      if (t.isNotEmpty && !keys.contains(t)) keys.add(t);
+    }
+    return keys;
+  }
+
+  // ===== UI 视图偏好：只影响展示，重启后保持用户上次选择 =====
+  // 资源获取中心：分类/平台/版本/加载器/排序与整合包下载目录（存枚举 name）
+  String centerKind = 'mod';
+  String centerPlatform = 'both';
+  String centerCategory = '';
+  String centerVersion = '';
+  String centerLoader = '';
+  String centerSort = 'relevance';
+  String modpackDownloadDir = '';
+
+  // ===== 下载与安装默认路径（留空 = 使用内置默认，玩家可随时修改）=====
+  /// 游戏中心下载根目录：留空时按「该游戏版本目录」推导（版本隔离优先）。
+  String gameCenterDownloadDir = '';
+
+  /// 资源获取页下载根目录：留空时为 `<MC模组工坊安装路径>/downloads`。
+  String resourceDownloadDir = '';
+
+  /// 整合包安装根目录：留空时为 `<MC模组工坊安装路径>/installed`。
+  String modpackInstallDir = '';
+
+  // 词库页：排序与类型筛选
+  String glossarySort = 'enAsc';
+  String glossaryTypeFilter = 'all';
+  // 汉化工坊：条目筛选
+  String workshopFilter = 'all';
+
+  // ===== 窗口状态：跨会话记住用户上次的窗口位置与尺寸 =====
+  // 0 / 0 表示未记录，由启动器居中显示；宽高有值时按记录恢复。
+  double windowX = 0;
+  double windowY = 0;
+  double windowWidth = 0;
+  double windowHeight = 0;
+  bool windowMaximized = false;
+
+  // 硬编码 tab：跨扫描持久化的「忽略清单」（用户手动取消勾选的误报项）
+  Set<String> ignoredHardcoded = {};
+  // 硬编码 tab 自己上次选择的 jar（与单文件 tab 的 lastJarPath 分开）
+  String lastHardcodedJarPath = '';
+
+  // 首次启动引导是否已展示过。老配置里没有此键 → 默认 false，升级后展示一次。
+  bool hasSeenWelcome = false;
+
+  AppConfig({required this.dataDir})
+    : configPath = '$dataDir${Platform.pathSeparator}config.json' {
+    glossaryPath = defaultGlossaryPath(dataDir);
+  }
+
+  static String defaultGlossaryPath(String dataDir) =>
+      '$dataDir${Platform.pathSeparator}glossary.json';
+
+  /// 便携数据目录名：与 exe 同级。注意不能用 `data`——那是 Flutter 运行时
+  /// 资源目录（app.so / flutter_assets / icudtl.dat），会被覆盖。
+  static const portableDirName = 'userdata';
+
+  /// 解析应用数据目录（纯 Dart，便于单测）。
+  ///
+  /// 优先级：
+  /// 1. **便携模式**：exe 同级的 `userdata/` 已有 config.json 或 glossary.json
+  ///    → 用它。这样整个安装目录搬到任意盘/任意机器，配置、词库、缓存都跟着走。
+  /// 2. 历史 APPDATA 目录（与 PE 版本信息解耦，见下方说明）。
+  ///
+  /// path_provider_windows 的 `getApplicationSupportDirectory()` 会按 exe 的
+  /// VersionInfo 里 **CompanyName\ProductName** 拼目录；Runner.rc 修好中文
+  /// 版本资源后，目录会从 `com.example\mc_localizer_flutter` 变成
+  /// `MC 模组工坊\MC 模组工坊`，老用户的词库/配置/缓存会静默读不到
+  /// （豆包第三次复测 P0）。这里把数据目录与 PE 版本信息彻底解耦：
+  /// 优先复用任何一处已有数据的历史目录（只判断、不搬移、不删除），
+  /// 都没有（全新安装）则固定用历史路径。
+  ///
+  /// [exeDir] 可注入以便单测；缺省用当前 exe 所在目录。
+  /// 返回空串表示交给调用方用 path_provider 兜底（非 Windows / 无 APPDATA）。
+  static String resolveDataDir([Map<String, String>? env, String? exeDir]) {
+    final e = env ?? Platform.environment;
+    if (!Platform.isWindows && exeDir == null) return '';
+    final sep = Platform.pathSeparator;
+
+    // ① 便携模式：exe 同级 userdata 已有配置 → 优先。
+    final dir = exeDir ?? _exeDir();
+    if (dir.isNotEmpty) {
+      final portable = '$dir$sep$portableDirName';
+      if (File('$portable${sep}config.json').existsSync() ||
+          File('$portable${sep}glossary.json').existsSync()) {
+        return portable;
+      }
+    }
+
+    // ② 历史 APPDATA 目录。
+    final appData = e['APPDATA'];
+    if (appData == null || appData.isEmpty) return '';
+    final candidates = <String>[
+      '$appData${sep}com.example${sep}mc_localizer_flutter', // 老用户主路径
+      '$appData${sep}mc_localizer_flutter', // 版本资源读不到时的回退路径
+      // 品牌名路径：改名前的旧目录也要认，否则老用户升级后读不到数据。
+      '$appData${sep}MC 模组汉化器${sep}MC 模组汉化器',
+      '$appData${sep}MC 模组工坊${sep}MC 模组工坊', // 现用品牌名路径
+    ];
+    for (final c in candidates) {
+      if (File('$c${sep}config.json').existsSync() ||
+          File('$c${sep}glossary.json').existsSync()) {
+        return c;
+      }
+    }
+    return candidates.first;
+  }
+
+  /// 当前可执行文件所在目录（失败返回空串）。
+  static String _exeDir() {
+    try {
+      return File(Platform.resolvedExecutable).parent.path;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// MC 模组工坊安装路径（exe 所在目录；便携版即解压根目录）。
+  /// [exeDir] 可注入以便单测。
+  static String appInstallDir([String? exeDir]) => exeDir ?? _exeDir();
+
+  /// 在安装路径下拼一个默认子目录；安装路径取不到时返回空串，
+  /// 让调用方明确提示用户设置，而不是写到相对目录里。
+  static String _defaultUnderInstall(String sub, [String? installDir]) {
+    final base = appInstallDir(installDir);
+    if (base.isEmpty) return '';
+    return '$base${Platform.pathSeparator}$sub';
+  }
+
+  /// 资源类型对应的标准子目录名。
+  static const String modFolder = 'mods';
+  static const String resourcePackFolder = 'resourcepacks';
+  static const String shaderFolder = 'shaderpacks';
+  static const String dataPackFolder = 'datapacks';
+
+  /// 资源获取页下载根目录（不含类型子目录）。
+  String resourceDownloadRoot([String? installDir]) {
+    final t = resourceDownloadDir.trim();
+    return t.isNotEmpty ? t : _defaultUnderInstall('downloads', installDir);
+  }
+
+  /// 整合包下载根目录。
+  String modpackDownloadRoot([String? installDir]) {
+    final t = modpackDownloadDir.trim();
+    return t.isNotEmpty ? t : _defaultUnderInstall('modpacks', installDir);
+  }
+
+  /// 整合包安装根目录。
+  String modpackInstallRoot([String? installDir]) {
+    final t = modpackInstallDir.trim();
+    return t.isNotEmpty ? t : _defaultUnderInstall('installed', installDir);
+  }
+
+  /// 把「留空 = 默认」的下载路径物化成实际路径写回配置，让设置页输入框
+  /// 安装后直接显示默认目录，而不是一片空白。
+  ///
+  /// 四个路径都物化：游戏中心填游戏根目录（其下仍按版本隔离），其余三个
+  /// 填安装路径下的固定子目录。只在字段为空时填，玩家改过的值一律不动。
+  ///
+  /// [installDir] 可注入以便单测；取不到安装路径时不填，避免写相对路径。
+  /// [gameDir] 为游戏根目录（.minecraft）；留空时不填游戏中心项。
+  /// 返回本次填了几项。
+  int materializeEmptyDownloadPaths([String? installDir, String? gameDir]) {
+    var filled = 0;
+    if (gameCenterDownloadDir.trim().isEmpty &&
+        (gameDir ?? '').trim().isNotEmpty) {
+      gameCenterDownloadDir = gameDir!.trim();
+      filled++;
+    }
+    if (resourceDownloadDir.trim().isEmpty) {
+      final v = _defaultUnderInstall('downloads', installDir);
+      if (v.isNotEmpty) {
+        resourceDownloadDir = v;
+        filled++;
+      }
+    }
+    if (modpackDownloadDir.trim().isEmpty) {
+      final v = _defaultUnderInstall('modpacks', installDir);
+      if (v.isNotEmpty) {
+        modpackDownloadDir = v;
+        filled++;
+      }
+    }
+    if (modpackInstallDir.trim().isEmpty) {
+      final v = _defaultUnderInstall('installed', installDir);
+      if (v.isNotEmpty) {
+        modpackInstallDir = v;
+        filled++;
+      }
+    }
+    return filled;
+  }
+
+  /// 启动时把「实际生效」的下载/安装目录在磁盘上建好（幂等，失败不影响启动）。
+  ///
+  /// 只创建安装路径相关的目录：资源获取的四个类型子目录、整合包下载目录、
+  /// 整合包安装目录。游戏中心默认落在「该游戏版本目录」，属于玩家游戏数据，
+  /// 由启动器自己管理，这里不预先创建，避免污染游戏目录。
+  ///
+  /// [installDir] 可注入以便单测；[onError] 收到不合法路径或创建失败的原因。
+  /// 返回本次新建的目录数（已存在的不计）。
+  int ensureDefaultDownloadDirs({
+    String? installDir,
+    void Function(String)? onError,
+  }) {
+    final sep = Platform.pathSeparator;
+    final resRoot = resourceDownloadRoot(installDir);
+    final packRoot = modpackDownloadRoot(installDir);
+    final installRoot = modpackInstallRoot(installDir);
+    final paths = <String>[
+      if (resRoot.isNotEmpty) ...[
+        '$resRoot$sep$modFolder',
+        '$resRoot$sep$resourcePackFolder',
+        '$resRoot$sep$shaderFolder',
+        '$resRoot$sep$dataPackFolder',
+      ],
+      if (packRoot.isNotEmpty) packRoot,
+      if (installRoot.isNotEmpty) installRoot,
+    ];
+    var created = 0;
+    for (final p in paths) {
+      // 拒绝相对路径，免得在进程工作目录里意外建出一堆文件夹。
+      final absolute = p.startsWith(sep) ||
+          (p.length >= 3 &&
+              p[1] == ':' &&
+              (p[2] == sep || p[2] == '/'));
+      if (!absolute) {
+        onError?.call('不是绝对路径，已跳过自动创建：$p');
+        continue;
+      }
+      try {
+        final d = Directory(p);
+        if (!d.existsSync()) {
+          d.createSync(recursive: true);
+          created++;
+        }
+      } catch (e) {
+        onError?.call('无法创建目录 $p：$e');
+      }
+    }
+    return created;
+  }
+
+  /// 确保数据目录存在（写 config / 词库 / 缓存前调用）。
+  static void ensureDataDir(String dataDir) {
+    if (dataDir.isEmpty) return;
+    try {
+      final d = Directory(dataDir);
+      if (!d.existsSync()) d.createSync(recursive: true);
+    } catch (_) {}
+  }
+
+  /// 翻译缓存的配置指纹：任何会改变译文的因素变化时都换一个缓存文件，
+  /// 避免「切成日文 / 换模型 / 改提示词」后仍命中旧配置的译文（缓存串味）。
+  /// 纳入：后端、模型、接口地址、目标语言、系统提示词、上下文提示词开关、
+  /// 模糊模式。不纳入 API Key（Key 变化不该让已翻过的文案重翻）。
+  String get cacheFingerprint {
+    final raw = [
+      backendKindName(backend),
+      engine.model,
+      engine.baseUrl,
+      normalizeTargetLanguage(engine.targetLanguage),
+      engine.systemPrompt,
+      useContextPrompt.toString(),
+      fuzzyTermMode,
+    ].join('\u001f');
+    return sha1.convert(utf8.encode(raw)).toString().substring(0, 12);
+  }
+
+  /// 缓存文件路径按配置指纹分区：老版本固定的 translate_cache.json 不再使用，
+  /// 旧缓存自然隔离（不会被新配置误命中），也无需迁移/删除旧文件。
+  String get cachePath =>
+      '$dataDir${Platform.pathSeparator}translate_cache_$cacheFingerprint.json';
+
+  /// 清空当前配置分区的翻译缓存（设置页「清除翻译缓存」入口调用）。
+  /// 返回是否成功删除（文件本就不存在也算成功）。
+  bool clearTranslationCache() {
+    try {
+      final f = File(cachePath);
+      if (f.existsSync()) f.deleteSync();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 翻译时实际生效的术语表（内置 + 用户，去掉忽略）。
+  Map<String, String> get effectiveGlossary => useBuiltinGlossary
+      ? getEffectiveGlossary(glossary, ignore: glossaryIgnore)
+      : glossary;
+
+  /// 模糊替换参与的词条类型；null = 全部（默认，等价于旧行为）。
+  Set<GlossaryTermType>? get fuzzyTermTypes => switch (fuzzyTermMode) {
+    'phrase' => {GlossaryTermType.phrase},
+    'word' => {GlossaryTermType.word},
+    _ => null,
+  };
+
+  /// 打包层用的备份模式；老 config.json 没这个键时默认 copyDisabled。
+  JarBackupMode get jarBackupMode => backupMode == 'disable'
+      ? JarBackupMode.disableOriginal
+      : JarBackupMode.copyDisabled;
+
+  /// 是否输出标准资源包（非就地改写 JAR）。
+  bool get useResourcePackOutput => outputMode == 'resourcePack';
+
+  /// 逐字段安全读取：单个字段类型错误只让该字段回退默认值，
+  /// 不再因为一处坏数据中断后面所有字段（含词库/引擎设置）。
+  static String _str(Map<String, dynamic> d, String key, [String def = '']) {
+    final v = d[key];
+    return v is String ? v : def;
+  }
+
+  static bool _bool(Map<String, dynamic> d, String key, [bool def = false]) {
+    final v = d[key];
+    return v is bool ? v : def;
+  }
+
+  static int _int(Map<String, dynamic> d, String key, [int def = 0]) {
+    final v = d[key];
+    if (v is int) return v;
+    if (v is num) return v.toInt();
+    return def;
+  }
+
+  static double _double(Map<String, dynamic> d, String key, [double def = 0]) {
+    final v = d[key];
+    if (v is num) return v.toDouble();
+    return def;
+  }
+
+  static Set<String> _strSet(Map<String, dynamic> d, String key) {
+    final v = d[key];
+    if (v is! List) return const <String>{};
+    return {for (final i in v) '$i'};
+  }
+
+  /// 从文件加载配置；[dataDir] 为应用数据目录。损坏文件静默回退默认值。
+  static AppConfig loadFrom(String dataDir) {
+    final cfg = AppConfig(dataDir: dataDir);
+    try {
+      if (File(cfg.configPath).existsSync()) {
+        final decoded = jsonDecode(File(cfg.configPath).readAsStringSync());
+        if (decoded is! Map<String, dynamic>) {
+          throw const FormatException('config.json 顶层不是对象');
+        }
+        final data = decoded;
+        cfg.useFuzzy = _bool(data, 'useFuzzy', true);
+        cfg.useCache = _bool(data, 'useCache', true);
+        cfg.mergeBack = _bool(data, 'mergeBack', true);
+        cfg.fuzzyTermMode = _str(data, 'fuzzyTermMode', 'all');
+        cfg.localizeBackToOriginal = _bool(data, 'localizeBackToOriginal');
+        cfg.backupMode = _str(data, 'backupMode', 'copy');
+        cfg.showPreview = _bool(data, 'showPreview', true);
+        final savedOutputMode = _str(data, 'outputMode', 'inPlace');
+        cfg.outputMode = savedOutputMode == 'resourcePack' ? 'resourcePack' : 'inPlace';
+        cfg.lastJarPath = _str(data, 'lastJarPath');
+        cfg.themeMode = _str(data, 'themeMode', 'system');
+        cfg.accentColor = _str(data, 'accentColor', 'grass');
+        cfg.wallpaperPath = _str(data, 'wallpaperPath');
+        // 空值回退到内置默认地址，保证开箱即用；用户填过自定义地址则沿用。
+        final savedUrl = _str(data, 'updateUrl').trim();
+        cfg.updateUrl = savedUrl.isEmpty ? kDefaultUpdateUrl : savedUrl;
+        final savedDownload = _str(data, 'downloadUrl').trim();
+        cfg.downloadUrl = savedDownload.isEmpty
+            ? kDefaultDownloadUrl
+            : savedDownload;
+        cfg.useBuiltinGlossary = _bool(data, 'useBuiltinGlossary', true);
+        cfg.usageStatsEnabled = _bool(data, 'usageStatsEnabled', true);
+        cfg.workshopInputDir = _str(data, 'workshopInputDir');
+        cfg.workshopOutputDir = _str(data, 'workshopOutputDir');
+        cfg.workshopInstanceDir = _str(data, 'workshopInstanceDir');
+        cfg.workshopMcVersion = _str(data, 'workshopMcVersion', '1.20.4');
+        cfg.workshopTranslateMode = _str(
+          data,
+          'workshopTranslateMode',
+          'append',
+        );
+        cfg.useTranslationMemory = _bool(data, 'useTranslationMemory', true);
+        cfg.preflightSkipLocalized = _bool(
+          data,
+          'preflightSkipLocalized',
+          true,
+        );
+        cfg.useContextPrompt = _bool(data, 'useContextPrompt', true);
+        final rawExtra = _str(data, 'extraApiKeys');
+        cfg.extraApiKeys = rawExtra == kKeyPlaceholder ? '' : rawExtra;
+        cfg.useDualVerification = _bool(data, 'useDualVerification');
+        cfg.verifyModel = _str(data, 'verifyModel');
+        final rawVerify = _str(data, 'verifyApiKey');
+        cfg.verifyApiKey = rawVerify == kKeyPlaceholder ? '' : rawVerify;
+        cfg.verifyBaseUrl = _str(data, 'verifyBaseUrl');
+        cfg.backend = backendKindFromName(_str(data, 'backend'));
+        cfg.lastHardcodedJarPath = _str(data, 'lastHardcodedJarPath');
+        cfg.hasSeenWelcome = _bool(data, 'hasSeenWelcome');
+        cfg.ignoredHardcoded = _strSet(data, 'ignoredHardcoded');
+        cfg.centerKind = _str(data, 'centerKind', 'mod');
+        cfg.centerPlatform = _str(data, 'centerPlatform', 'both');
+        cfg.centerCategory = _str(data, 'centerCategory');
+        cfg.centerVersion = _str(data, 'centerVersion');
+        cfg.centerLoader = _str(data, 'centerLoader');
+        cfg.centerSort = _str(data, 'centerSort', 'relevance');
+        cfg.modpackDownloadDir = _str(data, 'modpackDownloadDir');
+        cfg.gameCenterDownloadDir = _str(data, 'gameCenterDownloadDir');
+        cfg.resourceDownloadDir = _str(data, 'resourceDownloadDir');
+        cfg.modpackInstallDir = _str(data, 'modpackInstallDir');
+        cfg.glossarySort = _str(data, 'glossarySort', 'enAsc');
+        cfg.glossaryTypeFilter = _str(data, 'glossaryTypeFilter', 'all');
+        cfg.workshopFilter = _str(data, 'workshopFilter', 'all');
+        cfg.windowX = _double(data, 'windowX');
+        cfg.windowY = _double(data, 'windowY');
+        cfg.windowWidth = _double(data, 'windowWidth');
+        cfg.windowHeight = _double(data, 'windowHeight');
+        cfg.windowMaximized = _bool(data, 'windowMaximized');
+
+        final customGlossary = _str(data, 'glossaryPath');
+        if (customGlossary.isNotEmpty && File(customGlossary).existsSync()) {
+          cfg.glossaryPath = customGlossary;
+        }
+        // 自定义词库路径失效（被移动/删除）时回退到默认位置，
+        // 避免「更新/重装后词库看起来被重置」。
+        if (!File(cfg.glossaryPath).existsSync()) {
+          final def = defaultGlossaryPath(cfg.dataDir);
+          if (File(def).existsSync()) cfg.glossaryPath = def;
+        }
+
+        final e = cfg.engine;
+        // API Key 不再明文存 config.json：值只可能是占位符（新配置）
+        // 或老版本残留的明文（启动时由 ApiKeyStore.migrateLegacy 迁移）。
+        final rawKey = _str(data, 'openaiKey');
+        e.apiKey = rawKey == kKeyPlaceholder ? '' : rawKey;
+        e.baseUrl = _str(data, 'openaiBase', 'https://api.openai.com/v1');
+        e.model = _str(data, 'openaiModel', 'gpt-4o-mini');
+        e.temperature = _double(data, 'temperature', 0.3);
+        e.maxWorkers = _int(data, 'maxWorkers', 1);
+        e.timeoutSeconds = _int(data, 'timeoutSeconds', 120);
+        e.systemPrompt = _str(data, 'systemPrompt', defaultSystemPrompt);
+        e.targetLanguage = normalizeTargetLanguage(
+          _str(data, 'targetLanguage', kDefaultTargetLanguage),
+        );
+
+        e.ollamaHost = _str(data, 'ollamaHost', 'http://127.0.0.1:11434');
+        e.ollamaModel = _str(data, 'ollamaModel', 'qwen2.5:7b');
+        e.baiduAppid = _str(data, 'baiduAppid');
+        e.baiduSecret = _str(data, 'baiduSecret');
+        e.deeplKey = _str(data, 'deeplKey');
+        e.deeplFree = _bool(data, 'deeplFree', true);
+        e.myMemoryEmail = _str(data, 'myMemoryEmail');
+        e.useMyMemory = _bool(data, 'useMyMemory', true);
+        e.useMsEdge = _bool(data, 'useMsEdge');
+        e.useGoogle = _bool(data, 'useGoogle');
+
+        cfg.glossaryIgnore = _strSet(data, 'glossaryIgnore');
+      }
+    } catch (_) {
+      // JSON 完全损坏仍回退全部默认值，保证程序可启动。
+    }
+    cfg.glossary = loadGlossary(cfg.glossaryPath);
+    return cfg;
+  }
+
+  /// 保存配置。返回是否成功；失败不再无声无息（调用方可按需提示用户）。
+  /// 写入采用「先写 .tmp 再 rename」的原子替换，降低写一半崩溃导致 config
+  /// 损坏的概率。
+  bool saveConfig() {
+    try {
+      final data = {
+        'useFuzzy': useFuzzy,
+        'useCache': useCache,
+        'mergeBack': mergeBack,
+        'fuzzyTermMode': fuzzyTermMode,
+        'localizeBackToOriginal': localizeBackToOriginal,
+        'backupMode': backupMode,
+        'showPreview': showPreview,
+        'outputMode': outputMode,
+        'lastJarPath': lastJarPath,
+        'themeMode': themeMode,
+        'accentColor': accentColor,
+        'wallpaperPath': wallpaperPath,
+        'updateUrl': updateUrl,
+        'downloadUrl': downloadUrl,
+        'usageStatsEnabled': usageStatsEnabled,
+        'workshopInputDir': workshopInputDir,
+        'workshopOutputDir': workshopOutputDir,
+        'workshopInstanceDir': workshopInstanceDir,
+        'workshopMcVersion': workshopMcVersion,
+        'workshopTranslateMode': workshopTranslateMode,
+        'useTranslationMemory': useTranslationMemory,
+        'preflightSkipLocalized': preflightSkipLocalized,
+        'useContextPrompt': useContextPrompt,
+        'extraApiKeys': extraApiKeys.isEmpty ? '' : kKeyPlaceholder,
+        'useDualVerification': useDualVerification,
+        'verifyModel': verifyModel,
+        'verifyApiKey': verifyApiKey.isEmpty ? '' : kKeyPlaceholder,
+        'verifyBaseUrl': verifyBaseUrl,
+        'centerKind': centerKind,
+        'centerPlatform': centerPlatform,
+        'centerCategory': centerCategory,
+        'centerVersion': centerVersion,
+        'centerLoader': centerLoader,
+        'centerSort': centerSort,
+        'modpackDownloadDir': modpackDownloadDir,
+        'gameCenterDownloadDir': gameCenterDownloadDir,
+        'resourceDownloadDir': resourceDownloadDir,
+        'modpackInstallDir': modpackInstallDir,
+        'glossarySort': glossarySort,
+        'glossaryTypeFilter': glossaryTypeFilter,
+        'workshopFilter': workshopFilter,
+        'windowX': windowX,
+        'windowY': windowY,
+        'windowWidth': windowWidth,
+        'windowHeight': windowHeight,
+        'windowMaximized': windowMaximized,
+        'glossaryPath': glossaryPath,
+        'useBuiltinGlossary': useBuiltinGlossary,
+        'backend': backendKindName(backend),
+        // 占位符而非明文：真实 Key 在系统凭据库，config.json 可安全分享/同步。
+        'openaiKey': engine.apiKey.isEmpty ? '' : kKeyPlaceholder,
+        'openaiBase': engine.baseUrl,
+        'openaiModel': engine.model,
+        'temperature': engine.temperature,
+        'maxWorkers': engine.maxWorkers,
+        'timeoutSeconds': engine.timeoutSeconds,
+        'systemPrompt': engine.systemPrompt,
+        'targetLanguage': normalizeTargetLanguage(engine.targetLanguage),
+        'ollamaHost': engine.ollamaHost,
+        'ollamaModel': engine.ollamaModel,
+        'baiduAppid': engine.baiduAppid,
+        'baiduSecret': engine.baiduSecret,
+        'deeplKey': engine.deeplKey,
+        'deeplFree': engine.deeplFree,
+        'myMemoryEmail': engine.myMemoryEmail,
+        'useMyMemory': engine.useMyMemory,
+        'useMsEdge': engine.useMsEdge,
+        'useGoogle': engine.useGoogle,
+        'glossaryIgnore': glossaryIgnore.toList(),
+        'ignoredHardcoded': ignoredHardcoded.toList(),
+        'lastHardcodedJarPath': lastHardcodedJarPath,
+        'hasSeenWelcome': hasSeenWelcome,
+      };
+      final content = jsonEncode(data);
+      final target = File(configPath);
+      final tmp = File('$configPath.tmp');
+      try {
+        tmp.writeAsStringSync(content);
+        // Windows 上 rename 到已存在文件会失败，先删目标再改名为兜底。
+        if (target.existsSync()) target.deleteSync();
+        tmp.renameSync(configPath);
+        return true;
+      } catch (_) {
+        // 原子替换失败则退回直接写入，尽量保住用户设置。
+        try {
+          target.writeAsStringSync(content);
+          if (tmp.existsSync()) tmp.deleteSync();
+          return true;
+        } catch (_) {
+          return false;
+        }
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void persistGlossary() {
+    saveGlossary(glossaryPath, glossary);
+  }
+
+  /// 把「本次翻译学到的新词」增量并入「我的词库」。
+  /// 铁律：只添加词库中尚不存在的键；绝不覆盖用户手工维护/编辑过的词条，
+  /// 绝不清空或整体替换词库。返回实际新增条数。
+  /// 修复「翻译后 / 更新后词库被重置」——此前调用方直接
+  /// `cfg.glossary = result.mergedGlossary` 会整体替换，冲掉用户词条。
+  int mergeBackGlossary(Map<String, String> learned) {
+    var added = 0;
+    final idx = buildTermIndex(glossary);
+    learned.forEach((en, zh) {
+      final z = zh.trim();
+      if (z.isEmpty || en.trim().isEmpty) return;
+      final norm = normalizeTermKey(en);
+      // 归一化后已存在（含大小写 / 首尾空格变体）→ 不覆盖、也不新增重复键。
+      // 铁律不变：用户手工维护过的词条一律不动。
+      if (idx.containsKey(norm)) return;
+      final key = canonicalTermKey(en);
+      glossary[key] = z;
+      idx[norm] = key;
+      added++;
+    });
+    return added;
+  }
+}

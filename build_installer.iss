@@ -1,0 +1,81 @@
+; MC 模组工坊 - Inno Setup 打包脚本
+; 用法: ISCC.exe build_installer.iss
+; 注意: 只包含中文语言（本机无 English.isl）
+
+#define MyAppName "MC 模组工坊"
+#define MyAppVersion "1.5.1"
+#define MyAppPublisher "MC 模组工坊"
+#define MyAppExeName "mc_localizer_flutter.exe"
+; 合法 GUID（豆包 C2：旧值含非 hex 字符且末段 13 位，无法被系统识别）
+#define MyAppId "8E7C1B4A-2F5D-4A6B-9C3E-1B2C3D4E5F6A"
+
+[Setup]
+AppId={#MyAppId}
+AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppPublisher={#MyAppPublisher}
+; 卸载时显示的产品名（豆包 C2：属性页/卸载列表不再显示可执行文件名）
+AppVerName={#MyAppName} {#MyAppVersion}
+UninstallDisplayName={#MyAppName}
+; 免管理员安装：默认装到用户目录，不触发 UAC（豆包 C2）
+DefaultDirName={localappdata}\{#MyAppName}
+PrivilegesRequired=lowest
+; 仅 x64 架构（豆包 C2）
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+DefaultGroupName={#MyAppName}
+UninstallDisplayIcon={app}\{#MyAppExeName}
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+OutputDir=Output
+OutputBaseFilename=McWorkshop_Setup
+; 安装包图标与软件图标一致
+SetupIconFile=windows\runner\resources\app_icon.ico
+; 版本资源：Inno 默认不写 FileVersion，导致右键属性「版本号」空白，
+; 也让未签名的安装器在杀软/SmartScreen 眼里更可疑（豆包第五次复测实装项）
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductVersion={#MyAppVersion}
+VersionInfoProductName={#MyAppName}
+VersionInfoCompany={#MyAppPublisher}
+VersionInfoDescription={#MyAppName} Setup
+; 只包含中文，不显示语言选择框
+ShowLanguageDialog=no
+; 运行中覆盖：安装/卸载前**强制**关闭正在运行的旧版实例，不再弹窗让用户手动退出。
+; force = 静默结束占用 {app} 目录文件的进程；yes = 弹询问框（旧行为）。
+CloseApplications=force
+RestartApplications=no
+; 注意：这里刻意**不设置 AppMutex**。Inno 检测到 AppMutex 存在时，会先提示
+; 「程序正在运行，请关闭后重试」并阻塞安装——与"强制退出旧版"的目标冲突。
+; 单实例由应用自身 lib/core/instance_guard.dart 的互斥量保证，不依赖安装器。
+
+[Languages]
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+
+; 安装完成即建好默认目录，不必等首次启动。玩家在设置页改路径后，
+; 程序会自动创建新的目录（便携版无安装过程，同样由启动时代码创建）。
+[Dirs]
+Name: "{app}\downloads\mods"
+Name: "{app}\downloads\resourcepacks"
+Name: "{app}\downloads\shaderpacks"
+Name: "{app}\downloads\datapacks"
+Name: "{app}\modpacks"
+Name: "{app}\installed"
+
+[Files]
+Source: "build\windows\x64\runner\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; 通配收全所有插件 DLL（desktop_drop 等），避免新增插件时漏打
+Source: "build\windows\x64\runner\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "build\windows\x64\runner\Release\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
+
+[Icons]
+Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+
+[Tasks]
+; 默认勾选：不写 unchecked flag（Inno 7 的 Tasks 默认即选中）。
+; 注意：覆盖安装会沿用上次选择，只有卸载后全新安装才看得到默认态。
+Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务:"
+
+[Run]
+Filename: "{app}\{#MyAppExeName}"; Description: "运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent

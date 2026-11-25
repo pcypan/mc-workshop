@@ -1,0 +1,208 @@
+/// 磁盘游戏扫描：递归找 .minecraft、扁平列版本、去重、深度限制、序列化。
+/// 纯 Dart，注入临时目录，不碰真实磁盘。
+library;
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/launcher/game_scanner.dart';
+
+Directory _tmp(String tag) =>
+    Directory.systemTemp.createTempSync('gamescan_$tag');
+
+/// 造一个带若干版本的 .minecraft 根。
+String _makeRoot(String base, String name, List<String> versions) {
+  final root = '$base${Platform.pathSeparator}$name';
+  Directory(root).createSync(recursive: true);
+  for (final v in versions) {
+    final d = Directory(
+      '$root${Platform.pathSeparator}versions${Platform.pathSeparator}$v',
+    );
+    d.createSync(recursive: true);
+    File('${d.path}${Platform.pathSeparator}$v.json').writeAsStringSync('{}');
+  }
+  return root;
+}
+
+void main() {
+  test('递归扫描所选文件夹：找出嵌套两层的游戏根与全部版本', () {
+    final base = _tmp('nested');
+    addTearDown(() => base.deleteSync(recursive: true));
+    // 游戏根藏在 所选文件夹/游戏/整合包A/.minecraft 两层深处。
+    _makeRoot(
+      '${base.path}${Platform.pathSeparator}游戏${Platform.pathSeparator}整合包A',
+      '.minecraft',
+      ['1.20.1', '1.19.2'],
+    );
+
+    final found = scanGameVersions(base.path, skipDirNames: const {});
+    expect(found.length, 2);
+    expect(found.map((e) => e.id).toList()..sort(), ['1.19.2', '1.20.1']);
+    expect(found.every((e) => e.root.endsWith('.minecraft')), isTrue);
+    expect(found.every((e) => e.key.contains('|')), isTrue);
+  });
+
+  test('多个游戏根 + 同 id 去重：key 按 root|id 区分', () {
+    final base = _tmp('multi');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final r1 = _makeRoot(base.path, 'rootA', ['1.20.1']);
+    final r2 = _makeRoot(base.path, 'rootB', ['1.20.1']);
+
+    final found = scanGameVersions(base.path, skipDirNames: const {});
+    expect(found.length, 2); // 同版本 id 但不同根，算两条。
+    expect(found.map((e) => e.key).toSet().length, 2);
+    expect(found.any((e) => e.root == r1), isTrue);
+    expect(found.any((e) => e.root == r2), isTrue);
+  });
+
+  test('重复扫描同一路径不会产生重复条目', () {
+    final base = _tmp('dedupe');
+    addTearDown(() => base.deleteSync(recursive: true));
+    _makeRoot(base.path, 'r', ['1.20.1', '1.18.2']);
+
+    final a = scanGameVersions(base.path, skipDirNames: const {});
+    final b = scanGameVersions(base.path, skipDirNames: const {});
+    expect(a.map((e) => e.key).toSet().length, 2);
+    expect(a.map((e) => e.key).toSet(), b.map((e) => e.key).toSet());
+  });
+
+  test('maxDepth 限制递归深度：超深的游戏根扫不到', () {
+    final base = _tmp('depth');
+    addTearDown(() => base.deleteSync(recursive: true));
+    // 深 3 层：base/a/b/c/.minecraft
+    final deep =
+        '${base.path}${Platform.pathSeparator}a${Platform.pathSeparator}b${Platform.pathSeparator}c';
+    _makeRoot(deep, '.minecraft', ['1.20.1']);
+
+    expect(
+      scanGameVersions(base.path, maxDepth: 1, skipDirNames: const {}),
+      isEmpty,
+    );
+    expect(
+      scanGameVersions(base.path, maxDepth: 4, skipDirNames: const {}),
+      isNotEmpty,
+    );
+  });
+
+  test('跳过目录名生效：被跳过的分支不扫描', () {
+    final base = _tmp('skip');
+    addTearDown(() => base.deleteSync(recursive: true));
+    _makeRoot(
+      '${base.path}${Platform.pathSeparator}node_modules',
+      '.minecraft',
+      ['1.20.1'],
+    );
+    _makeRoot('${base.path}${Platform.pathSeparator}我的游戏', '.minecraft', [
+      '1.19.2',
+    ]);
+
+    final found = scanGameVersions(
+      base.path,
+      skipDirNames: const {'node_modules'},
+    );
+    expect(found.length, 1);
+    expect(found.first.id, '1.19.2');
+  });
+
+  test('空路径 / 不存在的路径返回空列表', () {
+    expect(scanGameVersions(''), isEmpty);
+    expect(
+      scanGameVersions('Z:${Platform.pathSeparator}__not_exist__'),
+      isEmpty,
+    );
+  });
+
+  test('GameScanEntry 序列化往返一致', () {
+    const e = GameScanEntry(
+      key: 'd:/mc/.minecraft|1.20.1',
+      root: 'D:/mc/.minecraft',
+      id: '1.20.1',
+      displayName: '原版 1.20.1',
+      mcVersion: '1.20.1',
+      loader: 'vanilla',
+      modsCount: 12,
+      launchable: true,
+    );
+    final json = e.toJson();
+    final back = GameScanEntry.fromJson(json);
+    expect(back.key, e.key);
+    expect(back.root, e.root);
+    expect(back.id, e.id);
+    expect(back.displayName, e.displayName);
+    expect(back.modsCount, 12);
+    expect(back.launchable, isTrue);
+    expect(back.isStar, isFalse);
+  });
+
+  test('收藏标记序列化往返一致', () {
+    const e = GameScanEntry(
+      key: 'k',
+      root: 'r',
+      id: '1.20.1',
+      displayName: 'n',
+      mcVersion: '1.20.1',
+      loader: 'forge',
+      modsCount: 0,
+      launchable: true,
+      isStar: true,
+    );
+    expect(GameScanEntry.fromJson(e.toJson()).isStar, isTrue);
+    // 老配置缺 isStar 键默认 false。
+    final json = e.toJson()..remove('isStar');
+    expect(GameScanEntry.fromJson(json).isStar, isFalse);
+    // copyWith 只改收藏，其它字段不变。
+    final flipped = e.copyWith(isStar: false);
+    expect(flipped.isStar, isFalse);
+    expect(flipped.loader, 'forge');
+    expect(flipped.key, 'k');
+  });
+
+  test('目录指纹：无变化时稳定，增版本后改变', () {
+    final tmp = Directory.systemTemp.createTempSync('scan_fp');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final versions = Directory('${tmp.path}${Platform.pathSeparator}versions')
+      ..createSync();
+    for (final id in ['1.20.1', '1.19.2']) {
+      final d = Directory('${versions.path}${Platform.pathSeparator}$id')
+        ..createSync();
+      File('${d.path}${Platform.pathSeparator}$id.json').writeAsStringSync('{}');
+    }
+    final fp1 = gameScanSignature(tmp.path, skipDirNames: const {});
+    expect(fp1, isNotEmpty);
+    expect(gameScanSignature(tmp.path, skipDirNames: const {}), fp1);
+
+    final added = Directory('${versions.path}${Platform.pathSeparator}1.18.1')
+      ..createSync();
+    File('${added.path}${Platform.pathSeparator}1.18.1.json')
+        .writeAsStringSync('{}');
+    final fp2 = gameScanSignature(tmp.path, skipDirNames: const {});
+    expect(fp2, isNot(fp1));
+    expect(gameScanSignature('Z:${Platform.pathSeparator}__not_exist__',
+        skipDirNames: const {}), isEmpty);
+  });
+
+  // 回归：顶层 isolate 包装函数必须在 Flutter binding 存在时能返回结果。
+  // 若把 Isolate.run 闭包内联进 State 方法，会捕获 this 里的
+  // WidgetsFlutterBinding（unsendable），真实应用表现为"扫描失败/报警"。
+  test('isolate 包装函数：扫描与指纹在 Flutter binding 下不抛 unsendable', () async {
+    final base = _tmp('iso');
+    addTearDown(() {
+      try {
+        base.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final root = _makeRoot(base.path, '.minecraft', ['1.20.1']);
+
+    final found = await scanGameVersionsInIsolate(base.path);
+    expect(found.length, 1);
+    expect(found.first.id, '1.20.1');
+    expect(found.first.root, root);
+
+    final sig = await gameScanSignatureInIsolate(base.path);
+    expect(sig, isNotEmpty);
+  });
+}

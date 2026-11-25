@@ -1,0 +1,114 @@
+/// PCL2 一键迁移探测：候选扫描、版本计数、去重、排序、整合包实例。
+/// 纯 Dart，注入临时目录，不碰真实磁盘。
+library;
+
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/launcher/pcl_import.dart';
+
+Directory _tmp(String tag) => Directory.systemTemp.createTempSync('pclimp_$tag');
+
+void _makeRoot(String root, List<String> versions, {bool mods = false}) {
+  Directory(root).createSync(recursive: true);
+  for (final v in versions) {
+    final d = Directory('$root${Platform.pathSeparator}versions${Platform.pathSeparator}$v');
+    d.createSync(recursive: true);
+    File('${d.path}${Platform.pathSeparator}$v.json').writeAsStringSync('{}');
+  }
+  if (mods) {
+    Directory('$root${Platform.pathSeparator}mods').createSync(recursive: true);
+  }
+}
+
+void main() {
+  test('扫描注入的游戏根：数出版本、标记 mods、带上来源标签', () {
+    final base = _tmp('scan');
+    addTearDown(() => base.deleteSync(recursive: true));
+    // APPDATA 注入为 base，模块会拼 base/.minecraft。
+    final rootA = '${base.path}${Platform.pathSeparator}.minecraft';
+    _makeRoot(rootA, ['1.20.1', '1.19.2', '1.18.2'], mods: true);
+
+    // 用 env 注入 APPDATA 指向 base，drives 传空避免扫真实盘符。
+    final found = discoverPclGameRoots(
+      env: {'APPDATA': base.path, 'USERPROFILE': base.path},
+      drives: const [],
+    );
+    final hit = found.where((r) => r.path == rootA).toList();
+    expect(hit, isNotEmpty);
+    expect(hit.first.instanceCount, 3);
+    expect(hit.first.hasMods, isTrue);
+    expect(hit.first.label, contains('AppData'));
+  });
+
+  test('识别 PCL2 instances 下的整合包独立实例', () {
+    final base = _tmp('packs');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final pcl2 = '${base.path}${Platform.pathSeparator}PCL2';
+    final pack = '$pcl2${Platform.pathSeparator}instances${Platform.pathSeparator}MyPack${Platform.pathSeparator}.minecraft';
+    _makeRoot(pack, ['1.20.1']);
+
+    final found = discoverPclGameRoots(
+      env: {},
+      drives: const [],
+      pclBases: [pcl2],
+    );
+    final hit = found.where((r) => r.path == pack).toList();
+    expect(hit, isNotEmpty);
+    expect(hit.first.instanceCount, 1);
+    expect(hit.first.label, '整合包实例 · MyPack');
+  });
+
+  test('无 versions 又无 launcher_profiles.json 的目录不算候选', () {
+    final base = _tmp('junk');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final junk = '${base.path}${Platform.pathSeparator}PCL2${Platform.pathSeparator}.minecraft';
+    Directory(junk).createSync(recursive: true);
+    Directory('$junk${Platform.pathSeparator}versions').createSync(recursive: true);
+    File('$junk${Platform.pathSeparator}versions${Platform.pathSeparator}1.20${Platform.pathSeparator}1.20.json')
+        .createSync(recursive: true);
+    // 版本目录里没有 <id>.json 本体（上面创建的是子目录里的文件，不算）。
+    File('$junk${Platform.pathSeparator}versions${Platform.pathSeparator}1.20${Platform.pathSeparator}1.20.json')
+        .deleteSync();
+    final found = discoverPclGameRoots(env: {}, drives: const []);
+    expect(found.any((r) => r.path == junk), isFalse);
+  });
+
+  test('launcher_profiles.json 存在即算候选（版本数为 0）', () {
+    final base = _tmp('profile');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final root = '${base.path}${Platform.pathSeparator}minecraft';
+    Directory(root).createSync(recursive: true);
+    File('$root${Platform.pathSeparator}launcher_profiles.json')
+        .writeAsStringSync('{}');
+    final found = discoverPclGameRoots(
+      preferred: root,
+      env: {},
+      drives: const [],
+    );
+    final hit = found.where((r) => r.path == root).toList();
+    expect(hit, isNotEmpty);
+    expect(hit.first.instanceCount, 0);
+  });
+
+  test('结果按版本数降序（preferred 除外）', () {
+    final base = _tmp('sort');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final appdata = '${base.path}${Platform.pathSeparator}roaming';
+    Directory(appdata).createSync(recursive: true);
+    final root = '$appdata${Platform.pathSeparator}.minecraft';
+    _makeRoot(root, ['1.20.1', '1.20', '1.19']);
+    final up = '${base.path}${Platform.pathSeparator}home';
+    Directory(up).createSync(recursive: true);
+    final root2 = '$up${Platform.pathSeparator}.minecraft';
+    _makeRoot(root2, ['1.18']);
+
+    final found = discoverPclGameRoots(
+      env: {'APPDATA': appdata, 'USERPROFILE': up},
+      drives: const [],
+    );
+    expect(found.length, 2);
+    expect(found.first.path, root, reason: '3 个版本应排在 1 个版本前');
+    expect(found.last.path, root2);
+  });
+}

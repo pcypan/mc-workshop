@@ -1,0 +1,356 @@
+/// .minecraft 目录定位与实例（`versions/<id>`）盘点。
+///
+/// 纯 Dart，供启动器 UI 与启动链路共用。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+
+/// 在独立 isolate 里盘点 versions/ 下的实例，避免点选版本时同步读 json + 列
+/// 模组目录占住 UI 线程。闭包写在顶层，只捕获 String 纯数据（不捕获 this）。
+Future<List<InstanceInfo>> scanInstancesInIsolate(String minecraftDir) =>
+    Isolate.run(() => scanInstances(minecraftDir));
+
+/// 一个已安装的游戏实例（`versions/<id>`）。
+class InstanceInfo {
+  final String id;
+  final String dir; // `versions/<id>` 绝对路径
+  final String jsonPath;
+  final String mcVersion;
+  final String loader; // vanilla / NeoForge / Forge / Fabric / Quilt / OptiFine
+  final String loaderVersion;
+  final String type; // release / snapshot / old_beta …
+  final int javaMajor; // json 声明需要的 Java 大版本，0 = 未声明
+  final bool hasClientJar;
+  final bool hasAssetIndex;
+  final int missingLibraries;
+  final int totalLibraries;
+  final int modsEnabled;
+  final int modsDisabled;
+  final int sizeBytes;
+  final DateTime? lastModified;
+  final bool isolatedMods; // mods 是否在 `versions/<id>`/mods
+
+  const InstanceInfo({
+    required this.id,
+    required this.dir,
+    required this.jsonPath,
+    required this.mcVersion,
+    required this.loader,
+    required this.loaderVersion,
+    required this.type,
+    required this.javaMajor,
+    required this.hasClientJar,
+    required this.hasAssetIndex,
+    required this.missingLibraries,
+    required this.totalLibraries,
+    required this.modsEnabled,
+    required this.modsDisabled,
+    required this.sizeBytes,
+    required this.lastModified,
+    required this.isolatedMods,
+  });
+
+  /// 是否具备启动的最低条件（缺库交给「补全」处理）。
+  bool get launchable => hasClientJar && hasAssetIndex && missingLibraries == 0;
+
+  String get displayName {
+    if (loader == 'vanilla') return '原版 $mcVersion';
+    final v = loaderVersion.isEmpty ? '' : ' $loaderVersion';
+    return '$loader$v · $mcVersion';
+  }
+}
+
+/// 目录探测结果：可能是 .minecraft 根，也可能是包含多个实例的 PCL 目录。
+class MinecraftDirProbe {
+  final String path;
+  final int instanceCount;
+  final bool looksLikeMinecraft;
+  const MinecraftDirProbe(this.path, this.instanceCount, this.looksLikeMinecraft);
+}
+
+/// 从一堆候选里挑出所有「像 .minecraft」的目录（含 versions 子目录即算）。
+///
+/// [preferred] 是用户已保存的路径，永远排第一。
+List<MinecraftDirProbe> discoverMinecraftDirs({String preferred = ''}) {
+  final env = Platform.environment;
+  final cands = <String>[];
+  void add(String p) {
+    final t = p.trim();
+    if (t.isEmpty) return;
+    if (!cands.contains(t)) cands.add(t);
+  }
+
+  if (preferred.isNotEmpty) add(preferred);
+  final appData = env['APPDATA'];
+  if (appData != null) add('$appData\\.minecraft');
+  final userProfile = env['USERPROFILE'];
+  if (userProfile != null) {
+    add('$userProfile\\.minecraft');
+    add('$userProfile\\Documents\\minecraft');
+  }
+  // PCL2 常见布局：<盘>:\PCL2\.minecraft、<盘>:\PCL\.minecraft
+  for (final drive in const ['C', 'D', 'E', 'F', 'G']) {
+    add('$drive:\\PCL2\\.minecraft');
+    add('$drive:\\PCL\\.minecraft');
+    add('$drive:\\.minecraft');
+    add('$drive:\\Minecraft\\.minecraft');
+  }
+  final out = <MinecraftDirProbe>[];
+  for (final c in cands) {
+    final d = Directory(c);
+    if (!d.existsSync()) continue;
+    final versions = Directory('$c${Platform.pathSeparator}versions');
+    final isMc = d
+        .listSync()
+        .any((e) => e is File && e.path.toLowerCase().endsWith('launcher_profiles.json'));
+    var count = 0;
+    if (versions.existsSync()) {
+      for (final e in versions.listSync()) {
+        if (e is! Directory) continue;
+        final name = e.path.split(Platform.pathSeparator).last;
+        if (File('${e.path}${Platform.pathSeparator}$name.json').existsSync()) {
+          count++;
+        }
+      }
+    }
+    if (isMc || count > 0 || versions.existsSync()) {
+      out.add(MinecraftDirProbe(c, count, isMc));
+    }
+  }
+  out.sort((a, b) {
+    if (a.path == preferred) return -1;
+    if (b.path == preferred) return 1;
+    return b.instanceCount.compareTo(a.instanceCount);
+  });
+  return out;
+}
+
+/// 扫描 versions/ 下所有可识别实例，按最后修改时间倒序。
+List<InstanceInfo> scanInstances(String minecraftDir) {
+  final sep = Platform.pathSeparator;
+  final versionsDir = Directory('$minecraftDir${sep}versions');
+  if (!versionsDir.existsSync()) return const [];
+  final out = <InstanceInfo>[];
+  for (final e in versionsDir.listSync()) {
+    if (e is! Directory) continue;
+    final name = e.path.split(sep).last;
+    final jsonPath = '${e.path}$sep$name.json';
+    final jf = File(jsonPath);
+    if (!jf.existsSync()) continue;
+    try {
+      out.add(_inspectInstance(minecraftDir, e.path, name, jf));
+    } catch (_) {
+      // 单个实例 json 损坏不应让整个列表不可用。
+      out.add(
+        InstanceInfo(
+          id: name,
+          dir: e.path,
+          jsonPath: jsonPath,
+          mcVersion: name,
+          loader: 'unknown',
+          loaderVersion: '',
+          type: 'unknown',
+          javaMajor: 0,
+          hasClientJar: false,
+          hasAssetIndex: false,
+          missingLibraries: 0,
+          totalLibraries: 0,
+          modsEnabled: 0,
+          modsDisabled: 0,
+          sizeBytes: 0,
+          lastModified: jf.lastModifiedSync(),
+          isolatedMods: false,
+        ),
+      );
+    }
+  }
+  out.sort((a, b) {
+    final ta = a.lastModified?.millisecondsSinceEpoch ?? 0;
+    final tb = b.lastModified?.millisecondsSinceEpoch ?? 0;
+    return tb.compareTo(ta);
+  });
+  return out;
+}
+
+InstanceInfo _inspectInstance(
+  String mcDir,
+  String dir,
+  String id,
+  File jsonFile,
+) {
+  final sep = Platform.pathSeparator;
+  final json = Map<String, dynamic>.from(
+    jsonDecode(jsonFile.readAsStringSync()) as Map,
+  );
+
+  // ---- 加载器识别：先看 id 命名，再看 libraries 坐标 ----
+  var loader = 'vanilla';
+  var loaderVersion = '';
+  final libNames = <String>[];
+  final rawLibs = json['libraries'];
+  if (rawLibs is List) {
+    for (final l in rawLibs) {
+      if (l is Map && l['name'] is String) libNames.add(l['name'] as String);
+    }
+  }
+  final lowerId = id.toLowerCase();
+  String? libVersionWhere(String prefix, List<String> patterns) {
+    for (final n in libNames) {
+      if (!n.startsWith(prefix)) continue;
+      for (final p in patterns) {
+        if (n.contains(p)) {
+          final parts = n.split(':');
+          if (parts.length >= 3) return parts[2];
+        }
+      }
+    }
+    return null;
+  }
+
+  if (lowerId.contains('neoforge') || libNames.any((n) => n.startsWith('net.neoforged'))) {
+    loader = 'NeoForge';
+    loaderVersion =
+        libVersionWhere('net.neoforged:neoforge:', const ['neoforge']) ??
+            _tailVersion(id, 'NeoForge');
+  } else if (lowerId.contains('forge') || libNames.any((n) => n.startsWith('net.minecraftforge:forge:'))) {
+    loader = 'Forge';
+    loaderVersion =
+        libVersionWhere('net.minecraftforge:forge:', const ['forge']) ??
+            _tailVersion(id, 'Forge');
+  } else if (lowerId.contains('quilt') || libNames.any((n) => n.startsWith('org.quiltmc'))) {
+    loader = 'Quilt';
+    loaderVersion = _versionOf(libNames, 'org.quiltmc:quilt-loader:');
+  } else if (lowerId.contains('fabric') || libNames.any((n) => n.startsWith('net.fabricmc'))) {
+    loader = 'Fabric';
+    loaderVersion = _versionOf(libNames, 'net.fabricmc:fabric-loader:');
+  } else if (lowerId.contains('optifine')) {
+    loader = 'OptiFine';
+    loaderVersion = _tailVersion(id, 'OptiFine');
+  }
+
+  // ---- 原版版本号：clientVersion 最可靠，其次从 id 里抠 x.y[.z] ----
+  var mcVersion = (json['clientVersion'] as String?) ?? '';
+  if (mcVersion.isEmpty) {
+    final m = RegExp(r'(\d+\.\d+(?:\.\d+)?)').firstMatch(id);
+    mcVersion = m?.group(1) ?? id;
+  }
+
+  final type = (json['type'] as String?) ?? 'release';
+  var javaMajor = 0;
+  final jv = json['javaVersion'];
+  if (jv is Map && jv['majorVersion'] is num) {
+    javaMajor = (jv['majorVersion'] as num).toInt();
+  }
+
+  // ---- 关键文件体检 ----
+  final jarId = (json['jar'] as String?) ?? id;
+  final clientJar = File('$mcDir${sep}versions$sep$jarId$sep$jarId.jar');
+  final assetIndexId = (json['assets'] as String?) ?? '';
+  final assetIndex = File(
+    '$mcDir${sep}assets${sep}indexes$sep$assetIndexId.json',
+  );
+
+  var missingLibs = 0;
+  final totalLibs = libNames.length;
+  // 这里不重复实现规则过滤，只做「libraries 根目录整体缺失」的粗判；
+  // 具体缺哪个 jar 由 LaunchPlan 在启动前精确统计。
+  final libsDir = Directory('$mcDir${sep}libraries');
+  if (!libsDir.existsSync()) missingLibs = -1;
+
+  // ---- mods 统计（版本隔离优先）----
+  final versionMods = Directory('$dir${sep}mods');
+  final globalMods = Directory('$mcDir${sep}mods');
+  final isolated = versionMods.existsSync();
+  final modsDir = isolated ? versionMods : globalMods;
+  var enabled = 0;
+  var disabled = 0;
+  if (modsDir.existsSync()) {
+    for (final f in modsDir.listSync()) {
+      if (f is! File) continue;
+      final n = f.path.split(sep).last.toLowerCase();
+      // 与 mod_manager.isDisabledName 同口径：包含 foo.jar.disabled.2
+      // 这类顺延备份，否则实例卡片的模组数会比实际少。
+      final isDisabled = RegExp(r'\.jar\.disabled(\.\d+)?$').hasMatch(n);
+      if (!isDisabled && !n.endsWith('.jar')) continue;
+      if (isDisabled) {
+        disabled++;
+      } else {
+        enabled++;
+      }
+    }
+  }
+
+  return InstanceInfo(
+    id: id,
+    dir: dir,
+    jsonPath: jsonFile.path,
+    mcVersion: mcVersion,
+    loader: loader,
+    loaderVersion: loaderVersion,
+    type: type,
+    javaMajor: javaMajor,
+    hasClientJar: clientJar.existsSync(),
+    hasAssetIndex: assetIndex.existsSync(),
+    missingLibraries: missingLibs < 0 ? totalLibs : 0,
+    totalLibraries: totalLibs,
+    modsEnabled: enabled,
+    modsDisabled: disabled,
+    // 目录体积统计需要递归遍历整个版本目录（mods / 存档 / 资源包可达数 GB），
+    // 实测每次点选版本都会触发，是「点版本卡顿」的主因，而该字段并无 UI 读取。
+    // 保留字段以兼容 JSON/调用方，恒填 0，不再做昂贵递归。
+    sizeBytes: 0,
+    lastModified: jsonFile.lastModifiedSync(),
+    isolatedMods: isolated,
+  );
+}
+
+/// 从 `group:artifact:version` 形式的库坐标里取 version。
+String _versionOf(List<String> names, String prefix) {
+  for (final n in names) {
+    if (!n.startsWith(prefix)) continue;
+    final parts = n.split(':');
+    if (parts.length > 2) return parts[2];
+  }
+  return '';
+}
+
+String _tailVersion(String id, String marker) {  final i = id.toLowerCase().indexOf(marker.toLowerCase());
+  if (i < 0) return '';
+  return id
+      .substring(i + marker.length)
+      .replaceAll(RegExp(r'^[_\-\s]+'), '')
+      .trim();
+}
+
+/// 实例的 mods 目录（版本隔离优先，与 PCL 行为一致）。
+String modsDirFor(String minecraftDir, InstanceInfo inst) {
+  final sep = Platform.pathSeparator;
+  final v = Directory('$minecraftDir${sep}versions$sep${inst.id}${sep}mods');
+  if (v.existsSync()) return v.path;
+  return '$minecraftDir${sep}mods';
+}
+
+/// 游戏中心下载某类资源的默认目录：装进该游戏版本目录。
+///
+/// 与 [modsDirFor] 略有不同——这里只要版本目录存在，就把新资源也放进版本目录
+/// （即使该类型子目录尚未创建），符合「游戏中心下载默认在该版本目录下」的预期；
+/// 版本目录不存在才回退到游戏根目录。
+String resourceDirForId(String minecraftDir, String instanceId, String subdir) {
+  if (minecraftDir.isEmpty) return '';
+  final sep = Platform.pathSeparator;
+  if (instanceId.isEmpty) return '$minecraftDir$sep$subdir';
+  final vSub = '$minecraftDir${sep}versions$sep$instanceId$sep$subdir';
+  // 用户手填的游戏目录可能指向网络盘/已拔出的移动盘/无权限目录：
+  // existsSync 在这些场景下会抛 FileSystemException，不能让它冒到下载流程。
+  try {
+    if (Directory(vSub).existsSync()) return vSub;
+    if (Directory('$minecraftDir${sep}versions$sep$instanceId').existsSync()) {
+      return vSub;
+    }
+  } catch (_) {
+    // 探测失败即按游戏根目录回退，不影响下载。
+  }
+  return '$minecraftDir$sep$subdir';
+}

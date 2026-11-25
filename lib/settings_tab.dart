@@ -1,0 +1,2130 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import '../core/about_info.dart';
+import '../core/api_key_store.dart';
+import '../core/api_presets.dart';
+import '../core/backend_factory.dart';
+import '../core/cancel_tasks.dart';
+import '../core/cancellable_isolate.dart';
+import '../core/config_backup.dart';
+import '../core/crash_logger.dart';
+import '../core/diagnostic_bundle.dart';
+import '../core/engines.dart';
+import '../core/glossary.dart';
+import '../core/snapshot_manager.dart';
+import '../core/target_language.dart';
+import '../core/update_checker.dart';
+import '../core/web_launcher.dart';
+import '../core/usage_stats.dart';
+import '../main.dart';
+import '../ui/theme.dart';
+import '../ui/widgets.dart';
+
+/// 强调色选项：(配置值, 显示名, 圆点颜色)。供设置页展示与测试断言复用。
+const List<({String value, String label, Color swatch})> kAccentOptions = [
+  (value: 'grass', label: '草绿', swatch: Color(0xFF4C8A2B)),
+  (value: 'blue', label: '湖蓝', swatch: Color(0xFF2F6FD0)),
+  (value: 'purple', label: '堇紫', swatch: Color(0xFF7B4FBF)),
+  (value: 'orange', label: '暖橙', swatch: Color(0xFFC97A33)),
+  (value: 'cyan', label: '青碧', swatch: Color(0xFF17877F)),
+];
+
+/// 设置 tab：后端选择 + 各后端参数 + 翻译选项
+/// 在独立 isolate 里删除历史快照（纯文件 IO，可发送 plan）。
+class SettingsTab extends StatefulWidget {
+  final AppConfig cfg;
+  final void Function(String) onLog;
+  final VoidCallback? onThemeChanged;
+
+  /// 打包诊断包时从主界面取最近运行日志（实时取，避免构造时的旧快照）。
+  final List<String> Function()? recentLogProvider;
+  const SettingsTab({
+    super.key,
+    required this.cfg,
+    required this.onLog,
+    this.onThemeChanged,
+    this.recentLogProvider,
+  });
+
+  @override
+  State<SettingsTab> createState() => _SettingsTabState();
+}
+
+class _SettingsTabState extends State<SettingsTab> {
+  late final TextEditingController _keyCtl;
+  late final TextEditingController _baseCtl;
+  late final TextEditingController _modelCtl;
+  late final TextEditingController _tempCtl;
+  late final TextEditingController _workersCtl;
+  late final TextEditingController _timeoutCtl;
+  late final TextEditingController _rpmCtl;
+  late final TextEditingController _retriesCtl;
+  late final TextEditingController _promptCtl;
+  String _targetLanguage = kDefaultTargetLanguage;
+  late final TextEditingController _ollamaHostCtl;
+  late final TextEditingController _ollamaModelCtl;
+  late final TextEditingController _baiduAppidCtl;
+  late final TextEditingController _baiduSecretCtl;
+  late final TextEditingController _deeplKeyCtl;
+  late final TextEditingController _myMemoryEmailCtl;
+  late final TextEditingController _updateUrlCtl;
+  late final TextEditingController _downloadUrlCtl;
+  late final TextEditingController _gameCenterDirCtl;
+  late final TextEditingController _resourceDirCtl;
+  late final TextEditingController _modpackDownloadDirCtl;
+  late final TextEditingController _modpackInstallDirCtl;
+  bool _checkingUpdate = false;
+  bool _verifyingInstaller = false;
+  String _updateResult = '';
+  String _officialSha256 = ''; // 检查更新时从 version.json 读取的官方安装包哈希
+  Sha256CheckResult? _lastShaCheck; // 最近一次校验结果，决定失败时展示哪个降级入口
+  String _portableUrl = kPortableDownloadUrl; // 便携版下载页，检查更新后可由 version.json 覆盖
+
+  /// 使用教程是否展开（默认收起，避免设置页过长）。
+  bool _showGuide = false;
+
+  /// 当前 OpenAI 兼容接口预设（由已保存的地址/模型反推）。
+  late String _apiPreset;
+
+  /// 快照清理计划（进入设置页时扫描一次）。
+  SnapshotCleanupPlan _snapPlan = const SnapshotCleanupPlan();
+  String _snapResult = '';
+  bool _cleaning = false;
+
+  /// 可取消的快照清理任务；取消时真 kill isolate。
+  CancellableTask<dynamic>? _cleanTask;
+
+  /// 匿名使用统计：当前去重设备数（进入设置页/点刷新时读取）。
+  int? _usageCount;
+  bool _usageLoading = false;
+  String _usageResult = '';
+
+  /// 配置备份/导入的就地结果（持久、非阻塞，区别于瞬时 SnackBar）。
+  String _configBackupResult = '';
+  bool _configBackupOk = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.cfg.engine;
+    _keyCtl = TextEditingController(text: e.apiKey);
+    _baseCtl = TextEditingController(text: e.baseUrl);
+    _modelCtl = TextEditingController(text: e.model);
+    _apiPreset = presetIdFromUrlAndModel(e.baseUrl, e.model);
+    _tempCtl = TextEditingController(text: e.temperature.toString());
+    _workersCtl = TextEditingController(text: e.maxWorkers.toString());
+    _timeoutCtl = TextEditingController(text: e.timeoutSeconds.toString());
+    _rpmCtl = TextEditingController(text: e.requestsPerMinute.toString());
+    _retriesCtl = TextEditingController(text: e.maxRetries.toString());
+    _promptCtl = TextEditingController(text: e.systemPrompt);
+    _targetLanguage = normalizeTargetLanguage(e.targetLanguage);
+    _ollamaHostCtl = TextEditingController(text: e.ollamaHost);
+    _ollamaModelCtl = TextEditingController(text: e.ollamaModel);
+    _baiduAppidCtl = TextEditingController(text: e.baiduAppid);
+    _baiduSecretCtl = TextEditingController(text: e.baiduSecret);
+    _deeplKeyCtl = TextEditingController(text: e.deeplKey);
+    _myMemoryEmailCtl = TextEditingController(text: e.myMemoryEmail);
+    _updateUrlCtl = TextEditingController(text: widget.cfg.updateUrl);
+    _downloadUrlCtl = TextEditingController(text: widget.cfg.downloadUrl);
+    // 输入框直接显示解析后的实际路径：即使没经过 main 的物化（如测试或
+    // 老配置），也不会是一片空白；玩家看到的就是当前生效的默认值。
+    final cfg = widget.cfg;
+    _gameCenterDirCtl = TextEditingController(
+      text: cfg.gameCenterDownloadDir.trim().isEmpty
+          ? '${cfg.dataDir}${Platform.pathSeparator}.minecraft'
+          : cfg.gameCenterDownloadDir,
+    );
+    _resourceDirCtl = TextEditingController(
+      text: cfg.resourceDownloadRoot(),
+    );
+    _modpackDownloadDirCtl = TextEditingController(
+      text: cfg.modpackDownloadRoot(),
+    );
+    _modpackInstallDirCtl = TextEditingController(
+      text: cfg.modpackInstallRoot(),
+    );
+    _refreshSnapshotPlan();
+    _refreshUsageCount();
+  }
+
+  Future<void> _refreshUsageCount() async {
+    setState(() => _usageLoading = true);
+    try {
+      final n = await fetchUsageCount();
+      if (!mounted) return;
+      setState(() {
+        _usageCount = n;
+        _usageResult = '';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _usageResult = '读取失败：$e');
+    } finally {
+      if (mounted) setState(() => _usageLoading = false);
+    }
+  }
+
+  void _toggleUsageStats(bool value) {
+    setState(() => widget.cfg.usageStatsEnabled = value);
+    widget.cfg.saveConfig();
+    widget.onLog(value ? '已开启匿名使用统计' : '已关闭匿名使用统计');
+  }
+
+  void _refreshSnapshotPlan() {
+    try {
+      _snapPlan = planSnapshotCleanup(widget.cfg.dataDir);
+    } catch (_) {
+      _snapPlan = const SnapshotCleanupPlan();
+    }
+  }
+
+  Future<void> _cleanSnapshots() async {
+    if (_snapPlan.isEmpty) return;
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清理历史备份', style: TextStyle(fontSize: 15)),
+        content: Text(
+          '将永久删除 ${_snapPlan.toDelete.length} 个历史备份，释放 '
+          '${formatSnapshotBytes(_snapPlan.freedBytes)}。\n'
+          '此操作不可恢复，确定继续吗？',
+          style: const TextStyle(fontSize: 12.5, height: 1.7),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确定清理'),
+          ),
+        ],
+      ),
+    );
+    if (r != true || !mounted) return;
+    setState(() => _cleaning = true);
+    try {
+      final task = await cleanSnapshotsCancellable(_snapPlan);
+      _cleanTask = task;
+      final n = await task.future;
+      if (!mounted) return;
+      _snapResult =
+          '已清理 $n 个历史备份，释放 '
+          '${formatSnapshotBytes(_snapPlan.freedBytes)}';
+      widget.onLog(_snapResult);
+      _refreshSnapshotPlan();
+    } on IsolateCancelled {
+      // kill 可能发生在删了一部分之后，重新扫描反映真实状态。
+      _snapResult = '清理已取消';
+      _refreshSnapshotPlan();
+    } catch (e) {
+      _snapResult = '清理失败：$e';
+      widget.onLog(_snapResult);
+    } finally {
+      _cleanTask?.dispose();
+      _cleanTask = null;
+      if (mounted) setState(() => _cleaning = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    // 离开设置页时把最后的输入落盘，避免防抖未触发就丢失。
+    _saveDebounce?.cancel();
+    if (mounted) _syncFields(strictNumbers: true);
+    widget.cfg.saveConfig();
+    for (final c in [
+      _keyCtl,
+      _baseCtl,
+      _modelCtl,
+      _tempCtl,
+      _workersCtl,
+      _timeoutCtl,
+      _rpmCtl,
+      _retriesCtl,
+      _promptCtl,
+      _ollamaHostCtl,
+      _ollamaModelCtl,
+      _baiduAppidCtl,
+      _baiduSecretCtl,
+      _deeplKeyCtl,
+      _myMemoryEmailCtl,
+      _updateUrlCtl,
+      _downloadUrlCtl,
+      _gameCenterDirCtl,
+      _resourceDirCtl,
+      _modpackDownloadDirCtl,
+      _modpackInstallDirCtl,
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  /// 强调色色块：选中态加外圈 + 勾选图标，切换后重建 MaterialApp 即时生效。
+  Widget _accentChip(String value, String label, Color swatch) {
+    final selected = widget.cfg.accentColor == value;
+    return InkWell(
+      borderRadius: BorderRadius.circular(20),
+      onTap: () {
+        if (selected) return;
+        setState(() => widget.cfg.accentColor = value);
+        widget.cfg.saveConfig();
+        widget.onLog('强调色已切换为：$label');
+        widget.onThemeChanged?.call();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected
+              ? swatch.withValues(alpha: 0.12)
+              : Theme.of(context).cardTheme.color,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? swatch : swatch.withValues(alpha: 0.35),
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 13,
+              height: 13,
+              decoration: BoxDecoration(
+                color: swatch,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white.withValues(alpha: 0.5)),
+              ),
+            ),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                color: selected ? swatch : null,
+                fontWeight: selected ? FontWeight.w600 : null,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickWallpaper() async {
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: '选择壁纸图片',
+      type: FileType.custom,
+      allowedExtensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'],
+    );
+    if (result == null || result.files.single.path == null) return;
+    setState(() => widget.cfg.wallpaperPath = result.files.single.path!);
+    widget.cfg.saveConfig();
+    widget.onLog('已设置壁纸：${widget.cfg.wallpaperPath}');
+    widget.onThemeChanged?.call();
+  }
+
+  /// 打开崩溃日志所在目录（userdata/logs），让用户查看历史崩溃记录。
+  Future<void> _openCrashLogs() async {
+    final logPath = currentCrashLogPath;
+    final dir = logPath.isEmpty
+        ? '${widget.cfg.dataDir}${Platform.pathSeparator}logs'
+        : File(logPath).parent.path;
+    final d = Directory(dir);
+    if (!d.existsSync()) {
+      widget.onLog('还没有崩溃日志目录：程序至今未发生未捕获异常');
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('暂无崩溃日志，说明运行很稳定')));
+      return;
+    }
+    try {
+      await Process.start('explorer', [dir]);
+    } catch (e) {
+      widget.onLog('打开日志目录失败：$e');
+    }
+  }
+
+  /// 把当前会话的崩溃日志另存到用户指定位置，方便反馈问题时附上。
+  Future<void> _exportCrashLog() async {
+    final logPath = currentCrashLogPath;
+    if (logPath.isEmpty || !File(logPath).existsSync()) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('暂无崩溃日志可导出')));
+      return;
+    }
+    try {
+      final dest = await FilePicker.platform.saveFile(
+        dialogTitle: '导出崩溃日志',
+        fileName: 'MC模组工坊_崩溃日志.txt',
+      );
+      if (dest == null) return;
+      await File(logPath).copy(dest);
+      widget.onLog('崩溃日志已导出：$dest');
+    } catch (e) {
+      widget.onLog('导出崩溃日志失败：$e');
+    }
+  }
+
+  /// 一键打包诊断信息：脱敏配置 + 最近崩溃日志 + 实例/Mod 清单。
+  Future<void> _packDiagnostic() async {
+    final result = buildDiagnosticBundle(
+      widget.cfg,
+      options: DiagnosticBundleOptions(
+        recentLog: widget.recentLogProvider?.call() ?? const [],
+      ),
+    );
+    widget.onLog(result.message);
+    if (!mounted) return;
+    if (!result.ok) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(result.message)));
+      return;
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.message),
+        action: SnackBarAction(
+          label: '打开目录',
+          onPressed: () async {
+            try {
+              final dir = File(result.path).parent.path;
+              await Process.start('explorer', [dir]);
+            } catch (_) {}
+          },
+        ),
+      ),
+    );
+  }
+
+  /// 备份配置到用户指定位置（已脱敏，API Key 不写入备份）。
+  Future<void> _backupConfig() async {
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    final stamp =
+        '${now.year}${two(now.month)}${two(now.day)}_'
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+    final dest = await FilePicker.platform.saveFile(
+      dialogTitle: '备份配置（API Key 已脱敏，可安全分享）',
+      fileName: 'MC模组工坊_配置备份_$stamp.zip',
+      type: FileType.custom,
+      allowedExtensions: ['zip'],
+    );
+    if (dest == null) return;
+    final r = exportConfigBackup(
+      widget.cfg,
+      options: ConfigBackupOptions(outputPath: dest),
+    );
+    widget.onLog(r.message);
+    _showConfigResult(r.message, r.ok);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(r.message),
+        action: r.ok
+            ? SnackBarAction(
+                label: '打开目录',
+                onPressed: () async {
+                  try {
+                    await Process.start('explorer', [File(r.path).parent.path]);
+                  } catch (_) {}
+                },
+              )
+            : null,
+      ),
+    );
+  }
+
+  /// 从备份 zip 恢复配置：先预览清单并确认，覆盖前自动留 .before_import 备份。
+  Future<void> _importConfig() async {
+    final picked = await FilePicker.platform.pickFiles(
+      dialogTitle: '选择配置备份 zip',
+      type: FileType.custom,
+      allowedExtensions: ['zip'],
+    );
+    if (picked == null || picked.files.single.path == null) return;
+    final path = picked.files.single.path!;
+    final preview = inspectConfigBackup(path, widget.cfg.dataDir);
+    if (!preview.ok) {
+      widget.onLog('无法导入配置备份：${preview.message}');
+      _showConfigResult('无法导入：${preview.message}', false);
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认导入配置备份'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '将恢复以下文件：',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              ...preview.entries.map(
+                (e) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  child: Text(
+                    '• ${e.name}（${(e.size / 1024).toStringAsFixed(0)} KB）'
+                    '${e.overwrites ? ' — 覆盖现有文件（会自动备份）' : ' — 新建'}',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                '覆盖前会自动生成 .before_import_* 备份；导入后需重启生效。'
+                '配置备份已脱敏、不含 API Key，恢复后需在设置页重新填写密钥。',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认导入'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final r = importConfigBackup(path, widget.cfg);
+    widget.onLog(r.message);
+    _showConfigResult(r.message, r.ok);
+  }
+
+  void _showConfigResult(String msg, bool ok) {
+    if (!mounted) return;
+    setState(() {
+      _configBackupResult = msg;
+      _configBackupOk = ok;
+    });
+  }
+
+  Widget _configResultCard() {
+    if (_configBackupResult.isEmpty) return const SizedBox.shrink();
+    final c = McColors.of(context);
+    final color = _configBackupOk ? c.grass : c.red;
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.07),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            _configBackupOk ? Icons.check_circle_outline : Icons.error_outline,
+            size: 15,
+            color: color,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              _configBackupResult,
+              style: TextStyle(fontSize: 12, color: color, height: 1.6),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 把文本框内容同步回 cfg。字符串即时写；数字仅在可解析时写回，
+  /// 避免用户删空/输入中间态时被默认值打断（同资源搜索的防打断原则）。
+  void _syncFields({bool strictNumbers = false}) {
+    final e = widget.cfg.engine;
+    e.apiKey = _keyCtl.text.trim();
+    e.baseUrl = _baseCtl.text.trim().isEmpty
+        ? 'https://api.openai.com/v1'
+        : _baseCtl.text.trim();
+    e.model = _modelCtl.text.trim().isEmpty
+        ? 'gpt-4o-mini'
+        : _modelCtl.text.trim();
+    final temp = double.tryParse(_tempCtl.text.trim());
+    if (temp != null || !strictNumbers) e.temperature = temp ?? 0.3;
+    final workers = int.tryParse(_workersCtl.text.trim());
+    if (workers != null || !strictNumbers) e.maxWorkers = workers ?? 1;
+    final timeout = int.tryParse(_timeoutCtl.text.trim());
+    if (timeout != null || !strictNumbers) e.timeoutSeconds = timeout ?? 120;
+    final rpm = int.tryParse(_rpmCtl.text.trim());
+    if (rpm != null || !strictNumbers) {
+      e.requestsPerMinute = rpm == null ? 0 : (rpm < 0 ? 0 : rpm);
+    }
+    final retries = int.tryParse(_retriesCtl.text.trim());
+    if (retries != null || !strictNumbers) {
+      e.maxRetries = retries == null ? 2 : (retries < 0 ? 0 : retries);
+    }
+    e.systemPrompt = _promptCtl.text.trim().isEmpty
+        ? defaultSystemPrompt
+        : _promptCtl.text.trim();
+    e.targetLanguage = normalizeTargetLanguage(_targetLanguage);
+    e.ollamaHost = _ollamaHostCtl.text.trim().isEmpty
+        ? 'http://127.0.0.1:11434'
+        : _ollamaHostCtl.text.trim();
+    e.ollamaModel = _ollamaModelCtl.text.trim().isEmpty
+        ? 'qwen2.5:7b'
+        : _ollamaModelCtl.text.trim();
+    e.baiduAppid = _baiduAppidCtl.text.trim();
+    e.baiduSecret = _baiduSecretCtl.text.trim();
+    e.deeplKey = _deeplKeyCtl.text.trim();
+    e.myMemoryEmail = _myMemoryEmailCtl.text.trim();
+    widget.cfg.updateUrl = _updateUrlCtl.text.trim().isEmpty
+        ? kDefaultUpdateUrl
+        : _updateUrlCtl.text.trim();
+    widget.cfg.downloadUrl = _downloadUrlCtl.text.trim();
+    widget.cfg.gameCenterDownloadDir = _gameCenterDirCtl.text.trim();
+    widget.cfg.resourceDownloadDir = _resourceDirCtl.text.trim();
+    widget.cfg.modpackDownloadDir = _modpackDownloadDirCtl.text.trim();
+    widget.cfg.modpackInstallDir = _modpackInstallDirCtl.text.trim();
+  }
+
+  Timer? _saveDebounce;
+
+  /// 落盘：先严格写凭据库（回读确认），成功才把 config.json 写成占位符。
+  /// 凭据失败时**不写 config**，保留原配置（可能是明文），并明确告警，
+  /// 杜绝「占位符已落盘、凭据库没写进去」导致 Key 两头丢。
+  void _persist({bool syncText = true}) {
+    if (syncText) _syncFields(strictNumbers: true);
+    // 玩家改完默认路径后立刻建好目录，不必手动创建。
+    widget.cfg.ensureDefaultDownloadDirs();
+    unawaited(_persistSecurely());
+  }
+
+  Future<void> _persistSecurely() async {
+    bool keysOk;
+    try {
+      keysOk = await saveApiKeys(widget.cfg);
+    } catch (_) {
+      keysOk = false;
+    }
+    if (!mounted) return;
+    if (!keysOk) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('API Key 未能写入系统凭据库，本次密钥未保存。请检查凭据服务后重试，勿关闭程序。'),
+          duration: Duration(seconds: 8),
+        ),
+      );
+      return; // 不写 config.json：避免 Key 被占位符覆盖后两头丢
+    }
+    final ok = widget.cfg.saveConfig();
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('设置保存失败，请检查数据目录是否可写')));
+    }
+  }
+
+  /// 文本框防抖落盘：300ms 内的连续输入合并为一次写盘。
+  void _schedulePersist() {
+    _saveDebounce?.cancel();
+    _saveDebounce = Timer(const Duration(milliseconds: 300), () {
+      if (!mounted) return;
+      _persist();
+    });
+  }
+
+  /// 一条路径配置：输入框 + 浏览 + 恢复默认。
+  /// [defaultValue] 是恢复按钮要填回的内置默认路径（可为空串）。
+  Widget _pathRow(
+    TextEditingController ctl,
+    String label,
+    String defaultHint,
+    void Function(String value) apply, {
+    String defaultValue = '',
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: ctl,
+              onChanged: (v) {
+                apply(v);
+                _schedulePersist();
+              },
+              decoration: InputDecoration(
+                labelText: label,
+                hintText: defaultHint,
+                border: const OutlineInputBorder(),
+                isDense: true,
+              ),
+              style: TextStyle(fontSize: 11.5, color: McColors.of(context).text),
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            tooltip: '浏览选择文件夹',
+            icon: const Icon(Icons.folder_open_outlined, size: 18),
+            onPressed: () async {
+              final dir = await FilePicker.platform.getDirectoryPath(
+                dialogTitle: '选择$label',
+              );
+              if (dir == null || !mounted) return;
+              ctl.text = dir;
+              apply(dir);
+              _persist();
+            },
+          ),
+          IconButton(
+            tooltip: '恢复默认路径',
+            icon: const Icon(Icons.restore, size: 18),
+            onPressed: () {
+              // 恢复成内置默认路径，而不是留空白——与首次安装后的显示一致。
+              ctl.text = defaultValue;
+              apply(defaultValue);
+              _persist();
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 下载与默认路径区块：四项均为可覆盖的默认值。
+  Widget _downloadPathsBlock() {
+    final cfg = widget.cfg;
+    // 游戏中心恢复默认 = 物化时填的游戏根目录；被清空则回退到数据目录下 .minecraft。
+    final gameRootDefault = cfg.gameCenterDownloadDir.trim().isEmpty
+        ? '${cfg.dataDir}${Platform.pathSeparator}.minecraft'
+        : cfg.gameCenterDownloadDir;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          '下载与默认路径',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          '下面是各场景的默认路径，首次安装已自动填好，可随时改成自己的目录。'
+          '游戏中心在游戏根目录下按版本隔离；资源获取放安装路径下 downloads/<类型>；'
+          '整合包下载放 modpacks，安装放 installed。点右侧图标可浏览文件夹或恢复默认。',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        _pathRow(
+          _gameCenterDirCtl,
+          '游戏中心下载根目录',
+          '游戏根目录下按版本隔离',
+          (v) => cfg.gameCenterDownloadDir = v.trim(),
+          defaultValue: gameRootDefault,
+        ),
+        _pathRow(
+          _resourceDirCtl,
+          '资源获取下载根目录',
+          cfg.resourceDownloadRoot(),
+          (v) => cfg.resourceDownloadDir = v.trim(),
+          defaultValue: cfg.resourceDownloadRoot(),
+        ),
+        _pathRow(
+          _modpackDownloadDirCtl,
+          '整合包下载目录',
+          cfg.modpackDownloadRoot(),
+          (v) => cfg.modpackDownloadDir = v.trim(),
+          defaultValue: cfg.modpackDownloadRoot(),
+        ),
+        _pathRow(
+          _modpackInstallDirCtl,
+          '整合包安装目录',
+          cfg.modpackInstallRoot(),
+          (v) => cfg.modpackInstallDir = v.trim(),
+          defaultValue: cfg.modpackInstallRoot(),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _openUrl(String url) async {
+    if (!isHttpUrl(url)) {
+      widget.onLog('打开链接失败：不是有效的 http(s) 地址');
+      return;
+    }
+    await openWebUrl(url);
+  }
+
+  Future<void> _checkUpdate() async {
+    // 用户没填时用内置默认地址（开箱即用）。
+    var url = _updateUrlCtl.text.trim();
+    if (url.isEmpty) url = kDefaultUpdateUrl;
+    if (url.isEmpty) {
+      setState(
+        () => _updateResult =
+            '尚未配置更新地址。可填一个返回纯 JSON 的直链，'
+            '例如自己 GitHub 公开仓库的 raw 链接；'
+            'version.json 格式见本页说明。或直接从上方「打开下载页」获取最新版。',
+      );
+      return;
+    }
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
+      setState(() => _updateResult = '地址需以 http:// 或 https:// 开头');
+      return;
+    }
+    // 地址随设置一起持久化，避免每次重新输入。
+    widget.cfg.updateUrl = url;
+    widget.cfg.saveConfig();
+    setState(() {
+      _checkingUpdate = true;
+      _updateResult = '正在检查更新…';
+    });
+    try {
+      final info = await checkForUpdate(url, kAppVersionShort);
+      if (!mounted) return;
+      setState(() {
+        _officialSha256 = info?.sha256 ?? '';
+        _lastShaCheck = null;
+        _updateResult = info == null
+            ? '✅ 已是最新版本（v$kAppVersionShort）'
+            : '🆕 发现新版本 v${info.version}'
+                  '${info.notes.isNotEmpty ? '\n${info.notes}' : ''}'
+                  '${info.url.isNotEmpty ? '\n下载地址：${info.url}' : ''}'
+                  '${info.sha256.isNotEmpty ? '\n官方 SHA256：${info.sha256}\n（下载后可用下方「校验安装包」核对完整性）' : ''}';
+        // 发现新版本且 version.json 提供了下载地址时，自动填入下载页输入框，
+        // 让「打开下载页」一键可用，无需用户手动复制 URL。
+        if (info != null && info.url.isNotEmpty) {
+          _downloadUrlCtl.text = info.url;
+          widget.cfg.downloadUrl = info.url;
+          widget.cfg.saveConfig();
+        }
+        // version.json 可单独指定便携版下载页；没有就用内置常量。
+        if (info != null && info.portableUrl.isNotEmpty) {
+          _portableUrl = info.portableUrl;
+        }
+      });
+      widget.onLog(info == null ? '检查更新：已是最新' : '检查更新：发现 v${info.version}');
+    } catch (e) {
+      if (!mounted) return;
+      final msg = e.toString();
+      setState(() => _updateResult = '检查失败：$msg\n（请确认地址可访问且返回 version.json）');
+      widget.onLog('检查更新失败：$msg');
+    } finally {
+      if (mounted) setState(() => _checkingUpdate = false);
+    }
+  }
+
+  /// 选择本地安装包并与 version.json 提供的官方 SHA256 比对。
+  Future<void> _verifyInstaller() async {
+    if (_officialSha256.isEmpty) {
+      setState(
+        () => _updateResult =
+            '尚未获取官方 SHA256。请先点「检查更新」，确认 version.json 含 sha256 字段后再校验。',
+      );
+      return;
+    }
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['exe'],
+      dialogTitle: '选择已下载的安装包',
+    );
+    final path = result?.files.single.path;
+    if (path == null) return;
+    setState(() {
+      _verifyingInstaller = true;
+      _updateResult = '正在计算安装包 SHA256…';
+    });
+    try {
+      final check = await verifyInstallerSha256(path, _officialSha256);
+      if (!mounted) return;
+      final name = result!.files.single.name;
+      setState(() {
+        _lastShaCheck = check;
+        _updateResult = formatSha256CheckMessage(
+          check,
+          fileName: name,
+          officialSha256: _officialSha256,
+          downloadUrl: _downloadUrlCtl.text.trim().isEmpty
+              ? kDefaultDownloadUrl
+              : _downloadUrlCtl.text.trim(),
+        );
+      });
+      widget.onLog('安装包校验：${check.name} · $name');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _updateResult = '校验失败：$e');
+      widget.onLog('安装包校验失败：$e');
+    } finally {
+      if (mounted) setState(() => _verifyingInstaller = false);
+    }
+  }
+
+  /// 「关于」区块：品牌 + 一站式定位 + 版本 + 活跃维护信号 + 更新日志入口。
+  Widget _aboutBlock(BuildContext context) {
+    final glossaryCounts = glossarySourceCounts(
+      widget.cfg.glossary,
+      ignore: widget.cfg.glossaryIgnore,
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest
+            .withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Theme.of(context).dividerColor.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const McBrandMark(size: 40),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      kAppName,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.green.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        'v$kAppVersionShort',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          color: Colors.green,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 5),
+                const Text(
+                  kAppTagline,
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  kAppPositioning,
+                  style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _aboutChip(
+                      icon: Icons.event_available,
+                      label: '最后更新 $kLastUpdated',
+                    ),
+                    _aboutChip(icon: Icons.verified, label: '持续维护中'),
+                    ActionChip(
+                      avatar: const Icon(Icons.history, size: 15),
+                      label: const Text(
+                        '更新日志',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                      onPressed: _showChangelog,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  kCommunityCredits,
+                  style: TextStyle(fontSize: 10.5, color: Colors.grey),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '当前词库：基础内置 ${glossaryCounts.baseBuiltin} · '
+                  'CFPA ${glossaryCounts.cfpaBuiltin} · '
+                  '合并去重 ${glossaryCounts.mergedBuiltin} · '
+                  '我的 ${glossaryCounts.user} · '
+                  '生效 ${glossaryCounts.effective} 条',
+                  style: const TextStyle(fontSize: 10.5, color: Colors.grey),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _aboutChip({required IconData icon, required String label}) {
+    return Chip(
+      avatar: Icon(icon, size: 15),
+      label: Text(label, style: const TextStyle(fontSize: 11.5)),
+      visualDensity: VisualDensity.compact,
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    );
+  }
+
+  /// 使用教程：可折叠分组，覆盖各模块及推荐的汉化工作流。
+  /// 默认收起，避免把设置页撑得过长。
+  Widget _guideBlock(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest
+            .withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: Theme.of(context).dividerColor.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(12)),
+            onTap: () => setState(() => _showGuide = !_showGuide),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.school_outlined,
+                    size: 19,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      '使用教程',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    _showGuide ? '收起' : '展开',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.grey.shade600,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Icon(
+                    _showGuide ? Icons.expand_less : Icons.expand_more,
+                    size: 18,
+                    color: Colors.grey.shade600,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_showGuide) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _guideTip(
+                    icon: Icons.bolt,
+                    title: '快速上手：推荐工作流',
+                    body:
+                        '1) 「设置 → 翻译后端」选好并填好 API（本地 Ollama 或在线接口均可）。\n'
+                        '2) 「汉化工坊」扫描 mod / mods 文件夹 → 勾选要译的条目 → 翻译并导出资源包。\n'
+                        '3) 想直接改进单个 mod：用「单文件汉化」拖入 jar，译后自动放同目录。\n'
+                        '4) 「资源下载」找齐前置与依赖 → 回「游戏中心」启动验证。',
+                    highlight: true,
+                  ),
+                  const SizedBox(height: 12),
+                  _guideTip(
+                    icon: Icons.construction_outlined,
+                    title: '汉化工坊 / 单文件 / 批量',
+                    body:
+                        '汉化工坊：扫描整个 mods 文件夹，按「扫描 → 翻译 → 质检 → 导出」步骤条推进；'
+                        '支持增量合并 / 覆盖重译 / 仅重试失败等模式。\n'
+                        '单文件：拖入一个 .jar，译后中文版直接占用原文件名，原版自动另存 '
+                        '.jar.disabled（PCL 显示为已禁用），随时可一键还原。\n'
+                        '批量：一次处理多个 jar，逐个就地替换，失败项单独标记可重试。',
+                  ),
+                  const SizedBox(height: 12),
+                  _guideTip(
+                    icon: Icons.quiz_outlined,
+                    title: 'FTB 任务翻译（新）',
+                    body:
+                        '针对 FTB Quests / Better Quests 任务书：选择游戏实例根目录'
+                        '（含 config/ftbquests/quests），扫描 .snbt 里的 title / description，'
+                        '预览编辑后写回，原文件自动备份为 .bak。与 jar 内汉化互不干扰。',
+                  ),
+                  const SizedBox(height: 12),
+                  _guideTip(
+                    icon: Icons.menu_book_outlined,
+                    title: 'Patchouli 手册翻译（新）',
+                    body:
+                        '针对 Patchouli 指南书：选择含手册的 mod .jar，扫描 '
+                        'assets/*/patchouli_books/ 的 en_us JSON（书名 / 分类 / 条目 / 页面文本），'
+                        '翻译后写入 zh_cn 条目并重打包，原 en_us 与 jar 都保留备份。'
+                        r'手册里的 $(l:...) 跳转宏会自动保护，不会被译坏。',
+                  ),
+                  const SizedBox(height: 12),
+                  _guideTip(
+                    icon: Icons.download_outlined,
+                    title: '资源下载 / 整合包',
+                    body:
+                        '资源下载：从 Modrinth / CurseForge / MC百科检索，支持中文检索与中英互换解析；'
+                        '勾选多个可加入购物车一键批量安装，安装前可看依赖并补齐前置。\n'
+                        '整合包汉化：导入 .mrpack / zip / 文件夹，解包 → 汉化 → 重打包 → 安装 → 分享。',
+                  ),
+                  const SizedBox(height: 12),
+                  _guideTip(
+                    icon: Icons.health_and_safety_outlined,
+                    title: '游戏中心 / 存档 / 体检 / 备份',
+                    body:
+                        '游戏中心：管理实例与 Java，汉化后一键启动验证。\n'
+                        '存档管理：世界 zip 备份 / 还原 / 移除，另可整目录备份配置与 mods。\n'
+                        'Mod 体检：启动前查缺前置 / 版本不符 / 重复安装，一键跳转下载。',
+                  ),
+                  const SizedBox(height: 12),
+                  _guideTip(
+                    icon: Icons.keyboard_outlined,
+                    title: '键盘快捷键',
+                    body:
+                        'Ctrl + 1~9：按左侧菜单顺序快速切换页面（1 游戏中心、2 原版游戏、'
+                        '3 资源下载、4 汉化工坊、5 整合包汉化、6 存档管理、7 Mod 体检、'
+                        '8 设置、9 日志）。\n'
+                        'Ctrl + K：跳到资源下载页搜索；F1：打开设置页查看本教程；'
+                        'Esc：取消当前输入焦点。\n'
+                        '窗口位置与大小会自动记住，下次打开保持上次的布局。',
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _guideTip({
+    required IconData icon,
+    required String title,
+    required String body,
+    bool highlight = false,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: highlight
+            ? primary.withValues(alpha: 0.07)
+            : Theme.of(context).colorScheme.surface.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: highlight
+              ? primary.withValues(alpha: 0.3)
+              : Theme.of(context).dividerColor.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 17, color: primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  body,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.65,
+                    color: Colors.grey.shade700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 内置更新日志弹窗（离线可看）。
+  void _showChangelog() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('更新日志'),
+        content: SizedBox(
+          width: 460,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final entry in kChangelog) ...[
+                  Text(
+                    'v${entry.version} · ${entry.date}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    entry.notes,
+                    style: const TextStyle(fontSize: 12, height: 1.5),
+                  ),
+                  const SizedBox(height: 14),
+                ],
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.cfg.engine;
+    final c = McColors.of(context);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(24, 18, 24, 18),
+      children: [
+        _aboutBlock(context),
+        const Divider(height: 20),
+        _guideBlock(context),
+        const Divider(height: 20),
+        const Text(
+          '检查更新',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          '已内置官方更新地址，直接点「检查更新」即可；留空恢复默认，也可填自己的 JSON 直链。\n'
+          '「校验安装包」可核对下载文件的 SHA256。',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _updateUrlCtl,
+                onChanged: (_) => _schedulePersist(),
+                decoration: const InputDecoration(
+                  labelText: 'version.json 地址',
+                  hintText: 'https://example.com/version.json',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: _checkingUpdate ? null : _checkUpdate,
+              icon: _checkingUpdate
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.system_update_alt, size: 16),
+              label: Text(_checkingUpdate ? '检查中' : '检查更新'),
+            ),
+            if (kDefaultUpdateUrl.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Tooltip(
+                message: '恢复内置默认地址',
+                child: OutlinedButton(
+                  onPressed: () =>
+                      setState(() => _updateUrlCtl.text = kDefaultUpdateUrl),
+                  child: const Icon(Icons.restore, size: 16),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _downloadUrlCtl,
+                onChanged: (_) => _schedulePersist(),
+                decoration: const InputDecoration(
+                  labelText: '下载页地址（夸克分享链接）',
+                  hintText: 'https://pan.quark.cn/s/xxxx',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonalIcon(
+              onPressed: () {
+                final u = _downloadUrlCtl.text.trim();
+                if (u.isEmpty) {
+                  setState(() => _updateResult = '请先填写下载页地址');
+                  return;
+                }
+                widget.cfg.downloadUrl = u;
+                widget.cfg.saveConfig();
+                _openUrl(u);
+              },
+              icon: const Icon(Icons.cloud_download_outlined, size: 16),
+              label: const Text('打开下载页'),
+            ),
+            if (kDefaultDownloadUrl.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              Tooltip(
+                message: '恢复内置夸克链接',
+                child: OutlinedButton(
+                  onPressed: () => setState(() {
+                    _downloadUrlCtl.text = kDefaultDownloadUrl;
+                    widget.cfg.downloadUrl = kDefaultDownloadUrl;
+                    widget.cfg.saveConfig();
+                  }),
+                  child: const Icon(Icons.restore, size: 16),
+                ),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+        // 便携版入口：解压即用、数据随文件夹走，与安装包并存。
+        // 地址优先用 version.json 的 portableUrl，缺省为内置夸克分享。
+        Row(
+          children: [
+            const Icon(Icons.folder_zip_outlined, size: 15, color: Colors.grey),
+            const SizedBox(width: 6),
+            const Expanded(
+              child: Text(
+                '便携版：解压即用，配置与词库随文件夹走（不写系统目录）',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonalIcon(
+              key: const Key('settings_download_portable'),
+              onPressed: () => _openUrl(_portableUrl),
+              icon: const Icon(Icons.download_outlined, size: 16),
+              label: const Text('下载便携版'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            onPressed: _verifyingInstaller ? null : _verifyInstaller,
+            icon: _verifyingInstaller
+                ? const SizedBox(
+                    width: 14,
+                    height: 14,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.verified_user_outlined, size: 16),
+            label: Text(_verifyingInstaller ? '校验中…' : '校验安装包'),
+          ),
+        ),
+        if (_updateResult.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: c.card2,
+              border: Border.all(color: c.line),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _updateResult,
+                  style: TextStyle(fontSize: 12, color: c.text2),
+                ),
+                if (_lastShaCheck == Sha256CheckResult.mismatch ||
+                    _lastShaCheck == Sha256CheckResult.noBaseline) ...[
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    key: const Key('settings_verify_redownload'),
+                    onPressed: () {
+                      final u = _downloadUrlCtl.text.trim().isEmpty
+                          ? kDefaultDownloadUrl
+                          : _downloadUrlCtl.text.trim();
+                      _openUrl(u);
+                    },
+                    icon: const Icon(Icons.cloud_download_outlined, size: 15),
+                    label: const Text('打开下载页重新获取'),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+        const Divider(height: 20),
+        _downloadPathsBlock(),
+        const Divider(height: 20),
+        const Text(
+          '快照管理',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          '词库快照保留最近 10 份、修复备份 5 份、配置备份 3 份；'
+          '固定备份 glossary.backup.json 永不自动删除。启动时也会自动回收超额备份。',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _snapPlan.isEmpty
+                    ? '无需清理：备份数量都在保留范围内'
+                    : '可清理 ${_snapPlan.toDelete.length} 个，释放 '
+                          '${formatSnapshotBytes(_snapPlan.freedBytes)}',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: _snapPlan.isEmpty
+                      ? Colors.grey
+                      : Colors.orange.shade700,
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: _snapPlan.isEmpty || _cleaning
+                  ? null
+                  : () => _cleanSnapshots(),
+              icon: _cleaning
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.cleaning_services_outlined, size: 16),
+              label: Text(_cleaning ? '清理中…' : '立即清理'),
+            ),
+            if (_cleaning && _cleanTask != null)
+              TextButton.icon(
+                onPressed: () {
+                  _cleanTask?.cancel();
+                  if (mounted) setState(() => _snapResult = '正在取消…');
+                },
+                icon: const Icon(Icons.stop_circle_outlined, size: 15),
+                label: const Text('取消'),
+              ),
+          ],
+        ),
+        if (_snapResult.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            _snapResult,
+            style: const TextStyle(fontSize: 12, color: Colors.green),
+          ),
+        ],
+        const Divider(height: 20),
+        const Text(
+          '使用统计',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          '匿名统计有多少台设备在用本工具：首次启动生成一个随机 ID，'
+          '服务端按 ID 去重只记一个数字。不含账号、IP、路径等任何身份信息，'
+          '不写访问日志。关闭后不再上报。',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _usageResult.isNotEmpty
+                    ? _usageResult
+                    : _usageCount == null
+                    ? (_usageLoading ? '正在读取…' : '尚未读取')
+                    : '累计 $_usageCount 台设备使用过',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: _usageResult.isNotEmpty
+                      ? Colors.orange.shade700
+                      : Colors.black87,
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: _usageLoading ? null : _refreshUsageCount,
+              icon: const Icon(Icons.refresh, size: 16),
+              label: const Text('刷新'),
+            ),
+            const SizedBox(width: 8),
+            Switch(
+              value: widget.cfg.usageStatsEnabled,
+              onChanged: _toggleUsageStats,
+            ),
+          ],
+        ),
+        const Divider(height: 20),
+        const Text(
+          '外观',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          '主题模式与自定义壁纸',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          initialValue: widget.cfg.themeMode,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            labelText: '主题模式',
+          ),
+          items: const [
+            DropdownMenuItem(value: 'system', child: Text('跟随系统')),
+            DropdownMenuItem(value: 'light', child: Text('浅色')),
+            DropdownMenuItem(value: 'dark', child: Text('深色')),
+          ],
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() => widget.cfg.themeMode = v);
+            widget.cfg.saveConfig();
+            widget.onLog('主题模式已切换为：$v');
+            widget.onThemeChanged?.call();
+          },
+        ),
+        const SizedBox(height: 14),
+        const Text('强调色', style: TextStyle(fontSize: 12.5)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final opt in kAccentOptions)
+              _accentChip(opt.value, opt.label, opt.swatch),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                widget.cfg.wallpaperPath.isNotEmpty
+                    ? '壁纸：${widget.cfg.wallpaperPath.split(Platform.pathSeparator).last}'
+                    : '壁纸：未设置（使用纯色背景）',
+                style: const TextStyle(fontSize: 13),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: _pickWallpaper,
+              icon: const Icon(Icons.wallpaper),
+              label: const Text('选择壁纸'),
+            ),
+            if (widget.cfg.wallpaperPath.isNotEmpty) ...[
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () {
+                  setState(() => widget.cfg.wallpaperPath = '');
+                  widget.cfg.saveConfig();
+                  widget.onLog('已清除壁纸');
+                  widget.onThemeChanged?.call();
+                },
+                icon: const Icon(Icons.close),
+                label: const Text('清除'),
+              ),
+            ],
+          ],
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          '提示：壁纸会铺满窗口作为背景，内容区域自动半透明叠加上去，深浅色主题均适用。',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+
+        const Divider(height: 20),
+        const Text(
+          '输出位置',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          '就地替换 JAR：中文版直接占用原文件名（不带 zh_cn），原版自动另存为 xxx.jar.disabled，'
+          '点「还原备份」可恢复。标准资源包 ZIP：原 JAR 完全不动、不产生 .disabled，'
+          '把 ZIP 放入实例 resourcepacks 即可启用，移除即恢复。',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<String>(
+          key: const Key('settings_output_mode'),
+          initialValue: widget.cfg.outputMode,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            labelText: '输出模式',
+          ),
+          items: const [
+            DropdownMenuItem(
+              value: 'inPlace',
+              child: Text('就地替换 JAR（默认）'),
+            ),
+            DropdownMenuItem(
+              value: 'resourcePack',
+              child: Text('标准资源包 ZIP（非侵入）'),
+            ),
+          ],
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() => widget.cfg.outputMode = v);
+            _persist();
+          },
+        ),
+
+        const Divider(height: 20),
+        const Text(
+          '翻译后端',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          '选择实际使用的翻译通道',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        DropdownButtonFormField<BackendKind>(
+          initialValue: widget.cfg.backend,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            labelText: '翻译后端',
+          ),
+          items: const [
+            DropdownMenuItem(
+              value: BackendKind.freeOnline,
+              child: Text('免费聚合（MyMemory→Google）'),
+            ),
+            DropdownMenuItem(
+              value: BackendKind.openai,
+              child: Text('OpenAI 兼容'),
+            ),
+            DropdownMenuItem(
+              value: BackendKind.ollama,
+              child: Text('本地 Ollama'),
+            ),
+            DropdownMenuItem(value: BackendKind.baidu, child: Text('百度翻译')),
+            DropdownMenuItem(value: BackendKind.deepl, child: Text('DeepL')),
+          ],
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() => widget.cfg.backend = v);
+            _persist();
+          },
+        ),
+
+        // 后端配置只显示当前选中的通道，避免设置页堆满无关的密钥输入框。
+        if (widget.cfg.backend == BackendKind.openai) ...[
+          const Divider(height: 20),
+          const Text(
+            'OpenAI 兼容接口',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            isExpanded: true,
+            initialValue: _apiPreset,
+            decoration: const InputDecoration(
+              labelText: '服务商预设（一键填入地址与模型）',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              ...kApiPresets.map(
+                (p) => DropdownMenuItem(value: p.id, child: Text(p.label)),
+              ),
+              const DropdownMenuItem(value: 'custom', child: Text('自定义（下面手填）')),
+            ],
+            onChanged: (v) {
+              if (v == null) return;
+              final preset = presetById(v);
+              setState(() {
+                _apiPreset = v;
+                if (preset != null) {
+                  _baseCtl.text = preset.baseUrl;
+                  _modelCtl.text = preset.model;
+                }
+              });
+              if (preset != null && preset.note.isNotEmpty) {
+                widget.onLog('${preset.label}：${preset.note}');
+              }
+              _persist();
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _baseCtl,
+            onChanged: (_) => _schedulePersist(),
+            decoration: const InputDecoration(
+              labelText: 'API 地址',
+              hintText: 'https://api.openai.com/v1',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            key: const Key('autosave_api_key'),
+            controller: _keyCtl,
+            onChanged: (_) => _schedulePersist(),
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'API 密钥',
+              hintText: 'sk-...',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _modelCtl,
+            onChanged: (_) => _schedulePersist(),
+            decoration: const InputDecoration(
+              labelText: '模型名称',
+              hintText: 'gpt-4o-mini / deepseek-chat / qwen-plus（以平台最新为准）',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            key: const Key('settings_target_language'),
+            initialValue: _targetLanguage,
+            decoration: const InputDecoration(
+              labelText: '翻译目标语言',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            items: [
+              for (final lang in kTargetLanguages)
+                DropdownMenuItem(value: lang, child: Text(lang)),
+            ],
+            onChanged: (v) {
+              if (v == null) return;
+              setState(() => _targetLanguage = v);
+              _schedulePersist();
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _promptCtl,
+            onChanged: (_) => _schedulePersist(),
+            minLines: 3,
+            maxLines: 6,
+            decoration: const InputDecoration(
+              labelText: '系统提示词（自定义翻译风格）',
+              alignLabelWithHint: true,
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / 硅基流动 / Moonshot 等）',
+            style: TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+        ],
+        if (widget.cfg.backend == BackendKind.ollama) ...[
+          const Divider(height: 20),
+          const Text(
+            '本地 Ollama',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _ollamaHostCtl,
+                  onChanged: (_) => _schedulePersist(),
+                  decoration: const InputDecoration(
+                    labelText: 'Ollama 地址',
+                    hintText: 'http://127.0.0.1:11434',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _ollamaModelCtl,
+                  onChanged: (_) => _schedulePersist(),
+                  decoration: const InputDecoration(
+                    labelText: '模型',
+                    hintText: 'qwen2.5:7b',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (widget.cfg.backend == BackendKind.baidu) ...[
+          const Divider(height: 20),
+          const Text(
+            '百度翻译',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _baiduAppidCtl,
+                  onChanged: (_) => _schedulePersist(),
+                  decoration: const InputDecoration(
+                    labelText: '应用 ID',
+                    hintText: '百度翻译开放平台',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: _baiduSecretCtl,
+                  onChanged: (_) => _schedulePersist(),
+                  obscureText: true,
+                  decoration: const InputDecoration(
+                    labelText: '密钥',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+        if (widget.cfg.backend == BackendKind.deepl) ...[
+          const Divider(height: 20),
+          const Text(
+            'DeepL',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _deeplKeyCtl,
+            onChanged: (_) => _schedulePersist(),
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: 'DeepL 密钥',
+              hintText: '免费版 / 付费版均可',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 8),
+          SwitchListTile(
+            title: const Text('使用 DeepL 免费接口'),
+            value: e.deeplFree,
+            onChanged: (v) {
+              setState(() => e.deeplFree = v);
+              _persist();
+            },
+          ),
+        ],
+        if (widget.cfg.backend == BackendKind.freeOnline) ...[
+          const Divider(height: 20),
+          const Text(
+            '免费引擎（免 Key 在线翻译）',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            '选择免费聚合要启用的引擎',
+            style: TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+          SwitchListTile(
+            title: const Text('MyMemory（国内稳定，免 Key）'),
+            value: e.useMyMemory,
+            onChanged: (v) {
+              setState(() => e.useMyMemory = v);
+              _persist();
+            },
+          ),
+          SwitchListTile(
+            title: const Text('Google 翻译（需可访问谷歌）'),
+            value: e.useGoogle,
+            onChanged: (v) {
+              setState(() => e.useGoogle = v);
+              _persist();
+            },
+          ),
+          const SizedBox(height: 4),
+          TextField(
+            controller: _myMemoryEmailCtl,
+            onChanged: (_) => _schedulePersist(),
+            decoration: const InputDecoration(
+              labelText: 'MyMemory 邮箱（强烈建议填写，提升 10 倍额度）',
+              hintText: '任意邮箱即可，如 yourname@example.com',
+              helperText:
+                  '匿名仅 5,000 字符/天，填写后提升到 50,000/天。'
+                  '邮箱只用于向 MyMemory 申报额度，不发送邮件、不上传。',
+              helperMaxLines: 2,
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+
+        const Divider(height: 20),
+        const Text(
+          '翻译选项',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 8),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('启用内置词库（约 10 万条，含 CFPA 标准词库）'),
+          value: widget.cfg.useBuiltinGlossary,
+          onChanged: (v) {
+            setState(() => widget.cfg.useBuiltinGlossary = v);
+            _persist();
+          },
+        ),
+        SwitchListTile(
+          key: const Key('autosave_use_fuzzy'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('模糊匹配术语（子短语替换）'),
+          value: widget.cfg.useFuzzy,
+          onChanged: (v) {
+            setState(() => widget.cfg.useFuzzy = v);
+            _persist();
+          },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('启用翻译缓存'),
+          subtitle: const Text('相同英文文本下次直接命中，所有后端均生效（省重复请求）'),
+          value: widget.cfg.useCache,
+          onChanged: (v) {
+            setState(() => widget.cfg.useCache = v);
+            _persist();
+          },
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: OutlinedButton.icon(
+            key: const Key('settings_clear_translate_cache'),
+            onPressed: () {
+              final ok = widget.cfg.clearTranslationCache();
+              widget.onLog(ok ? '已清除当前配置的翻译缓存' : '清除翻译缓存失败');
+            },
+            icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+            label: const Text('清除当前翻译缓存'),
+          ),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('翻译后回填术语表'),
+          subtitle: const Text('把本次译文收录进本地术语表'),
+          value: widget.cfg.mergeBack,
+          onChanged: (v) {
+            setState(() => widget.cfg.mergeBack = v);
+            _persist();
+          },
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('翻译后弹预览确认'),
+          subtitle: const Text('打包前先看原文/译文对比，可逐条修改'),
+          value: widget.cfg.showPreview,
+          onChanged: (v) {
+            setState(() => widget.cfg.showPreview = v);
+            _persist();
+          },
+        ),
+
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const Key('autosave_temperature'),
+                controller: _tempCtl,
+                onChanged: (_) => _schedulePersist(),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '温度 (0~2)',
+                  hintText: '0.3',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _workersCtl,
+                onChanged: (_) => _schedulePersist(),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '并发数 (1~5)',
+                  hintText: '1',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _timeoutCtl,
+                onChanged: (_) => _schedulePersist(),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '超时秒数',
+                  hintText: '120',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _rpmCtl,
+                onChanged: (_) => _schedulePersist(),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '每分钟请求上限 (0=不限)',
+                  hintText: '0',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: TextField(
+                controller: _retriesCtl,
+                onChanged: (_) => _schedulePersist(),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: '429/5xx 重试次数',
+                  hintText: '2',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const Padding(
+          padding: EdgeInsets.only(top: 6),
+          child: Text(
+            '限流遇 429 会按响应 Retry-After 或指数退避自动重试；0 次重试=遇到限流直接保留原文。',
+            style: TextStyle(fontSize: 11, color: Colors.grey),
+          ),
+        ),
+
+        const Divider(height: 20),
+        const Text(
+          '诊断与日志',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        const Text(
+          '程序遇到未捕获异常时会自动写入 userdata/logs，可导出用于反馈问题',
+          style: TextStyle(fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _openCrashLogs,
+              icon: const Icon(Icons.folder_open, size: 16),
+              label: const Text('打开日志目录'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _exportCrashLog,
+              icon: const Icon(Icons.ios_share, size: 16),
+              label: const Text('导出当前日志'),
+            ),
+            FilledButton.icon(
+              onPressed: _packDiagnostic,
+              icon: const Icon(Icons.folder_zip_outlined, size: 16),
+              label: const Text('一键打包诊断包'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _backupConfig,
+              icon: const Icon(Icons.backup_outlined, size: 16),
+              label: const Text('备份配置'),
+            ),
+            OutlinedButton.icon(
+              onPressed: _importConfig,
+              icon: const Icon(Icons.restore_outlined, size: 16),
+              label: const Text('导入配置备份'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          '诊断包与配置备份都会对 API Key / 密钥 / 邮箱脱敏，可安全分享；'
+          '换机恢复备份后需在设置页重填 API Key。',
+          style: TextStyle(fontSize: 11.5, color: Colors.grey),
+        ),
+        _configResultCard(),
+
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: c.grassSoft,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.cloud_done_outlined, size: 15, color: c.grassDeep),
+              const SizedBox(width: 7),
+              Text(
+                '所有改动即时自动保存',
+                style: TextStyle(fontSize: 11.5, color: c.grassDeep),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}

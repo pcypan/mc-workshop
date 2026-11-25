@@ -1,0 +1,264 @@
+/// 自包含整合包安装的核心决策逻辑回归：
+/// - 解析 Modrinth / CurseForge 依赖（含加载器小版本）
+/// - 包名安全化（防非法目录名 / zip-slip）
+/// - 「完全相同版本」匹配（MC + 加载器版本都要一致）
+/// - 游戏根整棵复制（`versions/<id>` + libraries + assets）
+/// - 整合包自带游戏根解压优先
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/launcher/selfcontained_modpack.dart';
+
+void _writeZip(String path, Map<String, List<int>> entries) {
+  final archive = Archive();
+  entries.forEach((name, bytes) {
+    archive.addFile(ArchiveFile(name, bytes.length, bytes));
+  });
+  File(path).writeAsBytesSync(ZipEncoder().encode(archive)!);
+}
+
+void main() {
+  late Directory tmp;
+  late String sep;
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('selfcontained');
+    sep = Platform.pathSeparator;
+  });
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+
+  String mrpack({
+    required String name,
+    required String mc,
+    Map<String, dynamic>? extraDeps,
+    bool bundled = false,
+  }) {
+    final p = '${tmp.path}${sep}pack-${DateTime.now().microsecondsSinceEpoch}.mrpack';
+    final deps = <String, dynamic>{'minecraft': mc, ...?extraDeps};
+    final entries = <String, List<int>>{
+      'modrinth.index.json': utf8.encode(jsonEncode({
+        'name': name,
+        'dependencies': deps,
+        'files': <dynamic>[],
+      })),
+    };
+    if (bundled) {
+      // 模拟自带 versions/1.20.1-neoforge/1.20.1-neoforge.json + jar
+      entries['versions/1.20.1-neoforge/1.20.1-neoforge.json'] =
+          utf8.encode('{"id":"1.20.1-neoforge"}');
+      entries['versions/1.20.1-neoforge/1.20.1-neoforge.jar'] = [1, 2, 3];
+    }
+    _writeZip(p, entries);
+    return p;
+  }
+
+  group('readPackRequirement', () {
+    test('解析 Modrinth 的 MC 版本与 NeoForge 小版本', () {
+      final p = mrpack(
+        name: 'ATM10',
+        mc: '1.21.1',
+        extraDeps: {'neoforge': '21.1.230'},
+      );
+      final req = readPackRequirement(p);
+      expect(req.name, 'ATM10');
+      expect(req.mcVersion, '1.21.1');
+      expect(req.loader, 'neoforge');
+      expect(req.loaderVersion, '21.1.230');
+      expect(req.bundled, isFalse);
+    });
+
+    test('识别整合包自带的 versions 树', () {
+      final p = mrpack(
+        name: '懒人包',
+        mc: '1.20.1',
+        extraDeps: {'forge': '47.2.0'},
+        bundled: true,
+      );
+      final req = readPackRequirement(p);
+      expect(req.bundled, isTrue);
+      expect(req.loader, 'forge');
+      expect(req.loaderVersion, '47.2.0');
+    });
+
+    test('解析 CurseForge manifest 的 modLoaders', () {
+      final p = '${tmp.path}${sep}cf.zip';
+      _writeZip(p, {
+        'manifest.json': utf8.encode(jsonEncode({
+          'name': 'CF Pack',
+          'minecraft': {
+            'version': '1.20.1',
+            'modLoaders': [
+              {'id': 'neoforge-47.1.3', 'primary': true},
+            ],
+          },
+        })),
+      });
+      final req = readPackRequirement(p);
+      expect(req.name, 'CF Pack');
+      expect(req.mcVersion, '1.20.1');
+      expect(req.loader, 'neoforge');
+      expect(req.loaderVersion, '47.1.3');
+    });
+  });
+
+  group('safePackFolderName', () {
+    test('去掉非法字符并拒绝 Windows 保留名', () {
+      expect(safePackFolderName('My:Pack/Name'), 'My_Pack_Name');
+      expect(safePackFolderName('CON'), '_CON');
+      expect(safePackFolderName('   '), 'modpack');
+    });
+  });
+
+  group('findExactInstance', () {
+    Directory makeGameRoot({
+      required String dir,
+      required String versionId,
+      required String mcVersion,
+      required String loaderVersion,
+    }) {
+      final root = Directory(dir);
+      final idDir = Directory(
+        '${root.path}${sep}versions$sep$versionId',
+      )..createSync(recursive: true);
+      // NeoForge 的 loader 版本从 net.neoforged:neoforge:<ver> 坐标取。
+      File('${idDir.path}$sep$versionId.json').writeAsStringSync(jsonEncode({
+        'id': versionId,
+        'clientVersion': mcVersion,
+        'mainClass': 'net.minecraft.client.main.Main',
+        'assets': '1.21',
+        'libraries': [
+          {'name': 'net.neoforged:neoforge:$loaderVersion'},
+        ],
+      }));
+      File('${idDir.path}$sep$versionId.jar').writeAsBytesSync([1, 2, 3]);
+      Directory('${root.path}${sep}libraries').createSync(recursive: true);
+      Directory('${root.path}${sep}assets${sep}indexes').createSync(recursive: true);
+      File('${root.path}${sep}assets${sep}indexes${sep}1.21.json')
+          .writeAsStringSync('{}');
+      return root;
+    }
+
+    test('MC 版本与加载器版本完全一致时命中', () {
+      final game = makeGameRoot(
+        dir: '${tmp.path}${sep}game',
+        versionId: '1.21.1-neoforge-21.1.230',
+        mcVersion: '1.21.1',
+        loaderVersion: '21.1.230',
+      );
+      final req = PackRequirement(
+        name: 'x',
+        mcVersion: '1.21.1',
+        loader: 'neoforge',
+        loaderVersion: '21.1.230',
+        bundled: false,
+      );
+      final found = findExactInstance([game.path], req);
+      expect(found, isNotNull);
+      expect(found!.id, '1.21.1-neoforge-21.1.230');
+    });
+
+    test('加载器小版本不同不应命中（避免串包）', () {
+      final game = makeGameRoot(
+        dir: '${tmp.path}${sep}game2',
+        versionId: '1.21.1-neoforge-21.1.172',
+        mcVersion: '1.21.1',
+        loaderVersion: '21.1.172',
+      );
+      final req = PackRequirement(
+        name: 'x',
+        mcVersion: '1.21.1',
+        loader: 'neoforge',
+        loaderVersion: '21.1.230',
+        bundled: false,
+      );
+      final found = findExactInstance([game.path], req);
+      // 本地是 21.1.172，整合包要 21.1.230 —— 必须不命中，走重新下载。
+      expect(found, isNull);
+    });
+
+    test('MC 版本不同不应命中', () {
+      final game = makeGameRoot(
+        dir: '${tmp.path}${sep}game3',
+        versionId: '1.20.1-neoforge-21.1.230',
+        mcVersion: '1.20.1',
+        loaderVersion: '21.1.230',
+      );
+      final req = PackRequirement(
+        name: 'x',
+        mcVersion: '1.21.1',
+        loader: 'neoforge',
+        loaderVersion: '21.1.230',
+        bundled: false,
+      );
+      expect(findExactInstance([game.path], req), isNull);
+    });
+  });
+
+  group('copyGameRoot', () {
+    test('把源游戏根的 versions/libraries/assets 复制进目标', () {
+      final src = '${tmp.path}${sep}src';
+      final dst = '${tmp.path}${sep}dst';
+      for (final rel in [
+        'versions/1.20.1/1.20.1.json',
+        'versions/1.20.1/1.20.1.jar',
+        'libraries/org/foo/bar.jar',
+        'assets/indexes/1.20.json',
+      ]) {
+        final f = File('$src$sep' '${rel.replaceAll('/', sep)}');
+        f.parent.createSync(recursive: true);
+        f.writeAsBytesSync([1, 2, 3, 4]);
+      }
+      final n = copyGameRoot(src, dst, '1.20.1');
+      expect(n, 4);
+      for (final rel in [
+        'versions/1.20.1/1.20.1.json',
+        'libraries/org/foo/bar.jar',
+        'assets/indexes/1.20.json',
+      ]) {
+        expect(File('$dst$sep' '${rel.replaceAll('/', sep)}').existsSync(), isTrue);
+      }
+    });
+
+    test('已存在且大小相同的文件不重复复制', () {
+      final src = '${tmp.path}${sep}src2';
+      final dst = '${tmp.path}${sep}dst2';
+      final sf = File('$src${sep}libraries${sep}a.jar')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([1, 2, 3]);
+      final df = File('$dst${sep}libraries${sep}a.jar')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([9, 8, 7]);
+      // 大小相同（3 字节）→ 跳过，目标保持原内容
+      final n = copyGameRoot(src, dst, 'no-such-version');
+      expect(n, 0);
+      expect(df.readAsBytesSync(), [9, 8, 7]);
+      expect(sf.existsSync(), isTrue);
+    });
+  });
+
+  group('extractBundledGameRoot', () {
+    test('只解压 versions/libraries/assets，跳过 mods/config', () {
+      final p = '${tmp.path}${sep}lazy.zip';
+      _writeZip(p, {
+        'versions/1.20.1/1.20.1.json': utf8.encode('{}'),
+        'libraries/a.jar': [1, 2],
+        'assets/indexes/1.20.json': utf8.encode('{}'),
+        'mods/foo.jar': [3, 4],
+        'config/foo.cfg': utf8.encode('x'),
+      });
+      final dst = '${tmp.path}${sep}lazyout';
+      final n = extractBundledGameRoot(p, dst);
+      expect(n, 3);
+      expect(File('$dst${sep}versions${sep}1.20.1${sep}1.20.1.json').existsSync(), isTrue);
+      expect(File('$dst${sep}mods${sep}foo.jar').existsSync(), isFalse);
+      expect(File('$dst${sep}config${sep}foo.cfg').existsSync(), isFalse);
+    });
+  });
+}

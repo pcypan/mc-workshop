@@ -1,0 +1,73 @@
+# MC 模组工坊
+
+> 一个窗口，从装游戏到汉化好直接开玩。
+
+**启动 · 下载 · 整合包 · 汉化 一站式**。面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏实例与 Java、下载 Mod/整合包、把模组与整合包汉化成中文，出问题还能一键导出诊断包。
+
+- 当前版本：**v1.5.0**（2026-11-25）
+- 支持系统：Windows 10 / 11（x64）
+- 形态：安装包 + 免安装便携版，开箱即用
+- 项目主页：<https://pcypan.github.io/mc-workshop-site/>
+
+## 下载
+
+前往[夸克网盘分享页](https://pan.quark.cn/s/4fd6c99d415d)获取最新版：
+
+- `MC模组工坊_Setup_v1.5.0.exe` —— 安装版
+- `MC模组工坊_便携版_v1.5.0.zip` —— 解压即用，数据随文件夹走
+
+> 软件内置官方更新地址，启动后可一键检查新版本；校验安装包 SHA256 可确认下载完整。
+
+## 能做什么
+
+**游戏中心**：扫描本机游戏实例，管理 Java 运行环境、内存与窗口参数，一键启动。
+
+**资源获取**：按中文关键词检索并下载 Mod、资源包、光影、数据包、整合包；支持购物车批量安装与依赖前置补齐。
+
+**汉化工坊**：单文件 / 批量 / 整合包汉化，支持增量、跳过、强制重译三种模式；翻译记忆跨会话复用、术语优先、多 API Key 轮询、暂停续译与断点恢复。
+
+**深度汉化**：FTB 任务书、Patchouli 手册、硬编码文本、光影语言文件，逐项处理且自动备份。
+
+**配套工具**：术语表（内置 CFPA 标准译名 + 用户词库）、存档备份还原、实例配置备份、Mod 健康诊断、完整更新日志与一键诊断包。
+
+## 快速开始
+
+1. 下载并安装（或解压便携版），首次启动按引导完成四步速览。
+2. 在「游戏中心」选择游戏实例；Java 会自动探测，也可手动指定。
+3. 按需要在「资源下载」装 Mod，或直接用「汉化工坊」汉化已有 jar。
+4. 在「设置」填入翻译 API Key（OpenAI / DeepL / 百度 / Ollama 等，也可用免费通道）。
+5. 汉化完成后回到游戏中心一键启动验证。
+
+## 翻译引擎与 API Key
+
+支持 OpenAI 兼容接口、Ollama、百度、DeepL，以及 Edge / Google / MyMemory 免费通道。
+
+- API Key 存放在 **Windows 系统凭据库**，`config.json` 不落明文；配置备份自动脱敏，可安全同步。
+- 目标语言可配置（简体中文 / 繁体中文 / 日文 / 英文），贯通所有内置引擎。
+- 术语表优先级：用户词库 > 内置 CFPA 标准词库 > 基础内置词库；`ignore` 列表对内置词库同样生效。
+
+## 隐私与数据
+
+- 全部处理在本机完成，翻译文本仅发送给用户自己配置的翻译服务。
+- 配置备份、诊断包**均已脱敏**，不含明文 API Key，可放心分享用于反馈。
+- 换机恢复备份后，需要在设置页重新填写 API Key（凭据库不可跨机迁移）。
+- 一键诊断包会附带最近的脱敏日志、失败清单、崩溃日志与实例信息，便于排查问题。
+
+## 第三方数据署名
+
+内置 CFPA 简体中文标准译名词库，来自 [CFPAOrg/Minecraft-Mod-Language-Package](https://github.com/CFPAOrg/Minecraft-Mod-Language-Package)，采用 **CC BY-NC-SA 4.0** 协议。本软件为免费非商业工具，按相同方式共享并保留署名。详见 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md)。
+
+## 开发
+
+```bash
+flutter pub get
+flutter analyze
+flutter test          # 987 项测试
+flutter build windows --release
+```
+
+Windows 构建会调用 `scripts/patch_secure_storage_atl.py` 打 ATL 兼容补丁；打包脚本见 `build_installer.iss` 与 `scripts/build_portable.py`。
+
+## 许可
+
+软件本体为免费非商业工具。内置 CFPA 词库数据按 CC BY-NC-SA 4.0 共享，商用前须移除该数据或另获授权；详见 [THIRD_PARTY_DATA.md](THIRD_PARTY_DATA.md)。

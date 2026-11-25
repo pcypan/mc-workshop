@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""生成 MC 模组工坊「免安装便携版」zip（解压即用，配置随文件夹走）。
+
+和 Inno Setup 安装包的区别：
+  - 安装包：程序装到 %LOCALAPPDATA%，数据写 %APPDATA%，卸载留 userdata。
+  - 便携版：程序 + userdata 全在同一个文件夹，拷到 U 盘 / 任意机器解压即跑，
+    数据靠 exe 同级 userdata/config.json 这个「火种」触发 AppConfig 的便携判定。
+
+产物约定（遵守项目长期规则）：
+  - 输出 Output/portable/MC模组工坊_便携版_vX.Y.zip；不同版本并存保留，
+    只有同一版本重新构建才覆盖同名 zip。
+  - 绝不删除、改写用户现有的 userdata：脚本只在自己生成的 staging 目录里
+    创建最小 config.json 火种；已有文件一律保留。
+  - API Key 存在 Windows 凭据管理器，不随包迁移，换机后需在设置页重填。
+
+用法：
+  python scripts/build_portable.py                 # 完整构建 + 打包
+  python scripts/build_portable.py --skip-build    # 复用现有 Release 产物，仅打包
+  python scripts/build_portable.py --version 1.4.0 # 显式指定版本号
+  python scripts/build_portable.py --no-patch      # 跳过 ATL shim 补丁（已打过时）
+
+脚本只生成便携 zip，不上传网盘、不改动 GitHub version.json。
+"""
+
+import argparse
+import hashlib
+import re
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+RELEASE = ROOT / "build" / "windows" / "x64" / "runner" / "Release"
+PORTABLE_ROOT = ROOT / "Output" / "portable"
+EXE_NAME = "mc_localizer_flutter.exe"
+ATL_PATCH = ROOT / "scripts" / "patch_secure_storage_atl.py"
+
+SEED_CONFIG = "{}"
+README = """MC 模组工坊 · 便携版
+====================
+
+直接双击 mc_localizer_flutter.exe 即可运行，无需安装。
+
+【数据放哪】
+所有配置、词库、翻译缓存、失败队列、崩溃日志都写在本文件夹的 userdata\\ 下。
+整个文件夹拷到 U 盘或另一台电脑，数据和设置一起带走。
+userdata\\config.json 是便携模式的触发标记，请勿删除；删掉后程序会改用
+系统 %APPDATA% 存数据，看起来就像「配置丢了」。
+
+【换机注意】
+1. API Key 存在 Windows 凭据管理器，出于安全不随文件迁移，请到设置页重新填写。
+2. 若原来用的是安装版，可把旧数据目录里的 config.json / glossary.json /
+   launcher.json / translation_memory.json / stats.json 拷进本文件夹 userdata\\，
+   即可接着用原来的词库和设置（拷入前先关闭程序）。
+3. Java / 游戏目录路径若与原机不同，到设置页重新扫描或指定即可。
+
+【升级】
+下载新版便携包解压到新文件夹，再把旧 userdata\\ 里的上述 json 拷过去即可。
+旧版本包请保留，不要删除。
+"""
+
+
+def read_version() -> str:
+    """从 pubspec.yaml 读取版本号，去掉 '+build' 后缀。"""
+    text = (ROOT / "pubspec.yaml").read_text(encoding="utf-8")
+    m = re.search(r"^version:\s*([0-9][0-9A-Za-z.+-]*)", text, re.MULTILINE)
+    if not m:
+        raise RuntimeError("无法从 pubspec.yaml 读取 version")
+    return m.group(1).split("+")[0]
+
+
+def run(cmd, cwd=None):
+    print("+ " + " ".join(str(c) for c in cmd), flush=True)
+    subprocess.run([str(c) for c in cmd], cwd=cwd, check=True)
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def find_flutter() -> str:
+    """定位 flutter 可执行文件。
+
+    Windows 上 Git Bash 的 PATH 对 Python 子进程未必可见，且 `flutter` 在
+    cmd 下实际是 flutter.bat；优先探测本机常见位置，再回退 PATH 查找。
+    """
+    import shutil as _shutil
+    found = _shutil.which("flutter")
+    if found:
+        return found
+    for base in (Path("E:/flutter/bin"), Path("C:/flutter/bin"),
+                 Path("C:/src/flutter/bin"), Path("D:/flutter/bin")):
+        for name in ("flutter.bat", "flutter.exe", "flutter"):
+            p = base / name
+            if p.is_file():
+                return str(p)
+    raise RuntimeError("找不到 flutter，请把 flutter/bin 加入 PATH")
+
+
+def build_release(args):
+    if not args.no_patch:
+        if not ATL_PATCH.is_file():
+            raise RuntimeError(f"ATL 补丁脚本不存在: {ATL_PATCH}")
+        run([sys.executable, str(ATL_PATCH)], cwd=ROOT)
+    run([find_flutter(), "build", "windows", "--release"], cwd=ROOT)
+
+
+def stage(staging: Path):
+    """把 Release 产物复制到 staging；userdata 只写火种，不覆盖已有文件。"""
+    if not (RELEASE / EXE_NAME).is_file():
+        raise RuntimeError(f"Release 产物缺失: {RELEASE / EXE_NAME}")
+
+    staging.mkdir(parents=True, exist_ok=True)
+
+    exe = RELEASE / EXE_NAME
+    shutil.copy2(exe, staging / exe.name)
+
+    for dll in sorted(RELEASE.glob("*.dll")):
+        shutil.copy2(dll, staging / dll.name)
+
+    for json_file in sorted(RELEASE.glob("*.json")):
+        if json_file.name == "native_assets.json":
+            shutil.copy2(json_file, staging / json_file.name)
+
+    data_src = RELEASE / "data"
+    if not data_src.is_dir():
+        raise RuntimeError(f"Release data 目录缺失: {data_src}")
+    data_dst = staging / "data"
+    if data_dst.exists():
+        shutil.rmtree(data_dst)
+    shutil.copytree(data_src, data_dst)
+
+    userdata = staging / "userdata"
+    userdata.mkdir(exist_ok=True)
+    seed = userdata / "config.json"
+    if not seed.exists():
+        seed.write_text(SEED_CONFIG, encoding="utf-8")
+        print(f"+ 写入便携火种: {seed}")
+    else:
+        print(f"= 保留已有 config.json: {seed}")
+
+    readme = userdata / "README.txt"
+    if not readme.exists():
+        readme.write_text(README, encoding="utf-8")
+
+
+def make_zip(staging: Path, zip_path: Path, top_dir: str):
+    """打成 zip；同版本覆盖同名文件，不同版本并存。"""
+    PORTABLE_ROOT.mkdir(parents=True, exist_ok=True)
+    if zip_path.exists():
+        print(f"= 同版本覆盖: {zip_path}")
+        zip_path.unlink()
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
+        for path in sorted(staging.rglob("*")):
+            if path.is_file():
+                arc = f"{top_dir}/{path.relative_to(staging).as_posix()}"
+                zf.write(path, arc)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="生成 MC 模组工坊免安装便携版 zip")
+    ap.add_argument("--version", help="版本号，缺省读 pubspec.yaml")
+    ap.add_argument("--skip-build", action="store_true", help="复用现有 Release 产物")
+    ap.add_argument("--no-patch", action="store_true", help="跳过 ATL shim 补丁")
+    args = ap.parse_args()
+
+    version = args.version or read_version()
+    top_dir = f"MC模组工坊_便携版_v{version}"
+    staging = PORTABLE_ROOT / top_dir
+    zip_path = PORTABLE_ROOT / f"{top_dir}.zip"
+
+    print(f"== 便携版 v{version} ==")
+    if not args.skip_build:
+        build_release(args)
+    stage(staging)
+    make_zip(staging, zip_path, top_dir)
+
+    size = zip_path.stat().st_size
+    print(f"OK  {zip_path}")
+    print(f"    {size} bytes ({size / 1024 / 1024:.2f} MiB)")
+    print(f"    sha256 {sha256(zip_path)}")
+    print("提示：脚本未上传网盘、未同步 version.json。")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (RuntimeError, subprocess.CalledProcessError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)

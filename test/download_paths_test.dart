@@ -1,0 +1,224 @@
+// 下载默认路径：游戏中心按版本目录、资源获取按安装路径、整合包下载/安装各自可覆盖。
+import 'dart:io';
+
+import 'package:mc_localizer_flutter/core/app_config.dart';
+import 'package:mc_localizer_flutter/launcher/instance.dart';
+import 'package:test/test.dart';
+
+void main() {
+  final sep = Platform.pathSeparator;
+  late Directory tmp;
+  late String fakeInstall;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('download_paths_test');
+    fakeInstall = '${tmp.path}${sep}app';
+    Directory(fakeInstall).createSync(recursive: true);
+  });
+
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+
+  AppConfig newCfg() => AppConfig(
+    dataDir: '${tmp.path}${sep}data',
+  );
+
+  test('默认路径落在安装路径下对应子目录', () {
+    final cfg = newCfg();
+    expect(cfg.resourceDownloadRoot(fakeInstall), '$fakeInstall${sep}downloads');
+    expect(cfg.modpackDownloadRoot(fakeInstall), '$fakeInstall${sep}modpacks');
+    expect(cfg.modpackInstallRoot(fakeInstall), '$fakeInstall${sep}installed');
+    expect(AppConfig.appInstallDir(fakeInstall), fakeInstall);
+  });
+
+  test('玩家自定义根目录优先于默认路径', () {
+    final cfg = newCfg()
+      ..resourceDownloadDir = 'D:/my-downloads'
+      ..modpackDownloadDir = 'D:/my-packs'
+      ..modpackInstallDir = 'D:/my-installed';
+    expect(cfg.resourceDownloadRoot(fakeInstall), 'D:/my-downloads');
+    expect(cfg.modpackDownloadRoot(fakeInstall), 'D:/my-packs');
+    expect(cfg.modpackInstallRoot(fakeInstall), 'D:/my-installed');
+  });
+
+  test('取不到安装路径时返回空串，不写相对目录', () {
+    final cfg = newCfg();
+    expect(cfg.resourceDownloadRoot(''), isEmpty);
+    expect(cfg.modpackDownloadRoot(''), isEmpty);
+    expect(cfg.modpackInstallRoot(''), isEmpty);
+  });
+
+  group('首次安装物化默认路径', () {
+    test('空配置填成实际路径，四项都非空', () {
+      final cfg = newCfg();
+      final gameRoot = '${tmp.path}${sep}mc';
+      expect(cfg.materializeEmptyDownloadPaths(fakeInstall, gameRoot), 4);
+      expect(cfg.gameCenterDownloadDir, gameRoot);
+      expect(cfg.resourceDownloadDir, '$fakeInstall${sep}downloads');
+      expect(cfg.modpackDownloadDir, '$fakeInstall${sep}modpacks');
+      expect(cfg.modpackInstallDir, '$fakeInstall${sep}installed');
+    });
+
+    test('只填空值，玩家改过的路径不动', () {
+      final cfg = newCfg()
+        ..gameCenterDownloadDir = 'D:/my-game'
+        ..resourceDownloadDir = 'D:/my-downloads';
+      expect(
+        cfg.materializeEmptyDownloadPaths(fakeInstall, '${tmp.path}${sep}mc'),
+        2,
+      );
+      expect(cfg.gameCenterDownloadDir, 'D:/my-game');
+      expect(cfg.resourceDownloadDir, 'D:/my-downloads');
+      expect(cfg.modpackDownloadDir, '$fakeInstall${sep}modpacks');
+      expect(cfg.modpackInstallDir, '$fakeInstall${sep}installed');
+    });
+
+    test('重复物化幂等，安装路径取不到时不写相对路径', () {
+      final cfg = newCfg();
+      expect(cfg.materializeEmptyDownloadPaths(fakeInstall, 'D:/mc'), 4);
+      expect(cfg.materializeEmptyDownloadPaths(fakeInstall, 'D:/mc'), 0);
+
+      final cfg2 = newCfg();
+      expect(cfg2.materializeEmptyDownloadPaths('', ''), 0);
+      expect(cfg2.resourceDownloadDir, isEmpty);
+      expect(cfg2.modpackDownloadDir, isEmpty);
+      expect(cfg2.modpackInstallDir, isEmpty);
+    });
+
+    test('物化后重载保持一致（写入 config.json）', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.materializeEmptyDownloadPaths(fakeInstall, 'D:/mc');
+      expect(cfg.saveConfig(), isTrue);
+
+      final reloaded = AppConfig.loadFrom(tmp.path);
+      expect(reloaded.gameCenterDownloadDir, 'D:/mc');
+      expect(reloaded.resourceDownloadDir, '$fakeInstall${sep}downloads');
+      expect(reloaded.modpackDownloadDir, '$fakeInstall${sep}modpacks');
+      expect(reloaded.modpackInstallDir, '$fakeInstall${sep}installed');
+    });
+  });
+
+  test('四类路径配置保存后重载保持一致', () {
+    final cfg = AppConfig(dataDir: tmp.path)
+      ..gameCenterDownloadDir = 'D:/game-center'
+      ..resourceDownloadDir = 'D:/resource'
+      ..modpackDownloadDir = 'D:/packs'
+      ..modpackInstallDir = 'D:/installed';
+    expect(cfg.saveConfig(), isTrue);
+
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.gameCenterDownloadDir, 'D:/game-center');
+    expect(reloaded.resourceDownloadDir, 'D:/resource');
+    expect(reloaded.modpackDownloadDir, 'D:/packs');
+    expect(reloaded.modpackInstallDir, 'D:/installed');
+  });
+
+  test('游戏中心资源目录优先装进该游戏版本目录', () {
+    final mc = '${tmp.path}${sep}mc';
+    const id = '1.21.1-fabric';
+    final versionDir = '$mc${sep}versions$sep$id';
+    Directory(versionDir).createSync(recursive: true);
+
+    expect(
+      resourceDirForId(mc, id, AppConfig.resourcePackFolder),
+      '$versionDir${sep}resourcepacks',
+    );
+    expect(
+      resourceDirForId(mc, id, AppConfig.shaderFolder),
+      '$versionDir${sep}shaderpacks',
+    );
+  });
+
+  test('版本目录已存在对应子目录时沿用；版本不存在时回退游戏目录', () {
+    final mc = '${tmp.path}${sep}mc';
+    const id = '1.20.4-forge';
+    final sub = '$mc${sep}versions$sep$id${sep}mods';
+    Directory(sub).createSync(recursive: true);
+    expect(resourceDirForId(mc, id, AppConfig.modFolder), sub);
+
+    expect(
+      resourceDirForId(mc, 'not-installed', AppConfig.modFolder),
+      '$mc${sep}mods',
+    );
+    expect(
+      resourceDirForId(mc, '', AppConfig.dataPackFolder),
+      '$mc${sep}datapacks',
+    );
+    expect(resourceDirForId('', id, AppConfig.modFolder), isEmpty);
+  });
+
+  group('启动时自动创建默认目录', () {
+    test('默认配置创建六个目录，覆盖四类资源与整合包下载/安装', () {
+      final cfg = newCfg();
+      final created = cfg.ensureDefaultDownloadDirs(installDir: fakeInstall);
+      expect(created, 6);
+
+      for (final sub in [
+        'downloads${sep}mods',
+        'downloads${sep}resourcepacks',
+        'downloads${sep}shaderpacks',
+        'downloads${sep}datapacks',
+        'modpacks',
+        'installed',
+      ]) {
+        expect(Directory('$fakeInstall$sep$sub').existsSync(), isTrue, reason: sub);
+      }
+      // 不预先创建游戏版本目录，避免污染玩家游戏数据。
+      expect(Directory('$fakeInstall${sep}versions').existsSync(), isFalse);
+    });
+
+    test('重复调用幂等，已存在的目录不计入新建数', () {
+      final cfg = newCfg();
+      expect(cfg.ensureDefaultDownloadDirs(installDir: fakeInstall), 6);
+      expect(cfg.ensureDefaultDownloadDirs(installDir: fakeInstall), 0);
+    });
+
+    test('自定义路径时建到自定义位置，不创建旧的默认目录', () {
+      final custom = '${tmp.path}${sep}custom';
+      final cfg = newCfg()
+        ..resourceDownloadDir = custom
+        ..modpackDownloadDir = custom
+        ..modpackInstallDir = custom;
+      // 三个根指向同一目录：四个类型子目录新建，两个根随父目录一起建好，不计新建。
+      expect(cfg.ensureDefaultDownloadDirs(installDir: fakeInstall), 4);
+      expect(Directory('$custom${sep}mods').existsSync(), isTrue);
+      expect(Directory('$custom${sep}datapacks').existsSync(), isTrue);
+      expect(Directory('$fakeInstall${sep}downloads').existsSync(), isFalse);
+    });
+
+    test('相对路径被跳过并给出原因，不会在工作目录乱建', () {
+      final cfg = newCfg()
+        ..resourceDownloadDir = 'relative-downloads'
+        ..modpackDownloadDir = 'relative-packs'
+        ..modpackInstallDir = 'relative-installed';
+      final errors = <String>[];
+      final created = cfg.ensureDefaultDownloadDirs(
+        installDir: fakeInstall,
+        onError: errors.add,
+      );
+      expect(created, 0);
+      // 四个类型子目录 + 两个根，各给一条跳过原因。
+      expect(errors, hasLength(6));
+      expect(errors.first, contains('不是绝对路径'));
+    });
+
+    test('目标不可写时不抛异常，原因通过回调交给调用方', () {
+      final blocker = File('${tmp.path}${sep}blocker');
+      blocker.writeAsStringSync('not a directory');
+      final cfg = newCfg()..resourceDownloadDir = blocker.path;
+      final errors = <String>[];
+      expect(
+        () => cfg.ensureDefaultDownloadDirs(
+          installDir: fakeInstall,
+          onError: errors.add,
+        ),
+        returnsNormally,
+      );
+      expect(errors, isNotEmpty);
+      expect(errors.first, contains('无法创建目录'));
+    });
+  });
+}

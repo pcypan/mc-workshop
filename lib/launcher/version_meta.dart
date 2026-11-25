@@ -1,0 +1,407 @@
+/// Minecraft version json 的解析、规则匹配与继承（inheritsFrom）合并。
+///
+/// 纯 Dart（仅 dart:io / dart:convert），不依赖 Flutter，便于单测。
+///
+/// 覆盖三种形态：
+/// 1. 现代格式（1.13+）：`arguments.game/jvm` 数组，元素可以是字符串，
+///    也可以是 `{rules: [...], value: String|List}` 的条件参数；
+/// 2. 旧格式（≤1.12）：`minecraftArguments` 单行字符串；
+/// 3. 扁平合并格式（PCL / 整合包安装器常见）：没有 inheritsFrom，
+///    libraries 已经是全量列表（本机 1.21.1-NeoForge 实例即此类）。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+/// 运行平台上下文。本软件只发布 Windows x64，默认值即实机环境；
+/// 保留参数是为了单测能模拟 osx / linux / x86。
+class OsContext {
+  final String name;
+  final String arch;
+  final String version;
+  const OsContext({
+    this.name = 'windows',
+    this.arch = 'x86_64',
+    this.version = '10.0',
+  });
+
+  static const windows = OsContext();
+}
+
+/// 判断一条 rule 是否命中当前平台 / 特性。
+bool ruleMatches(
+  Map<String, dynamic> rule,
+  OsContext os,
+  Map<String, bool> features,
+) {
+  final osRule = rule['os'];
+  if (osRule is Map) {
+    final n = osRule['name'];
+    // 注意：os.name 是「包含即要求相等」，不是「不等于才排除」。
+    if (n is String && n.isNotEmpty && n != os.name) return false;
+    final a = osRule['arch'];
+    if (a is String && a.isNotEmpty && a != os.arch) return false;
+    final v = osRule['version'];
+    if (v is String && v.isNotEmpty) {
+      try {
+        if (!RegExp(v).hasMatch(os.version)) return false;
+      } catch (_) {
+        // 非法正则视为不命中，避免整条规则被误放行。
+        return false;
+      }
+    }
+  }
+  final f = rule['features'];
+  if (f is Map) {
+    for (final e in f.entries) {
+      final want = e.value == true;
+      final have = features['${e.key}'] ?? false;
+      if (want != have) return false;
+    }
+  }
+  return true;
+}
+
+/// Mojang 规则的语义：按顺序取「最后一条命中规则」的 action；
+/// 一条都没命中时默认允许（无 rules 也是允许）。
+bool rulesAllow(
+  List<dynamic>? rules, {
+  OsContext os = OsContext.windows,
+  Map<String, bool> features = const {},
+}) {
+  if (rules == null || rules.isEmpty) return true;
+  var allowed = false;
+  for (final r in rules) {
+    if (r is! Map) continue;
+    final m = Map<String, dynamic>.from(r);
+    if (!ruleMatches(m, os, features)) continue;
+    allowed = (m['action'] as String? ?? 'allow') == 'allow';
+  }
+  return allowed;
+}
+
+/// 一条 library 依赖。
+class Library {
+  final String name;
+  final List<dynamic>? rules;
+  final Map<String, dynamic>? artifact;
+  final Map<String, dynamic>? classifiers;
+  final Map<String, dynamic>? natives;
+  final Map<String, dynamic>? extract;
+  final Map<String, dynamic> raw;
+
+  Library._(this.raw)
+      : name = (raw['name'] as String?) ?? '',
+        rules = raw['rules'] as List<dynamic>?,
+        artifact = _artifactOf(raw),
+        classifiers = _classifiersOf(raw),
+        natives = _mapOf(raw['natives']),
+        extract = _mapOf(raw['extract']);
+
+  static Map<String, dynamic>? _mapOf(Object? v) =>
+      v is Map ? Map<String, dynamic>.from(v) : null;
+
+  /// ≤1.12 的 Mojang 官方 json 把 natives 定义在 downloads.classifiers；
+  /// 部分 PCL 扁平 json 则直接平铺在 library 上。两处都要读。
+  static Map<String, dynamic>? _classifiersOf(Map<String, dynamic> raw) {
+    final d = raw['downloads'];
+    if (d is Map) {
+      final c = d['classifiers'];
+      if (c is Map) return Map<String, dynamic>.from(c);
+    }
+    return _mapOf(raw['classifiers']);
+  }
+
+  static Map<String, dynamic>? _artifactOf(Map<String, dynamic> raw) {
+    final d = raw['downloads'];
+    if (d is Map) {
+      final a = d['artifact'];
+      if (a is Map) return Map<String, dynamic>.from(a);
+    }
+    // 旧版 PCL / Forge 生成的 json 可能把 artifact 平铺在 library 上。
+    if (raw['artifact'] is Map) {
+      return Map<String, dynamic>.from(raw['artifact'] as Map);
+    }
+    return null;
+  }
+
+  factory Library.fromJson(Map<String, dynamic> json) => Library._(json);
+
+  /// `group:artifact:version[:classifier][@ext]`
+  List<String> get _parts {
+    var n = name;
+    if (n.contains('@')) n = n.split('@').first;
+    return n.split(':');
+  }
+
+  String get group => _parts.isNotEmpty ? _parts[0] : '';
+  String get artifactName => _parts.length > 1 ? _parts[1] : '';
+  String get version => _parts.length > 2 ? _parts[2] : '';
+  String? get classifier => _parts.length > 3 ? _parts[3] : null;
+
+  /// 去重键：group + artifact + classifier（不同 classifier 是不同文件）。
+  /// 不含 version —— 子版本会用它覆盖父版本的同名库。
+  String get key => '$group:$artifactName:${classifier ?? ''}';
+
+  bool allows(OsContext os, Map<String, bool> features) =>
+      rulesAllow(rules, os: os, features: features);
+
+  /// 该库是否为「需要解压到 natives 目录」的旧式原生库（≤1.12）。
+  bool get isNativeArchive => natives != null && natives!.isNotEmpty;
+
+  /// 旧式 natives 库在当前平台对应的 classifier（如 natives-windows-x86_64）。
+  /// `${arch}` 会被替换成 64 / 32（Mojang 历史约定）。
+  String? nativeClassifier(OsContext os) {
+    final n = natives;
+    if (n == null) return null;
+    final v = n[os.name];
+    if (v is! String || v.isEmpty) return null;
+    final bits = os.arch == 'x86' ? '32' : '64';
+    return v.replaceAll(r'${arch}', bits);
+  }
+
+  /// 库文件相对于 libraries/ 的路径。
+  /// 优先用 json 里的 artifact.path（官方精确值）；
+  /// Fabric/Quilt/部分整合包生成的 json 没有 downloads，按 Maven 坐标推导。
+  String? get relativePath {
+    final p = artifact?['path'];
+    if (p is String && p.isNotEmpty) return p;
+    if (group.isEmpty || artifactName.isEmpty || version.isEmpty) return null;
+    final dir = group.replaceAll('.', '/');
+    final cls = classifier;
+    final file = cls == null || cls.isEmpty
+        ? '$artifactName-$version.jar'
+        : '$artifactName-$version-$cls.jar';
+    return '$dir/$artifactName/$version/$file';
+  }
+
+  /// 下载地址。没有 downloads.url 时回退到 Maven Central 风格仓库。
+  String? get downloadUrl {
+    final u = artifact?['url'];
+    if (u is String && u.isNotEmpty) return u;
+    return null;
+  }
+
+  Map<String, dynamic>? get extractRules => extract;
+}
+
+/// argument 数组的单个元素：纯字符串，或带 rules 的条件参数。
+class ArgumentEntry {
+  final List<dynamic>? rules;
+  final Object value; // String 或 List
+  const ArgumentEntry({this.rules, required this.value});
+
+  factory ArgumentEntry.fromJson(Object json) {
+    if (json is String) return ArgumentEntry(value: json);
+    if (json is Map) {
+      final m = Map<String, dynamic>.from(json);
+      return ArgumentEntry(
+        rules: m['rules'] as List<dynamic>?,
+        value: m['value'] ?? '',
+      );
+    }
+    return ArgumentEntry(value: '$json');
+  }
+
+  /// 展开为参数列表（规则不命中时返回空）。
+  List<String> expand({
+    required OsContext os,
+    required Map<String, bool> features,
+  }) {
+    if (!rulesAllow(rules, os: os, features: features)) return const [];
+    final v = value;
+    if (v is List) return [for (final e in v) '$e'];
+    return ['$v'];
+  }
+}
+
+/// 完整版本描述（已按需与父版本合并）。
+class VersionMeta {
+  final String id;
+  final String? inheritsFrom;
+  final String? mainClass;
+  final String? jar;
+  final String type;
+  final String? assets;
+  final String? assetIndexId;
+  final String? assetIndexUrl;
+  final int? javaMajorVersion;
+  final List<Library> libraries;
+  final List<ArgumentEntry> jvmArgs;
+  final List<ArgumentEntry> gameArgs;
+  final String? minecraftArguments;
+  final String? clientVersion;
+  final Map<String, dynamic>? loggingClient;
+  final Map<String, dynamic> raw;
+
+  VersionMeta._({
+    required this.id,
+    required this.inheritsFrom,
+    required this.mainClass,
+    required this.jar,
+    required this.type,
+    required this.assets,
+    required this.assetIndexId,
+    required this.assetIndexUrl,
+    required this.javaMajorVersion,
+    required this.libraries,
+    required this.jvmArgs,
+    required this.gameArgs,
+    required this.minecraftArguments,
+    required this.clientVersion,
+    required this.loggingClient,
+    required this.raw,
+  });
+
+  factory VersionMeta.fromJson(Map<String, dynamic> json, {String? fallbackId}) {
+    final argRoot = json['arguments'];
+    final jvm = <ArgumentEntry>[];
+    final game = <ArgumentEntry>[];
+    if (argRoot is Map) {
+      final j = argRoot['jvm'];
+      if (j is List) {
+        for (final e in j) {
+          jvm.add(ArgumentEntry.fromJson(e));
+        }
+      }
+      final g = argRoot['game'];
+      if (g is List) {
+        for (final e in g) {
+          game.add(ArgumentEntry.fromJson(e));
+        }
+      }
+    }
+
+    // 同一个 json 里可能有重复库（PCL/整合包安装器生成的扁平 json 常见，
+    // 本机 1.21.1-NeoForge 实例就有 11 个重复项）。按 key 去重保留最后一条，
+    // 否则 NeoForge 的 BootstrapLauncher 会因为 union 文件系统里同一个 jar
+    // 出现两次而抛 "Duplicate key"，游戏根本起不来。
+    final libs = <String, Library>{};
+    final rawLibs = json['libraries'];
+    if (rawLibs is List) {
+      for (final l in rawLibs) {
+        if (l is Map) {
+          final lib = Library.fromJson(Map<String, dynamic>.from(l));
+          libs[lib.key] = lib;
+        }
+      }
+    }
+
+    final ai = json['assetIndex'];
+    Map<String, dynamic>? assetIndex;
+    if (ai is Map) assetIndex = Map<String, dynamic>.from(ai);
+
+    final jv = json['javaVersion'];
+    int? major;
+    if (jv is Map && jv['majorVersion'] is num) {
+      major = (jv['majorVersion'] as num).toInt();
+    }
+
+    final log = json['logging'];
+    Map<String, dynamic>? logClient;
+    if (log is Map && log['client'] is Map) {
+      logClient = Map<String, dynamic>.from(log['client'] as Map);
+    }
+
+    return VersionMeta._(
+      id: (json['id'] as String?) ?? fallbackId ?? '',
+      inheritsFrom: json['inheritsFrom'] as String?,
+      mainClass: json['mainClass'] as String?,
+      jar: json['jar'] as String?,
+      type: (json['type'] as String?) ?? 'release',
+      assets: json['assets'] as String?,
+      assetIndexId: (assetIndex?['id'] as String?) ?? json['assets'] as String?,
+      assetIndexUrl: assetIndex?['url'] as String?,
+      javaMajorVersion: major,
+      libraries: libs.values.toList(growable: false),
+      jvmArgs: jvm,
+      gameArgs: game,
+      minecraftArguments: json['minecraftArguments'] as String?,
+      clientVersion: json['clientVersion'] as String?,
+      loggingClient: logClient,
+      raw: json,
+    );
+  }
+
+  /// 子版本（this）覆盖父版本的字段。顺序语义：
+  /// libraries 父在前、子同键覆盖（保持父的位置），新增的追加在后；
+  /// 参数列表父在前、子在后（现代加载器都这么拼）。
+  VersionMeta mergeWithParent(VersionMeta parent) {
+    final libMap = <String, Library>{};
+    for (final l in parent.libraries) {
+      libMap[l.key] = l;
+    }
+    for (final l in libraries) {
+      libMap[l.key] = l;
+    }
+    return VersionMeta._(
+      id: id,
+      inheritsFrom: inheritsFrom,
+      mainClass: mainClass ?? parent.mainClass,
+      jar: jar ?? parent.jar,
+      type: type.isEmpty ? parent.type : type,
+      assets: assets ?? parent.assets,
+      assetIndexId: assetIndexId ?? parent.assetIndexId,
+      assetIndexUrl: assetIndexUrl ?? parent.assetIndexUrl,
+      javaMajorVersion: javaMajorVersion ?? parent.javaMajorVersion,
+      libraries: libMap.values.toList(growable: false),
+      jvmArgs: [...parent.jvmArgs, ...jvmArgs],
+      gameArgs: [...parent.gameArgs, ...gameArgs],
+      minecraftArguments: minecraftArguments ?? parent.minecraftArguments,
+      clientVersion: clientVersion ?? parent.clientVersion,
+      loggingClient: loggingClient ?? parent.loggingClient,
+      raw: {...parent.raw, ...raw},
+    );
+  }
+
+  /// 读取 `versions/<id>/<id>.json` 并向上解析 inheritsFrom。
+  ///
+  /// 允许父版本 json 缺失（扁平 json 不需要父）；缺失时返回自身并记警告。
+  static VersionMeta load(
+    String versionsDir,
+    String id, {
+    List<String>? warnings,
+    int depth = 0,
+  }) {
+    if (depth > 8) {
+      warnings?.add('版本继承层级过深（可能存在循环）：$id');
+      return VersionMeta.fromJson(const {}, fallbackId: id);
+    }
+    final sep = Platform.pathSeparator;
+    final path = '$versionsDir$sep$id$sep$id.json';
+    final f = File(path);
+    if (!f.existsSync()) {
+      throw VersionJsonMissing('版本描述文件不存在：$path');
+    }
+    final Map<String, dynamic> json;
+    try {
+      json = Map<String, dynamic>.from(
+        jsonDecode(f.readAsStringSync()) as Map,
+      );
+    } catch (e) {
+      throw VersionJsonMissing('版本描述文件损坏（$path）：$e');
+    }
+    final self = VersionMeta.fromJson(json, fallbackId: id);
+    final parentId = self.inheritsFrom;
+    if (parentId == null || parentId.isEmpty || parentId == id) return self;
+    final parentPath = '$versionsDir$sep$parentId$sep$parentId.json';
+    if (!File(parentPath).existsSync()) {
+      warnings?.add('父版本 $parentId 未安装，按扁平 json 直接启动');
+      return self;
+    }
+    final parent = load(
+      versionsDir,
+      parentId,
+      warnings: warnings,
+      depth: depth + 1,
+    );
+    return self.mergeWithParent(parent);
+  }
+}
+
+class VersionJsonMissing implements Exception {
+  final String message;
+  const VersionJsonMissing(this.message);
+  @override
+  String toString() => message;
+}

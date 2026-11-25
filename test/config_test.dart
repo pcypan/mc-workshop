@@ -1,0 +1,408 @@
+// AppConfig 配置读写往返测试：saveConfig → 重新 load 配置一致性。
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:mc_localizer_flutter/core/api_key_placeholder.dart';
+import 'package:mc_localizer_flutter/core/app_config.dart';
+import 'package:mc_localizer_flutter/core/backend_factory.dart';
+import 'package:mc_localizer_flutter/core/update_checker.dart'
+    show kDefaultDownloadUrl, kDefaultUpdateUrl;
+import 'package:test/test.dart';
+
+void main() {
+  late Directory tmp;
+
+  setUp(() => tmp = Directory.systemTemp.createTempSync('config_test'));
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+
+  test('saveConfig 写文件后字段完整', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.backend = BackendKind.openai;
+    cfg.engine.apiKey = 'sk-test';
+    cfg.engine.model = 'gpt-4o-mini';
+    cfg.themeMode = 'dark';
+    cfg.wallpaperPath = 'C:/wallpaper.png';
+    cfg.useFuzzy = false;
+    cfg.useCache = false;
+    cfg.mergeBack = false;
+    cfg.showPreview = false;
+    cfg.outputMode = 'resourcePack';
+    cfg.glossaryIgnore = {'a', 'b'};
+    cfg.ignoredHardcoded = {'x|title|Hello World', 'y|text|Some Stone'};
+    cfg.lastHardcodedJarPath = 'D:/mods/demo_zh_cn.jar';
+    cfg.workshopInputDir = 'D:/Minecraft/.minecraft';
+    cfg.workshopOutputDir = 'D:/Minecraft/zh.zip';
+    cfg.workshopInstanceDir = 'D:/Minecraft/.minecraft';
+    cfg.workshopMcVersion = '1.20.1';
+    cfg.saveConfig();
+
+    expect(File(cfg.configPath).existsSync(), isTrue);
+    final data = jsonDecode(
+      File(cfg.configPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(data['backend'], 'openai');
+    // 明文 Key 绝不落盘：config.json 只写占位符，真实值在系统凭据库。
+    expect(data['openaiKey'], kKeyPlaceholder);
+    expect(data['openaiKey'], isNot(contains('sk-test')));
+    expect(data['openaiModel'], 'gpt-4o-mini');
+    expect(data['themeMode'], 'dark');
+    expect(data['wallpaperPath'], 'C:/wallpaper.png');
+    expect(data.containsKey('modsDir'), isFalse);
+    expect(data['useFuzzy'], isFalse);
+    expect(data['useCache'], isFalse);
+    expect(data['mergeBack'], isFalse);
+    expect(data['showPreview'], isFalse);
+    expect(data['outputMode'], 'resourcePack');
+    expect(data['glossaryIgnore'], ['a', 'b']);
+    expect(data['ignoredHardcoded'], [
+      'x|title|Hello World',
+      'y|text|Some Stone',
+    ]);
+    expect(data['lastHardcodedJarPath'], 'D:/mods/demo_zh_cn.jar');
+    expect(data['workshopInputDir'], 'D:/Minecraft/.minecraft');
+    expect(data['workshopOutputDir'], 'D:/Minecraft/zh.zip');
+    expect(data['workshopInstanceDir'], 'D:/Minecraft/.minecraft');
+    expect(data['workshopMcVersion'], '1.20.1');
+  });
+
+  test('硬编码忽略清单与上次 jar 重新加载后一致', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.ignoredHardcoded = {'a.json|title|Hello', 'b.snbt|body|World'};
+    cfg.lastHardcodedJarPath = 'D:/mods/x.jar';
+    cfg.saveConfig();
+
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.ignoredHardcoded, {
+      'a.json|title|Hello',
+      'b.snbt|body|World',
+    });
+    expect(reloaded.lastHardcodedJarPath, 'D:/mods/x.jar');
+  });
+
+  test('旧配置缺少新字段时回退为空', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.saveConfig();
+    final data = jsonDecode(
+      File(cfg.configPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    data.remove('ignoredHardcoded');
+    data.remove('lastHardcodedJarPath');
+    data.remove('workshopInputDir');
+    data.remove('workshopOutputDir');
+    data.remove('workshopInstanceDir');
+    data.remove('workshopMcVersion');
+    File(cfg.configPath).writeAsStringSync(jsonEncode(data));
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.ignoredHardcoded, isEmpty);
+    expect(reloaded.lastHardcodedJarPath, '');
+    expect(reloaded.workshopInputDir, '');
+    expect(reloaded.workshopOutputDir, '');
+    expect(reloaded.workshopInstanceDir, '');
+    expect(reloaded.workshopMcVersion, '1.20.4');
+  });
+
+  test('updateUrl 自定义值保留、空值回退内置默认', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.updateUrl = 'https://custom.example.com/version.json';
+    cfg.saveConfig();
+    expect(
+      AppConfig.loadFrom(tmp.path).updateUrl,
+      'https://custom.example.com/version.json',
+    );
+
+    // 空串（含纯空白）应回退到内置默认地址。
+    final data = jsonDecode(
+      File(cfg.configPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    data['updateUrl'] = '   ';
+    File(cfg.configPath).writeAsStringSync(jsonEncode(data));
+    expect(AppConfig.loadFrom(tmp.path).updateUrl, kDefaultUpdateUrl);
+  });
+
+  test('downloadUrl 自定义值保留、空值回退内置默认', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.downloadUrl = 'https://pan.quark.cn/s/abc123';
+    cfg.saveConfig();
+    expect(
+      AppConfig.loadFrom(tmp.path).downloadUrl,
+      'https://pan.quark.cn/s/abc123',
+    );
+
+    final data = jsonDecode(
+      File(cfg.configPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    data['downloadUrl'] = '';
+    File(cfg.configPath).writeAsStringSync(jsonEncode(data));
+    expect(AppConfig.loadFrom(tmp.path).downloadUrl, kDefaultDownloadUrl);
+  });
+
+  test('usageStatsEnabled 持久化：默认开、可关闭、缺省回退开', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    expect(cfg.usageStatsEnabled, isTrue);
+    cfg.usageStatsEnabled = false;
+    cfg.saveConfig();
+    expect(AppConfig.loadFrom(tmp.path).usageStatsEnabled, isFalse);
+
+    final data = jsonDecode(
+      File(cfg.configPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    data.remove('usageStatsEnabled');
+    File(cfg.configPath).writeAsStringSync(jsonEncode(data));
+    expect(AppConfig.loadFrom(tmp.path).usageStatsEnabled, isTrue);
+  });
+
+  test('config.json 可被重新解析（同步字段）', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.backend = BackendKind.ollama;
+    cfg.engine.ollamaHost = 'http://192.168.1.5:11434';
+    cfg.engine.ollamaModel = 'qwen3:8b';
+    cfg.engine.deeplFree = false;
+    cfg.engine.useMsEdge = true;
+    cfg.themeMode = 'light';
+    cfg.saveConfig();
+
+    // 重新加载：loadFrom 读文件并解析字段
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.backend, BackendKind.ollama);
+    expect(reloaded.themeMode, 'light');
+    expect(reloaded.engine.ollamaHost, 'http://192.168.1.5:11434');
+    expect(reloaded.engine.ollamaModel, 'qwen3:8b');
+    expect(reloaded.engine.deeplFree, isFalse);
+    expect(reloaded.engine.useMsEdge, isTrue);
+  });
+
+  test('backendKind 名称往返', () {
+    for (final kind in BackendKind.values) {
+      final name = backendKindName(kind);
+      expect(backendKindFromName(name), kind);
+    }
+  });
+
+  test('损坏 config 不崩溃（loadFrom 静默回退默认）', () {
+    File('${tmp.path}${Platform.pathSeparator}config.json')
+        .writeAsStringSync('{bad json');
+    final cfg = AppConfig.loadFrom(tmp.path);
+    expect(cfg.useFuzzy, isTrue); // 默认值保留
+    expect(cfg.backend, BackendKind.freeOnline);
+  });
+
+  test('persistGlossary 写词库文件', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.glossary = {'Diamond': '钻石'};
+    cfg.persistGlossary();
+    expect(File(cfg.glossaryPath).existsSync(), isTrue);
+    final loaded = jsonDecode(
+      File(cfg.glossaryPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(loaded['Diamond'], '钻石');
+  });
+
+  test('mergeBackGlossary 只增不减、不覆盖用户手改词条', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.glossary = {'Diamond': '钻石（我手改的）', 'Stone': '石头'};
+    final added = cfg.mergeBackGlossary({
+      'Diamond': '钻石', // 已存在：绝不覆盖
+      'Iron Ingot': '铁锭', // 新词：并入
+      'Gold': '', // 空译文：忽略
+    });
+    expect(added, 1);
+    expect(cfg.glossary['Diamond'], '钻石（我手改的）'); // 用户手改值保留
+    expect(cfg.glossary['Stone'], '石头'); // 原词条不丢
+    expect(cfg.glossary['Iron Ingot'], '铁锭'); // 新词并入
+    expect(cfg.glossary.containsKey('Gold'), isFalse);
+  });
+
+  group('resolveDataDir（数据目录与 PE 版本信息解耦）', () {
+    test('老目录有 config.json → 固定复用老目录，不切品牌名目录', () {
+      final base = tmp.path;
+      final legacy = Directory(
+        '$base${Platform.pathSeparator}com.example'
+        '${Platform.pathSeparator}mc_localizer_flutter',
+      )..createSync(recursive: true);
+      File('${legacy.path}${Platform.pathSeparator}config.json')
+          .writeAsStringSync('{}');
+      final got = AppConfig.resolveDataDir({'APPDATA': base}, '');
+      expect(got, legacy.path);
+      // 词库确实能从该目录读到
+      File('${legacy.path}${Platform.pathSeparator}glossary.json')
+          .writeAsStringSync('{"Iron Ingot":"铁锭"}');
+      expect(
+        AppConfig.loadFrom(got).glossaryPath,
+        '${legacy.path}${Platform.pathSeparator}glossary.json',
+      );
+    });
+
+    test('老目录空、中间版本目录有数据 → 沿用中间版本目录', () {
+      final base = tmp.path;
+      final mid = Directory(
+        '$base${Platform.pathSeparator}mc_localizer_flutter',
+      )..createSync(recursive: true);
+      File('${mid.path}${Platform.pathSeparator}glossary.json')
+          .writeAsStringSync('{}');
+      expect(AppConfig.resolveDataDir({'APPDATA': base}, ''), mid.path);
+    });
+
+    test('全新安装 → 固定到历史路径且自动创建目录', () {
+      final base = tmp.path;
+      final got = AppConfig.resolveDataDir({'APPDATA': base}, '');
+      expect(
+        got,
+        '$base${Platform.pathSeparator}com.example'
+        '${Platform.pathSeparator}mc_localizer_flutter',
+      );
+      AppConfig.ensureDataDir(got);
+      expect(Directory(got).existsSync(), isTrue);
+    });
+
+    test('无 APPDATA → 返回空串交给 path_provider 兜底', () {
+      expect(AppConfig.resolveDataDir({}, ''), '');
+    });
+
+    test('便携模式：exe 同级 userdata 有 config.json → 优先用它', () {
+      final exeDir = Directory('${tmp.path}${Platform.pathSeparator}app')
+        ..createSync(recursive: true);
+      final portable = Directory(
+        '${exeDir.path}${Platform.pathSeparator}${AppConfig.portableDirName}',
+      )..createSync(recursive: true);
+      File('${portable.path}${Platform.pathSeparator}config.json')
+          .writeAsStringSync('{}');
+      // APPDATA 里也放一份数据，验证便携优先
+      final appData = Directory('${tmp.path}${Platform.pathSeparator}roaming')
+        ..createSync(recursive: true);
+      final legacy = Directory(
+        '${appData.path}${Platform.pathSeparator}com.example'
+        '${Platform.pathSeparator}mc_localizer_flutter',
+      )..createSync(recursive: true);
+      File('${legacy.path}${Platform.pathSeparator}config.json')
+          .writeAsStringSync('{}');
+      expect(
+        AppConfig.resolveDataDir({'APPDATA': appData.path}, exeDir.path),
+        portable.path,
+      );
+    });
+
+    test('便携包种子 config.json 为 {} 时能被正常加载为默认配置', () {
+      final exeDir = Directory('${tmp.path}${Platform.pathSeparator}portable')
+        ..createSync(recursive: true);
+      final portable = Directory(
+        '${exeDir.path}${Platform.pathSeparator}${AppConfig.portableDirName}',
+      )..createSync(recursive: true);
+      // build_portable.py 写入的最小火种内容
+      File('${portable.path}${Platform.pathSeparator}config.json')
+          .writeAsStringSync('{}');
+      final dir = AppConfig.resolveDataDir({}, exeDir.path);
+      expect(dir, portable.path);
+      final cfg = AppConfig.loadFrom(dir);
+      expect(cfg.configPath, '$dir${Platform.pathSeparator}config.json');
+      expect(cfg.glossaryPath, '$dir${Platform.pathSeparator}glossary.json');
+      expect(cfg.outputMode, 'inPlace');
+      expect(cfg.glossary, isEmpty);
+    });
+
+    test('便携目录只有 glossary.json 也算命中', () {
+      final exeDir = Directory('${tmp.path}${Platform.pathSeparator}app2')
+        ..createSync(recursive: true);
+      final portable = Directory(
+        '${exeDir.path}${Platform.pathSeparator}${AppConfig.portableDirName}',
+      )..createSync(recursive: true);
+      File('${portable.path}${Platform.pathSeparator}glossary.json')
+          .writeAsStringSync('{}');
+      expect(
+        AppConfig.resolveDataDir({'APPDATA': tmp.path}, exeDir.path),
+        portable.path,
+      );
+    });
+
+    test('便携目录为空 → 回退到 APPDATA 历史目录', () {
+      final exeDir = Directory('${tmp.path}${Platform.pathSeparator}app3')
+        ..createSync(recursive: true);
+      final appData = Directory('${tmp.path}${Platform.pathSeparator}roaming3')
+        ..createSync(recursive: true);
+      final legacy = Directory(
+        '${appData.path}${Platform.pathSeparator}com.example'
+        '${Platform.pathSeparator}mc_localizer_flutter',
+      )..createSync(recursive: true);
+      File('${legacy.path}${Platform.pathSeparator}config.json')
+          .writeAsStringSync('{}');
+      expect(
+        AppConfig.resolveDataDir({'APPDATA': appData.path}, exeDir.path),
+        legacy.path,
+      );
+    });
+  });
+
+  test('UI 视图偏好（下载中心/词库/工坊）保存后重载保持一致', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg
+      ..centerKind = 'resourcepack'
+      ..centerPlatform = 'curseforge'
+      ..centerCategory = 'texture'
+      ..centerVersion = '1.20.1'
+      ..centerLoader = 'forge'
+      ..centerSort = 'downloads'
+      ..modpackDownloadDir = 'D:/modpacks'
+      ..glossarySort = 'zhAsc'
+      ..glossaryTypeFilter = 'phrase'
+      ..workshopFilter = 'done';
+    expect(cfg.saveConfig(), isTrue);
+
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.centerKind, 'resourcepack');
+    expect(reloaded.centerPlatform, 'curseforge');
+    expect(reloaded.centerCategory, 'texture');
+    expect(reloaded.centerVersion, '1.20.1');
+    expect(reloaded.centerLoader, 'forge');
+    expect(reloaded.centerSort, 'downloads');
+    expect(reloaded.modpackDownloadDir, 'D:/modpacks');
+    expect(reloaded.glossarySort, 'zhAsc');
+    expect(reloaded.glossaryTypeFilter, 'phrase');
+    expect(reloaded.workshopFilter, 'done');
+  });
+
+  test('窗口位置/尺寸/最大化状态跨会话保持', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg
+      ..windowX = 120.5
+      ..windowY = 80
+      ..windowWidth = 1440
+      ..windowHeight = 900
+      ..windowMaximized = true;
+    expect(cfg.saveConfig(), isTrue);
+
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.windowX, 120.5);
+    expect(reloaded.windowY, 80);
+    expect(reloaded.windowWidth, 1440);
+    expect(reloaded.windowHeight, 900);
+    expect(reloaded.windowMaximized, isTrue);
+  });
+
+  test('老配置没有窗口字段时回退到默认，不崩溃', () {
+    File('${tmp.path}${Platform.pathSeparator}config.json')
+        .writeAsStringSync('{"themeMode":"dark"}');
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.windowWidth, 0);
+    expect(reloaded.windowHeight, 0);
+    expect(reloaded.windowMaximized, isFalse);
+    expect(reloaded.themeMode, 'dark');
+  });
+
+  test('首次启动引导标记：默认 false，save/load 往返保持', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    expect(cfg.hasSeenWelcome, isFalse);
+    cfg.hasSeenWelcome = true;
+    cfg.saveConfig();
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.hasSeenWelcome, isTrue);
+  });
+
+  test('老配置没有引导字段时默认 false（升级用户展示一次）', () {
+    File('${tmp.path}${Platform.pathSeparator}config.json')
+        .writeAsStringSync('{"themeMode":"dark"}');
+    expect(AppConfig.loadFrom(tmp.path).hasSeenWelcome, isFalse);
+  });
+}

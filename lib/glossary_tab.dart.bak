@@ -1,0 +1,294 @@
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import '../core/builtin_glossary.dart';
+import '../core/glossary.dart';
+import '../main.dart';
+
+/// 术语表管理 tab
+class GlossaryTab extends StatefulWidget {
+  final AppConfig cfg;
+  final void Function(String) onLog;
+  const GlossaryTab({super.key, required this.cfg, required this.onLog});
+
+  @override
+  State<GlossaryTab> createState() => _GlossaryTabState();
+}
+
+class _GlossaryTabState extends State<GlossaryTab> {
+  final TextEditingController _enCtl = TextEditingController();
+  final TextEditingController _zhCtl = TextEditingController();
+  String _filter = '';
+  bool _showBuiltin = true;
+
+  @override
+  void dispose() {
+    _enCtl.dispose();
+    _zhCtl.dispose();
+    super.dispose();
+  }
+
+  void _add() {
+    final en = _enCtl.text.trim();
+    final zh = _zhCtl.text.trim();
+    if (en.isEmpty || zh.isEmpty) return;
+    setState(() {
+      widget.cfg.glossary[en] = zh;
+      widget.cfg.persistGlossary();
+    });
+    _enCtl.clear();
+    _zhCtl.clear();
+    widget.onLog('已添加术语：$en = $zh');
+  }
+
+  Future<void> _import() async {
+    final result = await FilePicker.platform.pickFiles(
+      dialogTitle: '导入术语表 JSON',
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+    );
+    if (result == null || result.files.single.path == null) return;
+    final imported = loadGlossary(result.files.single.path!);
+    setState(() {
+      widget.cfg.glossary.addAll(imported);
+      widget.cfg.persistGlossary();
+    });
+    widget.onLog('已导入 ${imported.length} 条术语');
+  }
+
+  Future<void> _export() async {
+    final out = await FilePicker.platform.saveFile(
+      dialogTitle: '导出术语表 JSON',
+      fileName: 'glossary.json',
+      type: FileType.custom,
+      allowedExtensions: ['json'],
+    );
+    if (out == null) return;
+    saveGlossary(out, widget.cfg.glossary);
+    widget.onLog('已导出术语表：$out');
+  }
+
+  void _editEntry(String en, String currentZh) {
+    final enCtl = TextEditingController(text: en);
+    final zhCtl = TextEditingController(text: currentZh);
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('编辑术语'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: enCtl,
+              decoration: const InputDecoration(
+                labelText: '英文术语',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: zhCtl,
+              decoration: const InputDecoration(
+                labelText: '中文翻译',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final newEn = enCtl.text.trim();
+              final newZh = zhCtl.text.trim();
+              if (newEn.isEmpty || newZh.isEmpty) return;
+              setState(() {
+                if (newEn != en) widget.cfg.glossary.remove(en);
+                widget.cfg.glossary[newEn] = newZh;
+                widget.cfg.persistGlossary();
+              });
+              widget.onLog('已编辑术语：$en → $newEn = $newZh');
+              Navigator.pop(ctx);
+            },
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _toggleIgnoreBuiltin(String en) {
+    setState(() {
+      if (widget.cfg.glossaryIgnore.contains(en)) {
+        widget.cfg.glossaryIgnore.remove(en);
+      } else {
+        widget.cfg.glossaryIgnore.add(en);
+      }
+      widget.cfg.saveConfig();
+    });
+    widget.onLog('已更新内置词条忽略状态：$en');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 用户词条
+    final userEntries = widget.cfg.glossary.entries.toList()
+      ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
+    // 内置词条（去掉被忽略的）
+    final builtinEntries = builtinGlossary.entries
+        .where((e) => !widget.cfg.glossaryIgnore.contains(e.key))
+        .toList()
+      ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
+
+    final showBuiltin = _showBuiltin && widget.cfg.useBuiltinGlossary;
+
+    Iterable<MapEntry<String, String>> all = [...userEntries];
+    if (showBuiltin) all = [...all, ...builtinEntries];
+
+    final filtered = _filter.isEmpty
+        ? all
+        : all.where((e) =>
+            e.key.toLowerCase().contains(_filter.toLowerCase()) ||
+            e.value.contains(_filter));
+
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _enCtl,
+                  decoration: const InputDecoration(
+                    labelText: '英文术语',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _zhCtl,
+                  decoration: const InputDecoration(
+                    labelText: '中文翻译',
+                    border: OutlineInputBorder(),
+                  ),
+                  onSubmitted: (_) => _add(),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: _add,
+                child: const Text('添加'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  decoration: const InputDecoration(
+                    labelText: '搜索术语…',
+                    prefixIcon: Icon(Icons.search),
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (v) => setState(() => _filter = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _import,
+                icon: const Icon(Icons.file_open_outlined),
+                label: const Text('导入'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _export,
+                icon: const Icon(Icons.save_alt),
+                label: const Text('导出'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              const Icon(Icons.menu_book, size: 16, color: Colors.grey),
+              const SizedBox(width: 4),
+              Text('内置词库 ${builtinGlossary.length} 条（不可编辑，可忽略）',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              const Spacer(),
+              Switch(
+                value: _showBuiltin,
+                onChanged: (v) => setState(() => _showBuiltin = v),
+              ),
+              const Text('显示内置', style: TextStyle(fontSize: 12)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: filtered.isEmpty
+                ? const Center(child: Text('暂无术语'))
+                : ListView.builder(
+                    itemCount: filtered.length,
+                    itemBuilder: (context, i) {
+                      final e = filtered.elementAt(i);
+                      final isBuiltin = builtinGlossary.containsKey(e.key) &&
+                          !widget.cfg.glossary.containsKey(e.key);
+                      return ListTile(
+                        dense: true,
+                        leading: isBuiltin
+                            ? const Icon(Icons.menu_book, size: 18,
+                                color: Colors.blueGrey)
+                            : null,
+                        title: Text(e.key),
+                        subtitle: Text(e.value),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isBuiltin)
+                              IconButton(
+                                icon: const Icon(Icons.visibility_off_outlined,
+                                    size: 20),
+                                tooltip: '忽略此内置词条',
+                                onPressed: () => _toggleIgnoreBuiltin(e.key),
+                              )
+                            else ...[
+                              IconButton(
+                                icon: const Icon(Icons.edit_outlined, size: 20),
+                                tooltip: '编辑',
+                                onPressed: () => _editEntry(e.key, e.value),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline, size: 20),
+                                tooltip: '删除',
+                                onPressed: () => setState(() {
+                                  widget.cfg.glossary.remove(e.key);
+                                  widget.cfg.persistGlossary();
+                                }),
+                              ),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '用户词条 ${widget.cfg.glossary.length} 条'
+            '${showBuiltin ? ' · 内置 ${builtinEntries.length} 条' : ''}'
+            '${widget.cfg.glossaryIgnore.isNotEmpty ? ' · 已忽略 ${widget.cfg.glossaryIgnore.length} 条' : ''}',
+            style: const TextStyle(fontSize: 12, color: Colors.grey),
+          ),
+        ],
+      ),
+    );
+  }
+}

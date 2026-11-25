@@ -1,0 +1,654 @@
+/// 整合包（modpack）处理：识别 / 解包 / 扫描 / 缺失检测 / 重打包。
+///
+/// 移植自 Python 版 mc_localizer_core.py 的 detect_modpack /
+/// unpack_modpack / scan_modpack_mods / modpack_missing_mods /
+/// update_mrpack_index / pack_modpack。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
+import 'package:crypto/crypto.dart';
+
+/// 索引文件名
+const String mrpackIndex = 'modrinth.index.json';
+const String cfManifest = 'manifest.json';
+
+/// overrides 目录（解包时提升到根）
+const List<String> overridesDirs = [
+  'overrides',
+  'client-overrides',
+  'server-overrides',
+];
+
+/// 扫描/解包时跳过的目录
+const Set<String> skipDirs = {
+  '_original_mods',
+  'modpack_backup',
+  '.git',
+  '.cache',
+  '__pycache__',
+  'node_modules',
+  'logs',
+  'crash-reports',
+};
+
+/// Windows 保留设备名（不得作为文件名，否则会被重定向到设备）
+const Set<String> _winReservedNames = {
+  'CON', 'PRN', 'AUX', 'NUL',
+  'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+  'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
+};
+
+/// 把 zip 内相对路径安全映射到 root 下（防 zip-slip）
+///
+/// 早先版本只拒绝字面 `..` 段，属于黑名单思路：无法覆盖 Windows 上
+/// 尾随点/空格、保留设备名、NTFS 数据流冒号、盘符段等路径花样，
+/// 也没有在规范化后复核包含性。这里改为「逐段白名单过滤 + 落点包含性复核」。
+String? safeModpackTarget(String root, String name) {
+  if (name.contains('\u0000')) return null;
+
+  final norm = name.replaceAll('\\', '/');
+  final parts = norm.split('/');
+  final rel = <String>[];
+  for (final p in parts) {
+    if (p.isEmpty || p == '.') continue; // 前导/重复斜杠、当前目录
+    if (p == '..') return null; // 显式拒绝向上跳
+    // Windows 会悄悄剥掉尾随的点与空格，`..` 变体可借此逃逸
+    if (p != p.trimRight()) return null;
+    // NTFS 备用数据流 / 盘符限定段（C:、a:b）
+    if (p.contains(':')) return null;
+    // 保留设备名（允许扩展名，如 CON.txt 同样是设备）
+    final base = p.split('.').first.toUpperCase();
+    if (_winReservedNames.contains(base)) return null;
+    rel.add(p);
+  }
+  if (rel.isEmpty) return null;
+
+  final target = [root, ...rel].join(Platform.pathSeparator);
+
+  // 关键一步：规范化后复核目标确实在 root 之内。
+  String canon(String s) {
+    var x = s.replaceAll('\\', '/');
+    while (x.length > 1 && x.endsWith('/')) {
+      x = x.substring(0, x.length - 1);
+    }
+    return Platform.isWindows ? x.toLowerCase() : x;
+  }
+
+  final rootCanon = canon(File(root).absolute.path);
+  final targetCanon = canon(File(target).absolute.path);
+  if (targetCanon != rootCanon && !targetCanon.startsWith('$rootCanon/')) {
+    return null;
+  }
+  return target;
+}
+
+/// 整合包类型
+enum ModpackKind { mrpack, curseforge, directory, zip, unknown }
+
+/// 整合包识别结果
+class ModpackInfo {
+  final bool ok;
+  final ModpackKind kind;
+  final String path;
+  final String name;
+  final String version;
+  final String author;
+  final String mcVersion;
+  final String loader;
+  final int modCount;
+  final String summary;
+  final Map<String, dynamic>? index;
+  final String error;
+
+  ModpackInfo({
+    required this.ok,
+    required this.kind,
+    required this.path,
+    this.name = '',
+    this.version = '',
+    this.author = '',
+    this.mcVersion = '',
+    this.loader = '',
+    this.modCount = 0,
+    this.summary = '',
+    this.index,
+    this.error = '',
+  });
+
+  String get kindLabel => switch (kind) {
+    ModpackKind.mrpack => 'Modrinth 整合包',
+    ModpackKind.curseforge => 'CurseForge 整合包',
+    ModpackKind.directory => '整合包目录',
+    ModpackKind.zip => 'zip 压缩包',
+    ModpackKind.unknown => '未知',
+  };
+}
+
+Map<String, dynamic>? _readJsonFile(String path) {
+  try {
+    final raw = File(path).readAsStringSync();
+    final obj = jsonDecode(raw);
+    if (obj is Map<String, dynamic>) return obj;
+  } catch (_) {}
+  return null;
+}
+
+/// 从整合包索引里抽取元信息
+Map<String, dynamic> _metaFromIndex(
+  Map<String, dynamic>? index,
+  ModpackKind kind,
+) {
+  final out = <String, dynamic>{
+    'name': '',
+    'version': '',
+    'author': '',
+    'mc_version': '',
+    'loader': '',
+    'mod_count': 0,
+    'summary': '',
+  };
+  if (index == null) return out;
+  if (kind == ModpackKind.mrpack) {
+    out['name'] = index['name'] as String? ?? '';
+    out['version'] = index['versionId'] as String? ?? '';
+    out['summary'] = index['summary'] as String? ?? '';
+    final dep = index['dependencies'];
+    if (dep is Map<String, dynamic>) {
+      out['mc_version'] = dep['minecraft'] as String? ?? '';
+      const pairs = [
+        ['forge', 'Forge'],
+        ['fabric-loader', 'Fabric'],
+        ['neoforge', 'NeoForge'],
+        ['quilt-loader', 'Quilt'],
+      ];
+      for (final p in pairs) {
+        final v = dep[p[0]];
+        if (v != null && '$v'.isNotEmpty) {
+          out['loader'] = '${p[1]} $v';
+          break;
+        }
+      }
+    }
+    final files = index['files'];
+    out['mod_count'] = files is List ? files.length : 0;
+  } else if (kind == ModpackKind.curseforge) {
+    out['name'] = index['name'] as String? ?? '';
+    out['version'] = index['version'] as String? ?? '';
+    out['author'] = index['author'] as String? ?? '';
+    final mc = index['minecraft'];
+    if (mc is Map<String, dynamic>) {
+      out['mc_version'] = mc['version'] as String? ?? '';
+      final loaders = mc['modLoaders'];
+      if (loaders is List && loaders.isNotEmpty) {
+        final first = loaders.first;
+        if (first is Map) out['loader'] = '${first['id'] ?? ''}';
+      }
+    }
+    final files = index['files'];
+    out['mod_count'] = files is List ? files.length : 0;
+  }
+  return out;
+}
+
+/// 识别本地整合包类型与基本信息。
+ModpackInfo detectModpack(String path) {
+  final basename = path
+      .replaceAll(RegExp(r'[\\/]+$'), '')
+      .split(RegExp(r'[\\/]'))
+      .last;
+  if (!File(path).existsSync() && !Directory(path).existsSync()) {
+    return ModpackInfo(
+      ok: false,
+      kind: ModpackKind.unknown,
+      path: path,
+      name: basename,
+      error: '路径不存在',
+    );
+  }
+
+  Map<String, dynamic>? index;
+  var kind = ModpackKind.unknown;
+
+  if (Directory(path).existsSync()) {
+    kind = ModpackKind.directory;
+    if (File('$path${Platform.pathSeparator}$mrpackIndex').existsSync()) {
+      index = _readJsonFile('$path${Platform.pathSeparator}$mrpackIndex');
+      kind = ModpackKind.mrpack;
+    } else if (File('$path${Platform.pathSeparator}$cfManifest').existsSync()) {
+      index = _readJsonFile('$path${Platform.pathSeparator}$cfManifest');
+      kind = ModpackKind.curseforge;
+    }
+    final meta = _metaFromIndex(index, kind);
+    return ModpackInfo(
+      ok: true,
+      kind: kind,
+      path: path,
+      name: meta['name'] as String? ?? basename,
+      version: meta['version'] as String? ?? '',
+      author: meta['author'] as String? ?? '',
+      mcVersion: meta['mc_version'] as String? ?? '',
+      loader: meta['loader'] as String? ?? '',
+      modCount: meta['mod_count'] as int? ?? 0,
+      summary: meta['summary'] as String? ?? '',
+      index: index,
+    );
+  }
+
+  if (!File(path).existsSync()) {
+    return ModpackInfo(
+      ok: false,
+      kind: ModpackKind.unknown,
+      path: path,
+      name: basename,
+      error: '路径不存在',
+    );
+  }
+
+  // 文件：判断是否 zip
+  List<String> names = const [];
+  try {
+    final input = ZipDecoder().decodeBytes(File(path).readAsBytesSync());
+    names = input.map((f) => f.name).toList();
+  } catch (_) {
+    return ModpackInfo(
+      ok: false,
+      kind: ModpackKind.unknown,
+      path: path,
+      name: basename,
+      error: '不是 zip 压缩包（.mrpack / .zip）',
+    );
+  }
+
+  final low = {for (final n in names) n.toLowerCase(): n};
+  if (low.containsKey(mrpackIndex)) {
+    kind = ModpackKind.mrpack;
+    index = _zipReadJson(path, low[mrpackIndex]!);
+  } else if (low.containsKey(cfManifest)) {
+    kind = ModpackKind.curseforge;
+    index = _zipReadJson(path, low[cfManifest]!);
+  } else {
+    kind = ModpackKind.zip;
+  }
+
+  if (kind == ModpackKind.mrpack && index == null) {
+    return ModpackInfo(
+      ok: false,
+      kind: kind,
+      path: path,
+      name: basename,
+      error: '整合包索引 modrinth.index.json 无法解析',
+    );
+  }
+  final meta = _metaFromIndex(index, kind);
+  return ModpackInfo(
+    ok: true,
+    kind: kind,
+    path: path,
+    name: meta['name'] as String? ?? basename,
+    version: meta['version'] as String? ?? '',
+    author: meta['author'] as String? ?? '',
+    mcVersion: meta['mc_version'] as String? ?? '',
+    loader: meta['loader'] as String? ?? '',
+    modCount: meta['mod_count'] as int? ?? 0,
+    summary: meta['summary'] as String? ?? '',
+    index: index,
+  );
+}
+
+Map<String, dynamic>? _zipReadJson(String path, String entry) {
+  try {
+    final input = ZipDecoder().decodeBytes(File(path).readAsBytesSync());
+    for (final f in input) {
+      if (f.name == entry) {
+        final obj = jsonDecode(utf8.decode(f.content as List<int>));
+        if (obj is Map<String, dynamic>) return obj;
+      }
+    }
+  } catch (_) {}
+  return null;
+}
+
+/// 解包统计
+class UnpackStats {
+  int files = 0;
+  int overrides = 0;
+  int errors = 0;
+}
+
+/// 把整合包展开成一个「可直接游玩的目录」。
+/// 返回 (ok, msg, stats)。
+(ModpackInfoUnpack?, String, UnpackStats) unpackModpack(
+  String path,
+  String outDir, {
+  void Function(int done, int total, String phase)? progressCb,
+}) {
+  final stats = UnpackStats();
+  if (!File(path).existsSync() && !Directory(path).existsSync()) {
+    return (null, '路径不存在', stats);
+  }
+  Directory(outDir).createSync(recursive: true);
+
+  // 目录：整体复制（跳过 SKIP_DIRS）
+  if (Directory(path).existsSync()) {
+    final ok = _copyDir(path, outDir, stats);
+    final msg =
+        '已复制目录：${stats.files} 个文件'
+        '${stats.errors > 0 ? '（${stats.errors} 个文件复制失败，详见日志）' : ''}';
+    return (
+      ModpackInfoUnpack(ok: ok, files: stats.files, overrides: stats.overrides),
+      msg,
+      stats,
+    );
+  }
+
+  // zip / mrpack：解压
+  try {
+    final input = ZipDecoder().decodeBytes(File(path).readAsBytesSync());
+    final total = input.length;
+    var i = 0;
+    for (final item in input) {
+      if (item.isFile) {
+        final target = safeModpackTarget(outDir, item.name);
+        if (target != null) {
+          try {
+            final data = item.content as List<int>;
+            File(target).parent.createSync(recursive: true);
+            File(target).writeAsBytesSync(data);
+            stats.files++;
+          } catch (_) {
+            stats.errors++;
+          }
+        }
+      }
+      i++;
+      if (i % 20 == 0) progressCb?.call(i, total, '解包');
+    }
+  } catch (e) {
+    return (null, '解压失败：$e', stats);
+  }
+
+  // overrides 提升到根
+  for (final od in overridesDirs) {
+    final src = '$outDir${Platform.pathSeparator}$od';
+    if (!Directory(src).existsSync()) continue;
+    _copyDir(src, outDir, stats, isOverride: true);
+    try {
+      Directory(src).deleteSync(recursive: true);
+    } catch (_) {}
+  }
+
+  final msg =
+      '已解包：${stats.files} 个文件'
+      '${stats.overrides > 0 ? '，overrides 提升 ${stats.overrides} 个' : ''}'
+      '${stats.errors > 0 ? '（${stats.errors} 个文件复制失败，详见日志）' : ''}';
+  return (
+    ModpackInfoUnpack(ok: true, files: stats.files, overrides: stats.overrides),
+    msg,
+    stats,
+  );
+}
+
+bool _copyDir(
+  String srcRoot,
+  String dstRoot,
+  UnpackStats stats, {
+  bool isOverride = false,
+}) {
+  var okAll = true;
+  for (final ent in Directory(srcRoot).listSync(recursive: true)) {
+    if (ent is File) {
+      final rel = ent.path.substring(srcRoot.length);
+      if (isOverride) {
+        stats.overrides++;
+      } else {
+        stats.files++;
+      }
+      try {
+        final target = dstRoot + rel;
+        File(target).parent.createSync(recursive: true);
+        ent.copySync(target);
+      } catch (_) {
+        stats.errors++;
+        okAll = false;
+      }
+    }
+  }
+  return okAll;
+}
+
+/// 解包统计对象（ok 标记）
+class ModpackInfoUnpack {
+  final bool ok;
+  final int files;
+  final int overrides;
+  ModpackInfoUnpack({
+    required this.ok,
+    required this.files,
+    required this.overrides,
+  });
+}
+
+/// 扫描整合包目录内的 mod jar（优先 mods/ 目录）。
+List<String> scanModpackMods(String root) {
+  final modsDir = '$root${Platform.pathSeparator}mods';
+  final base = Directory(modsDir).existsSync() ? modsDir : root;
+  final jars = <String>[];
+  if (!Directory(base).existsSync()) return jars;
+  for (final ent in Directory(base).listSync(recursive: true)) {
+    if (ent is File) {
+      final name = ent.path.toLowerCase();
+      if (name.endsWith('.jar') && !name.endsWith('.jar.backup')) {
+        jars.add(ent.path);
+      }
+    }
+  }
+  jars.sort();
+  return jars;
+}
+
+/// 索引里声明但本地不存在的文件，带齐下载所需信息。
+/// 合并后的整合包中心用它直接补下 Mod（PCL 下载引擎多源 + 校验）。
+class MissingModFile {
+  final String path;
+  final List<String> urls;
+  final int size;
+  final String? sha1;
+
+  const MissingModFile({
+    required this.path,
+    required this.urls,
+    this.size = 0,
+    this.sha1,
+  });
+}
+
+/// 与 [modpackMissingMods] 同样语义，但保留全部下载源 / 大小 / SHA1。
+List<MissingModFile> modpackMissingFiles(
+  String root,
+  Map<String, dynamic>? index,
+) {
+  final missing = <MissingModFile>[];
+  if (index == null) return missing;
+  final files = index['files'];
+  if (files is! List) return missing;
+  for (final f in files) {
+    if (f is! Map<String, dynamic>) continue;
+    final rel = (f['path'] as String? ?? '').replaceAll('\\', '/');
+    if (!rel.toLowerCase().endsWith('.jar')) continue;
+    final target = safeModpackTarget(root, rel);
+    if (target == null || File(target).existsSync()) continue;
+    final dl = f['downloads'];
+    final urls = dl is List
+        ? dl.whereType<String>().toList()
+        : <String>[];
+    final hashes = f['hashes'];
+    missing.add(
+      MissingModFile(
+        path: rel,
+        urls: urls,
+        size: (f['fileSize'] as num?)?.toInt() ?? 0,
+        sha1: hashes is Map ? hashes['sha1'] as String? : null,
+      ),
+    );
+  }
+  return missing;
+}
+
+/// 索引里声明但本地不存在的 mod 文件。
+/// 返回 [(path, url)]（仅 mrpack 有直链）；保留给旧调用方。
+List<(String, String)> modpackMissingMods(
+  String root,
+  Map<String, dynamic>? index,
+) =>
+    modpackMissingFiles(root, index)
+        .map((m) => (m.path, m.urls.isEmpty ? '' : m.urls.first))
+        .toList();
+
+/// 计算文件的 sha1 / sha512 与大小
+(Map<String, String>, int) _hashFile(String path) {
+  final bytes = File(path).readAsBytesSync();
+  final sha1Hex = sha1.convert(bytes).toString();
+  final sha512Hex = sha512.convert(bytes).toString();
+  return ({'sha1': sha1Hex, 'sha512': sha512Hex}, bytes.length);
+}
+
+/// 按本地实际文件重算 modrinth.index.json 的 hashes / fileSize。
+/// 返回 (index, updated, added)。
+(Map<String, dynamic>?, int, int) updateMrpackIndex(
+  String root,
+  Map<String, dynamic>? index,
+) {
+  if (index == null) return (index, 0, 0);
+  final files = index['files'] as List? ?? [];
+  final known = <String, dynamic>{};
+  for (final f in files) {
+    if (f is Map<String, dynamic>) {
+      known[(f['path'] as String? ?? '').replaceAll('\\', '/')] = f;
+    }
+  }
+  var updated = 0, added = 0;
+  for (final f in files) {
+    if (f is! Map<String, dynamic>) continue;
+    final p = (f['path'] as String? ?? '').replaceAll('\\', '/');
+    final target = safeModpackTarget(root, p);
+    if (target == null || !File(target).existsSync()) continue;
+    final (hashes, size) = _hashFile(target);
+    f['hashes'] = hashes;
+    f['fileSize'] = size;
+    updated++;
+  }
+  for (final jar in scanModpackMods(root)) {
+    final rel = jar.replaceAll('\\', '/');
+    final relNorm = rel.contains(root.replaceAll('\\', '/'))
+        ? rel.substring(root.replaceAll('\\', '/').length + 1)
+        : jar.split(RegExp(r'[\\/]')).last;
+    if (known.containsKey(relNorm)) continue;
+    final (hashes, size) = _hashFile(jar);
+    files.add({
+      'path': relNorm,
+      'hashes': hashes,
+      'env': {'client': 'required', 'server': 'required'},
+      'downloads': <dynamic>[],
+      'fileSize': size,
+    });
+    added++;
+  }
+  index['files'] = files;
+  return (index, updated, added);
+}
+
+/// 把目录重新打包成可导入启动器的整合包。
+/// 返回 (ok, msg, outPath)。
+///
+/// [progressCb] 用于向 UI 报告打包进度：(已完成文件数, 总文件数, 阶段名)。
+/// 本函数改为 async 并在读取文件循环里分批让出事件循环，让 Flutter 能刷新
+/// 进度条；否则同步长循环会阻塞 UI，进度回调也无法渲染。
+Future<(String?, String)> packModpack(
+  String root,
+  String outPath, {
+  String kind = 'mrpack',
+  Map<String, dynamic>? index,
+  void Function(int done, int total, String phase)? progressCb,
+}) async {
+  final idxBytes = <int>[];
+  if (kind == 'mrpack') {
+    var idx = index;
+    if (idx == null) {
+      final p = '$root${Platform.pathSeparator}$mrpackIndex';
+      idx = File(p).existsSync() ? _readJsonFile(p) : null;
+    }
+    idx ??= {
+      'formatVersion': 1,
+      'game': 'minecraft',
+      'versionId': '1.0.0',
+      'name': root.split(RegExp(r'[\\/]')).last,
+      'files': <dynamic>[],
+      'dependencies': <String, dynamic>{},
+    };
+    final (idx2, _, _) = updateMrpackIndex(root, idx);
+    final data = jsonEncode(idx2);
+    idxBytes.addAll(
+      utf8.encode(const JsonEncoder.withIndent('  ').convert(jsonDecode(data))),
+    );
+    // 同步写回目录
+    try {
+      File('$root${Platform.pathSeparator}$mrpackIndex')
+          .writeAsBytesSync(idxBytes);
+    } catch (_) {}
+  }
+
+  var errors = 0;
+  try {
+    final archive = Archive();
+    if (idxBytes.isNotEmpty) {
+      archive.addFile(ArchiveFile(mrpackIndex, idxBytes.length, idxBytes));
+    }
+    // 先收集文件列表以得到总数；随后逐个读取，分批让出事件循环刷新进度。
+    final files = Directory(root)
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) {
+      final rel = f.path
+          .substring(root.length)
+          .replaceAll('\\', '/')
+          .replaceAll(RegExp(r'^/'), '');
+      return !(kind == 'mrpack' && rel == mrpackIndex);
+    }).toList();
+    final total = files.length;
+    var done = 0;
+    for (final ent in files) {
+      final rel = ent.path
+          .substring(root.length)
+          .replaceAll('\\', '/')
+          .replaceAll(RegExp(r'^/'), '');
+      try {
+        final bytes = ent.readAsBytesSync();
+        archive.addFile(ArchiveFile(rel, bytes.length, bytes));
+      } catch (_) {
+        errors++;
+      }
+      done++;
+      progressCb?.call(done, total, '收集文件');
+      // 每 12 个让出一次：既保证进度可见，又不至于让 yield 开销拖慢打包。
+      if (done % 12 == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+    progressCb?.call(total, total, '压缩归档');
+    await Future<void>.delayed(Duration.zero);
+    final out = ZipEncoder().encode(archive);
+    File(outPath).parent.createSync(recursive: true);
+    File(outPath).writeAsBytesSync(out!);
+  } catch (e) {
+    return (null, '打包失败：$e');
+  }
+  return (
+    outPath,
+    '已打包：$outPath'
+        '${errors > 0 ? '（$errors 个文件打包失败，详见日志）' : ''}',
+  );
+}
