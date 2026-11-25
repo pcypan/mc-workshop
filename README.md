@@ -4,7 +4,7 @@
 
 **启动 · 下载 · 整合包 · 汉化 一站式**。面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏实例与 Java、下载 Mod/整合包、把模组与整合包汉化成中文，出问题还能一键导出诊断包。
 
-- 当前版本：**v1.5.0**（2026-11-25）
+- 当前版本：**v1.5.1**（2026-11-25）
 - 支持系统：Windows 10 / 11（x64）
 - 形态：安装包 + 免安装便携版，开箱即用
 - 项目主页：<https://pcypan.github.io/mc-workshop-site/>
@@ -13,8 +13,8 @@
 
 前往[夸克网盘分享页](https://pan.quark.cn/s/4fd6c99d415d)获取最新版：
 
-- `MC模组工坊_Setup_v1.5.0.exe` —— 安装版
-- `MC模组工坊_便携版_v1.5.0.zip` —— 解压即用，数据随文件夹走
+- `MC模组工坊_Setup_v1.5.1.exe` —— 安装版
+- `MC模组工坊_便携版_v1.5.1.zip` —— 解压即用，数据随文件夹走
 
 > 软件内置官方更新地址，启动后可一键检查新版本；校验安装包 SHA256 可确认下载完整。
 
@@ -62,7 +62,7 @@
 ```bash
 flutter pub get
 flutter analyze
-flutter test          # 987 项测试
+flutter test          # 1062 项测试（2026-11-25 基线，全部通过）
 flutter build windows --release
 ```
 
