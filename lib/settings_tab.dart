@@ -1675,7 +1675,8 @@ class _SettingsTabState extends State<SettingsTab> {
         const SizedBox(height: 8),
         const Text(
           '提示：壁纸会铺满窗口作为背景，内容区域自动半透明叠加上去，深浅色主题均适用。\n'
-          '透明度越高壁纸越清晰（100% 无遮罩），越低越接近纯色背景；设置壁纸后可用，拖动即时预览。',
+          '透明度越高壁纸越明显，越低越接近纯色背景；为保证文字看清，透明度调高后壁纸会自动加背景模糊（毛玻璃），'
+          '默认 18% 不模糊。设置壁纸后可用，拖动即时预览。',
           style: TextStyle(fontSize: 12, color: Colors.grey),
         ),
 

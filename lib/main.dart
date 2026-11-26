@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +20,7 @@ import 'core/snapshot_manager.dart';
 import 'core/task_registry.dart';
 import 'core/translate_diagnostics.dart';
 import 'core/usage_stats.dart';
+import 'core/wallpaper_blur.dart';
 import 'dashboard_tab.dart';
 import 'download_center_panel.dart';
 import 'failure_queue_tab.dart';
@@ -763,6 +765,23 @@ class _HomePageState extends State<HomePage>
     }
   }
 
+  /// 壁纸层：按透明度动态施加高斯模糊（毛玻璃）。
+  /// 透明度越高壁纸越亮，越容易压低文字对比度；模糊让壁纸退成柔和色块，
+  /// 叠在上面的功能页文字始终保持清晰。sigma<=0 时不加滤镜层，零开销且老外观不变。
+  Widget _wallpaperLayer() {
+    final image = Image.file(
+      File(_cfg.wallpaperPath),
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+    );
+    final sigma = wallpaperBlurSigma(_cfg.wallpaperOpacity);
+    if (sigma <= 0) return image;
+    return ImageFiltered(
+      imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
+      child: image,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_loaded) {
@@ -791,7 +810,10 @@ class _HomePageState extends State<HomePage>
           children: [
             if (hasWallpaper)
               Positioned.fill(
-                child: Image.file(File(_cfg.wallpaperPath), fit: BoxFit.cover),
+                // 毛玻璃：透明度越高壁纸越亮，越会压低文字对比度；
+                // 同步加大模糊让壁纸退成柔和色块，保证文字始终清晰。
+                // 默认 0.18（历史遮罩）不加滤镜，老外观零变化。
+                child: _wallpaperLayer(),
               ),
             Positioned.fill(
               child: ColoredBox(

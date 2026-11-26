@@ -66,6 +66,10 @@ void main() {
   });
 
   testWidgets('开关改动立即落盘到 config.json', (tester) async {
+    // 放大视口：外观区提示文案变长后，默认 800x600 下开关会被挤到视口边缘，
+    // scrollTo 判定「已构建」即停，中心点落在视口外导致 tap 落空（非功能问题）。
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final tmp = Directory.systemTemp.createTempSync('settings_autosave_sw');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final c = cfg(tmp.path);
