@@ -23,10 +23,14 @@
   python scripts/import_mcmod_names.py --all \
       --target userdata/resource_names.json
 
-合并规则与 Dart 端 ModNameTable.put 一致且更保守：
+合并规则与 Dart 端 ModNameTable.put 完全一致：
 - source=user 的已有记录绝不覆盖；
-- 已有记录的非空字段不被空值抹掉（避免抹掉翻译前锁定的 SHA1 / modId）；
-- 同一 class id 去重，写入 wiki:<slug> 与 center:mcmod:<id> 两个键。
+- 中文名按来源优先级覆盖（user > mcmod > modrinth > builtin），
+  低优先级不能盖掉高优先级已有的中文；
+- 其余身份字段只补空，不抹掉翻译前锁定的 SHA1 / modId；
+- 同一 class id 去重，写入 wiki:<slug> 与 center:mcmod:<id> 两个键；
+- 与 Dart 端不同的一点：本脚本是离线批处理，运行前应关闭软件，
+  避免与运行中的页面同时写同一份表。
 """
 
 from __future__ import annotations
@@ -184,6 +188,19 @@ def parse_categories(spec: str) -> List[int]:
     return sorted(set(out))
 
 
+# 与 Dart 端 mod_names.dart 的 sourcePriority 保持一致。
+SOURCE_PRIORITY = {
+    "user": 4,
+    "mcmod": 3,
+    "modrinth": 2,
+    "builtin": 1,
+}
+
+
+def source_priority(source: str) -> int:
+    return SOURCE_PRIORITY.get(source, 2)
+
+
 def merge_into_target(target: str, new_records: Dict[str, dict]) -> Tuple[int, int, int]:
     """把新记录合并到 resource_names.json；返回 (新增, 更新, 保护跳过)。"""
     data: dict = {"format": 1, "records": {}}
@@ -202,24 +219,37 @@ def merge_into_target(target: str, new_records: Dict[str, dict]) -> Tuple[int, i
     added = updated = protected = 0
     for key, incoming in new_records.items():
         old = records.get(key)
-        if isinstance(old, dict) and old.get("source") == "user":
+        in_source = str(incoming.get("source") or "modrinth")
+        # 用户来源不可覆盖，除非新记录本身也是用户来源（与 Dart put 一致）。
+        if (
+            isinstance(old, dict)
+            and old.get("source") == "user"
+            and in_source != "user"
+        ):
             protected += 1
             continue
         if isinstance(old, dict):
             merged = dict(old)
-            for field in (
-                "english",
-                "chinese",
-                "modId",
-                "slug",
-                "projectId",
-                "originalSha1",
+            old_source = str(old.get("source") or "modrinth")
+            # 中文按来源优先级决定；其余字段只补空，不抹掉已有身份字段。
+            in_zh = str(incoming.get("chinese") or "")
+            if in_zh and (
+                not merged.get("chinese")
+                or source_priority(in_source) >= source_priority(old_source)
             ):
+                merged["chinese"] = in_zh
+                merged["source"] = in_source
+            for field in ("english", "modId", "slug", "projectId", "originalSha1"):
                 if not merged.get(field) and incoming.get(field):
                     merged[field] = incoming[field]
-            merged["updatedAt"] = max(
-                int(old.get("updatedAt") or 0), int(incoming["updatedAt"])
-            )
+            # 只有中文/来源实际被改写时才推进时间戳，与 Dart put 的
+            # 「无实质变化保留 updatedAt」语义一致。
+            if merged.get("chinese") != old.get("chinese") or merged.get(
+                "source"
+            ) != old.get("source"):
+                merged["updatedAt"] = incoming["updatedAt"]
+            else:
+                merged["updatedAt"] = int(old.get("updatedAt") or 0)
             records[key] = merged
             updated += 1
         else:

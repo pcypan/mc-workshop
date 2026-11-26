@@ -9,6 +9,10 @@
 /// 固化；之后按文件名（原地汉化保持文件名不变）、modId 或 slug 查表，彻底
 /// 绕开哈希。
 ///
+/// 写入安全：本类可能被多个页面同时持有（资源获取页是长生命周期对象）。每个
+/// 实例只记录自己真正改过的 key，[save] 写盘前重新读取磁盘最新表并合并，
+/// 避免旧快照全量覆盖把别的入口刚写入的翻译前身份记录抹掉。
+///
 /// 纯 Dart（dart:io/dart:convert），便于脱离 UI 单测。
 library;
 
@@ -30,6 +34,18 @@ const String kModNameSourceMcmod = 'mcmod';
 const String kModNameSourceModrinth = 'modrinth';
 /// 记录来源：随软件分发的 PCL WikiEntries 对照数据（优先级最低）。
 const String kModNameSourceBuiltin = 'builtin';
+
+/// 来源优先级：数字越大越可信。
+///
+/// 只有中文名会按优先级决定是否覆盖；其余身份字段一律「非空补全」。
+/// 未知来源按 modrinth 处理，避免误把第三方记录当成最低优先级丢掉。
+int sourcePriority(String source) => switch (source) {
+      kModNameSourceUser => 4,
+      kModNameSourceMcmod => 3,
+      kModNameSourceModrinth => 2,
+      kModNameSourceBuiltin => 1,
+      _ => 2,
+    };
 
 /// 中文名归一化：繁转简 + 小写 + 去掉非中英文数字字符，供反向索引使用。
 String normalizeChineseKey(String s) => toSimplifiedChinese(s)
@@ -166,6 +182,9 @@ class ModNameTable {
   final Map<String, ModNameRecord> _bySlug = <String, ModNameRecord>{};
   final Map<String, ModNameRecord> _byChinese = <String, ModNameRecord>{};
 
+  /// 本实例真正改动过的主键。[save] 只把这些记录合并回磁盘最新表。
+  final Set<String> _dirtyKeys = <String>{};
+
   /// 已导入的内置对照数据版本（0 表示尚未导入）。
   int _builtinWikiVersion = 0;
 
@@ -247,74 +266,126 @@ class ModNameTable {
   ModNameRecord? lookupResource(String platform, String id, [String slug = '']) =>
       lookupByFileName(resourceKey(platform, id)) ?? lookupBySlug(slug);
 
-  /// 写入一条记录。规则：
-  /// - 用户来源（[kModNameSourceUser]）永不自动覆盖；
-  /// - 新记录为空的字段不覆盖已有值（避免在线查询失败把已有中文抹掉）；
-  /// - 同一文件名下 modId 变化时清理旧副键，避免残留错误映射。
-  void put(String fileName, ModNameRecord record) {
+  /// 写入一条记录，返回是否产生了实际变化。规则：
+  /// - 用户来源（[kModNameSourceUser]）永不自动覆盖（除非新记录也是用户来源）；
+  /// - 中文名按来源优先级覆盖，低优先级不能盖掉高优先级已有的中文；
+  /// - 其余字段为空不覆盖已有值（避免在线查询失败把已有身份抹掉）；
+  /// - 无实质变化时保留原 updatedAt，不标记为脏，避免无谓写盘；
+  /// - 副键与中文反查索引在替换记录时同步更新，不留下指向旧对象的陈旧映射。
+  bool put(String fileName, ModNameRecord record) {
     final key = normalizeModKey(fileName);
-    if (key.isEmpty) return;
+    if (key.isEmpty) return false;
     final now = record.updatedAt == 0
         ? DateTime.now().millisecondsSinceEpoch
         : record.updatedAt;
     final incoming = record.copyWith(updatedAt: now);
     final existing = _byFile[key];
-    if (existing != null && existing.source == kModNameSourceUser) return;
-
-    final merged = existing == null
-        ? incoming
-        : ModNameRecord(
-            english: incoming.english.isNotEmpty
-                ? incoming.english
-                : existing.english,
-            chinese: incoming.chinese.isNotEmpty
-                ? incoming.chinese
-                : existing.chinese,
-            modId: incoming.modId.isNotEmpty ? incoming.modId : existing.modId,
-            slug: incoming.slug.isNotEmpty ? incoming.slug : existing.slug,
-            projectId: incoming.projectId.isNotEmpty
-                ? incoming.projectId
-                : existing.projectId,
-            originalSha1: incoming.originalSha1.isNotEmpty
-                ? incoming.originalSha1
-                : existing.originalSha1,
-            source: incoming.chinese.isNotEmpty
-                ? incoming.source
-                : existing.source,
-            updatedAt: now,
-          );
     if (existing != null &&
-        existing.modId.isNotEmpty &&
-        existing.modId.toLowerCase() != merged.modId.toLowerCase()) {
-      _byModId.remove(existing.modId.toLowerCase());
+        existing.source == kModNameSourceUser &&
+        incoming.source != kModNameSourceUser) {
+      return false;
     }
-    if (existing != null &&
-        existing.slug.isNotEmpty &&
-        existing.slug.toLowerCase() != merged.slug.toLowerCase()) {
-      _bySlug.remove(existing.slug.toLowerCase());
+
+    final merged = existing == null ? incoming : _merge(existing, incoming);
+    if (existing != null && !_recordChanged(existing, merged)) return false;
+
+    if (existing != null) {
+      _unregisterSecondary(_byModId, existing.modId, existing);
+      _unregisterSecondary(_bySlug, existing.slug, existing);
+      _unregisterChinese(existing.chinese, existing);
     }
     _byFile[key] = merged;
-    if (merged.modId.isNotEmpty) {
-      _byModId[merged.modId.toLowerCase()] = merged;
+    _registerSecondary(_byModId, merged.modId, merged);
+    _registerSecondary(_bySlug, merged.slug, merged);
+    _registerChinese(merged);
+    _dirtyKeys.add(key);
+    return true;
+  }
+
+  /// 合并两条记录：身份字段非空补全，中文按来源优先级决定。
+  ModNameRecord _merge(ModNameRecord existing, ModNameRecord incoming) {
+    final canOverrideChinese = incoming.chinese.isNotEmpty &&
+        (existing.chinese.isEmpty ||
+            sourcePriority(incoming.source) >=
+                sourcePriority(existing.source));
+    return ModNameRecord(
+      english:
+          incoming.english.isNotEmpty ? incoming.english : existing.english,
+      chinese: canOverrideChinese ? incoming.chinese : existing.chinese,
+      modId: incoming.modId.isNotEmpty ? incoming.modId : existing.modId,
+      slug: incoming.slug.isNotEmpty ? incoming.slug : existing.slug,
+      projectId: incoming.projectId.isNotEmpty
+          ? incoming.projectId
+          : existing.projectId,
+      originalSha1: incoming.originalSha1.isNotEmpty
+          ? incoming.originalSha1
+          : existing.originalSha1,
+      source: canOverrideChinese ? incoming.source : existing.source,
+      updatedAt: incoming.updatedAt,
+    );
+  }
+
+  /// 比较除 updatedAt 外的实质字段，用于抑制「同样内容重复写盘」。
+  bool _recordChanged(ModNameRecord a, ModNameRecord b) =>
+      a.english != b.english ||
+      a.chinese != b.chinese ||
+      a.modId != b.modId ||
+      a.slug != b.slug ||
+      a.projectId != b.projectId ||
+      a.originalSha1 != b.originalSha1 ||
+      a.source != b.source;
+
+  /// 副键注册：已有更高优先级记录时不抢占；同优先级允许新记录接管。
+  void _registerSecondary(
+    Map<String, ModNameRecord> index,
+    String value,
+    ModNameRecord record,
+  ) {
+    final key = value.trim().toLowerCase();
+    if (key.isEmpty) return;
+    final prev = index[key];
+    if (prev == null ||
+        sourcePriority(record.source) >= sourcePriority(prev.source)) {
+      index[key] = record;
     }
-    if (merged.slug.isNotEmpty) {
-      _bySlug[merged.slug.toLowerCase()] = merged;
+  }
+
+  /// 旧副键清理：只在索引仍指向被替换的旧记录时删除，避免误删其他记录的索引。
+  void _unregisterSecondary(
+    Map<String, ModNameRecord> index,
+    String value,
+    ModNameRecord oldRecord,
+  ) {
+    final key = value.trim().toLowerCase();
+    if (key.isEmpty) return;
+    if (identical(index[key], oldRecord)) index.remove(key);
+  }
+
+  /// 中文反查注册：已有更高优先级记录时保留原映射。
+  void _registerChinese(ModNameRecord record) {
+    if (record.chinese.isEmpty) return;
+    final key = normalizeChineseKey(record.chinese);
+    if (key.isEmpty) return;
+    final prev = _byChinese[key];
+    if (prev == null ||
+        sourcePriority(record.source) >= sourcePriority(prev.source)) {
+      _byChinese[key] = record;
     }
-    if (merged.chinese.isNotEmpty) {
-      _byChinese.putIfAbsent(normalizeChineseKey(merged.chinese), () => merged);
-    }
+  }
+
+  /// 中文反查清理：中文被改写后移除旧键，不再返回过期记录。
+  void _unregisterChinese(String chinese, ModNameRecord oldRecord) {
+    if (chinese.isEmpty) return;
+    final key = normalizeChineseKey(chinese);
+    if (key.isEmpty) return;
+    if (identical(_byChinese[key], oldRecord)) _byChinese.remove(key);
   }
 
   /// 批量写入，返回是否新增或更新过任意记录。
   bool putAll(Map<String, ModNameRecord> records) {
     var changed = false;
     for (final entry in records.entries) {
-      final before = lookupByFileName(entry.key);
-      put(entry.key, entry.value);
-      final after = lookupByFileName(entry.key);
-      if (before == null || after?.updatedAt != before.updatedAt) {
-        changed = true;
-      }
+      if (put(entry.key, entry.value)) changed = true;
     }
     return changed;
   }
@@ -341,11 +412,9 @@ class ModNameTable {
       t._byFile[k] = ModNameRecord.fromJson(Map<String, dynamic>.from(v));
     }
     for (final r in t._byFile.values) {
-      if (r.modId.isNotEmpty) t._byModId[r.modId.toLowerCase()] = r;
-      if (r.slug.isNotEmpty) t._bySlug[r.slug.toLowerCase()] = r;
-      if (r.chinese.isNotEmpty) {
-        t._byChinese.putIfAbsent(normalizeChineseKey(r.chinese), () => r);
-      }
+      t._registerSecondary(t._byModId, r.modId, r);
+      t._registerSecondary(t._bySlug, r.slug, r);
+      t._registerChinese(r);
     }
     return t;
   }
@@ -380,18 +449,58 @@ class ModNameTable {
   }
 
   /// 原子写入（先写 .tmp 再 rename）；目录不存在时自动创建。
-  /// 返回是否成功。
+  ///
+  /// 关键：写盘前重新读取磁盘最新表，只合并本实例改动过的 [_dirtyKeys]，
+  /// 避免长生命周期页面用旧快照全量覆盖，抹掉翻译前身份锁定等并发写入。
+  /// 写成功后把合并结果同步回本实例，后续查询不再使用陈旧数据。
   bool save(String path) {
     try {
+      final fresh = ModNameTable.load(path);
+      for (final key in _dirtyKeys) {
+        final mine = _byFile[key];
+        if (mine == null) continue;
+        final disk = fresh._byFile[key];
+        // 磁盘上的记录比本实例更新：说明别的入口刚写过，保留磁盘版本，
+        // 防止旧快照把新写入的中文/身份字段倒退覆盖。updatedAt=0 视为未知时间。
+        if (disk != null &&
+            mine.updatedAt > 0 &&
+            disk.updatedAt > mine.updatedAt) {
+          continue;
+        }
+        fresh.put(key, mine);
+      }
+      if (_builtinWikiVersion > fresh._builtinWikiVersion) {
+        fresh._builtinWikiVersion = _builtinWikiVersion;
+      }
+
       final f = File(path);
       final parent = f.parent;
       if (!parent.existsSync()) parent.createSync(recursive: true);
       final tmp = File('$path.tmp');
-      tmp.writeAsStringSync(jsonEncode(toJson()));
+      tmp.writeAsStringSync(jsonEncode(fresh.toJson()));
       tmp.renameSync(path);
+      _adopt(fresh);
+      _dirtyKeys.clear();
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  /// 把磁盘合并结果接管为本实例数据，避免保存后继续用旧快照查表。
+  void _adopt(ModNameTable other) {
+    _byFile
+      ..clear()
+      ..addAll(other._byFile);
+    _byModId
+      ..clear()
+      ..addAll(other._byModId);
+    _bySlug
+      ..clear()
+      ..addAll(other._bySlug);
+    _byChinese
+      ..clear()
+      ..addAll(other._byChinese);
+    _builtinWikiVersion = other._builtinWikiVersion;
   }
 }
