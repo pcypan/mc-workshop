@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/mod_names.dart';
+import 'package:mc_localizer_flutter/core/resource_names_builtin.dart';
 import 'package:mc_localizer_flutter/core/wiki_entries_builtin.dart';
 import 'package:mc_localizer_flutter/core/zh_name_store.dart';
 import 'package:mc_localizer_flutter/launcher/center_zh_names.dart';
@@ -43,7 +44,7 @@ void main() {
     final store = ZhNameStore(path);
     expect(store.save(), isTrue);
     final decoded = jsonDecode(File(path).readAsStringSync()) as Map;
-    expect(decoded['builtinWiki'], kBuiltinWikiVersion);
+    expect(decoded['builtinWiki'], kBuiltinResourceVersion);
     final records = decoded['records'] as Map;
     expect(records.length, greaterThan(10000));
     expect(records.containsKey('wiki:jei'), isTrue);

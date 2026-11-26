@@ -17,8 +17,8 @@ library;
 
 import 'mod_names.dart';
 import 'pcl_fuzzy_search.dart' show PclSearchEntry, pclEntryForRecord;
-import 'wiki_entries_builtin.dart'
-    show kBuiltinWikiVersion, parseBuiltinWikiEntries;
+import 'resource_names_builtin.dart'
+    show kBuiltinResourceVersion, parseBuiltinResourceNames;
 
 class ZhNameStore {
   /// [seedBuiltin] 是否导入内置 WikiEntries（静态表需要，动态表不需要）。
@@ -79,24 +79,22 @@ class ZhNameStore {
 
   /// 首次加载时把内置对照写入文件。
   ///
-  /// 静态表由脚本离线生成，但脚本可能还没跑过；首次启动时补一次内置对照，
-  /// 之后只做版本比较，不再解析 1 万多条数据。已有记录（尤其用户手动来源）
-  /// 一律不动。动态表 seedBuiltin=false，不进这里。
+  /// 内置数据是 PCL WikiEntries + MC百科全量爬取数据的合并结果，随软件分发；
+  /// 新用户首次启动即写入全量 3 万多条，老用户升级时按版本号补缺。
+  /// 已有记录（尤其用户手动来源）一律不动。动态表 seedBuiltin=false，不进这里。
   void _importBuiltin() {
-    if (table.builtinWikiVersion >= kBuiltinWikiVersion) return;
-    final builtin = parseBuiltinWikiEntries();
+    if (table.builtinWikiVersion >= kBuiltinResourceVersion) return;
+    final builtin = parseBuiltinResourceNames();
     var added = false;
     for (final entry in builtin.entries) {
       if (table.lookupByFileName(entry.key) != null) continue;
       if (table.put(entry.key, entry.value)) added = true;
     }
-    table.markBuiltinImported(kBuiltinWikiVersion);
-    // 只有真的新增了记录才算初始化有变更；只读模式下 save 恒 false，
-    // 下次加载会重试内置导入，但 put 的空操作不会改写已有数据。
-    if (added) {
-      _dirty = true;
-      _invalidateSearchEntries();
-    }
+    table.markBuiltinImported(kBuiltinResourceVersion);
+    // 版本标记必须落盘：即使记录全部已存在（added=false），也要写一次，
+    // 否则每次启动都重新解析内置数据。这是静态表唯一的初始化写入。
+    _dirty = true;
+    if (added) _invalidateSearchEntries();
   }
 
   /// 中文名反查英文查询词（优先 slug），供中文检索离线命中。

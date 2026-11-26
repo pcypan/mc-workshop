@@ -1,6 +1,6 @@
 # 开发约定
 
-新接手先看这份：本项目是 Flutter Windows 桌面应用，版本号以 `pubspec.yaml` 与 `build_installer.iss` 为准，当前 1.6.0。
+新接手先看这份：本项目是 Flutter Windows 桌面应用，版本号以 `pubspec.yaml` 与 `build_installer.iss` 为准，当前 1.6.1。
 
 ## 模块划分
 
