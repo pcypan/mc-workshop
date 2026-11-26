@@ -156,5 +156,28 @@ void main() {
     test('空 store 返回空串', () {
       expect(resolveChineseFuzzy('任意词', [null]), isEmpty);
     });
+
+    test('搜索项缓存复用，写入后失效并命中新记录', () {
+      final store = ZhNameStore(staticPath, seedBuiltin: false);
+      expect(store.searchEntries, isEmpty);
+      // 首次构建后再次读取应是同一份缓存对象。
+      final first = store.searchEntries;
+      expect(identical(first, store.searchEntries), isTrue);
+      expect(resolveChineseFuzzy('虚构模组xyz', [store]), isEmpty);
+
+      // 写入新记录后缓存必须失效，重新构建才能命中。
+      store.putRecord(
+        'fake-xyz.jar',
+        ModNameRecord(
+          chinese: '虚构模组xyz',
+          english: 'Fake Xyz',
+          slug: 'fake-xyz',
+          source: kModNameSourceUser,
+        ),
+      );
+      expect(identical(first, store.searchEntries), isFalse);
+      expect(resolveChineseFuzzy('虚构模组xyz', [store]).toLowerCase(),
+          contains('fake'));
+    });
   });
 }

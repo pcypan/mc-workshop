@@ -17,9 +17,13 @@ import 'zh_converter.dart' show toSimplifiedChinese;
 /// PCL `SearchSimilarity`：把 [query] 对 [source] 的相似度映射到 (0, +∞)。
 ///
 /// 越大越相关；完全无公共子串时为 0。大小写与空格不敏感。
-double searchSimilarity(String source, String query) {
+double searchSimilarity(
+  String source,
+  String query, {
+  String? normalizedQuery,
+}) {
   var work = source.toLowerCase().replaceAll(' ', '');
-  final qry = query.toLowerCase().replaceAll(' ', '');
+  final qry = normalizedQuery ?? query.toLowerCase().replaceAll(' ', '');
   final sourceLength = work.length;
   final queryLength = qry.length;
   if (sourceLength == 0 || queryLength == 0) return 0;
@@ -91,15 +95,17 @@ List<PclSearchEntry<T>> pclSearch<T>(
 }) {
   if (entries.isEmpty || query.trim().isEmpty) return const [];
 
+  // query 分段只算一次（原来每条记录都重复 split，3 万条下是可观的开销）。
+  final parts = query.split(' ').where((p) => p.isNotEmpty).toList();
+  final normalizedQuery = query.toLowerCase().replaceAll(' ', '');
   for (final entry in entries) {
     var weighted = 0.0;
     var totalWeight = 0.0;
     for (final (text, weight) in entry.source) {
-      weighted += searchSimilarity(text, query) * weight;
+      weighted += searchSimilarity(text, query, normalizedQuery: normalizedQuery) * weight;
       totalWeight += weight;
     }
     entry.similarity = totalWeight == 0 ? 0 : weighted / totalWeight;
-    final parts = query.split(' ').where((p) => p.isNotEmpty).toList();
     entry.absoluteRight = parts.isNotEmpty &&
         parts.every((p) => entry.source.any((s) => _containsIgnoreCase(s.$1, p)));
   }

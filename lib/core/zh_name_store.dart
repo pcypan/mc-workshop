@@ -16,6 +16,7 @@
 library;
 
 import 'mod_names.dart';
+import 'pcl_fuzzy_search.dart' show PclSearchEntry, pclEntryForRecord;
 import 'wiki_entries_builtin.dart'
     show kBuiltinWikiVersion, parseBuiltinWikiEntries;
 
@@ -45,8 +46,36 @@ class ZhNameStore {
 
   bool _dirty = false;
 
+  /// PCL 模糊搜索项的缓存。静态表运行期只读，构建一次后永久复用；
+  /// 动态表/在线缓存表有写入时失效重建，见 [_invalidateSearchEntries]。
+  List<PclSearchEntry<ModNameRecord>>? _searchEntriesCache;
+
   /// 是否只读（资源获取页用静态表时为 true）。
   bool get readOnly => _readOnly;
+
+  /// 供 PCL 模糊搜索使用的搜索项，懒构建 + 缓存。
+  ///
+  /// 构建一次约需遍历全表并做繁简转换（3 万条约 80ms），缓存后每次搜索
+  /// 只需打分排序（约 57ms），不再为每次输入重建搜索项。表内容变化时
+  /// [putRecord] / [remember] 会调用 [_invalidateSearchEntries]。
+  List<PclSearchEntry<ModNameRecord>> get searchEntries {
+    final cached = _searchEntriesCache;
+    if (cached != null) return cached;
+    final entries = <PclSearchEntry<ModNameRecord>>[];
+    final seen = <String>{};
+    for (final rec in table.allRecords) {
+      if (rec.chinese.isEmpty) continue;
+      final key = rec.slug.isNotEmpty
+          ? rec.slug.toLowerCase()
+          : '${rec.english.toLowerCase()}|${rec.chinese}';
+      if (!seen.add(key)) continue;
+      entries.add(pclEntryForRecord(rec));
+    }
+    _searchEntriesCache = entries;
+    return entries;
+  }
+
+  void _invalidateSearchEntries() => _searchEntriesCache = null;
 
   /// 首次加载时把内置对照写入文件。
   ///
@@ -64,7 +93,10 @@ class ZhNameStore {
     table.markBuiltinImported(kBuiltinWikiVersion);
     // 只有真的新增了记录才算初始化有变更；只读模式下 save 恒 false，
     // 下次加载会重试内置导入，但 put 的空操作不会改写已有数据。
-    if (added) _dirty = true;
+    if (added) {
+      _dirty = true;
+      _invalidateSearchEntries();
+    }
   }
 
   /// 中文名反查英文查询词（优先 slug），供中文检索离线命中。
@@ -83,7 +115,10 @@ class ZhNameStore {
   bool putRecord(String key, ModNameRecord record) {
     if (_readOnly) return false;
     final changed = table.put(key, record);
-    if (changed) _dirty = true;
+    if (changed) {
+      _dirty = true;
+      _invalidateSearchEntries();
+    }
     return changed;
   }
 
@@ -111,6 +146,7 @@ class ZhNameStore {
       ),
     )) {
       _dirty = true;
+      _invalidateSearchEntries();
     }
   }
 
