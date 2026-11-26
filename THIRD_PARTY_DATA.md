@@ -33,6 +33,18 @@ PeakXing 等社区成员。完整贡献者名单见项目
 
 ---
 
+## OpenCC 繁简字表
+
+- **项目**：BYVoid/OpenCC（<https://github.com/BYVoid/OpenCC>）
+- **来源文件**：`data/dictionary/TSCharacters.txt`（繁→简）与
+  `data/dictionary/STCharacters.txt`（简→繁，用于交叉剔除简繁两用字）
+- **授权协议**：Apache License 2.0
+- **使用方式**：程序化提取常用汉字区（U+4E00–U+9FFF）的一对一映射共 2,879 条，
+  生成 `lib/core/zh_converter.dart`，仅用于中文检索的繁简归一化。
+  原始字表未随软件分发，文件头已保留来源与许可声明。
+
+---
+
 ## 其他来源
 
 - 内置基础词库 `lib/core/builtin_glossary.dart` 移植自本软件 Python 版自建词条，

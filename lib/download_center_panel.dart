@@ -10,6 +10,9 @@ import 'package:flutter/material.dart';
 import 'core/app_config.dart';
 import 'core/data_source.dart';
 import 'core/mod_dependencies.dart';
+import 'core/mod_names.dart' show kModNamesFileName;
+import 'core/zh_converter.dart' show toSimplifiedChinese;
+import 'core/zh_name_store.dart' show ZhNameStore;
 import 'core/modpack_probe.dart';
 import 'core/stats.dart';
 import 'core/web_launcher.dart';
@@ -239,6 +242,10 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   /// 搜索代次：异步补中文名回来时，丢弃已被新搜索替代的旧结果。
   int _searchSeq = 0;
 
+  /// 资源项中文名的跨会话表（userdata/mod_names.json）。
+  /// 测试传入 seed 时通常无 dataDir，此时为 null，行为与原来一致。
+  ZhNameStore? _zhStore;
+
   /// 输入防抖定时器：打字停顿 450ms 后自动搜索，避免每敲一个字都打 API
   /// （借鉴 PCL2-Enhanced 的 450ms 防抖）。回车/按钮搜索会取消它立即执行。
   Timer? _searchDebounce;
@@ -298,6 +305,12 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   @override
   void initState() {
     super.initState();
+    final dataDir = widget.cfg?.dataDir ?? widget.dataDir;
+    if (dataDir != null && dataDir.isNotEmpty) {
+      _zhStore = ZhNameStore(
+        '$dataDir${Platform.pathSeparator}$kModNamesFileName',
+      );
+    }
     // 恢复上次的视图偏好（枚举名做合法性校验，防止手改 config.json 崩溃）。
     final prefs = widget.cfg;
     if (prefs != null) {
@@ -524,16 +537,19 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     });
     try {
       late final List<CenterItem> r;
-      var searchQuery = q;
+      // 繁体输入先归一为简体（PCL 同样处理），让 MC百科与海外平台都能命中。
+      final normalizedQuery = toSimplifiedChinese(q);
+      var searchQuery = normalizedQuery;
       var zhNote = '';
       if (_platform == CenterPlatform.mcmod) {
         // MC百科只支持关键词检索；类别/版本/加载器/排序筛选对它不生效。
-        r = await searchMcmod(q, kind: _kind, limit: 30);
+        r = await searchMcmod(normalizedQuery, kind: _kind, limit: 30);
       } else {
         List<CenterItem> zhItems = const [];
         if (needsChineseResolution(q)) {
           // 中文检索：先用 MC百科把中文名解析成英文资源名，再搜海外平台。
-          final resolved = await resolveChineseQuery(q, kind: _kind, limit: 8);
+          final resolved =
+              await resolveChineseQuery(normalizedQuery, kind: _kind, limit: 8);
           zhItems = resolved.items;
           if (resolved.english.isNotEmpty) searchQuery = resolved.english;
           zhNote = resolved.notice.isNotEmpty
@@ -603,7 +619,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   /// 用 MC百科中文检索给英文资源名补中文对照；失败/过期搜索静默跳过。
   Future<void> _enrichZhNames(List<CenterItem> items, int seq) async {
     if (items.isEmpty || _platform == CenterPlatform.mcmod) return;
-    final names = await lookupMcmodZhNames(items);
+    final names = await lookupMcmodZhNames(items, store: _zhStore);
     if (!mounted || seq != _searchSeq || names.isEmpty) return;
     setState(() {
       _results = items.map((it) {
@@ -2424,7 +2440,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                       children: [
                         Flexible(
                           child: Text(
-                            item.title,
+                            (item.zhName != null && item.zhName!.isNotEmpty)
+                                ? item.zhName!
+                                : item.title,
                             style: TextStyle(fontSize: 12.5, color: c.text),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -2439,6 +2457,8 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                         ),
                       ],
                     ),
+                    // 中文命中时中文做主标题，英文名退到第二行小字；
+                    // 没有中文时保持原样（MC百科条目标题本身就是中文）。
                     if (item.zhName != null && item.zhName!.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 2),
@@ -2446,10 +2466,10 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                           children: [
                             Flexible(
                               child: Text(
-                                '中文：${item.zhName}',
+                                '原名：${item.title}',
                                 style: TextStyle(
                                   fontSize: 10.5,
-                                  color: c.grassDeep,
+                                  color: c.muted,
                                 ),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,

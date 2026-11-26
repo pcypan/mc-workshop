@@ -13,6 +13,8 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../core/data_source.dart' show DataSourceParseException;
 import '../core/http_client.dart' show newHttpClient;
+import '../core/zh_converter.dart' show toSimplifiedChinese;
+import '../core/zh_name_store.dart' show ZhNameStore;
 import 'mcmod_center.dart'
     show McmodHit, parseMcmodSearchHtml, searchMcmod, stripMarkup;
 import 'mod_center.dart' show CenterItem, CenterKind;
@@ -214,7 +216,7 @@ Future<ChineseQueryResolution> resolveChineseQuery(
 }) async {
   try {
     final candidates = await searchMcmod(
-      query,
+      toSimplifiedChinese(query),
       kind: CenterKind.mod,
       limit: limit,
     );
@@ -235,8 +237,9 @@ Future<ChineseQueryResolution> resolveChineseQuery(
   }
 }
 
-String _norm(String s) =>
-    s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\u4e00-\u9fff]'), '');
+String _norm(String s) => toSimplifiedChinese(s)
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9\u4e00-\u9fff]'), '');
 
 /// 从 MC百科命中里挑最贴合的中文名。
 ///
@@ -262,7 +265,7 @@ Future<String?> _lookupOne(String query) async {
     final hit = _cache[key]!;
     return hit.isEmpty ? null : hit;
   }
-  final uri = Uri.parse(mcmodSearchUrl(query));
+  final uri = Uri.parse(mcmodSearchUrl(toSimplifiedChinese(query)));
   final r = await newHttpClient()
       .get(uri, headers: _ua)
       .timeout(const Duration(seconds: 8));
@@ -276,18 +279,29 @@ Future<String?> _lookupOne(String query) async {
 /// 批量反查：只查前 [limit] 条，低并发 + 批间间隔，失败静默跳过。
 /// 返回 `platform:id → 中文名` 的映射。
 ///
+/// 提供 [store] 时先查本地 mod_names.json：命中就零请求；未命中的才联网，
+/// 查到后立即回写，跨会话保留（用户来源记录不会被覆盖）。
+///
 /// MC百科对高频请求返回「搜索太频繁」限流页。批量反查是主要触发源，
 /// 因此并发从 4 降到 2、批间隔 350ms、默认只查 6 条——中文名对照是锦上
 /// 添花，绝不能因为抢额度反而让主搜索拿不到结果。
 Future<Map<String, String>> lookupMcmodZhNames(
   List<CenterItem> items, {
   int limit = 6,
+  ZhNameStore? store,
 }) async {
-  final targets = items
-      .where((it) => it.platform != 'mcmod' && it.zhName == null)
-      .take(limit)
-      .toList();
   final out = <String, String>{};
+  final pending = <CenterItem>[];
+  for (final it in items) {
+    if (it.platform == 'mcmod' || it.zhName != null) continue;
+    final cached = store?.lookup(it.platform, it.id, it.slug);
+    if (cached != null && cached.isNotEmpty) {
+      out['${it.platform}:${it.id}'] = cached;
+    } else {
+      pending.add(it);
+    }
+  }
+  final targets = pending.take(limit).toList();
   for (var start = 0; start < targets.length; start += 2) {
     if (start > 0) {
       await Future<void>.delayed(const Duration(milliseconds: 350));
@@ -305,11 +319,19 @@ Future<Map<String, String>> lookupMcmodZhNames(
     );
     for (var i = 0; i < batch.length; i++) {
       final zh = results[i];
-      if (zh != null && zh.isNotEmpty) {
-        out['${batch[i].platform}:${batch[i].id}'] = zh;
-      }
+      if (zh == null || zh.isEmpty) continue;
+      final it = batch[i];
+      out['${it.platform}:${it.id}'] = zh;
+      store?.remember(
+        platform: it.platform,
+        id: it.id,
+        slug: it.slug,
+        english: it.title,
+        chinese: zh,
+      );
     }
   }
+  store?.save();
   return out;
 }
 

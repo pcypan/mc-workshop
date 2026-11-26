@@ -170,7 +170,9 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    expect(find.text('中文：JEI物品管理器'), findsOneWidget);
+    expect(find.text('JEI物品管理器'), findsOneWidget);
+    expect(find.text('原名：JEI'), findsOneWidget);
+    expect(find.text('中文：JEI物品管理器'), findsNothing);
     expect(find.text('在 MC百科查看 ↗'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

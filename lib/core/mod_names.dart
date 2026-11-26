@@ -39,6 +39,9 @@ class ModNameRecord {
   /// jar 内 modid（副键，用户改文件名后仍能匹配）。
   final String modId;
 
+  /// 平台项目 slug（资源获取页副键，如 jei / sodium）。
+  final String slug;
+
   /// 项目平台 id（modrinth / curseforge），仅作留存。
   final String projectId;
 
@@ -55,6 +58,7 @@ class ModNameRecord {
     this.english = '',
     this.chinese = '',
     this.modId = '',
+    this.slug = '',
     this.projectId = '',
     this.originalSha1 = '',
     this.source = kModNameSourceModrinth,
@@ -65,6 +69,7 @@ class ModNameRecord {
         'english': english,
         'chinese': chinese,
         'modId': modId,
+        'slug': slug,
         'projectId': projectId,
         'originalSha1': originalSha1,
         'source': source,
@@ -75,6 +80,7 @@ class ModNameRecord {
         english: '${j['english'] ?? ''}',
         chinese: '${j['chinese'] ?? ''}',
         modId: '${j['modId'] ?? ''}',
+        slug: '${j['slug'] ?? ''}',
         projectId: '${j['projectId'] ?? ''}',
         originalSha1: '${j['originalSha1'] ?? ''}',
         source: '${j['source'] ?? kModNameSourceModrinth}',
@@ -85,6 +91,7 @@ class ModNameRecord {
     String? english,
     String? chinese,
     String? modId,
+    String? slug,
     String? projectId,
     String? originalSha1,
     String? source,
@@ -94,6 +101,7 @@ class ModNameRecord {
         english: english ?? this.english,
         chinese: chinese ?? this.chinese,
         modId: modId ?? this.modId,
+        slug: slug ?? this.slug,
         projectId: projectId ?? this.projectId,
         originalSha1: originalSha1 ?? this.originalSha1,
         source: source ?? this.source,
@@ -105,6 +113,7 @@ class ModNameRecord {
 class ModNameTable {
   final Map<String, ModNameRecord> _byFile = <String, ModNameRecord>{};
   final Map<String, ModNameRecord> _byModId = <String, ModNameRecord>{};
+  final Map<String, ModNameRecord> _bySlug = <String, ModNameRecord>{};
 
   ModNameTable();
 
@@ -120,6 +129,18 @@ class ModNameTable {
   /// 按 modId 查（不区分大小写），未命中 null。
   ModNameRecord? lookupByModId(String modId) =>
       modId.trim().isEmpty ? null : _byModId[modId.trim().toLowerCase()];
+
+  /// 按平台项目 slug 查（不区分大小写），未命中 null。
+  ModNameRecord? lookupBySlug(String slug) =>
+      slug.trim().isEmpty ? null : _bySlug[slug.trim().toLowerCase()];
+
+  /// 资源获取页的记录键：平台 + 项目 id，避免与本地 mod 文件名撞键。
+  String resourceKey(String platform, String id) =>
+      'center:${platform.toLowerCase()}:${id.trim().toLowerCase()}';
+
+  /// 资源获取页专用查询：先按平台 id，再按 slug 兜底。
+  ModNameRecord? lookupResource(String platform, String id, [String slug = '']) =>
+      lookupByFileName(resourceKey(platform, id)) ?? lookupBySlug(slug);
 
   /// 写入一条记录。规则：
   /// - 用户来源（[kModNameSourceUser]）永不自动覆盖；
@@ -145,6 +166,7 @@ class ModNameTable {
                 ? incoming.chinese
                 : existing.chinese,
             modId: incoming.modId.isNotEmpty ? incoming.modId : existing.modId,
+            slug: incoming.slug.isNotEmpty ? incoming.slug : existing.slug,
             projectId: incoming.projectId.isNotEmpty
                 ? incoming.projectId
                 : existing.projectId,
@@ -161,9 +183,17 @@ class ModNameTable {
         existing.modId.toLowerCase() != merged.modId.toLowerCase()) {
       _byModId.remove(existing.modId.toLowerCase());
     }
+    if (existing != null &&
+        existing.slug.isNotEmpty &&
+        existing.slug.toLowerCase() != merged.slug.toLowerCase()) {
+      _bySlug.remove(existing.slug.toLowerCase());
+    }
     _byFile[key] = merged;
     if (merged.modId.isNotEmpty) {
       _byModId[merged.modId.toLowerCase()] = merged;
+    }
+    if (merged.slug.isNotEmpty) {
+      _bySlug[merged.slug.toLowerCase()] = merged;
     }
   }
 
@@ -202,6 +232,7 @@ class ModNameTable {
     }
     for (final r in t._byFile.values) {
       if (r.modId.isNotEmpty) t._byModId[r.modId.toLowerCase()] = r;
+      if (r.slug.isNotEmpty) t._bySlug[r.slug.toLowerCase()] = r;
     }
     return t;
   }
