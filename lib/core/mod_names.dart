@@ -21,9 +21,15 @@ import 'dart:io';
 
 import 'zh_converter.dart' show toSimplifiedChinese;
 
-/// 资源名称对照表文件名（位于 AppConfig.dataDir 下）。
-/// 旧名 `mod_names.json` 仅用于升级迁移，见 [ModNameTable.load]。
+/// 静态资源名称对照表（位于 AppConfig.dataDir 下）：内置 WikiEntries + MC百科
+/// 爬取数据，由脚本离线生成；运行时只读，软件不会改写它。
 const String kResourceNamesFileName = 'resource_names.json';
+
+/// 动态 mod 名称表：翻译前哈希锁定、MOD 管理在线回写、用户手动译名都写这里。
+/// 与静态表分开，避免每次翻译/回写都重写上万条对照数据。
+const String kModsNameFileName = 'mods_name.json';
+
+/// 旧名 `mod_names.json` 仅用于升级迁移，见 [ModNameTable.load]。
 const String kLegacyResourceNamesFileName = 'mod_names.json';
 
 /// 记录来源：用户手动指定，优先级最高，自动查询不得覆盖。

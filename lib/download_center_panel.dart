@@ -307,8 +307,11 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     super.initState();
     final dataDir = widget.cfg?.dataDir ?? widget.dataDir;
     if (dataDir != null && dataDir.isNotEmpty) {
+      // 资源获取页只读静态表：内置 WikiEntries + 离线爬虫数据。
+      // 在线查到的中文名只用于当前展示，不回写（readOnly 会吞掉 remember/save）。
       _zhStore = ZhNameStore(
         '$dataDir${Platform.pathSeparator}$kResourceNamesFileName',
+        readOnly: true,
       );
     }
     // 恢复上次的视图偏好（枚举名做合法性校验，防止手改 config.json 崩溃）。

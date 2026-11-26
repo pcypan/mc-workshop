@@ -11,7 +11,7 @@ import '../core/jar_collect.dart';
 import '../core/jar_utils.dart';
 import '../core/localizer.dart';
 import '../core/mod_identity_service.dart' show captureModIdentitiesBeforeTranslation;
-import '../core/mod_names.dart' show kResourceNamesFileName;
+import '../core/mod_names.dart' show kModsNameFileName;
 import '../core/openai_translate.dart';
 import '../core/pause_gate.dart';
 import '../core/resource_pack_export.dart';
@@ -829,8 +829,9 @@ class _BatchTabState extends State<BatchTab> {
     // 网络请求，且全部在后台、不逐条 setState。
     if (prepared.ok.isNotEmpty && !_cancelled) {
       try {
+        // 翻译前哈希锁定写动态表，静态对照表保持固定不变。
         final tablePath =
-            '${widget.cfg.dataDir}${Platform.pathSeparator}$kResourceNamesFileName';
+            '${widget.cfg.dataDir}${Platform.pathSeparator}$kModsNameFileName';
         final captured = await captureModIdentitiesBeforeTranslation(
           [for (final p in prepared.ok) p.jarPath],
           tablePath: tablePath,

@@ -14,7 +14,8 @@ import 'package:window_manager/window_manager.dart';
 
 import 'core/app_config.dart';
 import 'core/mod_names.dart'
-    show ModNameRecord, kModNameSourceMcmod, kResourceNamesFileName;
+    show ModNameRecord, kModNameSourceMcmod, kResourceNamesFileName,
+        kModsNameFileName;
 import 'core/zh_name_store.dart' show ZhNameStore;
 import 'download_center_panel.dart';
 import 'launcher/center_zh_names.dart';
@@ -360,21 +361,32 @@ class LauncherTabState extends State<LauncherTab> {
   /// 下次（尤其是汉化后文件名不变时）直接命中，不再依赖已经失效的哈希。
   /// 查询带会话缓存 + 限量，查不到就保持英文名，不写日志打扰用户。
   Future<void> _enrichModsZhNames(List<ModEntry> mods) async {
-    final tablePath =
-        '${widget.cfg.dataDir}${Platform.pathSeparator}$kResourceNamesFileName';
-    // 走 ZhNameStore 而不是裸读文件：首次打开本页也会把内置 WikiEntries
-    // 对照导入 resource_names.json 并落盘，不必先去资源获取页。
-    final store = ZhNameStore(tablePath);
-    store.save();
-    final table = store.table;
+    final dataDir = widget.cfg.dataDir;
+    // 动态表：翻译前哈希锁定 / MOD 管理在线回写，运行期可写。
+    final modsStore = ZhNameStore(
+      '$dataDir${Platform.pathSeparator}$kModsNameFileName',
+      seedBuiltin: false,
+    );
+    // 静态表：内置 WikiEntries + 离线爬虫数据，只读兜底。
+    // 首次打开本页时若静态表还没生成，会补一次内置导入写盘，之后不再变。
+    final staticStore = ZhNameStore(
+      '$dataDir${Platform.pathSeparator}$kResourceNamesFileName',
+      readOnly: true,
+    );
+    staticStore.save(); // 仅首次补内置对照落盘；之后内容固定不再写
+    final modsTable = modsStore.table;
+    final staticTable = staticStore.table;
 
-    // ① 本地表先填：文件名精确 → modId → 文件名提取的 slug（内置对照）。
-    // 以 fileName 为关联键，记录命中表的中文名；未命中的进入待联网队列。
+    // ① 先查动态表（翻译锁定的身份 / 上次回写），未命中再查静态表（内置对照）。
+    // 以 fileName 为关联键，记录命中表的中文名；两表都没有的进入待联网队列。
     final cachedZh = <String, String>{}; // fileName -> 中文名（来自表）
     final pendingQueries = <String, String>{}; // fileName -> 清理后的查询词
     for (final m in mods) {
       if (m.zhName.isNotEmpty) continue;
-      final rec = table.lookupByFileNameOrSlug(m.fileName, m.modId);
+      final dynamicRec = modsTable.lookupByFileNameOrSlug(m.fileName, m.modId);
+      final rec = (dynamicRec != null && dynamicRec.chinese.isNotEmpty)
+          ? dynamicRec
+          : staticTable.lookupByFileNameOrSlug(m.fileName, m.modId);
       if (rec != null && rec.chinese.isNotEmpty) {
         cachedZh[m.fileName] = rec.chinese;
       } else {
@@ -398,7 +410,8 @@ class LauncherTabState extends State<LauncherTab> {
     final zhMap = await lookupModZhNames(pendingQueries.values);
     if (zhMap.isEmpty || !mounted) return;
 
-    // ③ 回写映射表（按文件名，保留翻译前锁定的身份字段），下次直接命中。
+    // ③ 回写动态表（按文件名，保留翻译前锁定的身份字段），下次直接命中。
+    // 静态表固定不变，绝不在这里写入。
     final now = DateTime.now().millisecondsSinceEpoch;
     final onlineZh = <String, String>{}; // fileName -> 中文名（来自网络）
     for (final entry in pendingQueries.entries) {
@@ -413,8 +426,8 @@ class LauncherTabState extends State<LauncherTab> {
           hasZhCn: false,
         ),
       );
-      final existing = table.lookupByFileName(entry.key);
-      table.put(
+      final existing = modsTable.lookupByFileName(entry.key);
+      modsStore.putRecord(
         entry.key,
         ModNameRecord(
           english: m.modName.isNotEmpty
@@ -429,7 +442,7 @@ class LauncherTabState extends State<LauncherTab> {
         ),
       );
     }
-    table.save(tablePath);
+    modsStore.save();
 
     // ④ 把联网查到的中文名写回列表（仍以 fileName 关联，不依赖 modName 清理）。
     if (onlineZh.isNotEmpty && mounted) {
