@@ -58,6 +58,7 @@ app.*.map.json
 /config.json
 /glossary.json
 /glossary.backup.json
+/mcmod_names_import.json
 /.ui_captures/
 
 # 注意：lib/core/cfpa_builtin_glossary.dart（内置词库源码）与

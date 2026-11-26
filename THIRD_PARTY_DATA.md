@@ -61,6 +61,22 @@ PeakXing 等社区成员。完整贡献者名单见项目
 
 ---
 
+## MC百科分类页对照（可选导入脚本）
+
+- **来源**：MC百科站 `https://www.mcmod.cn/class/category/<分类>-<页>.html`
+  的公开分类列表页，条目链接文字中的 `[缩写]中文名 (English Name)`。
+  `scripts/import_mcmod_names.py` 按分类分批抓取；站点 robots.txt 未禁止该路径，
+  脚本默认只抓 10 页、请求间隔 0.4 秒、失败退避，全量由使用者自行决定。
+- **授权状态**：条目来自 MC百科词条，与上方 PCL WikiEntries 的数据同源，
+  未取得单独授权。**仅供免费非商业分发；商业发行前需自行取得数据权利人授权。**
+- **使用方式**：脚本输出 `mcmod_names_import.json`（已加入 .gitignore），
+  可用 `--target userdata/resource_names.json` 合并进运行时对照表；
+  已有记录的非空字段与 `source=user` 的用户译名不会被覆盖。脚本不会自动运行，
+  也不会随软件分发抓到的数据。
+- **合规约束**：与 CFPA、PCL 数据一同遵守非商业要求；不要高频抓取给站点施压。
+
+---
+
 ## 其他来源
 
 - 内置基础词库 `lib/core/builtin_glossary.dart` 移植自本软件 Python 版自建词条，
