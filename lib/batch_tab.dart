@@ -10,6 +10,8 @@ import '../core/batch_localizer.dart';
 import '../core/jar_collect.dart';
 import '../core/jar_utils.dart';
 import '../core/localizer.dart';
+import '../core/mod_identity_service.dart' show captureModIdentitiesBeforeTranslation;
+import '../core/mod_names.dart' show kModNamesFileName;
 import '../core/openai_translate.dart';
 import '../core/pause_gate.dart';
 import '../core/resource_pack_export.dart';
@@ -819,6 +821,26 @@ class _BatchTabState extends State<BatchTab> {
         'parse',
         jarPath: e.key,
       );
+    }
+
+    // —— 阶段 1.5（翻译前）：对原版 jar 锁定项目身份并落表 ——
+    // 此刻 jar 尚未改写、哈希与官方一致，是唯一能靠哈希反查项目的窗口。
+    // 失败静默（只影响映射表完整度），绝不阻断翻译；大量 mod 时也只多几次
+    // 网络请求，且全部在后台、不逐条 setState。
+    if (prepared.ok.isNotEmpty && !_cancelled) {
+      try {
+        final tablePath =
+            '${widget.cfg.dataDir}${Platform.pathSeparator}$kModNamesFileName';
+        final captured = await captureModIdentitiesBeforeTranslation(
+          [for (final p in prepared.ok) p.jarPath],
+          tablePath: tablePath,
+        );
+        if (captured.identified > 0) {
+          widget.onLog('已锁定 mod 身份：$captured（翻译后按文件名显示中文）');
+        }
+      } catch (_) {
+        // 身份锁定是增强项，失败不影响翻译。
+      }
     }
 
     // —— 阶段 2：跨 mod 合批翻译（后端只调一次，批次能装满）——

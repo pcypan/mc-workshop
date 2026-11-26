@@ -1,0 +1,237 @@
+/// Mod 身份与译名映射表：翻译前用哈希锁定项目身份，翻译后按稳定键查表显示中文。
+///
+/// 背景：翻译会改写 jar 内语言文件，全文件哈希必然变化（PCL 那套哈希匹配会
+/// 因此失效、退化成文件名）。本表在翻译前用原版哈希查出项目身份与中英文名并
+/// 固化；之后按文件名（原地汉化保持文件名不变）或 modId 查表，彻底绕开哈希。
+///
+/// 纯 Dart（dart:io/dart:convert），便于脱离 UI 单测。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+/// 映射表文件名（位于 AppConfig.dataDir 下）。
+const String kModNamesFileName = 'mod_names.json';
+
+/// 记录来源：用户手动指定，优先级最高，自动查询不得覆盖。
+const String kModNameSourceUser = 'user';
+/// 记录来源：MC百科在线反查。
+const String kModNameSourceMcmod = 'mcmod';
+/// 记录来源：Modrinth 项目信息。
+const String kModNameSourceModrinth = 'modrinth';
+
+/// 规范化 mod 文件名作为主键：去掉 .jar.disabled / .jar.disabled.N 后缀，
+/// 统一小写（Windows 文件系统大小写不敏感，小写键更稳定）。
+String normalizeModKey(String name) {
+  var s = name.trim();
+  s = s.replaceFirst(RegExp(r'\.disabled(\.\d+)?$', caseSensitive: false), '');
+  return s.toLowerCase();
+}
+
+/// 一个 mod 的身份与译名记录。
+class ModNameRecord {
+  /// 英文项目名（Modrinth title 或 jar 元数据名）。
+  final String english;
+
+  /// 中文译名（MC百科反查；为空表示只锁定身份、尚未拿到中文）。
+  final String chinese;
+
+  /// jar 内 modid（副键，用户改文件名后仍能匹配）。
+  final String modId;
+
+  /// 项目平台 id（modrinth / curseforge），仅作留存。
+  final String projectId;
+
+  /// 翻译前原版文件的 SHA1，用于回溯与更新检查。
+  final String originalSha1;
+
+  /// 记录来源（user / mcmod / modrinth）。
+  final String source;
+
+  /// 记录更新时间（毫秒时间戳）。
+  final int updatedAt;
+
+  const ModNameRecord({
+    this.english = '',
+    this.chinese = '',
+    this.modId = '',
+    this.projectId = '',
+    this.originalSha1 = '',
+    this.source = kModNameSourceModrinth,
+    this.updatedAt = 0,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'english': english,
+        'chinese': chinese,
+        'modId': modId,
+        'projectId': projectId,
+        'originalSha1': originalSha1,
+        'source': source,
+        'updatedAt': updatedAt,
+      };
+
+  factory ModNameRecord.fromJson(Map<String, dynamic> j) => ModNameRecord(
+        english: '${j['english'] ?? ''}',
+        chinese: '${j['chinese'] ?? ''}',
+        modId: '${j['modId'] ?? ''}',
+        projectId: '${j['projectId'] ?? ''}',
+        originalSha1: '${j['originalSha1'] ?? ''}',
+        source: '${j['source'] ?? kModNameSourceModrinth}',
+        updatedAt: (j['updatedAt'] as num?)?.toInt() ?? 0,
+      );
+
+  ModNameRecord copyWith({
+    String? english,
+    String? chinese,
+    String? modId,
+    String? projectId,
+    String? originalSha1,
+    String? source,
+    int? updatedAt,
+  }) =>
+      ModNameRecord(
+        english: english ?? this.english,
+        chinese: chinese ?? this.chinese,
+        modId: modId ?? this.modId,
+        projectId: projectId ?? this.projectId,
+        originalSha1: originalSha1 ?? this.originalSha1,
+        source: source ?? this.source,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+}
+
+/// mod 名称映射表。主键为规范化文件名，副键为 modId。
+class ModNameTable {
+  final Map<String, ModNameRecord> _byFile = <String, ModNameRecord>{};
+  final Map<String, ModNameRecord> _byModId = <String, ModNameRecord>{};
+
+  ModNameTable();
+
+  int get length => _byFile.length;
+
+  /// 是否有任何记录（用于避免无谓写盘）。
+  bool get isEmpty => _byFile.isEmpty;
+
+  /// 按文件名查（规范化后），未命中 null。
+  ModNameRecord? lookupByFileName(String fileName) =>
+      _byFile[normalizeModKey(fileName)];
+
+  /// 按 modId 查（不区分大小写），未命中 null。
+  ModNameRecord? lookupByModId(String modId) =>
+      modId.trim().isEmpty ? null : _byModId[modId.trim().toLowerCase()];
+
+  /// 写入一条记录。规则：
+  /// - 用户来源（[kModNameSourceUser]）永不自动覆盖；
+  /// - 新记录为空的字段不覆盖已有值（避免在线查询失败把已有中文抹掉）；
+  /// - 同一文件名下 modId 变化时清理旧副键，避免残留错误映射。
+  void put(String fileName, ModNameRecord record) {
+    final key = normalizeModKey(fileName);
+    if (key.isEmpty) return;
+    final now = record.updatedAt == 0
+        ? DateTime.now().millisecondsSinceEpoch
+        : record.updatedAt;
+    final incoming = record.copyWith(updatedAt: now);
+    final existing = _byFile[key];
+    if (existing != null && existing.source == kModNameSourceUser) return;
+
+    final merged = existing == null
+        ? incoming
+        : ModNameRecord(
+            english: incoming.english.isNotEmpty
+                ? incoming.english
+                : existing.english,
+            chinese: incoming.chinese.isNotEmpty
+                ? incoming.chinese
+                : existing.chinese,
+            modId: incoming.modId.isNotEmpty ? incoming.modId : existing.modId,
+            projectId: incoming.projectId.isNotEmpty
+                ? incoming.projectId
+                : existing.projectId,
+            originalSha1: incoming.originalSha1.isNotEmpty
+                ? incoming.originalSha1
+                : existing.originalSha1,
+            source: incoming.chinese.isNotEmpty
+                ? incoming.source
+                : existing.source,
+            updatedAt: now,
+          );
+    if (existing != null &&
+        existing.modId.isNotEmpty &&
+        existing.modId.toLowerCase() != merged.modId.toLowerCase()) {
+      _byModId.remove(existing.modId.toLowerCase());
+    }
+    _byFile[key] = merged;
+    if (merged.modId.isNotEmpty) {
+      _byModId[merged.modId.toLowerCase()] = merged;
+    }
+  }
+
+  /// 批量写入，返回是否新增或更新过任意记录。
+  bool putAll(Map<String, ModNameRecord> records) {
+    var changed = false;
+    for (final entry in records.entries) {
+      final before = lookupByFileName(entry.key);
+      put(entry.key, entry.value);
+      final after = lookupByFileName(entry.key);
+      if (before == null || after?.updatedAt != before.updatedAt) {
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'format': 1,
+        'records': {
+          for (final entry in _byFile.entries)
+            entry.key: entry.value.toJson(),
+        },
+      };
+
+  factory ModNameTable.fromJson(Map<String, dynamic> j) {
+    final t = ModNameTable();
+    final raw = j['records'];
+    if (raw is! Map) return t;
+    for (final entry in raw.entries) {
+      final k = '${entry.key}';
+      if (k.isEmpty) continue;
+      final v = entry.value;
+      if (v is! Map) continue;
+      t._byFile[k] = ModNameRecord.fromJson(Map<String, dynamic>.from(v));
+    }
+    for (final r in t._byFile.values) {
+      if (r.modId.isNotEmpty) t._byModId[r.modId.toLowerCase()] = r;
+    }
+    return t;
+  }
+
+  /// 从路径读取；文件不存在或内容损坏时静默返回空表，绝不阻断主流程。
+  static ModNameTable load(String path) {
+    try {
+      final f = File(path);
+      if (!f.existsSync()) return ModNameTable();
+      final decoded = jsonDecode(f.readAsStringSync());
+      if (decoded is! Map) return ModNameTable();
+      return ModNameTable.fromJson(Map<String, dynamic>.from(decoded));
+    } catch (_) {
+      return ModNameTable();
+    }
+  }
+
+  /// 原子写入（先写 .tmp 再 rename）；目录不存在时自动创建。
+  /// 返回是否成功。
+  bool save(String path) {
+    try {
+      final f = File(path);
+      final parent = f.parent;
+      if (!parent.existsSync()) parent.createSync(recursive: true);
+      final tmp = File('$path.tmp');
+      tmp.writeAsStringSync(jsonEncode(toJson()));
+      tmp.renameSync(path);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+}

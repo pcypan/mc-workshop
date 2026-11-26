@@ -13,6 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/app_config.dart';
+import 'core/mod_names.dart'
+    show ModNameTable, ModNameRecord, kModNameSourceMcmod, kModNamesFileName;
 import 'download_center_panel.dart';
 import 'launcher/center_zh_names.dart';
 import 'launcher/crash_analyzer.dart';
@@ -350,22 +352,90 @@ class LauncherTabState extends State<LauncherTab> {
     }
   }
 
-  /// 给刚加载的模组列表异步补中文名（版本管理实例页展示用）。
+  /// 给刚加载的模组列表补中文名（版本管理实例页展示用）。
+  ///
+  /// 优先级：本地映射表（翻译前锁定的身份 / 上次联网结果）> MC百科在线查询。
+  /// 命中本地表立即填充、不发任何网络请求；未命中才联网，查到后回写映射表，
+  /// 下次（尤其是汉化后文件名不变时）直接命中，不再依赖已经失效的哈希。
   /// 查询带会话缓存 + 限量，查不到就保持英文名，不写日志打扰用户。
   Future<void> _enrichModsZhNames(List<ModEntry> mods) async {
-    final queries = mods
-        .where((m) => m.zhName.isEmpty)
-        .map((m) => m.modName.isNotEmpty ? m.modName : m.fileName)
-        .toList();
-    if (queries.isEmpty) return;
-    final zhMap = await lookupModZhNames(queries);
+    final tablePath =
+        '${widget.cfg.dataDir}${Platform.pathSeparator}$kModNamesFileName';
+    final table = ModNameTable.load(tablePath);
+
+    // ① 本地表先填：按文件名（去 .disabled）优先、modId 兜底。
+    // 以 fileName 为关联键，记录命中表的中文名；未命中的进入待联网队列。
+    final cachedZh = <String, String>{}; // fileName -> 中文名（来自表）
+    final pendingQueries = <String, String>{}; // fileName -> 清理后的查询词
+    for (final m in mods) {
+      if (m.zhName.isNotEmpty) continue;
+      final rec = table.lookupByFileName(m.fileName) ??
+          table.lookupByModId(m.modId);
+      if (rec != null && rec.chinese.isNotEmpty) {
+        cachedZh[m.fileName] = rec.chinese;
+      } else {
+        final q = cleanModQuery(m.modName.isNotEmpty ? m.modName : m.fileName);
+        if (q.isNotEmpty) pendingQueries[m.fileName] = q;
+      }
+    }
+
+    // 先把缓存命中的立即写回列表（不发网络请求）。
+    if (cachedZh.isNotEmpty && mounted) {
+      setState(() {
+        _mods = [
+          for (final m in _mods)
+            m.copyWithZhName(cachedZh[m.fileName] ?? m.zhName),
+        ];
+      });
+    }
+    if (pendingQueries.isEmpty) return;
+
+    // ② 未命中才联网查 MC百科。
+    final zhMap = await lookupModZhNames(pendingQueries.values);
     if (zhMap.isEmpty || !mounted) return;
-    setState(() {
-      _mods = [
-        for (final m in _mods)
-          m.copyWithZhName(zhMap[m.modName] ?? zhMap[m.fileName] ?? m.zhName),
-      ];
-    });
+
+    // ③ 回写映射表（按文件名，保留翻译前锁定的身份字段），下次直接命中。
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final onlineZh = <String, String>{}; // fileName -> 中文名（来自网络）
+    for (final entry in pendingQueries.entries) {
+      final zh = zhMap[entry.value] ?? '';
+      if (zh.isEmpty) continue;
+      onlineZh[entry.key] = zh;
+      final m = mods.firstWhere(
+        (x) => x.fileName == entry.key,
+        orElse: () => const ModEntry(
+          fileName: '', path: '', enabled: true, sizeBytes: 0,
+          modId: '', modName: '', modVersion: '', loaderKind: '未知',
+          hasZhCn: false,
+        ),
+      );
+      final existing = table.lookupByFileName(entry.key);
+      table.put(
+        entry.key,
+        ModNameRecord(
+          english: m.modName.isNotEmpty
+              ? m.modName
+              : (existing?.english ?? entry.value),
+          chinese: zh,
+          modId: m.modId.isNotEmpty ? m.modId : (existing?.modId ?? ''),
+          projectId: existing?.projectId ?? '',
+          originalSha1: existing?.originalSha1 ?? '',
+          source: kModNameSourceMcmod,
+          updatedAt: now,
+        ),
+      );
+    }
+    table.save(tablePath);
+
+    // ④ 把联网查到的中文名写回列表（仍以 fileName 关联，不依赖 modName 清理）。
+    if (onlineZh.isNotEmpty && mounted) {
+      setState(() {
+        _mods = [
+          for (final m in _mods)
+            m.copyWithZhName(onlineZh[m.fileName] ?? m.zhName),
+        ];
+      });
+    }
   }
 
   /// 警告通道本身偶尔也会因页面刚销毁而抛错；这里兜住，避免「提示失败」

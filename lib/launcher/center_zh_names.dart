@@ -318,7 +318,7 @@ Future<Map<String, String>> lookupMcmodZhNames(
 /// 失败静默跳过——中文名只是锦上添花，绝不能拖慢或阻断模组列表展示。
 ///
 /// 与 [lookupMcmodZhNames] 的区别：那个面向下载中心 CenterItem，这个面向
-/// 本地已装 mod 的名字字符串，查询词会先做噪音清理（见 [_cleanModQuery]）。
+/// 本地已装 mod 的名字字符串，查询词会先做噪音清理（见 [cleanModQuery]）。
 Future<Map<String, String>> lookupModZhNames(
   Iterable<String> names, {
   int limit = 12,
@@ -326,7 +326,7 @@ Future<Map<String, String>> lookupModZhNames(
   final targets = <String>[];
   final seen = <String>{};
   for (final raw in names) {
-    final q = _cleanModQuery(raw);
+    final q = cleanModQuery(raw);
     if (q.isEmpty || !seen.add(q.toLowerCase())) continue;
     targets.add(q);
   }
@@ -356,7 +356,9 @@ Future<Map<String, String>> lookupModZhNames(
 
 /// 从 mod 元数据名里清出适合检索的查询词。
 /// "JEI (Just Enough Items)" → "JEI"；"Sodium (Fabric)" → "Sodium"。
-String _cleanModQuery(String name) {
+///
+/// 公开供「翻译前锁定 mod 身份」复用：Modrinth title 也要先清理再查 MC百科。
+String cleanModQuery(String name) {
   var s = name.trim();
   // 已有中文名无须再查。
   if (hasChinese(s)) return '';
