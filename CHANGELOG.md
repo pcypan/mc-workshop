@@ -6,6 +6,8 @@
 
 ## 未发布（源码内）
 
+- 新增离线合并工具 `scripts/merge_static_names.dart`：把内置 WikiEntries 与 MC百科全量爬取结果 `mcmod_names_import.json` 合并成静态表 `resource_names.json`。合并完全复用 `ModNameTable.put` 的来源优先级（`user > mcmod > builtin`），写入 `builtinWiki` 版本号避免软件启动后重复导入；原子写出、可重复运行。已用它生成运行目录的静态表：**32,606 条记录**（内置 11,600 + 爬取去重 26,561，含重合），其中 mcmod 来源 26,561 条、内置独有 6,045 条。工具需先关闭软件再运行，避免运行期写入冲突。
+
 - 中文检索本地解析改用 PCL2 同款模糊搜索算法：新增 `core/pcl_fuzzy_search.dart`，按 `SearchSimilarity`（最长子串贪心匹配 + 长度/位置加成 + 源长度惩罚）算加权相似度，完全匹配优先、相似度降序取 top，再拼成英文关键词；与 PCL 一样合并多条结果提高准确度，去停用词与版本号。精确反查未命中时才走模糊层，命中即零请求。实测乱字符长查询会凑出 0.18 的伪相似度，因此本地解析阈值抬到 0.6（真实命中通常 1.5+），宁可少命中也不解析错词。
 
 - **名称表拆成三张，职责分离**：`userdata/resource_names.json` 是静态对照表（内置 WikiEntries + MC百科离线爬取数据），运行期只读、固定不变；`userdata/mods_name.json` 是动态表，承接翻译前哈希锁定、MOD 管理在线回写与用户手动译名；`userdata/resource_names_online.json` 是在线缓存表，存资源获取页联网查到的中文名，运行期可写。MOD 管理页先查动态表、未命中再查静态表兜底；资源获取页先查静态表、再查在线缓存表，都未命中才联网，结果写入缓存表。这样翻译/搜索不再反复重写上万条静态对照数据。
