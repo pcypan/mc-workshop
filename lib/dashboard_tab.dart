@@ -271,21 +271,21 @@ class _DashboardTabState extends State<DashboardTab> {
         child: Row(
           children: [
             Container(
-              width: 38,
-              height: 38,
+              width: 46,
+              height: 46,
               decoration: BoxDecoration(
                 color: c.grassSoft,
-                borderRadius: BorderRadius.circular(9),
+                borderRadius: BorderRadius.circular(11),
               ),
-              child: Icon(entry.icon, size: 19, color: c.grass),
+              child: Icon(entry.icon, size: 25, color: c.grass),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 13),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(entry.label,
-                      style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: c.text)),
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: c.text)),
                   const SizedBox(height: 3),
                   Text(entry.desc,
                       maxLines: 1,

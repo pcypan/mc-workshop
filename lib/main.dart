@@ -876,6 +876,24 @@ class _HomePageState extends State<HomePage>
       ),
       child: Row(
         children: [
+          // 左上角抽屉按钮：切换侧栏展开/收起（与侧栏顶部的汉堡按钮同一动作）。
+          // 放在拖拽区之外，避免点击被窗口拖动吞掉。
+          Tooltip(
+            message: _sidebarCollapsed ? '展开侧栏' : '收起侧栏',
+            child: InkWell(
+              key: const Key('cockpit_drawer_toggle'),
+              borderRadius: BorderRadius.circular(6),
+              hoverColor: c.grassSoft.withValues(alpha: 0.45),
+              onTap: _toggleSidebar,
+              child: Container(
+                width: 30,
+                height: 28,
+                alignment: Alignment.center,
+                child: Icon(Icons.menu, size: 18, color: c.text2),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
           // 标题栏主体：可拖拽移动 + 双击最大化/还原。
           // 这部分独占左侧空间，窗口控制按钮不在拖拽区内。
           Expanded(

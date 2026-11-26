@@ -4,8 +4,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -99,6 +97,15 @@ void main() {
       expect(find.byKey(Key('dashboard_quick_$tab')), findsOneWidget);
     }
 
+    // 图标放大：快速开始卡片的图标尺寸不小于 24（旧版 19 偏小不美观）。
+    final quickIcons = find.descendant(
+      of: find.byKey(const Key('dashboard_quick_9')),
+      matching: find.byType(Icon),
+    );
+    final icon = tester.widget<Icon>(quickIcons.first);
+    expect(icon.size, greaterThanOrEqualTo(24),
+        reason: '快速开始图标应足够大、清晰美观');
+
     await tester.tap(find.byKey(const Key('dashboard_quick_16')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -124,7 +131,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     // 折叠态：只剩分组图标，入口文字移除。
-    expect(find.byTooltip('展开侧栏'), findsOneWidget);
+    // 「展开侧栏」tooltip 现在有两处（侧栏内汉堡 + 标题栏左上角抽屉按钮）。
+    expect(find.byTooltip('展开侧栏'), findsNWidgets(2));
     expect(find.byKey(const Key('cockpit_nav_10')), findsNothing);
     for (final label in ['开始', '汉化', '游戏工具', '系统']) {
       expect(find.byTooltip(label), findsOneWidget);
@@ -134,6 +142,36 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(const Key('cockpit_sidebar_toggle')), findsWidgets);
+    expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget);
+  });
+
+  testWidgets('标题栏左上角抽屉按钮可切换侧栏展开/收起', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final tmp = Directory.systemTemp.createTempSync('cockpit_drawer');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final cfg = await cfgIn(tmp);
+    await pumpHome(tester, cfg);
+
+    // 左上角抽屉按钮存在（与侧栏顶部汉堡键不同）。
+    final drawer = find.byKey(const Key('cockpit_drawer_toggle'));
+    expect(drawer, findsOneWidget);
+    expect(find.byTooltip('收起侧栏'), findsWidgets);
+    expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget);
+
+    // 点左上角按钮 → 侧栏收起。
+    await tester.tap(drawer);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('cockpit_nav_10')), findsNothing);
+
+    // 再点一次 → 侧栏展开回来。
+    await tester.tap(drawer);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget);
   });
 
