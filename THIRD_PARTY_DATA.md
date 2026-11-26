@@ -45,6 +45,22 @@ PeakXing 等社区成员。完整贡献者名单见项目
 
 ---
 
+## PCL WikiEntries 中文对照
+
+- **来源**：Meloong-Git/PCL 项目 `main` 分支 `PCLCS/Resource/WikiEntries.txt`
+  （<https://github.com/Meloong-Git/PCL>），原始条目来自 MC百科。
+- **授权状态**：PCL 仓库 license 字段为 `Other / NOASSERTION`，仓库内未提供
+  LICENSE 文件，`WikiEntries.txt` 也没有单独的授权声明。**该文件只保留名称对照
+  字段，不含 PCL 代码；如用于商业发行，需先自行取得数据权利人授权。**
+- **使用方式**：`scripts/gen_wiki_entries.py` 解析出 11,600 条
+  `slug ↔ 中文名/英文名`，生成 `lib/core/wiki_entries_builtin.dart`（约 573 KB），
+  首次启动写入 `userdata/mod_names.json`。仅用于中文检索归一化与名称显示；
+  PCL 的热度编码等运行时数据一律不导入。
+- **合规约束**：本软件保持免费、非商业分发；与 CFPA 数据一同遵守 CC BY-NC-SA 4.0
+  的非商业要求。
+
+---
+
 ## 其他来源
 
 - 内置基础词库 `lib/core/builtin_glossary.dart` 移植自本软件 Python 版自建词条，

@@ -10,6 +10,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'zh_converter.dart' show toSimplifiedChinese;
+
 /// 映射表文件名（位于 AppConfig.dataDir 下）。
 const String kModNamesFileName = 'mod_names.json';
 
@@ -19,6 +21,13 @@ const String kModNameSourceUser = 'user';
 const String kModNameSourceMcmod = 'mcmod';
 /// 记录来源：Modrinth 项目信息。
 const String kModNameSourceModrinth = 'modrinth';
+/// 记录来源：随软件分发的 PCL WikiEntries 对照数据（优先级最低）。
+const String kModNameSourceBuiltin = 'builtin';
+
+/// 中文名归一化：繁转简 + 小写 + 去掉非中英文数字字符，供反向索引使用。
+String normalizeChineseKey(String s) => toSimplifiedChinese(s)
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9\u4e00-\u9fff]'), '');
 
 /// 规范化 mod 文件名作为主键：去掉 .jar.disabled / .jar.disabled.N 后缀，
 /// 统一小写（Windows 文件系统大小写不敏感，小写键更稳定）。
@@ -114,10 +123,22 @@ class ModNameTable {
   final Map<String, ModNameRecord> _byFile = <String, ModNameRecord>{};
   final Map<String, ModNameRecord> _byModId = <String, ModNameRecord>{};
   final Map<String, ModNameRecord> _bySlug = <String, ModNameRecord>{};
+  final Map<String, ModNameRecord> _byChinese = <String, ModNameRecord>{};
+
+  /// 已导入的内置对照数据版本（0 表示尚未导入）。
+  int _builtinWikiVersion = 0;
 
   ModNameTable();
 
   int get length => _byFile.length;
+
+  /// 已导入的内置对照数据版本。
+  int get builtinWikiVersion => _builtinWikiVersion;
+
+  /// 标记内置对照数据已导入，避免每次启动重复写盘。
+  void markBuiltinImported(int version) {
+    if (version > _builtinWikiVersion) _builtinWikiVersion = version;
+  }
 
   /// 是否有任何记录（用于避免无谓写盘）。
   bool get isEmpty => _byFile.isEmpty;
@@ -133,6 +154,30 @@ class ModNameTable {
   /// 按平台项目 slug 查（不区分大小写），未命中 null。
   ModNameRecord? lookupBySlug(String slug) =>
       slug.trim().isEmpty ? null : _bySlug[slug.trim().toLowerCase()];
+
+  /// 中文名 → 英文查询词（优先 slug）。用于中文检索离线命中。
+  /// 先精确匹配，再做包含匹配；繁体输入会先归一化。
+  String? lookupEnglishByChinese(String chinese) {
+    final q = normalizeChineseKey(chinese);
+    if (q.isEmpty) return null;
+    final exact = _byChinese[q];
+    if (exact != null) return _englishOf(exact);
+    String? bestKey;
+    for (final key in _byChinese.keys) {
+      if (key.length < 2) continue;
+      final contained = key.contains(q);
+      // 查询词包含短别名时容易误命中（如「不存在的模组」里的「存在」），
+      // 要求别名至少占查询词一半长度，避免给出无关结果。
+      final containsKey = q.contains(key) && key.length * 2 >= q.length;
+      if (!contained && !containsKey) continue;
+      if (bestKey == null || key.length < bestKey.length) bestKey = key;
+    }
+    final best = bestKey == null ? null : _byChinese[bestKey];
+    return best == null ? null : _englishOf(best);
+  }
+
+  String _englishOf(ModNameRecord r) =>
+      r.slug.isNotEmpty ? r.slug : r.english;
 
   /// 资源获取页的记录键：平台 + 项目 id，避免与本地 mod 文件名撞键。
   String resourceKey(String platform, String id) =>
@@ -195,6 +240,9 @@ class ModNameTable {
     if (merged.slug.isNotEmpty) {
       _bySlug[merged.slug.toLowerCase()] = merged;
     }
+    if (merged.chinese.isNotEmpty) {
+      _byChinese.putIfAbsent(normalizeChineseKey(merged.chinese), () => merged);
+    }
   }
 
   /// 批量写入，返回是否新增或更新过任意记录。
@@ -213,6 +261,7 @@ class ModNameTable {
 
   Map<String, dynamic> toJson() => {
         'format': 1,
+        if (_builtinWikiVersion > 0) 'builtinWiki': _builtinWikiVersion,
         'records': {
           for (final entry in _byFile.entries)
             entry.key: entry.value.toJson(),
@@ -221,6 +270,7 @@ class ModNameTable {
 
   factory ModNameTable.fromJson(Map<String, dynamic> j) {
     final t = ModNameTable();
+    t._builtinWikiVersion = (j['builtinWiki'] as num?)?.toInt() ?? 0;
     final raw = j['records'];
     if (raw is! Map) return t;
     for (final entry in raw.entries) {
@@ -233,6 +283,9 @@ class ModNameTable {
     for (final r in t._byFile.values) {
       if (r.modId.isNotEmpty) t._byModId[r.modId.toLowerCase()] = r;
       if (r.slug.isNotEmpty) t._bySlug[r.slug.toLowerCase()] = r;
+      if (r.chinese.isNotEmpty) {
+        t._byChinese.putIfAbsent(normalizeChineseKey(r.chinese), () => r);
+      }
     }
     return t;
   }

@@ -135,10 +135,14 @@ class ChineseQueryResolution {
     required this.english,
     this.items = const [],
     this.notice = '',
+    this.fromLocal = false,
   });
 
   final String english;
   final List<CenterItem> items;
+
+  /// 英文关键词是否来自本地 mod_names.json（离线命中）。
+  final bool fromLocal;
 
   /// 解析过程中的可提示状态（如 MC百科限流），供 UI 告知用户为什么
   /// 结果可能偏少，而不是让用户误以为"资源凭空消失"。
@@ -213,7 +217,13 @@ Future<ChineseQueryResolution> resolveChineseQuery(
   String query, {
   CenterKind kind = CenterKind.mod,
   int limit = 8,
+  ZhNameStore? store,
 }) async {
+  // 本地译名表优先：内置 WikiEntries 对照 + 历次联网回写，离线也能解析。
+  final localEnglish = store?.lookupEnglishByChinese(query);
+  if (localEnglish != null && localEnglish.isNotEmpty) {
+    return ChineseQueryResolution(english: localEnglish, fromLocal: true);
+  }
   try {
     final candidates = await searchMcmod(
       toSimplifiedChinese(query),

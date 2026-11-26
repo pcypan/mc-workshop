@@ -6,9 +6,13 @@
 library;
 
 import 'mod_names.dart';
+import 'wiki_entries_builtin.dart'
+    show kBuiltinWikiVersion, parseBuiltinWikiEntries;
 
 class ZhNameStore {
-  ZhNameStore(this.path) : table = ModNameTable.load(path);
+  ZhNameStore(this.path) : table = ModNameTable.load(path) {
+    _importBuiltin();
+  }
 
   /// mod_names.json 的完整路径。
   final String path;
@@ -17,6 +21,25 @@ class ZhNameStore {
   final ModNameTable table;
 
   bool _dirty = false;
+
+  /// 首次启动时把内置对照导入 mod_names.json。
+  ///
+  /// 已有记录（尤其用户手动来源）一律不动；导入标记随表一起写盘，
+  /// 之后每次启动只做一次版本比较，不再解析 1 万多条对照。
+  void _importBuiltin() {
+    if (table.builtinWikiVersion >= kBuiltinWikiVersion) return;
+    final builtin = parseBuiltinWikiEntries();
+    for (final entry in builtin.entries) {
+      if (table.lookupByFileName(entry.key) != null) continue;
+      table.put(entry.key, entry.value);
+    }
+    table.markBuiltinImported(kBuiltinWikiVersion);
+    _dirty = true;
+  }
+
+  /// 中文名反查英文查询词（优先 slug），供中文检索离线命中。
+  String? lookupEnglishByChinese(String chinese) =>
+      table.lookupEnglishByChinese(chinese);
 
   /// 查已有中文名；没有或为空时返回 null。
   String? lookup(String platform, String id, [String slug = '']) {

@@ -37,10 +37,11 @@ void main() {
     expect(reopened.lookup('curseforge', 'uUDgN7oF'), isNull);
   });
 
-  test('无变更时不写盘', () {
+  test('首次导入内置对照后，无新增变更不重复写盘', () {
     final store = ZhNameStore(path);
+    expect(store.save(), isTrue);
+    expect(File(path).existsSync(), isTrue);
     expect(store.save(), isFalse);
-    expect(File(path).existsSync(), isFalse);
   });
 
   test('用户来源的记录不会被自动查询覆盖', () {
@@ -77,7 +78,8 @@ void main() {
       english: 'X',
       chinese: '',
     );
-    expect(store.save(), isFalse);
+    store.save();
+    expect(ModNameTable.load(path).lookupResource('modrinth', 'x'), isNull);
 
     File(path).writeAsStringSync('not json');
     expect(ZhNameStore(path).lookup('modrinth', 'x'), isNull);

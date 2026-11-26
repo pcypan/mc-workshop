@@ -548,12 +548,18 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         List<CenterItem> zhItems = const [];
         if (needsChineseResolution(q)) {
           // 中文检索：先用 MC百科把中文名解析成英文资源名，再搜海外平台。
-          final resolved =
-              await resolveChineseQuery(normalizedQuery, kind: _kind, limit: 8);
+          final resolved = await resolveChineseQuery(
+            normalizedQuery,
+            kind: _kind,
+            limit: 8,
+            store: _zhStore,
+          );
           zhItems = resolved.items;
           if (resolved.english.isNotEmpty) searchQuery = resolved.english;
           zhNote = resolved.notice.isNotEmpty
               ? '⚠ ${resolved.notice}'
+              : resolved.fromLocal
+              ? '本地译名库「$q」→ 英文关键词「${resolved.english}」'
               : resolved.english.isEmpty
               ? (zhItems.isEmpty
                     ? '中文检索「$q」解析失败，已用原词搜索'
