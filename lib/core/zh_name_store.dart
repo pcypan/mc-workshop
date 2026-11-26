@@ -1,16 +1,18 @@
 /// 资源名称对照表的读写门面。
 ///
-/// 现在有两张表，职责分开：
+/// 现在有三张表，职责分开：
 /// - 静态表 [kResourceNamesFileName]（内置 WikiEntries + MC百科爬取数据）：
 ///   只读，由脚本离线生成，软件运行期不改写，供资源获取页中文检索/显示，
 ///   也作为 MOD 管理页的动态表未命中时的兜底。
 /// - 动态表 [kModsNameFileName]：翻译前哈希锁定、MOD 管理在线回写、用户译名，
 ///   运行期可写；用户来源记录永不自动覆盖。
+/// - 在线缓存表 [kResourceNamesOnlineFileName]：资源获取页联网查到的中文名，
+///   运行期可写，作为静态表未命中时的兜底，避免每次搜索都联网。
 ///
-/// [ZhNameStore] 通过 [seedBuiltin] / [readOnly] 同时支持两种角色：
+/// [ZhNameStore] 通过 [seedBuiltin] / [readOnly] 同时支持上述角色：
 /// - 静态表：`ZhNameStore(staticPath, readOnly: true)`，不落盘、不回写；
 ///   首次加载时若尚未导入内置对照会补一次写入（仅此一次初始化写入）。
-/// - 动态表：`ZhNameStore(modsPath, seedBuiltin: false)`，可 remember + save。
+/// - 动态表 / 在线缓存表：`ZhNameStore(path, seedBuiltin: false)`，可 remember + save。
 library;
 
 import 'mod_names.dart';

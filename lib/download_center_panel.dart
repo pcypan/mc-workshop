@@ -10,7 +10,8 @@ import 'package:flutter/material.dart';
 import 'core/app_config.dart';
 import 'core/data_source.dart';
 import 'core/mod_dependencies.dart';
-import 'core/mod_names.dart' show kResourceNamesFileName;
+import 'core/mod_names.dart'
+    show kResourceNamesFileName, kResourceNamesOnlineFileName;
 import 'core/zh_converter.dart' show toSimplifiedChinese;
 import 'core/zh_name_store.dart' show ZhNameStore;
 import 'core/modpack_probe.dart';
@@ -242,9 +243,13 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   /// 搜索代次：异步补中文名回来时，丢弃已被新搜索替代的旧结果。
   int _searchSeq = 0;
 
-  /// 资源项中文名的跨会话表（userdata/resource_names.json）。
+  /// 资源项中文名的静态对照表（userdata/resource_names.json，运行期只读）。
   /// 测试传入 seed 时通常无 dataDir，此时为 null，行为与原来一致。
   ZhNameStore? _zhStore;
+
+  /// 资源获取页联网查到的中文名缓存表（userdata/resource_names_online.json）。
+  /// 可写：在线结果落盘后下次搜索零请求命中，且不污染静态表。
+  ZhNameStore? _onlineStore;
 
   /// 输入防抖定时器：打字停顿 450ms 后自动搜索，避免每敲一个字都打 API
   /// （借鉴 PCL2-Enhanced 的 450ms 防抖）。回车/按钮搜索会取消它立即执行。
@@ -307,11 +312,15 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     super.initState();
     final dataDir = widget.cfg?.dataDir ?? widget.dataDir;
     if (dataDir != null && dataDir.isNotEmpty) {
-      // 资源获取页只读静态表：内置 WikiEntries + 离线爬虫数据。
-      // 在线查到的中文名只用于当前展示，不回写（readOnly 会吞掉 remember/save）。
+      // 静态表只读：内置 WikiEntries + 离线爬虫数据，运行期不改写。
       _zhStore = ZhNameStore(
         '$dataDir${Platform.pathSeparator}$kResourceNamesFileName',
         readOnly: true,
+      );
+      // 在线缓存表可写：联网查到的中文名落盘，下次零请求命中。
+      _onlineStore = ZhNameStore(
+        '$dataDir${Platform.pathSeparator}$kResourceNamesOnlineFileName',
+        seedBuiltin: false,
       );
     }
     // 恢复上次的视图偏好（枚举名做合法性校验，防止手改 config.json 崩溃）。
@@ -556,6 +565,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
             kind: _kind,
             limit: 8,
             store: _zhStore,
+            cacheStore: _onlineStore,
           );
           zhItems = resolved.items;
           if (resolved.english.isNotEmpty) searchQuery = resolved.english;
@@ -628,7 +638,11 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   /// 用 MC百科中文检索给英文资源名补中文对照；失败/过期搜索静默跳过。
   Future<void> _enrichZhNames(List<CenterItem> items, int seq) async {
     if (items.isEmpty || _platform == CenterPlatform.mcmod) return;
-    final names = await lookupMcmodZhNames(items, store: _zhStore);
+    final names = await lookupMcmodZhNames(
+      items,
+      store: _zhStore,
+      cacheStore: _onlineStore,
+    );
     if (!mounted || seq != _searchSeq || names.isEmpty) return;
     setState(() {
       _results = items.map((it) {

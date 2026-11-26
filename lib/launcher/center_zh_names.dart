@@ -218,11 +218,17 @@ Future<ChineseQueryResolution> resolveChineseQuery(
   CenterKind kind = CenterKind.mod,
   int limit = 8,
   ZhNameStore? store,
+  ZhNameStore? cacheStore,
 }) async {
   // 本地译名表优先：内置 WikiEntries 对照 + 历次联网回写，离线也能解析。
   final localEnglish = store?.lookupEnglishByChinese(query);
   if (localEnglish != null && localEnglish.isNotEmpty) {
     return ChineseQueryResolution(english: localEnglish, fromLocal: true);
+  }
+  // 静态表未命中再查在线缓存表：联网查过的中文仍可离线反查英文。
+  final cacheEnglish = cacheStore?.lookupEnglishByChinese(query);
+  if (cacheEnglish != null && cacheEnglish.isNotEmpty) {
+    return ChineseQueryResolution(english: cacheEnglish, fromLocal: true);
   }
   try {
     final candidates = await searchMcmod(
@@ -289,8 +295,9 @@ Future<String?> _lookupOne(String query) async {
 /// 批量反查：只查前 [limit] 条，低并发 + 批间间隔，失败静默跳过。
 /// 返回 `platform:id → 中文名` 的映射。
 ///
-/// 提供 [store] 时先查本地 resource_names.json：命中就零请求；未命中的才联网，
-/// 查到后立即回写，跨会话保留（用户来源记录不会被覆盖）。
+/// [store] 为只读静态表（内置 WikiEntries + 离线爬取数据），[cacheStore] 为可写
+/// 的在线缓存表。查询先查静态表、再查缓存表，都未命中才联网；查到的中文写入
+/// 缓存表并落盘，跨会话保留（用户来源记录不会被覆盖），不污染静态表。
 ///
 /// MC百科对高频请求返回「搜索太频繁」限流页。批量反查是主要触发源，
 /// 因此并发从 4 降到 2、批间隔 350ms、默认只查 6 条——中文名对照是锦上
@@ -299,12 +306,17 @@ Future<Map<String, String>> lookupMcmodZhNames(
   List<CenterItem> items, {
   int limit = 6,
   ZhNameStore? store,
+  ZhNameStore? cacheStore,
 }) async {
   final out = <String, String>{};
   final pending = <CenterItem>[];
   for (final it in items) {
     if (it.platform == 'mcmod' || it.zhName != null) continue;
-    final cached = store?.lookup(it.platform, it.id, it.slug);
+    // 先查静态表，未命中再查在线缓存表；两张表都没有才进联网队列。
+    var cached = store?.lookup(it.platform, it.id, it.slug);
+    if ((cached == null || cached.isEmpty) && cacheStore != null) {
+      cached = cacheStore.lookup(it.platform, it.id, it.slug);
+    }
     if (cached != null && cached.isNotEmpty) {
       out['${it.platform}:${it.id}'] = cached;
     } else {
@@ -332,7 +344,8 @@ Future<Map<String, String>> lookupMcmodZhNames(
       if (zh == null || zh.isEmpty) continue;
       final it = batch[i];
       out['${it.platform}:${it.id}'] = zh;
-      store?.remember(
+      // 联网结果写在线缓存表，不碰只读静态表；下次搜索零请求命中。
+      cacheStore?.remember(
         platform: it.platform,
         id: it.id,
         slug: it.slug,
@@ -341,7 +354,7 @@ Future<Map<String, String>> lookupMcmodZhNames(
       );
     }
   }
-  store?.save();
+  cacheStore?.save();
   return out;
 }
 

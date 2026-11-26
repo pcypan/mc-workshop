@@ -29,6 +29,12 @@ const String kResourceNamesFileName = 'resource_names.json';
 /// 与静态表分开，避免每次翻译/回写都重写上万条对照数据。
 const String kModsNameFileName = 'mods_name.json';
 
+/// 在线缓存表：资源获取页联网查到的中文名缓存，运行期可写。
+///
+/// 与静态表 [kResourceNamesFileName] 分开：静态表由离线脚本生成、运行期只读，
+/// 资源获取页的在线结果写进这张表，下次搜索零请求命中，也不会污染静态表。
+const String kResourceNamesOnlineFileName = 'resource_names_online.json';
+
 /// 旧名 `mod_names.json` 仅用于升级迁移，见 [ModNameTable.load]。
 const String kLegacyResourceNamesFileName = 'mod_names.json';
 
