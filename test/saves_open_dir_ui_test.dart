@@ -38,6 +38,23 @@ void main() {
     } catch (_) {}
   });
 
+  testWidgets('页头下方展示备份文件使用方法的全部步骤', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(_wrap(SavesTab(
+      minecraftDir: mcDir,
+      onLog: (_) {},
+      onWarn: (_) {},
+    )));
+    await tester.pumpAndSettle();
+
+    expect(find.text('备份文件使用方法'), findsOneWidget);
+    for (final step in saveBackupHowTo) {
+      expect(find.text(step), findsOneWidget);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('每条存档都有打开目录按钮，且排在备份、移除之前', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));

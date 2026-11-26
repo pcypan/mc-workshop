@@ -14,6 +14,15 @@ import 'launcher_panels.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
+/// 存档管理页展示的「备份文件使用方法」步骤，抽成常量便于测试与复用。
+const List<String> saveBackupHowTo = <String>[
+  '备份：在下方每条存档右侧点「备份」并选择保存位置，生成带世界名和时间戳的标准 zip，可直接拷走。',
+  '还原：点右上角「还原备份」选中 zip，工具按包内世界目录自动识别，导入到当前游戏目录的 saves/。',
+  '换机 / 换实例：先把 zip 拷到新电脑，用「选择游戏目录」指向目标 .minecraft，再点「还原备份」；同名旧世界会改名保留，不会覆盖。',
+  '配置与模组：上方「备份配置 / 备份模组」生成整目录 zip，用对应的「还原配置 / 还原模组」导入，旧目录自动改名保留。',
+  '移除的存档在 saves/.mcworkshop_trash，可手动拖回 saves/ 找回。',
+];
+
 class SavesTab extends StatefulWidget {
   const SavesTab({
     super.key,
@@ -430,6 +439,45 @@ class SavesTabState extends State<SavesTab> {
                     '',
                   ),
                 ],
+              ),
+              const SizedBox(height: 12),
+              // 备份文件使用方法：常驻说明，避免用户拿到 zip 后不知道如何还原/迁移。
+              McPanel(
+                title: '备份文件使用方法',
+                icon: Icons.help_outline,
+                note: '备份 zip 的还原、换机迁移与找回',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var i = 0; i < saveBackupHowTo.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 6),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${i + 1}.',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: c.diamond,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              saveBackupHowTo[i],
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: c.text2,
+                                height: 1.5,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
               ),
               // 最近一次操作的就地结果：成功/失败一眼可见，不必切到日志页。
               if (_lastResult.isNotEmpty && !_busy)
