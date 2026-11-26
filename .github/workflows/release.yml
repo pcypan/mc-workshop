@@ -1,0 +1,94 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.9'
+          cache: true
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Read version from pubspec.yaml
+        id: ver
+        shell: pwsh
+        run: |
+          $content = Get-Content pubspec.yaml -Raw
+          if ($content -notmatch '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)') { throw 'version not found in pubspec.yaml' }
+          $version = $Matches[1]
+          echo "version=$version" >> $env:GITHUB_OUTPUT
+          echo "Version: $version"
+
+      - name: Sync version into build_installer.iss
+        shell: pwsh
+        run: |
+          $version = '${{ steps.ver.outputs.version }}'
+          $path = 'build_installer.iss'
+          $content = Get-Content $path -Raw -Encoding UTF8
+          $updated = $content -replace '(#define MyAppVersion ")[^"]*(")', ('${1}' + $version + '${2}')
+          [System.IO.File]::WriteAllText((Resolve-Path $path), $updated, [System.Text.UTF8Encoding]::new($false))
+          Select-String -Path $path -Pattern 'MyAppVersion'
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      - name: Flutter build windows (release)
+        run: flutter build windows --release
+
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = "$env:ProgramFiles\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found" }
+          & $iscc build_installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
+
+      - name: Rename installer to versioned ASCII name
+        shell: pwsh
+        run: |
+          $version = '${{ steps.ver.outputs.version }}'
+          Move-Item -Force 'Output/McWorkshop_Setup.exe' "Output/MCWorkshop_Setup_v$version.exe"
+          Get-ChildItem Output/*.exe | Select-Object Name,Length
+
+      - name: Build portable zip
+        shell: pwsh
+        run: |
+          python scripts/build_portable.py --skip-build --no-patch --version '${{ steps.ver.outputs.version }}'
+
+      - name: Upload to GitHub Release (keep latest only)
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = '${{ steps.ver.outputs.version }}'
+          python scripts/upload_release.py $version "v$version" "MC模组工坊 v$version" --keep-latest `
+            "Output/MCWorkshop_Setup_v$version.exe" `
+            "Output/portable/MC模组工坊_便携版_v$version.zip"
+
+      - name: Summary
+        shell: pwsh
+        run: |
+          $version = '${{ steps.ver.outputs.version }}'
+          echo "### Released v$version" >> $env:GITHUB_STEP_SUMMARY
+          echo "https://github.com/${{ github.repository }}/releases/tag/v$version" >> $env:GITHUB_STEP_SUMMARY
