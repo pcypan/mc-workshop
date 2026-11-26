@@ -1,0 +1,21 @@
+MC 模组工坊 (MC Workshop)
+Copyright (c) 2026 pcypan
+
+本软件为免费、非商业性工具。
+
+许可协议：Creative Commons 署名-非商业性使用-相同方式共享 4.0 国际
+          (CC BY-NC-SA 4.0)
+
+协议全文：https://creativecommons.org/licenses/by-nc-sa/4.0/
+中文释义：https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh
+
+这意味着：
+- 署名 (BY)：转载与派生须保留原作者署名与本协议声明。
+- 非商业 (NC)：不得用于商业目的或商业发行。
+- 相同方式共享 (SA)：派生作品须以相同协议共享。
+
+本软件内置或引用的第三方数据（CFPA 标准译名词库、PCL WikiEntries、
+OpenCC 繁简字表、MC百科分类对照等）有各自的来源、许可与合规要求，
+完整声明见仓库根目录的 THIRD_PARTY_DATA.md。
+
+若需商业使用，必须先移除相关第三方数据并取得权利人的商业授权。
