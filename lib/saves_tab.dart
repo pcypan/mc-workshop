@@ -20,12 +20,16 @@ class SavesTab extends StatefulWidget {
     required this.minecraftDir,
     required this.onLog,
     required this.onWarn,
+    this.openDirectory,
   });
 
   /// 当前游戏根目录（.minecraft），与下载中心 / 启动器共用同一来源。
   final String minecraftDir;
   final void Function(String) onLog;
   final void Function(String) onWarn;
+
+  /// 打开本地目录；默认用 explorer（结构化参数，不经 shell）。测试可注入。
+  final void Function(String path)? openDirectory;
 
   @override
   State<SavesTab> createState() => SavesTabState();
@@ -58,13 +62,27 @@ class SavesTabState extends State<SavesTab> {
     });
   }
 
+  /// 打开本地目录：测试可注入 [SavesTab.openDirectory]，默认 explorer。
+  void _openPath(String path) {
+    if (path.isEmpty) return;
+    final opener = widget.openDirectory;
+    if (opener != null) {
+      opener(path);
+      return;
+    }
+    try {
+      Process.start('explorer', [path]);
+    } catch (_) {}
+  }
+
   void _openResultDir() {
     final dir = _lastResultDir;
     if (dir == null || dir.isEmpty) return;
-    try {
-      Process.start('explorer', [dir]);
-    } catch (_) {}
+    _openPath(dir);
   }
+
+  /// 打开单条存档所在的世界目录，方便直接查看/整理该世界的 region、level.dat。
+  void _openSaveDir(SaveInfo save) => _openPath(save.path);
 
   @override
   void didChangeDependencies() {
@@ -606,6 +624,13 @@ class SavesTabState extends State<SavesTab> {
               ],
             ),
           ),
+          smallBtn(
+            context,
+            label: '打开目录',
+            icon: Icons.folder_open_outlined,
+            onTap: () => _openSaveDir(s),
+          ),
+          const SizedBox(width: 6),
           smallBtn(
             context,
             label: '备份',
