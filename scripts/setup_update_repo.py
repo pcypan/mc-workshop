@@ -65,16 +65,24 @@ def main() -> None:
     default_download = "https://pan.quark.cn/s/4fd6c99d415d"
     download = argv[1].strip() if len(argv) > 1 else default_download
 
-    notes = (
-        "v1.5.1：安全与稳定性加固。打开网页改用 Windows ShellExecuteW 结构化传参，"
-        "根治 URL 命令注入；翻译缓存按后端/模型/地址/目标语言/提示词指纹分区并加 5 万条上限"
-        "与原子写；API Key 三槽位严格写入并回读确认后才更新配置；"
-        "修复失败页重试与查看失败项灰屏；免费翻译冷启动探测窗口延长到 10 秒避免误判；"
-        "新增词库试译。安装器改为强制关闭正在运行的旧版实例，不再提示手动退出。"
-        "界面升级为驾驶舱方案：可折叠分组侧栏 + 仪表盘首页；Mod 体检每条问题标注实例名与 mod 文件；"
-        "存档管理新增打开目录按钮与备份使用说明；壁纸透明度可调，调高时自动加背景模糊保证文字清晰；"
-        "系统提示词默认锁定，编辑前弹风险警告。"
-    )
+    # notes 优先取第 5 个参数；否则读 docs/version.template.json；
+    # 都不给才用兜底文案。避免把旧版本说明硬编码在脚本里导致发新版时 notes 不更新。
+    if len(argv) > 4 and argv[4].strip():
+        notes = argv[4].strip()
+    else:
+        notes = ""
+        template = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "docs",
+            "version.template.json",
+        )
+        try:
+            with open(template, encoding="utf-8") as fh:
+                notes = str(json.load(fh).get("notes") or "")
+        except (OSError, ValueError):
+            pass
+        if not notes:
+            notes = f"v{version}：功能与稳定性更新，详见 CHANGELOG。"
     # 第三个可选参数：当前 version 对应安装包的 SHA256（用于设置页「校验安装包」）。
     # 发新版时务必传入该版本安装包算出的真实哈希，否则校验会失败。
     # 默认值留空：避免忘记传参时写入旧版本的哈希导致用户校验失败。
