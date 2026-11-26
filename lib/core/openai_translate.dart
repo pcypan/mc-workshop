@@ -14,7 +14,7 @@ import 'placeholders.dart';
 import 'token_batching.dart';
 import 'translate_dedupe.dart';
 import 'target_language.dart';
-import 'translate_diagnostics.dart' show TranslateFailureCallback;
+import 'diagnostics/translate_diagnostics.dart' show TranslateFailureCallback;
 
 /// 默认系统提示词：要求专业 MC 本地化翻译、保留占位符、只返回 JSON。
 const String defaultSystemPrompt = '''

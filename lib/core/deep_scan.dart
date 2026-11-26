@@ -4,7 +4,7 @@
 /// title/description/display.Name 扫描 + KubeJS 字面量扫描，后来
 /// [hardcoded_scan.dart] 做了覆盖面更广、可回写定位更精确的实现，导致
 /// 字段白名单、判定规则、脚本正则两套并存。现已统一：
-/// - 判定规则与字段/方法白名单统一放在 display_text.dart；
+/// - 判定规则与字段/方法白名单统一放在 translatable_text.dart；
 /// - jar 改写统一放在 jar_rewrite.dart；
 /// - [deepScanJar] 委托给 hardcoded_scan.dart，不再自己解析 zip。
 /// 保留本文件主要是为兼容既有调用与回归测试，新功能请勿再往这里加规则。

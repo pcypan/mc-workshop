@@ -4,7 +4,7 @@ library;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mc_localizer_flutter/core/snapshot_manager.dart';
+import 'package:mc_localizer_flutter/core/backup/snapshot_manager.dart';
 
 /// 用一个假文件（只提供 path/size/mtime，plan 阶段不读内容）注入。
 /// planSnapshotCleanup 需要 lengthSync/lastModifiedSync，故仍用真实临时文件。

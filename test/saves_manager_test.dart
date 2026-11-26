@@ -2,7 +2,7 @@
 import 'dart:io';
 
 import 'package:archive/archive.dart';
-import 'package:mc_localizer_flutter/core/saves_manager.dart';
+import 'package:mc_localizer_flutter/core/backup/saves_manager.dart';
 import 'package:test/test.dart';
 
 void main() {

@@ -8,8 +8,8 @@ import 'package:flutter/material.dart';
 
 import 'core/cancel_tasks.dart';
 import 'core/cancellable_isolate.dart';
-import 'core/instance_backup.dart';
-import 'core/saves_manager.dart';
+import 'core/backup/instance_backup.dart';
+import 'core/backup/saves_manager.dart';
 import 'launcher_panels.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';

@@ -11,7 +11,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mc_localizer_flutter/core/translate_diagnostics.dart';
+import 'package:mc_localizer_flutter/core/diagnostics/translate_diagnostics.dart';
 import 'package:mc_localizer_flutter/main.dart';
 
 void main() {

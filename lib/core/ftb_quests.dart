@@ -9,7 +9,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'display_text.dart' show looksLikeDisplayText;
+import 'translatable_text.dart' show looksLikeDisplayText;
 import 'placeholders.dart' show hasCjk;
 
 /// FTB Quests 可翻译键（SNBT 里的显示文本字段）。

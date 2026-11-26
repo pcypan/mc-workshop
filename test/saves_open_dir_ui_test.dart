@@ -5,7 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mc_localizer_flutter/core/saves_manager.dart';
+import 'package:mc_localizer_flutter/core/backup/saves_manager.dart';
 import 'package:mc_localizer_flutter/saves_tab.dart';
 
 Widget _wrap(Widget child) => MaterialApp(

@@ -13,7 +13,7 @@ import '../core/cfpa_glossary.dart';
 import '../core/glossary.dart';
 import '../core/glossary_audit.dart';
 import '../core/openai_translate.dart';
-import '../core/snapshot_manager.dart';
+import '../core/backup/snapshot_manager.dart';
 import '../core/term_display.dart';
 import '../main.dart';
 import 'ui/theme.dart';

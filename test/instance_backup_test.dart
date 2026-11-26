@@ -4,7 +4,7 @@ library;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mc_localizer_flutter/core/instance_backup.dart';
+import 'package:mc_localizer_flutter/core/backup/instance_backup.dart';
 
 void main() {
   late Directory tmp;

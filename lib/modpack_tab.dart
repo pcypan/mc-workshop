@@ -15,7 +15,7 @@ import 'package:flutter/services.dart';
 import 'core/modpack.dart';
 import 'core/modpack_share.dart';
 import 'core/one_click_flow.dart';
-import 'core/stats.dart';
+import 'core/stats/stats.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/net_engine.dart';
 import 'launcher/selfcontained_modpack.dart';

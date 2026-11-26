@@ -6,8 +6,8 @@ import 'dart:isolate';
 
 import 'package:mc_localizer_flutter/core/ftb_quests.dart';
 import 'package:mc_localizer_flutter/core/mod_health.dart';
-import 'package:mc_localizer_flutter/core/saves_manager.dart';
-import 'package:mc_localizer_flutter/core/snapshot_manager.dart';
+import 'package:mc_localizer_flutter/core/backup/saves_manager.dart';
+import 'package:mc_localizer_flutter/core/backup/snapshot_manager.dart';
 import 'package:test/test.dart';
 
 void main() {

@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import 'core/stats.dart';
+import 'core/stats/stats.dart';
 import 'main.dart';
 import 'ui/widgets.dart';
 

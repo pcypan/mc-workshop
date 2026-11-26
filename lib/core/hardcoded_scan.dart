@@ -16,14 +16,14 @@ import 'package:archive/archive.dart';
 
 import 'class_utf8.dart' show classUtf8Constants, looksLikeClassDisplayText;
 import 'jar_rewrite.dart' show rewriteJarEntries;
-import 'display_text.dart';
+import 'translatable_text.dart';
 import 'glossary.dart' show applyGlossary;
 import 'jar_utils.dart'
     show JarBackupMode, backupJarOriginalOrThrow, hasSignature;
 import 'json_spans.dart' show escapeForJsonValue, jsonStringSpans;
 import 'placeholders.dart' show checkTranslationKeepsPlaceholders, hasCjk;
 
-export 'display_text.dart' show looksLikeDisplayText;
+export 'translatable_text.dart' show looksLikeDisplayText;
 
 /// 硬编码文本的来源类型
 enum HardcodedKind {

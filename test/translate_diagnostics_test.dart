@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import 'package:mc_localizer_flutter/core/task_registry.dart';
-import 'package:mc_localizer_flutter/core/translate_diagnostics.dart';
+import 'package:mc_localizer_flutter/core/diagnostics/translate_diagnostics.dart';
 
 Directory _tempDir() => Directory.systemTemp.createTempSync('mc_diag_test_');
 

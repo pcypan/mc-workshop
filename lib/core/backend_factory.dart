@@ -7,7 +7,7 @@ library;
 import 'engines.dart';
 import 'openai_translate.dart' hide ProgressCallback, defaultSystemPrompt;
 import 'translate_dedupe.dart';
-import 'translate_diagnostics.dart' show TranslateFailureCallback;
+import 'diagnostics/translate_diagnostics.dart' show TranslateFailureCallback;
 
 /// 后端标识（与 Python 版 config["backend"] 对应）
 enum BackendKind { openai, ollama, baidu, deepl, freeOnline }

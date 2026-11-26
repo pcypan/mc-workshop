@@ -6,7 +6,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:mc_localizer_flutter/core/app_config.dart';
-import 'package:mc_localizer_flutter/core/diagnostic_bundle.dart';
+import 'package:mc_localizer_flutter/core/diagnostics/diagnostic_bundle.dart';
 import 'package:test/test.dart';
 
 void main() {

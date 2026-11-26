@@ -10,7 +10,7 @@ import '../core/glossary.dart' show applyGlossary;
 import '../core/hardcoded_scan.dart';
 import '../core/jar_utils.dart' show restoreHardcodedBackup;
 import '../core/openai_translate.dart' show TranslateCache;
-import '../core/stats.dart';
+import '../core/stats/stats.dart';
 import '../main.dart';
 import 'preview_dialog.dart';
 import 'ui/theme.dart';

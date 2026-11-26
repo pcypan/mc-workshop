@@ -6,7 +6,7 @@ import 'package:flutter/services.dart';
 import 'core/backend_factory.dart';
 import 'core/context_prompt.dart';
 import 'core/openai_translate.dart';
-import 'core/translate_diagnostics.dart';
+import 'core/diagnostics/translate_diagnostics.dart';
 import 'main.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';

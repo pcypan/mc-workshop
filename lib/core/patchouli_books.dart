@@ -19,7 +19,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 
-import 'display_text.dart' show looksLikeDisplayText;
+import 'translatable_text.dart' show looksLikeDisplayText;
 import 'jar_utils.dart' show JarBackupMode;
 import 'jar_rewrite.dart' show rewriteJarEntries;
 import 'placeholders.dart' show hasCjk;

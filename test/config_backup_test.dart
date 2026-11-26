@@ -7,7 +7,7 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:mc_localizer_flutter/core/app_config.dart';
-import 'package:mc_localizer_flutter/core/config_backup.dart';
+import 'package:mc_localizer_flutter/core/backup/config_backup.dart';
 import 'package:test/test.dart';
 
 void main() {

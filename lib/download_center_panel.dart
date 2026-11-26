@@ -15,7 +15,7 @@ import 'core/mod_names.dart'
 import 'core/zh_converter.dart' show toSimplifiedChinese;
 import 'core/zh_name_store.dart' show ZhNameStore;
 import 'core/modpack_probe.dart';
-import 'core/stats.dart';
+import 'core/stats/stats.dart';
 import 'core/web_launcher.dart';
 import 'launcher/center_zh_names.dart';
 import 'launcher/download_diagnostics.dart';

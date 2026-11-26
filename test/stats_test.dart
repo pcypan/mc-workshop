@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:mc_localizer_flutter/core/stats.dart';
+import 'package:mc_localizer_flutter/core/stats/stats.dart';
 import 'package:test/test.dart';
 
 void main() {

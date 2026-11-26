@@ -18,9 +18,9 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 
-import 'api_key_placeholder.dart' show kKeyPlaceholder;
-import 'app_config.dart' show AppConfig, kAppVersionShort;
-import 'zip_path_guard.dart' show safeZipEntryName;
+import '../api_key_placeholder.dart' show kKeyPlaceholder;
+import '../app_config.dart' show AppConfig, kAppVersionShort;
+import '../zip_path_guard.dart' show safeZipEntryName;
 
 /// 兜底脱敏：正常运行时 config.json 的 Key 字段已是占位符（Key 在系统
 /// 凭据库）。这里再扫一遍，防止老版本残留的明文 Key 被意外打进备份包。

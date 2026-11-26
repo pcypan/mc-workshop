@@ -5,7 +5,7 @@ library;
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:mc_localizer_flutter/core/crash_logger.dart';
+import 'package:mc_localizer_flutter/core/diagnostics/crash_logger.dart';
 import 'package:test/test.dart';
 
 void main() {

@@ -17,7 +17,7 @@ library;
 
 import 'dart:collection';
 
-import 'translate_diagnostics.dart' show TaskProgressStore;
+import 'diagnostics/translate_diagnostics.dart' show TaskProgressStore;
 
 /// 任务状态。done / cancelled / error 的任务会进入「最近完成」历史，
 /// running 的任务才是当前活跃任务。

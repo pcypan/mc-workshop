@@ -12,8 +12,8 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 
-import '../launcher/instance.dart' show InstanceInfo, scanInstances;
-import 'app_config.dart' show AppConfig, kAppVersionShort;
+import '../../launcher/instance.dart' show InstanceInfo, scanInstances;
+import '../app_config.dart' show AppConfig, kAppVersionShort;
 
 /// 需要从诊断包中抹掉的敏感配置键（config.json 里的扁平键）。
 /// 另有一批键按小写后缀匹配（key / secret / token），双重保险。

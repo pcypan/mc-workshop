@@ -1,7 +1,7 @@
 // 批量统计聚合逻辑回归测试：验证"取消时仍记录已完成的模组"。
 import 'dart:io';
 
-import 'package:mc_localizer_flutter/core/stats.dart';
+import 'package:mc_localizer_flutter/core/stats/stats.dart';
 import 'package:test/test.dart';
 
 void main() {

@@ -9,10 +9,10 @@ import 'dart:isolate';
 import 'cancellable_isolate.dart';
 import 'ftb_quests.dart';
 import 'hardcoded_scan.dart';
-import 'instance_backup.dart';
+import 'backup/instance_backup.dart';
 import 'patchouli_books.dart';
-import 'saves_manager.dart';
-import 'snapshot_manager.dart';
+import 'backup/saves_manager.dart';
+import 'backup/snapshot_manager.dart';
 
 // ---------------------------------------------------------------- 硬编码扫描
 

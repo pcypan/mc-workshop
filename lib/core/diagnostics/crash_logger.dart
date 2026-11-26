@@ -16,7 +16,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
-import 'app_config.dart' show AppConfig;
+import '../app_config.dart' show AppConfig;
 
 /// 当前会话的崩溃日志文件（初始化成功后非空，供设置页展示/导出）。
 String? _currentLogPath;
