@@ -21,6 +21,7 @@ class ModIssue {
     required this.detail,
     required this.suggestion,
     this.searchQuery = '',
+    this.modFileName = '',
   });
 
   final ModIssueLevel level;
@@ -31,6 +32,10 @@ class ModIssue {
 
   /// 非空时 UI 显示「去下载」按钮并带上该关键词跳到 Mod 下载。
   final String searchQuery;
+
+  /// 与该问题相关的 mod 文件名（多个时用「、」连接），供 UI 每条标注。
+  /// 默认空：禁用项汇总等与单个文件无关的问题可不填。
+  final String modFileName;
 }
 
 /// 体检用的 mod 摘要（由 UI 层从 ModEntry 转换，core 不依赖 launcher 层）。
@@ -304,6 +309,7 @@ ModHealthReport analyzeMods(
       detail: '${entry.value.map((m) => m.fileName).join('、')} 使用同一个 modId「${entry.key}」',
       suggestion: '保留一个版本，其余移除或禁用，否则启动时会报重复 mod。',
       searchQuery: entry.value.first.modName,
+      modFileName: entry.value.map((m) => m.fileName).join('、'),
     ));
   }
 
@@ -327,6 +333,7 @@ ModHealthReport analyzeMods(
           detail: '当前 MC $mcVersion，该 mod 要求 ${req.mcRange}',
           suggestion: '下载匹配 $mcVersion 的版本，或切换到对应的游戏实例。',
           searchQuery: m.modName.isNotEmpty ? m.modName : m.fileName.replaceAll(RegExp(r'\.jar.*$', caseSensitive: false), ''),
+          modFileName: m.fileName,
         ));
       }
     }
@@ -342,6 +349,7 @@ ModHealthReport analyzeMods(
         detail: '实例加载器为 $loader，该 mod 是 ${m.loaderKind}',
         suggestion: '换用 ${loader.isEmpty ? '匹配实例' : loader} 版本的 mod，或切换实例加载器。',
         searchQuery: m.modName.isNotEmpty ? m.modName : m.fileName.replaceAll(RegExp(r'\.jar.*$', caseSensitive: false), ''),
+        modFileName: m.fileName,
       ));
     } else if (isNeoRunningForge) {
       issues.add(ModIssue(
@@ -351,6 +359,7 @@ ModHealthReport analyzeMods(
         detail: '当前实例为 NeoForge，部分 Forge mod 需要兼容层才能运行',
         suggestion: '优先替换为 NeoForge 版本；若启动报错再考虑兼容层。',
         searchQuery: m.modName,
+        modFileName: m.fileName,
       ));
     }
 
@@ -363,6 +372,7 @@ ModHealthReport analyzeMods(
         detail: '未找到 modId「${dep.key}」${dep.value.isEmpty ? '' : '（要求 ${dep.value}）'}',
         suggestion: '下载并安装该前置 mod，否则游戏会在加载阶段崩溃。',
         searchQuery: dep.key,
+        modFileName: m.fileName,
       ));
     }
   }

@@ -8,9 +8,10 @@ HealthMod mod(
   bool enabled = true,
   String loader = 'Fabric',
   String path = '',
+  String? fileName,
 }) =>
     HealthMod(
-      fileName: '$id.jar',
+      fileName: fileName ?? '$id.jar',
       path: path.isEmpty ? '/mods/$id.jar' : path,
       enabled: enabled,
       modId: id,
@@ -132,5 +133,52 @@ void main() {
     final info = report.issues.where((i) => i.level == ModIssueLevel.info).toList();
     expect(info.length, 1);
     expect(info.first.title, contains('1 个'));
+  });
+
+  test('每条问题都带 mod 文件名（重复/版本/加载器/缺前置）', () {
+    // 版本不符 + 加载器不符 + 缺前置都来自同一个 mod，文件名应逐条标明。
+    final report = analyzeMods(
+      [mod('foo', name: 'Foo', loader: 'Forge')],
+      mcVersion: '1.20.1',
+      loader: 'Fabric',
+      requirements: {
+        '/mods/foo.jar': ModRequirements(
+          mcRange: '1.19.2',
+          dependencies: const {'architectury': '>=9'},
+        ),
+      },
+    );
+    final actionable = report.issues
+        .where((i) => i.kind != ModIssueKind.disabled)
+        .toList();
+    expect(actionable, isNotEmpty);
+    for (final issue in actionable) {
+      expect(issue.modFileName, 'foo.jar',
+          reason: '${issue.kind} 应标注所属 mod 文件');
+    }
+  });
+
+  test('重复安装标注全部冲突文件名', () {
+    final report = analyzeMods(
+      [
+        mod('jei', name: 'JEI A', path: '/mods/jei-a.jar', fileName: 'jei-a.jar'),
+        mod('jei', name: 'JEI B', path: '/mods/jei-b.jar', fileName: 'jei-b.jar'),
+      ],
+      mcVersion: '1.20.1',
+      loader: 'Fabric',
+    );
+    final dup = report.issues.firstWhere((i) => i.kind == ModIssueKind.duplicate);
+    expect(dup.modFileName, contains('jei-a.jar'));
+    expect(dup.modFileName, contains('jei-b.jar'));
+  });
+
+  test('禁用项汇总不关联单个文件', () {
+    final report = analyzeMods(
+      [mod('on'), mod('off', enabled: false)],
+      mcVersion: '1.20.1',
+      loader: 'Fabric',
+    );
+    final info = report.issues.firstWhere((i) => i.kind == ModIssueKind.disabled);
+    expect(info.modFileName, isEmpty);
   });
 }

@@ -13,6 +13,13 @@ import 'launcher_panels.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
+/// 每条体检记录顶部的两行标注文本：[实例名, mod 文件名（可能为空）]。
+/// 抽成顶层纯函数便于测试与复用；UI 直接渲染这两行。
+List<String> modIssueContextLabels(String instanceLabel, String modFileName) => [
+      '实例：$instanceLabel',
+      if (modFileName.isNotEmpty) 'mod 文件：$modFileName',
+    ];
+
 class ModHealthTab extends StatefulWidget {
   const ModHealthTab({
     super.key,
@@ -176,15 +183,15 @@ class ModHealthTabState extends State<ModHealthTab> {
                 ('警告', '${report?.warnings ?? 0}', '项'),
               ]),
               const SizedBox(height: 12),
-              if (_mcVersion.isNotEmpty || _loader.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Text(
-                    '当前实例：MC ${_mcVersion.isEmpty ? '未知' : _mcVersion} · '
-                    '加载器 ${_loader.isEmpty ? '未知' : _loader}',
-                    style: TextStyle(fontSize: 11, color: c.muted),
-                  ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  '实例：$_instanceLabel · '
+                  'MC ${_mcVersion.isEmpty ? '未知' : _mcVersion} · '
+                  '加载器 ${_loader.isEmpty ? '未知' : _loader}',
+                  style: TextStyle(fontSize: 11, color: c.muted),
                 ),
+              ),
             ],
           ),
         ),
@@ -256,6 +263,13 @@ class ModHealthTabState extends State<ModHealthTab> {
               McPill(_levelLabel(issue.level), tone: tone),
             ],
           ),
+          const SizedBox(height: 7),
+          // 每条都标明属于哪个实例、哪个 mod 文件，避免多实例/多 mod 时分不清。
+          // 用可换行文本而非固定高度胶囊：重复安装的 mod 文件名可能很长。
+          for (final label in modIssueContextLabels(_instanceLabel, issue.modFileName)) ...[
+            Text(label, style: TextStyle(fontSize: 11, color: c.muted)),
+            const SizedBox(height: 2),
+          ],
           const SizedBox(height: 8),
           Text(issue.detail, style: TextStyle(fontSize: 11.5, color: c.text2, height: 1.5)),
           const SizedBox(height: 6),
@@ -273,6 +287,15 @@ class ModHealthTabState extends State<ModHealthTab> {
         ],
       ),
     );
+  }
+
+  /// 每条标注用的实例名：优先版本文件夹名（用户认识的整合包名，与版本管理口径一致），
+  /// id 为空时回退 displayName；未选实例时给出明确兜底。
+  String get _instanceLabel {
+    final inst = widget.instance;
+    if (inst == null) return '未选择实例';
+    final id = inst.id.trim();
+    return id.isNotEmpty ? id : inst.displayName;
   }
 
   Color _toneColor(McColors c, McTone tone) => switch (tone) {
