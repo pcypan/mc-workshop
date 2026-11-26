@@ -212,8 +212,10 @@ String formatSha256CheckMessage(
     Sha256CheckResult.ok =>
       '✅ $fileName 校验通过：与官方 SHA256 一致，文件完整可信。',
     Sha256CheckResult.mismatch =>
-      '❌ $fileName 校验失败：SHA256 与官方不符，文件可能损坏或被替换。'
-      '建议不要安装，$pageLine$hashLine',
+      '❌ $fileName 校验失败：SHA256 与官方不符。'
+      '若安装包来自 GitHub Releases，因云端构建环境与官方发布包不同，哈希不一致属正常现象，可放心安装；'
+      '完整性校验请以夸克网盘下载的安装包为准。若来自其它渠道，文件可能损坏或被替换，建议不要安装。'
+      '$pageLine$hashLine',
     Sha256CheckResult.noBaseline =>
       '⚠️ version.json 未提供官方 SHA256，无法验证 $fileName 是否完整。'
       '如非来自官方下载页请谨慎安装。$pageLine$hashLine',

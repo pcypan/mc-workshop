@@ -137,6 +137,10 @@ void main() {
       expect(mismatch, contains('不要安装'));
       expect(mismatch, contains('abc123'));
       expect(mismatch, contains('打开下载页'));
+      // GitHub Releases 包与夸克官方包构建环境不同，哈希不符属预期，需明确告知用户
+      expect(mismatch, contains('GitHub Releases'));
+      expect(mismatch, contains('属正常现象'));
+      expect(mismatch, contains('夸克网盘'));
       final noBaseline = formatSha256CheckMessage(
         Sha256CheckResult.noBaseline,
         fileName: 'setup.exe',
