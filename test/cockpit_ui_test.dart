@@ -1,0 +1,137 @@
+/// 驾驶舱方案（方案 B）主界面：仪表盘首页 + 可折叠侧栏。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/main.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('window_manager'),
+      (call) async {
+        if (call.method == 'isMaximized') return false;
+        if (call.method == 'getBounds') {
+          return {
+            'left': 0.0,
+            'top': 0.0,
+            'width': 1280.0,
+            'height': 800.0,
+          };
+        }
+        return null;
+      },
+    );
+  });
+
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('window_manager'), null);
+  });
+
+  Future<AppConfig> cfgIn(Directory tmp) async {
+    final cfg = AppConfig(dataDir: tmp.path)..hasSeenWelcome = true;
+    final mc = Directory('${tmp.path}${Platform.pathSeparator}.minecraft')
+      ..createSync();
+    File('${tmp.path}${Platform.pathSeparator}launcher.json')
+        .writeAsStringSync(jsonEncode({'minecraftDir': mc.path}));
+    return cfg;
+  }
+
+  Future<void> pumpHome(WidgetTester tester, AppConfig cfg) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData(brightness: Brightness.dark),
+      home: HomePage(cfg: cfg),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+  }
+
+  testWidgets('默认页是工作台，四项指标接真实数据', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final tmp = Directory.systemTemp.createTempSync('cockpit_dashboard');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final cfg = await cfgIn(tmp);
+    cfg.glossary['test.key'] = '测试词条';
+    await pumpHome(tester, cfg);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('工作台'), findsWidgets, reason: '标题栏与仪表盘标题');
+    expect(find.text('欢迎回来，继续上次的工作'), findsOneWidget);
+
+    // 指标用真实值：内置词条走编译期常量，我的词条走 cfg.glossary。
+    expect(find.byKey(const Key('dashboard_metric_内置词条')), findsOneWidget);
+    expect(find.text('100,036'), findsOneWidget);
+    expect(find.byKey(const Key('dashboard_metric_我的词条')), findsOneWidget);
+    expect(find.text('1'), findsWidgets);
+    expect(find.byKey(const Key('dashboard_metric_后台任务')), findsOneWidget);
+    expect(find.byKey(const Key('dashboard_metric_Java 环境')), findsOneWidget);
+    expect(find.text('进入游戏中心检测'), findsOneWidget,
+        reason: '游戏中心页未访问过时不伪造 Java 数量');
+  });
+
+  testWidgets('快速开始六项齐备，点击跳转到对应功能页', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final tmp = Directory.systemTemp.createTempSync('cockpit_quick');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final cfg = await cfgIn(tmp);
+    await pumpHome(tester, cfg);
+
+    for (final tab in [9, 10, 15, 2, 16, 17]) {
+      expect(find.byKey(Key('dashboard_quick_$tab')), findsOneWidget);
+    }
+
+    await tester.tap(find.byKey(const Key('dashboard_quick_16')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(tester.takeException(), isNull);
+    expect(find.text('存档管理'), findsWidgets);
+  });
+
+  testWidgets('侧栏可折叠到 56px，折叠态点分组图标可重新展开', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final tmp = Directory.systemTemp.createTempSync('cockpit_collapse');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final cfg = await cfgIn(tmp);
+    await pumpHome(tester, cfg);
+
+    // 默认展开：入口在树里。
+    expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('cockpit_sidebar_toggle')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // 折叠态：只剩分组图标，入口文字移除。
+    expect(find.byTooltip('展开侧栏'), findsOneWidget);
+    expect(find.byKey(const Key('cockpit_nav_10')), findsNothing);
+    for (final label in ['开始', '汉化', '游戏工具', '系统']) {
+      expect(find.byTooltip(label), findsOneWidget);
+    }
+
+    await tester.tap(find.byTooltip('汉化'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('cockpit_sidebar_toggle')), findsWidgets);
+    expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget);
+  });
+}

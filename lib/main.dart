@@ -19,6 +19,7 @@ import 'core/snapshot_manager.dart';
 import 'core/task_registry.dart';
 import 'core/translate_diagnostics.dart';
 import 'core/usage_stats.dart';
+import 'dashboard_tab.dart';
 import 'download_center_panel.dart';
 import 'failure_queue_tab.dart';
 import 'glossary_tab.dart';
@@ -37,6 +38,7 @@ import 'settings_tab.dart';
 import 'single_file_tab.dart';
 import 'stats_tab.dart';
 import 'task_center_panel.dart';
+import 'ui/cockpit_sidebar.dart';
 import 'ui/lazy_pages.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -331,15 +333,16 @@ class _HomePageState extends State<HomePage>
   /// 显示一个数字而实例化 10 万级 Map（此前会拖慢首屏并常驻内存）。
   static const int _builtinTermCount = kBuiltinEffectiveGlossaryCount;
 
-  /// 启动界面即主界面：打开软件先看到游戏，而不是先看到汉化工具。
-  int _tab = 9;
+  /// 驾驶舱方案：默认落在工作台仪表盘，一屏看清全局。
+  /// 游戏中心等高频入口在仪表盘「快速开始」与左侧分组栏里一键可达。
+  int _tab = 22;
 
   /// 已访问过的页签集合。IndexedStack 只对这些页挂载真实 widget，
   /// 其余用等尺寸空白占位——借鉴 PCL2「页面首次打开才创建」：
   /// 启动不再一次性构建 20 个页面（各页 initState/build 里藏着目录扫描、
   /// 词库合并、网络探测等重活），首屏时间大幅缩短；访问过的页继续保持
-  /// State 常驻，切回来数据不丢。默认页 9（游戏中心）启动时即构建。
-  final Set<int> _builtTabs = {9};
+  /// State 常驻，切回来数据不丢。默认页 22（工作台）启动时即构建。
+  final Set<int> _builtTabs = {22};
 
   /// 切页过渡动画：切 tab 时重播一次「淡入 + 轻微位移」，
   /// 让瞬切的 IndexedStack 有可见的切换反馈。与子页 State 常驻互不冲突。
@@ -366,12 +369,11 @@ class _HomePageState extends State<HomePage>
   final GlobalKey<LauncherTabState> _launcherKey =
       GlobalKey<LauncherTabState>();
 
-  /// 侧栏「单文件 / 批量」分组是否展开。
-  bool _localizeExpanded = false;
+  /// 驾驶舱侧栏：false=212px 展开（默认），true=56px 折叠。
+  bool _sidebarCollapsed = false;
 
-  /// 抽屉导航：当前展开的分组索引（-1 表示收起）。
-  /// 迷你栏常驻，点分组图标展开/收起抽屉；选中入口或点遮罩自动收起。
-  int _drawerGroup = -1;
+  /// 侧栏四个分组的展开状态（默认全展开，点分组标题可单独收起）。
+  Set<int> _expandedGroups = {0, 1, 2, 3};
 
   /// 汉化工坊句柄：整合包汉化解包后可把目录直接带过去翻译。
   final GlobalKey<WorkshopTabState> _workshopKey =
@@ -481,19 +483,25 @@ class _HomePageState extends State<HomePage>
   /// 统一切页入口：切 tab 时重播淡入动画，给出可见的切换反馈。
   /// 首次访问的目标页在这里登记，下一次 build 才真正创建它的 widget。
   void _goTab(int index) {
-    // 抽屉里点任意入口：即使点到当前页，也要收起抽屉给出反馈。
-    if (index == _tab && _drawerGroup < 0) return;
+    if (index == _tab) return;
     setState(() {
       _builtTabs.add(index);
       _tab = index;
-      _drawerGroup = -1;
     });
     _pageCtrl.forward(from: 0);
   }
 
-  /// 迷你栏分组图标：点已展开的分组则收起，否则切到该分组并展开抽屉。
-  void _toggleDrawer(int group) {
-    setState(() => _drawerGroup = _drawerGroup == group ? -1 : group);
+  /// 驾驶舱侧栏：212px ↔ 56px。
+  void _toggleSidebar() =>
+      setState(() => _sidebarCollapsed = !_sidebarCollapsed);
+
+  /// 侧栏分组：点标题单独展开/收起，互不影响。
+  void _toggleGroup(int group) {
+    setState(() {
+      _expandedGroups = _expandedGroups.contains(group)
+          ? _expandedGroups.difference({group})
+          : {..._expandedGroups, group};
+    });
   }
 
   @override
@@ -801,38 +809,29 @@ class _HomePageState extends State<HomePage>
               children: [
                 _titleBar(c),
                 Expanded(
-                  child: Stack(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _miniRail(c),
-                          Container(width: 1, color: c.line),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [Expanded(child: _pageFor(_tab))],
-                            ),
-                          ),
-                        ],
+                      CockpitSidebar(
+                        groups: _cockpitGroups(),
+                        currentTab: _tab,
+                        collapsed: _sidebarCollapsed,
+                        onToggleCollapse: _toggleSidebar,
+                        onNavigate: _goTab,
+                        expandedGroups: _expandedGroups,
+                        onToggleGroup: _toggleGroup,
+                        footerLine:
+                            '$_builtinTermCount 条内置 · ${_cfg.glossary.length} 条我的',
+                        isDark: Theme.of(context).brightness == Brightness.dark,
+                        onToggleTheme: _toggleTheme,
                       ),
-                      // 抽屉展开时的遮罩：点空白处收起。
-                      if (_drawerGroup >= 0)
-                        Positioned.fill(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(() => _drawerGroup = -1),
-                            child: Container(color: Colors.black54),
-                          ),
+                      Container(width: 1, color: c.line),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [Expanded(child: _pageFor(_tab))],
                         ),
-                      // 抽屉本体：从迷你栏右侧滑出，浮在内容区上。
-                      if (_drawerGroup >= 0)
-                        Positioned(
-                          left: 56,
-                          top: 0,
-                          bottom: 0,
-                          child: _drawer(c),
-                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -968,486 +967,6 @@ class _HomePageState extends State<HomePage>
           height: 28,
           alignment: Alignment.center,
           child: Icon(icon, size: 16, color: c.text2),
-        ),
-      ),
-    );
-  }
-
-  /// 可展开的导航分组：点击整行展开/收起子项；子项各自跳转对应页签。
-  /// 当前页在分组内时整行高亮，避免收起后看不出所在位置。
-  Widget _groupNavItem(
-    McColors c, {
-    required String label,
-    required IconData icon,
-    required bool expanded,
-    required Set<int> activeTabs,
-    required VoidCallback onToggle,
-    required List<Widget> children,
-    int? badge,
-  }) {
-    final on = activeTabs.contains(_tab);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(6),
-          hoverColor: c.grassSoft.withValues(alpha: 0.45),
-          onTap: onToggle,
-          child: Container(
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 10),
-            decoration: BoxDecoration(
-              color: on ? c.grassSoft : Colors.transparent,
-              borderRadius: BorderRadius.circular(6),
-            ),
-            child: Stack(
-              children: [
-                if (on)
-                  Positioned(
-                    left: 0,
-                    top: 6,
-                    bottom: 6,
-                    child: Container(width: 2, color: c.grass),
-                  ),
-                Row(
-                  children: [
-                    Icon(
-                      icon,
-                      size: 17,
-                      color: on ? c.grass : c.text2.withValues(alpha: 0.72),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        label,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: on ? c.text : c.text2,
-                          fontWeight: on ? FontWeight.w600 : FontWeight.normal,
-                        ),
-                      ),
-                    ),
-                    if (badge != null && badge > 0)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: Text(
-                          '$badge',
-                          style: TextStyle(fontSize: 10.5, color: c.muted),
-                        ),
-                      ),
-                    Icon(
-                      expanded
-                          ? Icons.expand_less
-                          : Icons.keyboard_arrow_down_outlined,
-                      size: 15,
-                      color: c.muted,
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        if (expanded) ...children,
-      ],
-    );
-  }
-
-  /// 可展开分组内的二级入口：缩进显示，选中态更轻。
-  Widget _subNavItem(
-    McColors c,
-    int index,
-    String label,
-    IconData icon, {
-    int? badge,
-  }) {
-    final on = _tab == index;
-    return InkWell(
-      borderRadius: BorderRadius.circular(7),
-      hoverColor: c.grassSoft.withValues(alpha: 0.45),
-      onTap: () => _goTab(index),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
-        height: 34,
-        padding: const EdgeInsets.only(left: 32, right: 10),
-        decoration: BoxDecoration(
-          color: on ? c.grassSoft : Colors.transparent,
-          borderRadius: BorderRadius.circular(7),
-        ),
-        child: Row(
-          children: [
-            Icon(
-              icon,
-              size: 14.5,
-              color: on ? c.grass : c.text2.withValues(alpha: 0.72),
-            ),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Text(
-                label,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: on ? c.text : c.text2,
-                  fontWeight: on ? FontWeight.w600 : FontWeight.normal,
-                ),
-              ),
-            ),
-            if (badge != null && badge > 0)
-              Padding(
-                padding: const EdgeInsets.only(left: 4),
-                child: Text(
-                  '$badge',
-                  style: TextStyle(fontSize: 10.5, color: c.muted),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 常驻迷你栏：56px，每个导航分组一个小图标 + 底部主题切换。
-  /// 当前页所在分组高亮；点图标展开/收起对应抽屉。
-  Widget _miniRail(McColors c) {
-    return Container(
-      width: 56,
-      decoration: BoxDecoration(
-        color: c.rail,
-        border: Border(right: BorderSide(color: c.line)),
-      ),
-      child: Column(
-        children: [
-          const SizedBox(height: 12),
-          for (var i = 0; i < kNavGroups.length; i++) ...[
-            _miniRailButton(c, i),
-            const SizedBox(height: 6),
-          ],
-          const Spacer(),
-          // 底部：主题切换（沿用标题栏同一回调）。
-          Tooltip(
-            message: Theme.of(context).brightness == Brightness.dark
-                ? '切换到浅色主题'
-                : '切换到深色主题',
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              hoverColor: c.grassSoft.withValues(alpha: 0.45),
-              onTap: _toggleTheme,
-              child: Container(
-                width: 40,
-                height: 40,
-                alignment: Alignment.center,
-                child: Icon(
-                  Theme.of(context).brightness == Brightness.dark
-                      ? Icons.light_mode_outlined
-                      : Icons.dark_mode_outlined,
-                  size: 18,
-                  color: c.text2,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-      ),
-    );
-  }
-
-  Widget _miniRailButton(McColors c, int group) {
-    final g = kNavGroups[group];
-    final on = g.tabs.contains(_tab);
-    final expanded = _drawerGroup == group;
-    return Tooltip(
-      message: g.label,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        hoverColor: c.grassSoft.withValues(alpha: 0.45),
-        onTap: () => _toggleDrawer(group),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          curve: Curves.easeOut,
-          width: 40,
-          height: 40,
-          decoration: BoxDecoration(
-            color: on || expanded ? c.grassSoft : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Stack(
-            clipBehavior: Clip.none,
-            children: [
-              if (on || expanded)
-                Positioned(
-                  left: -8,
-                  top: 9,
-                  bottom: 9,
-                  child: Container(
-                    width: 3,
-                    decoration: BoxDecoration(
-                      color: c.grass,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-              Center(
-                child: Icon(
-                  g.icon,
-                  size: 19,
-                  color: on || expanded ? c.grass : c.text2.withValues(alpha: 0.72),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 抽屉：212px，列出当前展开分组的全部入口，沿用原侧栏的导航项组件。
-  Widget _drawer(McColors c) {
-    final g = kNavGroups[_drawerGroup];
-    return Container(
-      width: 212,
-      decoration: BoxDecoration(
-        color: c.rail,
-        border: Border(right: BorderSide(color: c.line)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.28),
-            blurRadius: 16,
-            offset: const Offset(6, 0),
-          ),
-        ],
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 抽屉标题 + 收起按钮。
-          Container(
-            height: 44,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: c.line2)),
-            ),
-            child: Row(
-              children: [
-                Text(
-                  g.label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 1,
-                    color: c.text2,
-                  ),
-                ),
-                const Spacer(),
-                InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  hoverColor: c.grassSoft.withValues(alpha: 0.45),
-                  onTap: () => setState(() => _drawerGroup = -1),
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(Icons.close, size: 15, color: c.muted),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
-              children: _drawerItems(c, _drawerGroup),
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.fromLTRB(18, 10, 12, 10),
-            decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: c.line2)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _footLine(
-                  c,
-                  '词库',
-                  '$_builtinTermCount 条内置 · ${_cfg.glossary.length} 条我的',
-                ),
-                _footLine(c, '输出位置', '原 jar 同目录'),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 按分组给出抽屉里的入口列表。
-  List<Widget> _drawerItems(McColors c, int group) {
-    switch (group) {
-      case 0: // 开始
-        return [
-          _navItem(c, 9, '游戏中心', Icons.sports_esports_outlined),
-          _navItem(c, 11, '原版游戏', Icons.terrain_outlined),
-          _navItem(
-            c,
-            3,
-            '资源下载',
-            Icons.download_outlined,
-            activeTabs: const {3, 4, 12, 13, 14},
-          ),
-        ];
-      case 1: // 汉化
-        return [
-          _navItem(c, 10, '汉化工坊', Icons.construction_outlined),
-          _navItem(c, 15, '整合包汉化', Icons.translate_outlined),
-          _navItem(c, 18, 'FTB 任务翻译', Icons.quiz_outlined),
-          _navItem(c, 19, 'Patchouli 手册', Icons.menu_book_outlined),
-          _navItem(c, 20, '光影包汉化', Icons.auto_awesome_outlined),
-          _navItem(c, 2, '术语表', Icons.language_outlined),
-          _groupNavItem(
-            c,
-            label: '单文件与批量',
-            icon: Icons.auto_stories_outlined,
-            expanded: _localizeExpanded,
-            activeTabs: const {0, 1, 6},
-            badge: _batchCount,
-            onToggle: () =>
-                setState(() => _localizeExpanded = !_localizeExpanded),
-            children: [
-              _subNavItem(c, 0, '单文件', Icons.description_outlined),
-              _subNavItem(
-                c,
-                1,
-                '批量',
-                Icons.playlist_play,
-                badge: _batchCount,
-              ),
-              _subNavItem(c, 6, '硬编码', Icons.find_in_page_outlined),
-            ],
-          ),
-        ];
-      case 2: // 游戏工具
-        return [
-          _navItem(c, 16, '存档管理', Icons.save_outlined),
-          _navItem(c, 17, 'Mod 体检', Icons.health_and_safety_outlined),
-        ];
-      default: // 系统
-        return [
-          _navItem(c, 7, '设置', Icons.settings_outlined),
-          _navItem(c, 5, '统计', Icons.insights_outlined),
-          _navItem(c, 8, '日志', Icons.terminal, badge: _issues.length),
-          _navItem(
-            c,
-            21,
-            '失败与诊断',
-            Icons.bug_report_outlined,
-            badge: _failureCount,
-          ),
-        ];
-    }
-  }
-
-  Widget _footLine(McColors c, String k, String v) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 1),
-      child: Row(
-        children: [
-          Text('$k ', style: TextStyle(fontSize: 11, color: c.muted)),
-          Expanded(
-            child: Text(
-              v,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: c.text2),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _navItem(
-    McColors c,
-    int index,
-    String label,
-    IconData icon, {
-    int? badge,
-    Set<int>? activeTabs,
-  }) {
-    final on = activeTabs != null ? activeTabs.contains(_tab) : _tab == index;
-    return InkWell(
-      borderRadius: BorderRadius.circular(6),
-      hoverColor: c.grassSoft.withValues(alpha: 0.45),
-      onTap: () => _goTab(index),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        curve: Curves.easeOut,
-        height: 40,
-        padding: const EdgeInsets.only(left: 9, right: 8),
-        decoration: BoxDecoration(
-          color: on ? c.grassSoft : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Stack(
-          children: [
-            // 选中指示条常驻、用宽度动画过渡，切页时平滑滑入而非闪现。
-            // 加宽到 3px 并做圆角，模拟 PCL2 左侧导航的竖条语汇。
-            Positioned(
-              left: 0,
-              top: 5,
-              bottom: 5,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                curve: Curves.easeOut,
-                width: on ? 3 : 0,
-                decoration: BoxDecoration(
-                  color: c.grass,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            Row(
-              children: [
-                // 选中项图标带强调色底块，未选中保持线性图标。
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  width: 26,
-                  height: 26,
-                  decoration: BoxDecoration(
-                    color: on
-                        ? c.grass.withValues(alpha: 0.16)
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(7),
-                  ),
-                  child: Icon(
-                    icon,
-                    size: 16,
-                    color: on ? c.grass : c.text2.withValues(alpha: 0.72),
-                  ),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    label,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      color: on ? c.text : c.text2,
-                      fontWeight: on ? FontWeight.w600 : FontWeight.normal,
-                    ),
-                  ),
-                ),
-                if (badge != null && badge > 0)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 4),
-                    child: Text(
-                      '$badge',
-                      style: TextStyle(fontSize: 10.5, color: c.muted),
-                    ),
-                  ),
-              ],
-            ),
-          ],
         ),
       ),
     );
@@ -1620,6 +1139,15 @@ class _HomePageState extends State<HomePage>
               onWarn: _warnMsg,
               onFailuresChanged: _refreshFailureCount,
             ),
+            // 索引 22：驾驶舱工作台首页（默认页）。
+            DashboardTab(
+              key: const ValueKey('dashboard'),
+              onNavigate: _goTab,
+              builtinTermCount: _builtinTermCount,
+              myTermCount: _cfg.glossary.length,
+              javaCount: _launcherKey.currentState?.javaRuntimeCount,
+              games: _dashboardGames(),
+            ),
           ], _builtTabs),
         ),
       ),
@@ -1723,7 +1251,99 @@ class _HomePageState extends State<HomePage>
     // 索引 21：失败与诊断。此前漏项导致点「查看失败项」跳 tab 21 时
     // 标题栏 _titles[21] 越界，release 构建直接灰屏。
     '失败与诊断',
+    // 索引 22：驾驶舱工作台首页（默认页）。
+    '工作台',
   ];
+
+  /// 驾驶舱侧栏分组：覆盖全部 23 个页签（工作台 + 原 22 个功能页）。
+  /// 同一入口的同类页面共用一个高亮集合（如资源下载 3/4/12/13/14）。
+  List<CockpitNavGroup> _cockpitGroups() => [
+        CockpitNavGroup(
+          label: '开始',
+          icon: Icons.grid_view_outlined,
+          items: [
+            CockpitNavItem(
+                label: '工作台', tab: 22, icon: Icons.dashboard_outlined),
+            CockpitNavItem(
+                label: '游戏中心', tab: 9, icon: Icons.sports_esports_outlined),
+            CockpitNavItem(
+                label: '原版游戏', tab: 11, icon: Icons.terrain_outlined),
+            CockpitNavItem(
+              label: '资源下载',
+              tab: 3,
+              icon: Icons.download_outlined,
+              activeTabs: const {3, 4, 12, 13, 14},
+            ),
+          ],
+        ),
+        CockpitNavGroup(
+          label: '汉化',
+          icon: Icons.translate_outlined,
+          items: [
+            CockpitNavItem(
+                label: '汉化工坊', tab: 10, icon: Icons.construction_outlined),
+            CockpitNavItem(
+                label: '整合包汉化', tab: 15, icon: Icons.translate_outlined),
+            CockpitNavItem(label: 'FTB 任务', tab: 18, icon: Icons.quiz_outlined),
+            CockpitNavItem(
+                label: 'Patchouli 手册', tab: 19, icon: Icons.menu_book_outlined),
+            CockpitNavItem(
+                label: '光影包汉化', tab: 20, icon: Icons.auto_awesome_outlined),
+            CockpitNavItem(
+                label: '术语表', tab: 2, icon: Icons.language_outlined),
+            CockpitNavItem(
+                label: '单文件', tab: 0, icon: Icons.description_outlined),
+            CockpitNavItem(
+              label: '批量',
+              tab: 1,
+              icon: Icons.playlist_play,
+              badge: _batchCount,
+            ),
+            CockpitNavItem(
+                label: '硬编码', tab: 6, icon: Icons.find_in_page_outlined),
+          ],
+        ),
+        CockpitNavGroup(
+          label: '游戏工具',
+          icon: Icons.construction_outlined,
+          items: [
+            CockpitNavItem(
+                label: '存档管理', tab: 16, icon: Icons.save_outlined),
+            CockpitNavItem(
+                label: 'Mod 体检',
+                tab: 17,
+                icon: Icons.health_and_safety_outlined),
+          ],
+        ),
+        CockpitNavGroup(
+          label: '系统',
+          icon: Icons.tune_outlined,
+          items: [
+            CockpitNavItem(
+                label: '设置', tab: 7, icon: Icons.settings_outlined),
+            CockpitNavItem(label: '统计', tab: 5, icon: Icons.insights_outlined),
+            CockpitNavItem(
+                label: '日志', tab: 8, icon: Icons.terminal, badge: _issues.length),
+            CockpitNavItem(
+              label: '失败与诊断',
+              tab: 21,
+              icon: Icons.bug_report_outlined,
+              badge: _failureCount,
+            ),
+          ],
+        ),
+      ];
+
+  /// 工作台「游戏与版本」面板：取已扫描库的前 3 个实例。
+  List<DashboardGame> _dashboardGames() => _resourceStore.gameLibrary
+      .take(3)
+      .map((g) => DashboardGame(
+            name: g.displayFolder.isNotEmpty ? g.displayFolder : g.displayName,
+            meta: '${g.mcVersion} · ${g.loader} · ${g.modsCount} Mod',
+            status: g.launchable ? '就绪' : '待修复',
+            ready: g.launchable,
+          ))
+      .toList();
 
   /// 标题栏兜底：以后新增页签即使忘了同步 [_titles]，也不会越界灰屏。
   String _titleFor(int index) =>

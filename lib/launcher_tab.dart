@@ -95,6 +95,11 @@ class LauncherTabState extends State<LauncherTab> {
 
   List<InstanceInfo> _instances = const [];
   List<JavaInfo> _javas = const [];
+
+  /// 工作台仪表盘展示用：已探测到的 Java 运行环境数量。
+  /// 游戏中心页首次访问前为 0，由调用方决定显示「待检测」还是具体数字。
+  int get javaRuntimeCount => _javas.length;
+
   List<ModEntry> _mods = const [];
   List<String> _logLines = [];
   bool _probingJava = false;

@@ -83,10 +83,11 @@ void main() {
     expect(tester.takeException(), isNull, reason: '首帧不应异常');
 
     // 与「查看失败项」按钮同一路径：_goTab(21)。
-    await tester.tap(find.byTooltip('系统'));
+    // 驾驶舱侧栏默认展开，但「失败与诊断」在底部需先滚动进视口再点。
+    final target = find.byKey(const Key('cockpit_nav_21'));
+    await tester.ensureVisible(target);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    await tester.tap(find.text('失败与诊断'));
+    await tester.tap(target);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 

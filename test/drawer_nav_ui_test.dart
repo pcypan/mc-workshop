@@ -1,4 +1,4 @@
-/// 抽屉导航交互测试：迷你栏 4 分组常驻，点分组展开抽屉、点入口/遮罩收起。
+/// 驾驶舱侧栏交互测试：4 分组常驻、默认展开可折叠、点入口切页。
 /// HomePage 依赖 window_manager 原生通道与启动器页的 Java 扫描，
 /// 这里 mock 掉窗口通道、隔离游戏目录，并用有限 pump（页面有无限动画）。
 library;
@@ -52,7 +52,7 @@ void main() {
     return cfg;
   }
 
-  testWidgets('迷你栏 4 分组常驻，点分组展开抽屉、点入口收起', (tester) async {
+  testWidgets('驾驶舱侧栏 4 分组常驻，默认展开可折叠，点入口切页', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('drawer_nav');
     addTearDown(() {
       try {
@@ -71,27 +71,32 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull, reason: '首帧不应溢出');
 
-    // 4 个分组图标常驻（Tooltip 文案可见），默认抽屉收起。
+    // 4 个分组标题常驻（侧栏默认 212px 展开，全部在树里）。
     for (final label in ['开始', '汉化', '游戏工具', '系统']) {
-      expect(find.byTooltip(label), findsOneWidget, reason: '$label 分组应在迷你栏常驻');
+      expect(find.byTooltip(label), findsOneWidget,
+          reason: '$label 分组应在侧栏常驻');
     }
-    // 抽屉默认收起：不该出现分组标题行「汉化」作为抽屉头。
-    expect(find.text('单文件与批量'), findsNothing);
+    expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget,
+        reason: '默认展开应能看到汉化工坊入口');
 
-    // 点「汉化」分组 → 抽屉展开，列出该组入口。
+    // 点「汉化」分组标题 → 该组收起，入口从树里移除（其他组不受影响）。
     await tester.tap(find.byTooltip('汉化'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('汉化工坊'), findsOneWidget);
-    expect(find.text('单文件与批量'), findsOneWidget);
-    expect(tester.takeException(), isNull, reason: '抽屉展开不应溢出');
+    expect(find.byKey(const Key('cockpit_nav_10')), findsNothing);
+    expect(find.byKey(const Key('cockpit_nav_16')), findsOneWidget,
+        reason: '收起汉化组不应影响游戏工具组');
 
-    // 点抽屉里的入口 → 切页并收起抽屉。
-    await tester.tap(find.text('术语表'));
+    // 再点一次 → 恢复展开。
+    await tester.tap(find.byTooltip('汉化'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 250));
-    expect(find.text('单文件与批量'), findsNothing);
+    expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget);
 
+    // 点入口切页（用 key 精确命中侧栏，避免与仪表盘快速开始同名卡混淆）。
+    await tester.tap(find.byKey(const Key('cockpit_nav_2')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(tester.takeException(), isNull);
   });
 }
