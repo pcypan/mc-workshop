@@ -1,16 +1,20 @@
 """把指定版本的安装包上传到 GitHub Releases（token 只从环境变量读取）。
 
 用法：
-    GITHUB_TOKEN=<PAT> python scripts/upload_release.py <version> <tag_name> <release_name> [asset ...]
+    GITHUB_TOKEN=<PAT> python scripts/upload_release.py <version> <tag_name> <release_name> [--keep-latest] [asset ...]
 
 - 若 tag 对应的 Release 已存在则复用，否则新建；
-- 附件同名则先删除旧附件再上传（仅覆盖同一版本号，不影响其他版本）；
-- 不删除任何已有的其他版本 Release / 附件。
+- 附件同名则先删除旧附件再上传（仅覆盖同一版本号）；
+- --keep-latest：上传成功后删除仓库里其它 tag 的旧 Release（只留最新版安装包，
+  满足用户规则；源码提交历史与本地/夸克旧包不受影响）；
+- 附件名强制 ASCII：中文文件名自动映射为 MCWorkhouse_* 约定名，
+  因为 GitHub 上传 API 的 ?name= 会把中文替换成点号。
 """
 
 import json
 import mimetypes
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -19,6 +23,30 @@ import urllib.request
 API = "https://api.github.com"
 REPO = "pcypan/mc-workshop"
 TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
+
+# 中文源文件名 -> ASCII 附件名（GitHub 会破坏中文名，必须映射）
+ASCII_NAMES = {
+    re.compile(r"Setup.*v?\d+\.\d+\.\d+.*\.exe$", re.I): "setup",
+    re.compile(r"便携版.*\.zip$"): "portable",
+}
+
+
+def ascii_asset_name(local_path: str, version: str) -> str:
+    """把本地文件名映射为稳定的 ASCII 附件名。"""
+    base = os.path.basename(local_path)
+    # 已是规范 ASCII 附件名（MCWorkshop_*）时原样保留，避免二次映射改错版本
+    if re.fullmatch(r"MCWorkshop_(Setup|Portable)_v\d+\.\d+\.\d+\.(exe|zip)", base):
+        return base
+    for pattern, kind in ASCII_NAMES.items():
+        if pattern.search(base):
+            if kind == "setup":
+                return f"MCWorkshop_Setup_v{version}.exe"
+            if kind == "portable":
+                return f"MCWorkshop_Portable_v{version}.zip"
+    # 已是 ASCII 的文件名原样保留
+    if base.isascii():
+        return base
+    die(f"无法为文件生成 ASCII 附件名，请手动改名: {base}")
 
 
 def die(msg: str) -> None:
@@ -56,11 +84,13 @@ def main() -> None:
     if not TOKEN:
         die("环境变量 GITHUB_TOKEN 未设置。")
     if len(sys.argv) < 4:
-        die("用法: upload_release.py <version> <tag_name> <release_name> [asset ...]")
+        die("用法: upload_release.py <version> <tag_name> <release_name> [--keep-latest] [asset ...]")
     version = sys.argv[1].strip()
     tag = sys.argv[2].strip()
     name = sys.argv[3].strip()
-    assets = [p.strip() for p in sys.argv[4:] if p.strip()]
+    args = sys.argv[4:]
+    keep_latest = "--keep-latest" in args
+    assets = [p.strip() for p in args if p.strip() and p.strip() != "--keep-latest"]
     if not assets:
         die("至少需要上传一个附件。")
 
@@ -99,11 +129,11 @@ def main() -> None:
     if not isinstance(existing, list):
         die(f"读取已有附件失败: {existing}")
 
-    # 2) 上传附件（同名先删，仅覆盖同一版本）
+    # 2) 上传附件（同名先删，仅覆盖同一版本）；强制 ASCII 文件名
     for path in assets:
         if not os.path.isfile(path):
             die(f"附件不存在: {path}")
-        filename = os.path.basename(path)
+        filename = ascii_asset_name(path, version)
         for old in existing:
             if old.get("name") == filename:
                 st, _ = req("DELETE", f"{API}/repos/{REPO}/releases/assets/{old['id']}")
@@ -124,6 +154,21 @@ def main() -> None:
         if st != 201:
             die(f"上传失败 HTTP {st}: {filename} -> {result}")
         print(f"[ok] 已上传: {filename} ({st} {result.get('size')} bytes)")
+
+    # 3) 只留最新版：删除其它 tag 的旧 Release
+    if keep_latest:
+        st, all_releases = req("GET", f"{API}/repos/{REPO}/releases?per_page=100")
+        if st != 200 or not isinstance(all_releases, list):
+            die(f"读取 Release 列表失败 HTTP {st}: {all_releases}")
+        for old in all_releases:
+            if old.get("id") == rel["id"]:
+                continue
+            otag = old.get("tag_name", "?")
+            st2, _ = req("DELETE", f"{API}/repos/{REPO}/releases/{old['id']}")
+            if st2 == 204:
+                print(f"[ok] 已删除旧 Release: {otag}")
+            else:
+                print(f"[warn] 删除旧 Release 失败 HTTP {st2}: {otag}")
 
     print("\n=== DONE ===")
     print(f"Release: {rel['html_url']}")
