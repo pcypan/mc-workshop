@@ -204,6 +204,9 @@ class ModNameTable {
 
   int get length => _byFile.length;
 
+  /// 全部记录（供本地模糊搜索遍历构建搜索项）。返回快照，修改请走 [put]。
+  Iterable<ModNameRecord> get allRecords => _byFile.values;
+
   /// 已导入的内置对照数据版本。
   int get builtinWikiVersion => _builtinWikiVersion;
 

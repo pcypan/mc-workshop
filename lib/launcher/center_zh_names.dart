@@ -13,6 +13,9 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 import '../core/data_source.dart' show DataSourceParseException;
 import '../core/http_client.dart' show newHttpClient;
+import '../core/mod_names.dart' show ModNameRecord;
+import '../core/pcl_fuzzy_search.dart'
+    show PclSearchEntry, pclBuildEnglishKeyword, pclEntryForRecord, pclSearch;
 import '../core/zh_converter.dart' show toSimplifiedChinese;
 import '../core/zh_name_store.dart' show ZhNameStore;
 import 'mcmod_center.dart'
@@ -213,6 +216,40 @@ String pickEnglishKeyword(Iterable<String> titles, {String query = ''}) {
 /// ——这正是「搜整合包时中文检索解析失败」的根因。
 /// 因此解析英文时统一按 Mod 分类取候选；仅展示结果时按原分类过滤：
 /// 整合包场景下 MC百科本就没有对应条目，展示为空属正常，不影响海外搜索。
+/// 用 PCL 风格模糊匹配从本地译名库解析中文查询词。
+///
+/// 合并所有传入 store 的全部记录（静态表 + 在线缓存表），按 PCL
+/// `SearchSimilarity` 算加权相似度，完全匹配优先、相似度降序取 top，
+/// 最后拼成英文关键词。没有有效结果时返回空串，调用方照旧联网。
+@visibleForTesting
+String resolveChineseFuzzy(String query, List<ZhNameStore?> stores) {
+  if (query.trim().isEmpty) return '';
+  final entries = <PclSearchEntry<ModNameRecord>>[];
+  final seen = <String>{};
+  for (final store in stores) {
+    if (store == null) continue;
+    for (final rec in store.table.allRecords) {
+      if (rec.chinese.isEmpty) continue;
+      // 两张表可能有相同 slug 的记录，去重避免同一项目被拼两次。
+      final key = rec.slug.isNotEmpty
+          ? rec.slug.toLowerCase()
+          : '${rec.english.toLowerCase()}|${rec.chinese}';
+      if (!seen.add(key)) continue;
+      entries.add(pclEntryForRecord(rec));
+    }
+  }
+  if (entries.isEmpty) return '';
+  // PCL 默认阈值 0.1 对中文长查询太松：实测「zzz不存在的模组qqq」也能凑到
+  // 0.18 分并拼出无关英文词。真实命中通常在 1.5 以上（如
+  // 「JEI物品管理器pro」→ 3.0），这里抬到 0.6，宁可少命中也不解析错。
+  final results = pclSearch(
+    entries,
+    toSimplifiedChinese(query),
+    minBlurSimilarity: 0.6,
+  );
+  return pclBuildEnglishKeyword(results);
+}
+
 Future<ChineseQueryResolution> resolveChineseQuery(
   String query, {
   CenterKind kind = CenterKind.mod,
@@ -229,6 +266,13 @@ Future<ChineseQueryResolution> resolveChineseQuery(
   final cacheEnglish = cacheStore?.lookupEnglishByChinese(query);
   if (cacheEnglish != null && cacheEnglish.isNotEmpty) {
     return ChineseQueryResolution(english: cacheEnglish, fromLocal: true);
+  }
+  // 精确反查都没命中：用 PCL 风格的模糊匹配在本地译名库里再找一次。
+  // 合并静态表 + 缓存表的全部记录，按相似度取 top 并拼成英文关键词，
+  // 命中即零请求；拼不出有效词时照旧联网。
+  final fuzzyEnglish = resolveChineseFuzzy(query, [store, cacheStore]);
+  if (fuzzyEnglish.isNotEmpty) {
+    return ChineseQueryResolution(english: fuzzyEnglish, fromLocal: true);
   }
   try {
     final candidates = await searchMcmod(
