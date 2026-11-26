@@ -787,7 +787,13 @@ class _HomePageState extends State<HomePage>
               ),
             Positioned.fill(
               child: ColoredBox(
-                color: hasWallpaper ? c.shell.withValues(alpha: 0.82) : c.shell,
+                // 壁纸透明度可调：opacity=0 完全遮住（纯色），=1 完全显示。
+                // 默认 0.18 对应历史固定遮罩 0.82，老用户外观不变。
+                color: hasWallpaper
+                    ? c.shell.withValues(
+                        alpha: (1 - _cfg.wallpaperOpacity).clamp(0.0, 1.0),
+                      )
+                    : c.shell,
               ),
             ),
             Column(

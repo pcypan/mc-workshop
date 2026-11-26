@@ -26,6 +26,7 @@ void main() {
     cfg.engine.model = 'gpt-4o-mini';
     cfg.themeMode = 'dark';
     cfg.wallpaperPath = 'C:/wallpaper.png';
+    cfg.wallpaperOpacity = 0.65;
     cfg.useFuzzy = false;
     cfg.useCache = false;
     cfg.mergeBack = false;
@@ -51,6 +52,7 @@ void main() {
     expect(data['openaiModel'], 'gpt-4o-mini');
     expect(data['themeMode'], 'dark');
     expect(data['wallpaperPath'], 'C:/wallpaper.png');
+    expect(data['wallpaperOpacity'], 0.65);
     expect(data.containsKey('modsDir'), isFalse);
     expect(data['useFuzzy'], isFalse);
     expect(data['useCache'], isFalse);
@@ -103,6 +105,32 @@ void main() {
     expect(reloaded.workshopOutputDir, '');
     expect(reloaded.workshopInstanceDir, '');
     expect(reloaded.workshopMcVersion, '1.20.4');
+  });
+
+  test('壁纸透明度往返一致，旧配置缺字段回退 0.18，越界值被 clamp', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.wallpaperOpacity = 0.65;
+    cfg.saveConfig();
+    expect(AppConfig.loadFrom(tmp.path).wallpaperOpacity, closeTo(0.65, 1e-9));
+
+    final data = jsonDecode(
+      File(cfg.configPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    data.remove('wallpaperOpacity');
+    File(cfg.configPath).writeAsStringSync(jsonEncode(data));
+    expect(AppConfig.loadFrom(tmp.path).wallpaperOpacity, closeTo(0.18, 1e-9));
+
+    for (final (raw, expected) in <(double, double)>[
+      (-3, 0),
+      (7, 1),
+    ]) {
+      data['wallpaperOpacity'] = raw;
+      File(cfg.configPath).writeAsStringSync(jsonEncode(data));
+      expect(
+        AppConfig.loadFrom(tmp.path).wallpaperOpacity,
+        closeTo(expected, 1e-9),
+      );
+    }
   });
 
   test('updateUrl 自定义值保留、空值回退内置默认', () {

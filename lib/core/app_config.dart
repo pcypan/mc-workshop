@@ -48,6 +48,10 @@ class AppConfig {
   String accentColor = 'grass';
   String wallpaperPath = '';
 
+  /// 壁纸可见度（0=纯色背景看不到壁纸，1=壁纸完全显示无遮罩）。
+  /// 默认 0.18 对应历史固定的 0.82 遮罩，升级后外观不变。
+  double wallpaperOpacity = 0.18;
+
   /// 检查更新用的 version.json 地址（内置默认值开箱即用，用户可覆盖）。
   String updateUrl = kDefaultUpdateUrl;
 
@@ -465,6 +469,8 @@ class AppConfig {
         cfg.themeMode = _str(data, 'themeMode', 'system');
         cfg.accentColor = _str(data, 'accentColor', 'grass');
         cfg.wallpaperPath = _str(data, 'wallpaperPath');
+        // 旧配置无此字段时回退 0.18（历史固定遮罩），并 clamp 防越界。
+        cfg.wallpaperOpacity = _double(data, 'wallpaperOpacity', 0.18).clamp(0.0, 1.0);
         // 空值回退到内置默认地址，保证开箱即用；用户填过自定义地址则沿用。
         final savedUrl = _str(data, 'updateUrl').trim();
         cfg.updateUrl = savedUrl.isEmpty ? kDefaultUpdateUrl : savedUrl;
@@ -584,6 +590,7 @@ class AppConfig {
         'themeMode': themeMode,
         'accentColor': accentColor,
         'wallpaperPath': wallpaperPath,
+        'wallpaperOpacity': wallpaperOpacity,
         'updateUrl': updateUrl,
         'downloadUrl': downloadUrl,
         'usageStatsEnabled': usageStatsEnabled,

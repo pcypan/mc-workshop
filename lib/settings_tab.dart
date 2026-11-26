@@ -1577,9 +1577,40 @@ class _SettingsTabState extends State<SettingsTab> {
             ],
           ],
         ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            const Icon(Icons.opacity, size: 16, color: Colors.grey),
+            const SizedBox(width: 6),
+            const Text(
+              '壁纸透明度',
+              style: TextStyle(fontSize: 12.5),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              '${(widget.cfg.wallpaperOpacity * 100).round()}%',
+              style: const TextStyle(fontSize: 12, color: Colors.grey),
+            ),
+          ],
+        ),
+        Slider(
+          value: widget.cfg.wallpaperOpacity.clamp(0.0, 1.0),
+          min: 0,
+          max: 1,
+          divisions: 20,
+          label: '${(widget.cfg.wallpaperOpacity * 100).round()}%',
+          onChanged: widget.cfg.wallpaperPath.isEmpty
+              ? null
+              : (v) {
+                  setState(() => widget.cfg.wallpaperOpacity = v);
+                  widget.cfg.saveConfig();
+                  widget.onThemeChanged?.call();
+                },
+        ),
         const SizedBox(height: 8),
         const Text(
-          '提示：壁纸会铺满窗口作为背景，内容区域自动半透明叠加上去，深浅色主题均适用。',
+          '提示：壁纸会铺满窗口作为背景，内容区域自动半透明叠加上去，深浅色主题均适用。\n'
+          '透明度越高壁纸越清晰（100% 无遮罩），越低越接近纯色背景；设置壁纸后可用，拖动即时预览。',
           style: TextStyle(fontSize: 12, color: Colors.grey),
         ),
 
