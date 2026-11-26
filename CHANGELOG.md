@@ -4,8 +4,12 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
-## 未发布（源码内）
+## v1.6.0（2026-11-27）
 
+名称体系与中文检索重构，内置 CFPA 标准词库，API Key 入凭据库：
+
+- API Key 改存 Windows 凭据管理器（flutter_secure_storage），配置里的明文 Key 启动时自动迁移并清空；诊断包与配置备份全面脱敏，换机恢复备份后需在设置页重填 Key。
+- 内置 CFPA 标准词库 99,664 条（CC BY-NC-SA 4.0，软件须保持免费非商业、同协议共享并署名）；合并顺序为基础内置 → CFPA → 用户词库，ignore 对用户词库上面的两层生效。词库页仍可导入更新资源包覆盖内置。
 - 中文模糊搜索延迟优化：`ZhNameStore` 缓存构建好的 PCL 搜索项（静态表运行期只读，只构建一次，写入时自动失效），`resolveChineseFuzzy` 直接复用不再每次重建；`pclSearch` 把 query 分段与归一化提到循环外。实测高频中文查询从 ~125ms 降到 ~57ms（p95 65ms），搜索项首次构建 ~77ms 只发生一次；配合现有 450ms 输入防抖，UI 卡顿基本消除。
 - 新增离线合并工具 `scripts/merge_static_names.dart`：把内置 WikiEntries 与 MC百科全量爬取结果 `mcmod_names_import.json` 合并成静态表 `resource_names.json`。合并完全复用 `ModNameTable.put` 的来源优先级（`user > mcmod > builtin`），写入 `builtinWiki` 版本号避免软件启动后重复导入；原子写出、可重复运行。已用它生成运行目录的静态表：**32,606 条记录**（内置 11,600 + 爬取去重 26,561，含重合），其中 mcmod 来源 26,561 条、内置独有 6,045 条。工具需先关闭软件再运行，避免运行期写入冲突。
 
