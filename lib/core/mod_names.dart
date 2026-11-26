@@ -37,6 +37,40 @@ String normalizeModKey(String name) {
   return s.toLowerCase();
 }
 
+/// 文件名里典型的项目后缀噪音（加载器标记）；遇到含数字的 token 一律视为版本尾巴。
+const Set<String> kModSlugNoiseTokens = <String>{
+  'forge',
+  'fabric',
+  'neoforge',
+  'quilt',
+  'mc',
+};
+
+/// 从 mod 文件名提取可能的平台 slug 候选（长名优先）。
+///
+/// 用于让内置 WikiEntries 对照也能匹配本地已装 mod：
+/// `jei-1.20.1-forge.jar` → ['jei', ...]；
+/// `industrial-craft-2-1.20.1.jar` → ['industrial-craft', ...]。
+/// 只做字符串处理，匹配优先级由调用方按返回顺序决定。
+List<String> modSlugCandidates(String input) {
+  var s = normalizeModKey(input);
+  s = s.replaceFirst(RegExp(r'\.(jar|zip|litemod)$'), '');
+  if (s.isEmpty) return const <String>[];
+  final out = <String>{s};
+  final tokens = s.split(RegExp(r'[-_]+')).where((t) => t.isNotEmpty).toList();
+  final kept = <String>[];
+  for (final token in tokens) {
+    if (kModSlugNoiseTokens.contains(token)) continue;
+    if (token.contains(RegExp(r'\d'))) break;
+    kept.add(token);
+  }
+  for (var n = kept.length; n >= 1; n--) {
+    out.add(kept.take(n).join('-'));
+  }
+  out.remove('');
+  return out.toList();
+}
+
 /// 一个 mod 的身份与译名记录。
 class ModNameRecord {
   /// 英文项目名（Modrinth title 或 jar 元数据名）。
@@ -154,6 +188,25 @@ class ModNameTable {
   /// 按平台项目 slug 查（不区分大小写），未命中 null。
   ModNameRecord? lookupBySlug(String slug) =>
       slug.trim().isEmpty ? null : _bySlug[slug.trim().toLowerCase()];
+
+  /// 已装 mod 的中文名综合查询：文件名精确 → modId → 文件名提取的 slug。
+  /// 任一步命中但中文为空时继续往下找，保证内置对照能补上只锁了身份的记录。
+  ModNameRecord? lookupByFileNameOrSlug(String fileName, [String modId = '']) {
+    final direct = lookupByFileName(fileName);
+    if (direct != null && direct.chinese.isNotEmpty) return direct;
+    final id = modId.trim().toLowerCase();
+    if (id.isNotEmpty) {
+      final byId = _byModId[id];
+      if (byId != null && byId.chinese.isNotEmpty) return byId;
+      final byIdSlug = _bySlug[id];
+      if (byIdSlug != null && byIdSlug.chinese.isNotEmpty) return byIdSlug;
+    }
+    for (final slug in modSlugCandidates(fileName)) {
+      final rec = _bySlug[slug];
+      if (rec != null && rec.chinese.isNotEmpty) return rec;
+    }
+    return null;
+  }
 
   /// 中文名 → 英文查询词（优先 slug）。用于中文检索离线命中。
   /// 先精确匹配，再做包含匹配；繁体输入会先归一化。

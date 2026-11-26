@@ -14,7 +14,8 @@ import 'package:window_manager/window_manager.dart';
 
 import 'core/app_config.dart';
 import 'core/mod_names.dart'
-    show ModNameTable, ModNameRecord, kModNameSourceMcmod, kModNamesFileName;
+    show ModNameRecord, kModNameSourceMcmod, kModNamesFileName;
+import 'core/zh_name_store.dart' show ZhNameStore;
 import 'download_center_panel.dart';
 import 'launcher/center_zh_names.dart';
 import 'launcher/crash_analyzer.dart';
@@ -361,16 +362,19 @@ class LauncherTabState extends State<LauncherTab> {
   Future<void> _enrichModsZhNames(List<ModEntry> mods) async {
     final tablePath =
         '${widget.cfg.dataDir}${Platform.pathSeparator}$kModNamesFileName';
-    final table = ModNameTable.load(tablePath);
+    // 走 ZhNameStore 而不是裸读文件：首次打开本页也会把内置 WikiEntries
+    // 对照导入 mod_names.json 并落盘，不必先去资源获取页。
+    final store = ZhNameStore(tablePath);
+    store.save();
+    final table = store.table;
 
-    // ① 本地表先填：按文件名（去 .disabled）优先、modId 兜底。
+    // ① 本地表先填：文件名精确 → modId → 文件名提取的 slug（内置对照）。
     // 以 fileName 为关联键，记录命中表的中文名；未命中的进入待联网队列。
     final cachedZh = <String, String>{}; // fileName -> 中文名（来自表）
     final pendingQueries = <String, String>{}; // fileName -> 清理后的查询词
     for (final m in mods) {
       if (m.zhName.isNotEmpty) continue;
-      final rec = table.lookupByFileName(m.fileName) ??
-          table.lookupByModId(m.modId);
+      final rec = table.lookupByFileNameOrSlug(m.fileName, m.modId);
       if (rec != null && rec.chinese.isNotEmpty) {
         cachedZh[m.fileName] = rec.chinese;
       } else {

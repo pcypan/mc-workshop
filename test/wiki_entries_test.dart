@@ -79,6 +79,57 @@ void main() {
     expect(table.lookupEnglishByChinese('不存在的模组xyz'), isNull);
   });
 
+  test('文件名提取 slug 候选：去扩展名、版本号与加载器', () {
+    expect(modSlugCandidates('jei-1.20.1.jar'), contains('jei'));
+    expect(
+      modSlugCandidates('industrial-craft-2-1.20.1-fabric.jar'),
+      contains('industrial-craft'),
+    );
+    expect(modSlugCandidates('Sodium_Extra-0.5.3.zip'), contains('sodium-extra'));
+    expect(modSlugCandidates('jei-1.20.1.jar.disabled'), contains('jei'));
+  });
+
+  test('已装 mod 按文件名即可命中内置对照中文名', () {
+    final table = ModNameTable();
+    table.putAll(parseBuiltinWikiEntries());
+    expect(
+      table.lookupByFileNameOrSlug('jei-1.20.1-forge.jar')?.chinese,
+      'JEI物品管理器',
+    );
+    expect(
+      table.lookupByFileNameOrSlug('industrial-craft-2-1.20.1.jar')?.chinese,
+      '工业时代2',
+    );
+    expect(table.lookupByFileNameOrSlug('unknown-mod-1.0.jar'), isNull);
+  });
+
+  test('文件名精确记录优先于内置 slug 对照', () {
+    final table = ModNameTable();
+    table.putAll(parseBuiltinWikiEntries());
+    table.put(
+      'jei-1.20.1.jar',
+      const ModNameRecord(
+        chinese: '我的JEI',
+        slug: 'jei',
+        source: kModNameSourceUser,
+      ),
+    );
+    expect(
+      table.lookupByFileNameOrSlug('jei-1.20.1.jar')?.chinese,
+      '我的JEI',
+    );
+  });
+
+  test('MOD 管理页首次读表也会导入内置对照', () {
+    final store = ZhNameStore(path);
+    expect(store.save(), isTrue);
+    final reopened = ZhNameStore(path);
+    expect(
+      reopened.table.lookupByFileNameOrSlug('jei-1.20.1.jar')?.chinese,
+      'JEI物品管理器',
+    );
+  });
+
   test('中文检索本地命中时直接返回英文词，无需联网', () async {
     final store = ZhNameStore(path);
     final resolved = await resolveChineseQuery('JEI物品管理器', store: store);

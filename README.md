@@ -62,7 +62,7 @@
 ```bash
 flutter pub get
 flutter analyze
-flutter test          # 1109 项测试（2026-11-26，全部通过）
+flutter test          # 1113 项测试（2026-11-26，全部通过）
 flutter build windows --release
 ```
 
