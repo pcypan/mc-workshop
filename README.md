@@ -11,10 +11,12 @@
 
 ## 下载
 
-前往[夸克网盘分享页](https://pan.quark.cn/s/4fd6c99d415d)获取最新版：
+**首选** [GitHub Releases](https://github.com/pcypan/mc-workshop/releases/latest)（无需登录，直接下载）：
 
-- `MC模组工坊_Setup_v1.6.1.exe` —— 安装版
-- `MC模组工坊_便携版_v1.6.1.zip` —— 解压即用，数据随文件夹走
+- `MCWorkshop_Setup_v1.6.1.exe` —— 安装版
+- `MCWorkshop_Portable_v1.6.1.zip` —— 解压即用，数据随文件夹走
+
+备用：[夸克网盘分享页](https://pan.quark.cn/s/4fd6c99d415d)（文件名带中文，内容相同）。
 
 > 软件内置官方更新地址，启动后可一键检查新版本；校验安装包 SHA256 可确认下载完整。
 
