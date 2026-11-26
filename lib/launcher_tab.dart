@@ -14,7 +14,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'core/app_config.dart';
 import 'core/mod_names.dart'
-    show ModNameRecord, kModNameSourceMcmod, kModNamesFileName;
+    show ModNameRecord, kModNameSourceMcmod, kResourceNamesFileName;
 import 'core/zh_name_store.dart' show ZhNameStore;
 import 'download_center_panel.dart';
 import 'launcher/center_zh_names.dart';
@@ -361,9 +361,9 @@ class LauncherTabState extends State<LauncherTab> {
   /// 查询带会话缓存 + 限量，查不到就保持英文名，不写日志打扰用户。
   Future<void> _enrichModsZhNames(List<ModEntry> mods) async {
     final tablePath =
-        '${widget.cfg.dataDir}${Platform.pathSeparator}$kModNamesFileName';
+        '${widget.cfg.dataDir}${Platform.pathSeparator}$kResourceNamesFileName';
     // 走 ZhNameStore 而不是裸读文件：首次打开本页也会把内置 WikiEntries
-    // 对照导入 mod_names.json 并落盘，不必先去资源获取页。
+    // 对照导入 resource_names.json 并落盘，不必先去资源获取页。
     final store = ZhNameStore(tablePath);
     store.save();
     final table = store.table;

@@ -11,7 +11,7 @@ import '../core/jar_collect.dart';
 import '../core/jar_utils.dart';
 import '../core/localizer.dart';
 import '../core/mod_identity_service.dart' show captureModIdentitiesBeforeTranslation;
-import '../core/mod_names.dart' show kModNamesFileName;
+import '../core/mod_names.dart' show kResourceNamesFileName;
 import '../core/openai_translate.dart';
 import '../core/pause_gate.dart';
 import '../core/resource_pack_export.dart';
@@ -830,7 +830,7 @@ class _BatchTabState extends State<BatchTab> {
     if (prepared.ok.isNotEmpty && !_cancelled) {
       try {
         final tablePath =
-            '${widget.cfg.dataDir}${Platform.pathSeparator}$kModNamesFileName';
+            '${widget.cfg.dataDir}${Platform.pathSeparator}$kResourceNamesFileName';
         final captured = await captureModIdentitiesBeforeTranslation(
           [for (final p in prepared.ok) p.jarPath],
           tablePath: tablePath,

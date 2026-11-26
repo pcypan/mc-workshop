@@ -141,7 +141,7 @@ class ChineseQueryResolution {
   final String english;
   final List<CenterItem> items;
 
-  /// 英文关键词是否来自本地 mod_names.json（离线命中）。
+  /// 英文关键词是否来自本地 resource_names.json（离线命中）。
   final bool fromLocal;
 
   /// 解析过程中的可提示状态（如 MC百科限流），供 UI 告知用户为什么
@@ -289,7 +289,7 @@ Future<String?> _lookupOne(String query) async {
 /// 批量反查：只查前 [limit] 条，低并发 + 批间间隔，失败静默跳过。
 /// 返回 `platform:id → 中文名` 的映射。
 ///
-/// 提供 [store] 时先查本地 mod_names.json：命中就零请求；未命中的才联网，
+/// 提供 [store] 时先查本地 resource_names.json：命中就零请求；未命中的才联网，
 /// 查到后立即回写，跨会话保留（用户来源记录不会被覆盖）。
 ///
 /// MC百科对高频请求返回「搜索太频繁」限流页。批量反查是主要触发源，

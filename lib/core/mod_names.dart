@@ -1,8 +1,13 @@
-/// Mod 身份与译名映射表：翻译前用哈希锁定项目身份，翻译后按稳定键查表显示中文。
+/// 资源名称对照表：翻译前用哈希锁定项目身份，翻译后按稳定键查表显示中文。
+///
+/// 覆盖范围不止 Mod，还包括整合包、光影、资源包、数据包等「资源获取」入口
+/// 里的项目；表里同时存正向（项目 → 中文名）与反向（中文名 → 项目）索引，
+/// 因此文件名里的 mod_names 只是历史命名，实际含义是「资源名称对照」。
 ///
 /// 背景：翻译会改写 jar 内语言文件，全文件哈希必然变化（PCL 那套哈希匹配会
 /// 因此失效、退化成文件名）。本表在翻译前用原版哈希查出项目身份与中英文名并
-/// 固化；之后按文件名（原地汉化保持文件名不变）或 modId 查表，彻底绕开哈希。
+/// 固化；之后按文件名（原地汉化保持文件名不变）、modId 或 slug 查表，彻底
+/// 绕开哈希。
 ///
 /// 纯 Dart（dart:io/dart:convert），便于脱离 UI 单测。
 library;
@@ -12,8 +17,10 @@ import 'dart:io';
 
 import 'zh_converter.dart' show toSimplifiedChinese;
 
-/// 映射表文件名（位于 AppConfig.dataDir 下）。
-const String kModNamesFileName = 'mod_names.json';
+/// 资源名称对照表文件名（位于 AppConfig.dataDir 下）。
+/// 旧名 `mod_names.json` 仅用于升级迁移，见 [ModNameTable.load]。
+const String kResourceNamesFileName = 'resource_names.json';
+const String kLegacyResourceNamesFileName = 'mod_names.json';
 
 /// 记录来源：用户手动指定，优先级最高，自动查询不得覆盖。
 const String kModNameSourceUser = 'user';
@@ -343,10 +350,26 @@ class ModNameTable {
     return t;
   }
 
+  /// 由新路径推导旧版文件名路径；参数不是以 [kResourceNamesFileName] 结尾时返回 null。
+  static String? _legacyPathFor(String path) {
+    if (!path.endsWith(kResourceNamesFileName)) return null;
+    return '${path.substring(0, path.length - kResourceNamesFileName.length)}'
+        '$kLegacyResourceNamesFileName';
+  }
+
   /// 从路径读取；文件不存在或内容损坏时静默返回空表，绝不阻断主流程。
+  ///
+  /// 兼容升级：新表尚不存在但旧版 `mod_names.json` 存在时读取旧表，后续任意
+  /// 一次 [save] 都会写到新路径完成迁移；旧文件不删除，便于回退。
   static ModNameTable load(String path) {
     try {
-      final f = File(path);
+      var f = File(path);
+      if (!f.existsSync()) {
+        final legacy = _legacyPathFor(path);
+        if (legacy != null && File(legacy).existsSync()) {
+          f = File(legacy);
+        }
+      }
       if (!f.existsSync()) return ModNameTable();
       final decoded = jsonDecode(f.readAsStringSync());
       if (decoded is! Map) return ModNameTable();

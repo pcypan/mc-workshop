@@ -11,7 +11,7 @@ void main() {
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('zh_name_store_test');
-    path = '${tmp.path}${Platform.pathSeparator}mod_names.json';
+    path = '${tmp.path}${Platform.pathSeparator}$kResourceNamesFileName';
   });
 
   tearDown(() {

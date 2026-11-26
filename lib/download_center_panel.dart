@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'core/app_config.dart';
 import 'core/data_source.dart';
 import 'core/mod_dependencies.dart';
-import 'core/mod_names.dart' show kModNamesFileName;
+import 'core/mod_names.dart' show kResourceNamesFileName;
 import 'core/zh_converter.dart' show toSimplifiedChinese;
 import 'core/zh_name_store.dart' show ZhNameStore;
 import 'core/modpack_probe.dart';
@@ -242,7 +242,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   /// 搜索代次：异步补中文名回来时，丢弃已被新搜索替代的旧结果。
   int _searchSeq = 0;
 
-  /// 资源项中文名的跨会话表（userdata/mod_names.json）。
+  /// 资源项中文名的跨会话表（userdata/resource_names.json）。
   /// 测试传入 seed 时通常无 dataDir，此时为 null，行为与原来一致。
   ZhNameStore? _zhStore;
 
@@ -308,7 +308,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     final dataDir = widget.cfg?.dataDir ?? widget.dataDir;
     if (dataDir != null && dataDir.isNotEmpty) {
       _zhStore = ZhNameStore(
-        '$dataDir${Platform.pathSeparator}$kModNamesFileName',
+        '$dataDir${Platform.pathSeparator}$kResourceNamesFileName',
       );
     }
     // 恢复上次的视图偏好（枚举名做合法性校验，防止手改 config.json 崩溃）。

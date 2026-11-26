@@ -1,6 +1,6 @@
 /// 资源获取页中文名的跨会话存储。
 ///
-/// 复用 [ModNameTable]（userdata/mod_names.json）：资源项的键为
+/// 复用 [ModNameTable]（userdata/resource_names.json）：资源项的键为
 /// `center:<平台>:<项目 id>`，并以 slug 为副键。中文名查一次就落盘，
 /// 下次离线直接命中；用户手动来源的记录永不覆盖。
 library;
@@ -14,7 +14,7 @@ class ZhNameStore {
     _importBuiltin();
   }
 
-  /// mod_names.json 的完整路径。
+  /// resource_names.json 的完整路径。
   final String path;
 
   /// 底层映射表（供测试检视）。
@@ -22,7 +22,7 @@ class ZhNameStore {
 
   bool _dirty = false;
 
-  /// 首次启动时把内置对照导入 mod_names.json。
+  /// 首次启动时把内置对照导入 resource_names.json。
   ///
   /// 已有记录（尤其用户手动来源）一律不动；导入标记随表一起写盘，
   /// 之后每次启动只做一次版本比较，不再解析 1 万多条对照。

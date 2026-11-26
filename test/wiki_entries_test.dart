@@ -1,4 +1,4 @@
-/// 内置 WikiEntries 对照数据：导入 mod_names.json、中文反查、离线中文检索。
+/// 内置 WikiEntries 对照数据：导入 resource_names.json、中文反查、离线中文检索。
 library;
 
 import 'dart:convert';
@@ -16,7 +16,7 @@ void main() {
 
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('wiki_entries_test');
-    path = '${tmp.path}${Platform.pathSeparator}mod_names.json';
+    path = '${tmp.path}${Platform.pathSeparator}$kResourceNamesFileName';
   });
 
   tearDown(() {

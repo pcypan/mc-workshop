@@ -10,12 +10,12 @@ import 'package:mc_localizer_flutter/core/modrinth_hash_lookup.dart';
 import 'package:test/test.dart';
 
 void main() {
-  group('mod_names 映射表', () {
+  group('resource_names 映射表', () {
     late Directory tmp;
     late String path;
     setUp(() {
       tmp = Directory.systemTemp.createTempSync('mod_names_test');
-      path = '${tmp.path}${Platform.pathSeparator}mod_names.json';
+      path = '${tmp.path}${Platform.pathSeparator}$kResourceNamesFileName';
     });
     tearDown(() {
       try {
@@ -45,6 +45,34 @@ void main() {
       expect(loaded.lookupByFileName('JEI.jar')!.chinese, '物品管理器');
       expect(loaded.lookupByFileName('JEI.jar.disabled')!.chinese, '物品管理器');
       expect(loaded.lookupByModId('JEI')!.chinese, '物品管理器');
+    });
+
+    test('旧版 mod_names.json 自动读取，保存后迁移到新路径且旧文件保留', () {
+      final legacy = '${tmp.path}${Platform.pathSeparator}'
+          '$kLegacyResourceNamesFileName';
+      final legacyTable = ModNameTable();
+      legacyTable.put('Sodium.jar', const ModNameRecord(
+        english: 'Sodium',
+        chinese: '钠',
+        modId: 'sodium',
+        source: kModNameSourceUser,
+      ));
+      expect(legacyTable.save(legacy), isTrue);
+
+      // 新表不存在时自动读取旧表
+      final migrated = ModNameTable.load(path);
+      expect(migrated.lookupByFileName('Sodium.jar')!.chinese, '钠');
+      expect(File(path).existsSync(), isFalse);
+
+      // 任意一次保存即写到新路径，旧文件不删
+      migrated.put('Iris.jar', const ModNameRecord(
+        english: 'Iris',
+        chinese: '彩虹',
+      ));
+      expect(migrated.save(path), isTrue);
+      expect(File(path).existsSync(), isTrue);
+      expect(File(legacy).existsSync(), isTrue);
+      expect(ModNameTable.load(path).length, 2);
     });
 
     test('损坏文件静默回退空表', () {
@@ -152,7 +180,7 @@ void main() {
     late String path;
     setUp(() {
       tmp = Directory.systemTemp.createTempSync('capture_identity_test');
-      path = '${tmp.path}${Platform.pathSeparator}mod_names.json';
+      path = '${tmp.path}${Platform.pathSeparator}$kResourceNamesFileName';
       resetHttpClientFactory();
     });
     tearDown(() {

@@ -1,7 +1,7 @@
 /// 用文件 SHA1 反查 Modrinth 项目身份。
 ///
 /// 用途：翻译前原版 jar 的哈希与官方一致，此时查一次拿到 project id / 项目
-/// 英文名并写入 mod_names.json；翻译后哈希失效也不影响，因为后续改按文件名/
+/// 英文名并写入 resource_names.json；翻译后哈希失效也不影响，因为后续改按文件名/
 /// modId 查表。网络失败、查不到、非 Modrinth 托管的 mod 一律静默跳过。
 ///
 /// HTTP client 走 [newHttpClient]，测试可经 setHttpClientFactoryForTesting 注入。
