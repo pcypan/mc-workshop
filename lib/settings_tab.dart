@@ -33,6 +33,13 @@ const List<({String value, String label, Color swatch})> kAccentOptions = [
   (value: 'cyan', label: '青碧', swatch: Color(0xFF17877F)),
 ];
 
+/// 编辑系统提示词前的风险警告（常量，便于测试断言与复用）。
+const String kSystemPromptEditWarning =
+    '系统提示词决定翻译风格与占位符保留规则。随意修改可能破坏 %s、{name}、§a 等占位符与颜色码，'
+    '导致游戏内文本显示异常，也会让已有翻译缓存与新提示词不匹配。\n\n'
+    '修改后必须点「保存」才会生效；直接离开设置页不会保存本次修改。'
+    '不确定怎么改时请点「恢复默认」。';
+
 /// 设置 tab：后端选择 + 各后端参数 + 翻译选项
 /// 在独立 isolate 里删除历史快照（纯文件 IO，可发送 plan）。
 class SettingsTab extends StatefulWidget {
@@ -64,6 +71,13 @@ class _SettingsTabState extends State<SettingsTab> {
   late final TextEditingController _rpmCtl;
   late final TextEditingController _retriesCtl;
   late final TextEditingController _promptCtl;
+
+  /// 已保存并生效的系统提示词。编辑中的草稿只留在 [_promptCtl]，
+  /// 不写这里——否则其他字段的自动保存或离开页面会把未确认草稿带进配置。
+  late String _savedPrompt;
+
+  /// 系统提示词是否处于编辑解锁态（默认锁定，需先确认警告）。
+  bool _promptUnlocked = false;
   String _targetLanguage = kDefaultTargetLanguage;
   late final TextEditingController _ollamaHostCtl;
   late final TextEditingController _ollamaModelCtl;
@@ -120,7 +134,8 @@ class _SettingsTabState extends State<SettingsTab> {
     _timeoutCtl = TextEditingController(text: e.timeoutSeconds.toString());
     _rpmCtl = TextEditingController(text: e.requestsPerMinute.toString());
     _retriesCtl = TextEditingController(text: e.maxRetries.toString());
-    _promptCtl = TextEditingController(text: e.systemPrompt);
+    _savedPrompt = e.systemPrompt;
+    _promptCtl = TextEditingController(text: _savedPrompt);
     _targetLanguage = normalizeTargetLanguage(e.targetLanguage);
     _ollamaHostCtl = TextEditingController(text: e.ollamaHost);
     _ollamaModelCtl = TextEditingController(text: e.ollamaModel);
@@ -573,9 +588,10 @@ class _SettingsTabState extends State<SettingsTab> {
     if (retries != null || !strictNumbers) {
       e.maxRetries = retries == null ? 2 : (retries < 0 ? 0 : retries);
     }
-    e.systemPrompt = _promptCtl.text.trim().isEmpty
+    // 只读已保存值：编辑中的草稿必须点「保存」才进入这里。
+    e.systemPrompt = _savedPrompt.trim().isEmpty
         ? defaultSystemPrompt
-        : _promptCtl.text.trim();
+        : _savedPrompt.trim();
     e.targetLanguage = normalizeTargetLanguage(_targetLanguage);
     e.ollamaHost = _ollamaHostCtl.text.trim().isEmpty
         ? 'http://127.0.0.1:11434'
@@ -640,6 +656,55 @@ class _SettingsTabState extends State<SettingsTab> {
       if (!mounted) return;
       _persist();
     });
+  }
+
+  /// 点「编辑」：先弹出风险警告，确认后才解锁输入框。
+  Future<void> _requestPromptEdit() async {
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('编辑系统提示词', style: TextStyle(fontSize: 15)),
+        content: const SingleChildScrollView(
+          child: Text(kSystemPromptEditWarning, style: TextStyle(fontSize: 12.5)),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('我已知晓，继续编辑'),
+          ),
+        ],
+      ),
+    );
+    if (agreed != true || !mounted) return;
+    setState(() => _promptUnlocked = true);
+  }
+
+  /// 点「保存」：把草稿提交为已保存值、落盘并重新锁定。
+  void _savePrompt() {
+    if (!_promptUnlocked) return;
+    final text = _promptCtl.text.trim();
+    setState(() {
+      _savedPrompt = text.isEmpty ? defaultSystemPrompt : text;
+      _promptCtl.text = _savedPrompt;
+      _promptUnlocked = false;
+    });
+    _persist();
+    if (mounted) widget.onLog('系统提示词已保存');
+  }
+
+  /// 点「恢复默认」：写回内置提示词、落盘并重新锁定（编辑中也可用）。
+  void _resetPrompt() {
+    setState(() {
+      _savedPrompt = defaultSystemPrompt;
+      _promptCtl.text = defaultSystemPrompt;
+      _promptUnlocked = false;
+    });
+    _persist();
+    if (mounted) widget.onLog('系统提示词已恢复默认');
   }
 
   /// 一条路径配置：输入框 + 浏览 + 恢复默认。
@@ -1781,15 +1846,58 @@ class _SettingsTabState extends State<SettingsTab> {
           ),
           const SizedBox(height: 12),
           TextField(
+            key: const Key('settings_prompt_field'),
             controller: _promptCtl,
-            onChanged: (_) => _schedulePersist(),
+            enabled: _promptUnlocked,
             minLines: 3,
             maxLines: 6,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: '系统提示词（自定义翻译风格）',
               alignLabelWithHint: true,
-              border: OutlineInputBorder(),
+              border: const OutlineInputBorder(),
+              suffixIcon: Icon(
+                _promptUnlocked ? Icons.lock_open : Icons.lock,
+                size: 18,
+              ),
             ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _promptUnlocked
+                ? '编辑中：点「保存」后生效；点「恢复默认」还原为内置提示词。'
+                : '已锁定：点「编辑」解锁后可修改；修改需点「保存」才会生效。',
+            style: const TextStyle(fontSize: 11, color: Colors.grey),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('settings_prompt_edit'),
+                  onPressed: _promptUnlocked ? null : _requestPromptEdit,
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('编辑'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('settings_prompt_save'),
+                  onPressed: _promptUnlocked ? _savePrompt : null,
+                  icon: const Icon(Icons.save_outlined, size: 16),
+                  label: const Text('保存'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  key: const Key('settings_prompt_reset'),
+                  onPressed: _resetPrompt,
+                  icon: const Icon(Icons.restore, size: 16),
+                  label: const Text('恢复默认'),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           const Text(
