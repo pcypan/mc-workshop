@@ -143,9 +143,18 @@ PackRequirement readPackRequirement(String archivePath) {
     mcVersion = '${d['minecraft'] ?? ''}';
     loader = '';
     loaderVersion = '';
-    for (final key in ['neoforge', 'forge', 'fabric', 'quilt']) {
+    // Modrinth 官方 dependencies 键名是 fabric-loader / quilt-loader；
+    // 同时兼容旧写法 fabric / quilt，统一归一化成 fabric / quilt。
+    for (final key in [
+      'neoforge',
+      'forge',
+      'fabric-loader',
+      'fabric',
+      'quilt-loader',
+      'quilt',
+    ]) {
       if (d.containsKey(key)) {
-        loader = key;
+        loader = _normalizeLoader(key);
         loaderVersion = '${d[key] ?? ''}';
         break;
       }

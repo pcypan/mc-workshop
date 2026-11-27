@@ -74,6 +74,27 @@ void main() {
       expect(req.bundled, isFalse);
     });
 
+    test('解析 Modrinth 官方 fabric-loader / quilt-loader 键名', () {
+      final fabric = mrpack(
+        name: 'FPS Pack',
+        mc: '26.1.1',
+        extraDeps: {'fabric-loader': '0.18.4'},
+      );
+      final req = readPackRequirement(fabric);
+      expect(req.mcVersion, '26.1.1');
+      expect(req.loader, 'fabric');
+      expect(req.loaderVersion, '0.18.4');
+
+      final quilt = mrpack(
+        name: 'Quilt Pack',
+        mc: '1.20.4',
+        extraDeps: {'quilt-loader': '0.26.4'},
+      );
+      final qreq = readPackRequirement(quilt);
+      expect(qreq.loader, 'quilt');
+      expect(qreq.loaderVersion, '0.26.4');
+    });
+
     test('识别整合包自带的 versions 树', () {
       final p = mrpack(
         name: '懒人包',
