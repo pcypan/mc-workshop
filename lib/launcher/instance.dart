@@ -209,16 +209,30 @@ InstanceInfo _inspectInstance(
     return null;
   }
 
+  // 新式 Forge（1.17+，含 1.18.2/1.20.x）不再带 `net.minecraftforge:forge:` 坐标，
+  // 改用 fmlloader / bootstraplauncher / JarJarSelector 等，且整合包常取中文名
+  // （如「等价无尽机械」），id 里也没有 "forge" 字样。必须靠 mainClass + 这些
+  // 特征库识别，否则会被误判成原版，启动时弹「mod 不会生效」的假提醒。
+  final mainClass = (json['mainClass'] as String?) ?? '';
+  final isBootstrapForge =
+      mainClass.toLowerCase().contains('bootstraplauncher') ||
+      libNames.any((n) => n.startsWith('net.minecraftforge:fmlloader:')) ||
+      libNames.any((n) => n.startsWith('cpw.mods:bootstraplauncher:')) ||
+      libNames.any((n) => n.startsWith('net.minecraftforge:JarJarSelector:'));
+
   if (lowerId.contains('neoforge') || libNames.any((n) => n.startsWith('net.neoforged'))) {
     loader = 'NeoForge';
     loaderVersion =
         libVersionWhere('net.neoforged:neoforge:', const ['neoforge']) ??
             _tailVersion(id, 'NeoForge');
-  } else if (lowerId.contains('forge') || libNames.any((n) => n.startsWith('net.minecraftforge:forge:'))) {
+  } else if (lowerId.contains('forge') ||
+      libNames.any((n) => n.startsWith('net.minecraftforge:forge:')) ||
+      isBootstrapForge) {
     loader = 'Forge';
     loaderVersion =
         libVersionWhere('net.minecraftforge:forge:', const ['forge']) ??
-            _tailVersion(id, 'Forge');
+        libVersionWhere('net.minecraftforge:fmlloader:', const ['fmlloader']) ??
+        _tailVersion(id, 'Forge');
   } else if (lowerId.contains('quilt') || libNames.any((n) => n.startsWith('org.quiltmc'))) {
     loader = 'Quilt';
     loaderVersion = _versionOf(libNames, 'org.quiltmc:quilt-loader:');

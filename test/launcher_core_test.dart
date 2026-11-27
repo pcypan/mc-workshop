@@ -358,6 +358,39 @@ void main() {
   });
 
   group('实例扫描', () {
+    test('新式 Forge（中文包名 + fmlloader/bootstraplauncher，无 forge 坐标）识别为 Forge', () {
+      final tmp = Directory.systemTemp.createTempSync('mc_forge_inst');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final mc = tmp.path;
+      final sep = Platform.pathSeparator;
+      const id = '等价无尽机械 - PeojectE Avaritia Create';
+      final d = Directory('$mc${sep}versions$sep$id')..createSync(recursive: true);
+      // 真实特征：id 无 forge 字样、无 net.minecraftforge:forge: 坐标，
+      // 靠 mainClass + fmlloader/bootstraplauncher 坐标识别。
+      File('${d.path}$sep$id.json').writeAsStringSync(
+        jsonEncode({
+          'id': id,
+          'clientVersion': '1.18.2',
+          'mainClass': 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+          'libraries': [
+            {'name': 'net.minecraftforge:fmlloader:1.18.2-40.3.12'},
+            {'name': 'cpw.mods:bootstraplauncher:1.0.0'},
+            {'name': 'net.minecraftforge:JarJarSelector:0.3.19'},
+          ],
+        }),
+      );
+      File('${d.path}$sep$id.jar').writeAsBytesSync([0]);
+
+      final inst = scanInstances(mc).single;
+      expect(inst.loader, 'Forge');
+      expect(inst.loaderVersion, '1.18.2-40.3.12');
+      expect(inst.mcVersion, '1.18.2');
+    });
+
     test('识别加载器、MC 版本与 mods 数量', () async {
       final tmp = Directory.systemTemp.createTempSync('mc_inst_test');
       addTearDown(() {
