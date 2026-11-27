@@ -40,6 +40,18 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.6.2',
+    date: '2026-11-27',
+    notes:
+        '修复整合包漏装加载器：Modrinth 的 fabric-loader/quilt-loader 依赖键'
+        '现在能正确识别，安装整合包不再只装原版游戏；启动前会扫描'
+        '「有 mod 但版本无加载器」并提示。'
+        'Mod 体检修复翻译后误报缺前置：元数据读不到 modId 时按汉化文件名'
+        '兜底识别，禁用的 .jar.disabled 仍如实报缺失。'
+        '崩溃诊断页列出具体缺失的 DLL/运行库安装包（点击进官方下载页）'
+        '与缺失前置 modId（点击带关键词跳资源下载页）。',
+  ),
+  ChangeEntry(
     version: '1.6.1',
     date: '2026-11-27',
     notes:
