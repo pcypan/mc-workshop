@@ -41,6 +41,57 @@ void main() {
     expect(hit.first.label, contains('AppData'));
   });
 
+  test(r'读取 Setup.ini 的 LaunchFolderSelect（$ 相对路径），定位自定义层级游戏根', () {
+    final base = _tmp('setup');
+    addTearDown(() => base.deleteSync(recursive: true));
+    // 模拟 D:\PCL2\PCL\Setup.ini + D:\PCL2\蛊真人\...\.minecraft
+    final pclDir = '${base.path}${Platform.pathSeparator}PCL';
+    Directory(pclDir).createSync(recursive: true);
+    final custom = '${base.path}${Platform.pathSeparator}蛊真人${Platform.pathSeparator}懒人包${Platform.pathSeparator}.minecraft';
+    _makeRoot(custom, ['1.21.1', '1.20.1'], mods: true);
+    // $ 后是相对 PCL 父目录（base）的反斜杠路径，尾部带 \。
+    final rel = '蛊真人\\懒人包\\.minecraft\\';
+    File('$pclDir${Platform.pathSeparator}Setup.ini').writeAsStringSync(
+      'UiHiddenOtherHelp:False\n'
+      'LaunchFolderSelect:\$$rel\n'
+      'LaunchVersionSelect:1.21.1\n',
+    );
+
+    final found = readPclSelectedGameRoot(
+      env: {},
+      drives: const [],
+      pclBases: [base.path],
+    );
+    final hit = found.where((r) => r.path == custom).toList();
+    expect(hit, isNotEmpty, reason: r'应解析 $ 相对路径到自定义游戏根');
+    expect(hit.first.instanceCount, 2);
+    expect(hit.first.label, 'PCL 当前使用');
+
+    // discoverPclGameRoots 也应把它列为候选。
+    final all = discoverPclGameRoots(
+      env: {},
+      drives: const [],
+      pclBases: [base.path],
+    );
+    expect(all.any((r) => r.path == custom), isTrue);
+  });
+
+  test('Setup.ini 指向不存在目录时不纳入候选', () {
+    final base = _tmp('setupmiss');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final pclDir = '${base.path}${Platform.pathSeparator}PCL';
+    Directory(pclDir).createSync(recursive: true);
+    File('$pclDir${Platform.pathSeparator}Setup.ini').writeAsStringSync(
+      'LaunchFolderSelect:\$不存在的目录\\.minecraft\\\n',
+    );
+    final found = readPclSelectedGameRoot(
+      env: {},
+      drives: const [],
+      pclBases: [base.path],
+    );
+    expect(found, isEmpty);
+  });
+
   test('识别 PCL2 instances 下的整合包独立实例', () {
     final base = _tmp('packs');
     addTearDown(() => base.deleteSync(recursive: true));

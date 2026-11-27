@@ -29,7 +29,7 @@ class PclGameRoot {
 }
 
 int _countVersions(String root, String sep) {
-  final versions = Directory('$root$sep versions'.replaceAll(' ', ''));
+  final versions = Directory('$root${sep}versions');
   if (!versions.existsSync()) return 0;
   var count = 0;
   try {
@@ -48,10 +48,90 @@ int _countVersions(String root, String sep) {
 
 bool _hasMods(String root, String sep) {
   try {
-    return Directory('$root$sep mods'.replaceAll(' ', '')).existsSync();
+    return Directory('$root${sep}mods').existsSync();
   } catch (_) {
     return false;
   }
+}
+
+/// 读取 PCL 的 Setup.ini，解析用户当前选中的游戏目录。
+///
+/// PCL2 的配置在 `<pclBase>\PCL\Setup.ini`，键为 `LaunchFolderSelect`。
+/// 值以 `$` 开头表示相对 PCL 主目录的父目录（即 [pclBase]），
+/// 否则是绝对路径。可能带尾部 `\`，需归一化。
+/// 只返回磁盘上真实存在、且看起来像游戏根（含 versions/ 或 mods/）的结果。
+///
+/// 纯函数：[env] / [drives] / [pclBases] 可注入，便于脱离真实磁盘测试。
+List<PclGameRoot> readPclSelectedGameRoot({
+  Map<String, String>? env,
+  List<String>? drives,
+  List<String>? pclBases,
+}) {
+  // env 仅为保持与 discoverPclGameRoots 一致的注入签名；Setup.ini 走文件系统路径。
+  final driveLetters = drives ?? const ['C', 'D', 'E', 'F', 'G'];
+  final sep = Platform.pathSeparator;
+  final out = <PclGameRoot>[];
+  final seen = <String>{};
+
+  String join(String a, String b) => '$a$sep$b';
+  final bases = <String>[
+    for (final d in driveLetters) ...[
+      join('$d:', 'PCL2'),
+      join('$d:', 'PCL'),
+    ],
+    ...?pclBases,
+  ];
+
+  for (final base in bases) {
+    // PCL2 在 <base>\PCL\Setup.ini；老版 PCL 直接在 <base>\Setup.ini。
+    for (final iniPath in <String>[
+      join(join(base, 'PCL'), 'Setup.ini'),
+      join(base, 'Setup.ini'),
+    ]) {
+      final ini = File(iniPath);
+      if (!ini.existsSync()) continue;
+      String content;
+      try {
+        content = ini.readAsStringSync();
+      } catch (_) {
+        continue;
+      }
+      for (final line in content.split(RegExp(r'\r?\n'))) {
+        final idx = line.indexOf(':');
+        if (idx <= 0) continue;
+        final key = line.substring(0, idx).trim();
+        if (key.toLowerCase() != 'launchfolderselect') continue;
+        var val = line.substring(idx + 1).trim();
+        if (val.isEmpty) continue;
+        // 去掉尾部分隔符。
+        while (val.endsWith('\\') || val.endsWith('/')) {
+          val = val.substring(0, val.length - 1);
+        }
+        // PCL 的 $ 相对路径基准是 Setup.ini 所在目录的父目录（即 base）。
+        // val 里是 Windows 反斜杠相对路径，统一转换分隔符。
+        final rel = val.substring(1).replaceAll('\\', sep).replaceAll('/', sep);
+        final absolute = val.startsWith(r'$')
+            ? join(base, rel)
+            : val.replaceAll('\\', sep).replaceAll('/', sep);
+        final norm = absolute.replaceAll('\\', '/').toLowerCase();
+        if (!seen.add(norm)) continue;
+        final dir = Directory(absolute);
+        if (!dir.existsSync()) continue;
+        // 确认是游戏根：含 versions/ 或 mods/ 或 PCL.ini。
+        final looksLikeRoot = Directory(join(absolute, 'versions')).existsSync() ||
+            Directory(join(absolute, 'mods')).existsSync() ||
+            File(join(absolute, 'PCL.ini')).existsSync();
+        if (!looksLikeRoot) continue;
+        out.add(PclGameRoot(
+          path: absolute,
+          label: 'PCL 当前使用',
+          instanceCount: _countVersions(absolute, sep),
+          hasMods: _hasMods(absolute, sep),
+        ));
+      }
+    }
+  }
+  return out;
 }
 
 /// 扫描 PCL2 / PCL / 官方默认位置的全部游戏根候选，按版本数降序、去重。
@@ -104,7 +184,7 @@ List<PclGameRoot> discoverPclGameRoots({
   // PCL2 整合包独立实例：<PCL2 目录>/instances/*/{.minecraft,}。
   // 默认扫各盘符的 PCL2/PCL 目录；测试可通过 pclBases 注入。
   final bases = <String>[
-    for (final d in driveLetters) ...['$d:$sep PCL2'.replaceAll(' ', ''), '$d:$sep PCL'.replaceAll(' ', '')],
+    for (final d in driveLetters) ...[join('$d:', 'PCL2'), join('$d:', 'PCL')],
     ...?pclBases,
   ];
   for (final base in bases) {
@@ -131,6 +211,26 @@ List<PclGameRoot> discoverPclGameRoots({
     put(preferred, '当前游戏目录');
   }
 
+  // PCL 的 Setup.ini 记录了用户当前选中的游戏目录（LaunchFolderSelect），
+  // 这可能是任意自定义层级（如 D:\PCL2\蛊真人\...\.minecraft），
+  // 固定候选路径和 instances/* 扫描都发现不了。必须读配置才能定位。
+  final pclSelected = readPclSelectedGameRoot(
+    env: e,
+    drives: driveLetters,
+    pclBases: pclBases,
+  );
+  for (final sel in pclSelected) {
+    if (sel.path.isEmpty || !Directory(sel.path).existsSync()) continue;
+    final norm = sel.path.replaceAll('\\', '/').toLowerCase();
+    if (roots.containsKey(norm)) {
+      // 已由其它规则发现，升级标签为「PCL 当前使用」。
+      labels[norm] = 'PCL 当前使用';
+    } else {
+      roots[norm] = sel.path;
+      labels[norm] = 'PCL 当前使用';
+    }
+  }
+
   final out = <PclGameRoot>[];
   for (final entry in roots.entries) {
     final key = entry.key;
@@ -141,7 +241,10 @@ List<PclGameRoot> discoverPclGameRoots({
     final looksMc = dir
         .listSync()
         .any((x) => x is File && x.path.toLowerCase().endsWith('launcher_profiles.json'));
-    if (count == 0 && !looksMc) continue;
+    // PCL 当前使用的目录即使 count==0（如精简包）也保留，
+    // 否则用户会在列表里看不到自己真正在玩的目录。
+    final isPclCurrent = labels[key] == 'PCL 当前使用';
+    if (count == 0 && !looksMc && !isPclCurrent) continue;
     out.add(
       PclGameRoot(
         path: path,

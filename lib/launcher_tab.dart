@@ -43,6 +43,11 @@ import 'ui/widgets.dart';
 /// 加载器缺失弹窗的选择。
 enum _LoaderMissingChoice { cancel, launchAnyway, goInstall, install }
 
+/// 文件体检缺失弹窗的选择。
+/// 保留 PCL 的「不在启动前硬拦」哲学：永远给用户 launchAnyway 的出路，
+/// 避免「补全失败 → 无法启动」的死循环。
+enum _FilesMissingChoice { cancel, download, launchAnyway }
+
 /// 弹窗结果：选「一键安装」时带上推断出的加载器类型。
 class _LoaderMissingResult {
   final _LoaderMissingChoice choice;
@@ -215,6 +220,33 @@ class LauncherTabState extends State<LauncherTab> {
       if (found.isNotEmpty) {
         _store.minecraftDir = found.first.path;
         _store.save();
+      }
+    }
+    // 当前目录可能是「空壳」：有 libraries/mods、却没有版本 json
+    // （典型：整合包下载残留目录、或 PCL 换了游戏目录后留下的旧路径）。
+    // 此时体检/补全都会落在错误目录，导致「补了还缺」。若 PCL 自己记录了
+    // 正在使用的游戏目录且有实例，自动切过去，避免用户卡在空壳里。
+    final here = _store.minecraftDir;
+    if (here.isNotEmpty && Directory(here).existsSync()) {
+      final hereInstances = scanInstances(here);
+      if (hereInstances.isEmpty) {
+        final pclRoots = discoverPclGameRoots(preferred: here);
+        // 只认「PCL 当前使用」且确实有实例的目录，避免误切到别的空壳。
+        for (final r in pclRoots) {
+          if (r.label != 'PCL 当前使用' || r.instanceCount == 0) {
+            continue;
+          }
+          if (r.path.replaceAll('\\', '/').toLowerCase() ==
+              here.replaceAll('\\', '/').toLowerCase()) {
+            continue;
+          }
+          _store.minecraftDir = r.path;
+          _store.save();
+          widget.onLog(
+            '检测到当前游戏目录没有实例，已自动切换到 PCL 正在使用的目录：${r.path}',
+          );
+          break;
+        }
       }
     }
     await _refreshAll();
@@ -970,15 +1002,45 @@ class LauncherTabState extends State<LauncherTab> {
       }
 
       setState(() => _prepMsg = '构建启动命令…');
-      // 对齐 PCL：启动阶段不做文件体检、不弹窗、不阻断。
-      // PCL 只在安装阶段把依赖下齐，启动时直接组 classpath 交给 JVM，
-      // 真缺文件由 JVM 报错 + 崩溃分析给出精准提示。
-      // 之前的「启动前体检 → 弹窗 → 补全 → 再体检」是硬阻断死循环，
-      // 在精简包/改名 jar/版本隔离等场景会误报并卡住用户，故整体移除。
-      final plan = buildLaunchPlan(
-        _store.toSettings(inst.id, java.path),
-        checkFiles: false,
-      );
+      // 启动前体检：缺文件时弹窗提示，可尝试补全；补不全也允许启动
+      // （保留 PCL 的「不硬拦」哲学，真缺文件交给 JVM 报错 + 崩溃分析）。
+      // 注意：根因「游戏目录选错导致补到空壳目录」已在 _bootstrap 修复，
+      // 正常不会误报；这里只是兜底提示。
+      var plan = buildLaunchPlan(_store.toSettings(inst.id, java.path));
+      if (plan.missingFiles.isNotEmpty) {
+        final choice = await _confirmFilesMissing(
+          plan.missingFiles,
+          _store.minecraftDir,
+        );
+        if (choice == _FilesMissingChoice.cancel) return;
+        if (choice == _FilesMissingChoice.download) {
+          setState(() => _prepMsg = '补全缺失文件…');
+          final (fixed, errors) = await repairInstance(
+            _store.minecraftDir,
+            inst.id,
+            DownloadSource(useMirror: _store.downloadMirror == 'bmclapi'),
+            onProgress: (p) =>
+                setState(() => _prepMsg = '${p.stage}：${p.message}'),
+          );
+          plan = buildLaunchPlan(_store.toSettings(inst.id, java.path));
+          if (plan.missingFiles.isNotEmpty) {
+            // 补不全也照常启动，只把真实原因作为警告记录，绝不阻断。
+            final names = plan.missingFiles
+                .take(5)
+                .map((p) => '· ${p.split(Platform.pathSeparator).last}')
+                .join('\n');
+            final more = plan.missingFiles.length > 5 ? '\n· …' : '';
+            final reasons = errors.isEmpty
+                ? ''
+                : '\n补全失败：${errors.take(3).join('；')}';
+            widget.onWarn(
+              '补全 $fixed 个后仍提示缺 ${plan.missingFiles.length} 个文件'
+              '（已尝试启动，若真的缺文件游戏会报错）：\n'
+              '$names$more$reasons',
+            );
+          }
+        }
+      }
 
       setState(() {
         _prepMsg = '';
@@ -1196,6 +1258,75 @@ class LauncherTabState extends State<LauncherTab> {
       ),
     );
     return r ?? const _LoaderMissingResult(_LoaderMissingChoice.cancel);
+  }
+
+  /// 文件体检缺失对话框：显示真实检查目录，永远给「仍然启动」出路。
+  Future<_FilesMissingChoice> _confirmFilesMissing(
+    List<String> missing,
+    String minecraftDir,
+  ) async {
+    final r = await showDialog<_FilesMissingChoice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('启动前体检：部分文件未找到',
+            style: TextStyle(fontSize: 15)),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '体检提示下列文件不在预期位置（可能只是精简包/改名，未必真的缺）：',
+                  style: TextStyle(fontSize: 12.5, height: 1.7),
+                ),
+                const SizedBox(height: 8),
+                for (final p in missing.take(8))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      '· ${p.split(Platform.pathSeparator).last}',
+                      style: const TextStyle(fontSize: 11.5, height: 1.4),
+                    ),
+                  ),
+                if (missing.length > 8)
+                  Text('· …另有 ${missing.length - 8} 个',
+                      style: const TextStyle(fontSize: 11.5)),
+                const SizedBox(height: 12),
+                Text(
+                  '检查目录：$minecraftDir',
+                  style: const TextStyle(fontSize: 11, height: 1.5),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  '如果这不是你平时用的游戏目录，请到「设置 → 游戏目录」改正后再启动。'
+                  '也可以直接启动，真缺文件时游戏会给出具体报错。',
+                  style: TextStyle(fontSize: 11, height: 1.5),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(ctx, _FilesMissingChoice.cancel),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(ctx, _FilesMissingChoice.launchAnyway),
+            child: const Text('仍然启动'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, _FilesMissingChoice.download),
+            child: const Text('尝试补全'),
+          ),
+        ],
+      ),
+    );
+    return r ?? _FilesMissingChoice.cancel;
   }
 
   Future<bool> _confirm(String title, String content) async {
