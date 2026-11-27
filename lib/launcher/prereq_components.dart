@@ -83,7 +83,26 @@ class PrereqHint {
   final PrereqComponent component;
   final String evidence; // 命中的特征（退出码或 DLL 名），用于说明
 
-  const PrereqHint(this.component, this.evidence);
+  /// 日志里实际命中的 DLL 文件名；空表示只靠退出码推断，没有具体文件证据。
+  final List<String> matchedDlls;
+
+  const PrereqHint(
+    this.component,
+    this.evidence, {
+    this.matchedDlls = const [],
+  });
+
+  /// 需要在下载页获取的文件：命中的 DLL + 该组件的运行库安装包。
+  ///
+  /// UI 直接把这些文件列成可点击条目，用户不必自己判断该下哪个。
+  List<String> get missingFiles {
+    final out = <String>[...matchedDlls];
+    final installer = component.fileName;
+    if (installer.isNotEmpty && !out.contains(installer)) {
+      out.add(installer);
+    }
+    return out;
+  }
 }
 
 /// Windows 下「缺 DLL / DLL 位数不对」的典型退出码（按无符号值比较）。
@@ -105,7 +124,7 @@ PrereqHint? detectMissingPrereq(int exitCode, String log) {
   for (final comp in kPrereqComponents) {
     for (final dll in comp.dllHints) {
       if (lower.contains(dll)) {
-        return PrereqHint(comp, '日志中出现 $dll');
+        return PrereqHint(comp, '日志中出现 $dll', matchedDlls: [dll]);
       }
     }
   }

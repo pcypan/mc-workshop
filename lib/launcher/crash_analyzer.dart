@@ -23,6 +23,10 @@ class CrashDiagnosis {
   final String excerpt;
   /// 识别到「缺失前置组件」时给出组件信息与官方下载页，供 UI 渲染跳转按钮。
   final PrereqHint? prereq;
+
+  /// 日志里提取到的缺失前置模组 modId（供 UI 一键跳下载页搜索）。
+  final List<String> missingModIds;
+
   const CrashDiagnosis({
     required this.crashed,
     required this.headline,
@@ -30,6 +34,7 @@ class CrashDiagnosis {
     required this.keyLines,
     required this.excerpt,
     this.prereq,
+    this.missingModIds = const [],
   });
 
   static const clean = CrashDiagnosis(
@@ -122,6 +127,59 @@ final List<_Rule> _rules = [
   ),
 ];
 
+/// 平台自身提供的 modId，不作为「缺失前置模组」列给用户下载。
+const Set<String> _platformModIds = {
+  'minecraft',
+  'forge',
+  'fabric',
+  'fabricloader',
+  'fabric-loader',
+  'neoforge',
+  'quilt',
+  'quilt-loader',
+  'java',
+  'mcp',
+  'loader',
+};
+
+/// 从崩溃日志里提取明确声明为「缺失/需要」的前置模组 modId。
+///
+/// Forge/NeoForge 典型写法：`Mod ID: 'architectury', Requested by: ...`；
+/// Fabric/Quilt 常见写法：`Mod 'xxx' requires 'yyy'`。只取有明确缺失
+/// 上下文的 ID，不把日志里随便出现的 modId 都当成缺失。
+List<String> extractMissingModIds(String text) {
+  final out = <String>{};
+  void add(String? raw) {
+    if (raw == null) return;
+    final id = raw.trim().toLowerCase();
+    if (id.isEmpty || _platformModIds.contains(id)) return;
+    out.add(id);
+  }
+
+  // Forge / NeoForge 的 mandatory dependencies 段
+  final section = RegExp(
+    r'Missing or unsupported mandatory dependencies([\s\S]{0,2000})',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (section != null) {
+    for (final m in RegExp(
+      r'Mod ID:\s*["\x27]?([A-Za-z0-9_.-]+)["\x27]?',
+      caseSensitive: false,
+    ).allMatches(section.group(1)!)) {
+      add(m.group(1));
+    }
+  }
+
+  // Fabric / Quilt：requires / required mod / missing mod
+  for (final m in RegExp(
+    r'(?:requires|required\s+mod|missing\s+mod)\s*["\x27]?([A-Za-z0-9_.-]+)["\x27]?',
+    caseSensitive: false,
+  ).allMatches(text)) {
+    add(m.group(1));
+  }
+  return out.toList();
+}
+
 /// [reportPath] 为空时只看 [logTail]。
 CrashDiagnosis analyzeCrash({
   String? reportPath,
@@ -188,6 +246,7 @@ CrashDiagnosis analyzeCrash({
   }
 
   final excerpt = _excerpt(text);
+  final missingModIds = extractMissingModIds(text);
   final headline = prereq != null
       ? '启动失败：缺少前置组件 ${prereq.component.name}'
       : causes.isEmpty
@@ -201,6 +260,7 @@ CrashDiagnosis analyzeCrash({
     keyLines: keyLines,
     excerpt: excerpt,
     prereq: prereq,
+    missingModIds: missingModIds,
   );
 }
 
@@ -259,7 +319,14 @@ String buildDiagnosticReport(
     final comp = diag.prereq!.component;
     b
       ..writeln('缺失前置组件: ${comp.name}（${diag.prereq!.evidence}）')
+      ..writeln('需要下载的文件: ${diag.prereq!.missingFiles.join('、')}')
       ..writeln('官方下载页: ${comp.url}');
+  }
+  if (diag.missingModIds.isNotEmpty) {
+    b
+      ..writeln()
+      ..writeln('缺失的前置模组: ${diag.missingModIds.join('、')}')
+      ..writeln('可在软件内「资源下载」页按 modId 搜索安装。');
   }
 
   if (diag.causes.isNotEmpty) {

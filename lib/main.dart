@@ -1098,6 +1098,7 @@ class _HomePageState extends State<HomePage>
               onWarn: _warnMsg,
               onNavigate: (tab) => _goTab(tab),
               pendingModpackPath: _pendingLauncherModpackPath,
+              onSearchMod: _searchModFromHealth,
             ),
             WorkshopTab(
               key: _workshopKey,

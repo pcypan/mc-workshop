@@ -10,6 +10,9 @@ void main() {
       expect(hint!.component.id, 'vc_redist_x64');
       expect(hint.evidence, contains('0xC0000135'));
       expect(hint.component.url, startsWith('https://aka.ms/'));
+      // 没有日志证据时不编造 DLL 名，只列需要安装的运行库安装包。
+      expect(hint.matchedDlls, isEmpty);
+      expect(hint.missingFiles, ['vc_redist.x64.exe']);
     });
 
     test('有符号负退出码也能识别（-1073741515）', () {
@@ -31,6 +34,10 @@ void main() {
       );
       expect(hint!.component.id, 'vc_redist_x64');
       expect(hint.evidence, contains('msvcp140.dll'));
+      // 命中的 DLL 与安装包都列出来，供 UI 渲染成可点击的下载项。
+      expect(hint.matchedDlls, ['msvcp140.dll']);
+      expect(hint.missingFiles, contains('msvcp140.dll'));
+      expect(hint.missingFiles, contains('vc_redist.x64.exe'));
     });
 
     test('日志出现 xinput1_3.dll → DirectX', () {

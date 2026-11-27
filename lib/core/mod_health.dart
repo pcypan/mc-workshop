@@ -96,6 +96,49 @@ const Set<String> platformProvidedIds = {
   'neoforge', 'quilt', 'quilt-loader', 'java', 'mcp', 'loader',
 };
 
+/// 从 mod 文件名提取可能对应的 modId 候选。
+///
+/// 汉化后的常见形态：
+/// - `sodium_zh_cn.jar`（独立汉化产物，原版存 `sodium.jar.disabled`）
+/// - `sodium.jar`（就地汉化，元数据里仍是 `sodium`）
+/// - `fabric-api-0.91.0+1.20.1.jar`（文件名带版本号）
+///
+/// 若翻译/重写导致 jar 元数据读取失败（modId 为空），这些候选用于补足
+/// 「已安装 modId」集合，避免把实际装了的前置误报成「缺少前置」。
+/// 只取去版本后的基础名做精确匹配，不做前缀模糊，以免把
+/// `sodium-extra` 误认成 `sodium`。`.jar.disabled` 不参与候选：禁用的
+/// mod 不会被加载，被依赖时必须如实报「缺少前置」，便于定位原因。
+Set<String> modIdCandidatesFromFileName(String fileName) {
+  var name = fileName.trim();
+  // 带 .disabled 后缀 = 用户主动禁用的 mod，不生成兜底候选。
+  // 禁用的 mod 不会被游戏加载；若它是别的前置，必须照常报「缺少前置」，
+  // 否则用户禁用了前置却查不到原因。
+  if (RegExp(r'\.jar\.disabled(\.\d+)?$', caseSensitive: false).hasMatch(name)) {
+    return const <String>{};
+  }
+  name = name.replaceFirst(RegExp(r'\.jar$', caseSensitive: false), '');
+  if (name.isEmpty) return const <String>{};
+
+  final out = <String>{name.toLowerCase()};
+  // 翻译标记后缀：_zh_cn / _zh（大小写不敏感）
+  final base = name.replaceFirst(
+    RegExp(r'_zh(?:_cn)?$', caseSensitive: false),
+    '',
+  );
+  if (base.isNotEmpty && base != name) {
+    out.add(base.toLowerCase());
+  }
+  // 版本后缀：`-0.91.0+1.20.1` / `-1.20.1` / `-v1.2.3`
+  for (final stem in <String>{name, base}) {
+    final m = RegExp(r'^(.+?)-[vV]?\d[^ ]*$').firstMatch(stem);
+    final stripped = m?.group(1);
+    if (stripped != null && stripped.isNotEmpty) {
+      out.add(stripped.toLowerCase());
+    }
+  }
+  return out;
+}
+
 String _textOf(dynamic f) {
   final content = f is List<int> ? f : const <int>[];
   try {
@@ -318,6 +361,8 @@ ModHealthReport analyzeMods(
   for (final m in enabled) {
     final id = m.modId.trim().toLowerCase();
     if (id.isNotEmpty) installedIds.add(id);
+    // 翻译后的 jar 元数据可能读不到 modId；用文件名兜底，避免误报缺前置。
+    installedIds.addAll(modIdCandidatesFromFileName(m.fileName));
   }
   final reqs = requirements ?? const <String, ModRequirements>{};
   for (final m in enabled) {

@@ -84,6 +84,114 @@ void main() {
     expect(issue.detail, contains('>=9'));
   });
 
+  test('翻译后 modId 读不到时按文件名兜底，不误报缺前置', () {
+    final report = analyzeMods(
+      [
+        mod('jei', name: 'JEI'),
+        HealthMod(
+          fileName: 'architectury_zh_cn.jar',
+          path: '/mods/architectury_zh_cn.jar',
+          enabled: true,
+          modId: '', // 翻译重写后元数据读取失败
+          modName: 'Architectury',
+          loaderKind: 'Fabric',
+        ),
+      ],
+      mcVersion: '1.20.1',
+      loader: 'Fabric',
+      requirements: {
+        '/mods/jei.jar': const ModRequirements(
+          dependencies: {'architectury': '>=9'},
+        ),
+      },
+    );
+    expect(
+      report.issues.where((i) => i.kind == ModIssueKind.missingDependency),
+      isEmpty,
+    );
+  });
+
+  test('带版本号的汉化产物文件名也能兜底识别前置', () {
+    final report = analyzeMods(
+      [
+        mod('jei', name: 'JEI'),
+        HealthMod(
+          fileName: 'fabric-api-0.91.0+1.20.1_zh_cn.jar',
+          path: '/mods/fabric-api-0.91.0+1.20.1_zh_cn.jar',
+          enabled: true,
+          modId: '',
+          modName: 'Fabric API',
+          loaderKind: 'Fabric',
+        ),
+      ],
+      mcVersion: '1.20.1',
+      loader: 'Fabric',
+      requirements: {
+        '/mods/jei.jar': const ModRequirements(dependencies: {'fabric-api': '*'}),
+      },
+    );
+    expect(
+      report.issues.where((i) => i.kind == ModIssueKind.missingDependency),
+      isEmpty,
+    );
+  });
+
+  test('文件名兜底不会把 sodium-extra 误认成 sodium', () {
+    final report = analyzeMods(
+      [
+        HealthMod(
+          fileName: 'sodium-extra-1.20.1_zh_cn.jar',
+          path: '/mods/sodium-extra-1.20.1_zh_cn.jar',
+          enabled: true,
+          modId: '',
+          modName: 'Sodium Extra',
+          loaderKind: 'Fabric',
+        ),
+      ],
+      mcVersion: '1.20.1',
+      loader: 'Fabric',
+      requirements: {
+        '/mods/sodium-extra-1.20.1_zh_cn.jar': const ModRequirements(
+          dependencies: {'sodium': '*'},
+        ),
+      },
+    );
+    expect(
+      report.issues.where((i) => i.kind == ModIssueKind.missingDependency),
+      isNotEmpty,
+    );
+  });
+
+  test('.disabled 的禁用 mod 不参与兜底，前置被禁用时照常报缺失', () {
+    expect(modIdCandidatesFromFileName('architectury.jar.disabled'), isEmpty);
+    expect(modIdCandidatesFromFileName('architectury.jar.disabled.2'), isEmpty);
+
+    final report = analyzeMods(
+      [
+        mod('jei', name: 'JEI'),
+        HealthMod(
+          fileName: 'architectury.jar.disabled',
+          path: '/mods/architectury.jar.disabled',
+          enabled: false,
+          modId: 'architectury',
+          modName: 'Architectury',
+          loaderKind: 'Fabric',
+        ),
+      ],
+      mcVersion: '1.20.1',
+      loader: 'Fabric',
+      requirements: {
+        '/mods/jei.jar': const ModRequirements(
+          dependencies: {'architectury': '>=9'},
+        ),
+      },
+    );
+    expect(
+      report.issues.where((i) => i.kind == ModIssueKind.missingDependency),
+      isNotEmpty,
+    );
+  });
+
   test('平台自带依赖（minecraft/forge）不算缺前置', () {
     final report = analyzeMods(
       [mod('foo')],

@@ -80,6 +80,9 @@ class LauncherTab extends StatefulWidget {
   /// 走参数而不是外部调用 State 方法，保证首次懒加载时也能收到。
   final String? pendingModpackPath;
 
+  /// 崩溃诊断里点「去下载：modId」时带关键词跳资源下载页。
+  final void Function(String query)? onSearchMod;
+
   const LauncherTab({
     super.key,
     required this.cfg,
@@ -87,6 +90,7 @@ class LauncherTab extends StatefulWidget {
     required this.onWarn,
     this.onNavigate,
     this.pendingModpackPath,
+    this.onSearchMod,
   });
 
   @override
@@ -2047,6 +2051,7 @@ class LauncherTabState extends State<LauncherTab> {
           onRerun: quickLaunch,
           onCopyDiagnostic: _copyDiagnostic,
           onOpenUrl: _openUrl,
+          onSearchMod: widget.onSearchMod,
         ),
         MultiplayerPanel(
           c: c,

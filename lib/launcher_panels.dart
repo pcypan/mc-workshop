@@ -1612,6 +1612,9 @@ class CrashPanel extends StatelessWidget {
   /// 用系统浏览器打开前置组件下载页。
   final void Function(String url) onOpenUrl;
 
+  /// 带关键词跳到资源下载页（缺失的前置 mod 用）。
+  final void Function(String query)? onSearchMod;
+
   const CrashPanel({
     super.key,
     required this.c,
@@ -1620,6 +1623,7 @@ class CrashPanel extends StatelessWidget {
     required this.onRerun,
     required this.onCopyDiagnostic,
     required this.onOpenUrl,
+    this.onSearchMod,
   });
 
   @override
@@ -1651,6 +1655,10 @@ class CrashPanel extends StatelessWidget {
         const SizedBox(height: 10),
         if (d.prereq != null) _prereqCard(context, d.prereq!, c),
         if (d.prereq != null) const SizedBox(height: 10),
+        if (d.missingModIds.isNotEmpty) ...[
+          _missingModsCard(context, d.missingModIds, c),
+          const SizedBox(height: 10),
+        ],
         for (final cause in d.causes) ...[
           McCardBox(
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
@@ -1759,9 +1767,11 @@ class CrashPanel extends StatelessWidget {
     );
   }
 
-  /// 缺失前置组件时的醒目引导卡片：组件名 + 原因 + 一键跳转官方下载页。
+  /// 缺失运行环境时的醒目引导卡片：说清缺哪个文件、属于哪个组件、为什么缺，
+  /// 每个文件都能点，点了直接进官方下载页。
   Widget _prereqCard(BuildContext context, PrereqHint hint, McColors c) {
     final comp = hint.component;
+    final files = hint.missingFiles;
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
@@ -1778,7 +1788,7 @@ class CrashPanel extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  '缺少前置组件：${comp.name}',
+                  '缺失的运行环境：${comp.name}',
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w600,
@@ -1798,6 +1808,24 @@ class CrashPanel extends StatelessWidget {
             '识别依据：${hint.evidence}',
             style: McColors.mono.copyWith(fontSize: 10.5, color: c.muted),
           ),
+          if (files.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            const McSectionLabel('需要下载的文件（点击前往官方下载页）'),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final file in files)
+                  smallBtn(
+                    context,
+                    label: file,
+                    icon: Icons.download_outlined,
+                    onTap: () => onOpenUrl(comp.url),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -1816,6 +1844,53 @@ class CrashPanel extends StatelessWidget {
                 icon: Icons.refresh,
                 onTap: onRerun,
               ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 缺失前置模组卡片：日志里点名要求的 modId 列成按钮，带关键词跳资源下载页。
+  Widget _missingModsCard(BuildContext context, List<String> ids, McColors c) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: c.gold.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.gold.withValues(alpha: 0.30)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.extension_off_outlined, size: 17, color: c.gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '缺失的前置模组（点击去资源下载页搜索安装）',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.text,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final id in ids)
+                smallBtn(
+                  context,
+                  label: '去下载：$id',
+                  icon: Icons.download_outlined,
+                  onTap: () => onSearchMod?.call(id),
+                ),
             ],
           ),
         ],
