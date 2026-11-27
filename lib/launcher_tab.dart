@@ -30,6 +30,7 @@ import 'launcher/java_runtime.dart';
 import 'launcher/launch_plan.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/loader_missing_check.dart';
+import 'launcher/loader_version_resolver.dart';
 import 'launcher/mod_manager.dart';
 import 'launcher/modpack_registry.dart';
 import 'launcher/multiplayer.dart';
@@ -40,7 +41,15 @@ import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
 /// 加载器缺失弹窗的选择。
-enum _LoaderMissingChoice { cancel, launchAnyway, goInstall }
+enum _LoaderMissingChoice { cancel, launchAnyway, goInstall, install }
+
+/// 弹窗结果：选「一键安装」时带上推断出的加载器类型。
+class _LoaderMissingResult {
+  final _LoaderMissingChoice choice;
+  final LoaderSuggestion? suggestion;
+
+  const _LoaderMissingResult(this.choice, [this.suggestion]);
+}
 
 /// 加载器名中文化显示（不改底层数据，仅用于界面文案）。
 String zhLoader(String loader) {
@@ -905,6 +914,7 @@ class LauncherTabState extends State<LauncherTab> {
       return;
     }
     if (_preparing) return;
+    var restartLaunch = false;
     setState(() {
       _preparing = true;
       _diag = null;
@@ -938,11 +948,22 @@ class LauncherTabState extends State<LauncherTab> {
       // 启动前体检：有 mod 但版本是原版/OptiFine → mod 不会生效，先问用户。
       final missing = detectLoaderMissing(inst);
       if (missing != null) {
-        final choice = await _confirmLoaderMissing(missing);
-        if (choice == _LoaderMissingChoice.cancel) return;
-        if (choice == _LoaderMissingChoice.goInstall) {
+        setState(() => _prepMsg = '分析 mod 所需的加载器…');
+        final hints = await _loaderHintsFor(inst);
+        final suggestions = suggestLoaders(hints);
+        final result = await _confirmLoaderMissing(missing, suggestions);
+        if (result.choice == _LoaderMissingChoice.cancel) return;
+        if (result.choice == _LoaderMissingChoice.goInstall) {
           widget.onLog('已取消启动，请为 Minecraft ${inst.mcVersion} 安装加载器后再启动');
           if (mounted) setState(() => _sub = 3);
+          return;
+        }
+        if (result.choice == _LoaderMissingChoice.install &&
+            result.suggestion != null) {
+          final ok = await _installSuggestedLoader(inst, java, result.suggestion!);
+          if (!ok) return;
+          // 装完已自动切换到新版本；等 finally 清掉 _preparing 后重新走启动。
+          restartLaunch = true;
           return;
         }
         widget.onWarn('已忽略加载器缺失提示，本次启动 mod 可能不生效');
@@ -1010,6 +1031,92 @@ class LauncherTabState extends State<LauncherTab> {
       widget.onWarn('启动失败：$e');
     } finally {
       if (mounted) setState(() => _preparing = false);
+      if (restartLaunch) unawaited(_launch());
+    }
+  }
+
+  /// 扫描当前实例的 mods 目录，收集每个已启用 mod 的加载器线索。
+  Future<List<ModLoaderHint>> _loaderHintsFor(InstanceInfo inst) async {
+    final dir = modsDirFor(_store.minecraftDir, inst);
+    if (!Directory(dir).existsSync()) return const [];
+    try {
+      final mods = await loadModsInIsolate(dir);
+      return [
+        for (final m in mods)
+          if (m.enabled) ModLoaderHint(m.loaderKind, m.displayName),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 按推断出的加载器类型直接下载安装，并切换到新版本。
+  Future<bool> _installSuggestedLoader(
+    InstanceInfo inst,
+    JavaInfo java,
+    LoaderSuggestion suggestion,
+  ) async {
+    try {
+      final source = DownloadSource(
+        useMirror: _store.downloadMirror == 'bmclapi',
+      );
+      void progress(DownloadTaskProgress p) {
+        if (mounted) setState(() => _prepMsg = '${p.stage}：${p.message}');
+      }
+
+      setState(() => _prepMsg = '下载 ${suggestion.label} 加载器…');
+      late final String newId;
+      if (suggestion.kind == ModLoaderKind.fabric ||
+          suggestion.kind == ModLoaderKind.quilt) {
+        newId = await installFabricLike(
+          _store.minecraftDir,
+          mcVersion: inst.mcVersion,
+          quilt: suggestion.kind == ModLoaderKind.quilt,
+          source: source,
+          onProgress: progress,
+        );
+      } else {
+        final version = await resolveLoaderVersion(
+          suggestion.kind,
+          inst.mcVersion,
+        );
+        if (version == null) {
+          widget.onWarn(
+            '没能自动找到适配 Minecraft ${inst.mcVersion} 的 ${suggestion.label} 版本，'
+            '请在安装页手动选择',
+          );
+          if (mounted) setState(() => _sub = 3);
+          return false;
+        }
+        newId = await installForgeLike(
+          _store.minecraftDir,
+          mcVersion: inst.mcVersion,
+          loaderVersion: version,
+          javaPath: java.path,
+          neoForge: suggestion.kind == ModLoaderKind.neoForge,
+          source: source,
+          onProgress: progress,
+        );
+      }
+
+      _store.selectedVersion = newId;
+      await _refreshAll();
+      widget.onLog('已安装 ${suggestion.label} 加载器：$newId，并切换到该版本');
+      final oldModsDir = modsDirFor(_store.minecraftDir, inst);
+      final newInst = _instances.where((e) => e.id == newId).firstOrNull;
+      final newModsDir = newInst == null
+          ? ''
+          : modsDirFor(_store.minecraftDir, newInst);
+      if (newModsDir.isNotEmpty && newModsDir != oldModsDir) {
+        widget.onWarn(
+          'mod 原来放在版本专用目录（$oldModsDir），新加载器版本不会读取。'
+          '请把 mods 移到 .minecraft/mods 后再启动。',
+        );
+      }
+      return true;
+    } catch (e) {
+      widget.onWarn('安装 ${suggestion.label} 失败：$e');
+      return false;
     }
   }
 
@@ -1020,38 +1127,90 @@ class LauncherTabState extends State<LauncherTab> {
     widget.onLog('已请求结束游戏进程');
   }
 
-  /// 加载器缺失弹窗的选择：取消启动 / 仍然启动 / 去装加载器。
-  Future<_LoaderMissingChoice> _confirmLoaderMissing(
+  /// 加载器缺失弹窗：按 mod 类型给出一键安装入口，仍可取消/忽略/手动安装。
+  Future<_LoaderMissingResult> _confirmLoaderMissing(
     LoaderMissingIssue issue,
+    List<LoaderSuggestion> suggestions,
   ) async {
-    final r = await showDialog<_LoaderMissingChoice>(
+    final r = await showDialog<_LoaderMissingResult>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('启动前体检：mod 不会生效',
             style: TextStyle(fontSize: 15)),
-        content: Text(
-          '${issue.reason}\n\n${issue.advice}\n\n'
-          '仍要继续启动吗？',
-          style: const TextStyle(fontSize: 12.5, height: 1.7),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${issue.reason}\n\n${issue.advice}',
+                  style: const TextStyle(fontSize: 12.5, height: 1.7),
+                ),
+                if (suggestions.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const Text(
+                    '检测到 mod 需要的加载器：',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final s in suggestions.take(3)) ...[
+                    Text(
+                      '${s.label} × ${s.count}${s.examples.isEmpty ? '' : "（${s.examples.join('、')}）"}',
+                      style: const TextStyle(fontSize: 11.5, height: 1.5),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: () => Navigator.pop(
+                          ctx,
+                          _LoaderMissingResult(
+                            _LoaderMissingChoice.install,
+                            s,
+                          ),
+                        ),
+                        icon: const Icon(Icons.download_outlined, size: 15),
+                        label: Text('一键安装 ${s.label}'),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ],
+                const Text(
+                  '安装后会自动切换到新版本并继续启动；也可取消后手动选择。',
+                  style: TextStyle(fontSize: 11, height: 1.5),
+                ),
+              ],
+            ),
+          ),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, _LoaderMissingChoice.cancel),
+            onPressed: () =>
+                Navigator.pop(ctx, const _LoaderMissingResult(_LoaderMissingChoice.cancel)),
             child: const Text('取消'),
           ),
           TextButton(
-            onPressed: () =>
-                Navigator.pop(ctx, _LoaderMissingChoice.launchAnyway),
+            onPressed: () => Navigator.pop(
+              ctx,
+              const _LoaderMissingResult(_LoaderMissingChoice.launchAnyway),
+            ),
             child: const Text('仍然启动'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, _LoaderMissingChoice.goInstall),
-            child: const Text('去装加载器'),
-          ),
+          if (suggestions.isEmpty)
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                ctx,
+                const _LoaderMissingResult(_LoaderMissingChoice.goInstall),
+              ),
+              child: const Text('去装加载器'),
+            ),
         ],
       ),
     );
-    return r ?? _LoaderMissingChoice.cancel;
+    return r ?? const _LoaderMissingResult(_LoaderMissingChoice.cancel);
   }
 
   Future<bool> _confirm(String title, String content) async {

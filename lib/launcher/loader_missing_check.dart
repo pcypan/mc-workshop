@@ -30,6 +30,109 @@ class LoaderMissingIssue {
   String toString() => '$reason $advice';
 }
 
+/// 从 mod 元数据推断出的加载器类型。
+enum ModLoaderKind { fabric, quilt, forge, neoForge }
+
+/// 一类加载器的识别结果与依据。
+class LoaderSuggestion {
+  final ModLoaderKind kind;
+  final int count;
+
+  /// 命中的 mod 展示名（最多 3 个），用于在弹窗里解释「为什么建议装它」。
+  final List<String> examples;
+
+  const LoaderSuggestion({
+    required this.kind,
+    required this.count,
+    this.examples = const [],
+  });
+
+  String get label => switch (kind) {
+        ModLoaderKind.fabric => 'Fabric',
+        ModLoaderKind.quilt => 'Quilt',
+        ModLoaderKind.forge => 'Forge',
+        ModLoaderKind.neoForge => '新 Forge（NeoForge）',
+      };
+
+  @override
+  String toString() => '$label × $count';
+}
+
+/// 一个已启用 mod 的加载器线索，供 [suggestLoaders] 统计。
+class ModLoaderHint {
+  final String loaderKind;
+  final String modName;
+
+  const ModLoaderHint(this.loaderKind, this.modName);
+}
+
+/// 根据已启用 mod 的加载器标识，统计需要安装哪类加载器。
+///
+/// [hints] 来自 mod 条目的 `loaderKind` 与 `displayName`（`Fabric` /
+/// `Forge` / `NeoForge` / `Quilt` / `未知`），只接受四种已知值，未知项忽略
+/// ——它们没有足够证据支撑「一键装某个加载器」，此时 UI 应回退到手动安装页。
+///
+/// 排序：数量降序；数量相同按 Fabric > NeoForge > Forge > Quilt 稳定排列，
+/// 因为 Fabric 覆盖面最广、NeoForge 兼容部分 Forge mod，优先推荐更通用者。
+List<LoaderSuggestion> suggestLoaders(Iterable<ModLoaderHint> hints) {
+  const order = [
+    ModLoaderKind.fabric,
+    ModLoaderKind.neoForge,
+    ModLoaderKind.forge,
+    ModLoaderKind.quilt,
+  ];
+  final counts = <ModLoaderKind, int>{};
+  final examples = <ModLoaderKind, List<String>>{};
+  for (final kind in order) {
+    counts[kind] = 0;
+    examples[kind] = <String>[];
+  }
+  for (final hint in hints) {
+    final k = _parseLoaderKind(hint.loaderKind);
+    if (k == null) continue;
+    counts[k] = counts[k]! + 1;
+    if (examples[k]!.length < 3 && hint.modName.trim().isNotEmpty) {
+      examples[k]!.add(hint.modName.trim());
+    }
+  }
+  final out = <LoaderSuggestion>[];
+  for (final kind in order) {
+    final count = counts[kind]!;
+    if (count > 0) {
+      out.add(
+        LoaderSuggestion(
+          kind: kind,
+          count: count,
+          examples: List.unmodifiable(examples[kind]!),
+        ),
+      );
+    }
+  }
+  out.sort((a, b) {
+    final c = b.count.compareTo(a.count);
+    return c != 0 ? c : order.indexOf(a.kind).compareTo(order.indexOf(b.kind));
+  });
+  return out;
+}
+
+/// 把 jar 元数据里的 loaderKind 字符串归一化。
+ModLoaderKind? _parseLoaderKind(String raw) {
+  final l = raw.trim().toLowerCase().replaceAll('-', '').replaceAll('_', '');
+  switch (l) {
+    case 'fabric':
+      return ModLoaderKind.fabric;
+    case 'quilt':
+      return ModLoaderKind.quilt;
+    case 'forge':
+    case 'forge112':
+      return ModLoaderKind.forge;
+    case 'neoforge':
+      return ModLoaderKind.neoForge;
+    default:
+      return null;
+  }
+}
+
 /// 判断一个加载器标识是否等价于「无 mod 加载器」。
 ///
 /// instance.dart 的 [InstanceInfo.loader] 取值：vanilla / NeoForge / Forge /
@@ -61,7 +164,7 @@ LoaderMissingIssue? detectLoaderMissing(InstanceInfo inst) {
   return LoaderMissingIssue(
     reason: '当前选中的是 $versionLabel，但 mods 目录里有 $modWord。'
         '这类版本不会加载 mod，启动后这些 mod 全部不生效。',
-    advice: '建议先到「游戏中心 → 安装加载器」为 Minecraft ${inst.mcVersion} '
-        '装上对应的 Fabric / NeoForge / Forge 加载器，再启动游戏。',
+    advice: '启动前会按 mods 目录里的 mod 类型推断需要的加载器，'
+        '可直接一键下载对应版本；也可到「游戏中心 → 安装加载器」手动选择。',
   );
 }
