@@ -491,11 +491,16 @@ class NetTask {
   int _doneFiles = 0;
   int _failed = 0;
   bool _cancelled = false;
+  final List<String> _failedFiles = <String>[];
 
   NetTask(this.files);
 
   int get failed => _failed;
   bool get isCancelled => _cancelled;
+
+  /// 下载失败的文件路径清单，供 UI 明确告诉用户缺了什么（PCL 同款策略：
+  /// 失败不静默吞掉，列出具体文件才能重试）。
+  List<String> get failedFiles => List.unmodifiable(_failedFiles);
 
   /// [concurrency] 同时下载的文件数（PCL 用线程上限控制）。
   Future<void> run({
@@ -552,6 +557,7 @@ class NetTask {
             return;
           }
           _failed++;
+          _failedFiles.add(files[i].localPath);
         }
       }
     }

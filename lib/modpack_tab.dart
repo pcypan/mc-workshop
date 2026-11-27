@@ -319,6 +319,14 @@ class _ModpackTabState extends State<ModpackTab> {
         cancel: () => _cancelRequested,
         onFailures: (n) =>
             widget.onWarn('$n 个整合包文件下载失败，内容可能不完整'),
+        onMissing: (missing) {
+          if (missing.isEmpty) return;
+          final names = missing.take(8).map((m) => m.path).join('、');
+          widget.onWarn(
+            '整合包有 ${missing.length} 个文件缺失，重新点安装可补下：$names'
+            '${missing.length > 8 ? '…' : ''}',
+          );
+        },
       );
       if (!mounted) return;
       final seconds = (stopwatch.elapsedMilliseconds / 1000).toStringAsFixed(1);

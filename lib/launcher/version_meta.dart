@@ -405,3 +405,21 @@ class VersionJsonMissing implements Exception {
   @override
   String toString() => message;
 }
+
+/// 版本实际使用的客户端 jar id。
+/// 顺序：显式 `jar` 字段 > 自身 jar > 原版 clientVersion > 自身 id。
+///
+/// 启动体检与依赖补全必须共用这一套规则：否则体检查 A.jar、
+/// 补全却下 B.jar，就会出现「补全后仍显示缺失」。
+String resolveJarId(String mcDir, VersionMeta meta) {
+  final sep = Platform.pathSeparator;
+  bool has(String id) =>
+      File('$mcDir${sep}versions$sep$id$sep$id.jar').existsSync();
+
+  final jar = meta.jar;
+  if (jar != null && jar.isNotEmpty && has(jar)) return jar;
+  if (has(meta.id)) return meta.id;
+  final cv = meta.clientVersion;
+  if (cv != null && cv.isNotEmpty && has(cv)) return cv;
+  return jar != null && jar.isNotEmpty ? jar : meta.id;
+}

@@ -665,6 +665,17 @@ Future<String> downloadCenterFile(
   return out;
 }
 
+/// 整合包安装失败的文件信息：路径 + 失败原因，供 UI 明确告诉用户缺了什么。
+class ModpackMissingFile {
+  final String path;
+  final String reason;
+
+  const ModpackMissingFile(this.path, this.reason);
+
+  @override
+  String toString() => '$path（$reason）';
+}
+
 /// 统一整合包安装入口：按压缩包内容识别 Modrinth / CurseForge。
 ///
 /// 整合并包包页签与下载中心到这一个实现：不再靠扩展名判断（改名、
@@ -676,6 +687,7 @@ Future<(int, String)> installModpack(
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
   void Function(int failed)? onFailures,
+  void Function(List<ModpackMissingFile> missing)? onMissing,
 
   /// 已安装游戏版本的目录（通常是游戏中心的 .minecraft 根）。整合包可以
   /// 装到独立目录，但依赖的 Minecraft 版本在游戏目录里，校验要看这里。
@@ -702,6 +714,7 @@ Future<(int, String)> installModpack(
       onProgress: onProgress,
       cancel: cancel,
       onFailures: onFailures,
+      onMissing: onMissing,
       versionRoots: versionRoots,
     );
   }
@@ -712,6 +725,7 @@ Future<(int, String)> installModpack(
       onProgress: onProgress,
       cancel: cancel,
       onFailures: onFailures,
+      onMissing: onMissing,
       versionRoots: versionRoots,
     );
   }
@@ -757,6 +771,7 @@ Future<(int, String)> installMrpack(
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
   void Function(int failed)? onFailures,
+  void Function(List<ModpackMissingFile> missing)? onMissing,
   List<String> versionRoots = const [],
 }) async {
   final f = File(archivePath);
@@ -767,6 +782,7 @@ Future<(int, String)> installMrpack(
     onProgress: onProgress,
     cancel: cancel,
     onFailures: onFailures,
+    onMissing: onMissing,
     versionRoots: versionRoots,
   );
 }
@@ -777,6 +793,7 @@ Future<(int, String)> _installMrpackBytes(
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
   void Function(int failed)? onFailures,
+  void Function(List<ModpackMissingFile> missing)? onMissing,
   List<String> versionRoots = const [],
 }) async {
   final zip = ZipDecoder().decodeBytes(bytes);
@@ -799,6 +816,7 @@ Future<(int, String)> _installMrpackBytes(
 
   final rawFiles = idx['files'];
   final tasks = <NetFile>[];
+  final parseMissing = <ModpackMissingFile>[];
   if (rawFiles is List) {
     for (final e in rawFiles.whereType<Map<String, dynamic>>()) {
       final rel = '${e['path'] ?? ''}'.replaceAll('\\', '/');
@@ -811,7 +829,17 @@ Future<(int, String)> _installMrpackBytes(
       final urls = downloads is List
           ? downloads.whereType<String>().toList()
           : <String>[];
-      if (urls.isEmpty) continue;
+      if (urls.isEmpty) {
+        // PCL 同款兜底：清单没给下载地址时用 sha1 从 Modrinth 反查，
+        // 该端点 302 到真实 CDN，作为额外源交给 NetFile 自动回退。
+        // 没有哈希也没链接的文件无法补下，明确记入缺失清单，绝不静默丢弃。
+        if (sha != null && sha.isNotEmpty && sha.length == 40) {
+          urls.add('$_mrApi/version_file/$sha/download');
+        } else {
+          parseMissing.add(ModpackMissingFile(rel, '清单未提供下载地址或 SHA1'));
+          continue;
+        }
+      }
       tasks.add(
         NetFile(
           urls,
@@ -831,6 +859,12 @@ Future<(int, String)> _installMrpackBytes(
   );
   if (task.isCancelled) throw const NetCancelled();
   if (task.failed > 0) onFailures?.call(task.failed);
+  final missing = <ModpackMissingFile>[
+    ...parseMissing,
+    for (final p in task.failedFiles)
+      ModpackMissingFile(p, '所有下载源均失败或校验不通过'),
+  ];
+  if (missing.isNotEmpty) onMissing?.call(missing);
 
   var copied = 0;
   // 客户端侧同时接受 overrides/ 与 client-overrides/，忽略 server-overrides/。
@@ -857,6 +891,44 @@ Future<(int, String)> _installMrpackBytes(
   return (tasks.length - task.failed + copied, name);
 }
 
+/// 解析 CurseForge 单个 mod 的下载信息。
+///
+/// PCL 同款兜底：API 拿不到 downloadUrl 时用 fileID 手工拼 CDN 地址
+/// `edge.forgecdn.net/files/{前4位}/{后几位}/{文件名}`，fileID 位数不足则无法拼。
+/// 返回 null 表示该条目解析失败（由调用方重试并计入缺失清单），不再静默跳过。
+Future<CenterFile?> _resolveCfModFile(
+  String pid,
+  String fid, {
+  bool Function()? cancel,
+}) async {
+  try {
+    final d = await _getJson('$_cfApi/mods/$pid/files/$fid');
+    final j = d['data'];
+    if (j is! Map) return null;
+    var u = j['downloadUrl'];
+    final fileName = '${j['fileName'] ?? 'mod-$pid-$fid.jar'}';
+    if (u is! String || u.isEmpty) {
+      // CDN 目录规则：fileID 十进制字符串拆成前 4 位 + 剩余位。
+      if (fid.length > 4) {
+        u = 'https://edge.forgecdn.net/files/'
+            '${fid.substring(0, 4)}/${fid.substring(4)}/'
+            '${Uri.encodeComponent(fileName)}';
+      } else {
+        return null;
+      }
+    }
+    return CenterFile(
+      name: fileName,
+      url: u,
+      size: (j['fileLength'] as num?)?.toInt() ?? 0,
+    );
+  } catch (_) {
+    return null;
+  } finally {
+    cancel?.call();
+  }
+}
+
 /// 安装 CurseForge 整合包（manifest.zip）：按 projectID/fileID 解析下载地址。
 Future<(int, String)> installCurseforgePack(
   String archivePath,
@@ -864,6 +936,7 @@ Future<(int, String)> installCurseforgePack(
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
   void Function(int failed)? onFailures,
+  void Function(List<ModpackMissingFile> missing)? onMissing,
   List<String> versionRoots = const [],
 }) async {
   final f = File(archivePath);
@@ -874,6 +947,7 @@ Future<(int, String)> installCurseforgePack(
     onProgress: onProgress,
     cancel: cancel,
     onFailures: onFailures,
+    onMissing: onMissing,
     versionRoots: versionRoots,
   );
 }
@@ -884,6 +958,7 @@ Future<(int, String)> _installCurseforgeBytes(
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
   void Function(int failed)? onFailures,
+  void Function(List<ModpackMissingFile> missing)? onMissing,
   List<String> versionRoots = const [],
 }) async {
   final zip = ZipDecoder().decodeBytes(bytes);
@@ -910,42 +985,56 @@ Future<(int, String)> _installCurseforgeBytes(
   final modsDir = '$mcDir${Platform.pathSeparator}mods';
   if (!Directory(modsDir).existsSync()) Directory(modsDir).createSync(recursive: true);
   final files = <CenterFile>[];
+  final parseMissing = <ModpackMissingFile>[];
   if (raw is List) {
-    for (final e in raw.whereType<Map<String, dynamic>>()) {
+    final entries = raw.whereType<Map<String, dynamic>>().toList();
+    // 与 PCL 等价的容错：逐个解析（镜像没有批量端点），失败的条目重试一轮；
+    // 仍失败或拿不到下载地址的，明确记入缺失清单，绝不静默吞掉。
+    final unresolved = <Map<String, dynamic>>[];
+    for (final e in entries) {
       final pid = e['projectID'];
       final fid = e['fileID'];
-      if (pid == null || fid == null) continue;
-      try {
-        final d = await _getJson('$_cfApi/mods/$pid/files/$fid');
-        final j = d['data'];
-        if (j is! Map) continue;
-        final u = j['downloadUrl'];
-        if (u is! String || u.isEmpty) continue;
-        files.add(
-          CenterFile(
-            name: '${j['fileName'] ?? 'mod-$pid-$fid.jar'}',
-            url: u,
-            size: (j['fileLength'] as num?)?.toInt() ?? 0,
-          ),
-        );
-      } catch (_) {
-        // 单个模组解析失败不中断整个包。
+      if (pid == null || fid == null) {
+        parseMissing.add(ModpackMissingFile('projectID=$pid/fileID=$fid', '清单缺少 ID'));
+        continue;
       }
-      if (cancel?.call() == true) throw const NetCancelled();
+      final parsed = await _resolveCfModFile('$pid', '$fid', cancel: cancel);
+      if (parsed != null) {
+        files.add(parsed);
+      } else {
+        unresolved.add(e);
+      }
+    }
+    // 第二轮重试：网络抖动/限流导致的失败通常在这一轮恢复。
+    for (final e in unresolved) {
+      final d = await _resolveCfModFile('${e['projectID']}', '${e['fileID']}', cancel: cancel);
+      if (d != null) {
+        files.add(d);
+      } else {
+        parseMissing.add(
+          ModpackMissingFile('mod-${e['projectID']}-${e['fileID']}', '解析下载地址失败（已重试）'),
+        );
+      }
     }
   }
   final tasks = <NetFile>[];
   for (final f in files) {
     final name = f.name.split(RegExp(r'[\\/]')).last;
     final out = safeModpackTarget(modsDir, name);
-    if (out == null) continue;
+    if (out == null) {
+      parseMissing.add(ModpackMissingFile(name, '非法文件名'));
+      continue;
+    }
+    final urls = <String>[];
     final mirrored = f.url
         .replaceFirst('https://edge.forgecdn.net', _cfMirror)
         .replaceFirst('https://media.forgecdn.net', _cfMirror)
         .replaceFirst('https://mediafilez.forgecdn.net', _cfMirror);
+    if (mirrored != f.url) urls.add(mirrored);
+    urls.add(f.url);
     tasks.add(
       NetFile(
-        mirrored == f.url ? [f.url] : [mirrored, f.url],
+        urls,
         out,
         checker: FileChecker(actualSize: f.size),
       ),
@@ -955,6 +1044,12 @@ Future<(int, String)> _installCurseforgeBytes(
   await task.run(onProgress: onProgress, cancel: cancel);
   if (task.isCancelled) throw const NetCancelled();
   if (task.failed > 0) onFailures?.call(task.failed);
+  final missing = <ModpackMissingFile>[
+    ...parseMissing,
+    for (final p in task.failedFiles)
+      ModpackMissingFile(p.split(RegExp(r'[\\/]')).last, '所有下载源均失败'),
+  ];
+  if (missing.isNotEmpty) onMissing?.call(missing);
 
   // manifest 里 overrides 可写成 "overrides/sub"：整段都是包内前缀，
   // 剥掉它之后才是相对游戏根目录的路径（旧实现 replaceAll('/', '') 是错的）。

@@ -204,7 +204,7 @@ LaunchPlan buildLaunchPlan(
   }
 
   // ---- 2) 客户端 jar ----
-  final jarId = _resolveJarId(mcDir, meta);
+  final jarId = resolveJarId(mcDir, meta);
   final clientJar = '$versionsDir$sep$jarId$sep$jarId.jar';
   if (checkFiles && !File(clientJar).existsSync()) addMissing(clientJar);
   if (jarId != s.versionId) {
@@ -342,21 +342,6 @@ LaunchPlan buildLaunchPlan(
     warnings: warnings,
     nativeExtractions: natives,
   );
-}
-
-/// 版本实际使用的客户端 jar id。
-/// 顺序：显式 `jar` 字段 > 自身 jar > 原版 clientVersion > 自身 id。
-String _resolveJarId(String mcDir, VersionMeta meta) {
-  final sep = Platform.pathSeparator;
-  bool has(String id) =>
-      File('$mcDir${sep}versions$sep$id$sep$id.jar').existsSync();
-
-  final jar = meta.jar;
-  if (jar != null && jar.isNotEmpty && has(jar)) return jar;
-  if (has(meta.id)) return meta.id;
-  final cv = meta.clientVersion;
-  if (cv != null && cv.isNotEmpty && has(cv)) return cv;
-  return jar != null && jar.isNotEmpty ? jar : meta.id;
 }
 
 /// 旧式 natives 的 Maven 路径兜底（json 缺 classifiers.path 时）。

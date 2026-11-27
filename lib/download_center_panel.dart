@@ -1133,6 +1133,14 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         },
         cancel: () => _cancelRequested,
         onFailures: (n) => widget.onWarn('$n 个整合包文件下载失败，内容可能不完整'),
+        onMissing: (missing) {
+          if (missing.isEmpty) return;
+          final names = missing.take(8).map((m) => m.path).join('、');
+          widget.onWarn(
+            '整合包有 ${missing.length} 个文件缺失，可点「安装整合包」重试补下：$names'
+            '${missing.length > 8 ? '…' : ''}',
+          );
+        },
       );
       if (!mounted) return;
       final srcLabel = switch (result.source) {

@@ -19,6 +19,7 @@ import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/mod_manager.dart';
 import 'launcher/prereq_components.dart';
+import 'launcher/mod_center.dart' show ModpackMissingFile;
 import 'launcher/selfcontained_modpack.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -938,6 +939,9 @@ class _InstallPanelState extends State<InstallPanel> {
   // 从整合包汉化页带入的安装任务状态（与原版/加载器安装互相独立）。
   bool _modpackBusy = false;
   String _modpackMsg = '';
+  /// 上次安装缺失的文件清单：安装完明确列出缺了什么，并提供重试入口。
+  List<ModpackMissingFile> _lastMissing = const [];
+  String _lastPackPath = '';
 
   /// 整合包安装目录（面板内自选，空 = 用设置页/默认安装路径）。
   String _modpackInstallDir = '';
@@ -1061,6 +1065,8 @@ class _InstallPanelState extends State<InstallPanel> {
     setState(() {
       _modpackBusy = true;
       _modpackMsg = '正在安装…';
+      _lastMissing = const [];
+      _lastPackPath = path;
     });
     try {
       // 本地游戏根：版本管理的 .minecraft + 游戏库里已收录的各 root，用于
@@ -1086,6 +1092,9 @@ class _InstallPanelState extends State<InstallPanel> {
         },
         onFailures: (n) =>
             widget.onWarn('$n 个整合包文件下载失败，内容可能不完整'),
+        onMissing: (missing) {
+          if (mounted) setState(() => _lastMissing = missing);
+        },
       );
       if (!mounted) return;
       final srcLabel = switch (result.source) {
@@ -1095,10 +1104,15 @@ class _InstallPanelState extends State<InstallPanel> {
         GameRootSource.downloaded => '已下载原版+加载器',
       };
       setState(() =>
-          _modpackMsg = '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）');
+          _modpackMsg = '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）'
+              '${_lastMissing.isEmpty ? '' : '，缺 ${_lastMissing.length} 个'}');
       widget.onLog(
         '整合包 ${result.name} 已安装 ${result.fileCount} 个文件 → ${result.targetDir}（$srcLabel）',
       );
+      if (_lastMissing.isNotEmpty) {
+        widget.onWarn('整合包有 ${_lastMissing.length} 个文件缺失，游戏内可能少 mod');
+        _showMissingDialog(result.name);
+      }
       // 登记到版本管理：用带版本的同名子目录，条目才可直接启动。
       widget.onModpackInstalled?.call(result.targetDir, result.name);
       widget.onInstalled();
@@ -1108,6 +1122,71 @@ class _InstallPanelState extends State<InstallPanel> {
       widget.onWarn('整合包安装失败：$e');
     } finally {
       if (mounted) setState(() => _modpackBusy = false);
+    }
+  }
+
+  /// 安装完列出缺失文件（PCL 同款：不静默、告诉用户缺了谁），并提供重试入口。
+  Future<void> _showMissingDialog(String packName) async {
+    final missing = _lastMissing;
+    if (missing.isEmpty || !mounted) return;
+    final retry = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('整合包缺少文件', style: TextStyle(fontSize: 15)),
+        content: SizedBox(
+          width: 460,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '$packName 有 ${missing.length} 个文件没装上，游戏内可能少 mod：',
+                style: const TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final m in missing.take(40))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 3),
+                          child: Text(
+                            '· ${m.path} · ${m.reason}',
+                            style: const TextStyle(fontSize: 11, height: 1.5),
+                          ),
+                        ),
+                      if (missing.length > 40)
+                        Text('… 还有 ${missing.length - 40} 个',
+                            style: const TextStyle(fontSize: 11)),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              const Text(
+                '重试只会补下缺失文件，已装好的不会重复下载。',
+                style: TextStyle(fontSize: 11),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('知道了'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('重试安装'),
+          ),
+        ],
+      ),
+    );
+    if (retry == true && _lastPackPath.isNotEmpty && mounted) {
+      await _installModpackAt(_lastPackPath);
     }
   }
 
@@ -1236,6 +1315,10 @@ class _InstallPanelState extends State<InstallPanel> {
       _append(
         '✓ 补全 $fixed 个依赖${errors.isEmpty ? '' : '，${errors.length} 个失败'}',
       );
+      for (final e in errors.take(5)) {
+        _append('  · $e');
+      }
+      if (errors.length > 5) _append('  · …另有 ${errors.length - 5} 条');
       widget.onInstalled();
     }, '补全依赖');
   }

@@ -1,0 +1,176 @@
+/// 启动前「缺失文件 → 自动补全」回归：补全范围必须与 buildLaunchPlan 一致。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/launcher/downloader.dart';
+
+const _id = '1.20.1-test';
+
+Directory _mcDir() => Directory.systemTemp.createTempSync('mcw_repair_');
+
+Map<String, dynamic> _versionJson({bool assetIndexUrl = true}) => {
+  'id': _id,
+  'type': 'release',
+  'mainClass': 'net.minecraft.client.main.Main',
+  'assets': '1.20',
+  'assetIndex': {
+    'id': '1.20',
+    if (assetIndexUrl) 'url': 'https://example.com/1.20.json',
+    'size': 100,
+    'sha1': '0' * 40,
+  },
+  'downloads': {
+    'client': {
+      'url': 'https://example.com/client.jar',
+      'size': 200,
+      'sha1': '1' * 40,
+    },
+  },
+  'libraries': [
+    {
+      'name': 'com.example:lib:1.0',
+      'downloads': {
+        'artifact': {
+          'path': 'com/example/lib/1.0/lib-1.0.jar',
+          'url': 'https://example.com/lib.jar',
+          'size': 10,
+          'sha1': '2' * 40,
+        },
+      },
+    },
+    // 没有 downloads.url：必须按 Maven 坐标拼地址，不能静默跳过。
+    {'name': 'net.fabricmc:fabric-loader:0.15.0'},
+    {
+      'name': 'org.lwjgl.lwjgl:lwjgl:2.9.3',
+      'natives': {'windows': 'natives-windows'},
+      'downloads': {
+        'classifiers': {
+          'natives-windows': {
+            'path': 'org/lwjgl/lwjgl/2.9.3/lwjgl-2.9.3-natives-windows.jar',
+            'url': 'https://example.com/natives.jar',
+          },
+        },
+      },
+    },
+  ],
+};
+
+void _writeVersion(Directory mc, {bool assetIndexUrl = true}) {
+  final dir = Directory('${mc.path}${Platform.pathSeparator}versions$_sep$_id')
+    ..createSync(recursive: true);
+  File('${dir.path}${Platform.pathSeparator}$_id.json').writeAsStringSync(
+    jsonEncode(_versionJson(assetIndexUrl: assetIndexUrl)),
+  );
+}
+
+String get _sep => Platform.pathSeparator;
+
+void _touch(Directory mc, String rel) {
+  final f = File('${mc.path}$_sep${rel.replaceAll('/', _sep)}');
+  f.parent.createSync(recursive: true);
+  if (!f.existsSync()) f.writeAsBytesSync(const [1]);
+}
+
+void main() {
+  group('启动依赖补全范围', () {
+    test('库 / native / 客户端 jar / 资源索引四类缺失全部列出', () {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      _writeVersion(mc);
+
+      final missing = collectMissingLaunchFiles(mc.path, _id);
+      expect(missing.length, 5, reason: '2 普通库 + 1 native + jar + 索引');
+      expect(
+        missing.where((f) => f.kind == LaunchFileKind.library).length,
+        2,
+      );
+      expect(missing.where((f) => f.kind == LaunchFileKind.native).length, 1);
+      expect(
+        missing
+            .where((f) => f.kind == LaunchFileKind.clientJar)
+            .single
+            .label,
+        '$_id.jar',
+      );
+      expect(
+        missing
+            .where((f) => f.kind == LaunchFileKind.assetIndex)
+            .single
+            .label,
+        '1.20.json',
+      );
+    });
+
+    test('无 downloads.url 的库按 Maven 坐标拼出可用地址', () {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      _writeVersion(mc);
+
+      final fabric = collectMissingLaunchFiles(mc.path, _id).singleWhere(
+        (f) => f.path.contains('fabric-loader'),
+      );
+      expect(
+        fabric.url,
+        'https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.15.0/'
+        'fabric-loader-0.15.0.jar',
+      );
+    });
+
+    test('已存在的库不再列为缺失，补全清单只看磁盘', () {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      _writeVersion(mc);
+      _touch(mc, 'libraries/com/example/lib/1.0/lib-1.0.jar');
+      _touch(mc, 'libraries/net/fabricmc/fabric-loader/0.15.0/fabric-loader-0.15.0.jar');
+
+      final missing = collectMissingLaunchFiles(mc.path, _id);
+      expect(missing.where((f) => f.kind == LaunchFileKind.library), isEmpty);
+      expect(missing.length, 3); // native + jar + 索引
+    });
+
+    test('四类文件齐全时不再提示缺失（点下载后不会重复弹窗）', () {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      _writeVersion(mc);
+      for (final rel in [
+        'libraries/com/example/lib/1.0/lib-1.0.jar',
+        'libraries/net/fabricmc/fabric-loader/0.15.0/fabric-loader-0.15.0.jar',
+        'libraries/org/lwjgl/lwjgl/2.9.3/lwjgl-2.9.3-natives-windows.jar',
+        'versions/$_id/$_id.jar',
+        'assets/indexes/1.20.json',
+      ]) {
+        _touch(mc, rel);
+      }
+
+      expect(collectMissingLaunchFiles(mc.path, _id), isEmpty);
+    });
+
+    test('资源索引没有下载地址时计入失败清单，不静默跳过', () async {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      _writeVersion(mc, assetIndexUrl: false);
+      // 除索引外全部补齐，且 meta.assetIndexUrl 为空 → 唯一缺项无下载地址。
+      for (final rel in [
+        'libraries/com/example/lib/1.0/lib-1.0.jar',
+        'libraries/net/fabricmc/fabric-loader/0.15.0/fabric-loader-0.15.0.jar',
+        'libraries/org/lwjgl/lwjgl/2.9.3/lwjgl-2.9.3-natives-windows.jar',
+        'versions/$_id/$_id.jar',
+      ]) {
+        _touch(mc, rel);
+      }
+
+      final (done, errors) = await repairInstance(
+        mc.path,
+        _id,
+        const DownloadSource(useMirror: false),
+      );
+      expect(done, 0);
+      expect(errors, hasLength(1));
+      expect(errors.single, contains('1.20.json'));
+      expect(errors.single, contains('没有可下载地址'));
+    });
+  });
+}

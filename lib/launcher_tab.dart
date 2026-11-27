@@ -980,7 +980,7 @@ class LauncherTabState extends State<LauncherTab> {
         );
         if (!ok) return;
         setState(() => _prepMsg = '补全缺失文件…');
-        await repairInstance(
+        final (fixed, errors) = await repairInstance(
           _store.minecraftDir,
           inst.id,
           DownloadSource(useMirror: _store.downloadMirror == 'bmclapi'),
@@ -989,7 +989,21 @@ class LauncherTabState extends State<LauncherTab> {
         );
         plan = buildLaunchPlan(_store.toSettings(inst.id, java.path));
         if (!plan.ready) {
-          widget.onWarn('补全后仍缺 ${plan.missingFiles.length} 个文件，无法启动');
+          // 列出真正还缺谁、为什么没补下来，别只给一个模糊数字。
+          final names = plan.missingFiles
+              .take(5)
+              .map((p) => '· ${p.split(Platform.pathSeparator).last}')
+              .join('\n');
+          final more = plan.missingFiles.length > 5 ? '\n· …' : '';
+          final reasons = errors.isEmpty
+              ? ''
+              : '\n\n补全失败原因：\n'
+                  '${errors.take(3).map((e) => '· $e').join('\n')}';
+          widget.onWarn(
+            '补全 $fixed 个文件后仍缺 ${plan.missingFiles.length} 个，无法启动：\n'
+            '$names$more$reasons\n\n'
+            '可到「游戏中心 → 安装原版/加载器」重装 ${inst.mcVersion} 后重试。',
+          );
           setState(() => _sub = 3);
           return;
         }

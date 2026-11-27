@@ -21,7 +21,7 @@ import 'package:archive/archive.dart';
 import '../core/modpack.dart' show safeModpackTarget;
 import 'downloader.dart';
 import 'instance.dart';
-import 'mod_center.dart';
+import 'mod_center.dart' show ModpackMissingFile, installModpack;
 import 'net_engine.dart';
 
 /// 游戏根的来源，写进日志/提示，便于用户理解这次是"复制"还是"下载"。
@@ -309,6 +309,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
   void Function(int failed)? onFailures,
+  void Function(List<ModpackMissingFile> missing)? onMissing,
   StageReporter? onStage,
 }) async {
   final req = readPackRequirement(archivePath);
@@ -415,6 +416,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
     onProgress: onProgress,
     cancel: cancel,
     onFailures: onFailures,
+    onMissing: onMissing,
   );
   report('完成', 1, 1, '已安装 $name → ${_baseName(target)}');
   return SelfContainedResult(
