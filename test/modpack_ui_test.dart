@@ -38,7 +38,9 @@ void main() {
     expect(find.text('整合包汉化'), findsOneWidget);
     expect(find.text('安装到游戏实例'), findsOneWidget);
     expect(find.text('一键汉化工作流'), findsOneWidget);
-    // 三步一键：解析 / 汉化 / 重打包，未解包时后两步按钮禁用但文案可见。
+    // 放入即一键汉化：单按钮流水线入口，未选包时禁用但文案可见。
+    expect(find.textContaining('一键汉化并打包'), findsWidgets);
+    // 手动三步（进阶）保留：解析 / 汉化 / 重打包文案仍可见。
     expect(find.textContaining('解析目录'), findsWidgets);
     expect(find.textContaining('一键汉化'), findsWidgets);
     expect(find.textContaining('一键重打包'), findsWidgets);

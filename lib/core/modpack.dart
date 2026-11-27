@@ -8,7 +8,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:archive/archive.dart';
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 
@@ -248,20 +247,28 @@ ModpackInfo detectModpack(String path) {
     );
   }
 
-  // 文件：判断是否 zip
-  List<String> names = const [];
+  // 文件：判断是否 zip。
+  // 用 InputFileStream 流式解码而非 readAsBytesSync + decodeBytes：后者会把
+  // 整包读进内存再复制一份解码，几百 MB 的整合包极易 OOM / 卡死，是用户
+  // 反馈「zip 解析不了」的主因。流式解码只读中央目录，内存占用与包大小无关。
+  Archive archive;
   try {
-    final input = ZipDecoder().decodeBytes(File(path).readAsBytesSync());
-    names = input.map((f) => f.name).toList();
+    final input = InputFileStream(path);
+    try {
+      archive = ZipDecoder().decodeBuffer(input);
+    } finally {
+      input.close();
+    }
   } catch (_) {
     return ModpackInfo(
       ok: false,
       kind: ModpackKind.unknown,
       path: path,
       name: basename,
-      error: '不是 zip 压缩包（.mrpack / .zip）',
+      error: '不是有效的 zip 压缩包（.mrpack / .zip）',
     );
   }
+  final names = archive.files.map((f) => f.name).toList();
 
   final low = {for (final n in names) n.toLowerCase(): n};
   if (low.containsKey(mrpackIndex)) {
@@ -283,7 +290,9 @@ ModpackInfo detectModpack(String path) {
       error: '整合包索引 modrinth.index.json 无法解析',
     );
   }
-  final meta = _metaFromIndex(index, kind);
+  final meta = kind == ModpackKind.zip
+      ? _plainZipMeta(names, basename)
+      : _metaFromIndex(index, kind);
   return ModpackInfo(
     ok: true,
     kind: kind,
@@ -300,16 +309,60 @@ ModpackInfo detectModpack(String path) {
 }
 
 Map<String, dynamic>? _zipReadJson(String path, String entry) {
+  InputFileStream? input;
   try {
-    final input = ZipDecoder().decodeBytes(File(path).readAsBytesSync());
-    for (final f in input) {
+    input = InputFileStream(path);
+    final archive = ZipDecoder().decodeBuffer(input);
+    for (final f in archive.files) {
       if (f.name == entry) {
-        final obj = jsonDecode(utf8.decode(f.content as List<int>));
+        final raw = f.content;
+        if (raw is! List<int>) continue;
+        final obj = jsonDecode(utf8.decode(raw, allowMalformed: true));
         if (obj is Map<String, dynamic>) return obj;
       }
     }
-  } catch (_) {}
+  } catch (_) {
+  } finally {
+    try {
+      input?.close();
+    } catch (_) {}
+  }
   return null;
+}
+
+/// 普通 zip（无 mrpack / manifest 索引）：从包内文件名推断基本信息。
+///
+/// 这类包通常是玩家自己打包的「直接可玩」整合包，mods 就在 `mods/` 或
+/// `overrides/mods/` 下。之前 modCount 恒为 0，UI 显示「0 Mods」，让用户
+/// 误以为解析失败；这里数出 jar 数、取顶层目录名作为包名。
+Map<String, dynamic> _plainZipMeta(List<String> names, String basename) {
+  var jarCount = 0;
+  final topDirs = <String>{};
+  for (final raw in names) {
+    final n = raw.replaceAll('\\', '/');
+    final lower = n.toLowerCase();
+    if (lower.endsWith('.jar') &&
+        (lower.contains('/mods/') || lower.startsWith('mods/'))) {
+      jarCount++;
+    }
+    final first = n.split('/').firstWhere((s) => s.isNotEmpty, orElse: () => '');
+    if (first.isNotEmpty &&
+        !['mods', 'config', 'overrides', 'resourcepacks', 'options.txt']
+            .contains(first.toLowerCase())) {
+      topDirs.add(first);
+    }
+  }
+  var stem = basename.replaceFirst(RegExp(r'\.zip$', caseSensitive: false), '');
+  if (stem.isEmpty && topDirs.length == 1) stem = topDirs.first;
+  return {
+    'name': stem,
+    'version': '',
+    'author': '',
+    'mc_version': '',
+    'loader': '',
+    'mod_count': jarCount,
+    'summary': '',
+  };
 }
 
 /// 解包统计
@@ -345,20 +398,27 @@ class UnpackStats {
     );
   }
 
-  // zip / mrpack：解压
+  // zip / mrpack：流式解压。整包 readAsBytesSync + decodeBytes 会把大整合包
+  // 整体载入内存并再复制一份，几百 MB 时极易失败；InputFileStream 按需读取。
+  InputFileStream? input;
   try {
-    final input = ZipDecoder().decodeBytes(File(path).readAsBytesSync());
-    final total = input.length;
+    input = InputFileStream(path);
+    final archive = ZipDecoder().decodeBuffer(input);
+    final total = archive.files.length;
     var i = 0;
-    for (final item in input) {
+    for (final item in archive.files) {
       if (item.isFile) {
         final target = safeModpackTarget(outDir, item.name);
         if (target != null) {
           try {
-            final data = item.content as List<int>;
-            File(target).parent.createSync(recursive: true);
-            File(target).writeAsBytesSync(data);
-            stats.files++;
+            final data = item.content;
+            if (data is List<int>) {
+              File(target).parent.createSync(recursive: true);
+              File(target).writeAsBytesSync(data);
+              stats.files++;
+            } else {
+              stats.errors++;
+            }
           } catch (_) {
             stats.errors++;
           }
@@ -369,6 +429,10 @@ class UnpackStats {
     }
   } catch (e) {
     return (null, '解压失败：$e', stats);
+  } finally {
+    try {
+      input?.close();
+    } catch (_) {}
   }
 
   // overrides 提升到根
@@ -390,6 +454,35 @@ class UnpackStats {
     msg,
     stats,
   );
+}
+
+/// 「放入即一键汉化」流水线使用的自动解包目录。
+///
+/// 固定放在数据目录下的 `modpack_work/<包名>`，不弹目录选择框。同名目录
+/// 复用（上次汉化的产物还在），换包时按包名区分互不覆盖。
+String modpackWorkDir(String dataDir, String packName) {
+  var safe = packName.trim();
+  if (safe.isEmpty) safe = 'modpack';
+  // 只保留文件系统安全字符，避免包名里的 / \ : * 等造成乱目录。
+  safe = safe.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f]'), '_');
+  if (safe.length > 80) safe = safe.substring(0, 80);
+  return '$dataDir${Platform.pathSeparator}modpack_work'
+      '${Platform.pathSeparator}$safe';
+}
+
+/// 汉化后整合包的默认输出路径（与原始包同目录，名字加 `_汉化`）。
+///
+/// 用户不必再手选保存位置；重打包产物直接可用于「安装整合包」。
+/// 保持原格式：mrpack 仍出 mrpack，普通 zip / CurseForge / 目录都出 zip。
+String modpackLocalizedOutputPath(String packPath, ModpackKind kind) {
+  final ext = kind == ModpackKind.mrpack ? 'mrpack' : 'zip';
+  final dir = File(packPath).parent.path;
+  var stem = packPath
+      .split(RegExp(r'[\\/]'))
+      .last
+      .replaceFirst(RegExp(r'\.(mrpack|zip)$', caseSensitive: false), '');
+  if (stem.isEmpty) stem = 'modpack';
+  return '$dir${Platform.pathSeparator}${stem}_汉化.$ext';
 }
 
 bool _copyDir(
