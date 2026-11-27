@@ -407,10 +407,15 @@ class VersionJsonMissing implements Exception {
 }
 
 /// 版本实际使用的客户端 jar id。
-/// 顺序：显式 `jar` 字段 > 自身 jar > 原版 clientVersion > 自身 id。
+/// 顺序：显式 `jar` 字段 > 自身 jar > 原版 clientVersion > 父版本 jar > 自身 id。
 ///
 /// 启动体检与依赖补全必须共用这一套规则：否则体检查 A.jar、
 /// 补全却下 B.jar，就会出现「补全后仍显示缺失」。
+///
+/// 父版本回退是真实场景必需的：PCL 懒人包里 Forge 子版本
+/// （如 `1.18.2-forge-40.3.0`）只有自身 json，父版本目录只有 `1.18.2.jar`
+/// 而没有 `1.18.2.json`。此时不能用子版本 id 凭空造一个 jar 说它缺失，
+/// 因为游戏本来就该用父版本的客户端 jar。
 String resolveJarId(String mcDir, VersionMeta meta) {
   final sep = Platform.pathSeparator;
   bool has(String id) =>
@@ -421,5 +426,27 @@ String resolveJarId(String mcDir, VersionMeta meta) {
   if (has(meta.id)) return meta.id;
   final cv = meta.clientVersion;
   if (cv != null && cv.isNotEmpty && has(cv)) return cv;
+  final parent = meta.inheritsFrom;
+  if (parent != null && parent.isNotEmpty && has(parent)) return parent;
   return jar != null && jar.isNotEmpty ? jar : meta.id;
+}
+
+/// 解析资源索引 id。
+///
+/// 优先用 json 声明；父版本 json 缺失时（PCL 懒人包常见），从
+/// `inheritsFrom` / 自身 id 中的 MC 版本号推断（1.18.2 → 1.18），
+/// 而不是一律回退 `legacy` —— 那会让 1.13+ 的实例找不到资源索引、
+/// 又因为没有下载地址而「点补全仍缺」。
+String resolveAssetIndexId(VersionMeta meta) {
+  final explicit = meta.assetIndexId ?? meta.assets;
+  if (explicit != null && explicit.isNotEmpty) return explicit;
+  final raw = meta.inheritsFrom ?? meta.id;
+  final m = RegExp(r'^(\d+)\.(\d+)').firstMatch(raw);
+  if (m != null) {
+    final major = int.tryParse(m.group(1)!) ?? 0;
+    final minor = int.tryParse(m.group(2)!) ?? 0;
+    // 1.6 起资源索引按大版本分组（1.6 / 1.7 / … / 1.21）；更早才是 legacy。
+    if (major == 1 && minor >= 6) return '1.$minor';
+  }
+  return 'legacy';
 }

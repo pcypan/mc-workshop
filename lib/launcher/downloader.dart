@@ -533,12 +533,12 @@ enum LaunchFileKind { library, native, clientJar, assetIndex }
 class MissingLaunchFile {
   final LaunchFileKind kind;
   final String path; // 本地绝对路径
-  final String? url; // 首选下载地址；为空表示只能提示用户手动处理
+  String? url; // 首选下载地址；为空表示只能提示用户手动处理（联网兜底时可回填）
   final int size;
   final String? hash;
   final String label;
 
-  const MissingLaunchFile({
+  MissingLaunchFile({
     required this.kind,
     required this.path,
     required this.url,
@@ -653,7 +653,7 @@ List<MissingLaunchFile> collectMissingLaunchFiles(
   }
 
   // 资源索引：旧版完全没补，是「补全后仍缺」的另一大来源。
-  final aiId = meta.assetIndexId ?? meta.assets ?? 'legacy';
+  final aiId = resolveAssetIndexId(meta);
   final aiPath = '$assetsDir${sep}indexes$sep$aiId.json';
   if (!File(aiPath).existsSync()) {
     final rawAi = meta.raw['assetIndex'];
@@ -667,6 +667,48 @@ List<MissingLaunchFile> collectMissingLaunchFiles(
       hash: ai?['sha1'] as String?,
       label: '$aiId.json',
     ));
+  }
+  return out;
+}
+
+/// 残缺 version json 没给下载地址时，从官方版本清单按 MC 版本反查。
+Future<Map<LaunchFileKind, String>> _lookupLaunchFileUrls(
+  String mcDir,
+  String versionId,
+  DownloadSource source, {
+  bool Function()? cancel,
+}) async {
+  final meta = VersionMeta.load('$mcDir${Platform.pathSeparator}versions', versionId);
+  final raw = [meta.inheritsFrom, meta.clientVersion, meta.id]
+      .whereType<String>()
+      .where((s) => s.isNotEmpty);
+  final mcVersion = raw.firstWhere(
+    (s) => RegExp(r'^\d+\.\d+').hasMatch(s),
+    orElse: () => '',
+  );
+  if (mcVersion.isEmpty) return const {};
+
+  final manifest = await fetchVersionManifest(source, cancel: cancel);
+  RemoteVersion? remote;
+  for (final v in manifest) {
+    if (v.id == mcVersion) {
+      remote = v;
+      break;
+    }
+  }
+  if (remote == null) return const {};
+
+  final json = await _getJson(source.rewrite(remote.url), cancel: cancel);
+  final out = <LaunchFileKind, String>{};
+  final d = json['downloads'];
+  if (d is Map && d['client'] is Map) {
+    final u = d['client']['url'];
+    if (u is String && u.isNotEmpty) out[LaunchFileKind.clientJar] = u;
+  }
+  final ai = json['assetIndex'];
+  if (ai is Map) {
+    final u = ai['url'];
+    if (u is String && u.isNotEmpty) out[LaunchFileKind.assetIndex] = u;
   }
   return out;
 }
@@ -685,6 +727,32 @@ Future<(int, List<String>)> repairInstance(
     onProgress?.call(const DownloadTaskProgress('补全', 1, 1, '依赖已完整'));
     return (0, const <String>[]);
   }
+
+  // 残缺 version json（PCL 整合包常见）可能既没 downloads 也没 assetIndex，
+  // 此时从官方版本清单按 MC 版本查真实下载地址，避免卡在「无法下载」。
+  final noUrl = missing.where((f) => f.url == null || f.url!.isEmpty).toList();
+  if (noUrl.isNotEmpty) {
+    onProgress?.call(
+      const DownloadTaskProgress('补全', 0, 1, '查询下载地址…'),
+    );
+    try {
+      final urls = await _lookupLaunchFileUrls(
+        mcDir,
+        versionId,
+        source,
+        cancel: cancel,
+      );
+      for (final f in noUrl) {
+        final found = urls[f.kind];
+        if (found != null) {
+          f.url = found;
+        }
+      }
+    } catch (_) {
+      // 联网查不到时保留原错误提示，不影响其余文件补全。
+    }
+  }
+
   var done = 0;
   final errors = await runPool(
     missing,

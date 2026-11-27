@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/launcher/downloader.dart';
+import 'package:mc_localizer_flutter/launcher/launch_plan.dart';
+import 'package:mc_localizer_flutter/launcher/version_meta.dart';
 
 const _id = '1.20.1-test';
 
@@ -145,6 +147,36 @@ void main() {
         _touch(mc, rel);
       }
 
+      expect(collectMissingLaunchFiles(mc.path, _id), isEmpty);
+    });
+
+    test('残缺 Forge 子版本复用父 jar、按 MC 版本推断资源索引（不再误报缺失）', () {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      // PCL 懒人包常见：Forge 子版本只有自身 json，父版本目录只有 jar。
+      final child =
+          Directory('${mc.path}${_sep}versions$_sep$_id')..createSync(recursive: true);
+      File('${child.path}$_sep$_id.json').writeAsStringSync(jsonEncode({
+        'id': _id,
+        'inheritsFrom': '1.18.2',
+        'minecraftArguments':
+            r'--version ${version_name} --assetsDir ${assets_root} --assetIndex ${assets_index_name}',
+        'libraries': [],
+      }));
+      _touch(mc, 'versions/1.18.2/1.18.2.jar');
+      _touch(mc, 'assets/indexes/1.18.json');
+
+      final meta = VersionMeta.load('${mc.path}${_sep}versions', _id);
+      expect(resolveJarId(mc.path, meta), '1.18.2');
+      expect(resolveAssetIndexId(meta), '1.18');
+
+      final plan = buildLaunchPlan(LaunchSettings(
+        minecraftDir: mc.path,
+        versionId: _id,
+        javaPath: 'java.exe',
+      ));
+      expect(plan.missingFiles, isEmpty);
+      expect(plan.gameArgs, contains('1.18'));
       expect(collectMissingLaunchFiles(mc.path, _id), isEmpty);
     });
 

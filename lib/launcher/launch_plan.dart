@@ -213,7 +213,7 @@ LaunchPlan buildLaunchPlan(
   addClasspath(clientJar);
 
   // ---- 3) 资源索引 ----
-  final assetIndexId = meta.assetIndexId ?? meta.assets ?? 'legacy';
+  final assetIndexId = resolveAssetIndexId(meta);
   final assetIndexFile = '$assetsDir${sep}indexes$sep$assetIndexId.json';
   if (checkFiles && !File(assetIndexFile).existsSync()) {
     addMissing(assetIndexFile);
