@@ -29,6 +29,7 @@ import 'launcher/java_env_dialog.dart';
 import 'launcher/java_runtime.dart';
 import 'launcher/launch_plan.dart';
 import 'launcher/launcher_store.dart';
+import 'launcher/loader_missing_check.dart';
 import 'launcher/mod_manager.dart';
 import 'launcher/modpack_registry.dart';
 import 'launcher/multiplayer.dart';
@@ -37,6 +38,9 @@ import 'launcher_panels.dart';
 import 'multiplayer_panel.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
+
+/// 加载器缺失弹窗的选择。
+enum _LoaderMissingChoice { cancel, launchAnyway, goInstall }
 
 /// 加载器名中文化显示（不改底层数据，仅用于界面文案）。
 String zhLoader(String loader) {
@@ -927,6 +931,19 @@ class LauncherTabState extends State<LauncherTab> {
         java = found.first;
       }
 
+      // 启动前体检：有 mod 但版本是原版/OptiFine → mod 不会生效，先问用户。
+      final missing = detectLoaderMissing(inst);
+      if (missing != null) {
+        final choice = await _confirmLoaderMissing(missing);
+        if (choice == _LoaderMissingChoice.cancel) return;
+        if (choice == _LoaderMissingChoice.goInstall) {
+          widget.onLog('已取消启动，请为 Minecraft ${inst.mcVersion} 安装加载器后再启动');
+          if (mounted) setState(() => _sub = 3);
+          return;
+        }
+        widget.onWarn('已忽略加载器缺失提示，本次启动 mod 可能不生效');
+      }
+
       setState(() => _prepMsg = '构建启动命令…');
       var plan = buildLaunchPlan(_store.toSettings(inst.id, java.path));
       if (plan.missingFiles.isNotEmpty) {
@@ -997,6 +1014,40 @@ class LauncherTabState extends State<LauncherTab> {
     if (!ok) return;
     await _runner.stop();
     widget.onLog('已请求结束游戏进程');
+  }
+
+  /// 加载器缺失弹窗的选择：取消启动 / 仍然启动 / 去装加载器。
+  Future<_LoaderMissingChoice> _confirmLoaderMissing(
+    LoaderMissingIssue issue,
+  ) async {
+    final r = await showDialog<_LoaderMissingChoice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('启动前体检：mod 不会生效',
+            style: TextStyle(fontSize: 15)),
+        content: Text(
+          '${issue.reason}\n\n${issue.advice}\n\n'
+          '仍要继续启动吗？',
+          style: const TextStyle(fontSize: 12.5, height: 1.7),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, _LoaderMissingChoice.cancel),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(ctx, _LoaderMissingChoice.launchAnyway),
+            child: const Text('仍然启动'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, _LoaderMissingChoice.goInstall),
+            child: const Text('去装加载器'),
+          ),
+        ],
+      ),
+    );
+    return r ?? _LoaderMissingChoice.cancel;
   }
 
   Future<bool> _confirm(String title, String content) async {
