@@ -11,7 +11,10 @@ import 'package:flutter/material.dart';
 
 import 'core/app_config.dart';
 import 'launcher/downloader.dart';
+import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
+import 'launcher/loader_missing_check.dart';
+import 'launcher/loader_version_resolver.dart';
 import 'launcher/vanilla_versions.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -48,6 +51,18 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
 
   /// 正在安装的版本 id（同一时刻只允许一个安装任务）。
   String? _installing;
+
+  /// 加载器对话框：MC 版本 / 自定义加载器版本输入与忙碌标志。
+  final TextEditingController _loaderMcCtl = TextEditingController();
+  final TextEditingController _loaderVerCtl = TextEditingController();
+  bool _loaderBusy = false;
+
+  @override
+  void dispose() {
+    _loaderMcCtl.dispose();
+    _loaderVerCtl.dispose();
+    super.dispose();
+  }
 
   /// 四组展开状态：默认展开正式版与预览版。
   final Map<VanillaGroup, bool> _expanded = {
@@ -185,6 +200,215 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     }
   }
 
+  /// 弹出「获取加载器」对话框：填 MC 版本，选 Forge/NeoForge/Fabric/Quilt。
+  Future<void> _showLoaderDialog() async {
+    // 默认填最新版本（若已取到清单），省得用户手输。
+    final (latestRelease, latestSnapshot) = latestReleaseAndSnapshot(_versions);
+    if (_loaderMcCtl.text.isEmpty) {
+      _loaderMcCtl.text =
+          (latestRelease ?? latestSnapshot)?.id ?? '';
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('获取加载器', style: TextStyle(fontSize: 16)),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  '为指定 MC 版本安装 mod 加载器。留空版本号会自动选适配的最新版。',
+                  style: TextStyle(fontSize: 12, height: 1.6),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _loaderMcCtl,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    labelText: 'MC 版本（如 1.20.1）',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: _loaderVerCtl,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    labelText: '加载器版本（留空 = 自动最新）',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _loaderBtn(
+                      ctx,
+                      label: 'Forge',
+                      icon: Icons.local_fire_department_outlined,
+                      kind: ModLoaderKind.forge,
+                    ),
+                    _loaderBtn(
+                      ctx,
+                      label: 'NeoForge',
+                      icon: Icons.local_fire_department_outlined,
+                      kind: ModLoaderKind.neoForge,
+                    ),
+                    _loaderBtn(
+                      ctx,
+                      label: 'Fabric',
+                      icon: Icons.layers_outlined,
+                      kind: ModLoaderKind.fabric,
+                    ),
+                    _loaderBtn(
+                      ctx,
+                      label: 'Quilt',
+                      icon: Icons.layers_outlined,
+                      kind: ModLoaderKind.quilt,
+                    ),
+                  ],
+                ),
+                if (_loaderBusy) ...[
+                  const SizedBox(height: 12),
+                  const LinearProgressIndicator(minHeight: 4),
+                  if (_status.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 6),
+                      child: Text(
+                        _status,
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 10),
+                const Text(
+                  'Fabric/Quilt 需先装同版本原版；Forge/NeoForge 会调用官方安装器，'
+                  '需 Java 8+，耗时 1–3 分钟。',
+                  style: TextStyle(fontSize: 11, height: 1.6),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: _loaderBusy ? null : () => Navigator.pop(ctx),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _loaderBtn(
+    BuildContext ctx, {
+    required String label,
+    required IconData icon,
+    required ModLoaderKind kind,
+  }) {
+    return FilledButton.tonalIcon(
+      onPressed: _loaderBusy ? null : () => _installLoader(kind),
+      icon: Icon(icon, size: 15),
+      label: Text(label, style: const TextStyle(fontSize: 12)),
+      style: FilledButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+      ),
+    );
+  }
+
+  Future<void> _installLoader(ModLoaderKind kind) async {
+    final mc = _loaderMcCtl.text.trim();
+    if (mc.isEmpty) {
+      widget.onWarn('先填 MC 版本');
+      return;
+    }
+    final isForgeLike =
+        kind == ModLoaderKind.forge || kind == ModLoaderKind.neoForge;
+    final label = switch (kind) {
+      ModLoaderKind.forge => 'Forge',
+      ModLoaderKind.neoForge => 'NeoForge',
+      ModLoaderKind.fabric => 'Fabric',
+      ModLoaderKind.quilt => 'Quilt',
+    };
+
+    setState(() {
+      _loaderBusy = true;
+      _status = '正在解析 $label 版本…';
+    });
+
+    try {
+      // 自动选版：Forge/NeoForge 联网解析推荐版；Fabric/Quilt 留空由安装函数选。
+      var loaderVer = _loaderVerCtl.text.trim();
+      if (loaderVer.isEmpty && isForgeLike) {
+        loaderVer = await resolveLoaderVersion(kind, mc) ?? '';
+      }
+
+      String javaPath = '';
+      if (isForgeLike) {
+        final javas = await findJavaRuntimes(minecraftDir: _mcDir);
+        if (javas.isEmpty) {
+          throw Exception('未找到 Java，Forge/NeoForge 需要 Java 8+');
+        }
+        final java = javas.firstWhere(
+          (j) => j.major >= 17,
+          orElse: () => javas.first,
+        );
+        javaPath = java.path;
+      }
+
+      if (!mounted) return;
+      setState(() => _status = '正在安装 $label（MC $mc）…');
+      widget.onLog('获取加载器：$label for $mc → $_mcDir');
+
+      final id = isForgeLike
+          ? await installForgeLike(
+              _mcDir,
+              mcVersion: mc,
+              loaderVersion: loaderVer,
+              javaPath: javaPath,
+              neoForge: kind == ModLoaderKind.neoForge,
+              source: _source,
+              onProgress: (p) {
+                if (!mounted) return;
+                setState(() => _status = '${p.stage}：${p.message}');
+              },
+              cancel: () => _cancelRequested,
+            )
+          : await installFabricLike(
+              _mcDir,
+              mcVersion: mc,
+              quilt: kind == ModLoaderKind.quilt,
+              loaderVersion: loaderVer,
+              source: _source,
+              onProgress: (p) {
+                if (!mounted) return;
+                setState(() => _status = '${p.stage}：${p.message}');
+              },
+              cancel: () => _cancelRequested,
+            );
+      if (!mounted) return;
+      widget.onLog('$label 安装完成：$id');
+      widget.onInstalled();
+      if (mounted && context.mounted) {
+        Navigator.pop(context);
+      }
+      if (mounted) {
+        setState(() => _status = '✓ 已安装 $id');
+      }
+    } on DownloadCancelledError {
+      if (mounted) setState(() => _status = '已取消安装 $label');
+    } catch (e) {
+      widget.onWarn('安装 $label 失败：$e');
+      if (mounted) setState(() => _status = '安装失败：$e');
+    } finally {
+      if (mounted) setState(() => _loaderBusy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = McColors.of(context);
@@ -228,6 +452,15 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
                 onPressed: _loading || _busy ? null : _loadVersions,
                 icon: const Icon(Icons.cloud_download_outlined, size: 16),
                 label: Text(_loading ? '获取中…' : '获取版本清单'),
+              ),
+              const SizedBox(width: 6),
+              FilledButton.tonalIcon(
+                onPressed: _busy || _loaderBusy ? null : _showLoaderDialog,
+                icon: const Icon(Icons.extension_outlined, size: 16),
+                label: const Text('获取加载器', style: TextStyle(fontSize: 11.5)),
+                style: FilledButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
               ),
             ],
           ),

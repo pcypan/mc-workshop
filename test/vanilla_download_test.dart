@@ -1,13 +1,17 @@
 /// 原版游戏下载模块：PCL 版本分组规则 + 独立入口渲染回归。
 library;
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/download_center_panel.dart';
 import 'package:mc_localizer_flutter/launcher/downloader.dart';
 import 'package:mc_localizer_flutter/launcher/mod_center.dart';
 import 'package:mc_localizer_flutter/launcher/vanilla_versions.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';
+import 'package:mc_localizer_flutter/vanilla_download_tab.dart';
 
 RemoteVersion v(String id, String type) =>
     RemoteVersion(id, type, '', DateTime(2024, 6, 1));
@@ -108,6 +112,38 @@ void main() {
       expect(find.text(hint), findsOneWidget, reason: '${kind.name} 初始分类未生效');
       // 数据包类别表存在且与 kind 匹配
       expect(centerCategories(kind).isNotEmpty, isTrue);
+    }
+  });
+
+  testWidgets('原版游戏页有「获取加载器」按钮，点击弹出选择对话框', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('vanilla_loader_btn');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VanillaDownloadTab(
+            cfg: AppConfig(dataDir: tmp.path),
+            onLog: (_) {},
+            onWarn: (_) {},
+            onInstalled: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('获取加载器'), findsOneWidget);
+    await tester.tap(find.text('获取加载器'));
+    await tester.pump();
+    // 对话框弹出后，页面按钮 + 对话框标题共有两个「获取加载器」。
+    expect(find.text('获取加载器'), findsNWidgets(2));
+    expect(find.text('MC 版本（如 1.20.1）'), findsOneWidget);
+    // 四种加载器按钮都在
+    for (final label in ['Forge', 'NeoForge', 'Fabric', 'Quilt']) {
+      expect(find.text(label), findsOneWidget);
     }
   });
 
