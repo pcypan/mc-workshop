@@ -180,6 +180,31 @@ void main() {
       expect(collectMissingLaunchFiles(mc.path, _id), isEmpty);
     });
 
+    test('checkFiles=false 时不体检缺失（PCL 式直接启动），命令行仍完整', () {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      _writeVersion(mc);
+      // 故意一个依赖文件都不落盘：启动链路用 checkFiles=false，不得因此拦截。
+      final plan = buildLaunchPlan(
+        LaunchSettings(
+          minecraftDir: mc.path,
+          versionId: _id,
+          javaPath: 'java.exe',
+        ),
+        checkFiles: false,
+      );
+      expect(plan.missingFiles, isEmpty);
+      expect(plan.commandLine, isNotEmpty);
+      expect(plan.mainClass, isNotEmpty);
+      // 默认体检仍能查出真实缺失（补全链路继续可用）。
+      final checked = buildLaunchPlan(LaunchSettings(
+        minecraftDir: mc.path,
+        versionId: _id,
+        javaPath: 'java.exe',
+      ));
+      expect(checked.missingFiles, isNotEmpty);
+    });
+
     test('资源索引没有下载地址时计入失败清单，不静默跳过', () async {
       final mc = _mcDir();
       addTearDown(() => mc.deleteSync(recursive: true));

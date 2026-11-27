@@ -970,44 +970,15 @@ class LauncherTabState extends State<LauncherTab> {
       }
 
       setState(() => _prepMsg = '构建启动命令…');
-      var plan = buildLaunchPlan(_store.toSettings(inst.id, java.path));
-      if (plan.missingFiles.isNotEmpty) {
-        final ok = await _confirm(
-          '缺少 ${plan.missingFiles.length} 个文件',
-          '启动前体检发现缺失（例如依赖库/客户端 jar/资源索引）：\n'
-              '${plan.missingFiles.take(5).map((p) => '· ${p.split(Platform.pathSeparator).last}').join('\n')}'
-              '${plan.missingFiles.length > 5 ? '\n· …' : ''}\n\n是否自动下载补全？',
-        );
-        if (!ok) return;
-        setState(() => _prepMsg = '补全缺失文件…');
-        final (fixed, errors) = await repairInstance(
-          _store.minecraftDir,
-          inst.id,
-          DownloadSource(useMirror: _store.downloadMirror == 'bmclapi'),
-          onProgress: (p) =>
-              setState(() => _prepMsg = '${p.stage}：${p.message}'),
-        );
-        plan = buildLaunchPlan(_store.toSettings(inst.id, java.path));
-        if (!plan.ready) {
-          // 列出真正还缺谁、为什么没补下来，别只给一个模糊数字。
-          final names = plan.missingFiles
-              .take(5)
-              .map((p) => '· ${p.split(Platform.pathSeparator).last}')
-              .join('\n');
-          final more = plan.missingFiles.length > 5 ? '\n· …' : '';
-          final reasons = errors.isEmpty
-              ? ''
-              : '\n\n补全失败原因：\n'
-                  '${errors.take(3).map((e) => '· $e').join('\n')}';
-          widget.onWarn(
-            '补全 $fixed 个文件后仍缺 ${plan.missingFiles.length} 个，无法启动：\n'
-            '$names$more$reasons\n\n'
-            '可到「游戏中心 → 安装原版/加载器」重装 ${inst.mcVersion} 后重试。',
-          );
-          setState(() => _sub = 3);
-          return;
-        }
-      }
+      // 对齐 PCL：启动阶段不做文件体检、不弹窗、不阻断。
+      // PCL 只在安装阶段把依赖下齐，启动时直接组 classpath 交给 JVM，
+      // 真缺文件由 JVM 报错 + 崩溃分析给出精准提示。
+      // 之前的「启动前体检 → 弹窗 → 补全 → 再体检」是硬阻断死循环，
+      // 在精简包/改名 jar/版本隔离等场景会误报并卡住用户，故整体移除。
+      final plan = buildLaunchPlan(
+        _store.toSettings(inst.id, java.path),
+        checkFiles: false,
+      );
 
       setState(() {
         _prepMsg = '';
