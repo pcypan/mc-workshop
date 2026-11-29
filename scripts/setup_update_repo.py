@@ -18,7 +18,8 @@ import sys
 import urllib.error
 import urllib.request
 
-API = "https://api.github.com"
+# 国内直连 api.github.com 偶发 502，可用 GITHUB_API_BASE 走 gh-proxy 镜像。
+API = os.environ.get("GITHUB_API_BASE", "https://api.github.com").strip().rstrip("/")
 REPO = "mc-workshop-update"
 TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 
@@ -139,8 +140,9 @@ def main() -> None:
 
     # 3) 验证 raw 直链返回纯 JSON。
     raw_url = f"https://raw.githubusercontent.com/{user}/{REPO}/{branch}/version.json"
+    verify_url = raw_url if API == "https://api.github.com" else f"https://gh-proxy.com/{raw_url}"
     try:
-        with urllib.request.urlopen(raw_url, timeout=30) as resp:
+        with urllib.request.urlopen(verify_url, timeout=30) as resp:
             text = resp.read().decode("utf-8")
             ctype = resp.headers.get("Content-Type", "")
     except urllib.error.HTTPError as e:
