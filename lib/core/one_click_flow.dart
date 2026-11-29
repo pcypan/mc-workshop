@@ -285,9 +285,17 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
   WorkshopTranslateBackend? backend,
   void Function(ModpackLocalizeStage stage)? onStage,
 
-  /// 翻译逐条进度：(已处理键数, 总键数)，由底层 translateWorkshopEntries 透传，
-  /// 供 UI 显示实时百分比进度。
+  /// Mod 翻译逐条进度：(已处理键数, 总键数)，由底层 translateWorkshopEntries 透传，
+  /// 供 UI 显示 Mod 翻译的实时百分比进度（不含手册类）。
   void Function(int done, int total)? onProgress,
+
+  /// 手册类（Patchouli / FTB Quests）翻译逐条进度：(已处理文本数, 总文本数)。
+  /// 与 [onProgress] 分开上报，UI 才能把 Mod 与手册显示成两条独立进度条。
+  void Function(int done, int total)? onManualProgress,
+
+  /// 扫描到手册类时的提示：(手册本数, FTB 任务文件数, 待译文本数)。
+  /// UI 据此显示「手册类翻译」进度条与数量，让手册翻译不再无提示。
+  void Function(int books, int ftbFiles, int texts)? onManualScan,
 }) async {
   try {
     onStage?.call(ModpackLocalizeStage.scanning);
@@ -308,19 +316,25 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       );
     }
 
+    final manualTexts = manuals.buildTexts();
+    // 扫描到手册类就上报数量，UI 在翻译阶段显示独立的「手册类翻译」进度条。
+    if (manualTexts.isNotEmpty) {
+      onManualScan?.call(
+        manuals.bookCount,
+        manuals.ftbFileCount,
+        manualTexts.length,
+      );
+    }
+
     onStage?.call(ModpackLocalizeStage.translating);
     final translateBackend = backend ?? _defaultBackend(cfg);
-    // 进度合并：Mod 段 + 手册段，统一按 (done,total) 上报，UI 无需区分来源。
-    final modTexts = <String, String>{
-      for (final e in usable) ...e.prep!.remaining,
-    };
-    final manualTexts = manuals.buildTexts();
-    final total = modTexts.length + manualTexts.length;
-
+    // Mod 与手册进度分开上报：两条进度条各自 0~1，互不干扰。
+    // onProgress 只覆盖 Mod 段，onManualProgress 只覆盖手册段，
+    // 不再像旧版那样合并成一条，导致手册翻译无可见进度。
     final translateResult = await translateWorkshopEntries(
       usable,
       translateBackend,
-      progressCb: (d, t) => onProgress?.call(d, total),
+      progressCb: (d, t) => onProgress?.call(d, t),
     );
     final manualResult = await translateModpackManuals(
       manuals,
@@ -328,7 +342,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       glossary: cfg.effectiveGlossary,
       useFuzzy: cfg.useFuzzy,
       termTypes: cfg.fuzzyTermTypes,
-      progressCb: (d, t) => onProgress?.call(modTexts.length + d, total),
+      progressCb: (d, t) => onManualProgress?.call(d, t),
     );
 
     // 回填学习到的词条（与汉化工坊 UI 行为一致），失败不影响主流程。

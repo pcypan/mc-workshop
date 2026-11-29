@@ -182,10 +182,17 @@ void main() {
 
     final cfg = AppConfig(dataDir: '${tmp.path}${sep}data')
       ..useBuiltinGlossary = false;
+    final manualScans = <(int, int, int)>[];
+    final manualProgress = <(int, int)>[];
+    final modProgress = <(int, int)>[];
     final result = await runModpackOneClickLocalize(
       cfg: cfg,
       unpackDir: unpack.path,
       gameVersion: '1.20.4',
+      onManualScan: (books, ftbFiles, texts) =>
+          manualScans.add((books, ftbFiles, texts)),
+      onManualProgress: (done, total) => manualProgress.add((done, total)),
+      onProgress: (done, total) => modProgress.add((done, total)),
       backend: (flat) async => (
         flat.map(
           (k, v) => MapEntry(
@@ -201,6 +208,18 @@ void main() {
         const <String>[],
       ),
     );
+
+    // 手册扫描与进度必须单独上报，UI 才能画出与 Mod 并列的手册进度条。
+    expect(manualScans, hasLength(1));
+    expect(manualScans.single.$1, 1, reason: 'Patchouli 手册本数');
+    expect(manualScans.single.$2, 1, reason: 'FTB 任务文件数');
+    expect(manualScans.single.$3, 2, reason: '手册待译文本数');
+    expect(manualProgress, isNotEmpty, reason: '手册翻译进度必须独立回调');
+    expect(manualProgress.last, (2, 2), reason: '手册进度应跑到 100%');
+    // Mod 进度不再混入手册文本：总数只覆盖 Mod 词条。
+    expect(modProgress, isNotEmpty);
+    expect(modProgress.every((e) => e.$2 == 1), isTrue,
+        reason: 'Mod 进度总数应只含 Mod 词条，不含手册文本');
 
     expect(result.ok, isTrue, reason: result.error);
     expect(result.modCount, 1);

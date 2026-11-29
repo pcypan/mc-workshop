@@ -95,4 +95,38 @@ void main() {
     expect(find.textContaining('支持 Modrinth .mrpack'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('翻译阶段 Mod 与手册类显示两条并列进度条', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox.expand(
+            child: TranslateProgressCard(
+              modProgress: 0.5,
+              modStage: '词条 5/10',
+              manualProgress: 0.25,
+              manualStage: '手册类词条 1/4',
+              bookCount: 1,
+              ftbFiles: 1,
+              textCount: 4,
+              running: true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('翻译进度'), findsOneWidget);
+    expect(find.text('Mod 词条翻译'), findsOneWidget);
+    expect(find.text('手册类翻译'), findsOneWidget);
+    expect(find.textContaining('Patchouli 1 本'), findsOneWidget);
+    expect(find.textContaining('FTB 任务 1 份'), findsOneWidget);
+    // 两条进度条上下并列：各自有 LinearProgressIndicator。
+    expect(find.byType(LinearProgressIndicator), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
 }

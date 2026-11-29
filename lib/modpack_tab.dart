@@ -29,6 +29,156 @@ import 'ui/download_session_cards.dart' show DownloadSessionCards;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
+/// 翻译阶段两条并列进度：Mod 词条 / 手册类（Patchouli + FTB Quests）。
+/// 独立成公开组件，便于 widget 测试直接验证「两条进度条上下并列」。
+class TranslateProgressCard extends StatelessWidget {
+  final double? modProgress;
+  final String modStage;
+  final double? manualProgress;
+  final String manualStage;
+  final int bookCount;
+  final int ftbFiles;
+  final int textCount;
+  final bool running;
+
+  const TranslateProgressCard({
+    super.key,
+    this.modProgress,
+    this.modStage = '',
+    this.manualProgress,
+    this.manualStage = '',
+    this.bookCount = 0,
+    this.ftbFiles = 0,
+    this.textCount = 0,
+    this.running = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = McColors.of(context);
+    final modP = modProgress;
+    final manualP = manualProgress;
+    if (modP == null && manualP == null) return const SizedBox.shrink();
+    final parts = <String>[];
+    if (bookCount > 0) parts.add('Patchouli $bookCount 本');
+    if (ftbFiles > 0) parts.add('FTB 任务 $ftbFiles 份');
+    final manualNote = parts.isEmpty
+        ? ''
+        : '（${parts.join(' · ')}，待译 $textCount 条）';
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        border: Border.all(color: c.line2),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.translate, size: 15, color: c.muted),
+              const SizedBox(width: 6),
+              Text(
+                '翻译进度',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const Spacer(),
+              if (manualNote.isNotEmpty)
+                Text(manualNote,
+                    style: TextStyle(fontSize: 10, color: c.muted)),
+            ],
+          ),
+          if (modP != null) ...[
+            const SizedBox(height: 8),
+            _ProgressRow(
+              label: 'Mod 词条翻译',
+              icon: Icons.extension_outlined,
+              progress: modP,
+              stage: modStage,
+              active: running && modP < 1,
+            ),
+          ],
+          if (manualP != null) ...[
+            const SizedBox(height: 8),
+            _ProgressRow(
+              label: '手册类翻译',
+              icon: Icons.menu_book_outlined,
+              progress: manualP,
+              stage: manualStage,
+              active: running && manualP < 1,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// 翻译进度条单行（与资源下载条同款视觉，独立以便公开组件复用）。
+class _ProgressRow extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final double progress;
+  final String stage;
+  final bool active;
+
+  const _ProgressRow({
+    required this.label,
+    required this.icon,
+    required this.progress,
+    required this.stage,
+    required this.active,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = McColors.of(context);
+    final p = progress.clamp(0.0, 1.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 14, color: c.muted),
+            const SizedBox(width: 5),
+            Text(label, style: TextStyle(fontSize: 11, color: c.text2)),
+            const Spacer(),
+            Text(
+              '${(p * 100).round()}%',
+              style: TextStyle(
+                fontSize: 11,
+                color: p >= 1 ? c.grass : c.text2,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: LinearProgressIndicator(
+            value: p,
+            minHeight: 5,
+            color: p >= 1 ? c.grass : c.diamond,
+            backgroundColor: c.line2,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          stage,
+          style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.3),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    );
+  }
+}
+
 class ModpackTab extends StatefulWidget {
   final AppConfig cfg;
   final void Function(String) onLog;
@@ -83,6 +233,16 @@ class _ModpackTabState extends State<ModpackTab> {
   String _depStage = '';
   double? _modProgress;
   String _modStage = '';
+
+  /// 翻译阶段两条独立进度：Mod 词条 / 手册类（Patchouli + FTB Quests）。
+  /// 旧版把手册进度并进 Mod 进度里，界面只显示一条，手册翻译没有可见反馈。
+  double? _translateModProgress;
+  String _translateModStage = '';
+  double? _translateManualProgress;
+  String _translateManualStage = '';
+  int _manualBookCount = 0;
+  int _manualFtbFiles = 0;
+  int _manualTextCount = 0;
 
   // 一键汉化状态（分步流程：解包 → 汉化 → 重打包）
   PackPipelinePhase? _pipelinePhase;
@@ -181,6 +341,13 @@ class _ModpackTabState extends State<ModpackTab> {
       _depStage = '';
       _modProgress = null;
       _modStage = '';
+      _translateModProgress = null;
+      _translateModStage = '';
+      _translateManualProgress = null;
+      _translateManualStage = '';
+      _manualBookCount = 0;
+      _manualFtbFiles = 0;
+      _manualTextCount = 0;
       _pipelinePhase = null;
       _pipelineDetail = '';
       _pipelineFailed = false;
@@ -667,6 +834,14 @@ class _ModpackTabState extends State<ModpackTab> {
       _repackedPackPath = null;
       _cancelRequested = false;
       _status = '一键汉化中…';
+      // 每次开跑都清空翻译进度，避免上一轮的手册条残留。
+      _translateModProgress = null;
+      _translateModStage = '';
+      _translateManualProgress = null;
+      _translateManualStage = '';
+      _manualBookCount = 0;
+      _manualFtbFiles = 0;
+      _manualTextCount = 0;
     });
     try {
       // ① 自动解包到数据目录下的工作目录（不弹窗）。目录来源直接就地使用。
@@ -778,16 +953,45 @@ class _ModpackTabState extends State<ModpackTab> {
             modpackLocalizeStageLabel(stage),
           );
         },
+        onManualScan: (books, ftbFiles, texts) {
+          if (!mounted) return;
+          setState(() {
+            _manualBookCount = books;
+            _manualFtbFiles = ftbFiles;
+            _manualTextCount = texts;
+            _translateManualProgress = 0;
+            _translateManualStage = '待译 $texts 条';
+          });
+          widget.onLog('扫描到手册类：Patchouli $books 本 · '
+              'FTB 任务 $ftbFiles 份 · 待译 $texts 条');
+        },
         onProgress: (done, total) {
           if (!mounted) return;
           final ratio = total <= 0
               ? 0.1
               : 0.1 + (done / total).clamp(0.0, 1.0) * 0.8;
+          final modP = total <= 0 ? 0.0 : (done / total).clamp(0.0, 1.0);
+          setState(() {
+            _translateModProgress = modP;
+            _translateModStage = total > 0
+                ? '词条 $done/$total'
+                : '正在翻译 Mod…';
+          });
           _setPipelinePhase(
             PackPipelinePhase.localize,
             ratio,
-            total > 0 ? '处理 Mod/词条 $done/$total' : '正在翻译…',
+            total > 0 ? 'Mod 词条 $done/$total' : '正在翻译 Mod…',
           );
+        },
+        onManualProgress: (done, total) {
+          if (!mounted) return;
+          final p = total <= 0 ? 0.0 : (done / total).clamp(0.0, 1.0);
+          setState(() {
+            _translateManualProgress = p;
+            _translateManualStage = total > 0
+                ? '手册类词条 $done/$total'
+                : '正在翻译手册类…';
+          });
         },
       );
       if (!mounted) return;
@@ -1390,6 +1594,18 @@ class _ModpackTabState extends State<ModpackTab> {
     );
   }
 
+  /// 翻译阶段两条并列进度（公开组件 TranslateProgressCard，便于测试）。
+  Widget _translateProgressCard(McColors c) => TranslateProgressCard(
+        modProgress: _translateModProgress,
+        modStage: _translateModStage,
+        manualProgress: _translateManualProgress,
+        manualStage: _translateManualStage,
+        bookCount: _manualBookCount,
+        ftbFiles: _manualFtbFiles,
+        textCount: _manualTextCount,
+        running: _pipelineRunning,
+      );
+
   Widget _downloadProgressRow(
     McColors c, {
     required String label,
@@ -1492,6 +1708,12 @@ class _ModpackTabState extends State<ModpackTab> {
               _repackedPackPath != null) ...[
             const SizedBox(height: 10),
             _pipelineStepsCard(c),
+          ],
+          if ((_translateModProgress != null ||
+                  _translateManualProgress != null) &&
+              (_pipelineRunning || _repackedPackPath != null)) ...[
+            const SizedBox(height: 8),
+            _translateProgressCard(c),
           ],
           if (_depProgress != null || _modProgress != null) ...[
             const SizedBox(height: 8),
