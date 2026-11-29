@@ -1,0 +1,227 @@
+// 整合包一键汉化的手册类扫描/翻译/写回归测试。
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:mc_localizer_flutter/core/app_config.dart';
+import 'package:mc_localizer_flutter/core/ftb_quests.dart';
+import 'package:mc_localizer_flutter/core/modpack_manuals.dart';
+import 'package:mc_localizer_flutter/core/one_click_flow.dart';
+import 'package:mc_localizer_flutter/core/patchouli_books.dart';
+import 'package:test/test.dart';
+
+void _writeJar(String path, Map<String, List<int>> entries) {
+  final archive = Archive();
+  entries.forEach((name, bytes) {
+    archive.addFile(ArchiveFile(name, bytes.length, bytes));
+  });
+  File(path)
+    ..parent.createSync(recursive: true)
+    ..writeAsBytesSync(ZipEncoder().encode(archive)!);
+}
+
+List<int> _jsonBytes(Object value) => utf8.encode(jsonEncode(value));
+
+void main() {
+  late Directory tmp;
+  setUp(() => tmp = Directory.systemTemp.createTempSync('mp_manual'));
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+
+  test('扫描解包目录：Patchouli jar 内手册 + config 内 FTB SNBT', () async {
+    final sep = Platform.pathSeparator;
+    _writeJar('${tmp.path}${sep}mods${sep}guide.jar', {
+      'assets/guide/patchouli_books/guide/en_us/book.json': _jsonBytes({
+        'name': 'The Guide',
+        'landingText': 'Welcome to the guide',
+      }),
+      'assets/guide/patchouli_books/guide/en_us/entries/intro.json': _jsonBytes({
+        'name': 'Introduction',
+        'pages': [
+          {'text': 'Click \$(l:entries/next) to continue'},
+        ],
+      }),
+    });
+    final ftbDir = Directory('${tmp.path}${sep}config${sep}ftbquests${sep}quests')
+      ..createSync(recursive: true);
+    File('${ftbDir.path}${sep}chapters.snbt').writeAsStringSync(
+      '{ title: "Chapter One", description: ["Start here"] }',
+    );
+
+    final scan = await scanModpackManuals(tmp.path);
+    expect(scan.bookCount, 1);
+    expect(scan.patchouliFileCount, 2);
+    expect(scan.ftbFileCount, 1);
+    final texts = scan.buildTexts();
+    expect(texts.length, greaterThanOrEqualTo(4));
+    expect(
+      texts.any((t) => t.kind == ModpackManualKind.patchouli && t.macros.isNotEmpty),
+      isTrue,
+      reason: 'Patchouli 宏应被抽出保护',
+    );
+    expect(
+      texts.any((t) => t.kind == ModpackManualKind.ftbQuests),
+      isTrue,
+    );
+  });
+
+  test('翻译回填：宏还原、占位符保护、术语表预填', () async {
+    final sep = Platform.pathSeparator;
+    _writeJar('${tmp.path}${sep}mods${sep}guide.jar', {
+      'assets/guide/patchouli_books/guide/en_us/entries/intro.json': _jsonBytes({
+        'name': 'Introduction',
+        'pages': [
+          {'text': 'Click \$(l:entries/next) to continue'},
+        ],
+      }),
+    });
+    final ftbDir = Directory('${tmp.path}${sep}config${sep}ftbquests${sep}quests')
+      ..createSync(recursive: true);
+    File('${ftbDir.path}${sep}chapters.snbt').writeAsStringSync(
+      '{ title: "Chapter One", description: ["Get %s now"] }',
+    );
+    final scan = await scanModpackManuals(tmp.path);
+
+    final badPlaceholderCalls = <String>[];
+    final result = await translateModpackManuals(
+      scan,
+      (flat) async => (
+        flat.map(
+          (k, v) => MapEntry(k, v.contains('%s') ? '缺少占位符' : 'Zh：$v'),
+        ),
+        const <String>[],
+      ),
+      glossary: const {'Introduction': '简介'},
+    );
+    expect(result.prefilledTexts, greaterThanOrEqualTo(1));
+    expect(result.rejectedTexts, 1, reason: '%s 被破坏的文本应被拦截');
+    badPlaceholderCalls.clear();
+
+    // 中文原文不应送翻译
+    final zhScan = ModpackManualScanResult(
+      patchouli: PatchouliScanResult(
+        files: [
+          PatchouliBookFile(
+            jarPath: 'x.jar',
+            entryName: 'assets/x/patchouli_books/b/en_us/book.json',
+            original: {'name': '中文手册'},
+            spans: extractPatchouliTexts({'name': '中文手册'}),
+          ),
+        ],
+      ),
+      ftb: const FtbQuestScanResult(),
+    );
+    expect(zhScan.buildTexts(), isEmpty);
+  });
+
+  test('写回：Patchouli 生成 zh_cn 资源包条目、FTB 写回 SNBT 并备份', () async {
+    final sep = Platform.pathSeparator;
+    final jar = '${tmp.path}${sep}mods${sep}guide.jar';
+    _writeJar(jar, {
+      'assets/guide/patchouli_books/guide/en_us/entries/intro.json': _jsonBytes({
+        'name': 'Introduction',
+        'pages': [
+          {'text': 'Hello world'},
+        ],
+      }),
+    });
+    final snbt = '${tmp.path}${sep}config${sep}ftbquests${sep}quests${sep}ch.snbt';
+    File(snbt)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('{ title: "Quest A" }');
+
+    final scan = await scanModpackManuals(tmp.path);
+    final tr = await translateModpackManuals(
+      scan,
+      (flat) async => (
+        flat.map((k, v) => MapEntry(k, v == 'Quest A' ? '任务甲' : '你好世界')),
+        const <String>[],
+      ),
+      glossary: const {},
+    );
+    expect(tr.appliedTexts, 3);
+
+    final applied = await applyModpackManuals(scan);
+    expect(applied.resourcePackEntries.length, 1);
+    final zhName = applied.resourcePackEntries.keys.first;
+    expect(zhName, contains('/zh_cn/'));
+    final zhJson = jsonDecode(utf8.decode(applied.resourcePackEntries.values.first));
+    expect(zhJson['name'], '你好世界');
+
+    expect(applied.ftbFilesWritten, 1);
+    expect(applied.ftbTextsWritten, 1);
+    expect(File('$snbt.disabled').existsSync(), isTrue);
+    expect(File(snbt).readAsStringSync(), contains('任务甲'));
+    // 原 JAR 不应被改写
+    final zip = ZipDecoder().decodeBytes(File(jar).readAsBytesSync());
+    expect(
+      zip.files.any((f) => f.name.contains('/zh_cn/')),
+      isFalse,
+      reason: 'Patchouli 走资源包覆盖，不允许改写原 JAR',
+    );
+  });
+
+  test('端到端：一键汉化把手册一起带上，且 FTB SNBT 在解包目录被汉化', () async {
+    final sep = Platform.pathSeparator;
+    final unpack = Directory('${tmp.path}${sep}unpacked')
+      ..createSync(recursive: true);
+    _writeJar('${unpack.path}${sep}mods${sep}demo.jar', {
+      'assets/demo/lang/en_us.json': _jsonBytes({'item.demo.stone': 'Stone'}),
+      'assets/demo/patchouli_books/demo/en_us/book.json': _jsonBytes({
+        'name': 'Demo Guide',
+      }),
+    });
+    final ftbDir = Directory('${unpack.path}${sep}config${sep}ftbquests${sep}quests')
+      ..createSync(recursive: true);
+    File('${ftbDir.path}${sep}ch.snbt').writeAsStringSync(
+      '{ title: "The Quest" }',
+    );
+
+    final cfg = AppConfig(dataDir: '${tmp.path}${sep}data')
+      ..useBuiltinGlossary = false;
+    final result = await runModpackOneClickLocalize(
+      cfg: cfg,
+      unpackDir: unpack.path,
+      gameVersion: '1.20.4',
+      backend: (flat) async => (
+        flat.map(
+          (k, v) => MapEntry(
+            k,
+            switch (v) {
+              'Stone' => '石头',
+              'Demo Guide' => '演示指南',
+              'The Quest' => '这个任务',
+              _ => '译文：$v',
+            },
+          ),
+        ),
+        const <String>[],
+      ),
+    );
+
+    expect(result.ok, isTrue, reason: result.error);
+    expect(result.modCount, 1);
+    expect(result.manualBooks, 1);
+    expect(result.manualFtbFiles, 1);
+    expect(result.manualTexts, 2);
+
+    // 内置资源包里同时有语言文件和 Patchouli zh_cn
+    final rp = ZipDecoder().decodeBytes(File(result.packPath!).readAsBytesSync());
+    final names = rp.files.map((f) => f.name).toList();
+    expect(names, contains('assets/demo/lang/zh_cn.json'));
+    expect(
+      names.any((n) => n.contains('patchouli_books') && n.contains('/zh_cn/')),
+      isTrue,
+      reason: 'Patchouli zh_cn 应随内置资源包分发：$names',
+    );
+
+    // FTB SNBT 写回了解包副本
+    expect(
+      File('${ftbDir.path}${sep}ch.snbt').readAsStringSync(),
+      contains('这个任务'),
+    );
+  });
+}

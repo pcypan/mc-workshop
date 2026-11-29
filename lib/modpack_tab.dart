@@ -436,11 +436,16 @@ class _ModpackTabState extends State<ModpackTab> {
         _pipelineProgress = 1;
         _pipelineStage = '完成';
         _repackedPackPath = packedPath;
-        _status = '$fetchNote一键汉化并打包完成：${result.modCount} 个 Mod，'
-            '新译 ${result.appliedKeys} 条 · $packedPath';
+        final manualNote =
+            result.manualBooks > 0 || result.manualFtbFiles > 0
+                ? '，手册 ${result.manualBooks} 本 / 任务书 ${result.manualFtbFiles} 份'
+                : '';
+        _status = '$fetchNote一键汉化并打包完成：${result.modCount} 个 Mod'
+            '$manualNote，新译 ${result.appliedKeys} 条 · $packedPath';
       });
       widget.onLog(
         '整合包一键汉化流水线完成：${result.modCount} mods，'
+        '手册 ${result.manualBooks} 本 / 任务书 ${result.manualFtbFiles} 份，'
         '新译 ${result.appliedKeys}，产物 $packedPath',
       );
     } catch (e) {

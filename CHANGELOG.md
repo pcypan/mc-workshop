@@ -15,7 +15,8 @@
 - **整合包汉化识别修复**：补全 MCBBS/HMCL/MultiMC 清单格式，清单匹配支持一级子目录与反斜杠路径，不再把这类整合包误判成「普通 zip / 0 Mods」。
 - **设置项**：自定义底板颜色新增可视化拾色器（SV 面板 + 色相条 + HEX 输入 + 预置色）。
 - **皮肤小人预览**：当前皮肤、皮肤库与内置皮肤卡片直接显示正反面小人效果（支持 classic/slim、64×32 旧格式），点右上角眼睛图标打开大图弹窗，正反面与展开贴图并排查看。
-- 工程治理：全量 **1444 / 1444 通过**，`flutter analyze` 零问题，`flutter build windows --release` 成功。
+- **整合包汉化带上手册类**：一键汉化扫描阶段新增 Patchouli 手册（jar 内 en_us JSON）与 FTB Quests 任务书（config/ftbquests 的 SNBT），两类文本与 Mod 语言文件合并翻译，共享词库预填、宏保护（`$(l:...)`）与占位符校验。Patchouli 译文生成 zh_cn 条目塞进内置资源包，**不改原 JAR**；FTB SNBT 写回解包副本（带 `.disabled` 备份）随包分发，不碰玩家原文件。
+- 工程治理：全量 **1448 / 1448 通过**，`flutter analyze` 零问题，`flutter build windows --release` 成功。
 
 ## v1.6.2（2026-11-27）
 

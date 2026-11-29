@@ -443,6 +443,10 @@ Future<WorkshopExportResult> exportWorkshopResourcePack(
   required int packFormat,
   String packName = 'MC 模组工坊汉化包',
   String description = '由 MC 模组工坊 · 汉化工坊生成',
+
+  /// 附加资源包条目（entryName → 字节），例如 Patchouli 手册的 zh_cn JSON。
+  /// 与语言文件共用同一 zip，且同样参与路径冲突去重。
+  Map<String, List<int>> extraEntries = const {},
 }) async {
   final archive = Archive();
   final meta = jsonEncode({
@@ -475,6 +479,17 @@ Future<WorkshopExportResult> exportWorkshopResourcePack(
     archive.addFile(ArchiveFile(zhPath, bytes.length, bytes));
     fileCount++;
     entryCount++;
+  }
+
+  for (final extra in extraEntries.entries) {
+    if (!addedPaths.add(extra.key)) {
+      warnings.add('资源包路径冲突：${extra.key}（附加条目），已跳过');
+      continue;
+    }
+    archive.addFile(
+      ArchiveFile(extra.key, extra.value.length, extra.value),
+    );
+    fileCount++;
   }
 
   final encoded = ZipEncoder().encode(archive);

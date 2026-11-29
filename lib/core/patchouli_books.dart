@@ -247,6 +247,34 @@ void _setByPath(Map<String, dynamic> root, List<Object> path, String value) {
   }
 }
 
+/// 生成 Patchouli 的 zh_cn 资源包条目（entryName → UTF-8 JSON）。
+///
+/// Patchouli 通过 Minecraft 的 ResourceManager 加载本地化文件，因此把
+/// `assets/<ns>/patchouli_books/<book>/zh_cn/*.json` 放进资源包即可覆盖
+/// 原 jar 的英文手册，**无需改写 JAR**。这是整合包一键汉化复用的入口。
+/// 没有译文的文件不生成条目；不修改传入的扫描对象。
+Map<String, List<int>> buildPatchouliResourcePackEntries(
+  List<PatchouliBookFile> files,
+) {
+  final out = <String, List<int>>{};
+  for (final file in files) {
+    final done = file.spans.where((s) => s.translation.isNotEmpty).toList();
+    if (done.isEmpty) continue;
+    final tree = jsonDecode(jsonEncode(file.original)) as Map<String, dynamic>;
+    for (final s in done) {
+      _setByPath(tree, s.path, s.translation);
+    }
+    // 保留已有 zh_cn 时不覆盖：资源包优先级高于 jar，用户已装官方中文
+    // 仍可能被本包盖住，这里给出提示由上层 warnings 汇总。
+    out[file.zhEntryName] = utf8.encode(jsonEncode(tree));
+  }
+  return out;
+}
+
+/// 已有 zh_cn 条目的手册文件（供上层提示"资源包会覆盖原中文"）。
+List<PatchouliBookFile> patchouliFilesWithExistingZh(List<PatchouliBookFile> files) =>
+    files.where((f) => f.hasZhEntry && f.spans.any((s) => s.translation.isNotEmpty)).toList();
+
 class PatchouliApplyResult {
   final int filesWritten;
   final int textsWritten;

@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'app_config.dart';
 import 'backend_factory.dart';
+import 'modpack_manuals.dart';
 import 'openai_translate.dart' show TranslateCache;
 import 'workshop_apply.dart';
 import 'workshop_localizer.dart';
@@ -203,8 +204,8 @@ Future<OneClickResult> _runOneClickLocalizeImpl({
 enum ModpackLocalizeStage { scanning, translating, exporting, done }
 
 String modpackLocalizeStageLabel(ModpackLocalizeStage stage) => switch (stage) {
-      ModpackLocalizeStage.scanning => '正在扫描整合包内的 Mod…',
-      ModpackLocalizeStage.translating => '正在一键汉化…',
+      ModpackLocalizeStage.scanning => '正在扫描整合包内的 Mod 与手册…',
+      ModpackLocalizeStage.translating => '正在一键汉化 Mod 与手册…',
       ModpackLocalizeStage.exporting => '正在把汉化包内置进整合包…',
       ModpackLocalizeStage.done => '一键汉化完成',
     };
@@ -222,6 +223,11 @@ class ModpackLocalizeResult {
   final String? error;
   final ModpackLocalizeStage stage;
 
+  /// 手册类统计：Patchouli 本数 / FTB 任务文件数 / 手册新译条数。
+  final int manualBooks;
+  final int manualFtbFiles;
+  final int manualTexts;
+
   const ModpackLocalizeResult._({
     required this.ok,
     this.modCount = 0,
@@ -231,6 +237,9 @@ class ModpackLocalizeResult {
     this.warnings = const [],
     this.error,
     required this.stage,
+    this.manualBooks = 0,
+    this.manualFtbFiles = 0,
+    this.manualTexts = 0,
   });
 
   factory ModpackLocalizeResult.success({
@@ -239,6 +248,9 @@ class ModpackLocalizeResult {
     required int rejectedKeys,
     required String packPath,
     required List<String> warnings,
+    int manualBooks = 0,
+    int manualFtbFiles = 0,
+    int manualTexts = 0,
   }) =>
       ModpackLocalizeResult._(
         ok: true,
@@ -248,6 +260,9 @@ class ModpackLocalizeResult {
         packPath: packPath,
         warnings: warnings,
         stage: ModpackLocalizeStage.done,
+        manualBooks: manualBooks,
+        manualFtbFiles: manualFtbFiles,
+        manualTexts: manualTexts,
       );
 
   factory ModpackLocalizeResult.failure(
@@ -283,19 +298,37 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       termTypes: cfg.fuzzyTermTypes,
     );
     final usable = scan.entries.where((e) => e.prep != null).toList();
-    if (usable.isEmpty) {
+    // 手册类扫描：Patchouli（jar 内）+ FTB Quests（config 内）。
+    final manuals = await scanModpackManuals(unpackDir);
+    if (usable.isEmpty && manuals.isEmpty) {
       return ModpackLocalizeResult.failure(
         ModpackLocalizeStage.scanning,
-        '整合包目录里没有可汉化的 Mod（目录：$unpackDir）。'
+        '整合包目录里没有可汉化的 Mod 或手册（目录：$unpackDir）。'
         '请确认已解包且 mods/ 内含带语言文件的 JAR。',
       );
     }
 
     onStage?.call(ModpackLocalizeStage.translating);
-    final tr = await translateWorkshopEntries(
+    final translateBackend = backend ?? _defaultBackend(cfg);
+    // 进度合并：Mod 段 + 手册段，统一按 (done,total) 上报，UI 无需区分来源。
+    final modTexts = <String, String>{
+      for (final e in usable) ...e.prep!.remaining,
+    };
+    final manualTexts = manuals.buildTexts();
+    final total = modTexts.length + manualTexts.length;
+
+    final translateResult = await translateWorkshopEntries(
       usable,
-      backend ?? _defaultBackend(cfg),
-      progressCb: onProgress,
+      translateBackend,
+      progressCb: (d, t) => onProgress?.call(d, total),
+    );
+    final manualResult = await translateModpackManuals(
+      manuals,
+      translateBackend,
+      glossary: cfg.effectiveGlossary,
+      useFuzzy: cfg.useFuzzy,
+      termTypes: cfg.fuzzyTermTypes,
+      progressCb: (d, t) => onProgress?.call(modTexts.length + d, total),
     );
 
     // 回填学习到的词条（与汉化工坊 UI 行为一致），失败不影响主流程。
@@ -309,6 +342,8 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
     } catch (_) {}
 
     onStage?.call(ModpackLocalizeStage.exporting);
+    // Patchouli 的 zh_cn 走资源包覆盖（不改 jar）；FTB SNBT 写回解包副本。
+    final appliedManuals = await applyModpackManuals(manuals);
     // 内置到解包根的 resourcepacks/（解包时 overrides 已提升到根，
     // 重打包会把整个目录打回去，因此这里放根下即可随包分发）。
     final rpDir = '$unpackDir${Platform.pathSeparator}resourcepacks';
@@ -319,15 +354,23 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       out,
       packFormat: workshopPackFormatForVersion(gameVersion),
       packName: 'MC 模组工坊汉化包 · 整合包内置',
+      extraEntries: appliedManuals.resourcePackEntries,
     );
 
     onStage?.call(ModpackLocalizeStage.done);
     return ModpackLocalizeResult.success(
       modCount: usable.length,
-      appliedKeys: tr.appliedKeys,
-      rejectedKeys: tr.rejectedKeys,
+      appliedKeys: translateResult.appliedKeys + manualResult.appliedTexts,
+      rejectedKeys: translateResult.rejectedKeys + manualResult.rejectedTexts,
       packPath: exported.path,
-      warnings: exported.warnings,
+      warnings: [
+        ...exported.warnings,
+        ...manualResult.warnings,
+        ...appliedManuals.warnings,
+      ],
+      manualBooks: manuals.bookCount,
+      manualFtbFiles: appliedManuals.ftbFilesWritten,
+      manualTexts: manualResult.appliedTexts,
     );
   } catch (e) {
     return ModpackLocalizeResult.failure(
