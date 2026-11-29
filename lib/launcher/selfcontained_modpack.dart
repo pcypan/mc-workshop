@@ -17,8 +17,11 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 
-import '../core/modpack.dart' show safeModpackTarget;
+import '../core/modpack.dart'
+    show decodeZipTolerant, parseFullPackVersionText, safeModpackTarget;
+import '../core/modpack_resources.dart' show extractLoaderVersion;
 import 'downloader.dart';
 import 'download_manager.dart' show DownloadManager;
 import 'instance.dart';
@@ -36,12 +39,17 @@ class PackRequirement {
   final String loaderVersion;
   final bool bundled; // zip 内是否自带可启动的 versions 树
 
+  /// PCL/HMCL 完整包：无 modrinth/manifest 清单，版本信息在
+  /// `.minecraft/versions/*/*.json` 里，客户端文件也在 `.minecraft/` 下。
+  final bool fullPack;
+
   const PackRequirement({
     required this.name,
     required this.mcVersion,
     required this.loader,
     required this.loaderVersion,
     required this.bundled,
+    this.fullPack = false,
   });
 }
 
@@ -96,8 +104,20 @@ String safePackFolderName(String name) {
 PackRequirement readPackRequirement(String archivePath) {
   final f = File(archivePath);
   if (!f.existsSync()) throw Exception('整合包文件不存在：$archivePath');
-  final zip = ZipDecoder().decodeBytes(f.readAsBytesSync());
+  // 完整包可达 1~2 GB，不能 readAsBytesSync 整包进内存；只流式读中央目录。
+  final input = InputFileStream(archivePath);
+  late Archive zip;
+  try {
+    zip = decodeZipTolerant(input);
+  } finally {
+    input.close();
+  }
   final fallbackName = _baseName(archivePath);
+  var name = fallbackName;
+  var mcVersion = '';
+  var loader = '';
+  var loaderVersion = '';
+  var fullPack = false;
 
   // 根目录和一级目录都查（PCL ModModpack.vb:27 同款），并按优先级选一种，
   // 避免 manifest.json 与 modrinth.index.json 共存时选错。
@@ -124,20 +144,49 @@ PackRequirement readPackRequirement(String archivePath) {
     if (rec != null) break;
   }
   if (rec == null || kind == null) {
-    throw Exception(
-      '未识别的整合包：需要 modrinth.index.json / manifest.json / '
-      'mcbbs.packmeta / mmc-pack.json / modpack.json',
+    // PCL/HMCL 完整包没有清单：从 .minecraft/versions 的版本 json 里
+    // 解析 MC 与加载器版本（这类 json 常没有 inheritsFrom）。
+    for (final e in zip.files) {
+      final n = e.name.replaceAll('\\', '/').toLowerCase();
+      final seg = n.split('/');
+      final vi = seg.indexOf('versions');
+      if (vi < 0 || seg.length < vi + 3 || !seg.last.endsWith('.json')) {
+        continue;
+      }
+      try {
+        final meta =
+            parseFullPackVersionText(utf8.decode(e.content, allowMalformed: true));
+        if (meta == null) continue;
+        mcVersion = meta.mcVersion;
+        loader = _normalizeLoader(meta.loader);
+        loaderVersion = extractLoaderVersion(meta.loader);
+        fullPack = true;
+        name = _baseName(archivePath).replaceFirst(RegExp(r'\.[^.]+$'), '');
+        break;
+      } catch (_) {}
+    }
+    if (!fullPack) {
+      throw Exception(
+        '未识别的整合包：需要 modrinth.index.json / manifest.json / '
+        'mcbbs.packmeta / mmc-pack.json / modpack.json 或完整包版本 json',
+      );
+    }
+  }
+
+  if (fullPack) {
+    return PackRequirement(
+      name: name,
+      mcVersion: mcVersion,
+      loader: loader,
+      loaderVersion: loaderVersion,
+      bundled: true,
+      fullPack: true,
     );
   }
 
-  final recBytes = rec.content;
+  final recBytes = rec!.content;
   final decoded = jsonDecode(utf8.decode(recBytes));
   if (decoded is! Map) throw Exception('整合包清单格式异常');
-
-  var name = fallbackName;
-  var mcVersion = '';
-  var loader = '';
-  var loaderVersion = '';
 
   String str(Map m, List<String> keys) {
     for (final k in keys) {
@@ -285,6 +334,7 @@ PackRequirement readPackRequirement(String archivePath) {
     loader: loader,
     loaderVersion: loaderVersion,
     bundled: bundled,
+    fullPack: fullPack,
   );
 }
 
@@ -357,44 +407,121 @@ int copyGameRoot(String src, String dst, String instanceId) {
   return copied;
 }
 
-/// 把 zip 内自带的游戏根文件（versions/libraries/assets，含 overrides/ 前缀）
-/// 解压到 [dst]。仅解启动必需的三个目录，避免把 server 配置带进客户端。
-/// 返回写入文件数。
+/// 把 zip 内自带的游戏根文件（versions/libraries/assets）解压到 [dst]。
+///
+/// 兼容三种前缀：
+///   - `versions/...`（常规懒人包）
+///   - `overrides/versions/...`
+///   - `懒人包/.minecraft/versions/...`（PCL/HMCL 完整包）
+/// 只解启动必需的三个目录；mods/config 等由 [installFullPackClientFiles]
+/// 或 [installModpack] 处理。全程流式解码，避免整包读进内存。
 int extractBundledGameRoot(String archivePath, String dst) {
-  final zip = ZipDecoder().decodeBytes(File(archivePath).readAsBytesSync());
-  var written = 0;
-  for (final f in zip.files) {
-    final n = f.name.replaceAll('\\', '/');
-    if (n.endsWith('/')) continue;
-    var rel = n;
-    final low = n.toLowerCase();
-    if (low.startsWith('overrides/')) {
-      rel = n.substring('overrides/'.length);
-    } else if (low.startsWith('client-overrides/')) {
-      rel = n.substring('client-overrides/'.length);
-    } else if (low.startsWith('server-overrides/') ||
-        low.startsWith('mods/') ||
-        low.startsWith('config/')) {
-      // mods/config 由 installModpack 统一处理，这里只关心游戏本体。
-      continue;
+  final input = InputFileStream(archivePath);
+  try {
+    final zip = decodeZipTolerant(input);
+    var written = 0;
+    for (final f in zip.files) {
+      final n = f.name.replaceAll('\\', '/');
+      if (n.endsWith('/')) continue;
+      final low = n.toLowerCase();
+      if (low.startsWith('server-overrides/') ||
+          low.contains('/server-overrides/')) {
+        continue;
+      }
+      var rel = n;
+      if (low.startsWith('overrides/')) {
+        rel = n.substring('overrides/'.length);
+      } else if (low.startsWith('client-overrides/')) {
+        rel = n.substring('client-overrides/'.length);
+      }
+      final parts = rel.split('/');
+      // 找到 versions / libraries / assets 段，丢掉它前面的所有前缀
+      // （顶层目录名、.minecraft、overrides 等）。
+      var idx = -1;
+      for (var i = 0; i < parts.length - 1; i++) {
+        final p = parts[i].toLowerCase();
+        if (p == 'versions' || p == 'libraries' || p == 'assets') {
+          idx = i;
+          break;
+        }
+      }
+      if (idx < 0) continue;
+      rel = parts.sublist(idx).join('/');
+      final out = safeModpackTarget(dst, rel);
+      if (out == null) throw Exception('整合包含非法文件路径：$rel');
+      final bytes = f.content;
+      final of = File(out);
+      if (of.existsSync() && of.lengthSync() == bytes.length) continue;
+      of.parent.createSync(recursive: true);
+      of.writeAsBytesSync(bytes);
+      written++;
     }
-    final lowRel = rel.toLowerCase();
-    final useful = lowRel.startsWith('versions/') ||
-        lowRel.startsWith('libraries/') ||
-        lowRel.startsWith('assets/');
-    if (!useful) continue;
-    final out = safeModpackTarget(dst, rel);
-    if (out == null) throw Exception('整合包含非法文件路径：$rel');
-    final bytes = f.content;
-    final of = File(out);
-    if (of.existsSync() && of.lengthSync() == bytes.length) {
-      continue;
-    }
-    of.parent.createSync(recursive: true);
-    of.writeAsBytesSync(bytes);
-    written++;
+    return written;
+  } finally {
+    input.close();
   }
-  return written;
+}
+
+const Set<String> _kGameRootDirs = {'versions', 'libraries', 'assets'};
+const Set<String> _kClientRootDirs = {
+  'mods',
+  'config',
+  'resourcepacks',
+  'shaderpacks',
+  'saves',
+  'options.txt',
+  'optionsof.txt',
+};
+
+/// 完整包专用：把 `.minecraft/` 下的客户端文件（mods/config/资源包等）
+/// 映射到目标游戏根。versions/libraries/assets 已由 [extractBundledGameRoot]
+/// 写好，这里跳过，避免重复解压。
+int installFullPackClientFiles(String archivePath, String dst) {
+  final input = InputFileStream(archivePath);
+  try {
+    final zip = decodeZipTolerant(input);
+    var written = 0;
+    for (final f in zip.files) {
+      final n = f.name.replaceAll('\\', '/');
+      if (n.endsWith('/')) continue;
+      final lower = n.toLowerCase();
+      if (lower.startsWith('server-overrides/') ||
+          lower.contains('/server-overrides/')) {
+        continue;
+      }
+      final parts = n.split('/');
+      var rel = n;
+      final dotMc = parts.indexWhere((p) => p.toLowerCase() == '.minecraft');
+      if (dotMc >= 0 && dotMc < parts.length - 1) {
+        rel = parts.sublist(dotMc + 1).join('/');
+      } else {
+        final ov = parts.indexWhere((p) =>
+            p.toLowerCase() == 'overrides' ||
+            p.toLowerCase() == 'client-overrides');
+        if (ov >= 0 && ov < parts.length - 1) {
+          rel = parts.sublist(ov + 1).join('/');
+        } else if (parts.length > 1 &&
+            !_kClientRootDirs.contains(parts.first.toLowerCase()) &&
+            !_kGameRootDirs.contains(parts.first.toLowerCase())) {
+          // 顶层整合包目录名（如「沉浸战斗v4.1完整包/」）。
+          rel = parts.sublist(1).join('/');
+        }
+      }
+      final first = rel.split('/').first.toLowerCase();
+      if (_kGameRootDirs.contains(first)) continue;
+      final out = safeModpackTarget(dst, rel);
+      if (out == null) throw Exception('整合包含非法文件路径：$rel');
+      final bytes = f.content;
+      final of = File(out);
+      if (of.existsSync() && of.lengthSync() == bytes.length) continue;
+      of.parent.createSync(recursive: true);
+      of.writeAsBytesSync(bytes);
+      written++;
+    }
+    return written;
+  } finally {
+    input.close();
+  }
 }
 
 /// 一站式自包含安装。
@@ -511,16 +638,20 @@ Future<SelfContainedResult> installSelfContainedModpack(
   }
 
   report('整合包文件', 0, 1, '安装 mods 与 overrides');
-  final (int count, String name) = await installModpack(
-    archivePath,
-    target,
-    manager: DownloadManager.instance,
-    versionRoots: [target, ...searchRoots],
-    onProgress: onProgress,
-    cancel: cancel,
-    onFailures: onFailures,
-    onMissing: onMissing,
-  );
+  // 完整包没有 modrinth/manifest 清单，installModpack 会直接拒绝；
+  // 这里的 mods/config/资源包都在 .minecraft/ 下，按完整包专用路径落盘。
+  final (int count, String name) = req.fullPack
+      ? (installFullPackClientFiles(archivePath, target), req.name)
+      : await installModpack(
+          archivePath,
+          target,
+          manager: DownloadManager.instance,
+          versionRoots: [target, ...searchRoots],
+          onProgress: onProgress,
+          cancel: cancel,
+          onFailures: onFailures,
+          onMissing: onMissing,
+        );
   report('完成', 1, 1, '已安装 $name → ${_baseName(target)}');
   return SelfContainedResult(
     fileCount: count,

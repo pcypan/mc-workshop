@@ -59,6 +59,29 @@ void main() {
     return p;
   }
 
+  /// PCL/HMCL 完整包：无 modrinth/manifest 清单，版本信息藏在
+  /// `.minecraft/versions/<名字>/<名字>.json` 的 libraries 里。
+  String fullPack() {
+    final p = tmp.path + sep + '沉浸战斗v4.1完整包.zip';
+    final top = '沉浸战斗v4.1完整包/.minecraft';
+    final ver = '$top/versions/Immersive Fight 4.1';
+    _writeZip(p, {
+      '$ver/Immersive Fight 4.1.json': utf8.encode(jsonEncode({
+        'id': 'Immersive Fight 4.1',
+        'type': 'release',
+        'mainClass': 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+        'assets': '5',
+        'libraries': [
+          {'name': 'net.minecraftforge:forge:1.20.1-47.4.6'},
+        ],
+      })),
+      '$ver/Immersive Fight 4.1.jar': [1, 2, 3],
+      '$ver/mods/a.jar': [4],
+      '$top/libraries/cpw/mods/bootstraplauncher/1.1.2/x.jar': [5],
+    });
+    return p;
+  }
+
   group('readPackRequirement', () {
     test('解析 Modrinth 的 MC 版本与 NeoForge 小版本', () {
       final p = mrpack(
@@ -157,6 +180,16 @@ void main() {
       expect(req.mcVersion, '1.20.1');
       expect(req.loader, 'fabric');
       expect(req.loaderVersion, '0.14.21');
+    });
+
+    test('识别 PCL/HMCL 完整包（无清单，.minecraft 版本 json）', () {
+      final req = readPackRequirement(fullPack());
+      expect(req.mcVersion, '1.20.1');
+      expect(req.loader, 'forge');
+      expect(req.loaderVersion, '47.4.6');
+      expect(req.bundled, isTrue);
+      expect(req.fullPack, isTrue);
+      expect(req.name, '沉浸战斗v4.1完整包');
     });
 
     test('识别 HMCL modpack.json 并从版本 id 提取 Forge', () {
@@ -312,6 +345,17 @@ void main() {
   });
 
   group('extractBundledGameRoot', () {
+    test('完整包 .minecraft/versions 映射到目标 versions 而不是原样保留前缀', () {
+      final dst = '${tmp.path}${sep}full-dst';
+      final written = extractBundledGameRoot(fullPack(), dst);
+      expect(written, greaterThan(0));
+      expect(
+        File('$dst${sep}versions${sep}Immersive Fight 4.1'
+                '${sep}Immersive Fight 4.1.json')
+            .existsSync(),
+        isTrue,
+      );
+    });
     test('只解压 versions/libraries/assets，跳过 mods/config', () {
       final p = '${tmp.path}${sep}lazy.zip';
       _writeZip(p, {

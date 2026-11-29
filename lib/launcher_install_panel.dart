@@ -85,6 +85,10 @@ class _InstallPanelState extends State<InstallPanel> {
   List<ModpackMissingFile> _lastMissing = const [];
   String _lastPackPath = '';
 
+  /// 当前选中的整合包：本地选择或从「整合包汉化」带入。
+  /// 选中后先停在确认卡片，点「安装整合包」才开始装；可点「清除」回到未选择状态。
+  String _selectedModpackPath = '';
+
   /// 整合包安装目录（面板内自选，空 = 用设置页/默认安装路径）。
   String _modpackInstallDir = '';
 
@@ -92,6 +96,16 @@ class _InstallPanelState extends State<InstallPanel> {
   void initState() {
     super.initState();
     _modpackInstallDir = widget.cfg.modpackInstallDir;
+    _selectedModpackPath = widget.pendingModpackPath ?? '';
+  }
+
+  @override
+  void didUpdateWidget(covariant InstallPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pendingModpackPath != oldWidget.pendingModpackPath &&
+        (widget.pendingModpackPath ?? '').isNotEmpty) {
+      setState(() => _selectedModpackPath = widget.pendingModpackPath!);
+    }
   }
 
   /// 整合包安装目录：面板自选 > 设置页/默认安装路径 > 游戏目录兜底。
@@ -153,16 +167,35 @@ class _InstallPanelState extends State<InstallPanel> {
         dialogTitle: '选择整合包（.mrpack / CurseForge .zip）',
       );
       final path = r?.files.singleOrNull?.path;
-      if (path != null) await _installModpackAt(path);
+      if (path == null) return;
+      // 只选中，不立刻安装：让玩家能先看清路径，也能一键清除重选。
+      if (!mounted) return;
+      setState(() {
+        _selectedModpackPath = path;
+        _modpackMsg = '';
+        _lastMissing = const [];
+      });
     } catch (e) {
       widget.onWarn('选择整合包失败：$e');
     }
   }
 
-  /// 安装从「整合包汉化」带入的重打包产物。
-  Future<void> _installPendingModpack() async {
-    final path = widget.pendingModpackPath;
-    if (path != null && path.isNotEmpty) await _installModpackAt(path);
+  /// 清除已选整合包，回到「还没选择文件」的安装页。
+  void _clearSelectedModpack() {
+    if (_modpackBusy) return;
+    setState(() {
+      _selectedModpackPath = '';
+      _modpackMsg = '';
+      _lastMissing = const [];
+      _lastPackPath = '';
+      _modpackCancel = false;
+    });
+  }
+
+  /// 安装当前选中的整合包（本地选择或从「整合包汉化」带入）。
+  Future<void> _installSelectedModpack() async {
+    final path = _selectedModpackPath;
+    if (path.isNotEmpty) await _installModpackAt(path);
   }
 
   /// 统一安装入口：确认目标目录后在其中建同名子目录，自动备齐游戏版本，
@@ -601,11 +634,11 @@ class _InstallPanelState extends State<InstallPanel> {
                   ),
                 ],
               ),
-              // 从「汉化工具 → 整合包汉化 → 去游戏中心安装」带入的产物。
-              if (widget.pendingModpackPath != null) ...[
+              // 选中文件后停在确认卡片；「清除」回到未选择文件的初始状态。
+              if (_selectedModpackPath.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 Text(
-                  '待安装产物：${widget.pendingModpackPath}',
+                  '待安装：$_selectedModpackPath',
                   style: McColors.mono.copyWith(fontSize: 11, color: c.text2),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -617,28 +650,33 @@ class _InstallPanelState extends State<InstallPanel> {
                     style: TextStyle(fontSize: 11, color: c.grassDeep)),
               ],
               const SizedBox(height: 8),
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   OutlinedButton.icon(
                     onPressed: _modpackBusy ? null : _pickLocalModpack,
                     icon: const Icon(Icons.upload_file_outlined, size: 16),
                     label: const Text('选择整合包文件…'),
                   ),
-                  if (widget.pendingModpackPath != null) ...[
-                    const SizedBox(width: 8),
+                  if (_selectedModpackPath.isNotEmpty) ...[
                     FilledButton.icon(
-                      onPressed: _modpackBusy ? null : _installPendingModpack,
+                      onPressed: _modpackBusy ? null : _installSelectedModpack,
                       icon: const Icon(Icons.install_desktop, size: 15),
-                      label: Text(_modpackBusy ? '安装中…' : '安装汉化产物'),
+                      label: Text(_modpackBusy ? '安装中…' : '安装整合包'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _modpackBusy ? null : _clearSelectedModpack,
+                      icon: const Icon(Icons.clear_outlined, size: 15),
+                      label: const Text('清除'),
                     ),
                   ],
-                  if (_modpackBusy) ...[
-                    const SizedBox(width: 8),
+                  if (_modpackBusy)
                     TextButton(
                       onPressed: () => setState(() => _modpackCancel = true),
                       child: const Text('取消', style: TextStyle(fontSize: 11)),
                     ),
-                  ],
                 ],
               ),
               // PCL 式多进度条：阶段会话 + Mod 逐文件会话就地可见；

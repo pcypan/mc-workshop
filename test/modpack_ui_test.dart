@@ -4,6 +4,7 @@ library;
 
 import 'dart:io';
 
+import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/app_config.dart';
@@ -48,6 +49,50 @@ void main() {
     // 手动三步卡片已被一键汉化取代，不应再出现。
     expect(find.textContaining('解析目录'), findsNothing);
     expect(find.textContaining('一键重打包'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('选中整合包后可用清除按钮回到未选择状态', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('pack_clear');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final zipPath = '${tmp.path}${Platform.pathSeparator}demo.zip';
+    final archive = Archive()
+      ..addFile(ArchiveFile('mods/a.jar', 3, [1, 2, 3]));
+    File(zipPath).writeAsBytesSync(ZipEncoder().encode(archive));
+
+    final key = GlobalKey();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox.expand(
+            child: ModpackTab(
+              key: key,
+              cfg: AppConfig(dataDir: tmp.path),
+              onLog: (_) {},
+              onWarn: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('清除'), findsNothing);
+
+    (key.currentState as dynamic).acceptPackPath(zipPath);
+    await tester.pumpAndSettle();
+    expect(find.text('清除'), findsOneWidget);
+
+    await tester.tap(find.text('清除'));
+    await tester.pumpAndSettle();
+    expect(find.text('清除'), findsNothing);
+    expect(find.textContaining('支持 Modrinth .mrpack'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -165,6 +165,38 @@ class _ModpackTabState extends State<ModpackTab> {
     _refreshResources();
   }
 
+  /// 清空已选整合包及派生的解包 / 汉化 / 重打包 / 安装状态，
+  /// 回到「还没选择文件」时的初始页面。安装目录属于玩家偏好，保留不清。
+  void _clearPack() {
+    setState(() {
+      _packPath = null;
+      _info = null;
+      _resources = null;
+      _unpackDir = null;
+      _repackedPackPath = null;
+      _status = '';
+      _cancelRequested = false;
+      _over = false;
+      _depProgress = null;
+      _depStage = '';
+      _modProgress = null;
+      _modStage = '';
+      _pipelinePhase = null;
+      _pipelineDetail = '';
+      _pipelineFailed = false;
+      _phaseProgress.clear();
+      _pipelineRunning = false;
+      _pipelineProgress = null;
+      _resourceDownloading = '';
+      _localManifest = null;
+      _incomingManifest = null;
+      _incomingZipPath = null;
+      _shareDiff = null;
+      _sharingBusy = false;
+    });
+    widget.onLog('已清除所选整合包，回到选择文件前的状态');
+  }
+
   /// 刷新缺失资源分类。游戏目录用玩家在上方设置的整合包安装目录 [_mcDir]，
   /// 这样"必要依赖是否已装"的判断与实际安装目标一致。
   void _refreshResources() {
@@ -1543,6 +1575,12 @@ class _ModpackTabState extends State<ModpackTab> {
                                   onPressed: widget.onNavigateDownload,
                                   icon: const Icon(Icons.download_outlined, size: 16),
                                   label: const Text('从网上下载'),
+                                ),
+                              if (_info != null || _packPath != null)
+                                OutlinedButton.icon(
+                                  onPressed: _busy ? null : _clearPack,
+                                  icon: const Icon(Icons.clear_outlined, size: 16),
+                                  label: const Text('清除'),
                                 ),
                             ],
                           ),

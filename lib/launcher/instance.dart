@@ -7,6 +7,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import '../core/modpack.dart' show parseFullPackVersionText;
+
 /// 版本隔离模式，对齐 PCL 的 LaunchArgumentIndie 五档 + 自动态。
 const int kIsolationAuto = -1; // 旧行为：版本目录下已有 mods 才隔离
 const int kIsolationOff = 0;
@@ -339,6 +341,15 @@ InstanceInfo _inspectInstance(
   if (mcVersion.isEmpty) {
     final m = RegExp(r'(\d+\.\d+(?:\.\d+)?)').firstMatch(id);
     mcVersion = m?.group(1) ?? id;
+  }
+  // PCL/HMCL 完整包的版本 id 常是「Immersive Fight 4.1」这种名字，
+  // 从 id 抠出来的是 4.1 而不是 MC 版本；版本 json 的 libraries 里
+  // 才有 `1.20.1` / `forge-47.4.6`，用同一套解析规则纠正。
+  if (json['clientVersion'] == null || '${json['clientVersion']}'.isEmpty) {
+    try {
+      final meta = parseFullPackVersionText(jsonFile.readAsStringSync());
+      if (meta != null) mcVersion = meta.mcVersion;
+    } catch (_) {}
   }
 
   final type = (json['type'] as String?) ?? 'release';
