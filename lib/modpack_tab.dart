@@ -13,13 +13,15 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'core/modpack.dart';
+import 'core/modpack_resources.dart';
 import 'core/modpack_share.dart';
 import 'core/modrinth_hash_lookup.dart' show lookupModrinthVersions;
 import 'core/modrinth_pack_export.dart';
 import 'core/one_click_flow.dart';
 import 'core/stats/stats.dart';
+import 'launcher/downloader.dart';
 import 'launcher/launcher_store.dart';
-import 'launcher/net_engine.dart';
+import 'launcher/net_engine.dart' show DlSources, FileChecker, NetFile, NetTask;
 import 'main.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -66,6 +68,12 @@ class _ModpackTabState extends State<ModpackTab> {
   String? _unpackDir;
   bool _cancelRequested = false;
   bool _over = false;
+
+  // 缺失资源分类（必要依赖 / Mod 文件），选中包或解包后刷新
+  ModpackResourceReport? _resources;
+
+  /// 下载资源时的独立忙碌标记（与一键汉化流水线互不干扰）
+  String _resourceDownloading = ''; // '' / 'dependency' / 'mod'
 
   // 一键汉化状态
 
@@ -136,6 +144,22 @@ class _ModpackTabState extends State<ModpackTab> {
       '整合包识别：${info.kindLabel} '
       '${info.name} ${info.mcVersion} ${info.loader} ${info.modCount} mods',
     );
+    _refreshResources();
+  }
+
+  /// 刷新缺失资源分类。游戏目录用玩家在上方设置的整合包安装目录 [_mcDir]，
+  /// 这样"必要依赖是否已装"的判断与实际安装目标一致。
+  void _refreshResources() {
+    final info = _info;
+    if (info == null || !info.ok) {
+      _resources = null;
+      return;
+    }
+    _resources = analyzeModpackResources(
+      info: info,
+      unpackDir: _unpackDir ?? '',
+      gameRoot: _mcDir,
+    );
   }
 
   /// 供主界面从「资源获取 → 整合包下载」跳转时预填刚下载的整合包。
@@ -200,6 +224,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _mcDir = dir;
       _mcCtl.text = dir;
     });
+    _refreshResources();
   }
 
   /// 恢复为默认安装路径（MC 模组工坊安装路径/installed，可在设置页改）。
@@ -208,6 +233,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _mcDir = widget.cfg.modpackInstallRoot();
       _mcCtl.text = _mcDir;
     });
+    _refreshResources();
   }
 
   void _useLauncherDir() {
@@ -220,42 +246,222 @@ class _ModpackTabState extends State<ModpackTab> {
       _mcDir = dir;
       _mcCtl.text = dir;
     });
+    _refreshResources();
   }
 
-  /// 补下有直链的缺失 Mod 的底层实现，供「补下缺失」按钮与一键汉化共用。
-  /// 返回 [NetTask] 结果；[onProgress] 用于把下载进度接到一键汉化的总进度条上。
-  /// 调用方负责设置 [_downloading]/状态文字；本函数只刷新缺失计数。
-  Future<NetTask> _fetchMissingMods({
-    void Function(NetProgress)? onProgress,
-  }) async {
-    final root = _unpackDir!;
-    final miss = modpackMissingFiles(root, _info?.index)
-        .where((m) => m.urls.isNotEmpty)
-        .toList();
-    final tasks = <NetFile>[];
-    for (final m in miss) {
-      final out = safeModpackTarget(root, m.path);
-      if (out == null) continue;
-      tasks.add(
-        NetFile(
-          m.urls,
-          out,
-          checker: FileChecker(actualSize: m.size, hash: m.sha1),
-        ),
-      );
+  /// 下载必要依赖类：把整合包声明的 Minecraft 版本 + 加载器装进目标游戏目录。
+  /// 本机已有完全一致的可启动实例时不会重复下载。
+  Future<void> _downloadDependencies() async {
+    final info = _info;
+    if (info == null || !info.ok) {
+      widget.onWarn('请先选择有效的整合包');
+      return;
     }
-    final task = NetTask(tasks);
-    await task.run(
-      onProgress: (p) {
-        onProgress?.call(p);
-      },
-      cancel: () => _cancelRequested,
-    );
-    return task;
+    if (info.mcVersion.isEmpty) {
+      widget.onWarn('整合包未声明 Minecraft 版本，无法自动下载必要依赖');
+      return;
+    }
+    if (_mcDir.trim().isEmpty) {
+      widget.onWarn('请先设置整合包安装目录');
+      return;
+    }
+    final loaderKind = normalizeLoaderKind(info.loader);
+    final loaderVer = loaderKind == 'vanilla'
+        ? ''
+        : extractLoaderVersion(info.loader);
+    // 依赖已齐时给出提示，不重复下载。
+    if (gameRootHasMcVersion(_mcDir, info.mcVersion) &&
+        (loaderKind == 'vanilla' ||
+            gameRootHasEnvironment(_mcDir, info.mcVersion, loaderKind, loaderVer))) {
+      widget.onLog('必要依赖已就绪：Minecraft ${info.mcVersion}${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}');
+      return;
+    }
+
+    setState(() {
+      _resourceDownloading = 'dependency';
+      _status = '正在下载必要依赖：Minecraft ${info.mcVersion}…';
+    });
+    final source = const DownloadSource();
+    try {
+      Directory(_mcDir).createSync(recursive: true);
+      // ① 原版：从版本清单找到目标版本。
+      final versions = await fetchVersionManifest(source, cancel: () => _cancelRequested);
+      final rv = versions.where((v) => v.id == info.mcVersion).toList();
+      if (rv.isEmpty) {
+        widget.onWarn('版本清单里没有 ${info.mcVersion}，请确认版本号是否正确');
+        return;
+      }
+      final target = rv.firstWhere((v) => v.isRelease, orElse: () => rv.first);
+      await installVanilla(
+        _mcDir,
+        target,
+        source,
+        onProgress: (p) {
+          if (!mounted) return;
+          setState(() => _status = '必要依赖 · ${p.stage} ${p.done}/${p.total}');
+        },
+        cancel: () => _cancelRequested,
+      );
+
+      // ② 加载器：Forge/NeoForge 需要 Java，Fabric/Quilt 不需要。
+      if (loaderKind == 'forge' || loaderKind == 'neoforge') {
+        final store = LauncherStore.load(widget.cfg.dataDir);
+        final javaPath = store.javaPath;
+        if (javaPath.isEmpty) {
+          widget.onWarn('安装 ${loaderKind.toUpperCase()} 需要先在「游戏启动 → 设置」里指定 Java');
+          return;
+        }
+        await installForgeLike(
+          _mcDir,
+          mcVersion: info.mcVersion,
+          loaderVersion: loaderVer,
+          javaPath: javaPath,
+          neoForge: loaderKind == 'neoforge',
+          source: source,
+          onProgress: (p) {
+            if (!mounted) return;
+            setState(() => _status = '加载器 · ${p.stage} ${p.done}/${p.total}');
+          },
+          cancel: () => _cancelRequested,
+        );
+      } else if (loaderKind == 'fabric' || loaderKind == 'quilt') {
+        await installFabricLike(
+          _mcDir,
+          mcVersion: info.mcVersion,
+          quilt: loaderKind == 'quilt',
+          loaderVersion: loaderVer,
+          source: source,
+          onProgress: (p) {
+            if (!mounted) return;
+            setState(() => _status = '加载器 · ${p.stage} ${p.done}/${p.total}');
+          },
+          cancel: () => _cancelRequested,
+        );
+      }
+      if (!mounted) return;
+      _refreshResources();
+      setState(() => _status = '必要依赖已下载到 $_mcDir');
+      widget.onLog('必要依赖下载完成：Minecraft ${info.mcVersion} · ${info.loader} → $_mcDir');
+    } catch (e) {
+      if (!mounted) return;
+      widget.onWarn('下载必要依赖失败：$e');
+      setState(() => _status = '下载必要依赖失败：$e');
+    } finally {
+      if (mounted) setState(() => _resourceDownloading = '');
+    }
+  }
+
+  /// 下载 Mod 文件类：mrpack 走清单直链；CurseForge 先联网解析 projectID/fileID。
+  /// 下载到解包目录（若尚未解包则先解包），供汉化扫描与重打包带走。
+  Future<void> _downloadMissingMods() async {
+    final info = _info;
+    final pack = _packPath;
+    if (info == null || !info.ok || pack == null) {
+      widget.onWarn('请先选择有效的整合包');
+      return;
+    }
+    setState(() {
+      _resourceDownloading = 'mod';
+      _status = '正在检查 Mod 缺失…';
+    });
+    try {
+      // 尚未解包时先解到工作目录。
+      var root = _unpackDir;
+      if (root == null || !Directory(root).existsSync()) {
+        root = modpackWorkDir(
+          widget.cfg.dataDir,
+          info.name.isNotEmpty
+              ? info.name
+              : pack.split(RegExp(r'[\\/]')).last,
+        );
+        final (_, msg, stats) = unpackModpack(pack, root);
+        if (stats.files == 0) {
+          widget.onWarn('解包未得到任何文件：$msg');
+          return;
+        }
+        if (!mounted) return;
+        setState(() => _unpackDir = root);
+      }
+      _refreshResources();
+      final report = _resources;
+      if (report == null || !report.hasMissingMod) {
+        if (mounted) setState(() => _status = '清单里的 Mod 均已在本地，无需下载');
+        return;
+      }
+
+      final tasks = <NetFile>[];
+      var unresolved = 0;
+      for (final m in report.mods) {
+        // 已存在则跳过（幂等，重复点不会重复下载）。
+        final out = safeModpackTarget(root, m.relativePath);
+        if (out == null || File(out).existsSync()) continue;
+        if (m.hasUrl) {
+          tasks.add(NetFile(
+            DlSources.mod(m.urls.first),
+            out,
+            checker: FileChecker(actualSize: m.size, hash: m.sha1),
+          ));
+        } else if (m.needsResolve) {
+          if (mounted) {
+            setState(() => _status = '正在解析 ${m.label} 的下载地址…');
+          }
+          final link = await resolveCfModLink(m.projectId, m.fileId);
+          if (link == null) {
+            unresolved++;
+            continue;
+          }
+          // 解析出的真实文件名可能与占位名不同，用真实名重建目标路径。
+          final realOut = safeModpackTarget(root, 'mods/${link.fileName}');
+          if (realOut == null || File(realOut).existsSync()) continue;
+          tasks.add(NetFile(
+            DlSources.mod(link.url),
+            realOut,
+            checker: FileChecker(actualSize: link.size),
+          ));
+        }
+      }
+      if (!mounted) return;
+
+      if (tasks.isEmpty) {
+        final msg = unresolved > 0
+            ? '没有可下载的 Mod（$unresolved 个直链解析失败）'
+            : '没有可下载的 Mod';
+        setState(() => _status = msg);
+        widget.onWarn(msg);
+        return;
+      }
+
+      setState(() => _status = '正在下载 ${tasks.length} 个 Mod…');
+      final task = NetTask(tasks);
+      await task.run(
+        onProgress: (p) {
+          if (!mounted) return;
+          setState(() => _status = '下载 Mod ${p.done}/${p.total}');
+        },
+        cancel: () => _cancelRequested,
+      );
+      if (!mounted) return;
+      _refreshResources();
+      final remain = _resources?.hasMissingMod ?? false;
+      setState(() => _status =
+          'Mod 下载完成：成功 ${tasks.length - task.failed}/${tasks.length}'
+          '${unresolved > 0 ? '，$unresolved 个直链解析失败' : ''}'
+          '${remain ? '（仍有缺失，可重试）' : ''}');
+      widget.onLog(
+        'Mod 下载完成：成功 ${tasks.length - task.failed}/${tasks.length}，'
+        '失败 ${task.failed}，解析失败 $unresolved',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      widget.onWarn('下载 Mod 失败：$e');
+      setState(() => _status = '下载 Mod 失败：$e');
+    } finally {
+      if (mounted) setState(() => _resourceDownloading = '');
+    }
   }
 
 
-  /// 放入整合包后点一次，全自动走完 解包 → 补下 → 汉化 → 重打包。
+  /// 放入整合包后点一次，全自动走完 解包 → 汉化 → 重打包。
   ///
   /// 与手动三步的区别：解包输出目录、重打包保存路径都不再弹窗，分别用
   /// [modpackWorkDir] / [modpackLocalizedOutputPath] 自动确定；最终产物直接
@@ -326,38 +532,22 @@ class _ModpackTabState extends State<ModpackTab> {
         if (!mounted) return;
       }
       if (!mounted) return;
+      // 解包后重算缺失资源（此时能精确判断哪些 Mod 已在本地）。
+      _refreshResources();
       setState(() => _unpackDir = root);
 
-      // ② 补下有直链的缺失 Mod（沿用与手动流程相同的底层逻辑）。
-      final missNow = modpackMissingFiles(root, info.index)
-          .where((m) => m.urls.isNotEmpty)
-          .toList();
+      // ② 不再自动补下缺失资源。按用户约定：先提醒 → 由玩家点上方两个
+      //    下载按钮分别补必要依赖 / Mod；一键汉化只做解包 → 汉化 → 重打包。
+      final report = _resources;
       var fetchNote = '';
-      if (missNow.isNotEmpty) {
-        if (mounted) {
-          setState(() {
-            _pipelineStage = '正在补下 ${missNow.length} 个缺失 Mod…';
-            _pipelineProgress = 0.15;
-          });
-        }
-        final task = await _fetchMissingMods(
-          onProgress: (p) {
-            if (!mounted) return;
-            setState(() {
-              _pipelineStage = '正在补下缺失 Mod（${p.done}/${p.total}）…';
-              _pipelineProgress = 0.15 + p.ratio * 0.15;
-            });
-          },
-        );
-        if (!mounted) return;
-        if (task.isCancelled) {
-          setState(() => _status = '已取消（补下阶段）');
-          return;
-        }
-        fetchNote = '补下 ${missNow.length - task.failed}/${missNow.length} 个 Mod；';
-        if (task.failed > 0) {
-          widget.onWarn('有 ${task.failed} 个缺失 Mod 下载失败，将汉化已有 Mod');
-        }
+      if (report != null && report.hasAnyMissing) {
+        final dep = report.hasMissingDependency
+            ? '必要依赖 ${report.missingDependencies.length} 项'
+            : '';
+        final mod = report.hasMissingMod ? 'Mod ${report.mods.length} 个' : '';
+        final parts = [dep, mod].where((s) => s.isNotEmpty).join('、');
+        fetchNote = '（仍缺 $parts，可点上方按钮补下）';
+        widget.onLog('一键汉化跳过补下：$parts');
       }
 
       // ③ 扫描 + 翻译 + 内置汉化包。
@@ -631,22 +821,145 @@ class _ModpackTabState extends State<ModpackTab> {
     }
   }
 
-  /// 放入即一键汉化：单按钮走完 解包 → 补下 → 汉化 → 重打包。
+  /// 缺失资源提醒卡：把缺失分成「必要依赖」与「Mod 文件」两类展示。
+  /// 选中包但尚未分析时给出中性提示；无缺失时不打扰。
+  Widget _missingResourcesCard(
+    McColors c,
+    ModpackResourceReport? res,
+    bool hasPack,
+  ) {
+    if (!hasPack || res == null) {
+      return const SizedBox.shrink();
+    }
+    final deps = res.dependencies;
+    final mods = res.mods;
+    final hasAny = res.hasAnyMissing;
+    final borderColor = hasAny ? c.gold : c.grass;
+    final bg = c.card2;
+    final icon = hasAny ? Icons.report_problem_outlined : Icons.check_circle_outline;
+
+    String depText;
+    if (deps.isEmpty) {
+      depText = '未声明运行环境';
+    } else if (!res.hasMissingDependency) {
+      depText = '${deps.map((d) => d.label).join(' · ')}（已安装）';
+    } else {
+      depText = res.missingDependencies.map((d) => d.label).join(' · ');
+    }
+
+    String modText;
+    if (!res.hasMissingMod) {
+      modText = '本地已齐（${res.localModCount}）';
+    } else {
+      final extra = res.needResolveCount > 0
+          ? '，其中 ${res.needResolveCount} 个需联网解析直链'
+          : '';
+      modText = '缺 ${mods.length} 个（清单声明 ${res.declaredModCount}'
+          ' · 本地 ${res.localModCount}）$extra';
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: bg,
+        border: Border.all(color: borderColor),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 16, color: borderColor),
+              const SizedBox(width: 6),
+              Text(
+                hasAny ? '检测到缺失资源（可分别下载）' : '资源检查结果',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 68,
+                child: Text(
+                  '必要依赖',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  depText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: res.hasMissingDependency ? c.text2 : c.muted,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 68,
+                child: Text(
+                  'Mod 文件',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  modText,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: res.hasMissingMod ? c.text2 : c.muted,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (hasAny)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Text(
+                '一键汉化不会自动下载缺失资源，请按需点下方两个按钮补下。',
+                style: TextStyle(fontSize: 10.5, color: c.muted),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 放入即一键汉化：解包 → 汉化 → 重打包。缺失资源单独提醒并手动下载。
   /// 支持任意格式（mrpack / zip / 目录），不再要求先手动解包、手选保存路径。
   Widget _quickPipelinePanel(McColors c) {
     final hasPack = _packPath != null && _info?.ok == true;
+    final res = _resources;
     return McPanel(
       title: '一键汉化',
-      note: '放入整合包后点一次：自动解包 → 汉化 → 重打包',
+      note: '放入整合包后点一次：解包 → 汉化 → 重打包（缺失资源单独补）',
       icon: Icons.auto_awesome,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
             '支持 .mrpack / .zip / 已解包目录，无需区分格式。'
-            '后台自动扫描 mods 并翻译，产物自带中文资源包，可直接安装或分享。',
+            '后台扫描 mods 并翻译，产物自带中文资源包，可直接安装或分享。',
             style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.5),
           ),
+          const SizedBox(height: 8),
+          _missingResourcesCard(c, res, hasPack),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -665,6 +978,41 @@ class _ModpackTabState extends State<ModpackTab> {
                 label: Text(_repackedPackPath != null
                     ? '再次一键汉化'
                     : '一键汉化并打包'),
+              ),
+              // 两个下载按钮：分别补「必要依赖」与「Mod 文件」。
+              OutlinedButton.icon(
+                onPressed: (_busy || !hasPack || res == null ||
+                        !res.hasMissingDependency)
+                    ? null
+                    : _downloadDependencies,
+                icon: _resourceDownloading == 'dependency'
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.extension_outlined, size: 16),
+                label: Text(res != null && !res.hasMissingDependency
+                    ? '依赖已齐'
+                    : '下载必要依赖'
+                        '${res != null && res.hasMissingDependency ? '（${res.missingDependencies.length}）' : ''}'),
+              ),
+              OutlinedButton.icon(
+                onPressed: (_busy || !hasPack || res == null ||
+                        !res.hasMissingMod)
+                    ? null
+                    : _downloadMissingMods,
+                icon: _resourceDownloading == 'mod'
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.download_outlined, size: 16),
+                label: Text(res != null && !res.hasMissingMod
+                    ? 'Mod 已齐'
+                    : '下载缺失 Mod'
+                        '${res != null && res.hasMissingMod ? '（${res.mods.length}）' : ''}'),
               ),
               if (_pipelineRunning && _cancelRequested == false)
                 TextButton(

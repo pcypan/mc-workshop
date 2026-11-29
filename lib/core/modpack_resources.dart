@@ -1,0 +1,345 @@
+/// 整合包「缺失资源」分类分析。
+///
+/// 把一次汉化/安装前需要补全的东西拆成两类，供 UI 分别提醒、分别下载：
+///   - 必要依赖类：Minecraft 本体版本 + 加载器（Forge/Fabric/NeoForge/Quilt），
+///     没有它游戏根本起不来。对照目标游戏目录里已安装且可启动的实例判断。
+///   - Mod 文件类：清单声明但解包目录里没有的 jar。Modrinth 清单自带直链；
+///     CurseForge 清单只有 projectID/fileID，需联网解析直链（needsResolve）。
+///
+/// 本模块只做分析与纯文件判断；真正的下载由 UI 层复用 downloader.dart /
+/// net_engine.dart 完成。网络解析函数独立于 Flutter，便于单测。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'http_client.dart' show newHttpClient;
+import 'modpack.dart'
+    show ModpackInfo, ModpackKind, safeModpackTarget;
+
+/// 一条必要依赖（游戏运行环境）。
+class MissingDependency {
+  /// 稳定标识，如 `minecraft:1.20.1` / `forge:47.4.6`。
+  final String id;
+  final String label;
+  final String kind; // minecraft / forge / neoforge / fabric / quilt
+  final String version;
+
+  /// 目标游戏目录里是否已有匹配且可启动的实例。
+  final bool installed;
+
+  const MissingDependency({
+    required this.id,
+    required this.label,
+    required this.kind,
+    required this.version,
+    required this.installed,
+  });
+
+  @override
+  String toString() => '$label${installed ? '（已安装）' : '（缺失）'}';
+}
+
+/// 一个待下载的 Mod 文件。
+class MissingModResource {
+  /// 稳定标识：mrpack 用相对路径，CF 用 `cf:projectID:fileID`。
+  final String key;
+  final String label;
+
+  /// 直链列表（mrpack 有；CF 解析后才有）。空表示需联网解析。
+  final List<String> urls;
+  final int size;
+  final String? sha1;
+
+  /// true = CurseForge 清单项，只有 projectID/fileID，需联网解析直链。
+  final bool needsResolve;
+  final int projectId;
+  final int fileId;
+
+  /// 下载到解包目录下的相对路径。
+  final String relativePath;
+
+  const MissingModResource({
+    required this.key,
+    required this.label,
+    required this.urls,
+    this.size = 0,
+    this.sha1,
+    this.needsResolve = false,
+    this.projectId = 0,
+    this.fileId = 0,
+    required this.relativePath,
+  });
+
+  bool get hasUrl => urls.isNotEmpty;
+
+  @override
+  String toString() => '$label${needsResolve ? '（需解析直链）' : ''}';
+}
+
+/// 整合包资源分析结果。
+class ModpackResourceReport {
+  /// 必要依赖（MC 版本 + 加载器）。installed 为 true 的不算缺失。
+  final List<MissingDependency> dependencies;
+
+  /// 待下载的 Mod 文件（清单声明、本地缺失）。
+  final List<MissingModResource> mods;
+
+  /// 清单声明的 Mod 总数。
+  final int declaredModCount;
+
+  /// 解包目录里实际存在的 jar 数（0 = 未解包或没有）。
+  final int localModCount;
+
+  const ModpackResourceReport({
+    this.dependencies = const [],
+    this.mods = const [],
+    this.declaredModCount = 0,
+    this.localModCount = 0,
+  });
+
+  List<MissingDependency> get missingDependencies =>
+      dependencies.where((d) => !d.installed).toList();
+
+  bool get hasMissingDependency => missingDependencies.isNotEmpty;
+  bool get hasMissingMod => mods.isNotEmpty;
+  bool get hasAnyMissing => hasMissingDependency || hasMissingMod;
+
+  int get needResolveCount => mods.where((m) => m.needsResolve).length;
+}
+
+/// 归一化加载器名：'forge-47.4.6' / 'Forge 47.4.6' / 'neoforge' → 小写 kind。
+String normalizeLoaderKind(String text) {
+  final s = text.toLowerCase();
+  if (s.contains('neoforge')) return 'neoforge';
+  if (s.contains('forge')) return 'forge';
+  if (s.contains('fabric')) return 'fabric';
+  if (s.contains('quilt')) return 'quilt';
+  return 'vanilla';
+}
+
+/// 从文本里取加载器版本号：优先最后一个 x.y[.z] 形式，其次末段。
+String extractLoaderVersion(String text) {
+  final matches = RegExp(r'\d+(?:\.\d+){1,4}').allMatches(text).toList();
+  if (matches.isNotEmpty) return matches.last.group(0)!;
+  final t = text.trim();
+  final i = t.lastIndexOf(RegExp(r'[\s\-_]'));
+  return i >= 0 && i < t.length - 1 ? t.substring(i + 1) : '';
+}
+
+/// 目标游戏目录里是否已有能跑 [mcVersion] 的实例（含带加载器的实例）。
+///
+/// Forge/Fabric 实例通过 `inheritsFrom` 指向原版版本，同样提供了 MC 本体，
+/// 因此 MC 依赖的判定不能限定 loaderKind，否则装了 Forge 仍会误报缺 MC。
+bool gameRootHasMcVersion(String gameRoot, String mcVersion) =>
+    _scanGameRoot(gameRoot).any((e) => e.$1 == mcVersion);
+
+/// 目标游戏目录里是否已有 [mcVersion] + [loaderKind]/[loaderVersion] 的可启动实例。
+///
+/// 不 import launcher/instance.dart 以避免 core → launcher 的反向依赖：
+/// 直接读 `versions/<id>/<id>.json`，判断 client.jar 存在。这里的目的是
+/// 「提醒 + 决定要不要下载」，宁可保守报缺失（用户点按钮会补齐），
+/// 也不把坏实例当成已就绪。
+bool gameRootHasEnvironment(
+  String gameRoot,
+  String mcVersion,
+  String loaderKind,
+  String loaderVersion,
+) {
+  if (loaderKind == 'vanilla') {
+    return _scanGameRoot(gameRoot).any((e) =>
+        e.$1 == mcVersion && e.$2 == 'vanilla' && e.$3);
+  }
+  return _scanGameRoot(gameRoot).any((e) =>
+      e.$1 == mcVersion &&
+      e.$2 == loaderKind &&
+      (loaderVersion.isEmpty || e.$4.contains(loaderVersion)) &&
+      e.$3);
+}
+
+/// 扫描游戏目录，返回每条 (mcVersion, loaderKind, 有 client.jar, 版本标识文本)。
+List<(String, String, bool, String)> _scanGameRoot(String gameRoot) {
+  if (gameRoot.isEmpty) return const [];
+  final versionsDir = Directory('$gameRoot${Platform.pathSeparator}versions');
+  if (!versionsDir.existsSync()) return const [];
+  final out = <(String, String, bool, String)>[];
+  for (final e in versionsDir.listSync()) {
+    if (e is! Directory) continue;
+    final id = e.path.split(Platform.pathSeparator).last;
+    final jsonFile = File('${e.path}${Platform.pathSeparator}$id.json');
+    if (!jsonFile.existsSync()) continue;
+    Map<String, dynamic> doc;
+    try {
+      doc = jsonDecode(jsonFile.readAsStringSync()) as Map<String, dynamic>;
+    } catch (_) {
+      continue;
+    }
+    final inherits = doc['inheritsFrom'] as String?;
+    final declaredMc = inherits ?? '${doc['id'] ?? ''}';
+    final versionId = '${doc['id'] ?? ''}';
+    final instKind = normalizeLoaderKind('$versionId ${inherits ?? ''}');
+    final hasJar = File(
+      '${e.path}${Platform.pathSeparator}$versionId.jar',
+    ).existsSync() || File('${e.path}${Platform.pathSeparator}$id.jar').existsSync();
+    out.add((declaredMc, instKind, hasJar, '$inherits $versionId'));
+  }
+  return out;
+}
+
+/// 分析整合包缺失资源。
+///
+/// [unpackDir] 已解包目录（可为空）：用于精确判断 Modrinth mod 是否已下载、
+/// 以及统计本地 jar 数。[gameRoot] 目标游戏目录：用于判断必要依赖是否已装。
+ModpackResourceReport analyzeModpackResources({
+  required ModpackInfo info,
+  String unpackDir = '',
+  String gameRoot = '',
+}) {
+  final deps = <MissingDependency>[];
+  final mc = info.mcVersion.trim();
+  final loaderText = info.loader.trim();
+  final loaderKind = normalizeLoaderKind(loaderText);
+  final loaderVer = loaderKind == 'vanilla' ? '' : extractLoaderVersion(loaderText);
+
+  if (mc.isNotEmpty) {
+    deps.add(MissingDependency(
+      id: 'minecraft:$mc',
+      label: 'Minecraft $mc',
+      kind: 'minecraft',
+      version: mc,
+      installed: gameRootHasMcVersion(gameRoot, mc),
+    ));
+  }
+  if (loaderKind != 'vanilla') {
+    deps.add(MissingDependency(
+      id: '$loaderKind:$loaderVer',
+      label: '${loaderKind[0].toUpperCase()}${loaderKind.substring(1)}'
+          '${loaderVer.isNotEmpty ? ' $loaderVer' : ''}',
+      kind: loaderKind,
+      version: loaderVer,
+      installed: gameRootHasEnvironment(gameRoot, mc, loaderKind, loaderVer),
+    ));
+  }
+
+  final mods = <MissingModResource>[];
+  final index = info.index;
+  final files = index == null ? null : index['files'];
+  var localCount = 0;
+  if (unpackDir.isNotEmpty) {
+    localCount = _jarFilesIn(
+      Directory('$unpackDir${Platform.pathSeparator}mods'),
+    ).length;
+  }
+
+  if (info.kind == ModpackKind.mrpack && files is List) {
+    for (final f in files.whereType<Map<String, dynamic>>()) {
+      final rel = (f['path'] as String? ?? '').replaceAll('\\', '/');
+      if (!rel.toLowerCase().endsWith('.jar')) continue;
+      if (unpackDir.isNotEmpty) {
+        final out = safeModpackTarget(unpackDir, rel);
+        if (out != null && File(out).existsSync()) continue;
+      }
+      final dl = f['downloads'];
+      final urls = dl is List ? dl.whereType<String>().toList() : <String>[];
+      final hashes = f['hashes'];
+      mods.add(MissingModResource(
+        key: rel,
+        label: rel.split('/').last,
+        urls: urls,
+        size: (f['fileSize'] as num?)?.toInt() ?? 0,
+        sha1: hashes is Map ? hashes['sha1'] as String? : null,
+        relativePath: rel,
+      ));
+    }
+  } else if (info.kind == ModpackKind.curseforge && files is List) {
+    for (final f in files.whereType<Map<String, dynamic>>()) {
+      final pid = (f['projectID'] as num?)?.toInt() ?? 0;
+      final fid = (f['fileID'] as num?)?.toInt() ?? 0;
+      if (pid == 0 || fid == 0) continue;
+      mods.add(MissingModResource(
+        key: 'cf:$pid:$fid',
+        label: 'CurseForge #$pid / $fid',
+        urls: const [],
+        needsResolve: true,
+        projectId: pid,
+        fileId: fid,
+        relativePath: 'mods/$pid-$fid.jar',
+      ));
+    }
+  }
+
+  return ModpackResourceReport(
+    dependencies: deps,
+    mods: mods,
+    declaredModCount: info.modCount,
+    localModCount: localCount,
+  );
+}
+
+List<File> _jarFilesIn(Directory dir) {
+  if (!dir.existsSync()) return const [];
+  return dir
+      .listSync(recursive: true)
+      .whereType<File>()
+      .where((f) => f.path.toLowerCase().endsWith('.jar'))
+      .toList();
+}
+
+const String _cfApi = 'https://mod.mcimirror.top/curseforge/v1';
+
+/// 解析出的 CurseForge Mod 下载信息。
+class CfModLink {
+  final String fileName;
+  final String url;
+  final int size;
+
+  const CfModLink({
+    required this.fileName,
+    required this.url,
+    required this.size,
+  });
+}
+
+/// 联网解析单个 CurseForge (projectID,fileID) 的直链。
+///
+/// API 拿不到 downloadUrl 时用 fileID 手工拼 CDN 地址（PCL 同款兜底）。
+/// 返回 null 表示该条目解析失败，调用方应如实计入失败清单而非静默跳过。
+Future<CfModLink?> resolveCfModLink(
+  int projectId,
+  int fileId, {
+  bool Function()? cancel,
+}) async {
+  if (cancel?.call() ?? false) return null;
+  final client = newHttpClient();
+  try {
+    final r = await client
+        .get(
+      Uri.parse('$_cfApi/mods/$projectId/files/$fileId'),
+      headers: const {'User-Agent': 'MCWorkshop/1.6'},
+    )
+        .timeout(const Duration(seconds: 30));
+    if (r.statusCode != 200) return null;
+    final d = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
+    final j = d['data'];
+    if (j is! Map) return null;
+    var url = j['downloadUrl'];
+    final fileName = '${j['fileName'] ?? 'mod-$projectId-$fileId.jar'}';
+    if (url is! String || url.isEmpty) {
+      final fid = '$fileId';
+      if (fid.length <= 4) return null;
+      url = 'https://edge.forgecdn.net/files/'
+          '${fid.substring(0, 4)}/${fid.substring(4)}/'
+          '${Uri.encodeComponent(fileName)}';
+    }
+    return CfModLink(
+      fileName: fileName,
+      url: url,
+      size: (j['fileLength'] as num?)?.toInt() ?? 0,
+    );
+  } catch (_) {
+    return null;
+  } finally {
+    client.close();
+    cancel?.call();
+  }
+}

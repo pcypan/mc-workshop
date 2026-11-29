@@ -17,7 +17,8 @@
 - **皮肤小人预览**：当前皮肤、皮肤库与内置皮肤卡片直接显示正反面小人效果（支持 classic/slim、64×32 旧格式），点右上角眼睛图标打开大图弹窗，正反面与展开贴图并排查看。
 - **整合包汉化带上手册类**：一键汉化扫描阶段新增 Patchouli 手册（jar 内 en_us JSON）与 FTB Quests 任务书（config/ftbquests 的 SNBT），两类文本与 Mod 语言文件合并翻译，共享词库预填、宏保护（`$(l:...)`）与占位符校验。Patchouli 译文生成 zh_cn 条目塞进内置资源包，**不改原 JAR**；FTB SNBT 写回解包副本（带 `.disabled` 备份）随包分发，不碰玩家原文件。
 - **中文整合包识别修复**：「沉浸战斗 v4.0.7」这类包用 GBK 编码文件名且未标 UTF-8 标志，旧版 archive 严格 UTF-8 解码直接抛异常 → 识别成 unknown、解包 0 文件、扫描不到任何 Mod。archive 升级到 4.7.1 并对 zip/jar 解码统一传 latin1 兜底编码（ASCII 路径无损、GBK 字节不崩），同时加 zip magic 校验防止非 zip 文件被新版的宽松解析误判成「有效 zip」。
-- 工程治理：全量 **1449 / 1449 通过**，`flutter analyze` 零 error（11 条历史 warning），`flutter build windows --release` 成功。
+- **整合包缺失资源分类提醒 + 分别下载**：汉化页不再悄悄自动补下缺失资源，改为先检测并分两类展示——「必要依赖」（Minecraft 版本 + Forge/Fabric/NeoForge/Quilt，对照目标游戏目录判断已装否）与「Mod 文件」（清单声明但本地缺失的 jar）。一键汉化按钮旁新增两个下载按钮：①「下载必要依赖」把原版 + 加载器装进目标目录；②「下载缺失 Mod」对 mrpack 走清单直链、对 CurseForge 清单联网解析 projectID/fileID 直链后下载到解包目录（失败如实报出）。两者幂等，已存在不重复下载。
+- 工程治理：全量 **1460 / 1460 通过**，`flutter analyze` 零 error（14 条历史 warning），`flutter build windows --release` 成功。
 
 ## v1.6.2（2026-11-27）
 

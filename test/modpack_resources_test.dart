@@ -1,0 +1,244 @@
+/// 整合包缺失资源分类分析回归测试。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:mc_localizer_flutter/core/http_client.dart';
+import 'package:mc_localizer_flutter/core/modpack.dart';
+import 'package:mc_localizer_flutter/core/modpack_resources.dart';
+
+class _FakeClient extends http.BaseClient {
+  final http.Response Function(http.BaseRequest) handler;
+  _FakeClient(this.handler);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final r = handler(request);
+    return http.StreamedResponse(
+      Stream<List<int>>.fromIterable([r.bodyBytes]),
+      r.statusCode,
+      headers: r.headers,
+    );
+  }
+}
+
+Directory _tmp() => Directory.systemTemp.createTempSync('resring');
+
+void _writeVersions(
+  String root, {
+  required String id,
+  required String mcVersion,
+  String loader = 'forge',
+  String loaderVersion = '47.4.6',
+}) {
+  final dir = Directory('$root${Platform.pathSeparator}versions'
+      '${Platform.pathSeparator}$id');
+  dir.createSync(recursive: true);
+  final inherits = loader == 'vanilla' ? null : mcVersion;
+  final doc = <String, dynamic>{
+    'id': id,
+    'type': 'release',
+    'inheritsFrom': inherits,
+    'loaderVersion': loaderVersion,
+  };
+  File('${dir.path}${Platform.pathSeparator}$id.json')
+      .writeAsStringSync(jsonEncode(doc));
+  File('${dir.path}${Platform.pathSeparator}$id.jar')
+      .writeAsBytesSync([1, 2, 3]);
+}
+
+void main() {
+  tearDown(() => resetHttpClientFactory());
+
+  group('归一化与版本提取', () {
+    test('加载器名归一化覆盖 Forge/NeoForge/Fabric/Quilt', () {
+      expect(normalizeLoaderKind('forge-47.4.6'), 'forge');
+      expect(normalizeLoaderKind('Forge 47.4.6'), 'forge');
+      expect(normalizeLoaderKind('neoforge-20.4.100'), 'neoforge');
+      expect(normalizeLoaderKind('fabric-loader 0.14.21'), 'fabric');
+      expect(normalizeLoaderKind('quilt-loader 0.20.1'), 'quilt');
+      expect(normalizeLoaderKind(''), 'vanilla');
+    });
+
+    test('版本号从复合文本里取最后一段 x.y', () {
+      expect(extractLoaderVersion('Forge 47.4.6'), '47.4.6');
+      expect(extractLoaderVersion('forge-47.4.6'), '47.4.6');
+      expect(extractLoaderVersion('fabric-loader 0.14.21'), '0.14.21');
+    });
+  });
+
+  group('必要依赖判定', () {
+    test('目标目录无实例时 MC 与加载器都报缺失', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.curseforge,
+        path: 'x.zip',
+        name: 'X',
+        mcVersion: '1.20.1',
+        loader: 'forge-47.4.6',
+        modCount: 0,
+      );
+      final res = analyzeModpackResources(
+        info: info,
+        gameRoot: '${tmp.path}${Platform.pathSeparator}missing',
+      );
+      expect(res.dependencies.length, 2);
+      expect(res.hasMissingDependency, isTrue);
+      expect(res.missingDependencies.map((d) => d.kind), containsAll(['minecraft', 'forge']));
+    });
+
+    test('目标目录有匹配的可启动实例时依赖判为已安装', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      _writeVersions(tmp.path, id: 'forge-1.20.1-47.4.6', mcVersion: '1.20.1');
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.curseforge,
+        path: 'x.zip',
+        name: 'X',
+        mcVersion: '1.20.1',
+        loader: 'forge-47.4.6',
+        modCount: 0,
+      );
+      final res = analyzeModpackResources(info: info, gameRoot: tmp.path);
+      expect(res.dependencies.length, 2);
+      expect(res.hasMissingDependency, isFalse);
+    });
+
+    test('MC 版本不同即使有实例也算缺失', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      _writeVersions(tmp.path, id: 'forge-1.20.1-47.4.6', mcVersion: '1.20.1');
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.mrpack,
+        path: 'x.mrpack',
+        name: 'X',
+        mcVersion: '1.19.2',
+        loader: 'forge-43.2.0',
+        modCount: 0,
+      );
+      final res = analyzeModpackResources(info: info, gameRoot: tmp.path);
+      expect(res.hasMissingDependency, isTrue);
+    });
+  });
+
+  group('Mod 文件分类', () {
+    test('mrpack：解包后本地已有的 jar 不再列为缺失', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final modsDir = Directory('${tmp.path}${Platform.pathSeparator}mods');
+      modsDir.createSync(recursive: true);
+      File('${modsDir.path}${Platform.pathSeparator}jei.jar')
+          .writeAsBytesSync([1]);
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.mrpack,
+        path: 'x.mrpack',
+        name: 'X',
+        mcVersion: '1.20.1',
+        loader: 'forge',
+        modCount: 2,
+        index: {
+          'files': [
+            {
+              'path': 'mods/jei.jar',
+              'downloads': ['https://cdn.example/jei.jar'],
+              'fileSize': 10,
+              'hashes': {'sha1': 'a' * 40},
+            },
+            {
+              'path': 'mods/other.jar',
+              'downloads': ['https://cdn.example/other.jar'],
+              'fileSize': 20,
+            },
+          ],
+        },
+      );
+      final res = analyzeModpackResources(info: info, unpackDir: tmp.path);
+      expect(res.localModCount, 1);
+      expect(res.mods.length, 1);
+      expect(res.mods.first.label, 'other.jar');
+      expect(res.mods.first.hasUrl, isTrue);
+      expect(res.needResolveCount, 0);
+    });
+
+    test('CurseForge：无直链项标记为需解析', () {
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.curseforge,
+        path: 'x.zip',
+        name: 'X',
+        mcVersion: '1.20.1',
+        loader: 'forge-47.4.6',
+        modCount: 2,
+        index: {
+          'files': [
+            {'projectID': 924854, 'fileID': 5848216, 'required': true},
+            {'projectID': 11111, 'fileID': 22222, 'required': false},
+          ],
+        },
+      );
+      final res = analyzeModpackResources(info: info);
+      expect(res.mods.length, 2);
+      expect(res.mods.every((m) => m.needsResolve), isTrue);
+      expect(res.needResolveCount, 2);
+      expect(res.mods.first.key, 'cf:924854:5848216');
+    });
+
+    test('无清单时不报 Mod 缺失', () {
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.zip,
+        path: 'x.zip',
+        name: 'X',
+        modCount: 0,
+      );
+      final res = analyzeModpackResources(info: info);
+      expect(res.hasMissingMod, isFalse);
+    });
+  });
+
+  group('CurseForge 直链解析', () {
+    test('API 返回 downloadUrl 时直接用', () async {
+      setHttpClientFactoryForTesting(() => _FakeClient((req) => http.Response(
+            jsonEncode({
+              'data': {
+                'downloadUrl': 'https://edge.forgecdn.net/files/1/2/jei.jar',
+                'fileName': 'jei.jar',
+                'fileLength': 1234,
+              },
+            }),
+            200,
+          )));
+      final link = await resolveCfModLink(924854, 5848216);
+      expect(link, isNotNull);
+      expect(link!.url, 'https://edge.forgecdn.net/files/1/2/jei.jar');
+      expect(link.fileName, 'jei.jar');
+      expect(link.size, 1234);
+    });
+
+    test('API 无 downloadUrl 时用 fileID 拼 CDN 兜底', () async {
+      setHttpClientFactoryForTesting(() => _FakeClient((req) => http.Response(
+            jsonEncode({
+              'data': {'downloadUrl': '', 'fileName': 'mod.jar'},
+            }),
+            200,
+          )));
+      final link = await resolveCfModLink(123, 5848216);
+      expect(link, isNotNull);
+      expect(link!.url, contains('edge.forgecdn.net/files/5848/216/mod.jar'));
+    });
+
+    test('HTTP 失败返回 null（调用方如实计入失败）', () async {
+      setHttpClientFactoryForTesting(
+          () => _FakeClient((req) => http.Response('oops', 500)));
+      expect(await resolveCfModLink(1, 2), isNull);
+    });
+  });
+}
