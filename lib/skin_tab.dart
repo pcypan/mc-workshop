@@ -17,6 +17,7 @@ import 'core/http_client.dart' show newHttpClient;
 import 'launcher/builtin_skin_service.dart';
 import 'launcher/skin_service.dart';
 import 'ui/skin_craft_page.dart';
+import 'ui/skin_preview.dart';
 import 'ui/theme.dart';
 
 class SkinTab extends StatefulWidget {
@@ -40,7 +41,6 @@ class SkinTabState extends State<SkinTab> {
   bool _loaded = false;
   bool _busy = false;
   String _status = '';
-  final Set<String> _failedPreviews = {};
   List<BuiltinSkin> _builtin = const [];
   bool _builtinExpanded = false;
   String? _builtinCategory;
@@ -417,7 +417,23 @@ class SkinTabState extends State<SkinTab> {
             ),
             child: Row(
               children: [
-                _skinThumb(current, c, size: 52),
+                if (current != null)
+                  GestureDetector(
+                    onTap: () => showSkinPreviewDialog(
+                      context: context,
+                      name: current.name,
+                      model: current.model,
+                      filePath: _skinPath(current),
+                    ),
+                    child: SkinFigure(
+                      filePath: _skinPath(current),
+                      model: current.model,
+                      width: 44,
+                      height: 88,
+                    ),
+                  )
+                else
+                  Icon(Icons.person_outline, size: 52, color: c.muted),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
@@ -556,7 +572,7 @@ class SkinTabState extends State<SkinTab> {
                     crossAxisCount: cross,
                     mainAxisSpacing: 12,
                     crossAxisSpacing: 12,
-                    childAspectRatio: 0.86,
+                    childAspectRatio: 0.68,
                   ),
                   itemCount: entries.length,
                   itemBuilder: (context, i) => _skinCard(entries.toList()[i], c),
@@ -680,7 +696,7 @@ class SkinTabState extends State<SkinTab> {
                 crossAxisCount: cross,
                 mainAxisSpacing: 10,
                 crossAxisSpacing: 10,
-                childAspectRatio: 0.92,
+                childAspectRatio: 0.72,
               ),
               itemCount: list.length,
               itemBuilder: (context, i) => _builtinCard(list[i], c),
@@ -703,17 +719,32 @@ class SkinTabState extends State<SkinTab> {
         child: Column(
           children: [
             Expanded(
-              child: Center(
-                child: Image.asset(
-                  skin.assetPath,
-                  fit: BoxFit.contain,
-                  filterQuality: FilterQuality.none,
-                  errorBuilder: (_, _, _) => Icon(
-                    Icons.broken_image_outlined,
-                    size: 28,
-                    color: c.muted,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  SkinFigure(
+                    assetPath: skin.assetPath,
+                    model: skin.skinModel,
+                    width: 48,
+                    height: 96,
                   ),
-                ),
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: IconButton(
+                      icon: Icon(Icons.visibility_outlined, size: 15, color: c.muted),
+                      tooltip: '预览正反面',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(width: 22, height: 22),
+                      onPressed: () => showSkinPreviewDialog(
+                        context: context,
+                        name: skin.name,
+                        model: skin.skinModel,
+                        assetPath: skin.assetPath,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 4),
@@ -744,6 +775,9 @@ class SkinTabState extends State<SkinTab> {
         ),
       );
 
+  String _skinPath(SkinEntry e) =>
+      '${_lib.rootDir}${Platform.pathSeparator}${e.fileName}';
+
   Widget _sectionLabel(McColors c, IconData icon, String text) => Row(
         children: [
           Icon(icon, size: 16, color: c.grass),
@@ -751,32 +785,6 @@ class SkinTabState extends State<SkinTab> {
           Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.text)),
         ],
       );
-
-  Widget _skinThumb(SkinEntry? e, McColors c, {double size = 64}) {
-    final path = e == null ? '' : '${_lib.rootDir}${Platform.pathSeparator}${e.fileName}';
-    final failed = e != null && _failedPreviews.contains(e.id);
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: c.card2,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: c.line2),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: (e != null && !failed && File(path).existsSync())
-          ? Image.file(
-              File(path),
-              fit: BoxFit.contain,
-              filterQuality: FilterQuality.none,
-              errorBuilder: (_, _, _) {
-                _failedPreviews.add(e.id);
-                return Icon(Icons.broken_image_outlined, size: size * 0.5, color: c.muted);
-              },
-            )
-          : Icon(Icons.person_outline, size: size * 0.55, color: c.muted),
-    );
-  }
 
   Widget _skinCard(SkinEntry e, McColors c) {
     final inUse = _lib.currentId == e.id;
@@ -789,7 +797,35 @@ class SkinTabState extends State<SkinTab> {
       ),
       child: Column(
         children: [
-          Expanded(child: Center(child: _skinThumb(e, c, size: 76))),
+          Expanded(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SkinFigure(
+                  filePath: _skinPath(e),
+                  model: e.model,
+                  width: 64,
+                  height: 128,
+                ),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: IconButton(
+                    icon: Icon(Icons.visibility_outlined, size: 17, color: c.muted),
+                    tooltip: '预览正反面',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+                    onPressed: () => showSkinPreviewDialog(
+                      context: context,
+                      name: e.name,
+                      model: e.model,
+                      filePath: _skinPath(e),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
           const SizedBox(height: 8),
           Text(
             e.name,
