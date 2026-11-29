@@ -178,10 +178,24 @@ bool packRootHasEnvironment(
   String loaderVersion,
 ) {
   if (packRoot.trim().isEmpty || mcVersion.trim().isEmpty) return false;
-  for (final base in <String>[
+  // 完整包解包后常见两种结构：
+  //   work/<包名>/versions/...            （无顶层文件夹）
+  //   work/<包名>/<包名>/.minecraft/versions/...（zip 内带顶层文件夹，沉浸战斗即此类）
+  // _unpackDir 指向 work/<包名>，所以要把一层子目录也纳入探测。
+  final bases = <String>[
     packRoot,
     '$packRoot${Platform.pathSeparator}.minecraft',
-  ]) {
+  ];
+  final rootDir = Directory(packRoot);
+  if (rootDir.existsSync()) {
+    for (final entity in rootDir.listSync()) {
+      if (entity is! Directory) continue;
+      bases
+        ..add(entity.path)
+        ..add('${entity.path}${Platform.pathSeparator}.minecraft');
+    }
+  }
+  for (final base in bases) {
     if (gameRootHasEnvironment(base, mcVersion, loaderKind, loaderVersion)) {
       return true;
     }

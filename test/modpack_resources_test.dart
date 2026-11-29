@@ -190,6 +190,40 @@ void main() {
       expect(res.hasMissingDependency, isFalse);
     });
 
+    test('完整包解包后多一层顶层目录仍能识别自带环境', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      // 真实工作目录是 modpack_work/<包名>/<包名>/.minecraft/versions：
+      // _unpackDir 是外层，版本 json 在内层同名文件夹里。
+      final inner = '${tmp.path}${Platform.pathSeparator}沉浸战斗v4.1完整包';
+      _writeFullPackVersion(
+        inner,
+        id: 'Immersive Fight 4.1',
+        mcVersion: '1.20.1',
+        loaderVersion: '47.4.6',
+      );
+      expect(
+        packRootHasEnvironment(tmp.path, '1.20.1', 'forge', '47.4.6'),
+        isTrue,
+        reason: '解包目录多一层顶层文件夹时也要识别到包内 forge 环境',
+      );
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.zip,
+        path: 'x.zip',
+        name: '沉浸战斗v4.1完整包',
+        mcVersion: '1.20.1',
+        loader: 'forge-47.4.6',
+        modCount: 292,
+      );
+      final res = analyzeModpackResources(
+        info: info,
+        unpackDir: tmp.path,
+        gameRoot: '${tmp.path}${Platform.pathSeparator}empty-game-root',
+      );
+      expect(res.hasMissingDependency, isFalse);
+    });
+
     test('未解包的完整包 zip：选中文件后不误报缺 Forge', () {
       final tmp = _tmp();
       addTearDown(() => tmp.deleteSync(recursive: true));

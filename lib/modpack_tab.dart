@@ -336,7 +336,15 @@ class _ModpackTabState extends State<ModpackTab> {
       loaderKind,
       loaderVer,
     );
-    if (gameRootReady || packRootReady) {
+    // 解包过程还没结束、或解包目录结构不规范时，直接读原始 zip 内的版本
+    // json 兜底，避免「检查卡说已齐、流水线却在下 3600 个原版资源」。
+    final zipReady = zipPackHasEnvironment(
+      _packPath ?? '',
+      info.mcVersion,
+      loaderKind,
+      loaderVer,
+    );
+    if (gameRootReady || packRootReady || zipReady) {
       final where = packRootReady && !gameRootReady ? '（整合包自带）' : '';
       widget.onLog('必要依赖已就绪$where：Minecraft ${info.mcVersion}'
           '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}');
