@@ -684,7 +684,20 @@ class _ModpackTabState extends State<ModpackTab> {
       _refreshResources();
       final report = _resources;
       if (report == null || !report.hasMissingMod) {
-        if (mounted) setState(() => _status = '清单里的 Mod 均已在本地，无需下载');
+        // 完整包「包内自带」时直接走这里。必须把进度条置为完成态，
+        // 否则它会一直停在「正在检查 Mod 缺失 0%」，而步骤条早已进入汉化，
+        // 看起来像「一边汉化一边还在检查 Mod」的假象。
+        final declared = report?.declaredModCount ?? 0;
+        final finishStage = declared > 0
+            ? '完成：包内自带 $declared 个 Mod，无需补下'
+            : '完成：清单里的 Mod 均已在本地';
+        if (mounted) {
+          setState(() {
+            _modProgress = 1;
+            _modStage = finishStage;
+            _status = finishStage;
+          });
+        }
         return;
       }
 
@@ -933,6 +946,13 @@ class _ModpackTabState extends State<ModpackTab> {
 
       // ③ 扫描 + 翻译 + 内置汉化包。
       if (!mounted) return;
+      // 补下阶段已结束，收起「资源下载进度」卡片，避免它与下面新出现的
+      // 「翻译进度」两条并列条并存，造成「一边汉化一边还在检查 Mod」的误读。
+      setState(() {
+        _depProgress = null;
+        _modProgress = null;
+        _resourceDownloading = '';
+      });
       _setPipelinePhase(PackPipelinePhase.localize, 0, '正在扫描 Mod 与手册…');
       final result = await runModpackOneClickLocalize(
         cfg: widget.cfg,
