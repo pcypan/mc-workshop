@@ -876,7 +876,19 @@ class _ModpackTabState extends State<ModpackTab> {
         // 表现为点击后长时间无响应、按钮来不及禁用被重复点 → 白屏闪退。
         // isolate 无法实时回传逐文件进度，改为阶段式提示，完成后一次性刷新。
         _setPipelinePhase(PackPipelinePhase.unpack, 0.05, '正在后台解包整合包…');
-        final (_, msg, stats) = await unpackModpackInIsolate(pack, root);
+        final (_, msg, stats) = await unpackModpackWithRetry(
+          pack,
+          root,
+          onRetry: (attempt, error) {
+            if (mounted) {
+              _setPipelinePhase(
+                PackPipelinePhase.unpack,
+                0.05,
+                '解包被占用，第 $attempt 次重试…',
+              );
+            }
+          },
+        );
         if (!File('$root${Platform.pathSeparator}mods').existsSync() &&
             !Directory('$root${Platform.pathSeparator}mods').existsSync()) {
           // 允许 mod 散在根目录（部分自制 zip），交由扫描器递归判断；
@@ -1377,6 +1389,29 @@ class _ModpackTabState extends State<ModpackTab> {
               ),
             ],
           ),
+          if (res.optionalMods.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 3),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(
+                    width: 68,
+                    child: Text(
+                      '可选 Mod',
+                      style: TextStyle(fontSize: 11, color: c.muted),
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      '${res.optionalMods.length} 个（客户端标记 optional，'
+                      '按 PCL 逻辑不自动安装）',
+                      style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (hasAny)
             Padding(
               padding: const EdgeInsets.only(top: 5),

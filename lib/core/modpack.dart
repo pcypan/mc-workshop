@@ -13,6 +13,8 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 
+import 'retry_unpack.dart' show retryUnpack;
+
 /// 容错解码 zip/jar 中央目录。
 ///
 /// 不少中文整合包（如「沉浸战斗」）用 GBK 编码文件名且未设置 UTF-8 标志，
@@ -58,11 +60,40 @@ const String hmclPackJson = 'modpack.json';
 /// 清单可能在 zip 根目录或一级目录下（PCL 同款查法），大小写不敏感。
 const List<({String file, ModpackKind kind})> kPackManifests = [
   (file: mrpackIndex, kind: ModpackKind.mrpack),
-  (file: cfManifest, kind: ModpackKind.curseforge),
+  // PCL ModModpack.vb 同款顺序：mcbbs / mmc 必须在 manifest.json 之前。
+  // MCBBS 包常同时带一个带 addons 字段的 manifest.json，先判 manifest 会
+  // 误判成 CurseForge，进而取错 MC 版本与加载器。
   (file: mcbbsPackmeta, kind: ModpackKind.mcbbs),
   (file: mmcPackJson, kind: ModpackKind.mmc),
+  (file: cfManifest, kind: ModpackKind.curseforge),
   (file: hmclPackJson, kind: ModpackKind.hmcl),
 ];
+
+/// manifest.json 带 addons 字段的是 MCBBS 包（PCL 同款判别），不是 CurseForge。
+/// 用于只有 manifest.json、没有 mcbbs.packmeta 的场景。
+bool manifestIsMcbbs(Map json) =>
+    json['addons'] is List && (json['addons'] as List).isNotEmpty;
+
+/// Modrinth files[] 条目的客户端环境标记：required / optional / unsupported。
+/// PCL 同款语义：unsupported 静默跳过、optional 不默认安装、其余视为 required。
+/// 兼容直接写成字符串的 `env: 'optional'` 与标准 `env: {client: 'optional'}`。
+String mrpackEnvClient(Object? fileEntry) {
+  if (fileEntry is! Map) return 'required';
+  final env = fileEntry['env'];
+  if (env is String) {
+    final s = env.toLowerCase().trim();
+    if (s == 'optional' || s == 'unsupported') return s;
+    return 'required';
+  }
+  if (env is Map) {
+    final v = env['client'];
+    if (v is String) {
+      final s = v.toLowerCase().trim();
+      if (s == 'optional' || s == 'unsupported') return s;
+    }
+  }
+  return 'required';
+}
 
 /// overrides 目录（解包时提升到根）
 const List<String> overridesDirs = [
@@ -332,6 +363,11 @@ ModpackInfo detectModpack(String path) {
       if (!manifest.existsSync()) continue;
       index = _readJsonFile(manifest.path);
       kind = entry.kind;
+      if (kind == ModpackKind.curseforge &&
+          index != null &&
+          manifestIsMcbbs(index)) {
+        kind = ModpackKind.mcbbs;
+      }
       break;
     }
     final meta = _metaFromIndex(index, kind);
@@ -411,6 +447,13 @@ ModpackInfo detectModpack(String path) {
     if (found == null) continue;
     kind = entry.kind;
     index = _zipReadJson(path, found);
+    // manifest.json 带 addons 的实为 MCBBS 包（PCL 同款），改判类型，
+    // 让版本/加载器走 MCBBS 解析而不是 CF 的 minecraft.version。
+    if (kind == ModpackKind.curseforge &&
+        index != null &&
+        manifestIsMcbbs(index)) {
+      kind = ModpackKind.mcbbs;
+    }
     break;
   }
 
@@ -651,6 +694,20 @@ Future<(ModpackInfoUnpack?, String, UnpackStats)> unpackModpackInIsolate(
   String path,
   String outDir,
 ) => Isolate.run(() => unpackModpack(path, outDir));
+
+/// 带 PCL 同款 5 次重试的解包（在 isolate 内执行，主线程不卡）。
+/// 文件被占用 / 临时 IO 失败时按 2s×次数 递增等待后重试；
+/// [onRetry] 供 UI 显示「第 N 次重试」。
+Future<(ModpackInfoUnpack?, String, UnpackStats)> unpackModpackWithRetry(
+  String path,
+  String outDir, {
+  void Function(int attempt, Object? error)? onRetry,
+}) =>
+    retryUnpack<(ModpackInfoUnpack?, String, UnpackStats)>(
+      action: (a) => unpackModpackInIsolate(path, outDir),
+      succeeded: (r) => !r.$2.startsWith('解压失败') && r.$2.isNotEmpty,
+      onRetry: onRetry,
+    );
 
 /// 「放入即一键汉化」流水线使用的自动解包目录。
 ///

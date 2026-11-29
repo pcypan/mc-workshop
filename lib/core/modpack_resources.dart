@@ -23,6 +23,7 @@ import 'modpack.dart'
         ModpackInfo,
         ModpackKind,
         decodeZipTolerant,
+        mrpackEnvClient,
         parseFullPackVersionText,
         safeModpackTarget;
 
@@ -68,6 +69,10 @@ class MissingModResource {
   /// 下载到解包目录下的相对路径。
   final String relativePath;
 
+  /// Modrinth 客户端环境标记：required / optional。
+  /// optional 不自动下载，单列在报告的 optionalMods 中供提示。
+  final String env;
+
   const MissingModResource({
     required this.key,
     required this.label,
@@ -78,6 +83,7 @@ class MissingModResource {
     this.projectId = 0,
     this.fileId = 0,
     required this.relativePath,
+    this.env = 'required',
   });
 
   bool get hasUrl => urls.isNotEmpty;
@@ -94,6 +100,9 @@ class ModpackResourceReport {
   /// 待下载的 Mod 文件（清单声明、本地缺失）。
   final List<MissingModResource> mods;
 
+  /// client=optional 的 Mod：不自动下载，仅提示用户按需处理。
+  final List<MissingModResource> optionalMods;
+
   /// 清单声明的 Mod 总数。
   final int declaredModCount;
 
@@ -103,6 +112,7 @@ class ModpackResourceReport {
   const ModpackResourceReport({
     this.dependencies = const [],
     this.mods = const [],
+    this.optionalMods = const [],
     this.declaredModCount = 0,
     this.localModCount = 0,
   });
@@ -362,6 +372,7 @@ ModpackResourceReport analyzeModpackResources({
   }
 
   final mods = <MissingModResource>[];
+  final optionalMods = <MissingModResource>[];
   final index = info.index;
   final files = index == null ? null : index['files'];
   var localCount = 0;
@@ -375,6 +386,9 @@ ModpackResourceReport analyzeModpackResources({
     for (final f in files.whereType<Map<String, dynamic>>()) {
       final rel = (f['path'] as String? ?? '').replaceAll('\\', '/');
       if (!rel.toLowerCase().endsWith('.jar')) continue;
+      // PCL 同款 env 语义：client=unsupported 静默跳过，optional 不自动下载。
+      final env = mrpackEnvClient(f);
+      if (env == 'unsupported') continue;
       if (unpackDir.isNotEmpty) {
         final out = safeModpackTarget(unpackDir, rel);
         if (out != null && File(out).existsSync()) continue;
@@ -382,14 +396,20 @@ ModpackResourceReport analyzeModpackResources({
       final dl = f['downloads'];
       final urls = dl is List ? dl.whereType<String>().toList() : <String>[];
       final hashes = f['hashes'];
-      mods.add(MissingModResource(
+      final res = MissingModResource(
         key: rel,
         label: rel.split('/').last,
         urls: urls,
         size: (f['fileSize'] as num?)?.toInt() ?? 0,
         sha1: hashes is Map ? hashes['sha1'] as String? : null,
         relativePath: rel,
-      ));
+        env: env,
+      );
+      if (env == 'optional') {
+        optionalMods.add(res);
+      } else {
+        mods.add(res);
+      }
     }
   } else if (info.kind == ModpackKind.curseforge && files is List) {
     for (final f in files.whereType<Map<String, dynamic>>()) {
@@ -411,6 +431,7 @@ ModpackResourceReport analyzeModpackResources({
   return ModpackResourceReport(
     dependencies: deps,
     mods: mods,
+    optionalMods: optionalMods,
     declaredModCount: info.modCount,
     localModCount: localCount,
   );

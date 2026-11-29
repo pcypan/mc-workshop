@@ -8,14 +8,22 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 
 import '../core/data_source.dart'
     show DataSourceParseException, SourceId, looksLikeModrinthSearch;
 import '../core/download.dart' show assertWithinDir, loaderModrinth;
 import '../core/http_client.dart' show newHttpClient;
-import '../core/modpack.dart' show safeModpackTarget;
+import '../core/modpack.dart'
+    show
+        decodeZipTolerant,
+        manifestIsMcbbs,
+        mrpackEnvClient,
+        mrpackIndex,
+        safeModpackTarget;
 import 'download_manager.dart' show DownloadManager;
 import 'download_registry.dart' show DownloadItemStatus;
 import 'net_engine.dart';
@@ -700,6 +708,44 @@ class ModpackMissingFile {
 ///
 /// 整合并包包页签与下载中心到这一个实现：不再靠扩展名判断（改名、
 /// 大小写、双重扩展都能正确处理），也不再有两份 overrides 逻辑。
+/// 在后台 isolate 流式读取整合包，只保留「清单 JSON + overrides/client-overrides」
+/// 条目并重新编码成精简字节，回传给下游解码。
+///
+/// 背景：旧实现 `readAsBytesSync() + decodeBytes()` 把 1~2 GB 整包读进主线程
+/// 内存再复制一份解码，是大包安装卡顿的主因。这里改为：
+///   - InputFileStream 只流式解析中央目录，内存与包大小无关；
+///   - 只解压真正需要的条目（清单很小、overrides 通常几十 MB，远端 Mod 本就不在包里）；
+///   - 全程在 isolate，主线程保持响应。
+/// 重新编码后下游 `_installMrpackBytes` / `_installCurseforgeBytes` 逻辑零改动。
+List<int> _slimPackBytes(String archivePath) {
+  final input = InputFileStream(archivePath);
+  late Archive zip;
+  try {
+    zip = decodeZipTolerant(input);
+    final slim = Archive();
+    for (final f in zip.files) {
+      final n = f.name.replaceAll('\\', '/');
+      final low = n.toLowerCase();
+      if (n.endsWith('/')) continue;
+      final isManifest = low == mrpackIndex ||
+          low == 'manifest.json' ||
+          (low.split('/').length == 2 &&
+              (low.endsWith('/$mrpackIndex') || low.endsWith('/manifest.json')));
+      final isOverride = low.startsWith('overrides/') ||
+          low.startsWith('client-overrides/');
+      if (!isManifest && !isOverride) continue;
+      final content = f.content;
+      slim.addFile(ArchiveFile(n, content.length, content));
+    }
+    return ZipEncoder().encode(slim);
+  } finally {
+    input.close();
+  }
+}
+
+Future<List<int>> slimPackBytesInIsolate(String archivePath) =>
+    Isolate.run(() => _slimPackBytes(archivePath));
+
 /// 返回 (已安装文件数, 实例名)。
 Future<(int, String)> installModpack(
   String archivePath,
@@ -711,6 +757,9 @@ Future<(int, String)> installModpack(
   bool Function()? cancel,
   void Function(int failed)? onFailures,
   void Function(List<ModpackMissingFile> missing)? onMissing,
+
+  /// client=optional 的 Mod 清单：不自动下载，仅回调供提示（PCL 同款语义）。
+  void Function(List<String> paths)? onOptionalMods,
 
   /// 已安装游戏版本的目录（通常是游戏中心的 .minecraft 根）。整合包可以
   /// 装到独立目录，但依赖的 Minecraft 版本在游戏目录里，校验要看这里。
@@ -727,7 +776,8 @@ Future<(int, String)> installModpack(
   if (mcDir.isEmpty || !Directory(mcDir).existsSync()) {
     throw Exception('游戏目录不存在：$mcDir');
   }
-  final bytes = f.readAsBytesSync();
+  // 流式 + isolate：只提取清单与 overrides，避免主线程整包读 1~2 GB。
+  final bytes = await slimPackBytesInIsolate(archivePath);
   final zip = ZipDecoder().decodeBytes(bytes);
   final names = {for (final e in zip.files) e.name.toLowerCase(): e.name};
   if (names.containsKey('modrinth.index.json')) {
@@ -739,6 +789,7 @@ Future<(int, String)> installModpack(
       cancel: cancel,
       onFailures: onFailures,
       onMissing: onMissing,
+      onOptionalMods: onOptionalMods,
       versionRoots: versionRoots,
     );
   }
@@ -801,7 +852,7 @@ Future<(int, String)> installMrpack(
   final f = File(archivePath);
   if (!f.existsSync()) throw Exception('整合包文件不存在：$archivePath');
   return _installMrpackBytes(
-    f.readAsBytesSync(),
+    await slimPackBytesInIsolate(archivePath),
     mcDir,
     onProgress: onProgress,
     cancel: cancel,
@@ -821,6 +872,7 @@ Future<(int, String)> _installMrpackBytes(
   bool Function()? cancel,
   void Function(int failed)? onFailures,
   void Function(List<ModpackMissingFile> missing)? onMissing,
+  void Function(List<String> paths)? onOptionalMods,
   List<String> versionRoots = const [],
 }) async {
   final zip = ZipDecoder().decodeBytes(bytes);
@@ -844,9 +896,17 @@ Future<(int, String)> _installMrpackBytes(
   final rawFiles = idx['files'];
   final tasks = <NetFile>[];
   final parseMissing = <ModpackMissingFile>[];
+  final optionalMods = <String>[];
   if (rawFiles is List) {
     for (final e in rawFiles.whereType<Map<String, dynamic>>()) {
       final rel = '${e['path'] ?? ''}'.replaceAll('\\', '/');
+      // PCL 同款 env 语义：client=unsupported 跳过、optional 不自动下载。
+      final env = mrpackEnvClient(e);
+      if (env == 'unsupported') continue;
+      if (env == 'optional') {
+        optionalMods.add(rel);
+        continue;
+      }
       // 与整合包页签共用同一套白名单校验（release 下 assert 不可靠）。
       final out = rel.isEmpty ? null : safeModpackTarget(mcDir, rel);
       if (out == null) throw Exception('整合包含非法文件路径：$rel');
@@ -913,6 +973,7 @@ Future<(int, String)> _installMrpackBytes(
       ModpackMissingFile(p, '所有下载源均失败或校验不通过'),
   ];
   if (missing.isNotEmpty) onMissing?.call(missing);
+  if (optionalMods.isNotEmpty) onOptionalMods?.call(optionalMods);
 
   var copied = 0;
   // 客户端侧同时接受 overrides/ 与 client-overrides/，忽略 server-overrides/。
@@ -990,7 +1051,7 @@ Future<(int, String)> installCurseforgePack(
   final f = File(archivePath);
   if (!f.existsSync()) throw Exception('整合包文件不存在：$archivePath');
   return _installCurseforgeBytes(
-    f.readAsBytesSync(),
+    await slimPackBytesInIsolate(archivePath),
     mcDir,
     onProgress: onProgress,
     cancel: cancel,
@@ -998,6 +1059,21 @@ Future<(int, String)> installCurseforgePack(
     onMissing: onMissing,
     versionRoots: versionRoots,
   );
+}
+
+/// 从 manifest.json 取 MC 版本：CurseForge 在 `minecraft.version`，
+/// MCBBS（带 addons）在 `manifest.mcVersion` / `manifest.minecraftVersion`。
+/// 供下载阶段校验版本用，避免双清单包取错 CF 字段。
+String packManifestMcVersion(Map m) {
+  if (manifestIsMcbbs(m)) {
+    final manifest = m['manifest'] is Map ? m['manifest'] as Map : m;
+    for (final k in ['mcVersion', 'minecraftVersion', 'gameVersion']) {
+      final v = manifest[k];
+      if (v != null && v is! Map && '$v'.trim().isNotEmpty) return '$v'.trim();
+    }
+  }
+  final minecraft = m['minecraft'];
+  return minecraft is Map ? '${minecraft['version'] ?? ''}' : '';
 }
 
 Future<(int, String)> _installCurseforgeBytes(
@@ -1023,8 +1099,7 @@ Future<(int, String)> _installCurseforgeBytes(
   final m = jsonDecode(utf8.decode(manifestRec.content ?? const <int>[]));
   if (m is! Map) throw Exception('整合包清单格式异常');
   final name = '${m['name'] ?? 'modpack'}';
-  final minecraft = m['minecraft'];
-  final mcVersion = minecraft is Map ? '${minecraft['version'] ?? ''}' : '';
+  final mcVersion = packManifestMcVersion(m);
   if (!_hasInstalledVersion(mcVersion, mcDir, versionRoots)) {
     throw Exception('整合包需要 Minecraft $mcVersion，请先在游戏中心安装该版本');
   }

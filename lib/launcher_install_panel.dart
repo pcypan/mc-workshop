@@ -283,6 +283,10 @@ class _InstallPanelState extends State<InstallPanel> {
         onMissing: (missing) {
           if (mounted) setState(() => _lastMissing = missing);
         },
+        onOptionalMods: (paths) {
+          widget.onWarn('已跳过 ${paths.length} 个可选 Mod（客户端标记 optional），'
+              '如需使用请从整合包内手动添加');
+        },
       );
       tracker.finish();
       if (!mounted) return;

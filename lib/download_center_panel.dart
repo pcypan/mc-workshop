@@ -1165,6 +1165,10 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
             '${missing.length > 8 ? '…' : ''}',
           );
         },
+        onOptionalMods: (paths) {
+          widget.onWarn('已跳过 ${paths.length} 个可选 Mod（客户端标记 optional），'
+              '如需使用请从整合包内手动添加');
+        },
       );
       tracker.finish();
       if (!mounted) return;

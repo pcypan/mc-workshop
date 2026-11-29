@@ -21,8 +21,13 @@ import 'package:archive/archive.dart';
 import 'package:archive/archive_io.dart';
 
 import '../core/modpack.dart'
-    show decodeZipTolerant, parseFullPackVersionText, safeModpackTarget;
+    show
+        decodeZipTolerant,
+        manifestIsMcbbs,
+        parseFullPackVersionText,
+        safeModpackTarget;
 import '../core/modpack_resources.dart' show extractLoaderVersion;
+import '../core/retry_unpack.dart' show retryUnpack;
 import 'downloader.dart';
 import 'download_manager.dart' show DownloadManager;
 import 'instance.dart';
@@ -122,11 +127,13 @@ PackRequirement readPackRequirement(String archivePath) {
 
   // 根目录和一级目录都查（PCL ModModpack.vb:27 同款），并按优先级选一种，
   // 避免 manifest.json 与 modrinth.index.json 共存时选错。
+  // PCL ModModpack.vb 同款顺序：mcbbs / mmc 在 manifest.json 之前，
+  // 避免 MCBBS 双清单包被误判成 CurseForge。
   const List<({String file, String kind})> manifestKinds = [
     (file: 'modrinth.index.json', kind: 'modrinth'),
-    (file: 'manifest.json', kind: 'curseforge'),
     (file: 'mcbbs.packmeta', kind: 'mcbbs'),
     (file: 'mmc-pack.json', kind: 'mmc'),
+    (file: 'manifest.json', kind: 'curseforge'),
     (file: 'modpack.json', kind: 'hmcl'),
   ];
   ArchiveFile? rec;
@@ -188,6 +195,11 @@ PackRequirement readPackRequirement(String archivePath) {
   final recBytes = rec!.content;
   final decoded = jsonDecode(utf8.decode(recBytes));
   if (decoded is! Map) throw Exception('整合包清单格式异常');
+  // manifest.json 带 addons 字段的是 MCBBS 包（PCL 同款），改判后走
+  // MCBBS 的 addons/launchInfo 解析，避免取错 CF 的 minecraft.version。
+  if (kind == 'curseforge' && manifestIsMcbbs(decoded)) {
+    kind = 'mcbbs';
+  }
 
   String str(Map m, List<String> keys) {
     for (final k in keys) {
@@ -359,6 +371,31 @@ Future<int> installFullPackClientFilesInIsolate(
   String dst,
 ) =>
     Isolate.run(() => installFullPackClientFiles(archivePath, dst));
+
+/// 带 PCL 同款 5 次重试的游戏根解压：文件被占用时递增等待后重试。
+/// 写出的文件数 > 0 视为成功（空包也允许，由调用方后续校验 launchable）。
+Future<int> extractBundledGameRootWithRetry(
+  String archivePath,
+  String dst, {
+  void Function(int attempt, Object? error)? onRetry,
+}) =>
+    retryUnpack<int>(
+      action: (a) => extractBundledGameRootInIsolate(archivePath, dst),
+      succeeded: (n) => n >= 0,
+      onRetry: onRetry,
+    );
+
+/// 带 PCL 同款 5 次重试的完整包客户端文件解压。
+Future<int> installFullPackClientFilesWithRetry(
+  String archivePath,
+  String dst, {
+  void Function(int attempt, Object? error)? onRetry,
+}) =>
+    retryUnpack<int>(
+      action: (a) => installFullPackClientFilesInIsolate(archivePath, dst),
+      succeeded: (n) => n >= 0,
+      onRetry: onRetry,
+    );
 
 /// 在本地若干游戏根中找「MC 版本 + 加载器版本完全相同」的可启动实例。
 /// 找不到返回 null —— 调用方据此决定是否重新下载。
@@ -562,6 +599,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
   void Function(int failed)? onFailures,
   void Function(List<ModpackMissingFile> missing)? onMissing,
   StageReporter? onStage,
+  void Function(List<String> paths)? onOptionalMods,
 }) async {
   final req = await readPackRequirementInIsolate(archivePath);
   final sep = Platform.pathSeparator;
@@ -583,7 +621,11 @@ Future<SelfContainedResult> installSelfContainedModpack(
   // ① 整合包自带游戏根 —— 优先解压使用。
   if (req.bundled) {
     report('游戏本体', 0, 1, '整合包自带游戏版本，正在后台解压');
-    await extractBundledGameRootInIsolate(archivePath, target);
+    await extractBundledGameRootWithRetry(
+      archivePath,
+      target,
+      onRetry: (a, e) => report('游戏本体', 0, 1, '解压被占用，第 $a 次重试…'),
+    );
     ready = scanInstances(target).any((e) => e.launchable);
     if (ready) gameSource = GameRootSource.bundled;
   }
@@ -663,7 +705,12 @@ Future<SelfContainedResult> installSelfContainedModpack(
   // 完整包没有 modrinth/manifest 清单，installModpack 会直接拒绝；
   // 这里的 mods/config/资源包都在 .minecraft/ 下，按完整包专用路径落盘。
   final (int count, String name) = req.fullPack
-      ? (await installFullPackClientFilesInIsolate(archivePath, target), req.name)
+      ? (await installFullPackClientFilesWithRetry(
+          archivePath,
+          target,
+          onRetry: (a, e) =>
+              report('整合包文件', 0, 1, '解压被占用，第 $a 次重试…'),
+        ), req.name)
       : await installModpack(
           archivePath,
           target,
@@ -673,6 +720,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
           cancel: cancel,
           onFailures: onFailures,
           onMissing: onMissing,
+          onOptionalMods: onOptionalMods,
         );
   report('完成', 1, 1, '已安装 $name → ${_baseName(target)}');
   return SelfContainedResult(
