@@ -16,11 +16,14 @@ import mimetypes
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-API = "https://api.github.com"
+# 国内直连 api.github.com 常被系统代理拦截 502，可用 GITHUB_API_BASE 走 gh-proxy 镜像。
+# 默认仍用官方 API；需要镜像时设置 GITHUB_API_BASE=https://gh-proxy.com/https://api.github.com
+API = os.environ.get("GITHUB_API_BASE", "https://api.github.com").strip().rstrip("/")
 REPO = "pcypan/mc-workshop"
 TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
 
@@ -72,12 +75,20 @@ def req(method: str, url: str, body=None, headers=None, raw=False):
             data = json.dumps(body).encode("utf-8")
             h["Content-Type"] = "application/json"
     r = urllib.request.Request(url, data=data, method=method, headers=h)
-    try:
-        with urllib.request.urlopen(r, timeout=120) as resp:
-            text = resp.read().decode("utf-8")
-            return resp.status, (json.loads(text) if text else None)
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", "replace")
+    # 国内到 GitHub 偶发 502/SSL EOF，网络类错误重试 3 次；HTTP 业务错误码不重试。
+    last = None
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(r, timeout=120) as resp:
+                text = resp.read().decode("utf-8")
+                return resp.status, (json.loads(text) if text else None)
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")
+        except (urllib.error.URLError, OSError) as e:
+            last = e
+            if attempt < 2:
+                time.sleep(2 * (attempt + 1))
+    die(f"网络错误（已重试 3 次）: {last}")
 
 
 def main() -> None:
@@ -108,8 +119,15 @@ def main() -> None:
     except (OSError, ValueError):
         pass
 
-    # 1) 查找或创建 Release
+    # 1) 查找或创建 Release（镜像通道可能短暂返回非 404，用 releases 列表兜底查）
     status, rel = req("GET", f"{API}/repos/{REPO}/releases/tags/{tag}")
+    if status != 200:
+        st2, all_rel = req("GET", f"{API}/repos/{REPO}/releases?per_page=100")
+        match = None
+        if st2 == 200 and isinstance(all_rel, list):
+            match = next((r for r in all_rel if r.get("tag_name") == tag), None)
+        if match is not None:
+            status, rel = 200, match
     if status == 200:
         print(f"[ok] Release 已存在: {rel['html_url']}")
     elif status == 404:
@@ -118,13 +136,24 @@ def main() -> None:
             f"{API}/repos/{REPO}/releases",
             {"tag_name": tag, "name": name, "body": notes, "draft": False, "prerelease": False},
         )
-        if status != 201:
+        if status == 422:
+            # 并发/重试导致 tag 已存在：再查一次并复用
+            st3, all_rel = req("GET", f"{API}/repos/{REPO}/releases?per_page=100")
+            match = next((r for r in all_rel if r.get("tag_name") == tag), None) if st3 == 200 else None
+            if match is not None:
+                status, rel = 200, match
+            else:
+                die(f"tag 已存在但无法复用: {rel}")
+        if status != 200 and status != 201:
             die(f"创建 Release 失败 HTTP {status}: {rel}")
         print(f"[ok] Release 已创建: {rel['html_url']}")
     else:
         die(f"查询 Release 失败 HTTP {status}: {rel}")
 
     upload_url = rel["upload_url"].split("{", 1)[0]
+    # API 走镜像时，附件上传地址（uploads.github.com）也改走同一镜像。
+    if API != "https://api.github.com":
+        upload_url = API.replace("api.github.com", "uploads.github.com") + upload_url.split("uploads.github.com", 1)[-1]
     existing = req("GET", f"{API}/repos/{REPO}/releases/{rel['id']}/assets")[1]
     if not isinstance(existing, list):
         die(f"读取已有附件失败: {existing}")

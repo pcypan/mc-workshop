@@ -14,6 +14,20 @@ import 'package:crypto/crypto.dart';
 /// 索引文件名
 const String mrpackIndex = 'modrinth.index.json';
 const String cfManifest = 'manifest.json';
+const String mcbbsPackmeta = 'mcbbs.packmeta';
+const String mmcPackJson = 'mmc-pack.json';
+const String hmclPackJson = 'modpack.json';
+
+/// 整合包清单文件与类型（按优先级排列，与安装页 readPackRequirement 对齐）。
+///
+/// 清单可能在 zip 根目录或一级目录下（PCL 同款查法），大小写不敏感。
+const List<({String file, ModpackKind kind})> kPackManifests = [
+  (file: mrpackIndex, kind: ModpackKind.mrpack),
+  (file: cfManifest, kind: ModpackKind.curseforge),
+  (file: mcbbsPackmeta, kind: ModpackKind.mcbbs),
+  (file: mmcPackJson, kind: ModpackKind.mmc),
+  (file: hmclPackJson, kind: ModpackKind.hmcl),
+];
 
 /// overrides 目录（解包时提升到根）
 const List<String> overridesDirs = [
@@ -86,7 +100,16 @@ String? safeModpackTarget(String root, String name) {
 }
 
 /// 整合包类型
-enum ModpackKind { mrpack, curseforge, directory, zip, unknown }
+enum ModpackKind {
+  mrpack,
+  curseforge,
+  mcbbs,
+  mmc,
+  hmcl,
+  directory,
+  zip,
+  unknown,
+}
 
 /// 整合包识别结果
 class ModpackInfo {
@@ -121,6 +144,9 @@ class ModpackInfo {
   String get kindLabel => switch (kind) {
     ModpackKind.mrpack => 'Modrinth 整合包',
     ModpackKind.curseforge => 'CurseForge 整合包',
+    ModpackKind.mcbbs => 'MCBBS 整合包',
+    ModpackKind.mmc => 'MultiMC 整合包',
+    ModpackKind.hmcl => 'HMCL 整合包',
     ModpackKind.directory => '整合包目录',
     ModpackKind.zip => 'zip 压缩包',
     ModpackKind.unknown => '未知',
@@ -189,6 +215,57 @@ Map<String, dynamic> _metaFromIndex(
     }
     final files = index['files'];
     out['mod_count'] = files is List ? files.length : 0;
+  } else if (kind == ModpackKind.mcbbs) {
+    // MCBBS：manifest 包在 manifest 字段下，也可能直接平铺在根。
+    final m = index['manifest'] is Map ? index['manifest'] as Map : index;
+    out['name'] = m['name'] as String? ?? '';
+    out['version'] = m['version'] as String? ?? '';
+    final mc = m['mcVersion'] ?? m['minecraftVersion'] ?? m['minecraft'] ?? m['gameVersion'];
+    out['mc_version'] = mc is String ? mc : '';
+    final loader = m['loader'] ?? m['loaderVersion'];
+    if (loader != null && '$loader'.isNotEmpty) out['loader'] = '$loader';
+    final files = m['files'] ?? index['files'];
+    out['mod_count'] = files is List ? files.length : 0;
+  } else if (kind == ModpackKind.mmc) {
+    // MultiMC/mmc-pack.json：components 里含 minecraft 与加载器版本。
+    final comps = index['components'];
+    if (comps is List) {
+      for (final c in comps.whereType<Map>()) {
+        final uid = '${c['uid'] ?? ''}'.toLowerCase();
+        final v = '${c['version'] ?? ''}';
+        if (uid == 'net.minecraft') {
+          out['mc_version'] = v;
+        } else if (uid.contains('neoforge') ||
+            uid.contains('forge') ||
+            uid.contains('fabric') ||
+            uid.contains('quilt')) {
+          final key = uid.contains('neoforge')
+              ? 'NeoForge'
+              : uid.contains('forge')
+                  ? 'Forge'
+                  : uid.contains('fabric')
+                      ? 'Fabric'
+                      : 'Quilt';
+          out['loader'] = '$key $v';
+        }
+      }
+    }
+  } else if (kind == ModpackKind.hmcl) {
+    // HMCL/modpack.json：name + version.id（内嵌 MC 版本号）。
+    out['name'] = index['name'] as String? ?? '';
+    final mc = index['minecraft'] ?? index['mcVersion'] ?? index['gameVersion'];
+    out['mc_version'] = mc is String ? mc : '';
+    final ver = index['version'];
+    if (ver is Map) {
+      final id = '${ver['id'] ?? ''}';
+      if (out['mc_version'] == '') {
+        final vm = RegExp(r'\d+\.\d+(?:\.\d+)?').firstMatch(id);
+        if (vm != null) out['mc_version'] = vm.group(0)!;
+      }
+      out['loader'] = id;
+    }
+    final files = index['files'];
+    out['mod_count'] = files is List ? files.length : 0;
   }
   return out;
 }
@@ -214,12 +291,13 @@ ModpackInfo detectModpack(String path) {
 
   if (Directory(path).existsSync()) {
     kind = ModpackKind.directory;
-    if (File('$path${Platform.pathSeparator}$mrpackIndex').existsSync()) {
-      index = _readJsonFile('$path${Platform.pathSeparator}$mrpackIndex');
-      kind = ModpackKind.mrpack;
-    } else if (File('$path${Platform.pathSeparator}$cfManifest').existsSync()) {
-      index = _readJsonFile('$path${Platform.pathSeparator}$cfManifest');
-      kind = ModpackKind.curseforge;
+    // 目录同样按清单表逐个找，兼容根目录与一层子目录。
+    for (final entry in kPackManifests) {
+      final manifest = File('$path${Platform.pathSeparator}${entry.file}');
+      if (!manifest.existsSync()) continue;
+      index = _readJsonFile(manifest.path);
+      kind = entry.kind;
+      break;
     }
     final meta = _metaFromIndex(index, kind);
     return ModpackInfo(
@@ -270,24 +348,33 @@ ModpackInfo detectModpack(String path) {
   }
   final names = archive.files.map((f) => f.name).toList();
 
-  final low = {for (final n in names) n.toLowerCase(): n};
-  if (low.containsKey(mrpackIndex)) {
-    kind = ModpackKind.mrpack;
-    index = _zipReadJson(path, low[mrpackIndex]!);
-  } else if (low.containsKey(cfManifest)) {
-    kind = ModpackKind.curseforge;
-    index = _zipReadJson(path, low[cfManifest]!);
-  } else {
-    kind = ModpackKind.zip;
+  kind = ModpackKind.zip;
+  // 清单可能在 zip 根目录或一级目录下（PCL 同款查法），按优先级选一种。
+  // 之前用 low.containsKey('modrinth.index.json') 精确匹配完整路径名，
+  // 子目录清单（如 MyPack/modrinth.index.json）一律漏判 → 退化成普通 zip
+  // → 清单型包（mods 靠下载、包内无实体 jar）显示 0 Mods，即用户所见 bug。
+  final manifestEntries = <String, String>{};
+  for (final n in names) {
+    final norm = n.replaceAll('\\', '/').toLowerCase();
+    final seg = norm.split('/');
+    if (seg.length > 2) continue;
+    manifestEntries.putIfAbsent(seg.last, () => n);
+  }
+  for (final entry in kPackManifests) {
+    final found = manifestEntries[entry.file];
+    if (found == null) continue;
+    kind = entry.kind;
+    index = _zipReadJson(path, found);
+    break;
   }
 
-  if (kind == ModpackKind.mrpack && index == null) {
+  if (index == null && kind != ModpackKind.zip) {
     return ModpackInfo(
       ok: false,
       kind: kind,
       path: path,
       name: basename,
-      error: '整合包索引 modrinth.index.json 无法解析',
+      error: '整合包索引 ${_manifestNameFor(kind)} 无法解析',
     );
   }
   final meta = kind == ModpackKind.zip
@@ -307,6 +394,15 @@ ModpackInfo detectModpack(String path) {
     index: index,
   );
 }
+
+String _manifestNameFor(ModpackKind kind) => switch (kind) {
+      ModpackKind.mrpack => mrpackIndex,
+      ModpackKind.curseforge => cfManifest,
+      ModpackKind.mcbbs => mcbbsPackmeta,
+      ModpackKind.mmc => mmcPackJson,
+      ModpackKind.hmcl => hmclPackJson,
+      _ => '整合包清单',
+    };
 
 Map<String, dynamic>? _zipReadJson(String path, String entry) {
   InputFileStream? input;
