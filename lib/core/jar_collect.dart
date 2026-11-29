@@ -37,6 +37,12 @@ String _norm(String p) =>
 
 /// 相对目录路径里是否含隐藏段（`.backup`、`.git` 等）。
 /// 只检查传入目录**内部**的相对路径，避免用户目录本身带点时被误判。
+/// 允许出现的隐藏目录白名单：MC 标准游戏目录 `.minecraft` 以点开头，
+/// PCL/HMCL 的「完整包」把 Mod 放在 `.minecraft/versions/<版本>/mods/`，
+/// 若一概跳过隐藏目录，这类整合包会扫不到任何 Mod。其余 `.git` / `.gradle`
+/// / `.backup` 等仍按隐藏目录跳过。
+const Set<String> _kAllowedHiddenSegments = {'.minecraft'};
+
 bool _hasHiddenSegment(String entityPath, String dirPath) {
   // 两边统一转绝对路径：相对路径调用时 dir.list() 返回的子项路径会带
   // 相对前缀，直接做字符串比较会把所有条目误判为隐藏段。
@@ -47,7 +53,10 @@ bool _hasHiddenSegment(String entityPath, String dirPath) {
       : full;
   for (final seg in rel.split('/')) {
     if (seg.isEmpty) continue;
-    if (seg.startsWith('.')) return true;
+    if (seg.startsWith('.') &&
+        !_kAllowedHiddenSegments.contains(seg.toLowerCase())) {
+      return true;
+    }
   }
   return false;
 }

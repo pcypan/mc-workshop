@@ -697,7 +697,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _setPipelinePhase(PackPipelinePhase.fetch, 1, '补下完成');
       final after = _resources;
       if (after != null && after.hasAnyMissing) {
-        fetchNote = '（部分资源仍缺，可点上方按钮重试）';
+        fetchNote = '（部分资源仍缺，下次一键汉化会继续补下）';
       }
 
       // ③ 扫描 + 翻译 + 内置汉化包。

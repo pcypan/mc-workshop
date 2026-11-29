@@ -425,6 +425,19 @@ ModpackInfo detectModpack(String path) {
   final meta = kind == ModpackKind.zip
       ? _plainZipMeta(names, basename)
       : _metaFromIndex(index, kind);
+  // PCL/HMCL「完整包」：没有清单，版本信息藏在
+  // .minecraft/versions/<name>/<name>.json。补一次探测，让「未声明 MC 版本」
+  // 不再误报，也让依赖补下能拿到正确版本。
+  if (kind == ModpackKind.zip &&
+      (meta['mc_version'] as String? ?? '').isEmpty) {
+    final full = _readFullPackVersionMeta(archive);
+    if (full != null) {
+      meta['mc_version'] = full.mcVersion;
+      if ((meta['loader'] as String? ?? '').isEmpty) {
+        meta['loader'] = full.loader;
+      }
+    }
+  }
   return ModpackInfo(
     ok: true,
     kind: kind,
@@ -503,6 +516,43 @@ Map<String, dynamic> _plainZipMeta(List<String> names, String basename) {
     'mod_count': jarCount,
     'summary': '',
   };
+}
+
+/// 从 PCL/HMCL 完整包的版本 json 提取 (MC 版本, 加载器版本串)。
+/// 只匹配 `.minecraft/versions/<任意目录>/<*.json>`，避免误读 config 里的 json。
+({String mcVersion, String loader})? _readFullPackVersionMeta(Archive archive) {
+  for (final f in archive.files) {
+    final n = f.name.replaceAll('\\', '/').toLowerCase();
+    final parts = n.split('/');
+    final i = parts.indexOf('.minecraft');
+    if (i < 0 || parts.length < i + 4) continue;
+    if (parts[i + 1] != 'versions') continue;
+    if (!parts.last.endsWith('.json')) continue;
+    try {
+      final text = utf8.decode(f.content, allowMalformed: true);
+      final meta = parseFullPackVersionText(text);
+      if (meta != null) return meta;
+    } catch (_) {}
+  }
+  return null;
+}
+
+/// 纯解析：从完整包的版本 json 文本里找 MC 版本与加载器版本。
+/// 这类 forge 版本 json 常没有 inheritsFrom，MC 版本藏在 library 路径/版本串里，
+/// 用保守正则匹配 `1.20.1` 这类三段号；加载器取 `forge-<ver>` / `47.x.x`。
+({String mcVersion, String loader})? parseFullPackVersionText(String text) {
+  final mc = RegExp(r'\b1\.(?:20|21|19|18|17|16)\.\d+\b').firstMatch(text)?.group(0);
+  if (mc == null) return null;
+  var loader = '';
+  final forge = RegExp(r'forge-([\d.]+)').firstMatch(text)?.group(1);
+  if (forge != null) {
+    loader = 'forge-$forge';
+  } else {
+    // forge 版本常单独出现为 47.x.x（1.20.1 对应 forge 47），兜底识别。
+    final num = RegExp(r'\b4[6-9]\.\d+\.\d+\b').firstMatch(text)?.group(0);
+    if (num != null) loader = 'forge-$num';
+  }
+  return (mcVersion: mc, loader: loader);
 }
 
 /// 解包统计

@@ -144,4 +144,17 @@ void main() {
     expect(r.truncated, isTrue);
     expect(r.scanned, greaterThan(2));
   });
+
+  test('PCL/HMCL 完整包：.minecraft 下的版本隔离 mods 可收集', () async {
+    write('.minecraft/versions/Immersive Fight 4.1/mods/a.jar');
+    write('.minecraft/versions/Immersive Fight 4.1/mods/b.jar');
+    write('.minecraft/mods/root.jar');
+    write('.minecraft/libraries/lib.jar');
+    write('.git/hooks/x.jar');
+    final r = await collectJarsFromDir(tmp.path);
+
+    final names = r.jars.map(name).toList();
+    expect(names, containsAll(['a.jar', 'b.jar', 'root.jar', 'lib.jar']));
+    expect(names, isNot(contains('x.jar')), reason: '.git 仍应跳过');
+  });
 }
