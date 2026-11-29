@@ -31,6 +31,8 @@ export 'api_key_placeholder.dart' show kKeyPlaceholder;
 const String kPrefPrimary = 'openai_api_key';
 const String kPrefExtra = 'extra_api_keys';
 const String kPrefVerify = 'verify_api_key';
+/// 皮肤生成器图像 API Key（与翻译 Key 完全独立）。
+const String kPrefImageApi = 'image_api_key';
 
 abstract class ApiKeyStore {
   /// 全局实例。默认内存实现：纯 Dart 测试无需 mock platform channel。
@@ -69,6 +71,7 @@ Future<bool> saveApiKeys(AppConfig cfg) async {
     (kPrefPrimary, cfg.engine.apiKey.trim()),
     (kPrefExtra, cfg.extraApiKeys.trim()),
     (kPrefVerify, cfg.verifyApiKey.trim()),
+    (kPrefImageApi, cfg.imageApiKey.trim()),
   ];
   for (final (slot, value) in slots) {
     final ok = await store.writeStrict(slot, value);
@@ -108,6 +111,8 @@ Future<bool> migrateKeysVerified(
         cfg.extraApiKeys = '';
       case kPrefVerify:
         cfg.verifyApiKey = '';
+      case kPrefImageApi:
+        cfg.imageApiKey = '';
     }
   }
   return true;
@@ -151,6 +156,8 @@ class MemoryApiKeyStore implements ApiKeyStore {
     if (e != null && e.isNotEmpty) cfg.extraApiKeys = e;
     final v = _data[kPrefVerify];
     if (v != null && v.isNotEmpty) cfg.verifyApiKey = v;
+    final i = _data[kPrefImageApi];
+    if (i != null && i.isNotEmpty) cfg.imageApiKey = i;
   }
 
   @override
@@ -206,6 +213,10 @@ class SecureApiKeyStore implements ApiKeyStore {
       final v = await _storage.read(key: kPrefVerify);
       if (v != null && v.isNotEmpty) cfg.verifyApiKey = v;
     } catch (_) {}
+    try {
+      final i = await _storage.read(key: kPrefImageApi);
+      if (i != null && i.isNotEmpty) cfg.imageApiKey = i;
+    } catch (_) {}
   }
 
   @override
@@ -224,7 +235,12 @@ class SecureApiKeyStore implements ApiKeyStore {
 
   @override
   Future<void> clear() async {
-    for (final slot in [kPrefPrimary, kPrefExtra, kPrefVerify]) {
+    for (final slot in [
+      kPrefPrimary,
+      kPrefExtra,
+      kPrefVerify,
+      kPrefImageApi,
+    ]) {
       await write(slot, '');
     }
   }

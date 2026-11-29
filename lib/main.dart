@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,11 +19,13 @@ import 'core/backup/snapshot_manager.dart';
 import 'core/task_registry.dart';
 import 'core/diagnostics/translate_diagnostics.dart';
 import 'core/stats/usage_stats.dart';
-import 'core/wallpaper_blur.dart';
 import 'dashboard_tab.dart';
 import 'download_center_panel.dart';
 import 'failure_queue_tab.dart';
 import 'glossary_tab.dart';
+import 'download_manager_panel.dart';
+import 'dashboard_layout_dialog.dart' show DashboardLayoutDialog;
+import 'help_center.dart' show HelpCenter;
 import 'launcher/launcher_store.dart';
 import 'launcher/mod_center.dart';
 import 'ftb_quests_tab.dart';
@@ -37,6 +38,7 @@ import 'mod_health_tab.dart';
 import 'modpack_tab.dart';
 import 'saves_tab.dart';
 import 'settings_tab.dart';
+import 'skin_tab.dart' show SkinTab;
 import 'single_file_tab.dart';
 import 'stats_tab.dart';
 import 'task_center_panel.dart';
@@ -80,7 +82,7 @@ const List<NavGroup> kNavGroups = [
   NavGroup(
     label: '开始',
     icon: Icons.grid_view_outlined,
-    tabs: {9, 11, 3, 4, 12, 13, 14},
+    tabs: {9, 11, 3, 4, 12, 13, 14, 23, 25},
   ),
   NavGroup(
     label: '汉化',
@@ -295,12 +297,32 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
       theme: buildMcTheme(
         Brightness.light,
         accent: mcAccentFromString(cfg.accentColor),
+        surface: mcSurfaceToneFromString(cfg.surfaceColor),
+        textTone: mcTextToneFromString(cfg.textColor),
+        customSurfaceHex: cfg.surfaceCustomHex,
+        cardRadius: cfg.uiCardRadius,
       ),
       darkTheme: buildMcTheme(
         Brightness.dark,
         accent: mcAccentFromString(cfg.accentColor),
+        surface: mcSurfaceToneFromString(cfg.surfaceColor),
+        textTone: mcTextToneFromString(cfg.textColor),
+        customSurfaceHex: cfg.surfaceCustomHex,
+        cardRadius: cfg.uiCardRadius,
       ),
       themeMode: themeMode,
+      // 字号缩放用 MediaQuery 覆盖所有硬编码 fontSize 的控件；
+      // 缩放为 1 时原样透传，不影响现有布局。
+      builder: (context, child) {
+        final mq = MediaQuery.of(context);
+        if (cfg.uiTextScale == 1.0) return child ?? const SizedBox.shrink();
+        return MediaQuery(
+          data: mq.copyWith(
+            textScaler: TextScaler.linear(cfg.uiTextScale),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: HomePage(
         cfg: cfg,
         onThemeChanged: _refresh,
@@ -765,22 +787,13 @@ class _HomePageState extends State<HomePage>
     }
   }
 
-  /// 壁纸层：按透明度动态施加高斯模糊（毛玻璃）。
-  /// 透明度越高壁纸越亮，越容易压低文字对比度；模糊让壁纸退成柔和色块，
-  /// 叠在上面的功能页文字始终保持清晰。sigma<=0 时不加滤镜层，零开销且老外观不变。
-  Widget _wallpaperLayer() {
-    final image = Image.file(
-      File(_cfg.wallpaperPath),
-      fit: BoxFit.cover,
-      gaplessPlayback: true,
-    );
-    final sigma = wallpaperBlurSigma(_cfg.wallpaperOpacity);
-    if (sigma <= 0) return image;
-    return ImageFiltered(
-      imageFilter: ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-      child: image,
-    );
-  }
+  /// 壁纸层：直接铺图，不做高斯模糊（毛玻璃已移除）。
+  /// 文字对比度由上层遮罩的透明度控制，壁纸不再被模糊成色块。
+  Widget _wallpaperLayer() => Image.file(
+        File(_cfg.wallpaperPath),
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -801,20 +814,14 @@ class _HomePageState extends State<HomePage>
         },
         const SingleActivator(LogicalKeyboardKey.f1): () {
           if (_focusInTextField) return;
-          _goTab(7); // 设置页内可展开「使用教程」
+          _goTab(24); // 帮助中心（分类 / 搜索 / FAQ）
         },
         const SingleActivator(LogicalKeyboardKey.escape): _onEscape,
       },
       child: Scaffold(
         body: Stack(
           children: [
-            if (hasWallpaper)
-              Positioned.fill(
-                // 毛玻璃：透明度越高壁纸越亮，越会压低文字对比度；
-                // 同步加大模糊让壁纸退成柔和色块，保证文字始终清晰。
-                // 默认 0.18（历史遮罩）不加滤镜，老外观零变化。
-                child: _wallpaperLayer(),
-              ),
+            if (hasWallpaper) Positioned.fill(child: _wallpaperLayer()),
             Positioned.fill(
               child: ColoredBox(
                 // 壁纸透明度可调：opacity=0 完全遮住（纯色），=1 完全显示。
@@ -1083,6 +1090,7 @@ class _HomePageState extends State<HomePage>
               cfg: _cfg,
               onLog: _logMsg,
               onThemeChanged: widget.onThemeChanged,
+              onOpenHelp: () => _goTab(24),
               // 打包诊断包时实时取主界面最近日志（_log 最新在前）。
               recentLogProvider: () => _log
                   .split('\n')
@@ -1113,6 +1121,9 @@ class _HomePageState extends State<HomePage>
               onLog: _logMsg,
               onWarn: _warnMsg,
               onInstalled: () => _launcherKey.currentState?.refreshInstances(),
+              // 获取加载器后切到新版本，当前实例立即生效。
+              onLoaderInstalled: (id) =>
+                  _launcherKey.currentState?.selectVersion(id),
             ),
             _resourceCenterPanel(CenterKind.resourcepack),
             _resourceCenterPanel(CenterKind.shader),
@@ -1130,9 +1141,6 @@ class _HomePageState extends State<HomePage>
                 setState(() => _pendingLauncherModpackPath = packPath);
                 _goTab(9);
               },
-              // 整合包安装成功后登记进版本管理并即时刷新。
-              onModpackInstalled: (dir, name) =>
-                  _launcherKey.currentState?.registerInstalledModpack(dir, name, ''),
             ),
             // 索引 16：存档管理（备份 / 还原 / 移除）。
             SavesTab(
@@ -1188,6 +1196,39 @@ class _HomePageState extends State<HomePage>
               myTermCount: _cfg.glossary.length,
               javaCount: _launcherKey.currentState?.javaRuntimeCount,
               games: _dashboardGames(),
+              layout: _cfg.dashboardLayout,
+              onLayoutChanged: (next) {
+                setState(() => _cfg.dashboardLayout = next);
+                _cfg.saveConfig();
+              },
+              onCustomizeLayout: () => showDialog<void>(
+                context: context,
+                builder: (_) => DashboardLayoutDialog(
+                  cfg: _cfg,
+                  onSave: (next) {
+                    setState(() => _cfg.dashboardLayout = next);
+                    _cfg.saveConfig();
+                  },
+                ),
+              ),
+              onOpenHelp: () => _goTab(24),
+            ),
+            // 索引 23：独立下载管理页，与任务中心互补（下载专用视图）。
+            DownloadManagerPanel(
+              key: const ValueKey('download_manager'),
+              onLog: _logMsg,
+            ),
+            // 索引 24：帮助中心，F1 与设置页共用同一份教程数据。
+            HelpCenter(
+              key: const ValueKey('help_center'),
+              onNavigate: (tab) => _goTab(tab),
+            ),
+            // 索引 25：全局皮肤管理（开始栏入口）。
+            SkinTab(
+              key: const ValueKey('skin'),
+              cfg: _cfg,
+              onLog: _logMsg,
+              onWarn: _warnMsg,
             ),
           ], _builtTabs),
         ),
@@ -1294,6 +1335,12 @@ class _HomePageState extends State<HomePage>
     '失败与诊断',
     // 索引 22：驾驶舱工作台首页（默认页）。
     '工作台',
+    // 索引 23：独立下载管理（总进度 / 速度 / 分块 / 暂停恢复）。
+    '下载管理',
+    // 索引 24：帮助中心（教程 / FAQ / 搜索）。
+    '帮助中心',
+    // 索引 25：全局皮肤管理（导入/下载/安装/卸载/删除）。
+    '皮肤管理',
   ];
 
   /// 驾驶舱侧栏分组：覆盖全部 23 个页签（工作台 + 原 22 个功能页）。
@@ -1315,6 +1362,16 @@ class _HomePageState extends State<HomePage>
               icon: Icons.download_outlined,
               activeTabs: const {3, 4, 12, 13, 14},
             ),
+            CockpitNavItem(
+              label: '下载管理',
+              tab: 23,
+              icon: Icons.cloud_download_outlined,
+            ),
+            CockpitNavItem(
+              label: '皮肤管理',
+              tab: 25,
+              icon: Icons.checkroom_outlined,
+            ),
           ],
         ),
         CockpitNavGroup(
@@ -1324,6 +1381,14 @@ class _HomePageState extends State<HomePage>
             CockpitNavItem(
                 label: '汉化工坊', tab: 10, icon: Icons.construction_outlined),
             CockpitNavItem(
+                label: '单文件', tab: 0, icon: Icons.description_outlined),
+            CockpitNavItem(
+              label: '批量',
+              tab: 1,
+              icon: Icons.playlist_play,
+              badge: _batchCount,
+            ),
+            CockpitNavItem(
                 label: '整合包汉化', tab: 15, icon: Icons.translate_outlined),
             CockpitNavItem(label: 'FTB 任务', tab: 18, icon: Icons.quiz_outlined),
             CockpitNavItem(
@@ -1332,14 +1397,6 @@ class _HomePageState extends State<HomePage>
                 label: '光影包汉化', tab: 20, icon: Icons.auto_awesome_outlined),
             CockpitNavItem(
                 label: '术语表', tab: 2, icon: Icons.language_outlined),
-            CockpitNavItem(
-                label: '单文件', tab: 0, icon: Icons.description_outlined),
-            CockpitNavItem(
-              label: '批量',
-              tab: 1,
-              icon: Icons.playlist_play,
-              badge: _batchCount,
-            ),
             CockpitNavItem(
                 label: '硬编码', tab: 6, icon: Icons.find_in_page_outlined),
           ],
@@ -1370,6 +1427,11 @@ class _HomePageState extends State<HomePage>
               tab: 21,
               icon: Icons.bug_report_outlined,
               badge: _failureCount,
+            ),
+            CockpitNavItem(
+              label: '帮助中心',
+              tab: 24,
+              icon: Icons.help_outline,
             ),
           ],
         ),

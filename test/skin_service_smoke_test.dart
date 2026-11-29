@@ -1,0 +1,81 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/launcher/skin_service.dart';
+import 'package:pointycastle/export.dart';
+
+/// 构造一张合法的 64x64 PNG（只有 IHDR，够校验用）。
+Uint8List fakePng({int w = 64, int h = 64}) {
+  final bytes = <int>[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+    // IHDR chunk: length(4) = 13
+    0, 0, 0, 13,
+  ];
+  final data = ByteData(13);
+  data.setUint32(0, w, Endian.big);
+  data.setUint32(4, h, Endian.big);
+  data.setUint8(8, 8); // bit depth
+  data.setUint8(9, 6); // RGBA
+  data.setUint8(10, 0);
+  data.setUint8(11, 0);
+  data.setUint8(12, 0);
+  bytes.addAll(ascii.encode('IHDR'));
+  bytes.addAll(data.buffer.asUint8List());
+  bytes.addAll([0, 0, 0, 0]); // CRC 占位（校验不验 CRC）
+  bytes.addAll(ascii.encode('IEND'));
+  bytes.addAll([0, 0, 0, 0]);
+  return Uint8List.fromList(bytes);
+}
+
+void main() {
+  test('validateSkinPng 接受 64x64/64x128，拒绝非法尺寸与非 PNG', () {
+    expect(validateSkinPng(fakePng()).valid, true);
+    expect(validateSkinPng(fakePng(h: 128)).valid, true);
+    expect(() => validateSkinPng(fakePng(w: 32)), throwsFormatException);
+    expect(() => validateSkinPng(ascii.encode('hello')), throwsFormatException);
+  });
+
+  test('signTextures 生成的签名能被内置公钥用 SHA1withRSA 验过', () {
+    final value = base64.encode(utf8.encode('{"textures":{}}'));
+    final sig = signTextures(value);
+    final priv = parseSkinPrivateKey(kSkinPrivateKeyDerBase64);
+    final pub = RSAPublicKey(priv.modulus!, BigInt.from(65537));
+    final verifier = Signer('SHA-1/RSA')
+      ..init(false, PublicKeyParameter<RSAPublicKey>(pub));
+    expect(
+      verifier.verifySignature(utf8.encode(value), RSASignature(base64.decode(sig))),
+      true,
+    );
+    // 篡改 value 后必须验不过
+    expect(
+      verifier.verifySignature(
+        utf8.encode('{"textures":{"x":1}}'),
+        RSASignature(base64.decode(sig)),
+      ),
+      false,
+    );
+  });
+
+  test('SkinLibrary import/delete 校验且不残文件', () async {
+    final dir = Directory.systemTemp.createTempSync('skinlib_test');
+    final lib = SkinLibrary(dir.path);
+    await lib.load();
+    final entry = await lib.importBytes(fakePng(), name: 'test');
+    expect(lib.entries.length, 1);
+    expect(lib.entries.first.id, entry.id);
+    await lib.setCurrent(entry.id);
+    expect(lib.current?.name, 'test');
+    await lib.delete(entry.id);
+    expect(lib.entries.isEmpty, true);
+    expect(lib.currentId, '');
+    dir.deleteSync(recursive: true);
+  });
+
+  test('buildApiRootMetadata 含签名公钥与域名白名单', () {
+    final m = jsonDecode(buildApiRootMetadata()) as Map<String, dynamic>;
+    expect(m['signaturePublickey'], kSkinPublicKeyDerBase64);
+    expect(m['skinDomains'], contains('127.0.0.1'));
+  });
+}

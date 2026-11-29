@@ -81,3 +81,19 @@ PeakXing 等社区成员。完整贡献者名单见项目
 
 - 内置基础词库 `lib/core/builtin_glossary.dart` 移植自本软件 Python 版自建词条，
   不涉及第三方数据。
+
+---
+
+## authlib-injector（离线皮肤功能）
+
+- **项目**：yushijinhun/authlib-injector（<https://github.com/yushijinhun/authlib-injector>）
+- **官网 / 下载**：<https://authlib-injector.yushi.moe/>（BMCLAPI 镜像：<https://bmclapi2.bangbang93.com/mirrors/authlib-injector/>）
+- **授权协议**：AGPL-3.0 或更高版本，附带「AUTHLIB-INJECTOR 例外」条款
+  - 协议全文：<https://github.com/yushijinhun/authlib-injector/blob/develop/AGPLv3-with-authlib-injector-exception.txt>
+- **使用方式**：**不随软件打包**。仅在用户启用离线皮肤时，从 BMCLAPI 镜像下载 jar 到数据目录，
+  校验 SHA-256 后作为外部 Java Agent 通过 `-javaagent:` 参数加载进游戏进程。
+- **合规依据**：AGPL 例外条款明确允许以下三种用法不导致本软件被 AGPL 涵盖：
+  1. 以未经修改的二进制形式打包（本软件未打包，改为运行时下载）；
+  2. 通过其进程间通信接口（HTTP API）交互；
+  3. **作为 Java Agent 加载进 JVM（本软件采用的方式）**。
+- **致谢**：感谢 authlib-injector 及其作者 yushijinhun，以及 BMCLAPI 提供的国内下载镜像。

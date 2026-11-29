@@ -36,15 +36,18 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('整合包汉化'), findsOneWidget);
-    expect(find.text('安装到游戏实例'), findsOneWidget);
-    expect(find.text('一键汉化工作流'), findsOneWidget);
+    // 选择整合包 → 一键汉化 → 去游戏中心安装整合包 → 其他，顺序由 build 保证。
+    expect(find.text('一键汉化'), findsWidgets);
     // 放入即一键汉化：单按钮流水线入口，未选包时禁用但文案可见。
     expect(find.textContaining('一键汉化并打包'), findsWidgets);
-    // 手动三步（进阶）保留：解析 / 汉化 / 重打包文案仍可见。
-    expect(find.textContaining('解析目录'), findsWidgets);
-    expect(find.textContaining('一键汉化'), findsWidgets);
-    expect(find.textContaining('一键重打包'), findsWidgets);
-    // 保留跳到汉化工坊精细设置的入口（需解包后才显示，这里仅校验无异常）。
+    expect(find.text('游戏中心安装'), findsOneWidget);
+    expect(find.text('去游戏中心安装整合包'), findsOneWidget);
+    // 就地安装与游戏中心安装重复，已合并为唯一安装入口；目录设置并入分享面板。
+    expect(find.text('安装到游戏实例'), findsNothing);
+    expect(find.text('当前实例目录'), findsOneWidget);
+    // 手动三步卡片已被一键汉化取代，不应再出现。
+    expect(find.textContaining('解析目录'), findsNothing);
+    expect(find.textContaining('一键重打包'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

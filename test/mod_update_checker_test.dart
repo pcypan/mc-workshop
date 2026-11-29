@@ -1,0 +1,259 @@
+// Mod 在线更新检查：汉化保护（核心）+ 普通更新判定 + 版本比较 + 无身份兜底。
+import 'dart:io';
+
+import 'package:mc_localizer_flutter/core/mod_names.dart';
+import 'package:mc_localizer_flutter/core/mod_update_checker.dart';
+import 'package:mc_localizer_flutter/launcher/mod_center.dart';
+import 'package:test/test.dart';
+
+void main() {
+  late Directory tmp;
+  late String tablePath;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('mod_update_checker_test');
+    tablePath = '${tmp.path}${Platform.pathSeparator}$kModsNameFileName';
+  });
+
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+
+  CenterFile remote(String version, {String sha1 = 'remotesha'}) => CenterFile(
+        name: 'demo-$version.jar',
+        url: 'https://example.com/demo-$version.jar',
+        size: 100,
+        sha1: sha1,
+        version: version,
+        releaseType: 'release',
+        gameVersions: const ['1.20.1'],
+        loaders: const ['forge'],
+      );
+
+  Future<List<CenterFile>> Function(CenterItem) fakeFetch(List<CenterFile> files) =>
+      (_) async => files;
+
+  ModView view({
+    String fileName = 'demo.jar',
+    String modVersion = '1.0.0',
+    String path = '',
+    String modId = '',
+  }) =>
+      ModView(
+        path: path.isEmpty ? '${tmp.path}${Platform.pathSeparator}$fileName' : path,
+        fileName: fileName,
+        modVersion: modVersion,
+        modId: modId,
+      );
+
+  group('汉化保护（最重要）', () {
+    test('身份表哈希与当前哈希不一致 → 标记需重译，绝不返回可更新', () async {
+      final table = ModNameTable();
+      table.put('demo.jar', const ModNameRecord(
+        english: 'Demo',
+        projectId: 'demoProject',
+        originalSha1: 'original_hash', // 翻译前的原版哈希
+        source: kModNameSourceModrinth,
+      ));
+      expect(table.save(tablePath), isTrue);
+
+      final results = await checkModUpdates(
+        [view(modVersion: '1.0.0')],
+        identityTablePath: tablePath,
+        gameVersion: '1.20.1',
+        loader: 'forge',
+        hashOf: (_) async => 'localized_hash', // 改写过 ≠ original
+        fetchFiles: fakeFetch([remote('2.0.0')]),
+      );
+
+      expect(results.length, 1);
+      expect(results.first.status, ModUpdateStatus.localizedNeedRetranslate);
+      expect(results.first.canUpdate, isFalse); // 关键：不可直接更新
+      expect(results.first.needsRetranslate, isTrue);
+      expect(results.first.latest?.version, '2.0.0');
+      expect(results.first.note, contains('丢失中文'));
+    });
+
+    test('哈希一致（未被汉化）且远端更新 → 普通可更新', () async {
+      final table = ModNameTable();
+      table.put('demo.jar', const ModNameRecord(
+        english: 'Demo',
+        projectId: 'demoProject',
+        originalSha1: 'same_hash',
+        source: kModNameSourceModrinth,
+      ));
+      expect(table.save(tablePath), isTrue);
+
+      final results = await checkModUpdates(
+        [view(modVersion: '1.0.0')],
+        identityTablePath: tablePath,
+        hashOf: (_) async => 'same_hash', // 与身份表一致 = 原版未改
+        fetchFiles: fakeFetch([remote('2.0.0', sha1: 'remote2')]),
+      );
+
+      expect(results.first.status, ModUpdateStatus.hasUpdate);
+      expect(results.first.canUpdate, isTrue);
+    });
+
+    test('无身份记录 + .disabled 伴生 → 保守跳过（疑似汉化/禁用）', () async {
+      final results = await checkModUpdates(
+        [view()],
+        identityTablePath: tablePath, // 空表
+        hashOf: (_) async => 'whatever',
+        fetchFiles: fakeFetch([remote('2.0.0')]),
+        disabledExists: (_) => true, // 有伴生备份
+      );
+      expect(results.first.status, ModUpdateStatus.noIdentity);
+      expect(results.first.note, contains('跳过更新'));
+    });
+  });
+
+  group('版本判定', () {
+    setUp(() {
+      final table = ModNameTable();
+      table.put('demo.jar', const ModNameRecord(
+        english: 'Demo',
+        projectId: 'demoProject',
+        originalSha1: 'same_hash',
+        source: kModNameSourceModrinth,
+      ));
+      table.save(tablePath);
+    });
+
+    test('本地版本 >= 远端 → 已是最新', () async {
+      final results = await checkModUpdates(
+        [view(modVersion: '2.1.0')],
+        identityTablePath: tablePath,
+        hashOf: (_) async => 'same_hash',
+        fetchFiles: fakeFetch([remote('2.0.0')]),
+      );
+      expect(results.first.status, ModUpdateStatus.upToDate);
+    });
+
+    test('远端哈希命中当前文件 → 已是最新（即使版本号解析失败）', () async {
+      final results = await checkModUpdates(
+        [view(modVersion: 'weird')],
+        identityTablePath: tablePath,
+        hashOf: (_) async => 'MATCHED',
+        fetchFiles: fakeFetch([remote('9.9.9', sha1: 'matched')]),
+      );
+      expect(results.first.status, ModUpdateStatus.upToDate);
+    });
+
+    test('带 MC 版本前缀的 mod 版本不被误判为落后（47.2.0 vs 1.20.1-…）', () async {
+      // 本地 `1.20.1-forge-47.2.0` 与远端 `47.2.0` 是同一版本，
+      // 旧逻辑取第一组数字 1.20.1 < 47.2.0 会误报可更新。
+      final results = await checkModUpdates(
+        [view(modVersion: '1.20.1-forge-47.2.0')],
+        identityTablePath: tablePath,
+        gameVersion: '1.20.1',
+        hashOf: (_) async => 'same_hash',
+        fetchFiles: fakeFetch([remote('47.2.0')]),
+      );
+      expect(results.first.status, ModUpdateStatus.upToDate);
+    });
+
+    test('剥掉 MC 版本前缀后确实落后 → 仍报可更新', () async {
+      final results = await checkModUpdates(
+        [view(modVersion: '1.20.1-forge-47.2.0')],
+        identityTablePath: tablePath,
+        gameVersion: '1.20.1',
+        hashOf: (_) async => 'same_hash',
+        fetchFiles: fakeFetch([remote('47.3.0')]),
+      );
+      expect(results.first.status, ModUpdateStatus.hasUpdate);
+    });
+
+    test('MC 版本在尾部的版本号（v3.0.0+1.20.1）不误判', () async {
+      final results = await checkModUpdates(
+        [view(modVersion: 'v3.0.0+1.20.1')],
+        identityTablePath: tablePath,
+        gameVersion: '1.20.1',
+        hashOf: (_) async => 'same_hash',
+        fetchFiles: fakeFetch([remote('3.0.0')]),
+      );
+      expect(results.first.status, ModUpdateStatus.upToDate);
+    });
+
+    test('按 MC 版本 + 加载器挑适配版本，而非单纯第一个', () async {
+      final files = [
+        CenterFile(
+          name: 'demo-fabric.jar',
+          url: 'https://example.com/f.jar',
+          version: '3.0.0',
+          gameVersions: const ['1.19.2'],
+          loaders: const ['fabric'],
+        ),
+        remote('2.0.0'), // forge 1.20.1
+      ];
+      final results = await checkModUpdates(
+        [view(modVersion: '1.0.0')],
+        identityTablePath: tablePath,
+        gameVersion: '1.20.1',
+        loader: 'forge',
+        hashOf: (_) async => 'same_hash',
+        fetchFiles: fakeFetch(files),
+      );
+      expect(results.first.latest?.version, '2.0.0');
+    });
+  });
+
+  group('容错', () {
+    test('无 projectId → noIdentity，不抛异常', () async {
+      final table = ModNameTable();
+      table.put('demo.jar', const ModNameRecord(
+        english: 'Demo',
+        // 无 projectId
+        source: kModNameSourceMcmod,
+      ));
+      table.save(tablePath);
+
+      final results = await checkModUpdates(
+        [view()],
+        identityTablePath: tablePath,
+        hashOf: (_) async => 'h',
+        fetchFiles: fakeFetch([remote('2.0.0')]),
+      );
+      expect(results.first.status, ModUpdateStatus.noIdentity);
+    });
+
+    test('网络失败 → 单个 error，不影响其它 mod', () async {
+      final table = ModNameTable();
+      table.put('ok.jar', const ModNameRecord(
+        english: 'OK',
+        projectId: 'okProject',
+        originalSha1: 'same',
+        source: kModNameSourceModrinth,
+      ));
+      table.put('bad.jar', const ModNameRecord(
+        english: 'Bad',
+        projectId: 'badProject',
+        originalSha1: 'same',
+        source: kModNameSourceModrinth,
+      ));
+      table.save(tablePath);
+
+      final results = await checkModUpdates(
+        [view(fileName: 'bad.jar'), view(fileName: 'ok.jar', modVersion: '1.0.0')],
+        identityTablePath: tablePath,
+        hashOf: (_) async => 'same',
+        fetchFiles: (item) async {
+          if (item.id == 'badProject') throw Exception('network down');
+          return [remote('2.0.0')];
+        },
+      );
+      expect(results[0].status, ModUpdateStatus.error);
+      expect(results[1].status, ModUpdateStatus.hasUpdate);
+    });
+
+    test('单个 mod 列表为空 → 直接返回空', () async {
+      final results = await checkModUpdates(
+        const [],
+        identityTablePath: tablePath,
+      );
+      expect(results, isEmpty);
+    });
+  });
+}

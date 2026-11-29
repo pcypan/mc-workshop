@@ -8,36 +8,114 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'game_scanner.dart';
+import 'instance.dart' show kIsolationAuto;
+import 'java_installer.dart' show JavaFlavor;
+import 'java_runtime.dart' show JavaScope;
 import 'launch_plan.dart';
 import 'version_meta.dart';
 
+/// 资源索引更新策略（对齐 PCL AssetsIndexExistsBehaviour）。
+const int kAssetIndexNever = 0;
+const int kAssetIndexDaily = 1;
+const int kAssetIndexAlways = 2;
+
+/// 本地日期键（yyyy-MM-dd）：同一天只后台检查一次。
+String assetIndexDayKey(DateTime now) =>
+    '${now.year.toString().padLeft(4, '0')}-'
+    '${now.month.toString().padLeft(2, '0')}-'
+    '${now.day.toString().padLeft(2, '0')}';
+
+/// 纯判断：本次是否应后台检查资源索引更新。
+/// [lastChecked] 是上次检查的日期键，null / 空串表示从未检查。
+bool shouldCheckAssetIndex(
+  int policy,
+  String? lastChecked,
+  DateTime now,
+) {
+  if (policy == kAssetIndexNever) return false;
+  if (policy == kAssetIndexAlways) return true;
+  return lastChecked == null || lastChecked.isEmpty || lastChecked != assetIndexDayKey(now);
+}
+
 /// 单个实例的覆盖设置（不同 MC 版本对 Java / 内存要求不同）。
+///
+/// 字符串字段留空 = 继承全局，数值字段为 null = 继承全局；这样老配置不用迁移。
 class InstanceOverride {
   String javaPath;
+  /// Java 指定作用域，null = 继承全局；非 null 用 JavaScope.index 存。
+  int? javaScope;
   int? maxMemoryMb;
   int? width;
   int? height;
+  String jvmArgsHead;
+  String jvmArgsTail;
+  String gameArgs;
+  String preLaunchCommand;
+  bool? preLaunchWait;
+  /// null = 继承全局；-1..4 为 PCL 五档隔离 + 自动态。
+  int? versionIsolation;
+  /// 该版本允许的 Java 大版本范围（PCL「自动选择指定版本的 Java」）。
+  /// 空 = 不限制，由 MC 版本自动推荐。
+  String javaVersionRange = '';
 
   InstanceOverride({
     this.javaPath = '',
+    this.javaScope,
+    this.javaVersionRange = '',
     this.maxMemoryMb,
     this.width,
     this.height,
+    this.jvmArgsHead = '',
+    this.jvmArgsTail = '',
+    this.gameArgs = '',
+    this.preLaunchCommand = '',
+    this.preLaunchWait,
+    this.versionIsolation,
   });
 
   Map<String, dynamic> toJson() => {
     'javaPath': javaPath,
+    if (javaScope != null) 'javaScope': javaScope,
+    if (javaVersionRange.isNotEmpty) 'javaVersionRange': javaVersionRange,
     if (maxMemoryMb != null) 'maxMemoryMb': maxMemoryMb,
     if (width != null) 'width': width,
     if (height != null) 'height': height,
+    if (jvmArgsHead.isNotEmpty) 'jvmArgsHead': jvmArgsHead,
+    if (jvmArgsTail.isNotEmpty) 'jvmArgsTail': jvmArgsTail,
+    if (gameArgs.isNotEmpty) 'gameArgs': gameArgs,
+    if (preLaunchCommand.isNotEmpty) 'preLaunchCommand': preLaunchCommand,
+    if (preLaunchWait != null) 'preLaunchWait': preLaunchWait,
+    if (versionIsolation != null) 'versionIsolation': versionIsolation,
   };
 
   factory InstanceOverride.fromJson(Map<String, dynamic> j) => InstanceOverride(
     javaPath: (j['javaPath'] as String?) ?? '',
+    javaScope: (j['javaScope'] as num?)?.toInt(),
+    javaVersionRange: (j['javaVersionRange'] as String?) ?? '',
     maxMemoryMb: (j['maxMemoryMb'] as num?)?.toInt(),
     width: (j['width'] as num?)?.toInt(),
     height: (j['height'] as num?)?.toInt(),
+    jvmArgsHead: (j['jvmArgsHead'] as String?) ?? '',
+    jvmArgsTail: (j['jvmArgsTail'] as String?) ?? '',
+    gameArgs: (j['gameArgs'] as String?) ?? '',
+    preLaunchCommand: (j['preLaunchCommand'] as String?) ?? '',
+    preLaunchWait: j['preLaunchWait'] as bool?,
+    versionIsolation: (j['versionIsolation'] as num?)?.toInt(),
   );
+
+  bool get isEmpty =>
+      javaPath.isEmpty &&
+      javaScope == null &&
+      javaVersionRange.isEmpty &&
+      maxMemoryMb == null &&
+      width == null &&
+      height == null &&
+      jvmArgsHead.isEmpty &&
+      jvmArgsTail.isEmpty &&
+      gameArgs.isEmpty &&
+      preLaunchCommand.isEmpty &&
+      preLaunchWait == null &&
+      versionIsolation == null;
 }
 
 class LauncherStore {
@@ -46,16 +124,50 @@ class LauncherStore {
   String selectedVersion = '';
   String username = 'Steve';
   String javaPath = ''; // 全局 Java（留空 = 自动挑选）
+  /// Java 指定作用域（三态 + 自动），默认自动。
+  int javaScope = JavaScope.auto.index;
+  /// 全局 Java 优先级列表（java.exe 路径按偏好排序）。
+  /// 自动选择时按此顺序挑第一个兼容的 Java；空 = 用默认策略。
+  List<String> javaPriority = <String>[];
+  /// 自动下载 Java 时的发行版偏好（老配置默认 Temurin JDK）。
+  JavaFlavor javaFlavor = const JavaFlavor();
   int maxMemoryMb = 4096;
   int minMemoryMb = 512;
-  String jvmArgs = '';
+  /// JVM 参数头：插在版本 json 自带 JVM 参数之前（PCL 同款语义）。
+  String jvmArgsHead = '';
+
+  /// JVM 参数尾：插在版本 json 自带 JVM 参数之后。
+  /// 老配置只有 `jvmArgs`，加载时迁移到这里；保存时两个键都写，保持兼容。
+  String jvmArgsTail = '';
+
+  /// 兼容旧代码读取的别名：始终等于 [jvmArgsTail]。
+  String get jvmArgs => jvmArgsTail;
+  set jvmArgs(String v) => jvmArgsTail = v;
+
   String gameArgs = '';
+
+  /// 启动游戏前执行的命令（Windows cmd /c），留空不执行。
+  String preLaunchCommand = '';
+  bool preLaunchWait = false;
   int width = 1280;
   int height = 720;
   bool fullscreen = false;
 
+  /// 资源索引更新策略（PCL AssetsIndexExistsBehaviour 三态）：
+  /// 0 = 只在缺失时下载；1 = 后台每天最多更新一次（默认）；2 = 每次启动检查更新。
+  int assetIndexPolicy = kAssetIndexDaily;
+
+  /// 每个版本最后一次检查资源索引更新的本地日期（yyyy-MM-dd）。
+  Map<String, String> assetIndexCheckedAt = {};
+
+  /// 版本隔离（PCL 五档 + 自动态），默认自动：沿用版本目录是否已有 mods。
+  int versionIsolation = kIsolationAuto;
+
   /// 下载源：bmclapi（国内镜像，默认）/ official（Mojang 官方）
   String downloadMirror = 'bmclapi';
+
+  /// 全局下载限速（KB/s），0 = 不限速。启动时同步到 DownloadLimiter。
+  int downloadSpeedLimitKbps = 0;
 
   /// 启动游戏后把汉化器最小化，省得抢焦点
   bool minimizeOnLaunch = true;
@@ -93,6 +205,14 @@ class LauncherStore {
         store.selectedVersion = (j['selectedVersion'] as String?) ?? '';
         store.username = (j['username'] as String?) ?? 'Steve';
         store.javaPath = (j['javaPath'] as String?) ?? '';
+        store.javaScope =
+            (j['javaScope'] as num?)?.toInt() ?? JavaScope.auto.index;
+        final jp = j['javaPriority'];
+        if (jp is List) {
+          store.javaPriority = jp.map((e) => '$e').where((e) => e.isNotEmpty).toList();
+        }
+        final jf = j['javaFlavor'];
+        if (jf is Map) store.javaFlavor = JavaFlavor.fromJson(Map<String, dynamic>.from(jf));
         // 损坏或被手改过的配置不能生成 -Xmx0M / -Xmx-1M 这种非法参数。
         store.maxMemoryMb = ((j['maxMemoryMb'] as num?)?.toInt() ?? 4096).clamp(
           512,
@@ -102,12 +222,28 @@ class LauncherStore {
           256,
           65536,
         );
-        store.jvmArgs = (j['jvmArgs'] as String?) ?? '';
+        store.jvmArgsHead = (j['jvmArgsHead'] as String?) ?? '';
+        store.jvmArgsTail =
+            (j['jvmArgsTail'] as String?) ?? (j['jvmArgs'] as String?) ?? '';
         store.gameArgs = (j['gameArgs'] as String?) ?? '';
+        store.preLaunchCommand = (j['preLaunchCommand'] as String?) ?? '';
+        store.preLaunchWait = (j['preLaunchWait'] as bool?) ?? false;
         store.width = (j['width'] as num?)?.toInt() ?? 1280;
         store.height = (j['height'] as num?)?.toInt() ?? 720;
         store.fullscreen = (j['fullscreen'] as bool?) ?? false;
+        store.versionIsolation =
+            (j['versionIsolation'] as num?)?.toInt() ?? kIsolationAuto;
+        store.assetIndexPolicy =
+            (j['assetIndexPolicy'] as num?)?.toInt() ?? kAssetIndexDaily;
+        final checked = j['assetIndexCheckedAt'];
+        if (checked is Map) {
+          for (final e in checked.entries) {
+            store.assetIndexCheckedAt['${e.key}'] = '${e.value}';
+          }
+        }
         store.downloadMirror = (j['downloadMirror'] as String?) ?? 'bmclapi';
+        store.downloadSpeedLimitKbps =
+            (j['downloadSpeedLimitKbps'] as num?)?.toInt() ?? 0;
         store.minimizeOnLaunch = (j['minimizeOnLaunch'] as bool?) ?? true;
         store.autoRefresh = (j['autoRefresh'] as bool?) ?? true;
         final o = j['overrides'];
@@ -165,14 +301,25 @@ class LauncherStore {
           'selectedVersion': selectedVersion,
           'username': username,
           'javaPath': javaPath,
+          'javaScope': javaScope,
+          'javaPriority': javaPriority,
+          'javaFlavor': javaFlavor.toJson(),
           'maxMemoryMb': maxMemoryMb,
           'minMemoryMb': minMemoryMb,
-          'jvmArgs': jvmArgs,
+          'jvmArgs': jvmArgsTail,
+          'jvmArgsHead': jvmArgsHead,
+          'jvmArgsTail': jvmArgsTail,
           'gameArgs': gameArgs,
+          'preLaunchCommand': preLaunchCommand,
+          'preLaunchWait': preLaunchWait,
           'width': width,
           'height': height,
           'fullscreen': fullscreen,
+          'versionIsolation': versionIsolation,
+          'assetIndexPolicy': assetIndexPolicy,
+          'assetIndexCheckedAt': assetIndexCheckedAt,
           'downloadMirror': downloadMirror,
+          'downloadSpeedLimitKbps': downloadSpeedLimitKbps,
           'minimizeOnLaunch': minimizeOnLaunch,
           'autoRefresh': autoRefresh,
           'overrides': {
@@ -193,22 +340,65 @@ class LauncherStore {
   InstanceOverride? peekOverride(String versionId) => overrides[versionId];
 
   /// 合并全局设置与实例覆盖，产出真正用于启动的参数。
-  LaunchSettings toSettings(String versionId, String resolvedJava) {
+  LaunchSettings toSettings(
+    String versionId,
+    String resolvedJava, {
+    String gameDirectory = '',
+    int javaMajor = 0,
+    String nativesTag = '',
+    String skinJarPath = '',
+    String skinApiRoot = '',
+  }) {
     final o = overrides[versionId];
     return LaunchSettings(
       minecraftDir: minecraftDir,
       versionId: versionId,
+      javaMajor: javaMajor,
+      nativesTag: nativesTag,
+      skinJarPath: skinJarPath,
+      skinApiRoot: skinApiRoot,
       username: username.trim().isEmpty ? 'Steve' : username.trim(),
+      // Java 覆盖在 LauncherTab._resolveJava 里已校验过文件存在，这里直接用解析结果。
       javaPath: resolvedJava,
       maxMemoryMb: o?.maxMemoryMb ?? maxMemoryMb,
       minMemoryMb: minMemoryMb,
-      jvmArgs: jvmArgs.trim().isEmpty ? const [] : [jvmArgs],
-      gameArgs: gameArgs.trim().isEmpty ? const [] : [gameArgs],
+      jvmArgsHead: _inherit(o?.jvmArgsHead, jvmArgsHead),
+      jvmArgs: _inherit(o?.jvmArgsTail, jvmArgsTail),
+      gameArgs: _inherit(o?.gameArgs, gameArgs),
       width: o?.width ?? width,
       height: o?.height ?? height,
       fullscreen: fullscreen,
+      gameDirectory: gameDirectory,
       os: OsContext.windows,
       joinAddress: pendingJoinAddress,
     );
+  }
+
+  static List<String> _inherit(String? override, String global) {
+    final v = (override != null && override.trim().isNotEmpty) ? override : global;
+    return v.trim().isEmpty ? const [] : [v];
+  }
+
+  String preLaunchCommandFor(String versionId) {
+    final v = overrides[versionId]?.preLaunchCommand ?? '';
+    return v.trim().isNotEmpty ? v : preLaunchCommand;
+  }
+
+  bool preLaunchWaitFor(String versionId) =>
+      overrides[versionId]?.preLaunchWait ?? preLaunchWait;
+
+  /// 当前实例最终生效的隔离模式（版本级覆盖全局）。
+  int isolationFor(String versionId) =>
+      overrides[versionId]?.versionIsolation ?? versionIsolation;
+
+  /// 当前实例最终生效的 Java 作用域（版本级覆盖全局）。
+  JavaScope javaScopeFor(String versionId) =>
+      JavaScope.fromIndex(overrides[versionId]?.javaScope ?? javaScope);
+
+  /// 当前实例最终生效的 Java 路径（版本级覆盖全局，空 = 自动）。
+  String javaPathFor(String versionId) {
+    final o = overrides[versionId];
+    if (o != null && o.javaPath.trim().isNotEmpty) return o.javaPath;
+    return javaPath;
   }
 }

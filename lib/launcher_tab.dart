@@ -16,22 +16,32 @@ import 'core/app_config.dart';
 import 'core/mod_names.dart'
     show ModNameRecord, kModNameSourceMcmod, kResourceNamesFileName,
         kModsNameFileName;
+import 'core/mod_update_checker.dart'
+    show ModUpdateInfo, ModUpdateStatus, ModView, checkModUpdates;
 import 'core/zh_name_store.dart' show ZhNameStore;
 import 'download_center_panel.dart';
 import 'launcher/center_zh_names.dart';
+import 'launcher/byte_token_bucket.dart' show DownloadLimiter;
 import 'launcher/crash_analyzer.dart';
 import 'launcher/downloader.dart';
+import 'launcher/download_manager.dart' show DownloadManager;
+import 'launcher/download_registry.dart' show DownloadItemStatus;
 import 'launcher/game_process.dart';
 import 'launcher/game_scanner.dart';
+import 'launcher/game_session_registry.dart';
 import 'launcher/instance.dart';
 import 'launcher/java_installer.dart';
 import 'launcher/java_env_dialog.dart';
 import 'launcher/java_runtime.dart';
+import 'launcher/authlib_asset.dart';
 import 'launcher/launch_plan.dart';
 import 'launcher/launcher_store.dart';
+import 'launcher/skin_service.dart';
 import 'launcher/loader_missing_check.dart';
 import 'launcher/loader_version_resolver.dart';
+import 'launcher/mod_center.dart' show downloadCenterFile;
 import 'launcher/mod_manager.dart';
+import 'launcher/mod_trash.dart';
 import 'launcher/modpack_registry.dart';
 import 'launcher/multiplayer.dart';
 import 'launcher/pcl_import.dart';
@@ -115,6 +125,11 @@ class LauncherTabState extends State<LauncherTab> {
   late LauncherStore _store;
   late MpServerStore _mpStore;
   final GameRunner _runner = GameRunner();
+  /// 离线皮肤：启动期间持有本地 Yggdrasil 服务，游戏退出后关闭。
+  LocalYggdrasilServer? _skinServer;
+  /// 多开会话注册表：管理主 runner 之外的额外游戏实例。
+  final GameSessionRegistry _sessions = GameSessionRegistry();
+  List<GameSessionView> _sessionViews = const [];
   final ScrollController _subTabCtrl = ScrollController();
   StreamSubscription<String>? _outSub;
   StreamSubscription<GamePhase>? _phaseSub;
@@ -130,11 +145,17 @@ class LauncherTabState extends State<LauncherTab> {
   List<String> _logLines = [];
   bool _probingJava = false;
   bool _loadingMods = false;
+
+  /// Mod 在线更新检查结果（按 mod 路径索引）；检查中标记避免重复点击。
+  Map<String, ModUpdateInfo> _modUpdateInfos = const {};
+  bool _checkingModUpdates = false;
   bool _preparing = false;
   String _prepMsg = '';
   String? _selectedId;
   String _modsDir = '';
   int _sub = 0; // 0 设置 1 模组 2 日志 3 安装 4 下载中心 5 崩溃 6 联机 7 版本管理
+  /// 版本管理分组筛选：-1 = 全部（隐藏项除外），其余对应 VersionCategory。
+  int _libGroup = -1;
   GamePhase _phase = GamePhase.idle;
 
   /// 版本管理：扫描状态与消息（扫描放 isolate，主线程只更新进度文案）。
@@ -165,13 +186,27 @@ class LauncherTabState extends State<LauncherTab> {
     final inst = _instance;
     if (inst == null) return 21;
     if (inst.javaMajor > 0) return inst.javaMajor;
-    return recommendedJavaMajor(inst.mcVersion);
+    // 接入精细推荐：老 Forge / OptiFine / Intersect 有版本特例，不能只看 MC 版本。
+    final rec = recommendJava(inst.mcVersion, loader: inst.loader);
+    return rec.preferred ?? rec.min;
   }
+
+  /// 当前实例指定的 Java 版本范围（PCL「自动选择指定版本的 Java」）。
+  JavaVersionRange get _javaRange {
+    final inst = _instance;
+    if (inst == null) return const JavaVersionRange();
+    return parseJavaVersionRange(_store.peekOverride(inst.id)?.javaVersionRange ?? '');
+  }
+
+  /// 全局 Java 优先级列表；自动选择时按此顺序挑第一个兼容项。
+  List<String> get _javaPriority => _store.javaPriority;
 
   @override
   void initState() {
     super.initState();
     _store = LauncherStore.load(widget.cfg.dataDir);
+    // 同步全局下载限速到令牌桶。
+    DownloadLimiter.instance.setLimitKbps(_store.downloadSpeedLimitKbps);
     _mpStore = MpServerStore.load(widget.cfg.dataDir);
     _outSub = _runner.output.listen((line) {
       if (!mounted) return;
@@ -210,6 +245,7 @@ class LauncherTabState extends State<LauncherTab> {
     _phaseSub?.cancel();
     _subTabCtrl.dispose();
     _runner.dispose();
+    _sessions.dispose();
     super.dispose();
   }
 
@@ -255,6 +291,39 @@ class LauncherTabState extends State<LauncherTab> {
         '启动器就绪：${_instances.length} 个实例，${_javas.length} 个 Java 运行时',
       );
     }
+    // 资源索引后台更新：不 await、不弹窗、不阻塞启动。
+    unawaited(_refreshAssetIndicesInBackground());
+  }
+
+  /// PCL 式后台资源索引更新：按策略对每个已装实例判断是否今天已检查。
+  /// 全部失败也只写日志（由 onWarn 上报），不影响启动。
+  Future<void> _refreshAssetIndicesInBackground() async {
+    final policy = _store.assetIndexPolicy;
+    if (policy == kAssetIndexNever || _instances.isEmpty) return;
+    final now = DateTime.now();
+    final today = assetIndexDayKey(now);
+    var checked = false;
+    for (final inst in _instances) {
+      final key = gameKey(_store.minecraftDir, inst.id);
+      if (!shouldCheckAssetIndex(
+        policy,
+        _store.assetIndexCheckedAt[key],
+        now,
+      )) {
+        continue;
+      }
+      _store.assetIndexCheckedAt[key] = today;
+      checked = true;
+      final r = await refreshAssetIndexInBackground(
+        _store.minecraftDir,
+        inst.id,
+        force: policy == kAssetIndexAlways,
+        cancel: () => !mounted,
+      );
+      if (!mounted) break;
+      if (r.updated) widget.onLog(r.detail);
+    }
+    if (checked) _store.save();
   }
 
   /// 供外部模块（如原版游戏下载）安装完版本后刷新实例列表。
@@ -378,7 +447,10 @@ class LauncherTabState extends State<LauncherTab> {
       }
       return;
     }
-    final dir = modsDirFor(_store.minecraftDir, inst);
+    final dir = modsDirFor(
+        _store.minecraftDir, inst,
+        isolation: _store.isolationFor(inst.id),
+      );
     final dirToScan = Directory(dir).existsSync() ? dir : '';
     if (mounted) {
       setState(() {
@@ -696,9 +768,268 @@ class LauncherTabState extends State<LauncherTab> {
         : '已取消收藏：${e.displayName}');
   }
 
+  /// PCL 同款隐藏：版本目录放 `.pclignore` 文件，普通列表不再显示。
+  /// 只标记磁盘标志文件 + 更新列表状态，不删任何游戏文件。
+  void _toggleGameHidden(GameScanEntry e) {
+    final p = pclIgnorePathOf(e);
+    try {
+      final f = File(p);
+      if (e.hidden) {
+        if (f.existsSync()) f.deleteSync();
+      } else {
+        f.parent.createSync(recursive: true);
+        if (!f.existsSync()) f.writeAsStringSync('');
+      }
+    } catch (err) {
+      widget.onWarn('${e.hidden ? '取消隐藏' : '隐藏'}版本失败：$err');
+      return;
+    }
+    final next = !e.hidden;
+    setState(() {
+      final i = _store.gameLibrary.indexWhere((x) => x.key == e.key);
+      if (i >= 0) _store.gameLibrary[i] = e.copyWith(hidden: next);
+    });
+    _store.save();
+    widget.onLog(next
+        ? '已隐藏版本：${e.displayName}（在「隐藏」分组可恢复）'
+        : '已取消隐藏：${e.displayName}');
+  }
+
   /// 在资源管理器中打开该版本的版本目录（不碰文件）。
   void _openGameFolder(GameScanEntry e) {
     _openPath(versionDirOf(e));
+  }
+
+  /// PCL 同款「改版本名」：只改列表显示名，不动 `versions/<id>` 目录，
+  /// 避免把启动定位用的 id 改坏。
+  Future<void> _renameGame(GameScanEntry e) async {
+    final ctl = TextEditingController(text: versionFolderName(e));
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('修改显示名', style: TextStyle(fontSize: 15)),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  labelText: '显示名',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '只改版本列表里的名字，启动仍使用原来的版本 id，不会影响存档。',
+                style: TextStyle(fontSize: 11, height: 1.5),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    ctl.dispose();
+    if (name == null || name.isEmpty || !mounted) return;
+    setState(() {
+      final i = _store.gameLibrary.indexWhere((x) => x.key == e.key);
+      if (i >= 0) _store.gameLibrary[i] = e.copyWith(displayFolder: name);
+    });
+    _store.save();
+    widget.onLog('版本显示名已改为：$name');
+  }
+
+  /// PCL 版本页「补全文件」入口：按文件列出缺失项，可全部补或单条重试。
+  Future<void> _repairVersion(GameScanEntry e) async {
+    final source = DownloadSource(
+      useMirror: _store.downloadMirror == 'bmclapi',
+    );
+    var missing = collectMissingLaunchFiles(e.root, e.id);
+    if (missing.isEmpty) {
+      if (mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('依赖已完整', style: TextStyle(fontSize: 15)),
+            content: Text(
+              '${versionFolderName(e)} 的启动文件都在预期位置，无需补全。',
+              style: const TextStyle(fontSize: 12.5),
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('知道了'),
+              ),
+            ],
+          ),
+        );
+      }
+      return;
+    }
+
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('补全文件', style: TextStyle(fontSize: 15)),
+        content: SizedBox(
+          width: 520,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${versionFolderName(e)} · 检查目录 ${e.root}',
+                style: const TextStyle(fontSize: 11.5, height: 1.5),
+              ),
+              const SizedBox(height: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 320),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (var i = 0; i < missing.length; i++)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      missing[i].label,
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                    Text(
+                                      shortPath(missing[i].path, keep: 4),
+                                      style: McColors.mono.copyWith(
+                                        fontSize: 10.5,
+                                        color: McColors.of(ctx).muted,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: missing[i].url == null ||
+                                        missing[i].url!.isEmpty
+                                    ? null
+                                    : () => Navigator.pop(ctx, '$i'),
+                                child: const Text('单条重试'),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'all'),
+            child: const Text('补全全部'),
+          ),
+        ],
+      ),
+    );
+    if (choice == null || !mounted) return;
+
+    setState(() {
+      _preparing = true;
+      _prepMsg = '补全 ${versionFolderName(e)} 的依赖…';
+    });
+    var fixed = 0;
+    final errors = <String>[];
+    try {
+      if (choice == 'all') {
+        // 走下载管理会话：同一批文件只下载一次，速度 / 分块 / 暂停 /
+        // 单条重试在「下载管理」页可见；返回语义与 repairInstance 一致。
+        final session = await DownloadManager.instance.repair(
+          mcDir: e.root,
+          versionId: e.id,
+          files: List<MissingLaunchFile>.from(missing),
+          source: source,
+        );
+        fixed = session.doneFiles;
+        errors.addAll(session.items
+            .where((it) => it.status == DownloadItemStatus.failed)
+            .map((it) => '${it.label}：${it.error}'));
+      } else {
+        final i = int.tryParse(choice);
+        if (i != null && i >= 0 && i < missing.length) {
+          final f = missing[i];
+          if (f.url == null || f.url!.isEmpty) {
+            errors.add('${f.label} 没有可用下载地址');
+          } else {
+            await fetchFile(source, f.url!, f.path,
+                expectSize: f.size, hash: f.hash);
+            fixed = 1;
+          }
+        }
+      }
+      missing = collectMissingLaunchFiles(e.root, e.id);
+    } catch (err) {
+      errors.add('$err');
+    } finally {
+      if (mounted) setState(() => _preparing = false);
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('补全结果', style: TextStyle(fontSize: 15)),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('已处理 $fixed 个文件，仍有 ${missing.length} 个缺失。',
+                  style: const TextStyle(fontSize: 12.5)),
+              for (final err in errors.take(5))
+                Text('· $err', style: const TextStyle(fontSize: 11.5)),
+              if (missing.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    missing.take(5).map((f) => '· ${f.label}').join('\n'),
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
   }
 
   /// 真删磁盘：先弹二次确认警告，确认后把该版本目录移到回收站（可恢复）。
@@ -877,27 +1208,63 @@ class LauncherTabState extends State<LauncherTab> {
     }
   }
 
+  JavaInfo _manualJavaInfo(String path, String source) {
+    final info = _javas.where((j) => j.path == path).toList();
+    if (info.isNotEmpty) return info.first;
+    return JavaInfo(
+      path: path,
+      version: '?',
+      major: _requiredJava,
+      arch: 'x86_64',
+      vendor: '',
+      home: File(path).parent.parent.path,
+      source: source,
+    );
+  }
+
   Future<JavaInfo?> _resolveJava(InstanceInfo inst) async {
+    final scope = _store.javaScopeFor(inst.id);
     final override = _store.peekOverride(inst.id);
-    final manual = override?.javaPath ?? '';
-    if (manual.isNotEmpty && File(manual).existsSync()) {
-      final info = _javas.where((j) => j.path == manual).toList();
-      if (info.isNotEmpty) return info.first;
-      return JavaInfo(
-        path: manual,
-        version: '?',
-        major: _requiredJava,
-        arch: 'x86_64',
-        vendor: '',
-        home: File(manual).parent.parent.path,
-        source: '手动指定',
-      );
+
+    switch (scope) {
+      case JavaScope.versionFolder:
+        // 版本文件夹 Java：<mc>/versions/<id>/java/，现场探测（PCL 同款）。
+        final found = await findJavaInVersionFolder(
+          _store.minecraftDir,
+          inst.id,
+        );
+        final usable = pickJava(found, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
+        if (usable != null) return usable;
+        widget.onWarn(
+          '该版本设置了「版本文件夹 Java」，但 '
+          '${versionJavaDirFor(_store.minecraftDir, inst.id)} 里没有合适的 Java，'
+          '已回退到自动选择。',
+        );
+        return pickJava(_javas, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
+
+      case JavaScope.versionIndependent:
+        final manual = override?.javaPath ?? '';
+        if (manual.isNotEmpty && File(manual).existsSync()) {
+          return _manualJavaInfo(manual, '版本独立');
+        }
+        widget.onWarn('该版本设置了「版本独立 Java」，但路径为空或文件不存在，已回退到自动选择。');
+        return pickJava(_javas, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
+
+      case JavaScope.global:
+        if (_store.javaPath.isNotEmpty && File(_store.javaPath).existsSync()) {
+          return _manualJavaInfo(_store.javaPath, '全局');
+        }
+        widget.onWarn('设置了「全局 Java」，但路径为空或文件不存在，已回退到自动选择。');
+        return pickJava(_javas, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
+
+      case JavaScope.auto:
+        // 兼容老行为：自动模式下若实例覆盖里有手工路径，仍尊重它。
+        final manual = override?.javaPath ?? '';
+        if (manual.isNotEmpty && File(manual).existsSync()) {
+          return _manualJavaInfo(manual, '手动指定');
+        }
+        return pickJava(_javas, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
     }
-    if (_store.javaPath.isNotEmpty) {
-      final m = _javas.where((j) => j.path == _store.javaPath).toList();
-      if (m.isNotEmpty && m.first.major >= _requiredJava) return m.first;
-    }
-    return pickJava(_javas, _requiredJava);
   }
 
   /// 顶栏「启动」与页内大按钮共用入口。
@@ -962,12 +1329,27 @@ class LauncherTabState extends State<LauncherTab> {
         );
         if (!ok) return;
         setState(() => _prepMsg = '下载 Java $_requiredJava…');
-        final r = await downloadJava(
-          _requiredJava,
-          '${widget.cfg.dataDir}${Platform.pathSeparator}java',
-          onProgress: (p) =>
-              setState(() => _prepMsg = '${p.stage}：${p.message}'),
+        final tracker = DownloadManager.instance.startStaged(
+          '下载 Java $_requiredJava',
+          stages: const ['查询', '下载', '解压', '完成'],
         );
+        late final JavaDownloadResult r;
+        try {
+          r = await downloadJava(
+            _requiredJava,
+            '${widget.cfg.dataDir}${Platform.pathSeparator}java',
+            flavor: _store.javaFlavor,
+            onProgress: (p) {
+              tracker.report(p);
+              setState(() => _prepMsg = '${p.stage}：${p.message}');
+            },
+            cancel: () => tracker.cancelled,
+          );
+          tracker.finish();
+        } catch (e) {
+          tracker.fail(e);
+          rethrow;
+        }
         await _probeJava();
         final found = _javas.where((j) => j.path == r.javaExe).toList();
         if (found.isEmpty) {
@@ -975,6 +1357,47 @@ class LauncherTabState extends State<LauncherTab> {
           return;
         }
         java = found.first;
+      }
+
+      // PCL 同款 Java 兼容性预检：32 位 JVM 无法用满大内存、Java 版本
+      // 明显高于游戏要求时容易出 NoSuchMethodError，只提示不阻断。
+      final memMb = _store.overrides[inst.id]?.maxMemoryMb ?? _store.maxMemoryMb;
+      if (java.arch.toLowerCase() == 'x86' && memMb > 1024) {
+        widget.onWarn(
+          '当前选中的是 32 位 Java（${java.label}），却分配了 $memMb MB 内存。'
+          '32 位 JVM 通常最多只能用到约 1.2GB，建议换 64 位 Java 或把内存调到 1024MB 以下。',
+        );
+      }
+      final wantJava =
+          inst.javaMajor > 0 ? inst.javaMajor : recommendedJavaMajor(inst.mcVersion);
+      if (java.major > wantJava + 1) {
+        widget.onWarn(
+          'Java ${java.major} 明显高于 Minecraft ${inst.mcVersion} 需要的 Java $wantJava，'
+          '可能出现类缺失或模组兼容问题；可在设置里为这个版本单独指定 Java。',
+        );
+      }
+
+      // PCL 同款「启动前执行命令」：可全局配置，也可按实例覆盖。
+      final preCommand = _store.preLaunchCommandFor(inst.id);
+      if (preCommand.trim().isNotEmpty) {
+        final wait = _store.preLaunchWaitFor(inst.id);
+        setState(() => _prepMsg = '执行启动前命令…');
+        final run = Process.run('cmd', ['/c', preCommand],
+            workingDirectory: _store.minecraftDir);
+        if (wait) {
+          final r = await run;
+          if (r.exitCode != 0) {
+            widget.onWarn('启动前命令失败（退出码 ${r.exitCode}）：${r.stderr}');
+            return;
+          }
+          widget.onLog('启动前命令完成');
+        } else {
+          unawaited(run.then((r) {
+            if (r.exitCode != 0) {
+              widget.onWarn('启动前命令失败（未等待）：${r.stderr}');
+            }
+          }).catchError((e) => widget.onWarn('启动前命令失败：$e')));
+        }
       }
 
       // 启动前体检：有 mod 但版本是原版/OptiFine → mod 不会生效，先问用户。
@@ -1002,11 +1425,39 @@ class LauncherTabState extends State<LauncherTab> {
       }
 
       setState(() => _prepMsg = '构建启动命令…');
+      // 版本隔离决定 game_directory：隔离时游戏读写版本目录（PCL 同款）。
+      final isolation = _store.isolationFor(inst.id);
+      final gameDir = gameDirectoryFor(_store.minecraftDir, inst, isolation);
+
+      // 离线皮肤准备：仅当库里设了当前皮肤时才注入 agent，否则启动行为与原来完全一致。
+      String skinJarPath = '';
+      String skinApiRoot = '';
+      final skinLib = SkinLibrary.shared(widget.cfg.dataDir);
+      await skinLib.load();
+      if (skinLib.current != null) {
+        try {
+          setState(() => _prepMsg = '准备离线皮肤…');
+          skinJarPath = await ensureAuthlibJar('${widget.cfg.dataDir}${Platform.pathSeparator}authlib');
+          _skinServer = LocalYggdrasilServer(username: _store.username, library: skinLib);
+          skinApiRoot = await _skinServer!.start();
+          widget.onLog('离线皮肤已就绪：${skinLib.current!.name}');
+        } catch (e) {
+          // 皮肤准备失败不能拦住启动：降级为无皮肤启动并明确告知。
+          skinJarPath = '';
+          skinApiRoot = '';
+          await _skinServer?.stop();
+          _skinServer = null;
+          widget.onWarn('离线皮肤准备失败，本次按默认皮肤启动：$e');
+        }
+      }
       // 启动前体检：缺文件时弹窗提示，可尝试补全；补不全也允许启动
       // （保留 PCL 的「不硬拦」哲学，真缺文件交给 JVM 报错 + 崩溃分析）。
       // 注意：根因「游戏目录选错导致补到空壳目录」已在 _bootstrap 修复，
       // 正常不会误报；这里只是兜底提示。
-      var plan = buildLaunchPlan(_store.toSettings(inst.id, java.path));
+      var plan = buildLaunchPlan(
+        _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
+            skinJarPath: skinJarPath, skinApiRoot: skinApiRoot),
+      );
       if (plan.missingFiles.isNotEmpty) {
         final choice = await _confirmFilesMissing(
           plan.missingFiles,
@@ -1015,14 +1466,25 @@ class LauncherTabState extends State<LauncherTab> {
         if (choice == _FilesMissingChoice.cancel) return;
         if (choice == _FilesMissingChoice.download) {
           setState(() => _prepMsg = '补全缺失文件…');
-          final (fixed, errors) = await repairInstance(
-            _store.minecraftDir,
-            inst.id,
-            DownloadSource(useMirror: _store.downloadMirror == 'bmclapi'),
+          final session = await DownloadManager.instance.repair(
+            mcDir: _store.minecraftDir,
+            versionId: inst.id,
+            files: collectMissingLaunchFiles(_store.minecraftDir, inst.id),
+            source: DownloadSource(
+              useMirror: _store.downloadMirror == 'bmclapi',
+            ),
             onProgress: (p) =>
                 setState(() => _prepMsg = '${p.stage}：${p.message}'),
           );
-          plan = buildLaunchPlan(_store.toSettings(inst.id, java.path));
+          final fixed = session.doneFiles;
+          final errors = session.items
+              .where((e) => e.status == DownloadItemStatus.failed)
+              .map((e) => '${e.label}: ${e.error}')
+              .toList();
+          plan = buildLaunchPlan(
+            _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
+                skinJarPath: skinJarPath, skinApiRoot: skinApiRoot),
+          );
           if (plan.missingFiles.isNotEmpty) {
             // 补不全也照常启动，只把真实原因作为警告记录，绝不阻断。
             final names = plan.missingFiles
@@ -1056,6 +1518,9 @@ class LauncherTabState extends State<LauncherTab> {
         '启动 ${inst.id}（Java ${java.major}，${_store.maxMemoryMb} MB）',
       );
       final result = await _runner.launch(plan);
+      // 游戏进程已退出，本地皮肤服务立即关闭，不留后台端口。
+      await _skinServer?.stop();
+      _skinServer = null;
       _lastCrashReport = result.crashReportPath;
       final diag = analyzeCrash(
         reportPath: result.crashReportPath,
@@ -1077,14 +1542,136 @@ class LauncherTabState extends State<LauncherTab> {
     } catch (e) {
       widget.onWarn('启动失败：$e');
     } finally {
+      // 兜底：任何路径退出都关掉本地皮肤服务（正常退出路径已在上面关过，这里幂等）。
+      await _skinServer?.stop();
+      _skinServer = null;
       if (mounted) setState(() => _preparing = false);
       if (restartLaunch) unawaited(_launch());
     }
   }
 
+  /// 多开：启动一个额外游戏会话，不影响当前主 runner 的日志与状态。
+  ///
+  /// 复用 Java 解析与启动计划构建，但跳过「缺文件弹窗」这类交互式体检
+  /// （多开通常是同一实例再开一窗，依赖已就绪）；natives 目录按会话 tag 隔离。
+  Future<void> _launchAnother() async {
+    final inst = _instance;
+    if (inst == null) {
+      widget.onWarn('还没有可启动的实例');
+      return;
+    }
+    if (_preparing) return;
+    setState(() => _preparing = true);
+    try {
+      final java = await _resolveJava(inst);
+      if (java == null) {
+        widget.onWarn('没有可用的 Java $_requiredJava，无法多开');
+        return;
+      }
+      final isolation = _store.isolationFor(inst.id);
+      final gameDir = gameDirectoryFor(_store.minecraftDir, inst, isolation);
+      final sessionId = _sessions.nextId(inst.id);
+      final tag = sessionId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      var plan = buildLaunchPlan(
+        _store.toSettings(
+          inst.id,
+          java.path,
+          gameDirectory: gameDir,
+          javaMajor: java.major,
+          nativesTag: tag,
+        ),
+      );
+      if (plan.missingFiles.isNotEmpty) {
+        widget.onWarn('该实例有 ${plan.missingFiles.length} 个文件缺失，多开可能失败；'
+            '建议先用主启动流程补全依赖');
+      }
+      _sessions.launch(
+        inst.id,
+        plan,
+        onLog: (line) => widget.onLog('[$sessionId] $line'),
+        onPhase: (_) {
+          if (mounted) {
+            setState(() => _sessionViews = _sessions.snapshot());
+          }
+        },
+      );
+      setState(() => _sessionViews = _sessions.snapshot());
+      widget.onLog('已多开会话 $sessionId（Java ${java.major}）');
+    } catch (e) {
+      widget.onWarn('多开失败：$e');
+    } finally {
+      if (mounted) setState(() => _preparing = false);
+    }
+  }
+
+  /// 停止一个多开会话。
+  Future<void> _stopSession(String id) async {
+    await _sessions.stop(id);
+    if (mounted) setState(() => _sessionViews = _sessions.snapshot());
+    widget.onLog('已结束会话 $id');
+  }
+
+  /// 关闭全部多开会话。
+  Future<void> _stopAllSessions() async {
+    if (_sessions.isEmpty) return;
+    final ok = await _confirm('关闭全部会话', '确定要结束所有多开的游戏吗？未保存的进度会丢失。');
+    if (!ok) return;
+    await _sessions.stopAll();
+    if (mounted) setState(() => _sessionViews = _sessions.snapshot());
+    widget.onLog('已关闭全部多开会话');
+  }
+
+  /// 从本机选择 .jar 安装到当前实例的 mods 目录。
+  /// 文件名原样保留（包括 .jar.disabled 这类禁用后缀，绝不剥离）。
+  Future<void> _installModFiles() async {
+    final inst = _instance;
+    if (inst == null || _store.minecraftDir.isEmpty) {
+      widget.onWarn('请先选择游戏版本');
+      return;
+    }
+    final dir = modsDirFor(
+      _store.minecraftDir,
+      inst,
+      isolation: _store.isolationFor(inst.id),
+    );
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['jar', 'zip', 'disabled'],
+        allowMultiple: true,
+        dialogTitle: '选择要安装的 Mod 文件',
+      );
+      if (result == null || result.files.isEmpty) return;
+      Directory(dir).createSync(recursive: true);
+      var installed = 0;
+      var skipped = 0;
+      for (final f in result.files) {
+        final src = f.path;
+        if (src == null) continue;
+        final dest = File('$dir${Platform.pathSeparator}${f.name}');
+        if (dest.existsSync()) {
+          skipped++;
+          continue;
+        }
+        await File(src).copy(dest.path);
+        installed++;
+      }
+      await _loadMods();
+      widget.onLog(
+        '已安装 $installed 个 Mod 到 $dir'
+        '${skipped > 0 ? '，跳过 $skipped 个同名文件' : ''}',
+      );
+    } catch (err) {
+      widget.onWarn('安装 Mod 失败：$err');
+    }
+  }
+
   /// 扫描当前实例的 mods 目录，收集每个已启用 mod 的加载器线索。
   Future<List<ModLoaderHint>> _loaderHintsFor(InstanceInfo inst) async {
-    final dir = modsDirFor(_store.minecraftDir, inst);
+    final dir = modsDirFor(
+        _store.minecraftDir, inst,
+        isolation: _store.isolationFor(inst.id),
+      );
     if (!Directory(dir).existsSync()) return const [];
     try {
       final mods = await loadModsInIsolate(dir);
@@ -1097,17 +1684,33 @@ class LauncherTabState extends State<LauncherTab> {
     }
   }
 
+  /// 切换当前选中的游戏版本并落盘。
+  ///
+  /// 安装加载器后立即调用：新版本才是带加载器的那个实例，
+  /// 不切换的话启动仍走原版，会反复弹「需要下载加载器」。
+  Future<void> selectVersion(String id) async {
+    if (id.isEmpty || id == _store.selectedVersion) return;
+    _store.selectedVersion = id;
+    _store.save();
+    await _refreshAll();
+  }
+
   /// 按推断出的加载器类型直接下载安装，并切换到新版本。
   Future<bool> _installSuggestedLoader(
     InstanceInfo inst,
     JavaInfo java,
     LoaderSuggestion suggestion,
   ) async {
+    final tracker = DownloadManager.instance.startStaged(
+      '安装 ${suggestion.label} 加载器',
+      stages: const ['加载器', '加载器库', '安装包', '安装'],
+    );
     try {
       final source = DownloadSource(
         useMirror: _store.downloadMirror == 'bmclapi',
       );
       void progress(DownloadTaskProgress p) {
+        tracker.report(p);
         if (mounted) setState(() => _prepMsg = '${p.stage}：${p.message}');
       }
 
@@ -1128,6 +1731,7 @@ class LauncherTabState extends State<LauncherTab> {
           inst.mcVersion,
         );
         if (version == null) {
+          tracker.fail('未找到适配 Minecraft ${inst.mcVersion} 的版本');
           widget.onWarn(
             '没能自动找到适配 Minecraft ${inst.mcVersion} 的 ${suggestion.label} 版本，'
             '请在安装页手动选择',
@@ -1146,14 +1750,20 @@ class LauncherTabState extends State<LauncherTab> {
         );
       }
 
-      _store.selectedVersion = newId;
-      await _refreshAll();
+      tracker.finish();
+      await selectVersion(newId);
       widget.onLog('已安装 ${suggestion.label} 加载器：$newId，并切换到该版本');
-      final oldModsDir = modsDirFor(_store.minecraftDir, inst);
+      final oldModsDir = modsDirFor(
+        _store.minecraftDir, inst,
+        isolation: _store.isolationFor(inst.id),
+      );
       final newInst = _instances.where((e) => e.id == newId).firstOrNull;
       final newModsDir = newInst == null
           ? ''
-          : modsDirFor(_store.minecraftDir, newInst);
+          : modsDirFor(
+              _store.minecraftDir, newInst,
+              isolation: _store.isolationFor(newId),
+            );
       if (newModsDir.isNotEmpty && newModsDir != oldModsDir) {
         widget.onWarn(
           'mod 原来放在版本专用目录（$oldModsDir），新加载器版本不会读取。'
@@ -1162,6 +1772,7 @@ class LauncherTabState extends State<LauncherTab> {
       }
       return true;
     } catch (e) {
+      tracker.fail(e);
       widget.onWarn('安装 ${suggestion.label} 失败：$e');
       return false;
     }
@@ -1284,10 +1895,27 @@ class LauncherTabState extends State<LauncherTab> {
                 const SizedBox(height: 8),
                 for (final p in missing.take(8))
                   Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: Text(
-                      '· ${p.split(Platform.pathSeparator).last}',
-                      style: const TextStyle(fontSize: 11.5, height: 1.4),
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '· ${p.split(Platform.pathSeparator).last}',
+                          style: const TextStyle(fontSize: 11.5, height: 1.4),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(left: 10),
+                          child: Text(
+                            shortPath(p, keep: 4),
+                            style: McColors.mono.copyWith(
+                              fontSize: 10,
+                              color: McColors.of(ctx).muted,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 if (missing.length > 8)
@@ -1453,6 +2081,307 @@ class LauncherTabState extends State<LauncherTab> {
     }
   }
 
+  /// 模组回收站：列出 .trash/ 里的文件，支持还原 / 彻底删除 / 清空。
+  /// 还原后刷新模组列表；彻底删除前二次确认（误操作不可恢复）。
+  Future<void> _openModTrash() async {
+    if (_modsDir.isEmpty) {
+      widget.onWarn('当前实例没有 mods 目录');
+      return;
+    }
+    // 用不可变的本地列表驱动对话框；内部 setState 刷新该列表。
+    var entries = listTrash(_modsDir);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          final c = McColors.of(ctx);
+          void refresh() => setDlg(() => entries = listTrash(_modsDir));
+          return AlertDialog(
+            title: Row(
+              children: [
+                Icon(Icons.delete_outline, size: 18, color: c.grass),
+                const SizedBox(width: 8),
+                Text('模组回收站', style: const TextStyle(fontSize: 15)),
+                const SizedBox(width: 8),
+                Text(
+                  '${entries.length} 项',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
+              ],
+            ),
+            content: SizedBox(
+              width: 520,
+              height: 360,
+              child: entries.isEmpty
+                  ? Center(
+                      child: Text(
+                        '回收站是空的\n移除的模组会先放到这里，可随时还原',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: c.muted),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: entries.length,
+                      separatorBuilder: (_, _) =>
+                          Divider(height: 1, color: c.line2),
+                      itemBuilder: (_, i) {
+                        final e = entries[i];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(
+                            e.keepDisabled
+                                ? Icons.extension_off
+                                : Icons.extension,
+                            size: 17,
+                            color: e.keepDisabled ? c.muted : c.grass,
+                          ),
+                          title: Text(
+                            e.displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                          subtitle: Text(
+                            '${(e.sizeBytes / 1024).toStringAsFixed(0)} KB'
+                            '${e.keepDisabled ? ' · 禁用态' : ''}',
+                            style: TextStyle(fontSize: 10.5, color: c.muted),
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              smallBtn(
+                                ctx,
+                                label: '还原',
+                                primary: true,
+                                onTap: () async {
+                                  try {
+                                    final dst = restoreTrash(_modsDir, e);
+                                    widget.onLog('已还原：$dst');
+                                    refresh();
+                                    if (mounted) await _loadMods();
+                                  } catch (err) {
+                                    if (ctx.mounted) {
+                                      ScaffoldMessenger.of(ctx).showSnackBar(
+                                        SnackBar(
+                                          content: Text('还原失败：$err',
+                                              style: const TextStyle(
+                                                  fontSize: 12)),
+                                        ),
+                                      );
+                                    }
+                                  }
+                                },
+                              ),
+                              const SizedBox(width: 6),
+                              smallBtn(
+                                ctx,
+                                label: '彻底删除',
+                                danger: true,
+                                onTap: () async {
+                                  final sure = await _confirm(
+                                    '彻底删除',
+                                    '确定彻底删除「${e.displayName}」吗？\n此操作不可恢复。',
+                                  );
+                                  if (!sure) return;
+                                  try {
+                                    deleteTrashEntry(e);
+                                    widget.onLog('已彻底删除：${e.displayName}');
+                                    refresh();
+                                  } catch (err) {
+                                    widget.onWarn('删除失败：$err');
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            actions: [
+              if (entries.isNotEmpty)
+                TextButton(
+                  onPressed: () async {
+                    final sure = await _confirm(
+                      '清空回收站',
+                      '确定清空回收站里的 ${entries.length} 个文件吗？\n此操作不可恢复。',
+                    );
+                    if (!sure) return;
+                    try {
+                      final n = clearTrash(_modsDir);
+                      widget.onLog('已清空回收站（$n 项）');
+                      refresh();
+                    } catch (err) {
+                      widget.onWarn('清空失败：$err');
+                    }
+                  },
+                  child: const Text('清空回收站',
+                      style: TextStyle(fontSize: 12.5, color: Colors.red)),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('关闭'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// 手动检查当前实例 mods 的在线更新。
+  ///
+  /// 检查只读取身份表 + 网络，不做任何文件写入；结果按路径回填到 UI。
+  /// 汉化 mod 会被标记「需重译」而非可更新，避免静默覆盖中文成果。
+  Future<void> _checkModUpdates() async {
+    if (_checkingModUpdates || _mods.isEmpty) return;
+    final inst = _instance;
+    if (inst == null) {
+      widget.onWarn('请先选择一个实例再检查更新');
+      return;
+    }
+    setState(() => _checkingModUpdates = true);
+    try {
+      final identityPath =
+          '${widget.cfg.dataDir}${Platform.pathSeparator}$kModsNameFileName';
+      final views = _mods
+          .map((m) => ModView(
+                path: m.path,
+                fileName: m.fileName,
+                modId: m.modId,
+                modVersion: m.modVersion,
+              ))
+          .toList();
+      final results = await checkModUpdates(
+        views,
+        identityTablePath: identityPath,
+        gameVersion: inst.mcVersion,
+        loader: inst.loader.toLowerCase(),
+      );
+      final infos = <String, ModUpdateInfo>{
+        for (final r in results) r.filePath: r,
+      };
+      if (mounted) setState(() => _modUpdateInfos = infos);
+
+      final updatable = results.where((r) => r.canUpdate).length;
+      final retrans = results
+          .where((r) => r.status == ModUpdateStatus.localizedNeedRetranslate)
+          .length;
+      widget.onLog('更新检查完成：可更新 $updatable · 汉化需重译 $retrans');
+    } catch (e) {
+      widget.onWarn('检查更新失败：$e');
+    } finally {
+      if (mounted) setState(() => _checkingModUpdates = false);
+    }
+  }
+
+  /// 更新一个普通 mod：下载新版覆盖 + 旧版移入回收站（可回滚）。
+  ///
+  /// 汉化 mod 不会走到这里（UI 不显示更新按钮）；双保险再挡一次。
+  Future<void> _updateMod(ModEntry m, ModUpdateInfo info) async {
+    if (!info.canUpdate || info.latest == null) return;
+    if (info.status == ModUpdateStatus.localizedNeedRetranslate) {
+      widget.onWarn('该 mod 已汉化，直接更新会丢失中文，请重新汉化新版');
+      return;
+    }
+    final ok = await _confirm(
+      '更新模组',
+      '把 ${m.fileName} 更新到 ${info.latest!.version}？\n'
+      '旧版会移入 mods/.trash/（可找回）。',
+    );
+    if (!ok) return;
+    await _doUpdateMod(m, info);
+    await _loadMods();
+  }
+
+  /// 执行单个 mod 的实际下载与旧版回收，不做确认、不刷新列表。
+  /// 返回 null = 成功（返回新版文件名），否则为错误信息。
+  /// 批量更新复用它，避免两条代码路径行为漂移。
+  Future<String?> _doUpdateMod(ModEntry m, ModUpdateInfo info) async {
+    if (!info.canUpdate || info.latest == null) {
+      return '没有可用更新';
+    }
+    if (info.status == ModUpdateStatus.localizedNeedRetranslate) {
+      return '已汉化，需重译（跳过以保护中文）';
+    }
+    final target = m.path;
+    final dir = File(target).parent.path;
+    final dstName = info.latest!.name.split(RegExp(r'[\\/]')).last;
+    final dst = '$dir${Platform.pathSeparator}$dstName';
+    try {
+      widget.onLog('正在下载 ${m.fileName} → ${info.latest!.version}…');
+      await downloadCenterFile(
+        info.latest!,
+        dir,
+        manager: DownloadManager.instance,
+      );
+      // 下载成功后旧版才移入回收站；文件名可能变化（新版文件名不同）。
+      if (File(target).existsSync() &&
+          File(target).path.toLowerCase() != dst.toLowerCase()) {
+        final trashed = trashMod(m);
+        widget.onLog('旧版已移入回收站：$trashed');
+      }
+      if (mounted) {
+        setState(() {
+          _mods = _mods.where((x) => x.path != target).toList();
+          _modUpdateInfos = Map.of(_modUpdateInfos)..remove(target);
+        });
+      }
+      return null;
+    } catch (e) {
+      return '$e';
+    }
+  }
+
+  /// 批量更新：对选中的 mod 逐个下载，汉化 mod 一律跳过。
+  /// 结果汇总成一条日志，避免逐个弹确认打断流程。
+  Future<void> _batchUpdateMods(List<ModEntry> picked) async {
+    final updatable = picked.where((m) {
+      final info = _modUpdateInfos[m.path];
+      return info != null && info.canUpdate &&
+          info.status != ModUpdateStatus.localizedNeedRetranslate;
+    }).toList();
+    final skippedLocalized = picked.where((m) {
+      final info = _modUpdateInfos[m.path];
+      return info != null &&
+          info.status == ModUpdateStatus.localizedNeedRetranslate;
+    }).length;
+    if (updatable.isEmpty) {
+      widget.onWarn('选中的 mod 里没有可更新的普通 mod'
+          '${skippedLocalized > 0 ? '（$skippedLocalized 个已汉化，需重译）' : ''}');
+      return;
+    }
+    final ok = await _confirm(
+      '批量更新 Mod',
+      '将更新 ${updatable.length} 个 mod'
+      '${skippedLocalized > 0 ? '，跳过 $skippedLocalized 个已汉化 mod' : ''}。\n'
+      '旧版都会移入 mods/.trash/（可找回）。',
+    );
+    if (!ok) return;
+
+    var done = 0;
+    final failures = <String>[];
+    for (final m in updatable) {
+      final info = _modUpdateInfos[m.path];
+      if (info == null) continue;
+      final err = await _doUpdateMod(m, info);
+      if (err == null) {
+        done++;
+      } else {
+        failures.add('${m.fileName}: $err');
+      }
+    }
+    await _loadMods();
+    final msg = '批量更新完成：成功 $done / ${updatable.length}'
+        '${skippedLocalized > 0 ? '，跳过 $skippedLocalized 个已汉化' : ''}';
+    if (failures.isEmpty) {
+      widget.onLog(msg);
+    } else {
+      widget.onWarn('$msg；失败：${failures.take(3).join('；')}');
+    }
+  }
+
   static void _openPath(String path) {
     if (path.isEmpty) return;
     try {
@@ -1469,6 +2398,50 @@ class LauncherTabState extends State<LauncherTab> {
   }
 
   /// 组装崩溃诊断信息并复制到剪贴板（一键反馈用）。
+  /// 崩溃页「一键修复」：只做导航 / 打开目录 / 触发补全，不擅自改游戏文件。
+  Future<void> _handleCrashAction(CrashAction a) async {
+    switch (a.kind) {
+      case CrashActionKind.raiseMemory:
+        if (mounted) setState(() => _sub = 0);
+        widget.onWarn('请在「设置 → 最大内存」调高分配（建议 4096 MB 起，勿超过物理内存的 70%）');
+      case CrashActionKind.switchJava:
+        if (mounted) setState(() => _sub = 0);
+        widget.onWarn('请在「设置 → Java 运行时」切换到匹配版本的 Java，或点「下载 Java」');
+      case CrashActionKind.locateMod:
+        if (mounted) setState(() => _sub = 1);
+        if (Directory(_modsDir).existsSync()) {
+          _openPath(_modsDir);
+        } else {
+          widget.onWarn('当前实例没有 mods 目录：$_modsDir');
+        }
+      case CrashActionKind.repairFiles:
+        final key = gameKey(_store.minecraftDir, _store.selectedVersion);
+        final e = _store.gameLibrary.where((x) => x.key == key).firstOrNull;
+        if (e != null) {
+          await _repairVersion(e);
+        } else {
+          if (mounted) setState(() => _sub = 3);
+          widget.onWarn('请在「安装」页选择版本后补全依赖');
+        }
+    }
+  }
+
+  /// 导入本地崩溃日志 / 日志压缩包，和本次启动的分析走同一套规则。
+  Future<void> _importCrashLog() async {
+    final r = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['log', 'txt', 'zip'],
+    );
+    final path = r?.files.singleOrNull?.path;
+    if (path == null) return;
+    try {
+      final d = await analyzeCrashArchive(path);
+      if (mounted) setState(() => _diag = d);
+    } catch (e) {
+      widget.onWarn('导入崩溃日志失败：$e');
+    }
+  }
+
   Future<void> _copyDiagnostic() async {
     final d = _diag;
     if (d == null) return;
@@ -1606,8 +2579,24 @@ class LauncherTabState extends State<LauncherTab> {
 
   /// 左侧「版本管理」栏：版本管理的唯一入口。
   /// 扫描 / 清空在顶部工具行，条目的选择/收藏/打开/移除/删除走右键菜单。
+  /// 分组标签：顺序对应 VersionCategory.values。
+  String _libGroupLabel(int g) => switch (g) {
+        0 => '收藏',
+        1 => '加载器',
+        2 => '原版',
+        3 => '快照',
+        4 => '愚人节',
+        5 => '待补全',
+        6 => '隐藏',
+        _ => '全部分组',
+      };
+
   Widget _gameLibrarySidebar(McColors c) {
     final lib = _store.gameLibrary;
+    // PCL 式分组过滤 + 排序：隐藏项只出现在「隐藏」分组。
+    final visible = sortGameLibrary(lib.where((e) => _libGroup < 0
+        ? !e.hidden
+        : categoryOf(e) == VersionCategory.values[_libGroup]));
     final selectedKey = gameKey(_store.minecraftDir, _store.selectedVersion);
     return Container(
       width: 232,
@@ -1630,7 +2619,8 @@ class LauncherTabState extends State<LauncherTab> {
                   ),
                 ),
                 const Spacer(),
-                Text('${lib.length} 个', style: TextStyle(fontSize: 11, color: c.muted)),
+                Text('${visible.length}/${lib.length} 个',
+                    style: TextStyle(fontSize: 11, color: c.muted)),
               ],
             ),
           ),
@@ -1648,6 +2638,31 @@ class LauncherTabState extends State<LauncherTab> {
                 _libTool(c, '清空列表', Icons.delete_sweep_outlined,
                     _scanningGames || lib.isEmpty ? null : _clearGameLibrary),
               ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+            child: SizedBox(
+              height: 30,
+              child: DropdownButton<int>(
+                value: _libGroup,
+                isDense: true,
+                isExpanded: true,
+                items: [
+                  DropdownMenuItem(
+                    value: -1,
+                    child: Text('全部分组（不含隐藏）',
+                        style: TextStyle(fontSize: 11, color: c.text2)),
+                  ),
+                  for (var i = 0; i < VersionCategory.values.length; i++)
+                    DropdownMenuItem(
+                      value: i,
+                      child: Text(_libGroupLabel(i),
+                          style: TextStyle(fontSize: 11, color: c.text2)),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _libGroup = v ?? -1),
+              ),
             ),
           ),
           if (_scanningGames)
@@ -1681,16 +2696,21 @@ class LauncherTabState extends State<LauncherTab> {
                       style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
                     ),
                   )
-                : lib.isEmpty
+                : visible.isEmpty
                     ? McEmpty(
-                        '还没有扫描到游戏\n点上方「选择扫描目录」，\n选中文件夹或盘符即自动扫描',
+                        lib.isEmpty
+                            ? '还没有扫描到游戏\n点上方「选择扫描目录」，\n选中文件夹或盘符即自动扫描'
+                            : '这个分组里还没有版本',
                         icon: Icons.library_books_outlined,
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.only(bottom: 8),
-                        itemCount: lib.length,
-                        itemBuilder: (ctx, i) =>
-                            _gameLibraryTile(c, lib[i], lib[i].key == selectedKey),
+                        itemCount: visible.length,
+                        itemBuilder: (ctx, i) => _gameLibraryTile(
+                          c,
+                          visible[i],
+                          visible[i].key == selectedKey,
+                        ),
                       ),
           ),
           Divider(height: 1, color: c.line2),
@@ -1757,15 +2777,19 @@ class LauncherTabState extends State<LauncherTab> {
             Row(
               children: [
                 Icon(
-                  e.isStar
-                      ? Icons.star_rounded
-                      : (e.launchable
-                          ? Icons.sports_esports_outlined
-                          : Icons.build_outlined),
+                  e.hidden
+                      ? Icons.visibility_off_outlined
+                      : (e.isStar
+                          ? Icons.star_rounded
+                          : (e.launchable
+                              ? Icons.sports_esports_outlined
+                              : Icons.build_outlined)),
                   size: 14,
-                  color: on
-                      ? c.grass
-                      : (e.isStar ? c.gold : (e.launchable ? c.muted : c.red)),
+                  color: e.hidden
+                      ? c.muted
+                      : (on
+                          ? c.grass
+                          : (e.isStar ? c.gold : (e.launchable ? c.muted : c.red))),
                 ),
                 const SizedBox(width: 7),
                 Expanded(
@@ -1877,6 +2901,24 @@ class LauncherTabState extends State<LauncherTab> {
             c.gold,
           ),
         ),
+        PopupMenuItem<String>(
+          value: 'rename',
+          child: _menuRow(Icons.edit_outlined, '修改显示名', c.text2),
+        ),
+        PopupMenuItem<String>(
+          value: 'repair',
+          child: _menuRow(Icons.build_outlined, '补全文件', c.diamond),
+        ),
+        PopupMenuItem<String>(
+          value: 'hide',
+          child: _menuRow(
+            e.hidden
+                ? Icons.visibility_outlined
+                : Icons.visibility_off_outlined,
+            e.hidden ? '取消隐藏' : '隐藏版本',
+            c.text2,
+          ),
+        ),
         const PopupMenuDivider(),
         PopupMenuItem<String>(
           value: 'remove',
@@ -1896,6 +2938,12 @@ class LauncherTabState extends State<LauncherTab> {
           _openGameFolder(e);
         case 'star':
           _toggleGameStar(e);
+        case 'rename':
+          _renameGame(e);
+        case 'repair':
+          _repairVersion(e);
+        case 'hide':
+          _toggleGameHidden(e);
         case 'remove':
           _removeGame(e);
         case 'delete':
@@ -2132,7 +3180,7 @@ class LauncherTabState extends State<LauncherTab> {
       decoration: BoxDecoration(
         color: c.card,
         border: Border.all(color: c.line),
-        borderRadius: BorderRadius.circular(mcCardRadius),
+        borderRadius: BorderRadius.circular(McShapeTheme.of(context)),
         boxShadow: mcCardShadow(Theme.of(context).brightness),
       ),
       child: Column(
@@ -2251,6 +3299,105 @@ class LauncherTabState extends State<LauncherTab> {
     );
   }
 
+  /// 多开会话控制条：常驻日志页顶部，显示当前所有额外会话，支持逐个/全部停止。
+  Widget _multiSessionBar(McColors c) {
+    return Container(
+      decoration: BoxDecoration(
+        color: c.card,
+        border: Border(bottom: BorderSide(color: c.line)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.apps, size: 15, color: c.muted),
+              const SizedBox(width: 5),
+              Text('多开会话', style: TextStyle(fontSize: 12, color: c.text2)),
+              const SizedBox(width: 6),
+              McPill('${_sessionViews.length} 个', tone: McTone.neutral),
+              const Spacer(),
+              smallBtn(
+                context,
+                label: '多开一个',
+                icon: Icons.add,
+                primary: true,
+                onTap: _preparing ? null : _launchAnother,
+              ),
+              if (_sessionViews.isNotEmpty) ...[
+                const SizedBox(width: 6),
+                smallBtn(
+                  context,
+                  label: '关闭全部',
+                  icon: Icons.dangerous,
+                  danger: true,
+                  onTap: _stopAllSessions,
+                ),
+              ],
+            ],
+          ),
+          if (_sessionViews.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                '同时运行多个游戏实例；每个会话用独立 natives 目录，不会互相覆盖。',
+                style: TextStyle(fontSize: 10.5, color: c.muted),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final s in _sessionViews)
+                    Container(
+                      decoration: BoxDecoration(
+                        color: c.card2,
+                        border: Border.all(color: c.line2),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 5,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.terminal,
+                            size: 13,
+                            color: s.running ? c.grass : c.muted,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            '${s.id}${s.pid != null ? ' · PID ${s.pid}' : ''}'
+                            ' · ${s.phase.label}',
+                            style: TextStyle(fontSize: 11, color: c.text2),
+                          ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            onTap: () => _stopSession(s.id),
+                            child: Icon(
+                              Icons.stop_circle_outlined,
+                              size: 15,
+                              color: c.red,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   /// 子页同样常驻（IndexedStack）：安装进度、模组滚动位置、日志滚动位置
   /// 在切来切去时都不会丢。IndexedStack 会把 5 个面板都构建一次，
   /// 但只有可见的那个参与布局与绘制，开销可以接受。
@@ -2270,16 +3417,30 @@ class LauncherTabState extends State<LauncherTab> {
           onBatchTrash: _batchTrashMods,
           onRefresh: _loadMods,
           onOpenDir: () => _openPath(_modsDir),
+          onOpenTrash: _openModTrash,
+          onInstallFiles: _installModFiles,
+          updateInfos: _modUpdateInfos,
+          checkingUpdates: _checkingModUpdates,
+          onCheckUpdates: _checkModUpdates,
+          onUpdateMod: _updateMod,
+          onBatchUpdate: _batchUpdateMods,
         ),
-        LaunchLogPanel(
-          c: c,
-          phase: _phase,
-          lines: _logLines,
-          running: _running,
-          onStop: _stopGame,
-          onOpenLog: () =>
-              _openPath('${_store.minecraftDir}${Platform.pathSeparator}logs'),
-          onClear: () => setState(() => _logLines = []),
+        Column(
+          children: [
+            _multiSessionBar(c),
+            Expanded(
+              child: LaunchLogPanel(
+                c: c,
+                phase: _phase,
+                lines: _logLines,
+                running: _running,
+                onStop: _stopGame,
+                onOpenLog: () =>
+                    _openPath('${_store.minecraftDir}${Platform.pathSeparator}logs'),
+                onClear: () => setState(() => _logLines = []),
+              ),
+            ),
+          ],
         ),
         InstallPanel(
           c: c,
@@ -2292,6 +3453,8 @@ class LauncherTabState extends State<LauncherTab> {
           onLog: widget.onLog,
           onWarn: widget.onWarn,
           onInstalled: _refreshAll,
+          // 装完加载器立即切到新版本：否则当前实例仍是原版，启动反复提示缺加载器。
+          onLoaderInstalled: selectVersion,
           onJavaInstalled: _probeJava,
           // 整合包安装成功后登记进版本管理并即时刷新侧栏。
           onModpackInstalled: (dir, name) =>
@@ -2300,10 +3463,19 @@ class LauncherTabState extends State<LauncherTab> {
         DownloadCenterPanel(
           c: c,
           mcDir: _store.minecraftDir,
-          modsDir: _modsDir,
-          // 游戏中心：默认下载到当前游戏版本目录（版本隔离优先）。
+          // 实时按当前隔离档位算，不复用模组页缓存（切换档位后缓存会短暂滞后）。
+          modsDir: _instance == null
+              ? ''
+              : modsDirFor(_store.minecraftDir, _instance!,
+                  isolation: _store.isolationFor(_instance!.id)),
+          // 游戏中心：mod/资源包/光影/数据包一律装到当前实例对应文件夹；
+          // 整合包仍走面板内「整合包下载目录」，不受此逻辑影响。
           downloadScope: 'game',
           instanceId: _instance?.id ?? '',
+          gameInstanceDir: _instance?.dir ?? '',
+          gameInstanceIsolated: _instance != null &&
+              shouldIsolateVersion(
+                  _instance!, _store.isolationFor(_instance!.id)),
           gameVersion: _instance?.mcVersion ?? '',
           loader: _instance?.loader ?? '',
           onLog: widget.onLog,
@@ -2327,6 +3499,8 @@ class LauncherTabState extends State<LauncherTab> {
           onCopyDiagnostic: _copyDiagnostic,
           onOpenUrl: _openUrl,
           onSearchMod: widget.onSearchMod,
+          onAction: _handleCrashAction,
+          onImportLog: _importCrashLog,
         ),
         MultiplayerPanel(
           c: c,
@@ -2353,25 +3527,53 @@ class LauncherTabState extends State<LauncherTab> {
       requiredJava: _requiredJava,
       probingJava: _probingJava,
       onChanged: () => setState(() {}),
+      // 隔离档位变化必须重算模组页扫描目录，否则游戏中心下载的 Mod
+      // 会继续落到旧档位的目录，与当前实例实际读取位置脱节。
+      onIsolationChanged: () {
+        _loadMods();
+      },
+      onOpenSkinManager: () => widget.onNavigate?.call(25),
       onProbeJava: _probeJava,
       onJavaPicked: (_) => setState(() {}),
+      onRepairComponents: () {
+        final inst = _instance;
+        if (inst == null) return;
+        final found = _store.lastScanEntries
+            .where((e) => e.id == inst.id)
+            .toList();
+        if (found.isEmpty) {
+          widget.onWarn('未找到该版本的扫描记录，请在版本列表右键「补全文件」。');
+          return;
+        }
+        _repairVersion(found.first);
+      },
       onDownloadJava: () async {
         final ok = await _confirm(
           '下载 Java $_requiredJava',
           '将下载 Temurin JDK $_requiredJava 到数据目录下的 java/ 文件夹，约 180–300 MB。',
         );
         if (!ok) return;
+        final tracker = DownloadManager.instance.startStaged(
+          '下载 Java $_requiredJava',
+          stages: const ['查询', '下载', '解压', '完成'],
+        );
         try {
           setState(() => _prepMsg = '下载 Java $_requiredJava…');
           final r = await downloadJava(
             _requiredJava,
             '${widget.cfg.dataDir}${Platform.pathSeparator}java',
-            onProgress: (p) =>
-                setState(() => _prepMsg = '${p.stage}：${p.message}'),
+            flavor: _store.javaFlavor,
+            onProgress: (p) {
+              tracker.report(p);
+              setState(() => _prepMsg = '${p.stage}：${p.message}');
+            },
+            cancel: () => tracker.cancelled,
           );
+          tracker.finish();
           widget.onLog('Java 已安装：${r.javaExe}');
           await _probeJava();
         } catch (e) {
+          tracker.fail(e);
           widget.onWarn('下载 Java 失败：$e');
         } finally {
           if (mounted) setState(() => _prepMsg = '');

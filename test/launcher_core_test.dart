@@ -7,6 +7,7 @@ import 'package:mc_localizer_flutter/launcher/instance.dart';
 import 'package:mc_localizer_flutter/launcher/java_runtime.dart';
 import 'package:mc_localizer_flutter/launcher/launch_plan.dart';
 import 'package:mc_localizer_flutter/launcher/launcher_store.dart';
+import 'package:mc_localizer_flutter/launcher/downloader.dart';
 import 'package:mc_localizer_flutter/launcher/version_meta.dart';
 import 'package:test/test.dart';
 
@@ -391,6 +392,66 @@ void main() {
       expect(inst.mcVersion, '1.18.2');
     });
 
+    test('Fabric 子版本通过 inheritsFrom 继承原版的 MC 版本与关键文件', () {
+      final tmp = Directory.systemTemp.createTempSync('mc_fabric_inherit');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final mc = tmp.path;
+      final sep = Platform.pathSeparator;
+
+      // 父版本：原版 26.1.1，带 clientVersion / jar / assets。
+      final parentId = '26.1.1';
+      final parentDir =
+          Directory('$mc${sep}versions$sep$parentId')..createSync(recursive: true);
+      File('${parentDir.path}$sep$parentId.json').writeAsStringSync(
+        jsonEncode({
+          'id': parentId,
+          // 真实原版 json 常无 clientVersion / jar，只有 assets。
+          'assets': '30',
+          // 1.20.5+ 起 Mojang 在 json 里声明所需 Java；26.1.1 要 Java 25。
+          'javaVersion': {'majorVersion': 25},
+          'libraries': [],
+        }),
+      );
+      File('${parentDir.path}$sep$parentId.jar').writeAsBytesSync([0]);
+      // libraries 目录存在即可（体检只做粗判，不会逐 jar 检查）。
+      Directory('$mc${sep}libraries').createSync(recursive: true);
+      final assetsDir =
+          Directory('$mc${sep}assets${sep}indexes')..createSync(recursive: true);
+      File('${assetsDir.path}${sep}30.json').writeAsStringSync('{}');
+
+      // Fabric 子版本：真实结构 —— inheritsFrom 指向父版本，
+      // clientVersion / jar / assets 全部缺失，id 里 loader 版本在前、MC 版本在后。
+      final childId = 'fabric-loader-0.20.1-26.1.1';
+      final childDir =
+          Directory('$mc${sep}versions$sep$childId')..createSync(recursive: true);
+      File('${childDir.path}$sep$childId.json').writeAsStringSync(
+        jsonEncode({
+          'id': childId,
+          'inheritsFrom': parentId,
+          'mainClass': 'net.fabricmc.loader.impl.launch.knot.KnotClient',
+          'libraries': [
+            {'name': 'net.fabricmc:fabric-loader:0.20.1'},
+          ],
+        }),
+      );
+
+      final inst = scanInstances(mc).firstWhere((e) => e.id == childId);
+      expect(inst.loader, 'Fabric');
+      // 关键：不能把 loader 版本 0.20.1 误当成 MC 版本。
+      expect(inst.mcVersion, '26.1.1');
+      expect(inst.hasClientJar, isTrue);
+      expect(inst.hasAssetIndex, isTrue);
+      expect(inst.launchable, isTrue);
+      // 关键：Fabric 子版本自身没有 javaVersion，必须继承父版本声明的 Java 25。
+      // 否则回退到按 MC 版本猜的 Java 21，26.1.1 的
+      // --sun-misc-unsafe-memory-access=allow 会直接退出码 1 且无游戏日志。
+      expect(inst.javaMajor, 25);
+    });
+
     test('识别加载器、MC 版本与 mods 数量', () async {
       final tmp = Directory.systemTemp.createTempSync('mc_inst_test');
       addTearDown(() {
@@ -555,6 +616,234 @@ void main() {
           .writeAsStringSync(jsonEncode({'maxMemoryMb': 4096}));
       final s = LauncherStore.load(tmp.path);
       expect(s.gameLibrary, isEmpty);
+    });
+  });
+
+  group('单版本覆盖设置', () {
+    test('本版本覆盖 JVM 头尾 / 内存 / 窗口 / 游戏参数，其余版本继承全局', () {
+      final s = LauncherStore('launcher.json');
+      s.maxMemoryMb = 4096;
+      s.width = 1280;
+      s.jvmArgsHead = '-DglobalHead=1';
+      s.jvmArgsTail = '-Xss1M';
+      s.gameArgs = '--global';
+
+      final o = s.overrideFor('demo');
+      o.maxMemoryMb = 8192;
+      o.width = 1920;
+      o.jvmArgsHead = '-DlocalHead=1';
+      o.jvmArgsTail = '-XX:+UseG1GC';
+      o.gameArgs = '--local';
+
+      final local = s.toSettings('demo', 'java.exe');
+      expect(local.maxMemoryMb, 8192);
+      expect(local.width, 1920);
+      expect(local.height, 720);
+      expect(local.jvmArgsHead, ['-DlocalHead=1']);
+      expect(local.jvmArgs, ['-XX:+UseG1GC']);
+      expect(local.gameArgs, ['--local']);
+
+      final other = s.toSettings('other', 'java.exe');
+      expect(other.maxMemoryMb, 4096);
+      expect(other.jvmArgsHead, ['-DglobalHead=1']);
+      expect(other.jvmArgs, ['-Xss1M']);
+      expect(other.gameArgs, ['--global']);
+    });
+
+    test('老配置 jvmArgs 自动迁移为 JVM 参数尾', () {
+      final tmp = Directory.systemTemp.createTempSync('mc_store_jvm_old');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      File('${tmp.path}${Platform.pathSeparator}launcher.json')
+          .writeAsStringSync(jsonEncode({'jvmArgs': '-Xss2M'}));
+      final s = LauncherStore.load(tmp.path);
+      expect(s.jvmArgsTail, '-Xss2M');
+      expect(s.toSettings('any', 'java.exe').jvmArgs, ['-Xss2M']);
+    });
+
+    test('启动前命令支持全局与实例覆盖', () {
+      final s = LauncherStore('launcher.json');
+      s.preLaunchCommand = 'echo global';
+      s.preLaunchWait = false;
+      expect(s.preLaunchCommandFor('x'), 'echo global');
+      expect(s.preLaunchWaitFor('x'), isFalse);
+
+      s.overrideFor('x')
+        ..preLaunchCommand = 'echo local'
+        ..preLaunchWait = true;
+      expect(s.preLaunchCommandFor('x'), 'echo local');
+      expect(s.preLaunchWaitFor('x'), isTrue);
+      expect(s.preLaunchCommandFor('y'), 'echo global');
+    });
+  });
+
+  group('版本隔离（对齐 PCL 五档）', () {
+    InstanceInfo makeInst({
+      required String loader,
+      required String type,
+      bool isolatedMods = false,
+    }) =>
+        InstanceInfo(
+          id: 'demo',
+          dir: 'D:/mc/.minecraft/versions/demo',
+          jsonPath: 'D:/mc/.minecraft/versions/demo/demo.json',
+          mcVersion: '1.20.1',
+          loader: loader,
+          loaderVersion: '',
+          type: type,
+          javaMajor: 0,
+          hasClientJar: true,
+          hasAssetIndex: true,
+          missingLibraries: 0,
+          totalLibraries: 0,
+          modsEnabled: 0,
+          modsDisabled: 0,
+          sizeBytes: 0,
+          lastModified: null,
+          isolatedMods: isolatedMods,
+        );
+
+    test('自动模式沿用历史行为：版本目录已有 mods 才隔离', () {
+      final isolated = makeInst(
+        loader: 'Forge',
+        type: 'release',
+        isolatedMods: true,
+      );
+      final plain = makeInst(loader: 'Forge', type: 'release');
+      expect(shouldIsolateVersion(isolated, kIsolationAuto), isTrue);
+      expect(shouldIsolateVersion(plain, kIsolationAuto), isFalse);
+      expect(
+        modsDirFor('D:/mc/.minecraft', plain),
+        'D:/mc/.minecraft${Platform.pathSeparator}mods',
+      );
+      expect(
+        modsDirFor('D:/mc/.minecraft', isolated),
+        'D:/mc/.minecraft${Platform.pathSeparator}versions'
+        '${Platform.pathSeparator}demo${Platform.pathSeparator}mods',
+      );
+    });
+
+    test('五档模式分别命中可装 Mod / 非正式版', () {
+      final modded = makeInst(loader: 'Forge', type: 'release');
+      final vanilla = makeInst(loader: 'vanilla', type: 'release');
+      final snapshot = makeInst(loader: 'vanilla', type: 'snapshot');
+      expect(shouldIsolateVersion(vanilla, kIsolationOff), isFalse);
+      expect(shouldIsolateVersion(vanilla, kIsolationAll), isTrue);
+      expect(shouldIsolateVersion(modded, kIsolationModded), isTrue);
+      expect(shouldIsolateVersion(vanilla, kIsolationModded), isFalse);
+      expect(shouldIsolateVersion(snapshot, kIsolationSnapshot), isTrue);
+      expect(shouldIsolateVersion(modded, kIsolationSnapshot), isFalse);
+      expect(shouldIsolateVersion(snapshot, kIsolationBoth), isTrue);
+      expect(shouldIsolateVersion(modded, kIsolationBoth), isTrue);
+      expect(shouldIsolateVersion(vanilla, kIsolationBoth), isFalse);
+      expect(
+        gameDirectoryFor('D:/mc/.minecraft', modded, kIsolationModded),
+        'D:/mc/.minecraft/versions/demo',
+      );
+    });
+
+    test('全局与单版本隔离模式可持久化并覆盖', () {
+      final tmp = Directory.systemTemp.createTempSync('mc_store_isolation');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final s = LauncherStore('${tmp.path}${Platform.pathSeparator}launcher.json');
+      s.versionIsolation = kIsolationModded;
+      s.overrideFor('demo').versionIsolation = kIsolationAll;
+      s.save();
+
+      final loaded = LauncherStore.load(tmp.path);
+      expect(loaded.versionIsolation, kIsolationModded);
+      expect(loaded.isolationFor('demo'), kIsolationAll);
+      expect(loaded.isolationFor('other'), kIsolationModded);
+    });
+
+    test('gameDirectory 进入启动计划的工作目录', () {
+      final tmp = Directory.systemTemp.createTempSync('mc_game_dir_test');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final sep = Platform.pathSeparator;
+      final id = 'demo';
+      final dir = Directory('${tmp.path}${sep}versions$sep$id')
+        ..createSync(recursive: true);
+      File('${dir.path}$sep$id.json').writeAsStringSync(
+        jsonEncode({
+          'id': id,
+          'mainClass': 'net.minecraft.client.main.Main',
+        }),
+      );
+      final plan = buildLaunchPlan(
+        LaunchSettings(
+          minecraftDir: tmp.path,
+          versionId: id,
+          javaPath: 'java',
+          gameDirectory: dir.path,
+        ),
+        checkFiles: false,
+      );
+      expect(plan.workingDir, dir.path);
+    });
+  });
+
+  group('资源索引后台更新', () {
+    test('三态策略：关闭永不检查 / 总是每次检查 / 每天一次', () {
+      final now = DateTime(2026, 11, 27, 22);
+      expect(shouldCheckAssetIndex(kAssetIndexNever, null, now), isFalse);
+      expect(shouldCheckAssetIndex(kAssetIndexAlways, assetIndexDayKey(now), now),
+          isTrue);
+      expect(shouldCheckAssetIndex(kAssetIndexDaily, null, now), isTrue);
+      expect(
+          shouldCheckAssetIndex(kAssetIndexDaily, assetIndexDayKey(now), now),
+          isFalse);
+      expect(
+          shouldCheckAssetIndex(kAssetIndexDaily, '2026-11-26', now), isTrue);
+    });
+
+    test('策略与检查日期随 launcher.json 往返保存', () {
+      final tmp = Directory.systemTemp.createTempSync('mc_ai_store');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final s = LauncherStore.load(tmp.path);
+      expect(s.assetIndexPolicy, kAssetIndexDaily);
+      s.assetIndexPolicy = kAssetIndexNever;
+      s.assetIndexCheckedAt['1.20.1'] = '2026-11-27';
+      s.save();
+
+      final back = LauncherStore.load(tmp.path);
+      expect(back.assetIndexPolicy, kAssetIndexNever);
+      expect(back.assetIndexCheckedAt['1.20.1'], '2026-11-27');
+    });
+
+    test('无下载地址的版本直接跳过后台更新，且不动本地文件', () async {
+      final tmp = Directory.systemTemp.createTempSync('mc_ai_skip');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final sep = Platform.pathSeparator;
+      final id = 'plain';
+      final vdir = Directory('${tmp.path}${sep}versions$sep$id')..createSync(recursive: true);
+      File('${vdir.path}$sep$id.json').writeAsStringSync(jsonEncode({
+        'id': id,
+        'mainClass': 'net.minecraft.client.main.Main',
+        'assets': '1.20',
+      }));
+
+      final r = await refreshAssetIndexInBackground(tmp.path, id);
+      expect(r.updated, isFalse);
+      expect(r.detail, contains('没有资源索引下载地址'));
     });
   });
 }

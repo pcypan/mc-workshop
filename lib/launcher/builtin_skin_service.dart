@@ -1,0 +1,96 @@
+/// 内置皮肤目录服务：从 assets 读取清单与 PNG，去重导入本地皮肤库。
+///
+/// 内置皮肤是随安装包分发的静态资源，不依赖任何网络；来源与授权边界见
+/// `assets/builtin_skins/SOURCE.md`。
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/services.dart' show rootBundle;
+
+import 'skin_service.dart';
+
+/// 英文名大小写不敏感匹配；[query] 为空时视为匹配全部。
+/// 用于皮肤管理页的搜索框，本地皮肤与内置皮肤共用同一套规则。
+bool skinNameMatches(String name, String query) {
+  final q = query.trim().toLowerCase();
+  if (q.isEmpty) return true;
+  return name.toLowerCase().contains(q);
+}
+
+class BuiltinSkin {
+  final String file;
+  final String name;
+  final String model;
+  final String category;
+  final String source;
+  final String credit;
+
+  const BuiltinSkin({
+    required this.file,
+    required this.name,
+    required this.model,
+    required this.category,
+    required this.source,
+    required this.credit,
+  });
+
+  factory BuiltinSkin.fromJson(Map<String, dynamic> j) => BuiltinSkin(
+        file: (j['file'] as String?) ?? '',
+        name: (j['name'] as String?) ?? '',
+        model: (j['model'] as String?) ?? 'classic',
+        category: (j['category'] as String?) ?? '',
+        source: (j['source'] as String?) ?? '',
+        credit: (j['credit'] as String?) ?? '',
+      );
+
+  SkinModel get skinModel => SkinModelX.fromWire(model);
+
+  String get assetPath => 'assets/builtin_skins/$file';
+}
+
+class BuiltinSkinCatalog {
+  static const String manifestAsset = 'assets/builtin_skins/manifest.json';
+
+  static List<BuiltinSkin>? _cache;
+
+  static Future<List<BuiltinSkin>> load() async {
+    final cached = _cache;
+    if (cached != null) return cached;
+    final raw = await rootBundle.loadString(manifestAsset);
+    final decoded = jsonDecode(raw);
+    if (decoded is! List) throw const FormatException('内置皮肤清单格式错误');
+    final result = <BuiltinSkin>[];
+    for (final item in decoded) {
+      if (item is! Map<String, dynamic>) continue;
+      final skin = BuiltinSkin.fromJson(item);
+      if (skin.file.isNotEmpty) result.add(skin);
+    }
+    _cache = result;
+    return result;
+  }
+
+  static void resetCacheForTesting() => _cache = null;
+
+  static Future<Uint8List> readPng(BuiltinSkin skin) async {
+    final data = await rootBundle.load(skin.assetPath);
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  }
+
+  /// 把一张内置皮肤导入皮肤库。
+  /// 若库里已有同 SHA256 的条目（此前导入过），直接返回该条目，避免重复落盘。
+  static Future<SkinEntry> importInto(SkinLibrary lib, BuiltinSkin skin) async {
+    final bytes = await readPng(skin);
+    final id = skinHash(bytes);
+    for (final e in lib.entries) {
+      if (e.id == id) return e;
+    }
+    return lib.importBytes(
+      bytes,
+      name: skin.name,
+      model: skin.skinModel,
+      source: 'builtin',
+    );
+  }
+}

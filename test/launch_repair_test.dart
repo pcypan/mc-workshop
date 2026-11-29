@@ -230,4 +230,42 @@ void main() {
       expect(errors.single, contains('没有可下载地址'));
     });
   });
+
+  group('Forge / NeoForge installer 自动匹配', () {
+    test('Forge 用 <mc>-<ver> 文件名，NeoForge 版本号自带 MC 版本', () {
+      final f = forgeInstallerInfo(
+        mcVersion: '1.20.1',
+        loaderVersion: '47.3.12',
+        neoForge: false,
+      );
+      expect(f.fileId, '1.20.1-47.3.12');
+      expect(f.jarName, 'forge-1.20.1-47.3.12-installer.jar');
+      expect(f.url, contains('maven.minecraftforge.net'));
+      expect(f.url, contains('forge-1.20.1-47.3.12-installer.jar'));
+
+      final n = forgeInstallerInfo(
+        mcVersion: '1.21.1',
+        loaderVersion: '21.1.172',
+        neoForge: true,
+      );
+      expect(n.fileId, '21.1.172');
+      expect(n.jarName, 'neoforge-21.1.172-installer.jar');
+      expect(n.url, contains('maven.neoforged.net'));
+    });
+
+    test('镜像源覆盖 Forge / NeoForge Maven 域名', () {
+      final forge = DownloadSource(useMirror: true).rewrite(
+        'https://maven.minecraftforge.net/net/minecraftforge/forge/x.jar',
+      );
+      expect(forge, contains('bmclapi2.bangbang93.com/maven'));
+      final neo = DownloadSource(useMirror: true).rewrite(
+        'https://maven.neoforged.net/releases/net/neoforged/neoforge/x.jar',
+      );
+      expect(neo, contains('bmclapi2.bangbang93.com/maven'));
+      final official = DownloadSource(useMirror: false).rewrite(
+        'https://maven.minecraftforge.net/net/minecraftforge/forge/x.jar',
+      );
+      expect(official, startsWith('https://maven.minecraftforge.net'));
+    });
+  });
 }

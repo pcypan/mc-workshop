@@ -177,9 +177,9 @@ class _PreviewDialogState extends State<PreviewDialog> {
                       children: [
                         Text(
                           k,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
-                            color: Colors.grey,
+                            color: McColors.of(context).muted,
                           ),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,

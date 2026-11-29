@@ -205,4 +205,91 @@ void main() {
     final sig = await gameScanSignatureInIsolate(base.path);
     expect(sig, isNotEmpty);
   });
+
+  test('隐藏标记序列化：老配置默认 false，copyWith 只改这一项', () {
+    const e = GameScanEntry(
+      key: 'k',
+      root: 'r',
+      id: '1.20.1',
+      displayName: 'n',
+      mcVersion: '1.20.1',
+      loader: 'forge',
+      modsCount: 0,
+      launchable: true,
+      hidden: true,
+    );
+    final json = e.toJson();
+    expect(GameScanEntry.fromJson(json).hidden, isTrue);
+    expect(GameScanEntry.fromJson(json..remove('hidden')).hidden, isFalse);
+    expect(e.copyWith(hidden: false).hidden, isFalse);
+    expect(e.copyWith(hidden: false).loader, 'forge');
+  });
+
+  test('扫描识别 .pclignore：隐藏版本带 hidden 标记', () {
+    final base = _tmp('ignore');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final root = _makeRoot(base.path, '.minecraft', ['1.20.1', '1.19.2']);
+    File(
+      '$root${Platform.pathSeparator}versions${Platform.pathSeparator}'
+      '1.19.2${Platform.pathSeparator}.pclignore',
+    ).writeAsStringSync('');
+
+    final found = scanGameVersions(base.path, skipDirNames: const {});
+    expect(found.length, 2);
+    expect(found.singleWhere((e) => e.id == '1.19.2').hidden, isTrue);
+    expect(found.singleWhere((e) => e.id == '1.20.1').hidden, isFalse);
+  });
+
+  test('版本分组：隐藏 > 错误 > 收藏 > 加载器 > 原版 > 快照 > 愚人节', () {
+    GameScanEntry e(String id, String mc, String loader,
+            {bool star = false, bool ok = true, bool hidden = false}) =>
+        GameScanEntry(
+          key: id,
+          root: 'r',
+          id: id,
+          displayName: id,
+          mcVersion: mc,
+          loader: loader,
+          modsCount: 0,
+          launchable: ok,
+          isStar: star,
+          hidden: hidden,
+        );
+
+    expect(categoryOf(e('a', '1.20.1', 'forge', hidden: true)),
+        VersionCategory.hidden);
+    expect(categoryOf(e('a', '1.20.1', 'forge', ok: false)),
+        VersionCategory.error);
+    expect(categoryOf(e('a', '1.20.1', 'forge', star: true)),
+        VersionCategory.star);
+    expect(categoryOf(e('a', '1.20.1', 'forge')), VersionCategory.api);
+    expect(categoryOf(e('a', '1.20.1', 'vanilla')), VersionCategory.vanilla);
+    expect(categoryOf(e('a', '23w14a', 'vanilla')), VersionCategory.snapshot);
+    expect(categoryOf(e('20w14infinite', '20w14infinite', 'vanilla')),
+        VersionCategory.fool);
+  });
+
+  test('版本列表按分组排序，组内新版本在前', () {
+    GameScanEntry e(String id, String mc, String loader,
+            {bool star = false}) =>
+        GameScanEntry(
+          key: id,
+          root: 'r',
+          id: id,
+          displayName: id,
+          mcVersion: mc,
+          loader: loader,
+          modsCount: 0,
+          launchable: true,
+          isStar: star,
+        );
+
+    final sorted = sortGameLibrary([
+      e('old', '1.18.2', 'vanilla'),
+      e('mod', '1.20.1', 'forge'),
+      e('new', '1.21.1', 'vanilla'),
+      e('fav', '1.19.2', 'vanilla', star: true),
+    ]);
+    expect(sorted.map((x) => x.id).toList(), ['fav', 'mod', 'new', 'old']);
+  });
 }

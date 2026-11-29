@@ -159,6 +159,8 @@ Future<void> fetchFile(
   String outPath, {
   void Function(int done, int total)? onBytes,
   bool Function()? cancel,
+  Future<void> Function()? gate,
+  Future<void> Function(int bytes)? throttle,
   int expectSize = 0,
   String? hash,
 }) async {
@@ -174,7 +176,114 @@ Future<void> fetchFile(
   await file.download(
     onProgress: (p) => onBytes?.call(p.done, p.total),
     cancel: cancel,
+    gate: gate,
+    throttle: throttle,
   );
+}
+
+/// 资源索引后台检查的结果。
+class AssetIndexUpdateResult {
+  /// 是否真的替换了本地索引文件。
+  final bool updated;
+  /// 面向日志的简短说明（成功 / 已是最新 / 无下载地址）。
+  final String detail;
+
+  const AssetIndexUpdateResult({
+    required this.updated,
+    required this.detail,
+  });
+}
+
+/// 后台检查并按需更新资源索引。
+///
+/// 与启动体检的「缺失才下载」不同：这里的目的是让已安装的索引保持最新
+/// （PCL AssetsIndexExistsBehaviour 的后台态）。写入走 `<目标>.tmp` 临时文件，
+/// 校验通过后才复制到目标位置；下载/校验失败时**保留旧索引**，绝不破坏
+/// 正在使用的文件，也不阻塞启动流程。
+///
+/// [force] 对应「总是下载」策略：忽略本地已有文件强制刷新。
+Future<AssetIndexUpdateResult> refreshAssetIndexInBackground(
+  String mcDir,
+  String versionId, {
+  bool force = false,
+  bool useMirror = true,
+  bool Function()? cancel,
+}) async {
+  final sep = Platform.pathSeparator;
+  final meta = VersionMeta.load('$mcDir${sep}versions', versionId);
+  final id = resolveAssetIndexId(meta);
+  final target = '$mcDir${sep}assets${sep}indexes$sep$id.json';
+
+  final rawAi = meta.raw['assetIndex'];
+  final ai = rawAi is Map ? Map<String, dynamic>.from(rawAi) : null;
+  final url = meta.assetIndexUrl ?? ai?['url'] as String?;
+  if (url == null || url.isEmpty) {
+    return AssetIndexUpdateResult(
+      updated: false,
+      detail: '版本 $versionId 没有资源索引下载地址，跳过后台更新',
+    );
+  }
+  final size = (ai?['size'] as num?)?.toInt() ?? 0;
+  final hash = ai?['sha1'] as String?;
+  final checker = FileChecker(
+    minSize: size > 0 ? size : 1,
+    actualSize: size,
+    hash: hash,
+    isJson: true,
+  );
+  if (!force && checker.verify(target) == null) {
+    return const AssetIndexUpdateResult(
+      updated: false,
+      detail: '资源索引已是最新',
+    );
+  }
+
+  final tmp = '$target.tmp';
+  try {
+    await fetchFile(
+      DownloadSource(useMirror: useMirror),
+      url,
+      tmp,
+      expectSize: size,
+      hash: hash,
+      cancel: cancel,
+    );
+    final bad = checker.verify(tmp);
+    if (bad != null) throw Exception('临时索引校验失败：$bad');
+    Directory(File(target).parent.path).createSync(recursive: true);
+    // Windows 下 rename 不能覆盖已存在文件：先移走旧文件再复制。
+    // 走到这里说明新索引已完整校验通过，旧文件不再需要。
+    final old = File('$target.old');
+    final targetFile = File(target);
+    if (targetFile.existsSync()) {
+      if (old.existsSync()) old.deleteSync();
+      targetFile.renameSync(old.path);
+    }
+    try {
+      File(tmp).copySync(target);
+      if (old.existsSync()) old.deleteSync();
+    } catch (e) {
+      // 复制失败时把旧文件还原，绝不留下「索引缺失」的中间态。
+      if (old.existsSync() && !targetFile.existsSync()) {
+        old.renameSync(target);
+      }
+      rethrow;
+    }
+    return AssetIndexUpdateResult(
+      updated: true,
+      detail: '资源索引 $id 已后台更新',
+    );
+  } catch (e) {
+    return AssetIndexUpdateResult(
+      updated: false,
+      detail: '资源索引后台更新失败（保留旧文件）：$e',
+    );
+  } finally {
+    try {
+      final f = File(tmp);
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
+  }
 }
 
 /// 并发池：固定并发跑完所有任务，任一失败不中断其余（返回失败列表）。
@@ -452,10 +561,36 @@ Future<String> installFabricLike(
   return id;
 }
 
+/// 由 MC 版本 + 加载器版本拼出 installer 的官方下载地址与缓存文件名。
+/// 抽成纯函数便于单测（PCL 的 Installer 自动匹配口径）。
+({String fileId, String url, String jarName}) forgeInstallerInfo({
+  required String mcVersion,
+  required String loaderVersion,
+  required bool neoForge,
+}) {
+  if (neoForge) {
+    // NeoForge 版本号形如 21.1.172，本身已含 MC 版本。
+    return (
+      fileId: loaderVersion,
+      url: 'https://maven.neoforged.net/releases/net/neoforged/neoforge/'
+          '$loaderVersion/neoforge-$loaderVersion-installer.jar',
+      jarName: 'neoforge-$loaderVersion-installer.jar',
+    );
+  }
+  final fileId = '$mcVersion-$loaderVersion';
+  return (
+    fileId: fileId,
+    url: 'https://maven.minecraftforge.net/net/minecraftforge/forge/'
+        '$fileId/forge-$fileId-installer.jar',
+    jarName: 'forge-$fileId-installer.jar',
+  );
+}
+
 /// Forge / NeoForge 安装：下载官方 installer 并用 Java 跑 `--installClient`。
 ///
 /// 这是最稳的做法 —— 安装器会自己生成合并好的 version json 与依赖，
-/// 不必在这里重复实现加载器安装逻辑。
+/// 不必在这里重复实现加载器安装逻辑。installer 走 PCL 镜像源展开
+/// （BMCLAPI 的 /maven 优先，失败回退官方），带字节进度与阶段提示。
 Future<String> installForgeLike(
   String mcDir, {
   required String mcVersion,
@@ -470,23 +605,39 @@ Future<String> installForgeLike(
   final cacheDir = '$mcDir${sep}launcher_cache';
   Directory(cacheDir).createSync(recursive: true);
 
-  // NeoForge 版本号形如 21.1.172，需要拼成 21.1.172；Forge 是 <mc>-<ver>。
-  final String fileId;
-  final String url;
-  if (neoForge) {
-    fileId = loaderVersion;
-    url = 'https://maven.neoforged.net/releases/net/neoforged/neoforge/'
-        '$loaderVersion/neoforge-$loaderVersion-installer.jar';
-  } else {
-    fileId = '$mcVersion-$loaderVersion';
-    url = 'https://maven.minecraftforge.net/net/minecraftforge/forge/'
-        '$fileId/forge-$fileId-installer.jar';
-  }
-  final jarPath = '$cacheDir$sep${neoForge ? 'neoforge' : 'forge'}-$fileId-installer.jar';
-  onProgress?.call(
-    DownloadTaskProgress('安装包', 0, 1, '下载 ${neoForge ? 'NeoForge' : 'Forge'} 安装包'),
+  final info = forgeInstallerInfo(
+    mcVersion: mcVersion,
+    loaderVersion: loaderVersion,
+    neoForge: neoForge,
   );
-  await fetchFile(source, url, jarPath, cancel: cancel);
+  final jarPath = '$cacheDir$sep${info.jarName}';
+  onProgress?.call(
+    DownloadTaskProgress(
+      '安装包',
+      0,
+      1,
+      '下载 ${neoForge ? 'NeoForge' : 'Forge'} ${info.fileId}（镜像优先）',
+    ),
+  );
+  await fetchFile(
+    source,
+    info.url,
+    jarPath,
+    cancel: cancel,
+    onBytes: (done, total) {
+      onProgress?.call(
+        DownloadTaskProgress(
+          '安装包',
+          done,
+          total > 0 ? total : 0,
+          total > 0
+              ? '${(done / 1024 / 1024).toStringAsFixed(1)} / '
+                  '${(total / 1024 / 1024).toStringAsFixed(1)} MB'
+              : '已下载 ${(done / 1024).round()} KB',
+        ),
+      );
+    },
+  );
   onProgress?.call(DownloadTaskProgress('安装包', 1, 1, '安装包就绪'));
 
   if (javaPath.isEmpty) {
@@ -502,7 +653,21 @@ Future<String> installForgeLike(
   );
   final log = '${r.stdout}\n${r.stderr}';
   if (r.exitCode != 0) {
-    throw Exception('安装器退出码 ${r.exitCode}：${log.split('\n').take(8).join(' ')}');
+    // PCL 式可操作提示：把最常见的失败原因翻成人话，而不是只贴退出码。
+    String hint = '';
+    if (log.contains('Unrecognized option') ||
+        log.contains('could not find main class')) {
+      hint = '（Java 版本不兼容，试试 Java 8 或 17）';
+    } else if (log.contains('OutOfMemory') ||
+        log.contains('Java heap space')) {
+      hint = '（内存不足，重启工坊后重试）';
+    } else if (log.contains('AccessDenied') ||
+        log.contains('Permission denied')) {
+      hint = '（文件被占用，关闭游戏与资源管理器后重试）';
+    }
+    throw Exception(
+      '安装器退出码 ${r.exitCode}$hint：${log.split('\n').take(8).join(' ')}',
+    );
   }
   onProgress?.call(const DownloadTaskProgress('安装', 1, 1, '安装器执行完成'));
 
@@ -713,6 +878,36 @@ Future<Map<LaunchFileKind, String>> _lookupLaunchFileUrls(
   return out;
 }
 
+/// 给没有下载地址的缺失文件，从官方版本清单按 MC 版本反查真实地址。
+/// 残缺 version json（PCL 整合包常见）既没 downloads 也没 assetIndex 时靠它兜底。
+/// 联网查不到时保留原状态，不影响其余文件补全；原地修改 [missing] 的 url。
+Future<void> resolveMissingLaunchFileUrls(
+  String mcDir,
+  String versionId,
+  DownloadSource source,
+  List<MissingLaunchFile> missing, {
+  bool Function()? cancel,
+  void Function()? onLookup,
+}) async {
+  final noUrl = missing.where((f) => f.url == null || f.url!.isEmpty).toList();
+  if (noUrl.isEmpty) return;
+  onLookup?.call();
+  try {
+    final urls = await _lookupLaunchFileUrls(
+      mcDir,
+      versionId,
+      source,
+      cancel: cancel,
+    );
+    for (final f in noUrl) {
+      final found = urls[f.kind];
+      if (found != null) f.url = found;
+    }
+  } catch (_) {
+    // 联网查不到时保留原错误提示，不影响其余文件补全。
+  }
+}
+
 /// 补全已安装实例缺失的依赖（启动前体检用）。
 /// 返回 (补全数, 失败列表)；失败列表含具体文件名，UI 可直接列出。
 Future<(int, List<String>)> repairInstance(
@@ -728,30 +923,16 @@ Future<(int, List<String>)> repairInstance(
     return (0, const <String>[]);
   }
 
-  // 残缺 version json（PCL 整合包常见）可能既没 downloads 也没 assetIndex，
-  // 此时从官方版本清单按 MC 版本查真实下载地址，避免卡在「无法下载」。
-  final noUrl = missing.where((f) => f.url == null || f.url!.isEmpty).toList();
-  if (noUrl.isNotEmpty) {
-    onProgress?.call(
+  await resolveMissingLaunchFileUrls(
+    mcDir,
+    versionId,
+    source,
+    missing,
+    cancel: cancel,
+    onLookup: () => onProgress?.call(
       const DownloadTaskProgress('补全', 0, 1, '查询下载地址…'),
-    );
-    try {
-      final urls = await _lookupLaunchFileUrls(
-        mcDir,
-        versionId,
-        source,
-        cancel: cancel,
-      );
-      for (final f in noUrl) {
-        final found = urls[f.kind];
-        if (found != null) {
-          f.url = found;
-        }
-      }
-    } catch (_) {
-      // 联网查不到时保留原错误提示，不影响其余文件补全。
-    }
-  }
+    ),
+  );
 
   var done = 0;
   final errors = await runPool(

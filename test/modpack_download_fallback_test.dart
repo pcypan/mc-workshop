@@ -142,6 +142,8 @@ void main() {
         isTrue,
         reason: '两轮解析都失败才可计入，且要明确说明已重试',
       );
-    });
+      // 这个用例故意让两轮 CurseForge API 都失败，单轮网络超时就有 30s，
+      // 默认 30s 测试超时会误报；给足两轮重试的时间。
+    }, timeout: const Timeout(Duration(minutes: 2)));
   });
 }

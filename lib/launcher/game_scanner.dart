@@ -74,6 +74,10 @@ class GameScanEntry {
   /// 用户收藏标记（版本管理里置顶分组）。老配置无此键时默认 false。
   final bool isStar;
 
+  /// PCL 同款隐藏标记：版本目录里有 `.pclignore` 即为隐藏。
+  /// 隐藏项默认不出现在列表，只在「隐藏」分组里可见。
+  final bool hidden;
+
   const GameScanEntry({
     required this.key,
     required this.root,
@@ -85,21 +89,28 @@ class GameScanEntry {
     required this.launchable,
     this.displayFolder = '',
     this.isStar = false,
+    this.hidden = false,
   });
 
-  /// 派生一个新实例，只改指定字段（收藏切换 / 显示名覆盖用，其余不变）。
-  GameScanEntry copyWith({bool? isStar, String? displayFolder}) => GameScanEntry(
-    key: key,
-    root: root,
-    id: id,
-    displayName: displayName,
-    mcVersion: mcVersion,
-    loader: loader,
-    modsCount: modsCount,
-    launchable: launchable,
-    displayFolder: displayFolder ?? this.displayFolder,
-    isStar: isStar ?? this.isStar,
-  );
+  /// 派生一个新实例，只改指定字段（收藏 / 显示名 / 隐藏切换用）。
+  GameScanEntry copyWith({
+    bool? isStar,
+    String? displayFolder,
+    bool? hidden,
+  }) =>
+      GameScanEntry(
+        key: key,
+        root: root,
+        id: id,
+        displayName: displayName,
+        mcVersion: mcVersion,
+        loader: loader,
+        modsCount: modsCount,
+        launchable: launchable,
+        displayFolder: displayFolder ?? this.displayFolder,
+        isStar: isStar ?? this.isStar,
+        hidden: hidden ?? this.hidden,
+      );
 
   Map<String, dynamic> toJson() => {
     'key': key,
@@ -112,6 +123,7 @@ class GameScanEntry {
     'modsCount': modsCount,
     'launchable': launchable,
     'isStar': isStar,
+    'hidden': hidden,
   };
 
   factory GameScanEntry.fromJson(Map<String, dynamic> j) {
@@ -136,11 +148,97 @@ class GameScanEntry {
       modsCount: (j['modsCount'] as num?)?.toInt() ?? 0,
       launchable: (j['launchable'] as bool?) ?? false,
       isStar: (j['isStar'] as bool?) ?? false,
+      hidden: (j['hidden'] as bool?) ?? false,
     );
   }
 
   @override
   String toString() => '$displayName ($root)';
+}
+
+/// 版本管理分组（对齐 PCL 的卡片分类）。
+enum VersionCategory {
+  star,
+  api,
+  vanilla,
+  snapshot,
+  fool,
+  error,
+  hidden,
+}
+
+/// 愚人节版本的 id 特征（PCL GetMcFoolName 的同口径简化版）。
+const _foolTokens = <String>[
+  '20w14',
+  '1.14_combat',
+  '3d shareware',
+  'april',
+];
+
+/// 判断 MC 版本号是否为快照 / 预览版。
+/// 用 PCL 同款的格式特征，避免把普通版本 id 里的字母（如 `new`）误判。
+final _snapshotPattern = RegExp(
+  r'(^\d{2}w\d{2}[a-z]?$|pre\d+$|rc\d+$|[-_]snapshot|experimental)',
+  caseSensitive: false,
+);
+
+bool _isSnapshotId(String id) => _snapshotPattern.hasMatch(id.trim());
+
+/// 版本条目归属的分组。优先级与 PCL 一致：隐藏 > 错误 > 收藏 > 加载器 >
+/// 原版 > 快照 > 愚人节。
+VersionCategory categoryOf(GameScanEntry e) {
+  if (e.hidden) return VersionCategory.hidden;
+  if (!e.launchable) return VersionCategory.error;
+  if (e.isStar) return VersionCategory.star;
+  final v = e.id.toLowerCase();
+  if (v == '2.0' || _foolTokens.any((t) => v.contains(t))) {
+    return VersionCategory.fool;
+  }
+  final l = e.loader.toLowerCase();
+  if (l.isNotEmpty && l != 'vanilla') return VersionCategory.api;
+  if (_isSnapshotId(e.mcVersion) || _isSnapshotId(e.id)) {
+    return VersionCategory.snapshot;
+  }
+  return VersionCategory.vanilla;
+}
+
+/// 分组在列表里的先后顺序（数字小的在前）。
+int categoryRank(VersionCategory c) => switch (c) {
+      VersionCategory.star => 0,
+      VersionCategory.api => 1,
+      VersionCategory.vanilla => 2,
+      VersionCategory.snapshot => 3,
+      VersionCategory.fool => 4,
+      VersionCategory.error => 5,
+      VersionCategory.hidden => 6,
+    };
+
+List<int> _versionNumbers(String v) => RegExp(r'\d+')
+    .allMatches(v)
+    .map((m) => int.tryParse(m.group(0) ?? '') ?? 0)
+    .toList();
+
+int _compareMcVersion(String a, String b) {
+  final na = _versionNumbers(a);
+  final nb = _versionNumbers(b);
+  for (var i = 0; i < na.length && i < nb.length; i++) {
+    if (na[i] != nb[i]) return na[i].compareTo(nb[i]);
+  }
+  if (na.length != nb.length) return na.length.compareTo(nb.length);
+  return a.toLowerCase().compareTo(b.toLowerCase());
+}
+
+/// 分组优先、组内按 MC 版本号降序排列的版本列表。
+List<GameScanEntry> sortGameLibrary(Iterable<GameScanEntry> entries) {
+  final out = entries.toList();
+  out.sort((a, b) {
+    final g = categoryRank(categoryOf(a)).compareTo(categoryRank(categoryOf(b)));
+    if (g != 0) return g;
+    final v = _compareMcVersion(b.mcVersion, a.mcVersion);
+    if (v != 0) return v;
+    return a.id.toLowerCase().compareTo(b.id.toLowerCase());
+  });
+  return out;
 }
 
 /// 某个扫描条目对应的版本目录：`<root>/versions/<id>`。
@@ -149,6 +247,10 @@ String versionDirOf(GameScanEntry e) {
   final sep = Platform.pathSeparator;
   return '${e.root}${sep}versions$sep${e.id}';
 }
+
+/// PCL 同款隐藏标记文件：版本目录下放 `.pclignore` 即从普通列表隐藏。
+String pclIgnorePathOf(GameScanEntry e) =>
+    '${versionDirOf(e)}${Platform.pathSeparator}.pclignore';
 
 /// 默认跳过的目录名（大小写不敏感）：系统目录、依赖缓存、版本控制等。
 /// 整盘扫描时这些目录既不可能藏游戏，又会拖慢速度。
@@ -211,6 +313,10 @@ List<GameScanEntry> _entriesFromRoot(String root) {
         loader: inst.loader,
         modsCount: inst.modsEnabled,
         launchable: inst.launchable,
+        hidden: File(
+          '$root${Platform.pathSeparator}versions${Platform.pathSeparator}'
+          '${inst.id}${Platform.pathSeparator}.pclignore',
+        ).existsSync(),
       ),
     );
   }

@@ -15,12 +15,14 @@ import '../core/diagnostics/crash_logger.dart';
 import '../core/diagnostics/diagnostic_bundle.dart';
 import '../core/engines.dart';
 import '../core/glossary.dart';
+import '../core/help_entries.dart' show HelpCategory, kHelpEntries;
 import '../core/backup/snapshot_manager.dart';
 import '../core/target_language.dart';
 import '../core/update_checker.dart';
 import '../core/web_launcher.dart';
 import '../core/stats/usage_stats.dart';
 import '../main.dart';
+import '../ui/color_picker_dialog.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
 
@@ -31,6 +33,30 @@ const List<({String value, String label, Color swatch})> kAccentOptions = [
   (value: 'purple', label: '堇紫', swatch: Color(0xFF7B4FBF)),
   (value: 'orange', label: '暖橙', swatch: Color(0xFFC97A33)),
   (value: 'cyan', label: '青碧', swatch: Color(0xFF17877F)),
+];
+
+/// 界面底色选项：只换中性色，与强调色并列展示。
+/// swatch 按当前深浅主题取对应卡片色，深色主题显示深色号、浅色主题显示浅色号。
+const List<({String value, String label, Color dark, Color light})> kSurfaceOptions = [
+  (value: 'natural', label: '原色', dark: Color(0xFF1A2126), light: Color(0xFFFFFFFF)),
+  (value: 'cool', label: '冷灰', dark: Color(0xFF17212A), light: Color(0xFFFFFFFF)),
+  (value: 'warm', label: '暖褐', dark: Color(0xFF241D19), light: Color(0xFFFFFFFF)),
+  (value: 'slate', label: '石板', dark: Color(0xFF1D2426), light: Color(0xFFFFFFFF)),
+  (value: 'eye', label: '护眼', dark: Color(0xFF1C2B24), light: Color(0xFFDCE9D9)),
+  (value: 'navy', label: '静谧蓝', dark: Color(0xFF18223A), light: Color(0xFFDCE4F0)),
+  (value: 'sand', label: '暖沙', dark: Color(0xFF29221A), light: Color(0xFFEFE7DA)),
+];
+
+/// 正文色选项：auto 的色号由当前底色反相实时推导；其余为固定色号档。
+/// 每档 swatch 按主题取对应明暗色号，auto 在运行时用当前正文色覆盖。
+const List<({String value, String label, Color dark, Color light})> kTextToneOptions = [
+  (value: 'auto', label: '自动', dark: Color(0xFFE6EBE6), light: Color(0xFF1A2420)),
+  (value: 'crisp', label: '清晰', dark: Color(0xFFF5F8F5), light: Color(0xFF0C1611)),
+  (value: 'soft', label: '柔和', dark: Color(0xFFD2DBD3), light: Color(0xFF36423A)),
+  (value: 'ink', label: '墨黑', dark: Color(0xFFFFFFFF), light: Color(0xFF080C09)),
+  (value: 'navy', label: '藏青', dark: Color(0xFFDCE8FA), light: Color(0xFF101E33)),
+  (value: 'warm', label: '暖褐', dark: Color(0xFFF6E9D6), light: Color(0xFF2B1D10)),
+  (value: 'violet', label: '堇紫', dark: Color(0xFFEDDFFF), light: Color(0xFF251438)),
 ];
 
 /// 编辑系统提示词前的风险警告（常量，便于测试断言与复用）。
@@ -47,6 +73,9 @@ class SettingsTab extends StatefulWidget {
   final void Function(String) onLog;
   final VoidCallback? onThemeChanged;
 
+  /// 打开独立帮助中心页（F1 与设置页共用）。
+  final VoidCallback? onOpenHelp;
+
   /// 打包诊断包时从主界面取最近运行日志（实时取，避免构造时的旧快照）。
   final List<String> Function()? recentLogProvider;
   const SettingsTab({
@@ -54,6 +83,7 @@ class SettingsTab extends StatefulWidget {
     required this.cfg,
     required this.onLog,
     this.onThemeChanged,
+    this.onOpenHelp,
     this.recentLogProvider,
   });
 
@@ -87,6 +117,7 @@ class _SettingsTabState extends State<SettingsTab> {
   late final TextEditingController _myMemoryEmailCtl;
   late final TextEditingController _updateUrlCtl;
   late final TextEditingController _downloadUrlCtl;
+  late final TextEditingController _surfaceCustomCtl;
   late final TextEditingController _gameCenterDirCtl;
   late final TextEditingController _resourceDirCtl;
   late final TextEditingController _modpackDownloadDirCtl;
@@ -145,6 +176,9 @@ class _SettingsTabState extends State<SettingsTab> {
     _myMemoryEmailCtl = TextEditingController(text: e.myMemoryEmail);
     _updateUrlCtl = TextEditingController(text: widget.cfg.updateUrl);
     _downloadUrlCtl = TextEditingController(text: widget.cfg.downloadUrl);
+    _surfaceCustomCtl = TextEditingController(
+      text: widget.cfg.surfaceCustomHex,
+    );
     // 输入框直接显示解析后的实际路径：即使没经过 main 的物化（如测试或
     // 老配置），也不会是一片空白；玩家看到的就是当前生效的默认值。
     final cfg = widget.cfg;
@@ -271,6 +305,7 @@ class _SettingsTabState extends State<SettingsTab> {
       _myMemoryEmailCtl,
       _updateUrlCtl,
       _downloadUrlCtl,
+      _surfaceCustomCtl,
       _gameCenterDirCtl,
       _resourceDirCtl,
       _modpackDownloadDirCtl,
@@ -281,16 +316,42 @@ class _SettingsTabState extends State<SettingsTab> {
     super.dispose();
   }
 
-  /// 强调色色块：选中态加外圈 + 勾选图标，切换后重建 MaterialApp 即时生效。
-  Widget _accentChip(String value, String label, Color swatch) {
-    final selected = widget.cfg.accentColor == value;
+  /// 配色色块：强调色 / 界面底色 / 正文色共用同一套外观与交互。
+  /// 选中态加外圈 + 色点，切换后重建 MaterialApp 即时生效。
+  Widget _toneChip({
+    required String group,
+    required String value,
+    required String label,
+    required Color swatch,
+    VoidCallback? onTap,
+  }) {
+    final selected = switch (group) {
+      'accent' => widget.cfg.accentColor == value,
+      'surface' => widget.cfg.surfaceColor == value,
+      _ => widget.cfg.textColor == value,
+    };
+    final groupLabel = switch (group) {
+      'accent' => '强调色',
+      'surface' => '界面底色',
+      _ => '正文色',
+    };
     return InkWell(
+      key: Key('settings_${group}_$value'),
       borderRadius: BorderRadius.circular(20),
-      onTap: () {
+      onTap: onTap ?? () {
         if (selected) return;
-        setState(() => widget.cfg.accentColor = value);
+        setState(() {
+          switch (group) {
+            case 'accent':
+              widget.cfg.accentColor = value;
+            case 'surface':
+              widget.cfg.surfaceColor = value;
+            default:
+              widget.cfg.textColor = value;
+          }
+        });
         widget.cfg.saveConfig();
-        widget.onLog('强调色已切换为：$label');
+        widget.onLog('$groupLabel 已切换为：$label');
         widget.onThemeChanged?.call();
       },
       child: AnimatedContainer(
@@ -331,6 +392,27 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
       ),
     );
+  }
+
+  /// 打开可视化拾色器设置界面底色；确认后写回配置并即时重建主题。
+  Future<void> _pickCustomSurfaceColor() async {
+    final current =
+        mcParseSurfaceHex(widget.cfg.surfaceCustomHex) ?? McColors.of(context).card;
+    final picked = await ColorPickerDialog.show(
+      context,
+      initialColor: current,
+      title: '选择界面底色',
+    );
+    if (picked == null || !mounted) return;
+    final hex = mcColorToHex(picked);
+    setState(() {
+      widget.cfg.surfaceCustomHex = hex;
+      widget.cfg.surfaceColor = 'custom';
+      _surfaceCustomCtl.text = hex;
+    });
+    widget.cfg.saveConfig();
+    widget.onLog('界面底色已切换为：$hex');
+    widget.onThemeChanged?.call();
   }
 
   Future<void> _pickWallpaper() async {
@@ -497,10 +579,10 @@ class _SettingsTabState extends State<SettingsTab> {
                 ),
               ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 '覆盖前会自动生成 .before_import_* 备份；导入后需重启生效。'
                 '配置备份已脱敏、不含 API Key，恢复后需在设置页重新填写密钥。',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
               ),
             ],
           ),
@@ -780,11 +862,11 @@ class _SettingsTabState extends State<SettingsTab> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           '下面是各场景的默认路径，首次安装已自动填好，可随时改成自己的目录。'
           '游戏中心在游戏根目录下按版本隔离；资源获取放安装路径下 downloads/<类型>；'
           '整合包下载放 modpacks，安装放 installed。点右侧图标可浏览文件夹或恢复默认。',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
         _pathRow(
@@ -995,7 +1077,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 const SizedBox(height: 3),
                 Text(
                   kAppPositioning,
-                  style: TextStyle(fontSize: 11.5, color: Colors.grey.shade600),
+                  style: TextStyle(fontSize: 11.5, color: McColors.of(context).text2),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -1019,9 +1101,9 @@ class _SettingsTabState extends State<SettingsTab> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   kCommunityCredits,
-                  style: TextStyle(fontSize: 10.5, color: Colors.grey),
+                  style: TextStyle(fontSize: 10.5, color: McColors.of(context).muted),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -1030,7 +1112,7 @@ class _SettingsTabState extends State<SettingsTab> {
                   '合并去重 ${glossaryCounts.mergedBuiltin} · '
                   '我的 ${glossaryCounts.user} · '
                   '生效 ${glossaryCounts.effective} 条',
-                  style: const TextStyle(fontSize: 10.5, color: Colors.grey),
+                  style: TextStyle(fontSize: 10.5, color: McColors.of(context).muted),
                 ),
               ],
             ),
@@ -1091,14 +1173,14 @@ class _SettingsTabState extends State<SettingsTab> {
                     _showGuide ? '收起' : '展开',
                     style: TextStyle(
                       fontSize: 11.5,
-                      color: Colors.grey.shade600,
+                      color: McColors.of(context).text2,
                     ),
                   ),
                   const SizedBox(width: 6),
                   Icon(
                     _showGuide ? Icons.expand_less : Icons.expand_more,
                     size: 18,
-                    color: Colors.grey.shade600,
+                    color: McColors.of(context).text2,
                   ),
                 ],
               ),
@@ -1111,76 +1193,28 @@ class _SettingsTabState extends State<SettingsTab> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _guideTip(
-                    icon: Icons.bolt,
-                    title: '快速上手：推荐工作流',
-                    body:
-                        '1) 「设置 → 翻译后端」选好并填好 API（本地 Ollama 或在线接口均可）。\n'
-                        '2) 「汉化工坊」扫描 mod / mods 文件夹 → 勾选要译的条目 → 翻译并导出资源包。\n'
-                        '3) 想直接改进单个 mod：用「单文件汉化」拖入 jar，译后自动放同目录。\n'
-                        '4) 「资源下载」找齐前置与依赖 → 回「游戏中心」启动验证。',
-                    highlight: true,
-                  ),
-                  const SizedBox(height: 12),
-                  _guideTip(
-                    icon: Icons.construction_outlined,
-                    title: '汉化工坊 / 单文件 / 批量',
-                    body:
-                        '汉化工坊：扫描整个 mods 文件夹，按「扫描 → 翻译 → 质检 → 导出」步骤条推进；'
-                        '支持增量合并 / 覆盖重译 / 仅重试失败等模式。\n'
-                        '单文件：拖入一个 .jar，译后中文版直接占用原文件名，原版自动另存 '
-                        '.jar.disabled（PCL 显示为已禁用），随时可一键还原。\n'
-                        '批量：一次处理多个 jar，逐个就地替换，失败项单独标记可重试。',
-                  ),
-                  const SizedBox(height: 12),
-                  _guideTip(
-                    icon: Icons.quiz_outlined,
-                    title: 'FTB 任务翻译（新）',
-                    body:
-                        '针对 FTB Quests / Better Quests 任务书：选择游戏实例根目录'
-                        '（含 config/ftbquests/quests），扫描 .snbt 里的 title / description，'
-                        '预览编辑后写回，原文件自动备份为 .bak。与 jar 内汉化互不干扰。',
-                  ),
-                  const SizedBox(height: 12),
-                  _guideTip(
-                    icon: Icons.menu_book_outlined,
-                    title: 'Patchouli 手册翻译（新）',
-                    body:
-                        '针对 Patchouli 指南书：选择含手册的 mod .jar，扫描 '
-                        'assets/*/patchouli_books/ 的 en_us JSON（书名 / 分类 / 条目 / 页面文本），'
-                        '翻译后写入 zh_cn 条目并重打包，原 en_us 与 jar 都保留备份。'
-                        r'手册里的 $(l:...) 跳转宏会自动保护，不会被译坏。',
-                  ),
-                  const SizedBox(height: 12),
-                  _guideTip(
-                    icon: Icons.download_outlined,
-                    title: '资源下载 / 整合包',
-                    body:
-                        '资源下载：从 Modrinth / CurseForge / MC百科检索，支持中文检索与中英互换解析；'
-                        '勾选多个可加入购物车一键批量安装，安装前可看依赖并补齐前置。\n'
-                        '整合包汉化：导入 .mrpack / zip / 文件夹，解包 → 汉化 → 重打包 → 安装 → 分享。',
-                  ),
-                  const SizedBox(height: 12),
-                  _guideTip(
-                    icon: Icons.health_and_safety_outlined,
-                    title: '游戏中心 / 存档 / 体检 / 备份',
-                    body:
-                        '游戏中心：管理实例与 Java，汉化后一键启动验证。\n'
-                        '存档管理：世界 zip 备份 / 还原 / 移除，另可整目录备份配置与 mods。\n'
-                        'Mod 体检：启动前查缺前置 / 版本不符 / 重复安装，一键跳转下载。',
-                  ),
-                  const SizedBox(height: 12),
-                  _guideTip(
-                    icon: Icons.keyboard_outlined,
-                    title: '键盘快捷键',
-                    body:
-                        'Ctrl + 1~9：按左侧菜单顺序快速切换页面（1 游戏中心、2 原版游戏、'
-                        '3 资源下载、4 汉化工坊、5 整合包汉化、6 存档管理、7 Mod 体检、'
-                        '8 设置、9 日志）。\n'
-                        'Ctrl + K：跳到资源下载页搜索；F1：打开设置页查看本教程；'
-                        'Esc：取消当前输入焦点。\n'
-                        '窗口位置与大小会自动记住，下次打开保持上次的布局。',
-                  ),
+                  for (final e in kHelpEntries.where(
+                    (e) => e.category != HelpCategory.faq,
+                  )) ...[
+                    _guideTip(
+                      icon: _helpIcon(e.icon),
+                      title: e.title,
+                      body: e.body,
+                      highlight: e.highlight,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (widget.onOpenHelp != null) ...[
+                    const SizedBox(height: 2),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: widget.onOpenHelp,
+                        icon: const Icon(Icons.open_in_new, size: 14),
+                        label: const Text('打开帮助中心（可搜索 / 常见问题）'),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1189,6 +1223,17 @@ class _SettingsTabState extends State<SettingsTab> {
       ),
     );
   }
+
+  IconData _helpIcon(String name) => switch (name) {
+        'bolt' => Icons.bolt,
+        'construction' => Icons.construction_outlined,
+        'quiz' => Icons.quiz_outlined,
+        'menu_book' => Icons.menu_book_outlined,
+        'download' => Icons.download_outlined,
+        'health' => Icons.health_and_safety_outlined,
+        'keyboard' => Icons.keyboard_outlined,
+        _ => Icons.help_outline,
+      };
 
   Widget _guideTip({
     required IconData icon,
@@ -1233,7 +1278,7 @@ class _SettingsTabState extends State<SettingsTab> {
                   style: TextStyle(
                     fontSize: 11.5,
                     height: 1.65,
-                    color: Colors.grey.shade700,
+                    color: McColors.of(context).text2,
                   ),
                 ),
               ],
@@ -1301,108 +1346,98 @@ class _SettingsTabState extends State<SettingsTab> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
-        const Text(
-          '已内置官方更新地址，直接点「检查更新」即可；留空恢复默认，也可填自己的 JSON 直链。\n'
+        // version.json 地址不再暴露给用户：内置官方地址开箱即用，
+        // 检查更新 / 打开下载页两个主按钮等宽对齐，避免一行一个按钮参差。
+        Text(
+          '已内置官方更新地址，直接检查即可；下载链接为官方地址，已锁定不可修改但可选中复制。\n'
           '「校验安装包」可核对下载文件的 SHA256。',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
         Row(
           children: [
             Expanded(
-              child: TextField(
-                controller: _updateUrlCtl,
-                onChanged: (_) => _schedulePersist(),
-                decoration: const InputDecoration(
-                  labelText: 'version.json 地址',
-                  hintText: 'https://example.com/version.json',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
+              child: FilledButton.icon(
+                key: const Key('settings_check_update'),
+                onPressed: _checkingUpdate ? null : _checkUpdate,
+                icon: _checkingUpdate
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.system_update_alt, size: 16),
+                label: Text(_checkingUpdate ? '检查中' : '检查更新'),
               ),
             ),
             const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: _checkingUpdate ? null : _checkUpdate,
-              icon: _checkingUpdate
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.system_update_alt, size: 16),
-              label: Text(_checkingUpdate ? '检查中' : '检查更新'),
-            ),
-            if (kDefaultUpdateUrl.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              Tooltip(
-                message: '恢复内置默认地址',
-                child: OutlinedButton(
-                  onPressed: () =>
-                      setState(() => _updateUrlCtl.text = kDefaultUpdateUrl),
-                  child: const Icon(Icons.restore, size: 16),
-                ),
+            Expanded(
+              child: FilledButton.tonalIcon(
+                onPressed: () {
+                  final u = _downloadUrlCtl.text.trim();
+                  if (u.isEmpty) {
+                    setState(() => _updateResult = '请先填写下载页地址');
+                    return;
+                  }
+                  widget.cfg.downloadUrl = u;
+                  widget.cfg.saveConfig();
+                  _openUrl(u);
+                },
+                icon: const Icon(Icons.cloud_download_outlined, size: 16),
+                label: const Text('打开下载页'),
               ),
-            ],
+            ),
           ],
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _downloadUrlCtl,
-                onChanged: (_) => _schedulePersist(),
-                decoration: const InputDecoration(
-                  labelText: '下载页地址（夸克分享链接）',
-                  hintText: 'https://pan.quark.cn/s/xxxx',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
+        // 下载链接锁定但可复制：readOnly 保留文本可选中，去掉 onChanged 持久化。
+        TextField(
+          controller: _downloadUrlCtl,
+          readOnly: true,
+          enableInteractiveSelection: true,
+          decoration: InputDecoration(
+            labelText: '下载页地址（已锁定 · 可复制）',
+            hintText: 'https://pan.quark.cn/s/xxxx',
+            border: const OutlineInputBorder(),
+            isDense: true,
+            suffixIcon: Tooltip(
+              message: '官方内置链接，已锁定不可修改；长按或Ctrl+C可复制',
+              child: Padding(
+                padding: const EdgeInsets.only(right: 10),
+                child: Icon(Icons.lock_outlined, size: 16, color: c.muted),
               ),
             ),
-            const SizedBox(width: 8),
-            FilledButton.tonalIcon(
-              onPressed: () {
-                final u = _downloadUrlCtl.text.trim();
-                if (u.isEmpty) {
-                  setState(() => _updateResult = '请先填写下载页地址');
-                  return;
-                }
-                widget.cfg.downloadUrl = u;
-                widget.cfg.saveConfig();
-                _openUrl(u);
-              },
-              icon: const Icon(Icons.cloud_download_outlined, size: 16),
-              label: const Text('打开下载页'),
-            ),
-            if (kDefaultDownloadUrl.isNotEmpty) ...[
-              const SizedBox(width: 6),
-              Tooltip(
-                message: '恢复内置夸克链接',
-                child: OutlinedButton(
-                  onPressed: () => setState(() {
-                    _downloadUrlCtl.text = kDefaultDownloadUrl;
-                    widget.cfg.downloadUrl = kDefaultDownloadUrl;
-                    widget.cfg.saveConfig();
-                  }),
-                  child: const Icon(Icons.restore, size: 16),
-                ),
-              ),
-            ],
-          ],
+          ),
         ),
+        if (kDefaultDownloadUrl.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Tooltip(
+              message: '恢复内置夸克链接',
+              child: OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  _downloadUrlCtl.text = kDefaultDownloadUrl;
+                  widget.cfg.downloadUrl = kDefaultDownloadUrl;
+                  widget.cfg.saveConfig();
+                }),
+                icon: const Icon(Icons.restore, size: 15),
+                label: const Text('恢复内置链接'),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: 8),
         // 便携版入口：解压即用、数据随文件夹走，与安装包并存。
         // 地址优先用 version.json 的 portableUrl，缺省为内置夸克分享。
         Row(
           children: [
-            const Icon(Icons.folder_zip_outlined, size: 15, color: Colors.grey),
+            Icon(Icons.folder_zip_outlined, size: 15, color: McColors.of(context).muted),
             const SizedBox(width: 6),
-            const Expanded(
+            Expanded(
               child: Text(
                 '便携版：解压即用，配置与词库随文件夹走（不写系统目录）',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
               ),
             ),
             const SizedBox(width: 8),
@@ -1473,10 +1508,10 @@ class _SettingsTabState extends State<SettingsTab> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           '词库快照保留最近 10 份、修复备份 5 份、配置备份 3 份；'
           '固定备份 glossary.backup.json 永不自动删除。启动时也会自动回收超额备份。',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
         Row(
@@ -1490,7 +1525,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 style: TextStyle(
                   fontSize: 12.5,
                   color: _snapPlan.isEmpty
-                      ? Colors.grey
+                      ? McColors.of(context).muted
                       : Colors.orange.shade700,
                 ),
               ),
@@ -1532,11 +1567,11 @@ class _SettingsTabState extends State<SettingsTab> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           '匿名统计有多少台设备在用本工具：首次启动生成一个随机 ID，'
           '服务端按 ID 去重只记一个数字。不含账号、IP、路径等任何身份信息，'
           '不写访问日志。关闭后不再上报。',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
         Row(
@@ -1574,9 +1609,9 @@ class _SettingsTabState extends State<SettingsTab> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           '主题模式与自定义壁纸',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
@@ -1599,6 +1634,7 @@ class _SettingsTabState extends State<SettingsTab> {
           },
         ),
         const SizedBox(height: 14),
+        // 三组配色上下对齐：强调色 / 界面底色 / 正文色，互不干扰。
         const Text('强调色', style: TextStyle(fontSize: 12.5)),
         const SizedBox(height: 8),
         Wrap(
@@ -1606,7 +1642,99 @@ class _SettingsTabState extends State<SettingsTab> {
           runSpacing: 8,
           children: [
             for (final opt in kAccentOptions)
-              _accentChip(opt.value, opt.label, opt.swatch),
+              _toneChip(
+                group: 'accent',
+                value: opt.value,
+                label: opt.label,
+                swatch: opt.swatch,
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const Text('界面底色', style: TextStyle(fontSize: 12.5)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final opt in kSurfaceOptions)
+              _toneChip(
+                group: 'surface',
+                value: opt.value,
+                label: opt.label,
+                swatch: Theme.of(context).brightness == Brightness.dark
+                    ? opt.dark
+                    : opt.light,
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            _toneChip(
+              group: 'surface',
+              value: 'custom',
+              label: '自定义',
+              swatch: mcParseSurfaceHex(widget.cfg.surfaceCustomHex) ??
+                  McColors.of(context).card,
+              onTap: _pickCustomSurfaceColor,
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 150,
+              child: TextField(
+                key: const Key('settings_surface_custom_hex'),
+                controller: _surfaceCustomCtl,
+                decoration: const InputDecoration(
+                  labelText: 'HEX 底色',
+                  hintText: '#1A2620',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                onChanged: (v) {
+                  // 输入未完成时忽略非法值，不打断用户逐字输入。
+                  if (mcParseSurfaceHex(v) == null) return;
+                  setState(() {
+                    widget.cfg.surfaceCustomHex = v.trim();
+                    widget.cfg.surfaceColor = 'custom';
+                  });
+                  widget.cfg.saveConfig();
+                  widget.onThemeChanged?.call();
+                },
+              ),
+            ),
+            const SizedBox(width: 6),
+            IconButton(
+              key: const Key('settings_surface_pick_color'),
+              tooltip: '可视化拾色',
+              icon: const Icon(Icons.colorize_outlined, size: 18),
+              color: McColors.of(context).muted,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(),
+              onPressed: _pickCustomSurfaceColor,
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const Text('正文色 · 自动档色号随底色反相', style: TextStyle(fontSize: 12.5)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final opt in kTextToneOptions)
+              _toneChip(
+                group: 'text',
+                value: opt.value,
+                label: opt.label,
+                swatch: opt.value == 'auto'
+                    ? McColors.of(context).text
+                    : (Theme.of(context).brightness == Brightness.dark
+                        ? opt.dark
+                        : opt.light),
+              ),
           ],
         ),
         const SizedBox(height: 12),
@@ -1645,7 +1773,7 @@ class _SettingsTabState extends State<SettingsTab> {
         const SizedBox(height: 10),
         Row(
           children: [
-            const Icon(Icons.opacity, size: 16, color: Colors.grey),
+            Icon(Icons.opacity, size: 16, color: McColors.of(context).muted),
             const SizedBox(width: 6),
             const Text(
               '壁纸透明度',
@@ -1654,11 +1782,12 @@ class _SettingsTabState extends State<SettingsTab> {
             const SizedBox(width: 8),
             Text(
               '${(widget.cfg.wallpaperOpacity * 100).round()}%',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
             ),
           ],
         ),
         Slider(
+          key: const Key('settings_wallpaper_opacity'),
           value: widget.cfg.wallpaperOpacity.clamp(0.0, 1.0),
           min: 0,
           max: 1,
@@ -1673,11 +1802,62 @@ class _SettingsTabState extends State<SettingsTab> {
                 },
         ),
         const SizedBox(height: 8),
-        const Text(
+        Text(
           '提示：壁纸会铺满窗口作为背景，内容区域自动半透明叠加上去，深浅色主题均适用。\n'
-          '透明度越高壁纸越明显，越低越接近纯色背景；为保证文字看清，透明度调高后壁纸会自动加背景模糊（毛玻璃），'
-          '默认 18% 不模糊。设置壁纸后可用，拖动即时预览。',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          '透明度越高壁纸越明显，越低越接近纯色背景；壁纸不做模糊处理，靠遮罩保证文字可读性。'
+          '默认 18%。设置壁纸后可用，拖动即时预览。',
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+        ),
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            Icon(Icons.text_fields, size: 16, color: McColors.of(context).muted),
+            const SizedBox(width: 6),
+            const Text('界面字号', style: TextStyle(fontSize: 12.5)),
+            const SizedBox(width: 8),
+            Text(
+              '${(widget.cfg.uiTextScale * 100).round()}%',
+              style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+            ),
+          ],
+        ),
+        Slider(
+          key: const Key('settings_text_scale'),
+          value: widget.cfg.uiTextScale.clamp(0.85, 1.3),
+          min: 0.85,
+          max: 1.3,
+          divisions: 9,
+          label: '${(widget.cfg.uiTextScale * 100).round()}%',
+          onChanged: (v) {
+            setState(() => widget.cfg.uiTextScale = v);
+            widget.cfg.saveConfig();
+            widget.onThemeChanged?.call();
+          },
+        ),
+        Row(
+          children: [
+            Icon(Icons.rounded_corner, size: 16, color: McColors.of(context).muted),
+            const SizedBox(width: 6),
+            const Text('卡片圆角', style: TextStyle(fontSize: 12.5)),
+            const SizedBox(width: 8),
+            Text(
+              '${widget.cfg.uiCardRadius.round()} px',
+              style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+            ),
+          ],
+        ),
+        Slider(
+          key: const Key('settings_card_radius'),
+          value: widget.cfg.uiCardRadius.clamp(6.0, 20.0),
+          min: 6,
+          max: 20,
+          divisions: 14,
+          label: '${widget.cfg.uiCardRadius.round()} px',
+          onChanged: (v) {
+            setState(() => widget.cfg.uiCardRadius = v);
+            widget.cfg.saveConfig();
+            widget.onThemeChanged?.call();
+          },
         ),
 
         const Divider(height: 20),
@@ -1686,11 +1866,11 @@ class _SettingsTabState extends State<SettingsTab> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           '就地替换 JAR：中文版直接占用原文件名（不带 zh_cn），原版自动另存为 xxx.jar.disabled，'
           '点「还原备份」可恢复。标准资源包 ZIP：原 JAR 完全不动、不产生 .disabled，'
           '把 ZIP 放入实例 resourcepacks 即可启用，移除即恢复。',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
@@ -1723,9 +1903,9 @@ class _SettingsTabState extends State<SettingsTab> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           '选择实际使用的翻译通道',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<BackendKind>(
@@ -1867,7 +2047,7 @@ class _SettingsTabState extends State<SettingsTab> {
             _promptUnlocked
                 ? '编辑中：点「保存」后生效；点「恢复默认」还原为内置提示词。'
                 : '已锁定：点「编辑」解锁后可修改；修改需点「保存」才会生效。',
-            style: const TextStyle(fontSize: 11, color: Colors.grey),
+            style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
           ),
           const SizedBox(height: 8),
           Row(
@@ -1901,9 +2081,9 @@ class _SettingsTabState extends State<SettingsTab> {
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             '支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / 硅基流动 / Moonshot 等）',
-            style: TextStyle(fontSize: 12, color: Colors.grey),
+            style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
           ),
         ],
         if (widget.cfg.backend == BackendKind.ollama) ...[
@@ -2010,9 +2190,9 @@ class _SettingsTabState extends State<SettingsTab> {
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 4),
-          const Text(
+          Text(
             '选择免费聚合要启用的引擎',
-            style: TextStyle(fontSize: 12, color: Colors.grey),
+            style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
           ),
           SwitchListTile(
             title: const Text('MyMemory（国内稳定，免 Key）'),
@@ -2188,11 +2368,11 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ],
         ),
-        const Padding(
+        Padding(
           padding: EdgeInsets.only(top: 6),
           child: Text(
             '限流遇 429 会按响应 Retry-After 或指数退避自动重试；0 次重试=遇到限流直接保留原文。',
-            style: TextStyle(fontSize: 11, color: Colors.grey),
+            style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
           ),
         ),
 
@@ -2202,9 +2382,9 @@ class _SettingsTabState extends State<SettingsTab> {
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
-        const Text(
+        Text(
           '程序遇到未捕获异常时会自动写入 userdata/logs，可导出用于反馈问题',
-          style: TextStyle(fontSize: 12, color: Colors.grey),
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
         Wrap(
@@ -2239,10 +2419,10 @@ class _SettingsTabState extends State<SettingsTab> {
           ],
         ),
         const SizedBox(height: 8),
-        const Text(
+        Text(
           '诊断包与配置备份都会对 API Key / 密钥 / 邮箱脱敏，可安全分享；'
           '换机恢复备份后需在设置页重填 API Key。',
-          style: TextStyle(fontSize: 11.5, color: Colors.grey),
+          style: TextStyle(fontSize: 11.5, color: McColors.of(context).muted),
         ),
         _configResultCard(),
 

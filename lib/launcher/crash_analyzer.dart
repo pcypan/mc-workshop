@@ -4,8 +4,12 @@
 /// 命中不了就老实说「看日志」。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
+
+import 'crash_patterns.dart' show crashPatterns;
 import 'prereq_components.dart';
 
 class CrashCause {
@@ -13,6 +17,20 @@ class CrashCause {
   final String detail;
   final String suggestion;
   const CrashCause(this.title, this.detail, this.suggestion);
+}
+
+/// 崩溃页可直接点击的修复动作（PCL 的「可操作建议」）。
+enum CrashActionKind {
+  raiseMemory,
+  switchJava,
+  locateMod,
+  repairFiles,
+}
+
+class CrashAction {
+  final CrashActionKind kind;
+  final String label;
+  const CrashAction(this.kind, this.label);
 }
 
 class CrashDiagnosis {
@@ -27,6 +45,9 @@ class CrashDiagnosis {
   /// 日志里提取到的缺失前置模组 modId（供 UI 一键跳下载页搜索）。
   final List<String> missingModIds;
 
+  /// 可直接执行的修复动作；没有匹配到明确原因时为空。
+  final List<CrashAction> actions;
+
   const CrashDiagnosis({
     required this.crashed,
     required this.headline,
@@ -35,6 +56,7 @@ class CrashDiagnosis {
     required this.excerpt,
     this.prereq,
     this.missingModIds = const [],
+    this.actions = const [],
   });
 
   static const clean = CrashDiagnosis(
@@ -46,86 +68,8 @@ class CrashDiagnosis {
   );
 }
 
-/// 一条识别规则：正则 + 归因模板。
-class _Rule {
-  final RegExp pattern;
-  final String title;
-  final String suggestion;
-  const _Rule(this.pattern, this.title, this.suggestion);
-}
-
-final List<_Rule> _rules = [
-  _Rule(
-    RegExp(r'java\.lang\.OutOfMemoryError', caseSensitive: false),
-    '内存不足（OutOfMemoryError）',
-    '把「最大内存」调到 4096–8192 MB；确认用的是 64 位 Java；整合包 mod 多时优先 6144 MB 以上。',
-  ),
-  _Rule(
-    RegExp(r'UnsupportedClassVersionError', caseSensitive: false),
-    'Java 版本过低',
-    '该版本需要更高版本的 Java（1.20.5+ 用 Java 21，1.18–1.20.4 用 Java 17）。在启动设置里重新选择 Java。',
-  ),
-  _Rule(
-    RegExp(r'Missing or unsupported mandatory dependencies|'
-        r'Mod ID:\s*\S+.*Requested by',
-        caseSensitive: false),
-    '缺少前置模组 / 模组依赖不满足',
-    '按崩溃报告里 "Mod ID ... Requested by" 的提示补齐前置模组，并确认所有 mod 都是同一 MC 版本 + 同一加载器。',
-  ),
-  _Rule(
-    RegExp(r'Duplicate mods|DuplicateModsFoundException', caseSensitive: false),
-    '模组重复安装',
-    '同一个 mod 存在多个版本（常见于 .jar 和 .jar.disabled 之外的副本）。在「模组」列表里删掉旧版本，只留一个。',
-  ),
-  _Rule(
-    RegExp(r'Mixin apply failed|MixinTransformerError|'
-        r'InvalidMixinException|MixinApplyError',
-        caseSensitive: false),
-    'Mixin 注入失败（模组之间冲突）',
-    '通常是两个 mod 改了同一个类。按崩溃报告里的 mixin 名定位，逐个禁用可疑 mod 二分排查。',
-  ),
-  _Rule(
-    RegExp(r'java\.lang\.NoSuchMethodError|java\.lang\.NoSuchFieldError|'
-        r'java\.lang\.NoClassDefFoundError|ClassNotFoundException',
-        caseSensitive: false),
-    '模组与游戏/加载器版本不匹配',
-    '某个 mod 是按别的 MC 或加载器版本编译的。检查它的 mod 页面标注的版本范围，换成对应版本。',
-  ),
-  _Rule(
-    RegExp(r'Pixel format not accelerated|Failed to create display|'
-        r'GLFW error|OpenGL.*not supported|WGL: Failed',
-        caseSensitive: false),
-    '显卡驱动 / OpenGL 初始化失败',
-    '更新显卡驱动；笔记本确认游戏用的是独显；远程桌面/虚拟机里常出现，需本机运行。',
-  ),
-  _Rule(
-    RegExp(r'A fatal error has been detected by the Java Runtime Environment|'
-        r'EXCEPTION_ACCESS_VIOLATION|SIGSEGV',
-        caseSensitive: false),
-    'JVM 底层崩溃（访问冲突）',
-    '多为显卡驱动或本地库（natives）问题：更新驱动、删掉 versions/<实例>/natives 让启动器重新解压；仍崩可换一个 Java 版本。',
-  ),
-  _Rule(
-    RegExp(r'java\.io\.FileNotFoundException|AccessDeniedException|'
-        r'The process cannot access the file',
-        caseSensitive: false),
-    '文件被占用或无权限',
-    '关掉同时打开该目录的软件（压缩软件、杀毒、另一个启动器）；不要把游戏装在需要管理员权限的目录。',
-  ),
-  _Rule(
-    RegExp(r'Failed to download|Couldn.t download|Missing asset|'
-        r'Unable to download',
-        caseSensitive: false),
-    '资源/依赖下载不完整',
-    '在启动器里点「补全依赖」，或把下载源切到 BMCLAPI 镜像后重试。',
-  ),
-  _Rule(
-    RegExp(r'Address already in use|Failed to bind to port',
-        caseSensitive: false),
-    '端口被占用',
-    '关掉残留的 java.exe 进程（任务管理器）后重试。',
-  ),
-];
+/// 规则从 crash_patterns.dart 读取（30+ 条），按优先级降序匹配。
+/// 旧版内联的 11 条规则已全部迁移过去，行为保持一致。
 
 /// 平台自身提供的 modId，不作为「缺失前置模组」列给用户下载。
 const Set<String> _platformModIds = {
@@ -222,10 +166,13 @@ CrashDiagnosis analyzeCrash({
     seen.add('缺少前置组件：${prereq.component.name}');
   }
 
-  for (final r in _rules) {
+  // 按优先级降序匹配：内存/Java/前置缺失这类高价值原因排在前面。
+  final ordered = [...crashPatterns]
+    ..sort((a, b) => b.priority.compareTo(a.priority));
+  for (final r in ordered) {
     final m = r.pattern.firstMatch(text);
     if (m == null) continue;
-    if (!seen.add(r.title)) continue;
+    if (!seen.add(r.id)) continue;
     final line = _lineAround(text, m.start);
     causes.add(CrashCause(r.title, line, r.suggestion));
   }
@@ -247,6 +194,7 @@ CrashDiagnosis analyzeCrash({
 
   final excerpt = _excerpt(text);
   final missingModIds = extractMissingModIds(text);
+  final actions = _actionsFor(causes, text);
   final headline = prereq != null
       ? '启动失败：缺少前置组件 ${prereq.component.name}'
       : causes.isEmpty
@@ -261,7 +209,79 @@ CrashDiagnosis analyzeCrash({
     excerpt: excerpt,
     prereq: prereq,
     missingModIds: missingModIds,
+    actions: actions,
   );
+}
+
+/// 把已命中的原因翻译成 UI 上的一键动作。
+List<CrashAction> _actionsFor(List<CrashCause> causes, String text) {
+  final out = <CrashAction>[];
+  void add(CrashActionKind kind, String label) {
+    if (!out.any((a) => a.kind == kind)) out.add(CrashAction(kind, label));
+  }
+
+  final titles = causes.map((c) => c.title).join(' ');
+  final lower = text.toLowerCase();
+
+  if (titles.contains('内存') ||
+      lower.contains('outofmemoryerror') ||
+      lower.contains('gc overhead') ||
+      lower.contains('native thread')) {
+    add(CrashActionKind.raiseMemory, '调高内存分配');
+  }
+  if (titles.contains('Java') ||
+      titles.contains('class') ||
+      text.contains('UnsupportedClassVersionError') ||
+      text.contains('Unsupported major.minor version') ||
+      lower.contains('jvm')) {
+    add(CrashActionKind.switchJava, '切换 / 下载 Java');
+  }
+  if (titles.contains('模组') ||
+      titles.contains('Mod') ||
+      titles.contains('Mixin') ||
+      titles.contains('重复') ||
+      text.contains('DuplicateModsFoundException') ||
+      text.contains('Mixin apply failed') ||
+      lower.contains('modloadingexception')) {
+    add(CrashActionKind.locateMod, '定位可疑 Mod');
+  }
+  if (titles.contains('下载') ||
+      titles.contains('文件') ||
+      titles.contains('引导') ||
+      titles.contains('存档') ||
+      titles.contains('区块') ||
+      text.contains('Failed to download') ||
+      text.contains('Missing asset') ||
+      text.contains('Could not find or load main class')) {
+    add(CrashActionKind.repairFiles, '补全游戏文件');
+  }
+  return out;
+}
+
+/// 从日志文件 / 日志压缩包中读取文本并交给 [analyzeCrash]。
+/// 支持 .log / .txt / .zip（zip 内只取 .log / .txt）。
+Future<CrashDiagnosis> analyzeCrashArchive(String path) async {
+  final f = File(path);
+  if (!f.existsSync()) throw StateError('日志文件不存在：$path');
+  final lower = path.toLowerCase();
+  if (!lower.endsWith('.zip')) {
+    return analyzeCrash(
+      logTail: utf8.decode(f.readAsBytesSync(), allowMalformed: true),
+      exitCode: 1,
+    );
+  }
+  final archive = ZipDecoder().decodeBytes(f.readAsBytesSync());
+  final parts = <String>[];
+  for (final entry in archive.files) {
+    if (entry.isFile &&
+        (entry.name.toLowerCase().endsWith('.log') ||
+            entry.name.toLowerCase().endsWith('.txt'))) {
+      final raw = entry.content;
+      if (raw is! List<int>) continue;
+      parts.add(utf8.decode(raw, allowMalformed: true));
+    }
+  }
+  return analyzeCrash(logTail: parts.join('\n'), exitCode: 1);
 }
 
 String _lineAround(String text, int index) {

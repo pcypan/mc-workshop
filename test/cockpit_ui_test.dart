@@ -175,7 +175,7 @@ void main() {
     expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget);
   });
 
-  testWidgets('壁纸默认透明度不加模糊，调高后套毛玻璃滤镜', (tester) async {
+  testWidgets('壁纸在任何透明度下都不再加毛玻璃滤镜', (tester) async {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final tmp = Directory.systemTemp.createTempSync('cockpit_wallpaper');
     addTearDown(() {
@@ -199,16 +199,14 @@ void main() {
     ]));
     cfg.wallpaperPath = png.path;
 
-    // 默认 0.18：不加滤镜层，老外观零变化。
-    cfg.wallpaperOpacity = 0.18;
-    await pumpHome(tester, cfg);
-    expect(find.byType(ImageFiltered), findsNothing,
-        reason: '默认透明度不应加模糊');
-
-    // 调高透明度：套上毛玻璃滤镜，保证文字可读。
-    cfg.wallpaperOpacity = 0.9;
-    await pumpHome(tester, cfg);
-    expect(find.byType(ImageFiltered), findsOneWidget,
-        reason: '高透明度应对壁纸加背景模糊');
+    // 毛玻璃已移除：任何透明度下壁纸都直接铺图，不加滤镜层。
+    for (final opacity in [0.18, 0.9]) {
+      cfg.wallpaperOpacity = opacity;
+      await pumpHome(tester, cfg);
+      expect(find.byType(ImageFiltered), findsNothing,
+          reason: '透明度 $opacity 下不应再加模糊');
+      expect(find.byType(Image), findsWidgets,
+          reason: '透明度 $opacity 下壁纸仍应正常显示');
+    }
   });
 }

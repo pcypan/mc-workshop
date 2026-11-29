@@ -1,0 +1,372 @@
+/// 已装版本的 library 组件增删（PCL「版本设置 → 组件管理」对齐）。
+///
+/// 安全边界：
+///  - 只读写 `versions/<id>/<id>.json` 原始文件，绝不用 VersionMeta.load()
+///    的父子合并视图回写（那会把父版本的库固化进子版本）。
+///  - 每次写盘前先备份，写入用「临时文件 + 原子改名」，失败自动回滚。
+///  - 删除继承库不改父 json，而是在子 json 追加同 key 的无条件 deny 规则，
+///    由 Mojang 规则引擎在启动时屏蔽。
+///
+/// 纯 Dart（dart:io / dart:convert），不依赖 Flutter，便于单测。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'version_meta.dart' show Library, OsContext;
+
+/// 组件在合并视图中的状态。
+enum ComponentStatus {
+  /// 当前平台可用。
+  enabled,
+
+  /// 被子版本的无条件 deny 规则屏蔽（我们的「移除继承库」操作产生）。
+  denied,
+
+  /// 规则不允许当前平台（如仅 macOS 的库），不是我们屏蔽的。
+  otherPlatform,
+}
+
+/// 组件展示条目。
+class ComponentEntry {
+  final String key;
+  final String name;
+  final String version;
+  final String? classifier;
+
+  /// true = 该库定义在父版本 json（通过 inheritsFrom 继承）。
+  final bool inherited;
+  final ComponentStatus status;
+  final String? relativePath;
+  final Map<String, dynamic> raw;
+
+  const ComponentEntry({
+    required this.key,
+    required this.name,
+    required this.version,
+    this.classifier,
+    required this.inherited,
+    required this.status,
+    this.relativePath,
+    required this.raw,
+  });
+
+  bool get isDenied => status == ComponentStatus.denied;
+}
+
+/// 一次编辑的结果。
+class ComponentEditResult {
+  final bool ok;
+  final String message;
+  final String? backupPath;
+
+  const ComponentEditResult._(this.ok, this.message, this.backupPath);
+
+  factory ComponentEditResult.success(String message, String backupPath) =>
+      ComponentEditResult._(true, message, backupPath);
+
+  factory ComponentEditResult.failure(String message) =>
+      ComponentEditResult._(false, message, null);
+}
+
+String _pad2(int v) => v.toString().padLeft(2, '0');
+
+/// 读取版本 json 原始对象（不合并父）。损坏时抛 FormatException。
+Map<String, dynamic> readVersionJson(String jsonPath) {
+  final text = File(jsonPath).readAsStringSync();
+  final decoded = jsonDecode(text);
+  if (decoded is! Map) throw const FormatException('版本 json 顶层不是对象');
+  return Map<String, dynamic>.from(decoded);
+}
+
+/// 解析 inheritsFrom 指向的父 json 路径；父不存在或循环时返回 null。
+String? resolveParentJsonPath(String jsonPath) {
+  try {
+    final doc = readVersionJson(jsonPath);
+    final parent = doc['inheritsFrom'] as String?;
+    if (parent == null || parent.isEmpty || parent == doc['id']) return null;
+    final versionsDir = Directory(jsonPath).parent.parent.path;
+    final sep = Platform.pathSeparator;
+    final p = '$versionsDir$sep$parent$sep$parent.json';
+    return File(p).existsSync() ? p : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+bool _isHardDeny(Map<String, dynamic> lib) {
+  final rules = lib['rules'];
+  // 标准「仅某平台」写法是 [allow(os=osx), deny]，第二条也是无条件 deny，
+  // 但它有前置 allow 规则。只有「单条无条件 deny」才是我们写入的屏蔽项。
+  if (rules is! List || rules.length != 1) return false;
+  final r = rules.first;
+  return r is Map &&
+      r['action'] == 'deny' &&
+      r['os'] == null &&
+      r['features'] == null;
+}
+
+String _keyToName(String key) {
+  final parts = key.split(':');
+  if (parts.length < 2) return key;
+  final classifier = parts.length > 2 && parts[2].isNotEmpty ? ':${parts[2]}' : '';
+  return '${parts[0]}:${parts[1]}:0$classifier';
+}
+
+/// 备份版本 json，返回备份文件路径（带时间戳，可并存多份）。
+String backupVersionJson(String jsonPath) {
+  final f = File(jsonPath);
+  if (!f.existsSync()) throw StateError('版本 json 不存在：$jsonPath');
+  final now = DateTime.now();
+  final ts = '${now.year}${_pad2(now.month)}${_pad2(now.day)}-'
+      '${_pad2(now.hour)}${_pad2(now.minute)}${_pad2(now.second)}';
+  final backup = '$jsonPath.components.bak.$ts';
+  f.copySync(backup);
+  return backup;
+}
+
+/// 写回版本 json：先备份 → 写临时文件 → 原子改名；失败则从备份回滚。
+String _writeJsonWithBackup(String path, Map<String, dynamic> doc) {
+  final backup = backupVersionJson(path);
+  final content = const JsonEncoder.withIndent('  ').convert(doc);
+  final tmp = '$path.components.tmp';
+  final tf = File(tmp);
+  tf.writeAsStringSync(content, flush: true);
+  final original = File(path);
+  try {
+    if (original.existsSync()) original.deleteSync();
+    tf.renameSync(path);
+  } catch (e) {
+    try {
+      File(backup).copySync(path);
+    } catch (_) {
+      // 回滚也失败时保留备份文件，用户仍可手工恢复。
+    }
+    rethrow;
+  }
+  return backup;
+}
+
+/// 列出合并后的组件，标注来源与屏蔽状态。
+/// [parentJsonPath] 传 null 时自动从 inheritsFrom 解析。
+List<ComponentEntry> listComponents(
+  String jsonPath, {
+  String? parentJsonPath,
+}) {
+  final self = readVersionJson(jsonPath);
+  final resolved = parentJsonPath ?? resolveParentJsonPath(jsonPath);
+  final parent = resolved != null && File(resolved).existsSync()
+      ? readVersionJson(resolved)
+      : null;
+
+  final slots = <String, _Slot>{};
+  void collect(Map<String, dynamic> doc, bool inherited) {
+    final libs = doc['libraries'];
+    if (libs is! List) return;
+    for (final l in libs) {
+      if (l is! Map) continue;
+      final raw = Map<String, dynamic>.from(l);
+      final lib = Library.fromJson(raw);
+      if (lib.key.isEmpty) continue;
+      // 父在前、子同键覆盖，与 VersionMeta.mergeWithParent 一致。
+      slots[lib.key] = _Slot(lib: lib, inherited: inherited, raw: raw);
+    }
+  }
+
+  if (parent != null) collect(parent, true);
+  collect(self, false);
+
+  final out = <ComponentEntry>[];
+  for (final e in slots.entries) {
+    final s = e.value;
+    final status = _isHardDeny(s.raw)
+        ? ComponentStatus.denied
+        : (s.lib.allows(OsContext.windows, const {})
+            ? ComponentStatus.enabled
+            : ComponentStatus.otherPlatform);
+    out.add(ComponentEntry(
+      key: e.key,
+      name: s.lib.name,
+      version: s.lib.version,
+      classifier: s.lib.classifier,
+      inherited: s.inherited,
+      status: status,
+      relativePath: s.lib.relativePath,
+      raw: s.raw,
+    ));
+  }
+  out.sort((a, b) {
+    final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    return byName != 0 ? byName : a.version.compareTo(b.version);
+  });
+  return out;
+}
+
+class _Slot {
+  final Library lib;
+  final bool inherited;
+  final Map<String, dynamic> raw;
+  const _Slot({required this.lib, required this.inherited, required this.raw});
+}
+
+/// 添加或覆盖一条 library（按 group:artifact:classifier 去重）。
+/// 若原来有 deny 屏蔽项，会被实体项替换，使组件重新生效。
+ComponentEditResult addLibraryComponent(
+  String jsonPath,
+  Map<String, dynamic> lib,
+) {
+  final name = lib['name'];
+  if (name is! String || name.trim().isEmpty) {
+    return ComponentEditResult.failure('组件坐标不能为空');
+  }
+  try {
+    final doc = readVersionJson(jsonPath);
+    final libs = (doc['libraries'] as List?) ?? <dynamic>[];
+    final newLib = Map<String, dynamic>.from(lib);
+    final key = Library.fromJson(newLib).key;
+    if (key.isEmpty) {
+      return ComponentEditResult.failure(
+        '组件坐标格式错误，应为 group:artifact:version',
+      );
+    }
+
+    final updated = <dynamic>[];
+    var replaced = false;
+    for (final item in libs) {
+      if (item is! Map) {
+        updated.add(item);
+        continue;
+      }
+      final m = Map<String, dynamic>.from(item);
+      if (Library.fromJson(m).key == key) {
+        if (!replaced) {
+          updated.add(newLib);
+          replaced = true;
+        }
+        // 同 key 的旧项（含 deny 项 / 重复项）一律丢弃。
+        continue;
+      }
+      updated.add(m);
+    }
+    if (!replaced) updated.add(newLib);
+    doc['libraries'] = updated;
+    final backup = _writeJsonWithBackup(jsonPath, doc);
+    return ComponentEditResult.success('已添加组件 $name', backup);
+  } catch (e) {
+    return ComponentEditResult.failure('添加失败：$e');
+  }
+}
+
+/// 移除一条 library。
+///
+/// - 本版本 json 里的实体项直接删除；
+/// - 若父版本仍有同 key 的库，默认追加无条件 deny 项屏蔽父库（不改父 json）；
+/// - 已经处于屏蔽状态的条目点「恢复」时传 [unblock: true]，只删 deny 项。
+ComponentEditResult removeLibraryComponent(
+  String jsonPath,
+  String key, {
+  String? name,
+  bool denyIfInherited = true,
+  bool unblock = false,
+}) {
+  try {
+    final doc = readVersionJson(jsonPath);
+    final libs = (doc['libraries'] as List?) ?? <dynamic>[];
+
+    var inParent = false;
+    if (!unblock) {
+      final parentPath = resolveParentJsonPath(jsonPath);
+      if (parentPath != null) {
+        final parent = readVersionJson(parentPath);
+        final plibs = parent['libraries'];
+        if (plibs is List) {
+          for (final l in plibs) {
+            if (l is Map &&
+                Library.fromJson(Map<String, dynamic>.from(l)).key == key) {
+              inParent = true;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    final updated = <dynamic>[];
+    var removed = false;
+    for (final item in libs) {
+      if (item is! Map) {
+        updated.add(item);
+        continue;
+      }
+      final m = Map<String, dynamic>.from(item);
+      if (Library.fromJson(m).key != key) {
+        updated.add(m);
+        continue;
+      }
+      final deny = _isHardDeny(m);
+      if (unblock) {
+        // 恢复：只删 deny 项，实体项保留。
+        if (deny) {
+          removed = true;
+        } else {
+          updated.add(m);
+        }
+        continue;
+      }
+      // 移除：删实体项；已有的 deny 项保留，避免重复。
+      if (!deny) {
+        removed = true;
+      } else {
+        updated.add(m);
+      }
+    }
+
+    if (!unblock && inParent && denyIfInherited) {
+      final already = updated.any((l) {
+        if (l is! Map) return false;
+        final m = Map<String, dynamic>.from(l);
+        return Library.fromJson(m).key == key && _isHardDeny(m);
+      });
+      if (!already) {
+        updated.add({
+          'name': name ?? _keyToName(key),
+          'rules': [
+            {'action': 'deny'},
+          ],
+        });
+      }
+    } else if (unblock) {
+      // 恢复父库：删掉所有 deny 项后，父版本库自然重新出现。
+      updated.removeWhere((l) {
+        if (l is! Map) return false;
+        final m = Map<String, dynamic>.from(l);
+        return Library.fromJson(m).key == key && _isHardDeny(m);
+      });
+    }
+
+    doc['libraries'] = updated;
+    final backup = _writeJsonWithBackup(jsonPath, doc);
+    final verb = unblock
+        ? (removed ? '已恢复' : '没有需要恢复的屏蔽项')
+        : (removed ? (inParent ? '已屏蔽继承组件' : '已移除组件') : '组件已更新');
+    return ComponentEditResult.success('$verb（$key）', backup);
+  } catch (e) {
+    return ComponentEditResult.failure('操作失败：$e');
+  }
+}
+
+/// 从备份恢复版本 json。返回是否成功。
+bool restoreVersionJsonBackup(String jsonPath, String backupPath) {
+  try {
+    final content = File(backupPath).readAsStringSync();
+    if (jsonDecode(content) is! Map) return false;
+    final tmp = '$jsonPath.components.restore.tmp';
+    File(tmp).writeAsStringSync(content, flush: true);
+    final original = File(jsonPath);
+    if (original.existsSync()) original.deleteSync();
+    File(tmp).renameSync(jsonPath);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}

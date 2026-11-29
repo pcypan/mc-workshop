@@ -17,6 +17,102 @@ McAccent mcAccentFromString(String? v) => switch (v) {
   _ => McAccent.grass,
 };
 
+/// 界面底色方案：只替换中性色（页面 / 外壳 / 栏 / 卡片 / 边框），不动强调色。
+/// natural 为默认，沿用基础调色板，老配置外观零变化。
+/// eye（护眼豆绿）/ navy（静谧蓝）/ sand（暖沙）为新增色彩方案；
+/// custom 由 [AppConfig.surfaceCustomHex] 提供的 HEX 派生，设置页在色块末尾输入。
+enum McSurfaceTone { natural, cool, warm, slate, eye, navy, sand, custom }
+
+McSurfaceTone mcSurfaceToneFromString(String? v) => switch (v) {
+  'cool' => McSurfaceTone.cool,
+  'warm' => McSurfaceTone.warm,
+  'slate' => McSurfaceTone.slate,
+  'eye' => McSurfaceTone.eye,
+  'navy' => McSurfaceTone.navy,
+  'sand' => McSurfaceTone.sand,
+  'custom' => McSurfaceTone.custom,
+  _ => McSurfaceTone.natural,
+};
+
+/// 正文色方案：auto（默认，色号随当前界面底色逐通道反相）+
+/// crisp / soft / ink / navy / warm / violet 六档固定色号。
+/// natural 仅保留作代码兼容；老配置里的 natural 在解析时迁移到 auto，
+/// 这样升级后文字色立刻跟随底色，不再出现浅底浅字 / 深底深字。
+enum McTextTone { auto, natural, crisp, soft, ink, navy, warm, violet }
+
+McTextTone mcTextToneFromString(String? v) => switch (v) {
+  'crisp' => McTextTone.crisp,
+  'soft' => McTextTone.soft,
+  'ink' => McTextTone.ink,
+  'navy' => McTextTone.navy,
+  'warm' => McTextTone.warm,
+  'violet' => McTextTone.violet,
+  _ => McTextTone.auto,
+};
+
+/// 把底色色号逐通道取反（255 - channel），保证文字色号总与背景相反。
+/// 中灰一类底色反相后对比度可能不足，此时退回高对比中性色保证可读。
+Color _mcInvertedText(Color bg) {
+  final argb = bg.toARGB32();
+  final r = (argb >> 16) & 0xFF;
+  final g = (argb >> 8) & 0xFF;
+  final b = argb & 0xFF;
+  final inverted = Color.fromARGB(0xFF, 0xFF - r, 0xFF - g, 0xFF - b);
+  final li = inverted.computeLuminance();
+  final lb = bg.computeLuminance();
+  final hi = li > lb ? li : lb;
+  final lo = li < lb ? li : lb;
+  if ((hi + 0.05) / (lo + 0.05) >= 4.5) return inverted;
+  return lb < 0.5 ? const Color(0xFFFFFFFF) : const Color(0xFF101410);
+}
+
+/// 解析用户输入的 HEX 底色，支持 #RRGGBB / RRGGBB / #RGB 三种写法。
+/// 非法输入返回 null，由调用方回退到内置方案。
+Color? mcParseSurfaceHex(String? hex) {
+  if (hex == null) return null;
+  var s = hex.trim();
+  if (s.isEmpty) return null;
+  if (s.startsWith('#')) s = s.substring(1);
+  if (s.length == 3) {
+    s = s.split('').map((c) => '$c$c').join();
+  }
+  if (s.length != 6) return null;
+  final v = int.tryParse(s, radix: 16);
+  if (v == null) return null;
+  return Color.fromARGB(0xFF, (v >> 16) & 0xFF, (v >> 8) & 0xFF, v & 0xFF);
+}
+
+/// 把用户自定义底色派生为一套完整中性色：以输入色为页面色，
+/// 按亮度向白/黑插值得到外壳、栏、卡片、边框，保证控件层次与对比度。
+({Color page, Color shell, Color bar, Color rail, Color card,
+    Color card2, Color line, Color line2}) _customSurfaceSet(Color base) {
+  final light = base.computeLuminance() >= 0.5;
+  Color up(double t) => Color.lerp(base, Colors.white, t)!;
+  Color down(double t) => Color.lerp(base, Colors.black, t)!;
+  if (light) {
+    return (
+      page: base,
+      shell: up(0.55),
+      bar: up(0.35),
+      rail: up(0.45),
+      card: up(0.92),
+      card2: up(0.75),
+      line: down(0.18),
+      line2: down(0.08),
+    );
+  }
+  return (
+    page: base,
+    shell: up(0.12),
+    bar: up(0.18),
+    rail: up(0.06),
+    card: up(0.22),
+    card2: up(0.15),
+    line: up(0.30),
+    line2: up(0.20),
+  );
+}
+
 /// 返回 (主色, 深主色, 软背景, 主色上文字, 辅助色)。
 (Color, Color, Color, Color, Color) _accentSet(
   Brightness b,
@@ -203,6 +299,17 @@ class McColors {
   }
 
   McColors copyWith({
+    Color? page,
+    Color? shell,
+    Color? bar,
+    Color? rail,
+    Color? card,
+    Color? card2,
+    Color? line,
+    Color? line2,
+    Color? text,
+    Color? text2,
+    Color? muted,
     Color? grass,
     Color? grassDeep,
     Color? grassSoft,
@@ -210,17 +317,17 @@ class McColors {
     Color? diamond,
   }) {
     return McColors._(
-      page: page,
-      shell: shell,
-      bar: bar,
-      rail: rail,
-      card: card,
-      card2: card2,
-      line: line,
-      line2: line2,
-      text: text,
-      text2: text2,
-      muted: muted,
+      page: page ?? this.page,
+      shell: shell ?? this.shell,
+      bar: bar ?? this.bar,
+      rail: rail ?? this.rail,
+      card: card ?? this.card,
+      card2: card2 ?? this.card2,
+      line: line ?? this.line,
+      line2: line2 ?? this.line2,
+      text: text ?? this.text,
+      text2: text2 ?? this.text2,
+      muted: muted ?? this.muted,
       grass: grass ?? this.grass,
       grassDeep: grassDeep ?? this.grassDeep,
       grassSoft: grassSoft ?? this.grassSoft,
@@ -230,6 +337,285 @@ class McColors {
       onGrass: onGrass ?? this.onGrass,
       gridLine: gridLine,
     );
+  }
+
+  /// 底色 / 文字色覆盖表。默认方案返回空，保持基础调色板不变。
+  /// 只给中性色，强调色系（grass / diamond）完全不碰。
+  /// custom 档用 [customHex] 派生；HEX 非法时回退原色，不崩溃。
+  static ({Color page, Color shell, Color bar, Color rail, Color card,
+      Color card2, Color line, Color line2})? _surfaceOverride(
+    Brightness b,
+    McSurfaceTone t, {
+    String customHex = '',
+  }) {
+    if (t == McSurfaceTone.custom) {
+      final parsed = mcParseSurfaceHex(customHex);
+      return parsed == null ? null : _customSurfaceSet(parsed);
+    }
+    if (t == McSurfaceTone.natural) return null;
+    if (b == Brightness.dark) {
+      return switch (t) {
+        McSurfaceTone.cool => (
+          page: const Color(0xFF090D12),
+          shell: const Color(0xFF101820),
+          bar: const Color(0xFF151E26),
+          rail: const Color(0xFF0C1218),
+          card: const Color(0xFF17212A),
+          card2: const Color(0xFF121A22),
+          line: const Color(0xFF26333E),
+          line2: const Color(0xFF1C262F),
+        ),
+        McSurfaceTone.warm => (
+          page: const Color(0xFF0F0B09),
+          shell: const Color(0xFF1A1512),
+          bar: const Color(0xFF211A16),
+          rail: const Color(0xFF14100D),
+          card: const Color(0xFF241D19),
+          card2: const Color(0xFF1D1714),
+          line: const Color(0xFF3A2D26),
+          line2: const Color(0xFF2B211C),
+        ),
+        McSurfaceTone.slate => (
+          page: const Color(0xFF0B0D0E),
+          shell: const Color(0xFF14181A),
+          bar: const Color(0xFF1A2022),
+          rail: const Color(0xFF101416),
+          card: const Color(0xFF1D2426),
+          card2: const Color(0xFF171E20),
+          line: const Color(0xFF303A3D),
+          line2: const Color(0xFF242D30),
+        ),
+        // 护眼豆绿：低饱和墨绿，长时间注视不刺眼。
+        McSurfaceTone.eye => (
+          page: const Color(0xFF0E1714),
+          shell: const Color(0xFF15211C),
+          bar: const Color(0xFF1B2A23),
+          rail: const Color(0xFF111B17),
+          card: const Color(0xFF1C2B24),
+          card2: const Color(0xFF17251F),
+          line: const Color(0xFF2C4035),
+          line2: const Color(0xFF223129),
+        ),
+        // 静谧蓝：低亮度冷蓝，比默认冷灰更沉静。
+        McSurfaceTone.navy => (
+          page: const Color(0xFF0A0F1A),
+          shell: const Color(0xFF111827),
+          bar: const Color(0xFF172136),
+          rail: const Color(0xFF0D1421),
+          card: const Color(0xFF18223A),
+          card2: const Color(0xFF131C2F),
+          line: const Color(0xFF2A3A5C),
+          line2: const Color(0xFF1F2C46),
+        ),
+        // 暖沙：低对比米褐，减少纯白刺激。
+        McSurfaceTone.sand => (
+          page: const Color(0xFF120F0C),
+          shell: const Color(0xFF1E1914),
+          bar: const Color(0xFF262019),
+          rail: const Color(0xFF18140F),
+          card: const Color(0xFF29221A),
+          card2: const Color(0xFF221C15),
+          line: const Color(0xFF403528),
+          line2: const Color(0xFF30281E),
+        ),
+        McSurfaceTone.natural => null,
+        McSurfaceTone.custom => null,
+      };
+    }
+    return switch (t) {
+      McSurfaceTone.cool => (
+        page: const Color(0xFFDDE5EB),
+        shell: const Color(0xFFF1F6FA),
+        bar: const Color(0xFFE4EDF4),
+        rail: const Color(0xFFEDF3F8),
+        card: const Color(0xFFFFFFFF),
+        card2: const Color(0xFFF5F9FC),
+        line: const Color(0xFFCDD9E3),
+        line2: const Color(0xFFDEE8F0),
+      ),
+      McSurfaceTone.warm => (
+        page: const Color(0xFFEAE3D8),
+        shell: const Color(0xFFFBF6EE),
+        bar: const Color(0xFFF2EBE0),
+        rail: const Color(0xFFF8F2E9),
+        card: const Color(0xFFFFFFFF),
+        card2: const Color(0xFFFDF9F3),
+        line: const Color(0xFFDED2C2),
+        line2: const Color(0xFFECE2D5),
+      ),
+      McSurfaceTone.slate => (
+        page: const Color(0xFFDCE0E2),
+        shell: const Color(0xFFF3F5F6),
+        bar: const Color(0xFFE8ECEE),
+        rail: const Color(0xFFEFF2F3),
+        card: const Color(0xFFFFFFFF),
+        card2: const Color(0xFFF7F9FA),
+        line: const Color(0xFFCDD5D9),
+        line2: const Color(0xFFDFE5E8),
+      ),
+      // 护眼豆绿浅色：豆沙绿低饱和，减少蓝光刺激。
+      McSurfaceTone.eye => (
+        page: const Color(0xFFDCE9D9),
+        shell: const Color(0xFFF0F6ED),
+        bar: const Color(0xFFE4F0DF),
+        rail: const Color(0xFFEBF3E7),
+        card: const Color(0xFFFCFEFB),
+        card2: const Color(0xFFF2F8EF),
+        line: const Color(0xFFC9DCC3),
+        line2: const Color(0xFFDCE9D7),
+      ),
+      // 静谧蓝浅色：淡钢蓝。
+      McSurfaceTone.navy => (
+        page: const Color(0xFFDCE4F0),
+        shell: const Color(0xFFF1F5FB),
+        bar: const Color(0xFFE4ECF7),
+        rail: const Color(0xFFEDF2FA),
+        card: const Color(0xFFFDFEFF),
+        card2: const Color(0xFFF4F7FC),
+        line: const Color(0xFFC9D5E8),
+        line2: const Color(0xFFDDE5F1),
+      ),
+      // 暖沙浅色：米黄褐，接近纸张色。
+      McSurfaceTone.sand => (
+        page: const Color(0xFFEFE7DA),
+        shell: const Color(0xFFFAF6EE),
+        bar: const Color(0xFFF2EBE0),
+        rail: const Color(0xFFF7F1E8),
+        card: const Color(0xFFFFFDF9),
+        card2: const Color(0xFFF9F4EB),
+        line: const Color(0xFFDCCFBB),
+        line2: const Color(0xFFEAE0D0),
+      ),
+      McSurfaceTone.natural => null,
+      McSurfaceTone.custom => null,
+    };
+  }
+
+  static ({Color text, Color text2, Color muted})? _textOverride(
+    Brightness b,
+    McTextTone t,
+    Color page,
+    Color card,
+  ) {
+    if (t == McTextTone.natural) return null;
+    if (t == McTextTone.auto) {
+      // 色号由页面背景反相（切换底色时确实变化）；次级色向卡片色插值降对比。
+      final base = _mcInvertedText(page);
+      return (
+        text: base,
+        text2: Color.lerp(base, card, 0.20)!,
+        muted: Color.lerp(base, card, 0.34)!,
+      );
+    }
+    if (b == Brightness.dark) {
+      return switch (t) {
+        McTextTone.crisp => (
+          text: const Color(0xFFF5F8F5),
+          text2: const Color(0xFFC3CEC5),
+          muted: const Color(0xFF95A199),
+        ),
+        McTextTone.soft => (
+          text: const Color(0xFFD2DBD3),
+          text2: const Color(0xFF97A199),
+          muted: const Color(0xFF717C74),
+        ),
+        // 墨黑档在深色主题下用近白，保持最高对比。
+        McTextTone.ink => (
+          text: const Color(0xFFFFFFFF),
+          text2: const Color(0xFFD5DBD6),
+          muted: const Color(0xFFA7B0A9),
+        ),
+        // 藏青档：冷调浅蓝灰。
+        McTextTone.navy => (
+          text: const Color(0xFFDCE8FA),
+          text2: const Color(0xFFA9BEDC),
+          muted: const Color(0xFF8098B8),
+        ),
+        // 暖褐档：暖调浅米色。
+        McTextTone.warm => (
+          text: const Color(0xFFF6E9D6),
+          text2: const Color(0xFFD3BC9B),
+          muted: const Color(0xFFA98F6D),
+        ),
+        // 堇紫档：紫调浅丁香色。
+        McTextTone.violet => (
+          text: const Color(0xFFEDDFFF),
+          text2: const Color(0xFFC6AEE3),
+          muted: const Color(0xFF9C86BB),
+        ),
+        McTextTone.natural => null,
+        McTextTone.auto => null,
+      };
+    }
+    return switch (t) {
+      McTextTone.crisp => (
+        text: const Color(0xFF0C1611),
+        text2: const Color(0xFF37443C),
+        muted: const Color(0xFF5E6B62),
+      ),
+      McTextTone.soft => (
+        text: const Color(0xFF36423A),
+        text2: const Color(0xFF637067),
+        muted: const Color(0xFF8E998F),
+      ),
+      McTextTone.ink => (
+        text: const Color(0xFF080C09),
+        text2: const Color(0xFF2A332C),
+        muted: const Color(0xFF505B53),
+      ),
+      McTextTone.navy => (
+        text: const Color(0xFF101E33),
+        text2: const Color(0xFF344761),
+        muted: const Color(0xFF5E7189),
+      ),
+      McTextTone.warm => (
+        text: const Color(0xFF2B1D10),
+        text2: const Color(0xFF513C27),
+        muted: const Color(0xFF79624A),
+      ),
+      McTextTone.violet => (
+        text: const Color(0xFF251438),
+        text2: const Color(0xFF4B3364),
+        muted: const Color(0xFF725C8C),
+      ),
+      McTextTone.natural => null,
+      McTextTone.auto => null,
+    };
+  }
+
+  /// 按 亮度 + 强调色 + 界面底色 + 正文色 派生完整调色板。
+  /// auto 档的文字色号由当前底色反相推导，其余档位相互独立。
+  static McColors forAppearance(
+    Brightness brightness,
+    McAccent accent,
+    McSurfaceTone surface,
+    McTextTone textTone, {
+    String customSurfaceHex = '',
+  }) {
+    var c = forAccent(brightness, accent);
+    final s = _surfaceOverride(
+      brightness,
+      surface,
+      customHex: customSurfaceHex,
+    );
+    if (s != null) {
+      c = c.copyWith(
+        page: s.page,
+        shell: s.shell,
+        bar: s.bar,
+        rail: s.rail,
+        card: s.card,
+        card2: s.card2,
+        line: s.line,
+        line2: s.line2,
+      );
+    }
+    // auto 档用「已套用底色覆盖之后」的页面色反相，文字色号因此总与当前底色相反。
+    final t = _textOverride(brightness, textTone, c.page, c.card);
+    if (t != null) {
+      c = c.copyWith(text: t.text, text2: t.text2, muted: t.muted);
+    }
+    return c;
   }
 
   /// 优先读主题里注入的强调色板，未注入时回退默认绿（兼容未换装的测试壳）。
@@ -262,13 +648,46 @@ class McAccentTheme extends ThemeExtension<McAccentTheme> {
   McAccentTheme lerp(ThemeExtension<McAccentTheme>? other, double t) => this;
 }
 
+/// 卡片 / 对话框圆角配置，随 [buildMcTheme.cardRadius] 注入主题。
+///
+/// 组件用 [McCardRadius.of] 读取；未换装的测试壳回退 [mcCardRadius]。
+class McShapeTheme extends ThemeExtension<McShapeTheme> {
+  const McShapeTheme(this.cardRadius);
+
+  final double cardRadius;
+
+  @override
+  McShapeTheme copyWith({double? cardRadius}) =>
+      McShapeTheme(cardRadius ?? this.cardRadius);
+
+  @override
+  McShapeTheme lerp(ThemeExtension<McShapeTheme>? other, double t) => this;
+
+  static double of(BuildContext context) {
+    final ext = Theme.of(context).extension<McShapeTheme>();
+    return ext?.cardRadius ?? mcCardRadius;
+  }
+}
+
 /// 把预览稿的配色灌进 Material 主题，既有页面里的 Card / Button /
 /// TextField / Switch / Chip 等无需逐个重写就能自动换装。
 ThemeData buildMcTheme(
   Brightness brightness, {
   McAccent accent = McAccent.grass,
+  McSurfaceTone surface = McSurfaceTone.natural,
+  McTextTone textTone = McTextTone.auto,
+  /// 自定义界面底色 HEX，仅 surface=custom 时生效。
+  String customSurfaceHex = '',
+  /// 卡片 / 对话框圆角；默认沿用历史 12px。
+  double cardRadius = mcCardRadius,
 }) {
-  final c = McColors.forAccent(brightness, accent);
+  final c = McColors.forAppearance(
+    brightness,
+    accent,
+    surface,
+    textTone,
+    customSurfaceHex: customSurfaceHex,
+  );
   final base = ThemeData(
     useMaterial3: true,
     brightness: brightness,
@@ -323,7 +742,7 @@ ThemeData buildMcTheme(
   );
 
   return base.copyWith(
-    extensions: {McAccentTheme(c)},
+    extensions: {McAccentTheme(c), McShapeTheme(cardRadius)},
     colorScheme: scheme,
     scaffoldBackgroundColor: c.shell,
     canvasColor: c.shell,
@@ -362,7 +781,7 @@ ThemeData buildMcTheme(
       margin: EdgeInsets.zero,
       shadowColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(mcCardRadius),
+        borderRadius: BorderRadius.circular(cardRadius),
         side: BorderSide(color: c.line),
       ),
     ),
@@ -537,7 +956,7 @@ ThemeData buildMcTheme(
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(mcCardRadius),
+        borderRadius: BorderRadius.circular(cardRadius),
         side: BorderSide(color: c.line),
       ),
       titleTextStyle: TextStyle(

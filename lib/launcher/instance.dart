@@ -7,6 +7,46 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+/// 版本隔离模式，对齐 PCL 的 LaunchArgumentIndie 五档 + 自动态。
+const int kIsolationAuto = -1; // 旧行为：版本目录下已有 mods 才隔离
+const int kIsolationOff = 0;
+const int kIsolationModded = 1; // 仅可装 Mod 的版本
+const int kIsolationSnapshot = 2; // 仅非正式版（快照 / 远古）
+const int kIsolationBoth = 3; // 可装 Mod + 非正式版
+const int kIsolationAll = 4;
+const List<int> kIsolationModes = [
+  kIsolationAuto,
+  kIsolationOff,
+  kIsolationModded,
+  kIsolationSnapshot,
+  kIsolationBoth,
+  kIsolationAll,
+];
+
+/// 某个实例在当前模式下是否启用版本隔离。
+bool shouldIsolateVersion(InstanceInfo inst, int mode) {
+  final modded = inst.loader.isNotEmpty && inst.loader != 'vanilla';
+  final informal = inst.type.isNotEmpty && inst.type != 'release';
+  switch (mode) {
+    case kIsolationOff:
+      return false;
+    case kIsolationModded:
+      return modded;
+    case kIsolationSnapshot:
+      return informal;
+    case kIsolationBoth:
+      return modded || informal;
+    case kIsolationAll:
+      return true;
+    default:
+      return inst.isolatedMods;
+  }
+}
+
+/// 隔离时把游戏目录（PCL 的 game_directory）指向版本目录。
+String gameDirectoryFor(String minecraftDir, InstanceInfo inst, int mode) =>
+    shouldIsolateVersion(inst, mode) ? inst.dir : minecraftDir;
+
 /// 在独立 isolate 里盘点 versions/ 下的实例，避免点选版本时同步读 json + 列
 /// 模组目录占住 UI 线程。闭包写在顶层，只捕获 String 纯数据（不捕获 this）。
 Future<List<InstanceInfo>> scanInstancesInIsolate(String minecraftDir) =>
@@ -185,6 +225,56 @@ InstanceInfo _inspectInstance(
     jsonDecode(jsonFile.readAsStringSync()) as Map,
   );
 
+  // ---- 版本继承：Fabric/Quilt 等加载器 profile 只写 inheritsFrom，
+  // 不含 clientVersion / jar / assets，关键字段都在父版本 json 里。
+  // 不补齐的话会把 id 里的 loader 版本（如 0.20.1）误当成 MC 版本，
+  // 且因找不到 jar / assets 而把实例判成不可启动。
+  // 注意：只补子版本缺失的字段，保留子版本自己的 mainClass / libraries。
+  final inheritsFrom = json['inheritsFrom'] as String?;
+  if (inheritsFrom != null && inheritsFrom.isNotEmpty) {
+    try {
+      final parentFile = File(
+        '$mcDir${sep}versions$sep$inheritsFrom$sep$inheritsFrom.json',
+      );
+      Map? parent;
+      if (parentFile.existsSync()) {
+        parent = jsonDecode(parentFile.readAsStringSync()) as Map;
+        // javaVersion 也必须继承：Fabric 子版本自身不声明所需 Java，
+        // 父版本 26.1.1 声明 majorVersion=25。漏掉会让启动器退回按 MC
+        // 版本号猜的 Java 21，而 26.1.1 的 --sun-misc-unsafe-memory-access
+        // 只有 Java 24+ 支持，结果退出码 1 且游戏日志一片空白。
+        for (final key in const [
+          'clientVersion',
+          'jar',
+          'assets',
+          'javaVersion',
+        ]) {
+          if ((json[key] == null || '${json[key]}'.isEmpty) &&
+              parent[key] != null) {
+            json[key] = parent[key];
+          }
+        }
+      }
+      // 父版本自身也可能没有 clientVersion / jar（原版 json 常见）。
+      // inheritsFrom 指向的就是权威 MC 版本 id，用它兜底，
+      // 避免从子版本 id 里抠到 loader 版本（0.20.1）。
+      if (json['clientVersion'] == null || '${json['clientVersion']}'.isEmpty) {
+        json['clientVersion'] = inheritsFrom;
+      }
+      if (json['jar'] == null || '${json['jar']}'.isEmpty) {
+        json['jar'] = inheritsFrom;
+      }
+    } catch (_) {
+      // 父版本 json 损坏时仍用 inheritsFrom 兜底，交给后续体检判定。
+      if (json['clientVersion'] == null || '${json['clientVersion']}'.isEmpty) {
+        json['clientVersion'] = inheritsFrom;
+      }
+      if (json['jar'] == null || '${json['jar']}'.isEmpty) {
+        json['jar'] = inheritsFrom;
+      }
+    }
+  }
+
   // ---- 加载器识别：先看 id 命名，再看 libraries 坐标 ----
   var loader = 'vanilla';
   var loaderVersion = '';
@@ -338,12 +428,42 @@ String _tailVersion(String id, String marker) {  final i = id.toLowerCase().inde
       .trim();
 }
 
-/// 实例的 mods 目录（版本隔离优先，与 PCL 行为一致）。
-String modsDirFor(String minecraftDir, InstanceInfo inst) {
+/// 实例的 mods 目录。默认沿用历史行为（版本目录已存在 mods 才隔离）；
+/// 显式传 [isolation] 时按 PCL 五档模式决定。
+String modsDirFor(String minecraftDir, InstanceInfo inst, {int? isolation}) {
   final sep = Platform.pathSeparator;
-  final v = Directory('$minecraftDir${sep}versions$sep${inst.id}${sep}mods');
-  if (v.existsSync()) return v.path;
+  if (shouldIsolateVersion(inst, isolation ?? kIsolationAuto)) {
+    return '$minecraftDir${sep}versions$sep${inst.id}${sep}mods';
+  }
   return '$minecraftDir${sep}mods';
+}
+
+/// 游戏中心「实例资源」下载目标：一律落到该实例真正对应的文件夹。
+///
+/// 两套落点逻辑的分界线就在调用方：
+/// - 游戏中心（downloadScope == 'game'）用本函数，只认真实游戏目录
+///   [mcDir] / 实例目录 [instanceDir]，**不读** gameCenterDownloadDir。
+///   老配置可能被误填成资源下载根（downloads），一旦参与决策就会出现
+///   「下载面板显示已安装，模组页/游戏里却看不到」。
+/// - 其他入口用 AppConfig.resourceDownloadRoot()，按系统设置保存。
+///
+/// - [modsDir] 是模组页实际扫描的目录；非空时 Mod 强制对齐它。
+/// - [isolated] 传 shouldIsolateVersion(instance, mode) 的结果，
+///   保证资源包/光影/数据包与 Mod 遵从同一套版本隔离策略。
+String gameInstanceResourceDir({
+  required String mcDir,
+  required String instanceDir,
+  required bool isolated,
+  required String subFolder,
+  required String modsDir,
+}) {
+  if (subFolder == 'mods' && modsDir.trim().isNotEmpty) return modsDir.trim();
+  final game = mcDir.trim();
+  if (game.isEmpty) return '';
+  final sep = Platform.pathSeparator;
+  final instance = instanceDir.trim();
+  if (isolated && instance.isNotEmpty) return '$instance$sep$subFolder';
+  return '$game$sep$subFolder';
 }
 
 /// 游戏中心下载某类资源的默认目录：装进该游戏版本目录。

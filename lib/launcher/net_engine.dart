@@ -87,8 +87,16 @@ class NetProgress {
   final int done;
   final int total;
   final String message;
+  /// 分块完成字节数（分块下载时可用；非分块为 null）。
+  final List<int>? pieces;
 
-  const NetProgress(this.stage, this.done, this.total, this.message);
+  const NetProgress(
+    this.stage,
+    this.done,
+    this.total,
+    this.message, {
+    this.pieces,
+  });
 
   double get ratio => total <= 0 ? 0 : (done / total).clamp(0.0, 1.0);
 }
@@ -125,13 +133,23 @@ class NetFile {
 
   /// 下载并校验。已存在且校验通过时直接返回 false（表示未产生网络下载）。
   ///
-  /// [onProgress] 报字节级进度；[cancel] 返回 true 时抛 [NetCancelled]。
+  /// [onProgress] 报字节级进度；[onPieces] 报分块完成字节数（分块下载时
+  /// 调用；非分块或续传时为空列表）；[cancel] 返回 true 时抛 [NetCancelled]。
   Future<bool> download({
     void Function(NetProgress)? onProgress,
+    void Function(List<int> done)? onPieces,
     bool Function()? cancel,
+    /// 每个数据块到达前的暂停门：await 它即可挂起下载，不中断连接。
+    Future<void> Function()? gate,
+    /// 限速钩子：写入每个 chunk 前按字节数 await，全局限速由共享令牌桶实现。
+    Future<void> Function(int bytes)? throttle,
   }) async {
+    // 最近一次分块明细：有分块下载时报告，供 NetProgress 携带给上层。
+    List<int>? lastPieces;
     void report(String stage, int done, int total, String msg) =>
-        onProgress?.call(NetProgress(stage, done, total, msg));
+        onProgress?.call(
+          NetProgress(stage, done, total, msg, pieces: lastPieces),
+        );
 
     final why = checker.verify(localPath);
     if (why == null) {
@@ -173,7 +191,13 @@ class NetFile {
           // 只有第一次尝试能复用 .part：换源后内容可能不同，不能接着写。
           allowResume: i == 0,
           onProgress: (d, t) => report('下载', d, t, t > 0 ? '$d / $t' : '$d B'),
+          onPieces: (done) {
+            lastPieces = List<int>.from(done);
+            onPieces?.call(done);
+          },
           cancel: cancel,
+          gate: gate,
+          throttle: throttle,
         );
         final bad = checker.verify(localPath);
         if (bad != null) throw Exception('校验失败：$bad');
@@ -184,6 +208,17 @@ class NetFile {
         src.failed = true;
         src.error = e;
         lastError = e;
+        // BMCLAPI 镜像 403：通常是该节点被限流/封禁，后面的 bmclapi 源也大概率
+        // 同样失败，直接熔断跳过，避免每个镜像白等一遍超时。
+        if (isBmclapi403(src.url, e)) {
+          for (final rest in srcs.skip(i + 1)) {
+            if (isBmclapiUrl(rest.url)) {
+              rest.failed = true;
+              rest.error = e;
+            }
+          }
+          report('下载', 0, 1, 'BMCLAPI 镜像拒绝访问，已自动切换官方源');
+        }
         // 换源重试：目标文件不保留；续传数据由下一次尝试决定是否复用。
         try {
           final f = File(localPath);
@@ -199,7 +234,10 @@ class NetFile {
     String outPath,
     FileChecker checker, {
     void Function(int done, int total)? onProgress,
+    void Function(List<int> done)? onPieces,
     bool Function()? cancel,
+    Future<void> Function()? gate,
+    Future<void> Function(int bytes)? throttle,
     bool allowResume = true,
   }) async {
     final client = newHttpClient();
@@ -226,7 +264,10 @@ class NetFile {
           outPath,
           expect,
           onProgress: onProgress,
+          onPieces: onPieces,
           cancel: cancel,
+          gate: gate,
+          throttle: throttle,
         );
       } else {
         await _singleDownload(
@@ -235,6 +276,8 @@ class NetFile {
           outPath,
           expect,
           cancel: cancel,
+          gate: gate,
+          throttle: throttle,
           canResume: rangeOk,
           onProgress: onProgress,
         );
@@ -266,6 +309,8 @@ class NetFile {
     int expect, {
     void Function(int done, int total)? onProgress,
     bool Function()? cancel,
+    Future<void> Function()? gate,
+    Future<void> Function(int bytes)? throttle,
     bool canResume = true,
   }) async {
     final partPath = '$outPath.part';
@@ -295,6 +340,9 @@ class NetFile {
     try {
       await for (final chunk in resp.stream) {
         if (cancel?.call() == true) throw const NetCancelled();
+        if (gate != null) await gate();
+        if (throttle != null) await throttle(chunk.length);
+        if (cancel?.call() == true) throw const NetCancelled();
         sink.add(chunk);
         done += chunk.length;
         onProgress?.call(done, total);
@@ -318,7 +366,10 @@ class NetFile {
     String outPath,
     int size, {
     void Function(int done, int total)? onProgress,
+    void Function(List<int> done)? onPieces,
     bool Function()? cancel,
+    Future<void> Function()? gate,
+    Future<void> Function(int bytes)? throttle,
   }) async {
     // 超过 256 KB 才分块；按 64 KB 粒度决定块数，最多 [pieces] 块。
     final n = size < pieceLimit
@@ -342,6 +393,7 @@ class NetFile {
         } else if (len == to - from + 1) {
           done[idx] = len;
           onProgress?.call(done.fold<int>(0, (a, b) => a + b), size);
+          onPieces?.call(List<int>.from(done));
           return;
         } else {
           start = from + len;
@@ -365,9 +417,13 @@ class NetFile {
       try {
         await for (final chunk in resp.stream) {
           if (cancel?.call() == true) throw const NetCancelled();
+          if (gate != null) await gate();
+          if (throttle != null) await throttle(chunk.length);
+          if (cancel?.call() == true) throw const NetCancelled();
           sink.add(chunk);
           done[idx] += chunk.length;
           onProgress?.call(done.fold<int>(0, (a, b) => a + b), size);
+          onPieces?.call(List<int>.from(done));
         }
       } finally {
         await sink.close();
@@ -387,6 +443,11 @@ class NetFile {
     await Future.wait(lanes);
     if (errors.isNotEmpty) throw errors.first;
     if (cancel?.call() == true) throw const NetCancelled();
+
+    // 各 lane 完成时点不同，最后一块收尾后补一次全量分块上报，
+    // 避免上层拿到的 pieces 停留在「还差一个块」的快照。
+    onPieces?.call(List<int>.from(done));
+    onProgress?.call(size, size);
 
     // 按序合并到 .part，再原子改名。
     final merged = File('$outPath.part');
@@ -408,6 +469,16 @@ class NetFile {
     }
   }
 }
+
+/// 是否为 BMCLAPI 镜像 URL（含 bangbang93 / bmclapi 域名）。
+bool isBmclapiUrl(String url) {
+  final u = url.toLowerCase();
+  return u.contains('bmclapi') || u.contains('bangbang93.com');
+}
+
+/// 是否是一次 BMCLAPI 403 失败：源是 bmclapi 且错误里含 403。
+bool isBmclapi403(String url, Object error) =>
+    isBmclapiUrl(url) && error.toString().contains('403');
 
 /// PCL 的 DlSource* 系列：把一个官方 URL 展开成候选源数组。
 ///
@@ -472,9 +543,19 @@ class DlSources {
     return isLoader ? [maven, libraries] : [maven, libraries, original];
   }
 
+  /// Mod 下载源：CurseForge CDN 走国内镜像 mod.mcimirror.top，原址兜底。
+  ///
+  /// Modrinth CDN（cdn.modrinth.com）暂无可靠的国内 mod 镜像，
+  /// 保留原址直连——避免瞎编域名导致下载失败。PCL 的 DlSourceModGet
+  /// 同样只对 forgecdn 做镜像改写。
+  static const _modMirror = 'https://mod.mcimirror.top';
+
   static List<String> mod(String original) {
-    // PCL 的 DlSourceModGet 当前直接返回原址；保留镜像改写作为可选。
-    return [original];
+    final mirrored = original
+        .replaceFirst('https://edge.forgecdn.net', _modMirror)
+        .replaceFirst('https://media.forgecdn.net', _modMirror)
+        .replaceFirst('https://mediafilez.forgecdn.net', _modMirror);
+    return mirrored == original ? [original] : [mirrored, original];
   }
 
   static String _rewrite(String url, Map<String, String> map) {
@@ -507,6 +588,19 @@ class NetTask {
     int concurrency = 6,
     void Function(NetProgress)? onProgress,
     bool Function()? cancel,
+    /// 逐文件进度（下载管理页按文件登记用）；[index] 对应 [files] 下标。
+    void Function(int index, NetProgress p)? onFileProgress,
+    /// 逐文件分块明细（[index] 对应 [files] 下标；[done] 为各块完成字节数，
+    /// 非分块下载时为空列表）。分块可视化用。
+    void Function(int index, List<int> done)? onFilePieces,
+    /// 单文件完成；[skipped] 为 true 表示本地文件已存在且校验通过。
+    void Function(int index, bool skipped)? onFileDone,
+    /// 单文件失败（取消除外，取消由外层 cancel 判断）。
+    void Function(int index, Object error)? onFileFailed,
+    /// 按文件下标取暂停门；不传则不支持单文件暂停。
+    Future<void> Function(int index)? gate,
+    /// 全局限速钩子，透传给每个 [NetFile.download]。
+    Future<void> Function(int bytes)? throttle,
   }) async {
     var next = 0;
     final total = files.length;
@@ -540,16 +634,21 @@ class NetTask {
         if (i >= total) return;
         try {
           final f = files[i];
-          await f.download(
+          final skipped = !(await f.download(
             onProgress: (p) {
               if (p.stage == '下载') {
                 reportFile(i, p.done, p.total > 0 ? p.total : sizes[i]);
               }
+              onFileProgress?.call(i, p);
             },
+            onPieces: (done) => onFilePieces?.call(i, done),
             cancel: () => _cancelled || (cancel?.call() ?? false),
-          );
+            gate: gate == null ? null : () => gate(i),
+            throttle: throttle,
+          ));
           // 成功或已有文件：按真实大小计入，忽略引擎内部的 1/1 占位进度。
           reportFile(i, sizes[i], sizes[i]);
+          onFileDone?.call(i, skipped);
           _doneFiles++;
         } catch (e) {
           if (e is NetCancelled) {
@@ -558,6 +657,7 @@ class NetTask {
           }
           _failed++;
           _failedFiles.add(files[i].localPath);
+          onFileFailed?.call(i, e);
         }
       }
     }

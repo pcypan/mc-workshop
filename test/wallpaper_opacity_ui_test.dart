@@ -41,10 +41,21 @@ void main() {
       ),
     ));
     await tester.pump();
-    // 「外观」区块在长列表靠后位置，滚动直到滑块进入视口。
+    // 「外观」区块在长列表靠后位置：逐段滚动直到滑块本体进入视口。
+    // 只看「壁纸透明度」文字不够：新增配色色块后文字先于滑块露出，
+    // 过早停会让后续 tap 落到视口外，误判为未写盘。
+    final sliderKey = const Key('settings_wallpaper_opacity');
+    final view = tester.view.physicalSize / tester.view.devicePixelRatio;
     for (var i = 0; i < 40; i++) {
-      if (find.text('壁纸透明度').evaluate().isNotEmpty) break;
-      await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+      final finder = find.byKey(sliderKey);
+      if (finder.evaluate().isNotEmpty) {
+        final box = tester.renderObject<RenderBox>(finder);
+        final topLeft = box.localToGlobal(Offset.zero);
+        if (topLeft.dy >= 0 && topLeft.dy + box.size.height <= view.height) {
+          break;
+        }
+      }
+      await tester.drag(find.byType(ListView).first, const Offset(0, -300));
       await tester.pump();
     }
   }
@@ -54,7 +65,9 @@ void main() {
     await pumpSettings(tester);
 
     expect(find.text('壁纸透明度'), findsOneWidget);
-    final slider = tester.widget<Slider>(find.byType(Slider).last);
+    final slider = tester.widget<Slider>(
+      find.byKey(const Key('settings_wallpaper_opacity')),
+    );
     expect(slider.onChanged, isNull, reason: '无壁纸时不应能调透明度');
   });
 
@@ -64,7 +77,7 @@ void main() {
     await pumpSettings(tester);
 
     expect(find.text('壁纸透明度'), findsOneWidget);
-    final sliderFinder = find.byType(Slider).last;
+    final sliderFinder = find.byKey(const Key('settings_wallpaper_opacity'));
     final slider = tester.widget<Slider>(sliderFinder);
     expect(slider.onChanged, isNotNull);
     expect(slider.value, closeTo(0.18, 1e-9)); // 默认保持历史外观

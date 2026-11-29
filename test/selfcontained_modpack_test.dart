@@ -127,6 +127,53 @@ void main() {
       expect(req.loader, 'neoforge');
       expect(req.loaderVersion, '47.1.3');
     });
+
+    test('识别一级目录下的 MCBBS packmeta 与 Forge 版本', () {
+      final p = '${tmp.path}${sep}mcbbs.zip';
+      _writeZip(p, {
+        'pack/mcbbs.packmeta': utf8.encode(jsonEncode({
+          'manifest': {'name': 'MCBBS Pack', 'mcVersion': '1.12.2'},
+          'launchInfo': {'loader': 'forge-14.23.5.2855'},
+        })),
+      });
+      final req = readPackRequirement(p);
+      expect(req.name, 'MCBBS Pack');
+      expect(req.mcVersion, '1.12.2');
+      expect(req.loader, 'forge');
+      expect(req.loaderVersion, '14.23.5.2855');
+    });
+
+    test('识别 MultiMC / Prism 的 mmc-pack.json 组件', () {
+      final p = '${tmp.path}${sep}mmc.zip';
+      _writeZip(p, {
+        'mmc-pack.json': utf8.encode(jsonEncode({
+          'components': [
+            {'uid': 'net.minecraft', 'version': '1.20.1'},
+            {'uid': 'net.fabricmc.fabric-loader', 'version': '0.14.21'},
+          ],
+        })),
+      });
+      final req = readPackRequirement(p);
+      expect(req.mcVersion, '1.20.1');
+      expect(req.loader, 'fabric');
+      expect(req.loaderVersion, '0.14.21');
+    });
+
+    test('识别 HMCL modpack.json 并从版本 id 提取 Forge', () {
+      final p = '${tmp.path}${sep}hmcl.zip';
+      _writeZip(p, {
+        'modpack.json': utf8.encode(jsonEncode({
+          'name': 'HMCL Pack',
+          'minecraft': '1.16.5',
+          'version': {'id': '1.16.5-forge-36.2.39'},
+        })),
+      });
+      final req = readPackRequirement(p);
+      expect(req.name, 'HMCL Pack');
+      expect(req.mcVersion, '1.16.5');
+      expect(req.loader, 'forge');
+      expect(req.loaderVersion, '36.2.39');
+    });
   });
 
   group('safePackFolderName', () {

@@ -1,0 +1,582 @@
+/// 多供应商图像生成服务（文生图 / 图生图）。
+///
+/// 统一入参 [ImageApiConfig] + 文本提示词（+ 可选参考图），统一出参 PNG 字节。
+/// 支持四家：硅基流动、智谱 GLM、通义万相（百炼）、OpenAI。
+/// HTTP 客户端走 [newHttpClient]，测试可注入 MockClient，无需真实联网。
+///
+/// 各供应商差异：
+/// - 硅基流动 / 智谱：同步接口，响应里是图片 URL（临时，需立刻下载）。
+/// - 通义万相：异步任务制，先拿 task_id 再轮询，响应在 output.results[].image_url。
+/// - OpenAI：同步，gpt-image-1 默认返回 b64_json。
+/// 图生图：硅基流动用 image=base64 data URI；OpenAI 用 /images/edits multipart；
+/// 通义万相用 wanx2.1-i2i-turbo + image_url；智谱 CogView 不支持编辑，给出提示。
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+
+import 'http_client.dart' show newHttpClient;
+
+/// 图像 API 供应商预设。id 稳定持久化，模型名用户可覆盖。
+class ImageApiPreset {
+  final String id;
+  final String label;
+  final String baseUrl;
+  final String t2iModel;
+  final String i2iModel;
+  final String note;
+
+  const ImageApiPreset({
+    required this.id,
+    required this.label,
+    required this.baseUrl,
+    required this.t2iModel,
+    required this.i2iModel,
+    this.note = '',
+  });
+}
+
+const List<ImageApiPreset> kImageApiPresets = [
+  ImageApiPreset(
+    id: 'siliconflow',
+    label: '硅基流动（推荐）',
+    baseUrl: 'https://api.siliconflow.cn/v1',
+    t2iModel: 'Kwai-Kolors/Kolors',
+    i2iModel: 'Qwen/Qwen-Image-Edit-2509',
+    note: '国内直连快，图生图用 Qwen-Image-Edit。生成图 URL 仅 1 小时有效，服务会立即下载。',
+  ),
+  ImageApiPreset(
+    id: 'zhipu',
+    label: '智谱 GLM（CogView 免费）',
+    baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    t2iModel: 'cogview-3-flash',
+    i2iModel: '',
+    note: 'cogview-3-flash 免费；CogView 不支持图生图，图生图请切换硅基流动。',
+  ),
+  ImageApiPreset(
+    id: 'dashscope',
+    label: '通义万相（阿里百炼）',
+    baseUrl: 'https://dashscope.aliyuncs.com/api/v1',
+    t2iModel: 'wanx2.1-t2i-turbo',
+    i2iModel: 'wanx2.1-i2i-turbo',
+    note: '异步任务制，出图稍慢；图生图参考图会以内联 base64 提交。',
+  ),
+  ImageApiPreset(
+    id: 'openai',
+    label: 'OpenAI',
+    baseUrl: 'https://api.openai.com/v1',
+    t2iModel: 'gpt-image-1',
+    i2iModel: 'gpt-image-1',
+    note: '需可访问 OpenAI；gpt-image-1 返回 base64，无需二次下载。',
+  ),
+];
+
+ImageApiPreset? imagePresetById(String id) {
+  for (final p in kImageApiPresets) {
+    if (p.id == id) return p;
+  }
+  return null;
+}
+
+/// 图像 API 运行时配置（不含敏感 Key 之外的东西；Key 由凭据库注入）。
+class ImageApiConfig {
+  final String provider;
+  final String baseUrl;
+  final String t2iModel;
+  final String i2iModel;
+  final String apiKey;
+
+  const ImageApiConfig({
+    required this.provider,
+    required this.baseUrl,
+    required this.t2iModel,
+    required this.i2iModel,
+    required this.apiKey,
+  });
+
+  ImageApiConfig copyWith({
+    String? provider,
+    String? baseUrl,
+    String? t2iModel,
+    String? i2iModel,
+    String? apiKey,
+  }) =>
+      ImageApiConfig(
+        provider: provider ?? this.provider,
+        baseUrl: baseUrl ?? this.baseUrl,
+        t2iModel: t2iModel ?? this.t2iModel,
+        i2iModel: i2iModel ?? this.i2iModel,
+        apiKey: apiKey ?? this.apiKey,
+      );
+
+  bool get configured =>
+      apiKey.trim().isNotEmpty && baseUrl.trim().isNotEmpty;
+
+  ImageApiPreset? get preset => imagePresetById(provider);
+
+  /// 应用预设但保留用户已填的 Key。
+  ImageApiConfig applyPreset(String id) {
+    final p = imagePresetById(id);
+    if (p == null) return this;
+    return copyWith(
+      provider: id,
+      baseUrl: p.baseUrl,
+      t2iModel: p.t2iModel,
+      i2iModel: p.i2iModel,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'provider': provider,
+        'baseUrl': baseUrl,
+        't2iModel': t2iModel,
+        'i2iModel': i2iModel,
+      };
+
+  factory ImageApiConfig.fromJson(Map<String, dynamic> d, String apiKey) {
+    final id = d['provider'] is String ? d['provider'] as String : 'siliconflow';
+    final preset = imagePresetById(id);
+    String str(String key, String def) =>
+        d[key] is String && (d[key] as String).trim().isNotEmpty
+            ? d[key] as String
+            : def;
+    return ImageApiConfig(
+      provider: preset != null ? id : (id.isEmpty ? 'custom' : id),
+      baseUrl: str('baseUrl', preset?.baseUrl ?? ''),
+      t2iModel: str('t2iModel', preset?.t2iModel ?? ''),
+      i2iModel: str('i2iModel', preset?.i2iModel ?? ''),
+      apiKey: apiKey,
+    );
+  }
+}
+
+/// 图像生成异常，带用户可读消息。
+class ImageApiException implements Exception {
+  final String message;
+  const ImageApiException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// 统一图像生成客户端。
+class ImageApiClient {
+  ImageApiClient({
+    http.Client? client,
+    this.timeout = const Duration(seconds: 180),
+    this.pollInterval = const Duration(seconds: 2),
+    this.maxPolls = 40,
+  }) : _client = client ?? newHttpClient();
+
+  final http.Client _client;
+  final Duration timeout;
+  final Duration pollInterval;
+  final int maxPolls;
+
+  /// 文生图：返回 PNG 字节。
+  Future<Uint8List> textToImage(
+    ImageApiConfig cfg,
+    String prompt, {
+    String negativePrompt = '',
+  }) async {
+    _validate(cfg, prompt);
+    final base = cfg.baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    switch (cfg.provider) {
+      case 'dashscope':
+        return _dashscopeGenerate(cfg, base, prompt, isEdit: false, source: null);
+      case 'openai':
+        return _openAiGenerate(cfg, base, prompt);
+      case 'zhipu':
+        return _zhipuGenerate(cfg, base, prompt);
+      default:
+        return _openAiStyleGenerate(
+          cfg,
+          base,
+          prompt,
+          negativePrompt: negativePrompt,
+        );
+    }
+  }
+
+  /// 图生图：返回 PNG 字节。
+  Future<Uint8List> imageToImage(
+    ImageApiConfig cfg,
+    String prompt,
+    Uint8List source, {
+    String negativePrompt = '',
+  }) async {
+    _validate(cfg, prompt);
+    if (cfg.provider == 'zhipu') {
+      throw const ImageApiException(
+        '智谱 CogView 暂不支持图生图，请在设置里切换到硅基流动或通义万相。',
+      );
+    }
+    final base = cfg.baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
+    switch (cfg.provider) {
+      case 'dashscope':
+        return _dashscopeGenerate(cfg, base, prompt,
+            isEdit: true, source: source);
+      case 'openai':
+        return _openAiEdit(cfg, base, prompt, source);
+      default:
+        return _openAiStyleGenerate(
+          cfg,
+          base,
+          prompt,
+          negativePrompt: negativePrompt,
+          source: source,
+        );
+    }
+  }
+
+  void _validate(ImageApiConfig cfg, String prompt) {
+    if (!cfg.configured) {
+      throw const ImageApiException('图像 API 未配置：请在皮肤生成器设置里填 API Key 和接口地址。');
+    }
+    if (prompt.trim().isEmpty) {
+      throw const ImageApiException('提示词不能为空。');
+    }
+  }
+
+  Map<String, String> _headers(ImageApiConfig cfg) => {
+        'Authorization': 'Bearer ${cfg.apiKey.trim()}',
+        'Content-Type': 'application/json',
+      };
+
+  /// 硅基流动 / 自定义 OpenAI 兼容接口（images/generations）。
+  Future<Uint8List> _openAiStyleGenerate(
+    ImageApiConfig cfg,
+    String base,
+    String prompt, {
+    String negativePrompt = '',
+    Uint8List? source,
+  }) async {
+    final isEdit = source != null;
+    final model = isEdit
+        ? (cfg.i2iModel.trim().isEmpty ? cfg.t2iModel : cfg.i2iModel.trim())
+        : cfg.t2iModel;
+    final body = <String, dynamic>{
+      'model': model,
+      'prompt': prompt,
+      'image_size': '1024x1024',
+    };
+    if (negativePrompt.trim().isNotEmpty &&
+        !model.contains('Qwen-Image-Edit')) {
+      body['negative_prompt'] = negativePrompt;
+    }
+    if (isEdit) {
+      // 硅基流动 image 字段接受 base64 data URI 或 URL。
+      body['image'] =
+          'data:image/png;base64,${base64Encode(source)}';
+    }
+    final resp = await _postJson(
+      '$base/images/generations',
+      _headers(cfg),
+      body,
+    );
+    final map = _jsonMap(resp.body);
+    _throwIfApiError(map);
+    final url = _pickUrl(map);
+    if (url == null) {
+      // 少数兼容实现直接返回 b64。
+      final b64 = _pickB64(map);
+      if (b64 != null) return _decodeBase64Image(b64);
+      throw ImageApiException('接口未返回图片地址：$resp.body');
+    }
+    return _download(url);
+  }
+
+  /// 智谱 CogView（images/generations，响应 data[].url）。
+  Future<Uint8List> _zhipuGenerate(
+    ImageApiConfig cfg,
+    String base,
+    String prompt,
+  ) async {
+    final body = <String, dynamic>{
+      'model': cfg.t2iModel,
+      'prompt': prompt,
+      'n': 1,
+      'size': '1024x1024',
+    };
+    final resp = await _postJson(
+      '$base/images/generations',
+      _headers(cfg),
+      body,
+    );
+    final map = _jsonMap(resp.body);
+    _throwIfApiError(map);
+    final url = _pickUrl(map);
+    if (url == null) {
+      final b64 = _pickB64(map);
+      if (b64 != null) return _decodeBase64Image(b64);
+      throw ImageApiException('智谱接口未返回图片地址：$resp.body');
+    }
+    return _download(url);
+  }
+
+  /// OpenAI images/generations（gpt-image-1 默认返回 b64_json）。
+  Future<Uint8List> _openAiGenerate(
+    ImageApiConfig cfg,
+    String base,
+    String prompt,
+  ) async {
+    final body = <String, dynamic>{
+      'model': cfg.t2iModel,
+      'prompt': prompt,
+      'n': 1,
+      'size': '1024x1024',
+    };
+    final resp = await _postJson(
+      '$base/images/generations',
+      _headers(cfg),
+      body,
+    );
+    return _extractOpenAiImage(resp.body);
+  }
+
+  /// OpenAI images/edits（multipart，参考图作为 file）。
+  Future<Uint8List> _openAiEdit(
+    ImageApiConfig cfg,
+    String base,
+    String prompt,
+    Uint8List source,
+  ) async {
+    final req = http.MultipartRequest(
+      'POST',
+      Uri.parse('$base/images/edits'),
+    );
+    req.headers['Authorization'] = 'Bearer ${cfg.apiKey.trim()}';
+    req.fields['model'] = cfg.i2iModel.trim().isEmpty
+        ? cfg.t2iModel
+        : cfg.i2iModel.trim();
+    req.fields['prompt'] = prompt;
+    req.fields['n'] = '1';
+    req.fields['size'] = '1024x1024';
+    req.files.add(
+      http.MultipartFile.fromBytes(
+        'image',
+        source,
+        filename: 'reference.png',
+      ),
+    );
+    final streamed = await req.send().timeout(timeout);
+    final resp = await http.Response.fromStream(streamed);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw ImageApiException(
+        'OpenAI 图生图失败（${resp.statusCode}）：${_errorText(resp.body)}',
+      );
+    }
+    return _extractOpenAiImage(resp.body);
+  }
+
+  /// 通义万相（百炼）：异步任务 + 轮询。文生图 / 图生图共用。
+  Future<Uint8List> _dashscopeGenerate(
+    ImageApiConfig cfg,
+    String base,
+    String prompt, {
+    required bool isEdit,
+    Uint8List? source,
+  }) async {
+    final model = isEdit ? cfg.i2iModel : cfg.t2iModel;
+    if (model.trim().isEmpty) {
+      throw const ImageApiException('未配置通义万相图生图模型。');
+    }
+    final input = <String, dynamic>{'prompt': prompt};
+    if (isEdit && source != null) {
+      input['image_url'] =
+          'data:image/png;base64,${base64Encode(source)}';
+    }
+    final body = <String, dynamic>{
+      'model': model,
+      'input': input,
+      'parameters': {'size': '1024x1024', 'n': 1},
+    };
+    final headers = _headers(cfg);
+    headers['X-DashScope-Async'] = 'enable';
+    final resp = await _postJson(
+      '$base/services/aigc/image-generation/generation',
+      headers,
+      body,
+    );
+    final map = _jsonMap(resp.body);
+    _throwIfApiError(map);
+    final output = map['output'];
+    final taskId = output is Map ? output['task_id'] : null;
+    if (taskId is! String || taskId.isEmpty) {
+      throw ImageApiException('通义万相未返回 task_id：$resp.body');
+    }
+
+    for (var i = 0; i < maxPolls; i++) {
+      await Future<void>.delayed(pollInterval);
+      final poll = await _client
+          .get(
+            Uri.parse('$base/tasks/$taskId'),
+            headers: {'Authorization': 'Bearer ${cfg.apiKey.trim()}'},
+          )
+          .timeout(timeout);
+      final pm = _jsonMap(poll.body);
+      _throwIfApiError(pm);
+      final po = pm['output'];
+      if (po is Map) {
+        final status = po['task_status'];
+        if (status == 'SUCCEEDED') {
+          final results = po['results'];
+          if (results is List) {
+            for (final r in results) {
+              final url = r is Map ? r['image_url'] : null;
+              if (url is String && url.isNotEmpty) return _download(url);
+            }
+          }
+          throw ImageApiException('通义万相任务完成但无图片：$poll.body');
+        }
+        if (status == 'FAILED' || status == 'CANCELLED') {
+          throw ImageApiException('通义万相任务失败：$poll.body');
+        }
+      }
+    }
+    throw const ImageApiException('通义万相出图超时，请稍后重试。');
+  }
+
+  Future<http.Response> _postJson(
+    String url,
+    Map<String, String> headers,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _client
+        .post(
+          Uri.parse(url),
+          headers: headers,
+          body: jsonEncode(body),
+        )
+        .timeout(timeout);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw ImageApiException(
+        '图像接口失败（${resp.statusCode}）：${_errorText(resp.body)}',
+      );
+    }
+    return resp;
+  }
+
+  Future<Uint8List> _download(String url) async {
+    final resp = await _client.get(Uri.parse(url)).timeout(timeout);
+    if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      throw ImageApiException('下载生成图片失败（${resp.statusCode}）');
+    }
+    final bytes = resp.bodyBytes;
+    if (bytes.length < 24 ||
+        bytes[0] != 0x89 ||
+        bytes[1] != 0x50 ||
+        bytes[2] != 0x4E ||
+        bytes[3] != 0x47) {
+      throw const ImageApiException('接口返回的不是有效 PNG 图片。');
+    }
+    return Uint8List.fromList(bytes);
+  }
+
+  Future<Uint8List> _extractOpenAiImage(String body) async {
+    final map = _jsonMap(body);
+    _throwIfApiError(map);
+    final data = map['data'];
+    if (data is! List || data.isEmpty) {
+      throw ImageApiException('OpenAI 接口未返回图片：$body');
+    }
+    final first = data.first;
+    if (first is Map) {
+      final b64 = first['b64_json'];
+      if (b64 is String && b64.isNotEmpty) return _decodeBase64Image(b64);
+      final url = first['url'];
+      if (url is String && url.isNotEmpty) return _download(url);
+    }
+    throw ImageApiException('OpenAI 图片字段无法识别：$body');
+  }
+
+  Uint8List _decodeBase64Image(String b64) {
+    try {
+      final bytes = base64Decode(b64);
+      if (bytes.length < 24 || bytes[0] != 0x89 || bytes[1] != 0x50) {
+        throw const ImageApiException('接口返回的 base64 不是有效 PNG。');
+      }
+      return Uint8List.fromList(bytes);
+    } on FormatException {
+      throw const ImageApiException('接口返回的 base64 解码失败。');
+    }
+  }
+
+  Map<String, dynamic> _jsonMap(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) return decoded;
+      throw ImageApiException('接口响应不是 JSON 对象：$body');
+    } on FormatException {
+      throw ImageApiException('接口响应不是合法 JSON：$body');
+    }
+  }
+
+  void _throwIfApiError(Map<String, dynamic> map) {
+    final error = map['error'];
+    if (error != null) {
+      final msg = error is Map
+          ? (error['message'] ?? error.toString())
+          : error.toString();
+      throw ImageApiException('接口错误：$msg');
+    }
+    final code = map['code'];
+    final message = map['message'];
+    if (code != null && message != null && code != 200) {
+      throw ImageApiException('接口错误（$code）：$message');
+    }
+  }
+
+  String? _pickUrl(Map<String, dynamic> map) {
+    for (final key in ['images', 'data', 'results']) {
+      final list = map[key];
+      if (list is List && list.isNotEmpty) {
+        final first = list.first;
+        if (first is Map) {
+          for (final k in ['url', 'image_url']) {
+            final v = first[k];
+            if (v is String && v.isNotEmpty) return v;
+          }
+        }
+      }
+    }
+    final output = map['output'];
+    if (output is Map) {
+      final results = output['results'];
+      if (results is List && results.isNotEmpty) {
+        final first = results.first;
+        if (first is Map && first['image_url'] is String) {
+          return first['image_url'] as String;
+        }
+      }
+    }
+    return null;
+  }
+
+  String? _pickB64(Map<String, dynamic> map) {
+    for (final key in ['images', 'data']) {
+      final list = map[key];
+      if (list is List && list.isNotEmpty) {
+        final first = list.first;
+        if (first is Map && first['b64_json'] is String) {
+          return first['b64_json'] as String;
+        }
+      }
+    }
+    return null;
+  }
+
+  String _errorText(String body) {
+    try {
+      final m = jsonDecode(body);
+      if (m is Map) {
+        final e = m['error'];
+        if (e is Map && e['message'] is String) return e['message'] as String;
+        if (m['message'] is String) return m['message'] as String;
+      }
+    } catch (_) {}
+    return body.length > 200 ? body.substring(0, 200) : body;
+  }
+}

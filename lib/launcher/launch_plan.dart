@@ -15,7 +15,7 @@ import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 
 import 'java_runtime.dart' show recommendedJavaMajor;
-import 'multiplayer.dart' show joinGameArgs;
+import 'multiplayer.dart' show joinGameArgs, supportsQuickPlay;
 import 'version_meta.dart';
 
 /// 用户可调的启动设置（持久化在 launcher.json 里）。
@@ -26,28 +26,48 @@ class LaunchSettings {
   final String javaPath;
   final int maxMemoryMb;
   final int minMemoryMb;
+  /// 版本 json 自带 JVM 参数之前插入的用户参数（PCL 的「JVM 参数头」）。
+  final List<String> jvmArgsHead;
+  /// 版本 json 自带 JVM 参数之后插入的用户参数（PCL 的「JVM 参数尾」）。
   final List<String> jvmArgs;
   final List<String> gameArgs;
   final int width;
   final int height;
   final bool fullscreen;
+  /// 隔离后的游戏目录（PCL 的 game_directory），留空 = 用 minecraftDir。
+  final String gameDirectory;
   final bool demo;
   final OsContext os;
   /// 一键加入的服务器地址（host[:port]）。非空时追加 quickPlay / server 参数。
   final String joinAddress;
+  /// 实际使用的 Java 主版本，用于自动 GC / Log4j 参数决策。0 = 未知。
+  final int javaMajor;
+  /// natives 解压目录的会话后缀：多开时不同会话写不同目录，避免并发覆盖。
+  final String nativesTag;
+  /// 离线皮肤：authlib-injector jar 绝对路径（空 = 不启用皮肤注入）。
+  /// 仅运行时传入，不落 config.json。
+  final String skinJarPath;
+  /// 离线皮肤：本地 Yggdrasil API root（如 http://127.0.0.1:12345）。
+  final String skinApiRoot;
 
   const LaunchSettings({
     required this.minecraftDir,
     required this.versionId,
     this.username = 'Steve',
     this.javaPath = '',
+    this.javaMajor = 0,
+    this.nativesTag = '',
+    this.skinJarPath = '',
+    this.skinApiRoot = '',
     this.maxMemoryMb = 4096,
     this.minMemoryMb = 512,
+    this.jvmArgsHead = const [],
     this.jvmArgs = const [],
     this.gameArgs = const [],
     this.width = 1280,
     this.height = 720,
     this.fullscreen = false,
+    this.gameDirectory = '',
     this.demo = false,
     this.os = OsContext.windows,
     this.joinAddress = '',
@@ -135,6 +155,43 @@ List<String> splitArgs(String raw) {
   return out;
 }
 
+/// 需要保留重复的参数：这些参数在版本 json 与用户参数里同时出现时
+/// 各自有独立含义，不能简单去重（例如 --tweakClass 可能声明多个）。
+const Set<String> kKeepAllArgs = {
+  '--tweakClass',
+  '-cp',
+  '-classpath',
+  '-Djava.library.path',
+  // 新式 Forge/NeoForge 的 version json 会多次声明这两个 flag，每次带不同的
+  // 模块/包值（如 java.base/java.util.jar=... 与 java.base/java.lang.invoke=...）。
+  // 它们是「可重复」的 JVM 选项：必须连同各自的值一起保留。若按普通参数去重，
+  // 第二个 flag 会被删掉而其值残留成孤儿参数，Java 会把这个值当成主类名加载，
+  // 抛出 ClassNotFoundException（等价无尽机械 1.18.2 整合包实机崩溃即此因）。
+  '--add-opens',
+  '--add-exports',
+};
+
+/// 参数去重：保留首次出现，去掉后续完全相同的项。
+/// 对带值的参数（`-Xmx4G`、`--tweakClass x`）按整条字符串比较，
+/// 不按 flag 名比较，避免误删合法的多值参数。
+List<String> dedupArgs(
+  List<String> args, {
+  Set<String> keepAll = kKeepAllArgs,
+}) {
+  final seen = <String>{};
+  final out = <String>[];
+  for (final a in args) {
+    // 提取 flag 名（以空格分隔的第一段）用于「保留全部」判断。
+    final flag = a.trimLeft().split(RegExp(r'\s+')).first;
+    if (keepAll.contains(flag)) {
+      out.add(a);
+      continue;
+    }
+    if (seen.add(a)) out.add(a);
+  }
+  return out;
+}
+
 /// 构建启动计划。[checkFiles] 为 true 时校验磁盘上文件是否存在。
 LaunchPlan buildLaunchPlan(
   LaunchSettings s, {
@@ -142,22 +199,29 @@ LaunchPlan buildLaunchPlan(
 }) {
   final sep = Platform.pathSeparator;
   final mcDir = s.minecraftDir;
+  final gameDir = s.gameDirectory.isNotEmpty ? s.gameDirectory : mcDir;
   final versionsDir = '$mcDir${sep}versions';
   final libraryDir = '$mcDir${sep}libraries';
   final assetsDir = '$mcDir${sep}assets';
   final instanceDir = '$versionsDir$sep${s.versionId}';
-  final nativesDir = '$instanceDir${sep}natives';
+  // 多开时给 natives 目录加会话后缀，避免多个游戏进程同时解压覆盖同一批 .dll。
+  final nativesDir = '$instanceDir${sep}natives'
+      '${s.nativesTag.isEmpty ? '' : '_${s.nativesTag}'}';
 
   final warnings = <String>[];
   final missing = <String>[];
   final meta = VersionMeta.load(versionsDir, s.versionId, warnings: warnings);
 
+  final gameVersion =
+      meta.clientVersion ?? (meta.id.isEmpty ? s.versionId : meta.id);
+  final quickPlayOk = supportsQuickPlay(gameVersion);
+  final joining = s.joinAddress.trim().isNotEmpty;
   final features = <String, bool>{
     'is_demo_user': s.demo,
     'has_custom_resolution': s.width > 0 && s.height > 0,
-    'has_quick_plays_support': false,
+    'has_quick_plays_support': quickPlayOk,
     'is_quick_play_singleplayer': false,
-    'is_quick_play_multiplayer': false,
+    'is_quick_play_multiplayer': joining && quickPlayOk,
     'is_quick_play_realms': false,
   };
 
@@ -232,7 +296,7 @@ LaunchPlan buildLaunchPlan(
     'user_properties': '{}',
     'version_name': meta.id.isEmpty ? s.versionId : meta.id,
     'version_type': meta.type,
-    'game_directory': mcDir,
+    'game_directory': gameDir,
     'game_assets': assetsDir,
     'assets_root': assetsDir,
     'assets_index_name': assetIndexId,
@@ -244,9 +308,13 @@ LaunchPlan buildLaunchPlan(
     'launcher_version': '1.0.0',
     'resolution_width': '${s.width}',
     'resolution_height': '${s.height}',
-    'quickPlayPath': '',
+    // quickPlay 占位符：官方 arg 在 features 命中时才展开，这里填真实值。
+    'quickPlayPath': joining
+        ? '$gameDir${Platform.pathSeparator}quickplay'
+            '${Platform.pathSeparator}current.json'
+        : '',
     'quickPlaySingleplayer': '',
-    'quickPlayMultiplayer': '',
+    'quickPlayMultiplayer': joining && quickPlayOk ? s.joinAddress.trim() : '',
     'quickPlayRealms': '',
   };
 
@@ -272,6 +340,42 @@ LaunchPlan buildLaunchPlan(
     '-Dstdout.encoding=UTF-8',
     '-Dstderr.encoding=UTF-8',
   ]);
+  // 自动 GC：Java 8 默认 Parallel GC，大内存下卡顿明显，补 G1；
+  // Java 9+ 默认已是 G1，不再插入；用户自定义 GC 参数时不干预。
+  if (s.javaMajor == 8) {
+    final userJvm = [
+      for (final h in s.jvmArgsHead) ...splitArgs(h),
+      for (final t in s.jvmArgs) ...splitArgs(t),
+    ].join(' ');
+    if (!userJvm.contains('-XX:+Use') && !userJvm.contains('UseG1GC')) {
+      jvm.add('-XX:+UseG1GC');
+    }
+  }
+  // Log4j 配置：版本 json 的 logging client 声明了 argument 时补进 JVM 参数，
+  // 避免 1.7+ 日志配置缺失导致的 log4j 报错（已存在则不重复插）。
+  final logArg = meta.loggingClient?['argument'];
+  if (logArg is String && logArg.isNotEmpty) {
+    final v = subst(logArg);
+    if (!jvm.join(' ').contains('-Dlog4j.configurationFile')) {
+      jvm.add(v);
+    }
+  }
+  // 离线皮肤：authlib-injector 作为 -javaagent 必须在主类之前、且尽量靠前。
+  // 用 insertAll 放在参数头之前；-javaagent 与 -D 参数都不在 kKeepAllArgs 的去重集合里，
+  // 但它们的值互不相同，dedupArgs 按整条字符串比较不会误删。
+  if (s.skinJarPath.isNotEmpty && s.skinApiRoot.isNotEmpty) {
+    final jar = s.skinJarPath.contains(' ')
+        ? '"${s.skinJarPath}"'
+        : s.skinJarPath;
+    jvm.insertAll(0, [
+      '-javaagent:$jar=${s.skinApiRoot}',
+      '-Dauthlibinjector.side=client',
+    ]);
+  }
+  // PCL 语义：参数头在版本 json 自带参数之前，参数尾在之后。
+  for (final extra in s.jvmArgsHead) {
+    jvm.addAll(splitArgs(extra).map(subst));
+  }
   if (meta.jvmArgs.isEmpty) {
     // 旧版（≤1.12）json 没有 arguments.jvm，启动器要自己拼。
     jvm.addAll([
@@ -331,12 +435,17 @@ LaunchPlan buildLaunchPlan(
   final mainClass = meta.mainClass ?? 'net.minecraft.client.main.Main';
   if (meta.mainClass == null) warnings.add('版本 json 没有 mainClass，按原版默认值猜测');
 
+  // 参数流水线最后一步：去重。classpath / natives 前面已单独保序去重，
+  // 这里处理 JVM / 游戏参数里因版本继承 + 用户参数叠加产生的重复项。
+  final finalJvm = dedupArgs(jvm);
+  final finalGame = dedupArgs(game);
+
   return LaunchPlan(
     javaPath: s.javaPath,
-    jvmArgs: jvm,
+    jvmArgs: finalJvm,
     mainClass: mainClass,
-    gameArgs: game,
-    workingDir: mcDir,
+    gameArgs: finalGame,
+    workingDir: gameDir,
     meta: meta,
     missingFiles: missing,
     warnings: warnings,

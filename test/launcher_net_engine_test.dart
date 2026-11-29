@@ -289,5 +289,33 @@ void main() {
       expect(reports.isNotEmpty, isTrue);
       expect(reports.last.done, reports.last.total);
     });
+
+    test('分块文件逐块明细回调：块数>1 且各块字节和等于文件大小', () async {
+      final files = [
+        NetFile(['$base/big'], '${tmp.path}/pieces.bin',
+            checker: FileChecker(actualSize: big.length)),
+      ];
+      final pieceReports = <List<int>>[];
+      await NetTask(files).run(
+        onFilePieces: (i, done) => pieceReports.add(List<int>.from(done)),
+      );
+      expect(pieceReports, isNotEmpty, reason: '分块下载应上报明细');
+      final last = pieceReports.last;
+      expect(last.length, greaterThan(1), reason: '大文件应切成多块');
+      expect(last.fold<int>(0, (a, b) => a + b), big.length);
+      expect(File('${tmp.path}/pieces.bin').lengthSync(), big.length);
+    });
+
+    test('小文件（不分块）不触发分块明细回调', () async {
+      final files = [
+        NetFile(['$base/small'], '${tmp.path}/nopieces.bin',
+            checker: FileChecker(actualSize: small.length)),
+      ];
+      final pieceReports = <List<int>>[];
+      await NetTask(files).run(
+        onFilePieces: (i, done) => pieceReports.add(List<int>.from(done)),
+      );
+      expect(pieceReports, isEmpty);
+    });
   });
 }

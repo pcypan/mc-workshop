@@ -9,6 +9,8 @@ import 'package:crypto/crypto.dart';
 
 import 'api_key_placeholder.dart';
 import 'backend_factory.dart';
+import 'dashboard_layout.dart'
+    show DashboardLayout, DashboardPreset, builtinDashboardPresets;
 import 'engines.dart';
 import 'glossary.dart';
 import 'glossary_audit.dart';
@@ -17,7 +19,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.6.2';
+const String kAppVersionShort = '1.6.3';
 
 class AppConfig {
   final String dataDir;
@@ -46,11 +48,31 @@ class AppConfig {
 
   /// 强调色方案：grass（默认）/ blue / purple / orange / cyan。
   String accentColor = 'grass';
+
+  /// 界面底色方案：natural（默认）/ cool / warm / slate / eye / navy / sand / custom。
+  /// 只换中性色，不动强调色；默认沿用基础调色板，老配置外观不变。
+  String surfaceColor = 'natural';
+
+  /// 自定义界面底色 HEX（#RRGGBB），仅 surfaceColor=custom 时生效。
+  /// 空值回退内置原色，避免非法输入导致主题构建失败。
+  String surfaceCustomHex = '';
+
+  /// 正文色方案：auto（默认，色号随界面底色逐通道反相）/
+  /// crisp / soft / ink / navy / warm / violet。
+  /// 老配置里的 natural 在加载时迁移到 auto。
+  String textColor = 'auto';
   String wallpaperPath = '';
 
   /// 壁纸可见度（0=纯色背景看不到壁纸，1=壁纸完全显示无遮罩）。
   /// 默认 0.18 对应历史固定的 0.82 遮罩，升级后外观不变。
   double wallpaperOpacity = 0.18;
+
+  /// 全局字号缩放（0.85 ~ 1.3）。通过 MediaQuery.textScaler 生效，
+  /// 覆盖硬编码 fontSize 的控件；老配置缺省 1.0 外观不变。
+  double uiTextScale = 1.0;
+
+  /// 卡片 / 对话框圆角（6 ~ 20），默认沿用历史 12。
+  double uiCardRadius = 12;
 
   /// 检查更新用的 version.json 地址（内置默认值开箱即用，用户可覆盖）。
   String updateUrl = kDefaultUpdateUrl;
@@ -132,6 +154,19 @@ class AppConfig {
   /// 整合包安装根目录：留空时为 `<MC模组工坊安装路径>/installed`。
   String modpackInstallDir = '';
 
+  // ===== 皮肤生成器：图像生成 API 配置 =====
+  /// 供应商 id（siliconflow / zhipu / dashscope / openai / custom）。
+  String imageApiProvider = 'siliconflow';
+
+  /// 接口地址 / 模型名；留空时回退到供应商预设默认值。
+  String imageApiBaseUrl = '';
+  String imageApiT2iModel = '';
+  String imageApiI2iModel = '';
+
+  /// 图像 API Key 只在内存态，真实值存系统凭据库（kPrefImageApi），
+  /// config.json 永久只写占位符，不落明文。
+  String imageApiKey = '';
+
   // 词库页：排序与类型筛选
   String glossarySort = 'enAsc';
   String glossaryTypeFilter = 'all';
@@ -153,6 +188,29 @@ class AppConfig {
 
   // 首次启动引导是否已展示过。老配置里没有此键 → 默认 false，升级后展示一次。
   bool hasSeenWelcome = false;
+
+  /// 工作台卡片布局（显隐 + 顺序），与 config.json 一起持久化。
+  DashboardLayout dashboardLayout = DashboardLayout.defaults();
+
+  /// 用户保存的命名布局预设；内置三套预设不写盘，需要通过 [applyDashboardPreset] 应用。
+  List<DashboardPreset> dashboardPresets = <DashboardPreset>[];
+
+  void applyDashboardPreset(String name) {
+    final preset = dashboardPresets
+        .cast<DashboardPreset?>()
+        .firstWhere((p) => p?.name == name, orElse: () => null);
+    final target = preset ??
+        builtinDashboardPresets().cast<DashboardPreset?>().firstWhere(
+              (p) => p?.name == name,
+              orElse: () => null,
+            );
+    if (target != null) {
+      dashboardLayout = DashboardLayout(
+        order: target.layout.order,
+        hidden: target.layout.hidden,
+      );
+    }
+  }
 
   AppConfig({required this.dataDir})
     : configPath = '$dataDir${Platform.pathSeparator}config.json' {
@@ -468,9 +526,16 @@ class AppConfig {
         cfg.lastJarPath = _str(data, 'lastJarPath');
         cfg.themeMode = _str(data, 'themeMode', 'system');
         cfg.accentColor = _str(data, 'accentColor', 'grass');
+        cfg.surfaceColor = _str(data, 'surfaceColor', 'natural');
+        cfg.surfaceCustomHex = _str(data, 'surfaceCustomHex');
+        // 旧版 natural 是固定色号；迁移到 auto 让文字色跟随底色反相。
+        final savedText = _str(data, 'textColor', 'auto');
+        cfg.textColor = savedText == 'natural' ? 'auto' : savedText;
         cfg.wallpaperPath = _str(data, 'wallpaperPath');
         // 旧配置无此字段时回退 0.18（历史固定遮罩），并 clamp 防越界。
         cfg.wallpaperOpacity = _double(data, 'wallpaperOpacity', 0.18).clamp(0.0, 1.0);
+        cfg.uiTextScale = _double(data, 'uiTextScale', 1.0).clamp(0.85, 1.3);
+        cfg.uiCardRadius = _double(data, 'uiCardRadius', 12).clamp(6.0, 20.0);
         // 空值回退到内置默认地址，保证开箱即用；用户填过自定义地址则沿用。
         final savedUrl = _str(data, 'updateUrl').trim();
         cfg.updateUrl = savedUrl.isEmpty ? kDefaultUpdateUrl : savedUrl;
@@ -506,6 +571,18 @@ class AppConfig {
         cfg.backend = backendKindFromName(_str(data, 'backend'));
         cfg.lastHardcodedJarPath = _str(data, 'lastHardcodedJarPath');
         cfg.hasSeenWelcome = _bool(data, 'hasSeenWelcome');
+        final dl = data['dashboardLayout'];
+        if (dl is Map) {
+          cfg.dashboardLayout =
+              DashboardLayout.fromJson(Map<String, dynamic>.from(dl));
+        }
+        final presets = data['dashboardPresets'];
+        if (presets is List) {
+          cfg.dashboardPresets = presets
+              .whereType<Map>()
+              .map((e) => DashboardPreset.fromJson(Map<String, dynamic>.from(e)))
+              .toList();
+        }
         cfg.ignoredHardcoded = _strSet(data, 'ignoredHardcoded');
         cfg.centerKind = _str(data, 'centerKind', 'mod');
         cfg.centerPlatform = _str(data, 'centerPlatform', 'both');
@@ -519,6 +596,12 @@ class AppConfig {
         cfg.modpackInstallDir = _str(data, 'modpackInstallDir');
         cfg.glossarySort = _str(data, 'glossarySort', 'enAsc');
         cfg.glossaryTypeFilter = _str(data, 'glossaryTypeFilter', 'all');
+        cfg.imageApiProvider = _str(data, 'imageApiProvider', 'siliconflow');
+        cfg.imageApiBaseUrl = _str(data, 'imageApiBaseUrl');
+        cfg.imageApiT2iModel = _str(data, 'imageApiT2iModel');
+        cfg.imageApiI2iModel = _str(data, 'imageApiI2iModel');
+        final rawImageKey = _str(data, 'imageApiKey');
+        cfg.imageApiKey = rawImageKey == kKeyPlaceholder ? '' : rawImageKey;
         cfg.workshopFilter = _str(data, 'workshopFilter', 'all');
         cfg.windowX = _double(data, 'windowX');
         cfg.windowY = _double(data, 'windowY');
@@ -589,8 +672,13 @@ class AppConfig {
         'lastJarPath': lastJarPath,
         'themeMode': themeMode,
         'accentColor': accentColor,
+        'surfaceColor': surfaceColor,
+        'surfaceCustomHex': surfaceCustomHex,
+        'textColor': textColor,
         'wallpaperPath': wallpaperPath,
         'wallpaperOpacity': wallpaperOpacity,
+        'uiTextScale': uiTextScale,
+        'uiCardRadius': uiCardRadius,
         'updateUrl': updateUrl,
         'downloadUrl': downloadUrl,
         'usageStatsEnabled': usageStatsEnabled,
@@ -619,6 +707,12 @@ class AppConfig {
         'modpackInstallDir': modpackInstallDir,
         'glossarySort': glossarySort,
         'glossaryTypeFilter': glossaryTypeFilter,
+        'imageApiProvider': imageApiProvider,
+        'imageApiBaseUrl': imageApiBaseUrl,
+        'imageApiT2iModel': imageApiT2iModel,
+        'imageApiI2iModel': imageApiI2iModel,
+        // 图像 Key 真实值在凭据库，config.json 只写占位符。
+        'imageApiKey': imageApiKey.isEmpty ? '' : kKeyPlaceholder,
         'workshopFilter': workshopFilter,
         'windowX': windowX,
         'windowY': windowY,
@@ -651,6 +745,8 @@ class AppConfig {
         'ignoredHardcoded': ignoredHardcoded.toList(),
         'lastHardcodedJarPath': lastHardcodedJarPath,
         'hasSeenWelcome': hasSeenWelcome,
+        'dashboardLayout': dashboardLayout.toJson(),
+        'dashboardPresets': [for (final p in dashboardPresets) p.toJson()],
       };
       final content = jsonEncode(data);
       final target = File(configPath);

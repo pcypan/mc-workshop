@@ -745,10 +745,10 @@ class _HardcodedTabState extends State<HardcodedTab> {
                     if (!h.canRewrite) {
                       return ListTile(
                         dense: true,
-                        leading: const Icon(
+                        leading: Icon(
                           Icons.code_outlined,
                           size: 18,
-                          color: Colors.grey,
+                          color: McColors.of(context).muted,
                         ),
                         title: Text(
                           h.source,

@@ -178,7 +178,7 @@ class McPanel extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.card,
         border: Border.all(color: c.line),
-        borderRadius: BorderRadius.circular(mcCardRadius),
+        borderRadius: BorderRadius.circular(McShapeTheme.of(context)),
         boxShadow: mcCardShadow(Theme.of(context).brightness),
       ),
       clipBehavior: Clip.antiAlias,
@@ -209,7 +209,7 @@ class McCardBox extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.card,
         border: border ? Border.all(color: c.line) : null,
-        borderRadius: BorderRadius.circular(mcCardRadius),
+        borderRadius: BorderRadius.circular(McShapeTheme.of(context)),
         boxShadow: mcCardShadow(Theme.of(context).brightness),
       ),
       child: child,
@@ -1101,7 +1101,7 @@ class McKpiStrip extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.card,
         border: Border.all(color: c.line),
-        borderRadius: BorderRadius.circular(mcCardRadius),
+        borderRadius: BorderRadius.circular(McShapeTheme.of(context)),
         boxShadow: mcCardShadow(Theme.of(context).brightness),
       ),
       clipBehavior: Clip.antiAlias,
@@ -1181,7 +1181,7 @@ class McStepper extends StatelessWidget {
       decoration: BoxDecoration(
         color: c.card,
         border: Border.all(color: c.line),
-        borderRadius: BorderRadius.circular(mcCardRadius),
+        borderRadius: BorderRadius.circular(McShapeTheme.of(context)),
         boxShadow: mcCardShadow(Theme.of(context).brightness),
       ),
       child: Row(

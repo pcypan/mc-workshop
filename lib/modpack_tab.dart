@@ -7,18 +7,19 @@ library;
 
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha1;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import 'core/modpack.dart';
 import 'core/modpack_share.dart';
+import 'core/modrinth_hash_lookup.dart' show lookupModrinthVersions;
+import 'core/modrinth_pack_export.dart';
 import 'core/one_click_flow.dart';
 import 'core/stats/stats.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/net_engine.dart';
-import 'launcher/selfcontained_modpack.dart';
 import 'main.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -37,9 +38,6 @@ class ModpackTab extends StatefulWidget {
   /// 把可安装的整合包产物带到「游戏中心」安装（重打包产物优先）。
   final void Function(String packPath)? onInstallInLauncher;
 
-  /// 整合包安装成功后回调 (安装目录, 包名)，由宿主登记进版本管理。
-  final void Function(String dir, String name)? onModpackInstalled;
-
   /// 从「资源获取 → 整合包下载」带入的新下载包路径；变化时自动预填。
   /// 走参数而不是外部调用 State 方法，保证首次懒加载时也能收到。
   final String? pendingPackPath;
@@ -52,7 +50,6 @@ class ModpackTab extends StatefulWidget {
     this.onNavigateDownload,
     this.onOpenWorkshop,
     this.onInstallInLauncher,
-    this.onModpackInstalled,
     this.pendingPackPath,
   });
 
@@ -67,27 +64,12 @@ class _ModpackTabState extends State<ModpackTab> {
   String _mcDir = '';
   final TextEditingController _mcCtl = TextEditingController();
   String? _unpackDir;
-  bool _working = false;
-  bool _installing = false;
-  bool _installFailed = false; // 安装失败就地提示（带重试/复制诊断）
-  bool _downloading = false;
   bool _cancelRequested = false;
   bool _over = false;
-  NetProgress? _progress;
-  int _missingWithLink = 0;
-  int _missingNoLink = 0;
 
   // 一键汉化状态
-  bool _localizing = false;
-  String _localizeStage = '';
-  double? _localizeProgress; // 0~1 实时进度（补下/翻译共用）
-  bool _localized = false;
-  String? _localizedPackPath;
 
   // 重打包状态
-  bool _repacking = false;
-  String _repackStage = '';
-  double? _repackProgress; // 0~1 实时进度（收集文件）
   String? _repackedPackPath; // 最近一次重打包产物，供「去游戏中心安装」使用
 
   // 放入即一键汉化流水线状态（解包 → 补下 → 汉化 → 重打包，全自动）
@@ -133,12 +115,7 @@ class _ModpackTabState extends State<ModpackTab> {
     super.dispose();
   }
 
-  bool get _busy => _working ||
-      _installing ||
-      _downloading ||
-      _localizing ||
-      _repacking ||
-      _pipelineRunning;
+  bool get _busy => _sharingBusy || _pipelineRunning;
 
   /// 识别一个路径（文件或目录）并刷新界面。
   void _detectAndShow(String p) {
@@ -147,12 +124,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _packPath = p;
       _info = info;
       _unpackDir = null;
-      _missingWithLink = 0;
-      _missingNoLink = 0;
-      _progress = null;
       // 换了整合包，之前的汉化与重打包结果作废。
-      _localized = false;
-      _localizedPackPath = null;
       _repackedPackPath = null;
       _pipelineProgress = null;
       _pipelineStage = '';
@@ -230,27 +202,6 @@ class _ModpackTabState extends State<ModpackTab> {
     });
   }
 
-  Future<bool> _confirm(String title, String content) async {
-    final r = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title, style: const TextStyle(fontSize: 15)),
-        content: Text(content, style: const TextStyle(fontSize: 12.5, height: 1.7)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('确定安装'),
-          ),
-        ],
-      ),
-    );
-    return r ?? false;
-  }
-
   /// 恢复为默认安装路径（MC 模组工坊安装路径/installed，可在设置页改）。
   void _useDefaultDir() {
     setState(() {
@@ -269,148 +220,6 @@ class _ModpackTabState extends State<ModpackTab> {
       _mcDir = dir;
       _mcCtl.text = dir;
     });
-  }
-
-  /// 安装到游戏实例：Modrinth 与 CurseForge 都走同一个入口。
-  Future<void> _install() async {
-    // 汉化流水线有产物时优先装它（自带中文资源包），否则装原始选中的包。
-    final path = _installablePackPath;
-    if (path == null) {
-      widget.onWarn('请先选择整合包文件或完成一键汉化');
-      return;
-    }
-    if (Directory(path).existsSync()) {
-      widget.onWarn('当前选中的是目录，请先一键汉化打包或重打包为 .mrpack 再安装');
-      return;
-    }
-    final mc = _mcDir.trim();
-    if (mc.isEmpty || !Directory(mc).existsSync()) {
-      widget.onWarn('请先选择有效的整合包安装目录');
-      return;
-    }
-    final ok = await _confirm(
-      '确认安装整合包',
-      '将把整合包内容安装到：\n$mc\n\n'
-      '其中的 mods / overrides 会覆盖同名文件。请确认目标实例无误。',
-    );
-    if (!ok || !mounted) return;
-    final stopwatch = Stopwatch()..start();
-    setState(() {
-      _installing = true;
-      _installFailed = false;
-      _cancelRequested = false;
-      _progress = null;
-      _status = '安装 ${_info?.name ?? '整合包'}…';
-    });
-    try {
-      final store = LauncherStore.load(widget.cfg.dataDir);
-      final roots = <String>{
-        store.minecraftDir,
-        for (final e in store.gameLibrary) e.root,
-      }..removeWhere((r) => r.trim().isEmpty);
-      final result = await installSelfContainedModpack(
-        path,
-        mc,
-        searchRoots: roots.toList(),
-        javaPath: store.javaPath,
-        onProgress: (p) {
-          if (mounted) setState(() => _progress = p);
-        },
-        cancel: () => _cancelRequested,
-        onFailures: (n) =>
-            widget.onWarn('$n 个整合包文件下载失败，内容可能不完整'),
-        onMissing: (missing) {
-          if (missing.isEmpty) return;
-          final names = missing.take(8).map((m) => m.path).join('、');
-          widget.onWarn(
-            '整合包有 ${missing.length} 个文件缺失，重新点安装可补下：$names'
-            '${missing.length > 8 ? '…' : ''}',
-          );
-        },
-      );
-      if (!mounted) return;
-      final seconds = (stopwatch.elapsedMilliseconds / 1000).toStringAsFixed(1);
-      final srcLabel = switch (result.source) {
-        GameRootSource.bundled => '整合包自带版本',
-        GameRootSource.copied => '复制本地同版本',
-        GameRootSource.reused => '复用目标目录版本',
-        GameRootSource.downloaded => '已下载原版+加载器',
-      };
-      setState(() => _status =
-          '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）· 耗时 $seconds 秒');
-      widget.onLog(
-        '整合包 ${result.name} 已安装 ${result.fileCount} 个文件 → ${result.targetDir}（$srcLabel），耗时 $seconds 秒',
-      );
-      // 登记到版本管理：用带版本的同名子目录，条目才可直接启动。
-      widget.onModpackInstalled?.call(result.targetDir, result.name);
-    } catch (e) {
-      if (!mounted) return;
-      final msg = e.toString();
-      final seconds = (stopwatch.elapsedMilliseconds / 1000).toStringAsFixed(1);
-      setState(() {
-        _installFailed = !msg.contains('取消');
-        _status = msg.contains('取消')
-            ? '已取消（耗时 $seconds 秒）'
-            : '安装失败：$msg（耗时 $seconds 秒）';
-      });
-      if (!msg.contains('取消')) widget.onWarn('整合包安装失败：$msg');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _installing = false;
-          _progress = null;
-        });
-      }
-    }
-  }
-
-  Future<void> _unpack() async {
-    if (_packPath == null) return;
-    final out = await FilePicker.platform.getDirectoryPath(
-      dialogTitle: '选择解包输出目录',
-    );
-    if (out == null) return;
-    setState(() {
-      _working = true;
-      _status = '解包中…';
-    });
-    try {
-      final (_, msg, stats) = unpackModpack(_packPath!, out);
-      // 解包目录留下来，随后可以直接补下缺失 Mod。
-      final miss = modpackMissingFiles(out, _info?.index);
-      final withLink = miss.where((m) => m.urls.isNotEmpty).length;
-      if (mounted) {
-        setState(() {
-          _unpackDir = out;
-          _missingWithLink = withLink;
-          _missingNoLink = miss.length - withLink;
-          _status = msg +
-              (miss.isEmpty
-                  ? ''
-                  : '，缺失 ${miss.length} 个文件'
-                      '（可直接下载 $withLink 个）');
-        });
-        widget.onLog('解包完成：$msg');
-        if (stats.errors > 0) widget.onWarn('解包有 ${stats.errors} 个文件失败');
-      }
-      StatsStore('${widget.cfg.dataDir}${Platform.pathSeparator}stats.json')
-          .record(
-            StatsEntry(
-              time: DateTime.now(),
-              mods: stats.files,
-              keys: 0,
-              translated: 0,
-              glossaryHit: 0,
-              durationMs: 0,
-              source: 'modpack',
-              detail: '解包：${_info?.name ?? msg}',
-            ),
-          );
-    } catch (e) {
-      widget.onWarn('解包失败：$e');
-    } finally {
-      if (mounted) setState(() => _working = false);
-    }
   }
 
   /// 补下有直链的缺失 Mod 的底层实现，供「补下缺失」按钮与一键汉化共用。
@@ -442,145 +251,9 @@ class _ModpackTabState extends State<ModpackTab> {
       },
       cancel: () => _cancelRequested,
     );
-    if (mounted) {
-      final left = modpackMissingFiles(root, _info?.index);
-      setState(() {
-        _missingWithLink = left.where((m) => m.urls.isNotEmpty).length;
-        _missingNoLink = left.length - _missingWithLink;
-      });
-    }
     return task;
   }
 
-  /// 一键汉化：补下缺失 Mod → 扫描目录 → 翻译全部 Mod →
-  /// 把中文资源包内置进解包目录。全程在本页完成，不跳汉化工坊。
-  /// 补下放在最前，保证刚下下来的 Mod 也进入汉化范围。
-  Future<void> _oneClickLocalize() async {
-    final root = _unpackDir;
-    if (root == null) {
-      widget.onWarn('请先「一键解析」解包整合包，再汉化');
-      return;
-    }
-    if (!Directory(root).existsSync()) {
-      widget.onWarn('解包目录已不存在：$root，请重新解析');
-      return;
-    }
-    // 一键汉化期间允许取消（补下阶段与翻译阶段共用同一标志）。
-    setState(() {
-      _localizing = true;
-      _localized = false;
-      _localizedPackPath = null;
-      _localizeProgress = 0;
-      _cancelRequested = false;
-      _localizeStage = '正在检查缺失 Mod…';
-      _status = _localizeStage;
-    });
-    try {
-      // —— 阶段 0：补下有直链的缺失 Mod ——
-      final missNow = modpackMissingFiles(root, _info?.index)
-          .where((m) => m.urls.isNotEmpty)
-          .toList();
-      var fetchNote = '';
-      if (missNow.isNotEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _localizeStage = '正在补下 ${missNow.length} 个缺失 Mod…';
-          _status = _localizeStage;
-        });
-        final task = await _fetchMissingMods(
-          onProgress: (p) {
-            if (!mounted) return;
-            setState(() {
-              // 补下占整个流程的前 30%，翻译占后 70%。
-              _localizeStage = '正在补下缺失 Mod（${p.done}/${p.total}）…';
-              _localizeProgress = p.ratio * 0.3;
-            });
-          },
-        );
-        if (!mounted) return;
-        if (task.isCancelled) {
-          setState(() => _status = '已取消（补下阶段）');
-          return;
-        }
-        fetchNote = '补下 ${missNow.length - task.failed}/${missNow.length} 个 Mod；';
-        if (task.failed > 0) widget.onWarn('有 ${task.failed} 个缺失 Mod 下载失败，将汉化已有 Mod');
-      }
-
-      // —— 阶段 1~3：扫描 / 翻译 / 内置 ——
-      if (!mounted) return;
-      setState(() {
-        _localizeStage = modpackLocalizeStageLabel(ModpackLocalizeStage.scanning);
-        _localizeProgress = 0.3;
-        _status = _localizeStage;
-      });
-      final result = await runModpackOneClickLocalize(
-        cfg: widget.cfg,
-        unpackDir: root,
-        gameVersion: _info?.mcVersion ?? '',
-        onStage: (stage) {
-          if (!mounted) return;
-          setState(() {
-            _localizeStage = modpackLocalizeStageLabel(stage);
-            _status = _localizeStage;
-            if (stage == ModpackLocalizeStage.exporting) {
-              _localizeProgress = 0.95;
-            } else if (stage == ModpackLocalizeStage.done) {
-              _localizeProgress = 1;
-            }
-          });
-        },
-        onProgress: (done, total) {
-          if (!mounted) return;
-          setState(() {
-            // 翻译阶段：30% ~ 95%。
-            _localizeProgress = total <= 0
-                ? 0.3
-                : 0.3 + (done / total).clamp(0.0, 1.0) * 0.65;
-          });
-        },
-      );
-      if (!mounted) return;
-      if (!result.ok) {
-        setState(() => _status = '一键汉化失败：${result.error}');
-        widget.onWarn('一键汉化失败：${result.error}');
-        return;
-      }
-      setState(() {
-        _localizeProgress = 1;
-        _localized = true;
-        _localizedPackPath = result.packPath;
-        _status = '$fetchNote一键汉化完成：${result.modCount} 个 Mod，新译 ${result.appliedKeys} 条'
-            '（内置汉化包已放入 resourcepacks/，可一键重打包）';
-      });
-      widget.onLog(
-        '整合包一键汉化完成：${result.modCount} mods，'
-        '新译 ${result.appliedKeys}，拦截 ${result.rejectedKeys}，'
-        '内置包 ${result.packPath}',
-      );
-      for (final w in result.warnings) {
-        widget.onWarn(w);
-      }
-      StatsStore('${widget.cfg.dataDir}${Platform.pathSeparator}stats.json')
-          .record(
-            StatsEntry(
-              time: DateTime.now(),
-              mods: result.modCount,
-              keys: result.appliedKeys + result.rejectedKeys,
-              translated: result.appliedKeys,
-              glossaryHit: 0,
-              durationMs: 0,
-              source: 'modpack',
-              detail: '一键汉化：${_info?.name ?? ''}',
-            ),
-          );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _status = '一键汉化失败：$e');
-      widget.onWarn('一键汉化失败：$e');
-    } finally {
-      if (mounted) setState(() => _localizing = false);
-    }
-  }
 
   /// 放入整合包后点一次，全自动走完 解包 → 补下 → 汉化 → 重打包。
   ///
@@ -598,8 +271,6 @@ class _ModpackTabState extends State<ModpackTab> {
       _pipelineRunning = true;
       _pipelineProgress = 0;
       _pipelineStage = '准备解包…';
-      _localized = false;
-      _localizedPackPath = null;
       _repackedPackPath = null;
       _cancelRequested = false;
       _status = '一键汉化中…';
@@ -655,12 +326,7 @@ class _ModpackTabState extends State<ModpackTab> {
         if (!mounted) return;
       }
       if (!mounted) return;
-      setState(() {
-        _unpackDir = root;
-        final miss = modpackMissingFiles(root, info.index);
-        _missingWithLink = miss.where((m) => m.urls.isNotEmpty).length;
-        _missingNoLink = miss.length - _missingWithLink;
-      });
+      setState(() => _unpackDir = root);
 
       // ② 补下有直链的缺失 Mod（沿用与手动流程相同的底层逻辑）。
       final missNow = modpackMissingFiles(root, info.index)
@@ -730,10 +396,6 @@ class _ModpackTabState extends State<ModpackTab> {
         widget.onWarn('一键汉化失败：${result.error}');
         return;
       }
-      setState(() {
-        _localized = true;
-        _localizedPackPath = result.packPath;
-      });
       for (final w in result.warnings) {
         widget.onWarn(w);
       }
@@ -790,132 +452,12 @@ class _ModpackTabState extends State<ModpackTab> {
     }
   }
 
-  /// 把解包后仍缺失、且索引带直链的 Mod 用 PCL 引擎补下来。
-  Future<void> _downloadMissing() async {
-    final root = _unpackDir;
-    if (root == null) return;
-    final miss = modpackMissingFiles(root, _info?.index)
-        .where((m) => m.urls.isNotEmpty)
-        .toList();
-    if (miss.isEmpty) {
-      widget.onWarn('没有可直接下载的缺失 Mod');
-      return;
-    }
-    setState(() {
-      _downloading = true;
-      _cancelRequested = false;
-      _progress = null;
-      _status = '补下载 ${miss.length} 个 Mod…';
-    });
-    try {
-      final task = await _fetchMissingMods(
-        onProgress: (p) {
-          if (mounted) setState(() => _progress = p);
-        },
-      );
-      if (!mounted) return;
-      if (task.isCancelled) {
-        setState(() => _status = '已取消补下载');
-        return;
-      }
-      setState(() {
-        _status = '补下载完成：${miss.length - task.failed}/${miss.length}'
-            '${task.failed > 0 ? '（${task.failed} 个失败）' : ''}';
-      });
-      if (task.failed > 0) widget.onWarn('有 ${task.failed} 个 Mod 下载失败');
-    } catch (e) {
-      if (!mounted) return;
-      final msg = e.toString();
-      setState(() => _status = msg.contains('取消') ? '已取消' : '补下载失败：$msg');
-      if (!msg.contains('取消')) widget.onWarn('补下载失败：$msg');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _downloading = false;
-          _progress = null;
-        });
-      }
-    }
-  }
 
-  Future<void> _repack() async {
-    // 重打包必须用「解包目录」（含汉化后的内容），而不是原始包路径。
-    // 原包是 zip 时 Directory(_packPath) 不存在，旧代码会把「一键重打包」
-    // 按钮直接禁用——这是用户反馈"重打包点了没反应"的根因。
-    final src = _unpackDir ?? _packPath;
-    if (src == null || !Directory(src).existsSync()) {
-      widget.onWarn('请先「一键解析」把整合包解包成目录，再重打包');
-      return;
-    }
-    final cf = _info?.kind == ModpackKind.curseforge;
-    final suggested = _localized
-        ? '${_info?.name ?? 'modpack'}_汉化.${cf ? 'zip' : 'mrpack'}'
-        : (cf ? 'modpack.zip' : 'modpack.mrpack');
-    final out = await FilePicker.platform.saveFile(
-      dialogTitle: _localized
-          ? '保存汉化后的整合包（已内置中文资源包）'
-          : '保存重打包后的整合包',
-      fileName: suggested,
-      type: FileType.custom,
-      allowedExtensions: cf ? ['zip'] : ['mrpack'],
-    );
-    if (out == null) return;
-    setState(() {
-      _repacking = true;
-      _repackProgress = 0;
-      _repackStage = '准备索引…';
-      _status = '重打包中…';
-    });
-    try {
-      final (path, msg) = await packModpack(
-        src,
-        out,
-        kind: cf ? 'zip' : 'mrpack',
-        index: _info?.index,
-        progressCb: (done, total, phase) {
-          if (!mounted) return;
-          setState(() {
-            _repackStage = total > 0
-                ? '$phase $done/$total 个文件'
-                : phase;
-            // 压缩归档阶段无法细分，固定显示 100% 前的收尾态。
-            _repackProgress = total > 0
-                ? (done / total).clamp(0.0, 1.0)
-                : null;
-          });
-        },
-      );
-      if (mounted) {
-        setState(() {
-          _status = msg;
-          _repackedPackPath = out;
-        });
-        widget.onLog('重打包完成：$msg');
-      }
-      StatsStore('${widget.cfg.dataDir}${Platform.pathSeparator}stats.json')
-          .record(
-            StatsEntry(
-              time: DateTime.now(),
-              mods: 0,
-              keys: 0,
-              translated: 0,
-              glossaryHit: 0,
-              durationMs: 0,
-              source: 'modpack',
-              detail: '重打包：${_info?.name ?? msg}',
-            ),
-          );
-    } catch (e) {
-      widget.onWarn('重打包失败：$e');
-    } finally {
-      if (mounted) setState(() => _repacking = false);
-    }
-  }
 
   /// 把当前游戏实例导出为可分享的 mrpack（含私有清单 + overrides）。
   Future<void> _exportShare() async {
     if (_mcDir.isEmpty || !Directory(_mcDir).existsSync()) {
-      widget.onWarn('请先在「安装到游戏实例」里设置有效的游戏目录');
+      widget.onWarn('请先在「分享与增量更新」里设置有效的实例目录');
       return;
     }
     final out = await FilePicker.platform.saveFile(
@@ -926,14 +468,16 @@ class _ModpackTabState extends State<ModpackTab> {
     );
     if (out == null || out.isEmpty) return;
     setState(() => _sharingBusy = true);
-    final res = exportSharePack(
-      _mcDir,
-      out,
+    final res = exportModpack(ModpackExportConfig(
+      sourceInstanceDir: _mcDir,
+      outputPath: out,
       name: _info?.name ?? '共享整合包',
+      packVersion: '1.0.0',
       mcVersion: _info?.mcVersion ?? '',
       loader: _info?.loader ?? '',
+      mode: ModpackExportMode.share,
       includeConfig: _includeConfig,
-    );
+    ));
     if (mounted) setState(() => _sharingBusy = false);
     if (res.ok) {
       setState(() => _status = res.message);
@@ -950,6 +494,70 @@ class _ModpackTabState extends State<ModpackTab> {
           detail: '导出分享包：${res.path}',
         ),
       );
+    } else {
+      widget.onWarn(res.message);
+    }
+  }
+
+  /// 导出 Modrinth 上传包：先用本地 SHA1 反查 Modrinth，把托管 mod 转成
+  /// files[].downloads（不进 zip），未托管/汉化过的留 overrides。
+  ///
+  /// 反查失败或超时不阻断导出——退化成"全部进 overrides"仍是标准可安装包。
+  Future<void> _exportUpload() async {
+    if (_mcDir.isEmpty || !Directory(_mcDir).existsSync()) {
+      widget.onWarn('请先在「分享与增量更新」里设置有效的实例目录');
+      return;
+    }
+    final out = await FilePicker.platform.saveFile(
+      dialogTitle: '导出 Modrinth 上传包',
+      fileName: 'upload_modpack.mrpack',
+      type: FileType.custom,
+      allowedExtensions: const ['mrpack'],
+    );
+    if (out == null || out.isEmpty) return;
+    setState(() {
+      _sharingBusy = true;
+      _status = '正在反查 Modrinth 托管信息…';
+    });
+
+    // 扫描本地 mod 的 SHA1，批量反查 Modrinth（单次 POST）。
+    final localSha1 = <String, String>{};
+    final modsDir = Directory('$_mcDir${Platform.pathSeparator}mods');
+    if (modsDir.existsSync()) {
+      for (final e in modsDir.listSync(recursive: true)) {
+        if (e is! File) continue;
+        if (!e.path.toLowerCase().endsWith('.jar')) continue;
+        final rel = e.path
+            .substring(modsDir.path.length)
+            .replaceAll('\\', '/')
+            .replaceAll(RegExp(r'^/'), '');
+        try {
+          localSha1[rel] = sha1.convert(e.readAsBytesSync()).toString();
+        } catch (_) {}
+      }
+    }
+    final identities = await lookupModrinthVersions(
+      localSha1.values,
+      fetchTitles: false, // 导出只需要下载链接，不必额外拉项目名。
+    );
+    final hosted = buildHostedMap(localSha1: localSha1, identities: identities);
+
+    final res = exportModpack(ModpackExportConfig(
+      sourceInstanceDir: _mcDir,
+      outputPath: out,
+      name: _info?.name ?? '整合包',
+      packVersion: '1.0.0',
+      mcVersion: _info?.mcVersion ?? '',
+      loader: _info?.loader ?? '',
+      mode: ModpackExportMode.modrinth,
+      includeConfig: _includeConfig,
+      hosted: hosted,
+      description: '由 MC 模组工坊导出的 Modrinth 整合包',
+    ));
+    if (mounted) setState(() => _sharingBusy = false);
+    if (res.ok) {
+      setState(() => _status = res.message);
+      widget.onLog(res.message);
     } else {
       widget.onWarn(res.message);
     }
@@ -1108,115 +716,6 @@ class _ModpackTabState extends State<ModpackTab> {
     );
   }
 
-  /// 三步流程的紧凑进度指示（解析 → 汉化 → 重打包）。
-  Widget _flowStepRow(McColors c) {
-    final parsed = _unpackDir != null;
-    final done = <bool>[parsed, _localized, false];
-    final labels = ['解析目录', '一键汉化', '一键重打包'];
-    return Row(
-      children: [
-        for (var i = 0; i < labels.length; i++) ...[
-          if (i > 0)
-            Expanded(
-              child: Container(
-                height: 2,
-                margin: const EdgeInsets.symmetric(horizontal: 6),
-                color: done[i - 1] ? c.grass : c.line2,
-              ),
-            ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 20,
-                height: 20,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: done[i] ? c.grass : c.card2,
-                  border: Border.all(color: done[i] ? c.grass : c.line2),
-                ),
-                child: done[i]
-                    ? Icon(Icons.check, size: 12, color: c.page)
-                    : Text('${i + 1}',
-                        style: TextStyle(fontSize: 11, color: c.text2)),
-              ),
-              const SizedBox(width: 4),
-              Text(
-                labels[i],
-                style: TextStyle(
-                  fontSize: 11,
-                  color: done[i] ? c.grassDeep : c.text2,
-                  fontWeight: done[i] ? FontWeight.w600 : FontWeight.normal,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ],
-    );
-  }
-
-  /// 单个步骤块：左侧序号 + 标题说明，右侧操作按钮。
-  Widget _flowStep(
-    McColors c, {
-    required int index,
-    required String title,
-    required String desc,
-    required Widget child,
-  }) {
-    return Container(
-      padding: const EdgeInsets.all(11),
-      decoration: BoxDecoration(
-        color: c.card2,
-        border: Border.all(color: c.line2),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: 20,
-                height: 20,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: c.grassSoft,
-                  border: Border.all(color: c.grass),
-                ),
-                child: Text('$index',
-                    style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        color: c.grassDeep)),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: c.text)),
-                    const SizedBox(height: 3),
-                    Text(desc,
-                        style: TextStyle(fontSize: 11, color: c.muted, height: 1.5)),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          child,
-        ],
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1337,19 +836,49 @@ class _ModpackTabState extends State<ModpackTab> {
                       ),
                     ),
                     const SizedBox(height: 12),
+                    _quickPipelinePanel(c),
+                    const SizedBox(height: 12),
                     McPanel(
-                      title: '安装到游戏实例',
-                      note: 'PCL 引擎 · 多源 + 校验 + 续传',
+                      title: '游戏中心安装',
+                      note: '把汉化好的整合包交给游戏中心安装',
                       icon: Icons.sports_esports_outlined,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
+                          OutlinedButton.icon(
+                            onPressed: (_busy || _installablePackPath == null)
+                                ? null
+                                : _goInstallInLauncher,
+                            icon: const Icon(
+                                Icons.sports_esports_outlined, size: 16),
+                            label: const Text('去游戏中心安装整合包'),
+                          ),
+                          if (_installablePackPath != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                '待安装：${_installablePackPath!.split(Platform.pathSeparator).last}'
+                                '${_repackedPackPath != null ? '（重打包产物）' : '（已选整合包）'}',
+                                style: TextStyle(fontSize: 11, color: c.muted),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    McPanel(
+                      title: '分享与增量更新',
+                      note: '把当前实例打包发给朋友 · 增量同步别人的更新',
+                      icon: Icons.cloud_outlined,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
                           Text(
-                            '会把整合包声明的全部文件安装到下方目录，并覆盖 '
-                            'overrides / client-overrides。默认在 MC 模组工坊安装路径下，可自行修改。',
+                            '实例目录用于导出分享包、对比并应用增量更新；'
+                            '安装整合包请走上方「游戏中心安装」。',
                             style: TextStyle(fontSize: 11.5, color: c.muted),
                           ),
-                          const SizedBox(height: 10),
+                          const SizedBox(height: 9),
                           Row(
                             children: [
                               Expanded(
@@ -1357,7 +886,7 @@ class _ModpackTabState extends State<ModpackTab> {
                                   controller: _mcCtl,
                                   onChanged: (v) => _mcDir = v,
                                   decoration: const InputDecoration(
-                                    hintText: '整合包安装目录',
+                                    hintText: '当前实例目录',
                                     isDense: true,
                                   ),
                                   style: TextStyle(fontSize: 11.5, color: c.text),
@@ -1381,259 +910,10 @@ class _ModpackTabState extends State<ModpackTab> {
                             ],
                           ),
                           const SizedBox(height: 10),
-                          Row(
-                            children: [
-                              FilledButton.icon(
-                                onPressed:
-                                    (_busy || _packPath == null || _info?.ok != true)
-                                        ? null
-                                        : _install,
-                                icon: const Icon(Icons.install_desktop, size: 16),
-                                label: const Text('安装整合包'),
-                              ),
-                              if (_installing) ...[
-                                const SizedBox(width: 8),
-                                TextButton(
-                                  onPressed: () =>
-                                      setState(() => _cancelRequested = true),
-                                  child: const Text('取消'),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    _quickPipelinePanel(c),
-                    const SizedBox(height: 12),
-                    McPanel(
-                      title: '一键汉化工作流',
-                      note: '进阶：解析目录 → 一键汉化 → 一键重打包，可手动分步',
-                      icon: Icons.bolt,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          // 三步进度指示：解析 / 汉化 / 重打包。
-                          _flowStepRow(c),
-                          const SizedBox(height: 12),
-                          // 步骤 1：解析目录（选择包后点这里解包）。
-                          _flowStep(
-                            c,
-                            index: 1,
-                            title: '解析目录',
-                            desc: '把整合包解包到目录，自动提升 overrides，'
-                                '中文资源包会内置进这里。',
-                            child: Row(
-                              children: [
-                                FilledButton.icon(
-                                  onPressed:
-                                      (_busy ||
-                                              _packPath == null ||
-                                              _info?.ok != true)
-                                          ? null
-                                          : _unpack,
-                                  icon: const Icon(Icons.folder_open, size: 16),
-                                  label: Text(_unpackDir == null
-                                      ? '一键解析 / 解包'
-                                      : '重新解析 / 解包'),
-                                ),
-                                if (_unpackDir != null && _missingWithLink > 0) ...[
-                                  const SizedBox(width: 8),
-                                  OutlinedButton.icon(
-                                    onPressed: _busy ? null : _downloadMissing,
-                                    icon: const Icon(Icons.download_outlined, size: 16),
-                                    label: Text('补下缺失 ($_missingWithLink)'),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          // 步骤 2：一键汉化（页内全自动）。
-                          _flowStep(
-                            c,
-                            index: 2,
-                            title: '一键汉化',
-                            desc: '自动补下缺失 Mod → 翻译全部 Mod → 中文资源包'
-                                '内置到 resourcepacks/，无需切换页面。',
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Wrap(
-                                  spacing: 8,
-                                  runSpacing: 8,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    FilledButton.icon(
-                                      onPressed:
-                                          (_busy || _unpackDir == null)
-                                              ? null
-                                              : _oneClickLocalize,
-                                      icon: _localizing
-                                          ? const SizedBox(
-                                              width: 15,
-                                              height: 15,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : const Icon(Icons.translate, size: 17),
-                                      label: Text(_localized
-                                          ? '再次一键汉化'
-                                          : '一键汉化（${
-                                              _info?.modCount ?? 0
-                                            } Mods）'),
-                                    ),
-                                    if (_localized)
-                                      Icon(Icons.check_circle,
-                                          size: 18, color: c.grass),
-                                    if (widget.onOpenWorkshop != null &&
-                                        _unpackDir != null)
-                                      TextButton.icon(
-                                        onPressed: _busy
-                                            ? null
-                                            : () => widget.onOpenWorkshop!(
-                                                _unpackDir!),
-                                        icon: const Icon(Icons.tune, size: 14),
-                                        label: const Text('去汉化工坊精细设置'),
-                                      ),
-                                  ],
-                                ),
-                                // 就地实时进度：补下 / 扫描 / 翻译 / 内置阶段 + 百分比。
-                                if (_localizing) ...[
-                                  const SizedBox(height: 10),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(3),
-                                    child: LinearProgressIndicator(
-                                      value: _localizeProgress,
-                                      minHeight: 6,
-                                      color: c.grass,
-                                      backgroundColor: c.line2,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Row(
-                                    children: [
-                                      Icon(Icons.sync,
-                                          size: 12, color: c.grassDeep),
-                                      const SizedBox(width: 5),
-                                      Expanded(
-                                        child: Text(
-                                          _localizeProgress == null
-                                              ? _localizeStage
-                                              : '$_localizeStage · '
-                                                  '${(_localizeProgress! * 100).round()}%',
-                                          style: TextStyle(
-                                              fontSize: 11, color: c.text2),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 10),
-                          // 步骤 3：一键重打包（内置汉化包）。
-                          _flowStep(
-                            c,
-                            index: 3,
-                            title: '一键重打包',
-                            desc: _localized
-                                ? '汉化已完成：打出的整合包安装后自带汉化，'
-                                    '朋友无需单独装汉化包。'
-                                : '把当前目录重新打成可安装的整合包'
-                                    '（建议先完成一键汉化）。',
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                FilledButton.icon(
-                                  onPressed:
-                                      (_busy || _unpackDir == null)
-                                          ? null
-                                          : _repack,
-                                  icon: const Icon(Icons.inventory_2, size: 17),
-                                  label: Text(
-                                    _localized ? '一键重打包（内置汉化包）' : '一键重打包'),
-                                ),
-                                const SizedBox(height: 8),
-                                OutlinedButton.icon(
-                                  onPressed: (_busy || _installablePackPath == null)
-                                      ? null
-                                      : _goInstallInLauncher,
-                                  icon: const Icon(
-                                      Icons.sports_esports_outlined, size: 16),
-                                  label: const Text('去游戏中心安装整合包'),
-                                ),
-                                if (_installablePackPath != null)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: Text(
-                                      '待安装：${_installablePackPath!.split(Platform.pathSeparator).last}'
-                                      '${_repackedPackPath != null ? '（重打包产物）' : '（已选整合包）'}',
-                                      style: TextStyle(
-                                          fontSize: 11, color: c.muted),
-                                    ),
-                                  ),
-                                // 就地实时进度：收集文件 / 压缩归档阶段 + 百分比。
-                                if (_repacking) ...[
-                                  const SizedBox(height: 10),
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(3),
-                                    child: LinearProgressIndicator(
-                                      value: _repackProgress,
-                                      minHeight: 6,
-                                      color: c.grass,
-                                      backgroundColor: c.line2,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Row(
-                                    children: [
-                                      Icon(Icons.inventory_2,
-                                          size: 12, color: c.grassDeep),
-                                      const SizedBox(width: 5),
-                                      Expanded(
-                                        child: Text(
-                                          _repackProgress == null
-                                              ? _repackStage
-                                              : '$_repackStage · '
-                                                  '${(_repackProgress! * 100).round()}%',
-                                          style: TextStyle(
-                                              fontSize: 11, color: c.text2),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                          if (_unpackDir != null) ...[
-                            const SizedBox(height: 10),
-                            Text(
-                              '解包目录：$_unpackDir'
-                              '${_missingNoLink > 0 ? ' · $_missingNoLink 个文件无直链，需手动下载' : ''}'
-                              '${_localizedPackPath != null ? '\n内置汉化包：$_localizedPackPath' : ''}',
-                              style: TextStyle(fontSize: 11, color: c.muted),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    McPanel(
-                      title: '分享与增量更新',
-                      note: '把当前实例打包发给朋友 · 增量同步别人的更新',
-                      icon: Icons.cloud_outlined,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
                           Text(
                             '导出会把当前游戏目录的 mods${_includeConfig ? ' 与 config' : ''} '
                             '打成一个可直接安装的 mrpack；'
-                            '对方拿到后用「安装整合包」即可一键装好。',
+                            '对方拿到后用「游戏中心安装」即可一键装好。',
                             style: TextStyle(fontSize: 11.5, color: c.muted),
                           ),
                           const SizedBox(height: 9),
@@ -1646,6 +926,11 @@ class _ModpackTabState extends State<ModpackTab> {
                                 onPressed: _sharingBusy ? null : _exportShare,
                                 icon: const Icon(Icons.ios_share, size: 16),
                                 label: const Text('导出当前实例'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _sharingBusy ? null : _exportUpload,
+                                icon: const Icon(Icons.upload_file, size: 16),
+                                label: const Text('导出上传包'),
                               ),
                               OutlinedButton.icon(
                                 onPressed: _sharingBusy ? null : _compareShare,
@@ -1712,81 +997,16 @@ class _ModpackTabState extends State<ModpackTab> {
                         ],
                       ),
                     ),
-                    if (_installing ||
-                        _downloading ||
-                        _sharingBusy ||
-                        _localizing ||
-                        _repacking) ...[
+                    if (_sharingBusy) ...[
                       const SizedBox(height: 10),
-                      LinearProgressIndicator(
-                        value: _localizing
-                            ? _localizeProgress
-                            : (_repacking ? _repackProgress : _progress?.ratio),
-                      ),
-                      if (_localizing)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            _localizeProgress == null
-                                ? _localizeStage
-                                : '$_localizeStage · ${(_localizeProgress! * 100).round()}%',
-                            style: TextStyle(fontSize: 11, color: c.muted),
-                          ),
-                        )
-                      else if (_repacking)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            _repackProgress == null
-                                ? _repackStage
-                                : '$_repackStage · ${(_repackProgress! * 100).round()}%',
-                            style: TextStyle(fontSize: 11, color: c.muted),
-                          ),
-                        )
-                      else if (_progress != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: Text(
-                            '${_progress!.stage} ${_progress!.message}',
-                            style: TextStyle(fontSize: 11, color: c.muted),
-                          ),
-                        ),
+                      const LinearProgressIndicator(),
                     ],
                     const SizedBox(height: 12),
                     Text(_status, style: TextStyle(fontSize: 12, color: c.text2)),
-                    if (_installFailed && !_installing)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 6),
-                        child: Wrap(
-                          spacing: 8,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: _install,
-                              icon: const Icon(Icons.refresh, size: 15),
-                              label: const Text('重试安装'),
-                            ),
-                            TextButton.icon(
-                              onPressed: () {
-                                Clipboard.setData(ClipboardData(
-                                    text: '整合包安装失败诊断：\n$_status'
-                                    '\n整合包：${_packPath ?? '-'}\n目标目录：$_mcDir'));
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(
-                                      content: Text('诊断信息已复制，可粘贴反馈'),
-                                      duration: Duration(seconds: 2)),
-                                );
-                              },
-                              icon: const Icon(Icons.copy, size: 15),
-                              label: const Text('复制诊断'),
-                            ),
-                          ],
-                        ),
-                      ),
                     const SizedBox(height: 8),
                     const McNote(
-                      '三步一键：①解析目录（解包，自动提升 overrides）→ ②一键汉化（页内自动翻译全部'
-                      ' Mod，把中文资源包内置进 resourcepacks/）→ ③一键重打包（汉化包随整合包分发，'
-                      '安装后自带汉化）。想逐 Mod 精修可点「去汉化工坊精细设置」。'
+                      '一键汉化会自动解包 → 补下缺失 Mod → 翻译全部 Mod → 内置中文资源包 → 重打包，'
+                      '产物安装后自带汉化，可直接分享给朋友。'
                       '安装与补下走 PCL 多源镜像 + SHA1 校验，中断可从 .part 续传；'
                       '全程不改动原整合包与原 JAR（故无需 .disabled 备份，移除内置包即恢复原状）。',
                     ),

@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import 'core/app_config.dart';
 import 'launcher/downloader.dart';
+import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/loader_missing_check.dart';
@@ -26,6 +27,7 @@ class VanillaDownloadTab extends StatefulWidget {
     required this.onLog,
     required this.onWarn,
     required this.onInstalled,
+    this.onLoaderInstalled,
   });
 
   final AppConfig cfg;
@@ -34,6 +36,10 @@ class VanillaDownloadTab extends StatefulWidget {
 
   /// 安装完成后通知启动器刷新实例列表。
   final VoidCallback onInstalled;
+
+  /// 加载器安装成功后回调新版本 id；宿主切到该版本，
+  /// 避免实例仍停原版、启动反复提示缺加载器。
+  final ValueChanged<String>? onLoaderInstalled;
 
   @override
   State<VanillaDownloadTab> createState() => _VanillaDownloadTabState();
@@ -157,13 +163,18 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       _status = '正在安装 ${v.id}…';
     });
     widget.onLog('开始安装原版 ${v.id} → $dir');
+    final tracker = DownloadManager.instance.startStaged(
+      '安装原版 ${v.id}',
+      stages: const ['版本描述', 'client.jar', '库', '资源'],
+    );
     try {
       await installVanilla(
         dir,
         v,
         _source,
-        cancel: () => _cancelRequested,
+        cancel: () => _cancelRequested || tracker.cancelled,
         onProgress: (p) {
+          tracker.report(p);
           if (!mounted) return;
           setState(() {
             _progress = p;
@@ -171,6 +182,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
           });
         },
       );
+      tracker.finish();
       if (!mounted) return;
       setState(() {
         _status = '已安装 ${v.id}，可到「启动入口」选择该版本启动';
@@ -180,6 +192,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       widget.onLog('原版 ${v.id} 安装完成');
       widget.onInstalled();
     } on DownloadCancelledError {
+      tracker.fail('已取消');
       if (!mounted) return;
       setState(() {
         _status = '已取消安装 ${v.id}';
@@ -188,6 +201,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       });
       widget.onLog('取消安装 ${v.id}');
     } catch (e) {
+      tracker.fail(e);
       if (!mounted) return;
       setState(() {
         _status = '安装失败：$e';
@@ -200,7 +214,8 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     }
   }
 
-  /// 弹出「获取加载器」对话框：填 MC 版本，选 Forge/NeoForge/Fabric/Quilt。
+  /// 弹出「获取加载器」对话框：填 MC 版本，选 Forge/NeoForge/Fabric/Quilt，
+  /// OptiFine 走官网下载 installer + 本机选文件安装。
   Future<void> _showLoaderDialog() async {
     // 默认填最新版本（若已取到清单），省得用户手输。
     final (latestRelease, latestSnapshot) = latestReleaseAndSnapshot(_versions);
@@ -270,6 +285,25 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
                       icon: Icons.layers_outlined,
                       kind: ModLoaderKind.quilt,
                     ),
+                    FilledButton.tonalIcon(
+                      onPressed: _loaderBusy ? null : _installOptiFine,
+                      icon: const Icon(Icons.auto_awesome_outlined, size: 15),
+                      label: const Text(
+                        'OptiFine',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: _loaderBusy ? null : _openOptiFineSite,
+                      icon: const Icon(Icons.open_in_browser, size: 14),
+                      label: const Text(
+                        'OptiFine 官网',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ),
                   ],
                 ),
                 if (_loaderBusy) ...[
@@ -287,7 +321,8 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
                 const SizedBox(height: 10),
                 const Text(
                   'Fabric/Quilt 需先装同版本原版；Forge/NeoForge 会调用官方安装器，'
-                  '需 Java 8+，耗时 1–3 分钟。',
+                  '需 Java 8+，耗时 1–3 分钟。OptiFine 需先从官网下载对应 MC 版本的 '
+                  'installer，再点 OptiFine 选择本地文件安装。',
                   style: TextStyle(fontSize: 11, height: 1.6),
                 ),
               ],
@@ -320,6 +355,71 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     );
   }
 
+  /// OptiFine 官方不提供稳定直链，走「官网下载 installer → 本机选文件」：
+  /// 用与 Forge 安装器相同的 --installClient 静默参数安装到当前游戏目录。
+  Future<void> _installOptiFine() async {
+    if (_loaderMcCtl.text.trim().isEmpty) {
+      widget.onWarn('先填 MC 版本');
+      return;
+    }
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['jar'],
+      dialogTitle: '选择从 optifine.net 下载的 OptiFine installer',
+    );
+    final installer = picked?.files.singleOrNull?.path;
+    if (installer == null) return;
+    final javas = await findJavaRuntimes(minecraftDir: _mcDir);
+    if (javas.isEmpty) {
+      widget.onWarn('未找到 Java，OptiFine 安装需要 Java 8+');
+      return;
+    }
+    final java = javas.firstWhere(
+      (j) => j.major >= 17,
+      orElse: () => javas.first,
+    );
+    if (!mounted) return;
+    setState(() {
+      _loaderBusy = true;
+      _status = '正在运行 OptiFine 安装器…';
+    });
+    try {
+      final p = await Process.start(
+        java.path,
+        ['-jar', installer, '--installClient', _mcDir],
+        workingDirectory: _mcDir,
+      );
+      // 不读输出会撑满管道缓冲区导致安装器卡死；这里直接排空。
+      final outDone = p.stdout.drain<void>();
+      final errDone = p.stderr.drain<void>();
+      final code = await p.exitCode;
+      await Future.wait([outDone, errDone]);
+      if (code != 0) throw Exception('安装器退出码 $code');
+      if (!mounted) return;
+      widget.onLog('OptiFine 安装完成（MC ${_loaderMcCtl.text.trim()}）');
+      widget.onInstalled();
+      if (mounted && context.mounted) Navigator.pop(context);
+    } catch (e) {
+      widget.onWarn('安装 OptiFine 失败：$e');
+      if (mounted) setState(() => _status = '安装 OptiFine 失败：$e');
+    } finally {
+      if (mounted) setState(() => _loaderBusy = false);
+    }
+  }
+
+  Future<void> _openOptiFineSite() async {
+    try {
+      await Process.run('cmd', [
+        '/c',
+        'start',
+        '',
+        'https://optifine.net/downloads',
+      ]);
+    } catch (e) {
+      widget.onWarn('打开官网失败：$e，请手动访问 https://optifine.net/downloads');
+    }
+  }
+
   Future<void> _installLoader(ModLoaderKind kind) async {
     final mc = _loaderMcCtl.text.trim();
     if (mc.isEmpty) {
@@ -340,6 +440,10 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       _status = '正在解析 $label 版本…';
     });
 
+    final tracker = DownloadManager.instance.startStaged(
+      '安装 $label 加载器',
+      stages: const ['加载器', '加载器库', '安装包', '安装'],
+    );
     try {
       // 自动选版：Forge/NeoForge 联网解析推荐版；Fabric/Quilt 留空由安装函数选。
       var loaderVer = _loaderVerCtl.text.trim();
@@ -360,9 +464,20 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
         javaPath = java.path;
       }
 
-      if (!mounted) return;
+      if (!mounted) {
+        // 窗口已在联网解析/Java 查找期间关闭：必须终结阶段会话，
+        // 否则下载管理页会留下一条永不结束的「进行中」僵尸会话。
+        tracker.fail('窗口已关闭，安装中断');
+        return;
+      }
       setState(() => _status = '正在安装 $label（MC $mc）…');
       widget.onLog('获取加载器：$label for $mc → $_mcDir');
+
+      void report(DownloadTaskProgress p) {
+        tracker.report(p);
+        if (!mounted) return;
+        setState(() => _status = '${p.stage}：${p.message}');
+      }
 
       final id = isForgeLike
           ? await installForgeLike(
@@ -372,11 +487,8 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
               javaPath: javaPath,
               neoForge: kind == ModLoaderKind.neoForge,
               source: _source,
-              onProgress: (p) {
-                if (!mounted) return;
-                setState(() => _status = '${p.stage}：${p.message}');
-              },
-              cancel: () => _cancelRequested,
+              onProgress: report,
+              cancel: () => _cancelRequested || tracker.cancelled,
             )
           : await installFabricLike(
               _mcDir,
@@ -384,14 +496,13 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
               quilt: kind == ModLoaderKind.quilt,
               loaderVersion: loaderVer,
               source: _source,
-              onProgress: (p) {
-                if (!mounted) return;
-                setState(() => _status = '${p.stage}：${p.message}');
-              },
-              cancel: () => _cancelRequested,
+              onProgress: report,
+              cancel: () => _cancelRequested || tracker.cancelled,
             );
+      tracker.finish();
       if (!mounted) return;
       widget.onLog('$label 安装完成：$id');
+      widget.onLoaderInstalled?.call(id);
       widget.onInstalled();
       if (mounted && context.mounted) {
         Navigator.pop(context);
@@ -400,8 +511,10 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
         setState(() => _status = '✓ 已安装 $id');
       }
     } on DownloadCancelledError {
+      tracker.fail('已取消');
       if (mounted) setState(() => _status = '已取消安装 $label');
     } catch (e) {
+      tracker.fail(e);
       widget.onWarn('安装 $label 失败：$e');
       if (mounted) setState(() => _status = '安装失败：$e');
     } finally {

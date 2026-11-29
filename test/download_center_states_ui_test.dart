@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/download_center_panel.dart';
 import 'package:mc_localizer_flutter/launcher/download_diagnostics.dart';
 import 'package:mc_localizer_flutter/launcher/mod_center.dart';
@@ -409,6 +410,102 @@ void main() {
     await tester.tap(find.text('清空'));
     await tester.pumpAndSettle();
     expect(find.text('一键安装全部'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('两套下载落点：游戏中心进实例目录，其他入口进系统设置目录',
+      (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('dc_scope');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.binding.setSurfaceSize(const Size(1100, 820));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final sep = Platform.pathSeparator;
+    final mc = '$tmp${sep}mc';
+    final instanceDir = '$mc${sep}versions${sep}fps';
+    final modsDir = '$mc${sep}mods';
+    final customRoot = '$tmp${sep}my-downloads';
+
+    DownloadCenterSeed seed(CenterKind kind) => DownloadCenterSeed(
+          results: [_item('modrinth', '演示资源')],
+          files: [_file('1.21.1', 'release')],
+          selectedIndex: 0,
+          pickedIndex: 0,
+          kind: kind,
+        );
+
+    Widget scopedPanel({
+      required String tag,
+      required DownloadCenterSeed s,
+      required String scope,
+      AppConfig? cfg,
+    }) =>
+        MaterialApp(
+          key: ValueKey(tag),
+          theme: buildMcTheme(Brightness.dark),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => SizedBox.expand(
+                child: DownloadCenterPanel(
+                  c: McColors.of(ctx),
+                  mcDir: mc,
+                  modsDir: modsDir,
+                  gameVersion: '1.21.1',
+                  loader: 'forge',
+                  onLog: (_) {},
+                  onWarn: (_) {},
+                  onInstalled: () {},
+                  downloadScope: scope,
+                  gameInstanceDir: instanceDir,
+                  gameInstanceIsolated: true,
+                  cfg: cfg,
+                  seed: s,
+                ),
+              ),
+            ),
+          ),
+        );
+
+    // 1) 游戏中心 + 资源包：隔离实例下的对应文件夹。
+    await tester.pumpWidget(scopedPanel(
+      tag: 'game-rp',
+      s: seed(CenterKind.resourcepack),
+      scope: 'game',
+    ));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('将装到：$instanceDir${sep}resourcepacks/'),
+      findsOneWidget,
+    );
+
+    // 2) 游戏中心 + Mod：必须对齐模组页实际扫描目录。
+    await tester.pumpWidget(scopedPanel(
+      tag: 'game-mod',
+      s: seed(CenterKind.mod),
+      scope: 'game',
+    ));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('将装到：$modsDir/'),
+      findsOneWidget,
+    );
+
+    // 3) 其他入口：按系统设置里的资源下载目录。
+    await tester.pumpWidget(scopedPanel(
+      tag: 'resource-rp',
+      s: seed(CenterKind.resourcepack),
+      scope: 'resource',
+      cfg: AppConfig(dataDir: tmp.path)..resourceDownloadDir = customRoot,
+    ));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('将装到：$customRoot${sep}resourcepacks/'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 }

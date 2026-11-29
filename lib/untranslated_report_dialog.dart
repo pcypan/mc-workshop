@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/localizer.dart';
+import '../ui/theme.dart';
 
 /// 弹出「未翻译键报告」对话框：列出汉化后仍是英文/为空的键，
 /// 支持鼠标选中复制任意词条 / 复制清单 / 导出 TXT。
@@ -38,9 +39,9 @@ Future<void> showUntranslatedReportDialog(
                 style: const TextStyle(fontSize: 13),
               ),
               const SizedBox(height: 4),
-              const Text(
+              Text(
                 '可用鼠标选中词条复制（Ctrl+C），也可对照清单补充术语表后重新汉化。',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
               ),
               const SizedBox(height: 12),
               if (entries.isEmpty)
@@ -88,7 +89,7 @@ Future<void> showUntranslatedReportDialog(
                                 '    原文：${e.source}',
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: Colors.grey.shade700,
+                                  color: McColors.of(context).text2,
                                 ),
                               ),
                             ],

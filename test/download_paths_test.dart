@@ -132,6 +132,92 @@ void main() {
     );
   });
 
+  test('游戏中心 mod 下载目标必须等于模组页扫描目录（下载即出现在模组页）', () {
+    final mc = '${tmp.path}${sep}mc';
+    final actualModsDir = '$mc${sep}mods';
+    Directory(actualModsDir).createSync(recursive: true);
+
+    final target = gameInstanceResourceDir(
+      mcDir: mc,
+      instanceDir: '$mc${sep}versions${sep}fabric-loader-0.20.1-26.1.1',
+      isolated: false,
+      subFolder: AppConfig.modFolder,
+      modsDir: actualModsDir,
+    );
+    expect(target, actualModsDir,
+        reason: '游戏中心下载 mod 必须落到模组页扫描目录，否则「已安装」后模组页看不见');
+  });
+
+  test('游戏中心四类资源隔离时统统落到该实例文件夹，与误配的下载根无关', () {
+    final mc = '${tmp.path}${sep}mc';
+    final instanceDir = '$mc${sep}versions${sep}the-ultimate-fps-engine';
+    // 真实事故复现：用户把 gameCenterDownloadDir 填成了资源下载根。
+    newCfg().gameCenterDownloadDir = '${tmp.path}${sep}downloads';
+
+    for (final entry in {
+      AppConfig.modFolder: 'mods',
+      AppConfig.resourcePackFolder: 'resourcepacks',
+      AppConfig.shaderFolder: 'shaderpacks',
+      AppConfig.dataPackFolder: 'datapacks',
+    }.entries) {
+      final target = gameInstanceResourceDir(
+        mcDir: mc,
+        instanceDir: instanceDir,
+        isolated: true,
+        subFolder: entry.key,
+        modsDir: '',
+      );
+      expect(target, '$instanceDir$sep${entry.value}',
+          reason: '隔离实例的 ${entry.key} 必须落在实例目录');
+      expect(target, isNot(contains('downloads')));
+    }
+  });
+
+  test('游戏中心非隔离实例四类资源落到游戏根目录对应文件夹', () {
+    final mc = '${tmp.path}${sep}mc';
+    for (final sub in [
+      AppConfig.modFolder,
+      AppConfig.resourcePackFolder,
+      AppConfig.shaderFolder,
+      AppConfig.dataPackFolder,
+    ]) {
+      expect(
+        gameInstanceResourceDir(
+          mcDir: mc,
+          instanceDir: '$mc${sep}versions${sep}unused',
+          isolated: false,
+          subFolder: sub,
+          modsDir: '',
+        ),
+        '$mc$sep$sub',
+      );
+    }
+  });
+
+  test('模组页扫描目录优先于实例目录，且游戏目录为空时不写相对路径', () {
+    final mc = '${tmp.path}${sep}mc';
+    expect(
+      gameInstanceResourceDir(
+        mcDir: mc,
+        instanceDir: '$mc${sep}versions${sep}x',
+        isolated: true,
+        subFolder: AppConfig.modFolder,
+        modsDir: '$mc${sep}mods',
+      ),
+      '$mc${sep}mods',
+    );
+    expect(
+      gameInstanceResourceDir(
+        mcDir: '',
+        instanceDir: '$mc${sep}versions${sep}x',
+        isolated: true,
+        subFolder: AppConfig.modFolder,
+        modsDir: '',
+      ),
+      isEmpty,
+    );
+  });
+
   test('版本目录已存在对应子目录时沿用；版本不存在时回退游戏目录', () {
     final mc = '${tmp.path}${sep}mc';
     const id = '1.20.4-forge';

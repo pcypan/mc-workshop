@@ -16,11 +16,12 @@ import '../core/data_source.dart'
 import '../core/download.dart' show assertWithinDir, loaderModrinth;
 import '../core/http_client.dart' show newHttpClient;
 import '../core/modpack.dart' show safeModpackTarget;
+import 'download_manager.dart' show DownloadManager;
+import 'download_registry.dart' show DownloadItemStatus;
 import 'net_engine.dart';
 
 const _mrApi = 'https://api.modrinth.com/v2';
 const _cfApi = 'https://mod.mcimirror.top/curseforge/v1';
-const _cfMirror = 'https://mod.mcimirror.top';
 const _cfGameId = 432;
 
 const _ua = {
@@ -635,6 +636,10 @@ Future<String> downloadCenterFile(
   String dir, {
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
+
+  /// 传入后把这次下载登记到统一的下载管理页（会话进度 / 暂停 / 取消）。
+  /// 不传时保持原有直连行为，老调用方无需改动。
+  DownloadManager? manager,
 }) async {
   if (!Directory(dir).existsSync()) Directory(dir).createSync(recursive: true);
   final name = file.name.split(RegExp(r'[\\/]')).last;
@@ -642,15 +647,9 @@ Future<String> downloadCenterFile(
   final out = '$dir${Platform.pathSeparator}$name';
   assertWithinDir(dir, out);
 
-  final srcs = <String>[];
-  final direct = file.url;
-  // PCL 的 DlSourceModGet：把 forgcdn 换成国内镜像，原址兜底。
-  final mirrored = direct
-      .replaceFirst('https://edge.forgecdn.net', _cfMirror)
-      .replaceFirst('https://media.forgecdn.net', _cfMirror)
-      .replaceFirst('https://mediafilez.forgecdn.net', _cfMirror);
-  if (mirrored != direct) srcs.add(mirrored);
-  srcs.add(direct);
+  // 统一走 DlSources.mod()：CurseForge CDN 换国内镜像、原址兜底，
+  // Modrinth CDN 保持原址（无可靠国内镜像）。多源自动回退。
+  final srcs = DlSources.mod(file.url);
 
   final nf = NetFile(
     srcs,
@@ -661,7 +660,28 @@ Future<String> downloadCenterFile(
       hash: file.sha1,
     ),
   );
-  await nf.download(onProgress: onProgress, cancel: cancel);
+  if (manager != null) {
+    final session = await manager.runNetTask(
+      '下载 $name',
+      [nf],
+      onProgress: onProgress,
+      cancel: cancel,
+    );
+    // runNetTask 不抛异常，失败体现在会话条目上。这里必须还原成
+    // 「失败即抛」的老契约，否则调用方（如 Mod 更新）会误判为成功，
+    // 在下载失败时把旧版移进回收站。
+    final failed = session.items.where(
+      (e) => e.status == DownloadItemStatus.failed ||
+          e.status == DownloadItemStatus.cancelled,
+    );
+    if (failed.isNotEmpty) {
+      final reason = failed.map((e) => e.error.isEmpty ? '下载失败' : e.error)
+          .join('；');
+      throw Exception(reason);
+    }
+  } else {
+    await nf.download(onProgress: onProgress, cancel: cancel);
+  }
   return out;
 }
 
@@ -684,6 +704,9 @@ class ModpackMissingFile {
 Future<(int, String)> installModpack(
   String archivePath,
   String mcDir, {
+
+  /// 传入后把整合包的文件批量下载登记到统一下载管理页。
+  DownloadManager? manager,
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
   void Function(int failed)? onFailures,
@@ -711,6 +734,7 @@ Future<(int, String)> installModpack(
     return _installMrpackBytes(
       bytes,
       mcDir,
+      manager: manager,
       onProgress: onProgress,
       cancel: cancel,
       onFailures: onFailures,
@@ -790,6 +814,9 @@ Future<(int, String)> installMrpack(
 Future<(int, String)> _installMrpackBytes(
   List<int> bytes,
   String mcDir, {
+
+  /// 传入后把文件批量下载登记到统一下载管理页。
+  DownloadManager? manager,
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
   void Function(int failed)? onFailures,
@@ -852,16 +879,37 @@ Future<(int, String)> _installMrpackBytes(
       );
     }
   }
-  final task = NetTask(tasks);
-  await task.run(
-    onProgress: onProgress,
-    cancel: cancel,
-  );
-  if (task.isCancelled) throw const NetCancelled();
-  if (task.failed > 0) onFailures?.call(task.failed);
+  final int failedCount;
+  final List<String> failedPaths;
+  final bool wasCancelled;
+  if (manager != null) {
+    final session = await manager.runNetTask(
+      '下载整合包文件（$name）',
+      tasks,
+      onProgress: onProgress,
+      cancel: cancel,
+    );
+    wasCancelled = session.cancelled;
+    final failed = session.items
+        .where((e) => e.status == DownloadItemStatus.failed)
+        .toList();
+    failedCount = failed.length;
+    failedPaths = failed.map((e) => e.path ?? e.id).toList();
+  } else {
+    final task = NetTask(tasks);
+    await task.run(
+      onProgress: onProgress,
+      cancel: cancel,
+    );
+    wasCancelled = task.isCancelled;
+    failedCount = task.failed;
+    failedPaths = task.failedFiles;
+  }
+  if (wasCancelled) throw const NetCancelled();
+  if (failedCount > 0) onFailures?.call(failedCount);
   final missing = <ModpackMissingFile>[
     ...parseMissing,
-    for (final p in task.failedFiles)
+    for (final p in failedPaths)
       ModpackMissingFile(p, '所有下载源均失败或校验不通过'),
   ];
   if (missing.isNotEmpty) onMissing?.call(missing);
@@ -888,7 +936,7 @@ Future<(int, String)> _installMrpackBytes(
     File(out).writeAsBytesSync(f.content ?? const <int>[]);
     copied++;
   }
-  return (tasks.length - task.failed + copied, name);
+  return (tasks.length - failedCount + copied, name);
 }
 
 /// 解析 CurseForge 单个 mod 的下载信息。
@@ -1025,13 +1073,7 @@ Future<(int, String)> _installCurseforgeBytes(
       parseMissing.add(ModpackMissingFile(name, '非法文件名'));
       continue;
     }
-    final urls = <String>[];
-    final mirrored = f.url
-        .replaceFirst('https://edge.forgecdn.net', _cfMirror)
-        .replaceFirst('https://media.forgecdn.net', _cfMirror)
-        .replaceFirst('https://mediafilez.forgecdn.net', _cfMirror);
-    if (mirrored != f.url) urls.add(mirrored);
-    urls.add(f.url);
+    final urls = DlSources.mod(f.url);
     tasks.add(
       NetFile(
         urls,

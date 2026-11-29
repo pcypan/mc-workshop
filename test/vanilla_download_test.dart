@@ -141,8 +141,15 @@ void main() {
     // 对话框弹出后，页面按钮 + 对话框标题共有两个「获取加载器」。
     expect(find.text('获取加载器'), findsNWidgets(2));
     expect(find.text('MC 版本（如 1.20.1）'), findsOneWidget);
-    // 四种加载器按钮都在
-    for (final label in ['Forge', 'NeoForge', 'Fabric', 'Quilt']) {
+    // 四种加载器 + OptiFine 入口都在
+    for (final label in [
+      'Forge',
+      'NeoForge',
+      'Fabric',
+      'Quilt',
+      'OptiFine',
+      'OptiFine 官网',
+    ]) {
       expect(find.text(label), findsOneWidget);
     }
   });

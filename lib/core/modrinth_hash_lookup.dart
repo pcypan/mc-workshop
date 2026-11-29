@@ -18,11 +18,43 @@ class ModrinthIdentity {
   final String projectId; // 项目 id（base62）
   final String english; // 项目 title（英文名）
   final String slug; // 项目 slug
+  /// 命中的版本 id（用于构造 mrpack 的 downloads 链接）。
+  final String versionId;
+  /// 该哈希对应的主下载链接（Modrinth CDN）。
+  final String downloadUrl;
+  /// 文件大小（字节）。
+  final int fileSize;
+  /// 文件的 sha512（mrpack files[] 需要）。
+  final String sha512;
   const ModrinthIdentity({
     required this.projectId,
     this.english = '',
     this.slug = '',
+    this.versionId = '',
+    this.downloadUrl = '',
+    this.fileSize = 0,
+    this.sha512 = '',
   });
+
+  bool get hasDownload => downloadUrl.isNotEmpty;
+
+  ModrinthIdentity copyWith({
+    String? english,
+    String? slug,
+    String? versionId,
+    String? downloadUrl,
+    int? fileSize,
+    String? sha512,
+  }) =>
+      ModrinthIdentity(
+        projectId: projectId,
+        english: english ?? this.english,
+        slug: slug ?? this.slug,
+        versionId: versionId ?? this.versionId,
+        downloadUrl: downloadUrl ?? this.downloadUrl,
+        fileSize: fileSize ?? this.fileSize,
+        sha512: sha512 ?? this.sha512,
+      );
 }
 
 /// 批量版本查询：POST /version_files，body 为 {hashes, algorithm}，
@@ -61,7 +93,35 @@ Future<Map<String, ModrinthIdentity>> lookupModrinthVersions(
       final pid = '${value['project_id'] ?? ''}';
       if (pid.isEmpty) return;
       final h = '$key'.toLowerCase();
-      out[h] = ModrinthIdentity(projectId: pid);
+      // /version_files 返回完整 version 对象：id + files[]（含 hashes/url/size）。
+      // 提取与查询哈希匹配的那个文件，供 mrpack 导出构造 downloads。
+      final vid = '${value['id'] ?? ''}';
+      var downloadUrl = '';
+      var fileSize = 0;
+      var sha512 = '';
+      final files = value['files'];
+      if (files is List) {
+        for (final item in files) {
+          if (item is! Map) continue;
+          final hashes = item['hashes'];
+          final itemSha1 = hashes is Map ? '${hashes['sha1'] ?? ''}'.toLowerCase() : '';
+          final itemSha512 = hashes is Map ? '${hashes['sha512'] ?? ''}' : '';
+          final isMatch = itemSha1 == h ||
+              (itemSha512.isNotEmpty && itemSha512.toLowerCase() == h);
+          if (!isMatch) continue;
+          downloadUrl = '${item['url'] ?? ''}';
+          fileSize = (item['size'] as num?)?.toInt() ?? 0;
+          sha512 = itemSha512;
+          break;
+        }
+      }
+      out[h] = ModrinthIdentity(
+        projectId: pid,
+        versionId: vid,
+        downloadUrl: downloadUrl,
+        fileSize: fileSize,
+        sha512: sha512,
+      );
       projectIds.add(pid);
     });
     if (out.isEmpty) return const {};
@@ -93,9 +153,9 @@ Future<void> _fillTitles(
       if (decoded is! Map) continue;
       final title = '${decoded['title'] ?? ''}';
       final slug = '${decoded['slug'] ?? ''}';
-      // ModrinthIdentity 字段 final：同 projectId 的条目用带 title 的新对象替换。
+      // 用 copyWith 保留 versionId / download 等字段，只补 title/slug。
       for (final k in out.keys.where((k) => out[k]!.projectId == pid).toList()) {
-        out[k] = ModrinthIdentity(projectId: pid, english: title, slug: slug);
+        out[k] = out[k]!.copyWith(english: title, slug: slug);
       }
     } catch (_) {
       // 单个项目 title 失败不影响其余。

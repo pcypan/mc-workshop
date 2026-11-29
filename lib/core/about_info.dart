@@ -40,6 +40,15 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.6.3',
+    date: '2026-11-29',
+    notes:
+        '新增独立「皮肤管理」模块与「皮肤生成器」：离线皮肤导入/安装/'
+        '删除，随包内置 58 张原创皮肤，英文名搜索；皮肤生成器支持图片'
+        '一键转皮肤与 AI 文生图/图生图（四家接口，Key 存凭据库）。'
+        '自定义底板色新增可视化拾色器。',
+  ),
+  ChangeEntry(
     version: '1.6.2',
     date: '2026-11-27',
     notes:

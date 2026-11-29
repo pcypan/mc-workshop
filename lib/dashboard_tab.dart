@@ -4,6 +4,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'core/dashboard_layout.dart' show DashboardLayout;
 import 'core/task_registry.dart';
 import 'ui/theme.dart';
 
@@ -39,6 +40,10 @@ class DashboardTab extends StatefulWidget {
     required this.myTermCount,
     this.javaCount,
     this.games = const [],
+    this.layout,
+    this.onLayoutChanged,
+    this.onCustomizeLayout,
+    this.onOpenHelp,
   });
 
   /// 跳转到内部 tab 索引（由 main 提供，保持索引单一来源）。
@@ -49,6 +54,14 @@ class DashboardTab extends StatefulWidget {
   /// null = 尚未探测（游戏中心页未访问过），显示「待检测」而非伪造数字。
   final int? javaCount;
   final List<DashboardGame> games;
+
+  /// 卡片布局；null 时用默认布局（兼容未接配置的测试壳）。
+  final DashboardLayout? layout;
+  final ValueChanged<DashboardLayout>? onLayoutChanged;
+  final VoidCallback? onCustomizeLayout;
+
+  /// 打开帮助中心（页头「？」按钮）。
+  final VoidCallback? onOpenHelp;
 
   @override
   State<DashboardTab> createState() => _DashboardTabState();
@@ -97,6 +110,22 @@ class _DashboardTabState extends State<DashboardTab> {
                 ],
               ),
             ),
+            if (widget.onLayoutChanged != null) ...[
+              IconButton(
+                tooltip: '自定义工作台布局',
+                icon: const Icon(Icons.dashboard_customize_outlined, size: 18),
+                onPressed: widget.onCustomizeLayout,
+              ),
+              const SizedBox(width: 4),
+            ],
+            if (widget.onOpenHelp != null) ...[
+              IconButton(
+                tooltip: '帮助中心（F1）',
+                icon: const Icon(Icons.help_outline, size: 18),
+                onPressed: widget.onOpenHelp,
+              ),
+              const SizedBox(width: 4),
+            ],
             FilledButton.icon(
               key: const Key('dashboard_start_translate'),
               onPressed: () => widget.onNavigate(10),
@@ -107,99 +136,137 @@ class _DashboardTabState extends State<DashboardTab> {
         ),
         const SizedBox(height: 22),
 
-        // 四个关键指标：内置词条 / 我的词条 / 后台任务 / Java 环境。
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final count = constraints.maxWidth >= 820 ? 4 : 2;
-            final items = <Widget>[
-              _metric(c,
-                  label: '内置词条',
-                  value: _formatCount(widget.builtinTermCount),
-                  sub: 'CFPA 标准词库已内置',
-                  icon: Icons.translate_outlined,
-                  highlight: true,
-                  onTap: () => widget.onNavigate(2)),
-              _metric(c,
-                  label: '我的词条',
-                  value: _formatCount(widget.myTermCount),
-                  sub: '用户词库优先级最高',
-                  icon: Icons.menu_book_outlined,
-                  onTap: () => widget.onNavigate(2)),
-              _metric(c,
-                  label: '后台任务',
-                  value: '$active',
-                  sub: active > 0 ? '$active 个任务进行中' : '当前无进行中任务',
-                  icon: Icons.bolt_outlined,
-                  highlight: active > 0,
-                  onTap: active > 0 ? () => widget.onNavigate(8) : null),
-              _metric(c,
-                  label: 'Java 环境',
-                  value: widget.javaCount == null ? '—' : '${widget.javaCount}',
-                  sub: widget.javaCount == null ? '进入游戏中心检测' : '个运行环境已就绪',
-                  icon: Icons.memory_outlined,
-                  onTap: () => widget.onNavigate(9)),
-            ];
-            return GridView.count(
-              crossAxisCount: count,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 12,
-              crossAxisSpacing: 12,
-              childAspectRatio: count == 4 ? 2.0 : 1.7,
-              children: items,
-            );
-          },
-        ),
-        const SizedBox(height: 24),
-
-        _sectionLabel(c, Icons.bolt_outlined, '快速开始'),
-        const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final count = constraints.maxWidth >= 760 ? 3 : 2;
-            return GridView.count(
-              crossAxisCount: count,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 11,
-              crossAxisSpacing: 11,
-              childAspectRatio: 2.5,
-              children: [
-                for (final q in _quickEntries) _quickCard(c, q),
-              ],
-            );
-          },
-        ),
-        const SizedBox(height: 24),
-
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final widgets = <Widget>[
-              _recentTasksPanel(c, history),
-              _gamesPanel(c),
-            ];
-            if (constraints.maxWidth < 720) {
-              return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    widgets[0],
-                    const SizedBox(height: 14),
-                    widgets[1],
-                  ]);
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(flex: 3, child: widgets[0]),
-                const SizedBox(width: 14),
-                Expanded(flex: 2, child: widgets[1]),
-              ],
-            );
-          },
-        ),
+        // 卡片按 layout.order 渲染，隐藏项跳过；null 时用默认布局。
+        _layoutView(c, active, history),
       ],
     );
   }
+
+  DashboardLayout get _effectiveLayout =>
+      widget.layout ?? DashboardLayout.defaults();
+
+  /// 把指标 / 快链 / 面板拆成按 id 分发的 widget，供布局重排。
+  Widget _layoutView(McColors c, int active, List<TaskEntry> history) {
+    final visible = _effectiveLayout.visibleCards;
+    final metricIds = visible
+        .where((id) => id.startsWith('metric_'))
+        .toList(growable: false);
+    final hasQuick = visible.contains('quick_start');
+    final panels = visible
+        .where((id) => id == 'panel_tasks' || id == 'panel_games')
+        .toList(growable: false);
+
+    final metricWidgets = <Widget>[
+      for (final id in metricIds) _metricById(c, id, active),
+    ];
+    final panelWidgets = <Widget>[
+      for (final id in panels)
+        id == 'panel_tasks'
+            ? _recentTasksPanel(c, history)
+            : _gamesPanel(c),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (metricWidgets.isNotEmpty)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final count = constraints.maxWidth >= 820 ? 4 : 2;
+              return GridView.count(
+                crossAxisCount: count,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 12,
+                crossAxisSpacing: 12,
+                childAspectRatio: count == 4 ? 2.0 : 1.7,
+                children: metricWidgets,
+              );
+            },
+          ),
+        if (metricWidgets.isNotEmpty) const SizedBox(height: 24),
+        if (hasQuick) ...[
+          _sectionLabel(c, Icons.bolt_outlined, '快速开始'),
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final count = constraints.maxWidth >= 760 ? 3 : 2;
+              return GridView.count(
+                crossAxisCount: count,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 11,
+                crossAxisSpacing: 11,
+                childAspectRatio: 2.5,
+                children: [
+                  for (final q in _quickEntries) _quickCard(c, q),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 24),
+        ],
+        if (panelWidgets.isNotEmpty)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth < 720 || panelWidgets.length == 1) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < panelWidgets.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 14),
+                      panelWidgets[i],
+                    ],
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(flex: 3, child: panelWidgets[0]),
+                  const SizedBox(width: 14),
+                  Expanded(flex: 2, child: panelWidgets[1]),
+                ],
+              );
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _metricById(McColors c, String id, int active) => switch (id) {
+        'metric_builtin' => _metric(
+            c,
+            label: '内置词条',
+            value: _formatCount(widget.builtinTermCount),
+            sub: 'CFPA 标准词库已内置',
+            icon: Icons.translate_outlined,
+            highlight: true,
+            onTap: () => widget.onNavigate(2)),
+        'metric_mine' => _metric(
+            c,
+            label: '我的词条',
+            value: _formatCount(widget.myTermCount),
+            sub: '用户词库优先级最高',
+            icon: Icons.menu_book_outlined,
+            onTap: () => widget.onNavigate(2)),
+        'metric_tasks' => _metric(
+            c,
+            label: '后台任务',
+            value: '$active',
+            sub: active > 0 ? '$active 个任务进行中' : '当前无进行中任务',
+            icon: Icons.bolt_outlined,
+            highlight: active > 0,
+            onTap: active > 0 ? () => widget.onNavigate(8) : null),
+        'metric_java' => _metric(
+            c,
+            label: 'Java 环境',
+            value: widget.javaCount == null ? '—' : '${widget.javaCount}',
+            sub: widget.javaCount == null ? '进入游戏中心检测' : '个运行环境已就绪',
+            icon: Icons.memory_outlined,
+            onTap: () => widget.onNavigate(9)),
+        _ => const SizedBox.shrink(),
+      };
 
   static const List<_QuickEntry> _quickEntries = [
     _QuickEntry(9, Icons.sports_esports_outlined, '游戏中心', '扫描并管理游戏版本'),

@@ -77,6 +77,46 @@ int javaMajorOf(String version) {
   return m == null ? 0 : (int.tryParse(m.group(1)!) ?? 0);
 }
 
+/// Java 指定作用域（三态 + 自动）：
+/// - auto：按 MC 版本/加载器自动推荐，从本机探测结果里挑最优。
+/// - global：使用全局 javaPath（设置页「Java 运行时」下拉选的）。
+/// - versionIndependent：使用版本独立 javaPath（单版本设置里选的）。
+/// - versionFolder：使用 `<mc>/versions/<id>/java/` 下自带的 Java（PCL 同款）。
+enum JavaScope {
+  auto('自动'),
+  global('全局'),
+  versionIndependent('版本独立'),
+  versionFolder('版本文件夹');
+
+  const JavaScope(this.label);
+  final String label;
+
+  static JavaScope fromName(String name) => JavaScope.values.firstWhere(
+        (e) => e.name == name,
+        orElse: () => JavaScope.auto,
+      );
+
+  static JavaScope fromIndex(int i) => (i >= 0 && i < JavaScope.values.length)
+      ? JavaScope.values[i]
+      : JavaScope.auto;
+}
+
+/// 版本文件夹 Java 根目录：`<mc>/versions/<id>/java`。
+String versionJavaDirFor(String minecraftDir, String instanceId) {
+  final sep = Platform.pathSeparator;
+  return '$minecraftDir${sep}versions$sep$instanceId${sep}java';
+}
+
+/// 扫描某个版本文件夹里的 Java（PCL 把 Java 放在 `<version>/java/` 下）。
+Future<List<JavaInfo>> findJavaInVersionFolder(
+  String minecraftDir,
+  String instanceId,
+) async {
+  final dir = versionJavaDirFor(minecraftDir, instanceId);
+  if (dir.isEmpty || !Directory(dir).existsSync()) return const [];
+  return findJavaRuntimes(extraRoots: [dir]);
+}
+
 /// Minecraft 版本到推荐 Java 大版本（json 没写 javaVersion 时兜底）。
 int recommendedJavaMajor(String mcVersion) {
   final m = RegExp(r'(\d+)\.(\d+)(?:\.(\d+))?').firstMatch(mcVersion);
@@ -243,22 +283,111 @@ int _compareVersion(String a, String b) {
 
 /// 选出满足 [requiredMajor] 的 Java：优先精确相等，其次更大的最小版本。
 /// 都不满足时返回 null（调用方决定是否提示用户安装）。
-JavaInfo? pickJava(List<JavaInfo> all, int requiredMajor) {
+///
+/// [priorityPaths] 为用户可调的 Java 优先级（java.exe 路径，按偏好排序）。
+/// 命中顺序：按优先级列表逐个找第一个兼容（major >= required）的 Java；
+/// 优先级里没有可用项时回退到默认策略。对齐 PCL 2.13 的 Java 列表排序。
+JavaInfo? pickJava(
+  List<JavaInfo> all,
+  int requiredMajor, {
+  List<String> priorityPaths = const [],
+  JavaVersionRange range = const JavaVersionRange(),
+}) {
   if (all.isEmpty) return null;
   final usable = all.where((j) => j.arch != 'x86').toList();
-  final pool = usable.isEmpty ? all : usable;
-  final exact = pool.where((j) => j.major == requiredMajor).toList();
+  var pool = usable.isEmpty ? all : usable;
+
+  // 版本范围优先于 requiredMajor：用户显式指定的区间收窄候选。
+  // 范围内一个可用项都没有时视为范围写错，忽略它、退回默认策略，
+  // 避免因为一个输错的范围直接让游戏无法启动。
+  var effectiveRange = range;
+  if (!range.isEmpty) {
+    final inRange = pool.where((j) => range.matches(j.major)).toList();
+    if (inRange.isNotEmpty) {
+      pool = inRange;
+    } else {
+      effectiveRange = const JavaVersionRange();
+    }
+  }
+
+  bool fits(JavaInfo j) => j.major >= requiredMajor &&
+      (effectiveRange.isEmpty || effectiveRange.matches(j.major));
+
+  if (priorityPaths.isNotEmpty) {
+    for (final p in priorityPaths) {
+      final key = p.toLowerCase().replaceAll('\\', '/');
+      for (final j in pool) {
+        if (j.path.toLowerCase().replaceAll('\\', '/') == key && fits(j)) {
+          return j;
+        }
+      }
+    }
+  }
+
+  final exact = pool.where((j) => j.major == requiredMajor && fits(j)).toList();
   if (exact.isNotEmpty) {
     exact.sort((a, b) => _compareVersion(b.version, a.version));
     return exact.first;
   }
-  final newer = pool.where((j) => j.major >= requiredMajor).toList();
+  final newer = pool.where(fits).toList();
   if (newer.isEmpty) return null;
   newer.sort((a, b) => a.major.compareTo(b.major));
   final bestMajor = newer.first.major;
   final sameMajor = newer.where((j) => j.major == bestMajor).toList()
     ..sort((a, b) => _compareVersion(b.version, a.version));
   return sameMajor.first;
+}
+
+/// Java 版本范围：用户可为单个版本指定允许的 Java 大版本区间。
+/// 对齐 PCL「自动选择指定版本的 Java」：输入 `21` / `17-21` / `>=17` / `[17,21]`。
+class JavaVersionRange {
+  const JavaVersionRange({this.min = 0, this.max = 0});
+  final int min; // 0 = 不限
+  final int max; // 0 = 不限
+
+  bool matches(int major) =>
+      (min == 0 || major >= min) && (max == 0 || major <= max);
+
+  bool get isEmpty => min == 0 && max == 0;
+
+  @override
+  String toString() => isEmpty
+      ? '不限'
+      : (min == max ? '$min' : (max == 0 ? '>=$min' : (min == 0 ? '<=$max' : '$min-$max')));
+}
+
+/// 解析用户输入的 Java 版本范围字符串。无法解析时返回空范围（不限）。
+/// 支持：`21` / `17-21` / `>=17` / `<=21` / `[17,21]` / `(17,21]`。
+JavaVersionRange parseJavaVersionRange(String input) {
+  final s = input.trim();
+  if (s.isEmpty) return const JavaVersionRange();
+
+  final range = RegExp(r'^(\[|\()(\d+)\s*,\s*(\d*)(\]|\))$').firstMatch(s);
+  if (range != null) {
+    final lo = int.tryParse(range.group(2)!) ?? 0;
+    final hi = int.tryParse(range.group(3) ?? '') ?? 0;
+    return JavaVersionRange(min: lo, max: hi);
+  }
+  final cmp = RegExp(r'^(>=|<=|>|<)\s*(\d+)$').firstMatch(s);
+  if (cmp != null) {
+    final n = int.tryParse(cmp.group(2)!) ?? 0;
+    if (cmp.group(1) == '>=' || cmp.group(1) == '>') {
+      return JavaVersionRange(min: n);
+    }
+    return JavaVersionRange(max: n);
+  }
+  final dash = RegExp(r'^(\d+)\s*[-~]\s*(\d+)$').firstMatch(s);
+  if (dash != null) {
+    return JavaVersionRange(
+      min: int.tryParse(dash.group(1)!) ?? 0,
+      max: int.tryParse(dash.group(2)!) ?? 0,
+    );
+  }
+  final single = int.tryParse(s);
+  if (single != null && single > 0) {
+    return JavaVersionRange(min: single, max: single);
+  }
+  return const JavaVersionRange();
 }
 
 /// 给定 java.exe 或 home 目录，尽量补全成 java.exe 路径。

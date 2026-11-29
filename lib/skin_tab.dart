@@ -1,0 +1,829 @@
+/// 全局皮肤管理页：当前皮肤状态 + 本地皮肤库 + 导入/下载/安装/卸载/删除。
+///
+/// 挂在侧栏「开始」分组（tab 25），与账号卡片里的「皮肤管理 ›」跳转共用同一页。
+/// 页面只调 SkinLibrary 接口，不直接碰文件 IO；预览用 Flutter Image 解码 PNG。
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+
+import 'core/app_config.dart';
+import 'core/http_client.dart' show newHttpClient;
+import 'launcher/builtin_skin_service.dart';
+import 'launcher/skin_service.dart';
+import 'ui/skin_craft_page.dart';
+import 'ui/theme.dart';
+
+class SkinTab extends StatefulWidget {
+  const SkinTab({
+    super.key,
+    required this.cfg,
+    required this.onLog,
+    required this.onWarn,
+  });
+
+  final AppConfig cfg;
+  final void Function(String) onLog;
+  final void Function(String) onWarn;
+
+  @override
+  State<SkinTab> createState() => SkinTabState();
+}
+
+class SkinTabState extends State<SkinTab> {
+  late SkinLibrary _lib;
+  bool _loaded = false;
+  bool _busy = false;
+  String _status = '';
+  final Set<String> _failedPreviews = {};
+  List<BuiltinSkin> _builtin = const [];
+  bool _builtinExpanded = false;
+  String? _builtinCategory;
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  /// 英文名大小写不敏感匹配；同时过滤皮肤库和内置皮肤。
+  List<SkinEntry> get _filteredEntries {
+    if (_query.isEmpty) return _lib.entries;
+    return _lib.entries.where((e) => skinNameMatches(e.name, _query)).toList();
+  }
+
+  List<BuiltinSkin> get _filteredBuiltin {
+    if (_query.isEmpty) return _builtin;
+    return _builtin.where((s) => skinNameMatches(s.name, _query)).toList();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_loaded) {
+      _loaded = true;
+      _lib = SkinLibrary.shared(widget.cfg.dataDir);
+      refresh();
+      _loadBuiltin();
+    }
+  }
+
+  Future<void> refresh() async {
+    await _lib.load();
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _run(String label, Future<void> Function() task) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _status = '$label…';
+    });
+    try {
+      await task();
+      if (mounted) setState(() => _status = '$label 完成');
+    } catch (e) {
+      widget.onWarn('$label 失败：$e');
+      if (mounted) setState(() => _status = '$label 失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importFile() async {
+    final res = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['png'],
+      dialogTitle: '选择皮肤 PNG（64×64 / 64×128）',
+    );
+    final path = res?.files.single.path;
+    if (path == null) return;
+    await _run('导入皮肤', () async {
+      final bytes = File(path).readAsBytesSync();
+      final name = path.split(Platform.pathSeparator).last.replaceFirst(RegExp(r'\.png$', caseSensitive: false), '');
+      final entry = await _lib.importBytes(bytes, name: name);
+      widget.onLog('已导入皮肤：$name');
+      await refresh();
+      // slim 模型的判定留给导入对话框；这里按默认 classic，用户可在卡片上切换（后续）。
+      if (entry.model == SkinModel.classic && bytes.length > 1000) {
+        // 仅记录，不打扰。
+      }
+    });
+  }
+
+  /// 粘贴直链下载。
+  Future<void> _downloadUrl(String url, String name) => _run('下载皮肤', () async {
+        final e = await _lib.download(url, name: name.isNotEmpty ? name : 'downloaded');
+        widget.onLog('已下载皮肤：${e.name}');
+        return refresh();
+      });
+
+  /// 按正版玩家昵称拉取其当前皮肤（Mojang 公开 API，只读、不认证）。
+  /// 链路上不涉及 login_with_xbox，无需 AppID 白名单；国内可能不稳，失败可降级。
+  Future<void> _downloadByName(String nickname) => _run('按昵称下载', () async {
+        if (nickname.trim().isEmpty) throw const FormatException('请输入玩家昵称');
+        final client = newHttpClient();
+        late Uint8List png;
+        late String displayName;
+        try {
+          final lookup = await client.get(
+            Uri.parse('https://api.minecraftservices.com/minecraft/profile/lookup/name/${Uri.encodeComponent(nickname.trim())}'),
+          );
+          if (lookup.statusCode != 200) {
+            throw FormatException('查不到玩家「$nickname」（仅正版 Java 版账号可查），HTTP ${lookup.statusCode}');
+          }
+          final profile = jsonDecode(lookup.body) as Map<String, dynamic>;
+          final uuid = (profile['id'] as String?) ?? '';
+          displayName = (profile['name'] as String?) ?? nickname.trim();
+          if (uuid.isEmpty) throw const FormatException('玩家档案缺少 UUID');
+
+          final session = await client.get(
+            Uri.parse('https://sessionserver.mojang.com/session/minecraft/profile/${uuid.replaceAll('-', '')}'),
+          );
+          if (session.statusCode != 200) {
+            throw FormatException('拉取玩家纹理失败，HTTP ${session.statusCode}');
+          }
+          final sessionJson = jsonDecode(session.body) as Map<String, dynamic>;
+          final props = sessionJson['properties'];
+          String? textureValue;
+          if (props is List) {
+            for (final p in props) {
+              if (p is Map && p['name'] == 'textures') {
+                textureValue = p['value'] as String?;
+                break;
+              }
+            }
+          }
+          if (textureValue == null) throw const FormatException('该玩家没有公开皮肤');
+          final textures = jsonDecode(utf8.decode(base64.decode(textureValue))) as Map<String, dynamic>;
+          final skin = (textures['textures'] as Map?)?['SKIN'];
+          final skinUrl = skin is Map ? skin['url'] as String? : null;
+          if (skinUrl == null) throw const FormatException('皮肤地址缺失');
+          final model = skin is Map && skin['metadata'] is Map && skin['metadata']['model'] == 'slim'
+              ? SkinModel.slim
+              : SkinModel.classic;
+          final img = await client.get(Uri.parse(skinUrl));
+          if (img.statusCode != 200) {
+            throw FormatException('下载皮肤纹理失败，HTTP ${img.statusCode}');
+          }
+          png = img.bodyBytes;
+          final e = await _lib.importBytes(png, name: displayName, model: model, source: 'mojang');
+          widget.onLog('已按昵称下载皮肤：$displayName（$model）');
+          await refresh();
+          if (e.id.isEmpty) throw StateError('导入异常');
+        } finally {
+          client.close();
+        }
+      });
+
+  Future<void> _install(SkinEntry entry) => _run('安装皮肤', () async {
+        await _lib.setCurrent(entry.id);
+        widget.onLog('已启用皮肤：${entry.name}（下次启动进游戏生效）');
+        return refresh();
+      });
+
+  Future<void> _uninstall() => _run('卸载皮肤', () async {
+        await _lib.setCurrent('');
+        widget.onLog('已还原默认皮肤（下次启动生效）');
+        return refresh();
+      });
+
+  Future<void> _delete(SkinEntry entry) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('删除皮肤'),
+        content: Text('确定删除「${entry.name}」？此操作不可撤销。${_lib.currentId == entry.id ? '\n该皮肤正在使用，删除后将还原默认。' : ''}'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _run('删除皮肤', () async {
+      await _lib.delete(entry.id);
+      widget.onLog('已删除皮肤：${entry.name}');
+      return refresh();
+    });
+  }
+
+  Future<void> _loadBuiltin() async {
+    try {
+      final list = await BuiltinSkinCatalog.load();
+      if (mounted) setState(() => _builtin = list);
+    } catch (e) {
+      widget.onWarn('读取内置皮肤清单失败：$e');
+    }
+  }
+
+  Future<void> _installBuiltin(BuiltinSkin skin) => _run('启用内置皮肤', () async {
+        final entry = await BuiltinSkinCatalog.importInto(_lib, skin);
+        await _lib.setCurrent(entry.id);
+        widget.onLog('已启用内置皮肤：${entry.name}');
+        return refresh();
+      });
+
+  Future<void> _importAllBuiltin() => _run('导入全部内置皮肤', () async {
+        var count = 0;
+        for (final skin in _builtin) {
+          await BuiltinSkinCatalog.importInto(_lib, skin);
+          count++;
+        }
+        widget.onLog('已导入 $count 款内置皮肤到皮肤库');
+        return refresh();
+      });
+
+  /// 打开「图片做皮肤」页：选图 → 转 64×64 → 保存并启用。
+  Future<void> _openCraftPage() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SkinCraftPage(
+          cfg: widget.cfg,
+          onLog: widget.onLog,
+          onWarn: widget.onWarn,
+          onSaved: refresh,
+        ),
+      ),
+    );
+    // 返回时刷新，确保「自制并启用」的皮肤立即出现在列表里。
+    await refresh();
+  }
+
+  Future<void> _showDownloadDialog() async {
+    final urlCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    final nickCtrl = TextEditingController();
+    int mode = 0; // 0 = 粘贴直链, 1 = 正版昵称
+    final picked = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('下载皮肤'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('图片直链'),
+                      selected: mode == 0,
+                      onSelected: (_) => setS(() => mode = 0),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('正版昵称'),
+                      selected: mode == 1,
+                      onSelected: (_) => setS(() => mode = 1),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                if (mode == 0) ...[
+                  TextField(
+                    controller: urlCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'PNG 图片地址（http/https）',
+                      hintText: '从 NameMC / 皮肤站复制的皮肤直链',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '名称（可选）',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ] else ...[
+                  TextField(
+                    controller: nickCtrl,
+                    decoration: const InputDecoration(
+                      labelText: '正版 Java 版玩家昵称',
+                      hintText: '仅能取到当前在用皮肤，离线名查不到',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '读取 Mojang 公开皮肤数据，不涉及账号登录。皮肤版权归原作者，请勿冒用他人身份。',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('下载'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked != true) return;
+    if (mode == 0) {
+      await _downloadUrl(urlCtrl.text.trim(), nameCtrl.text.trim());
+    } else {
+      await _downloadByName(nickCtrl.text.trim());
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = McColors.of(context);
+    final current = _lib.current;
+    final entries = _filteredEntries;
+    final builtin = _filteredBuiltin;
+    final searching = _query.isNotEmpty;
+    return Scaffold(
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(26, 22, 26, 32),
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('皮肤管理',
+                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: c.text)),
+                    const SizedBox(height: 5),
+                    Text('导入、下载并管理本地皮肤库',
+                        style: TextStyle(fontSize: 13, color: c.muted)),
+                  ],
+                ),
+              ),
+              _busy
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const SizedBox.shrink(),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (_status.isNotEmpty)
+            Text(_status, style: TextStyle(fontSize: 12, color: c.muted)),
+          const SizedBox(height: 16),
+
+          // 可见性提示：明确本地皮肤只有自己可见，避免「换了皮肤别人看不到」的差评。
+          Container(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              color: c.card2.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.line2),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline, size: 17, color: c.grass),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '本地皮肤只有自己能看到（单机可见），联机时其他玩家看到的仍是默认皮肤。',
+                    style: TextStyle(fontSize: 12, color: c.text, height: 1.5),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // 当前皮肤状态卡
+          _sectionLabel(c, Icons.person_outline, '当前皮肤'),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.line2),
+            ),
+            child: Row(
+              children: [
+                _skinThumb(current, c, size: 52),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        current == null ? 'Steve / Alex（默认）' : current.name,
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.text),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        current == null
+                            ? '未启用本地皮肤'
+                            : '${current.model.label} · 下次启动生效 · 来源 ${current.source}',
+                        style: TextStyle(fontSize: 12, color: c.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (current != null)
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : _uninstall,
+                    icon: const Icon(Icons.restore, size: 16),
+                    label: const Text('还原默认'),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+
+          // 英文名搜索：同时过滤皮肤库和内置皮肤
+          Container(
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.line2),
+            ),
+            child: TextField(
+              controller: _searchCtrl,
+              onChanged: (v) {
+                final q = v.trim();
+                setState(() {
+                  _query = q;
+                  if (q.isNotEmpty) _builtinExpanded = true;
+                });
+              },
+              style: TextStyle(fontSize: 13, color: c.text),
+              decoration: InputDecoration(
+                prefixIcon: Icon(Icons.search, size: 18, color: c.muted),
+                hintText: '搜索英文名（如 Maple、Knight、Void）',
+                hintStyle: TextStyle(fontSize: 13, color: c.muted),
+                suffixIcon: searching
+                    ? IconButton(
+                        icon: Icon(Icons.clear, size: 16, color: c.muted),
+                        onPressed: () {
+                          _searchCtrl.clear();
+                          setState(() => _query = '');
+                        },
+                      )
+                    : null,
+                border: InputBorder.none,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+
+          // 皮肤库
+          Row(
+            children: [
+              Expanded(
+                child: _sectionLabel(
+                  c,
+                  Icons.checkroom_outlined,
+                  searching
+                      ? '皮肤库（${entries.length}/${_lib.entries.length}）'
+                      : '皮肤库（${_lib.entries.length}）',
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : _importFile,
+                icon: const Icon(Icons.upload_file, size: 16),
+                label: const Text('导入 PNG'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                key: const Key('skin_open_craft'),
+                onPressed: _busy ? null : _openCraftPage,
+                icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                label: const Text('皮肤生成器'),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                onPressed: _busy ? null : _showDownloadDialog,
+                icon: const Icon(Icons.download, size: 16),
+                label: const Text('下载皮肤'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (entries.isEmpty)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 40),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: c.card2.withValues(alpha: 0.5),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.line2),
+              ),
+              child: Column(
+                children: [
+                  Icon(Icons.checkroom_outlined, size: 34, color: c.muted),
+                  const SizedBox(height: 10),
+                  Text(
+                    searching
+                        ? '没有匹配的皮肤，换个英文名试试'
+                        : '皮肤库还是空的，导入一张 PNG 或下载皮肤开始吧',
+                    style: TextStyle(fontSize: 13, color: c.muted),
+                  ),
+                ],
+              ),
+            )
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final cross = constraints.maxWidth >= 720
+                    ? 4
+                    : constraints.maxWidth >= 480
+                        ? 3
+                        : 2;
+                return GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cross,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 0.86,
+                  ),
+                  itemCount: entries.length,
+                  itemBuilder: (context, i) => _skinCard(entries.toList()[i], c),
+                );
+              },
+            ),
+          const SizedBox(height: 24),
+
+          // 内置皮肤：随包分发的原创皮肤，完全离线可用。
+          Row(
+            children: [
+              Expanded(
+                child: _sectionLabel(
+                  c,
+                  Icons.auto_awesome_outlined,
+                  searching
+                      ? '内置皮肤（${builtin.length}/${_builtin.length}）'
+                      : '内置皮肤（${_builtin.length}）',
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: _busy || _builtin.isEmpty ? null : _importAllBuiltin,
+                icon: const Icon(Icons.library_add, size: 16),
+                label: const Text('全部导入'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: _builtin.isEmpty
+                    ? null
+                    : () => setState(() => _builtinExpanded = !_builtinExpanded),
+                icon: Icon(
+                  _builtinExpanded ? Icons.expand_less : Icons.expand_more,
+                  size: 16,
+                ),
+                label: Text(_builtinExpanded ? '收起' : '展开挑选'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '随安装包附带的原创皮肤，无需联网。点“启用”会导入皮肤库并立即设为当前皮肤。',
+            style: TextStyle(fontSize: 12, color: c.muted),
+          ),
+          if (_builtinExpanded) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 8,
+              children: [
+                _builtinFilterChip(c, null, '全部'),
+                for (final cat in _builtinCategories)
+                  _builtinFilterChip(c, cat, _builtinCategoryLabel(cat)),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (builtin.isEmpty)
+              Text(
+                searching ? '没有匹配的内置皮肤' : '内置皮肤列表为空',
+                style: TextStyle(fontSize: 12, color: c.muted),
+              )
+            else
+              ..._builtinSections(c),
+          ],
+          const SizedBox(height: 24),
+          Text(
+            '皮肤尺寸支持 64×32 / 64×64 / 64×128 PNG。下载来源：内置原创皮肤、图片直链、正版玩家昵称（Mojang 公开 API，只读）。皮肤版权归原作者，请仅个人使用。',
+            style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<String> get _builtinCategories {
+    final cats = <String>{};
+    for (final skin in _filteredBuiltin) {
+      cats.add(skin.category);
+    }
+    final list = cats.toList()..sort();
+    return list;
+  }
+
+  String _builtinCategoryLabel(String cat) => switch (cat) {
+        'casual-and-cozy' => '日常休闲',
+        'explorers-and-adventurers' => '探险户外',
+        'knights-and-warriors' => '骑士战士',
+        'sci-fi-and-tech' => '科幻科技',
+        _ => cat,
+      };
+
+  Widget _builtinFilterChip(McColors c, String? cat, String label) => ChoiceChip(
+        label: Text(label, style: const TextStyle(fontSize: 12)),
+        selected: _builtinCategory == cat,
+        onSelected: (_) => setState(() => _builtinCategory = cat),
+      );
+
+  List<Widget> _builtinSections(McColors c) {
+    final cats = _builtinCategory == null ? _builtinCategories : [_builtinCategory!];
+    final widgets = <Widget>[];
+    for (final cat in cats) {
+      final list = _filteredBuiltin.where((s) => s.category == cat).toList();
+      if (list.isEmpty) continue;
+      widgets.add(
+        Text(
+          _builtinCategoryLabel(cat),
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text),
+        ),
+      );
+      widgets.add(const SizedBox(height: 8));
+      widgets.add(
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cross = constraints.maxWidth >= 720
+                ? 6
+                : constraints.maxWidth >= 480
+                    ? 4
+                    : 3;
+            return GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: cross,
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 0.92,
+              ),
+              itemCount: list.length,
+              itemBuilder: (context, i) => _builtinCard(list[i], c),
+            );
+          },
+        ),
+      );
+      widgets.add(const SizedBox(height: 14));
+    }
+    return widgets;
+  }
+
+  Widget _builtinCard(BuiltinSkin skin, McColors c) => Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: c.card,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: c.line2),
+        ),
+        child: Column(
+          children: [
+            Expanded(
+              child: Center(
+                child: Image.asset(
+                  skin.assetPath,
+                  fit: BoxFit.contain,
+                  filterQuality: FilterQuality.none,
+                  errorBuilder: (_, _, _) => Icon(
+                    Icons.broken_image_outlined,
+                    size: 28,
+                    color: c.muted,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              skin.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: c.text),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              skin.skinModel.label,
+              style: TextStyle(fontSize: 10, color: c.muted),
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              width: double.infinity,
+              child: TextButton(
+                onPressed: _busy ? null : () => _installBuiltin(skin),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  minimumSize: Size.zero,
+                ),
+                child: const Text('启用', style: TextStyle(fontSize: 11)),
+              ),
+            ),
+          ],
+        ),
+      );
+
+  Widget _sectionLabel(McColors c, IconData icon, String text) => Row(
+        children: [
+          Icon(icon, size: 16, color: c.grass),
+          const SizedBox(width: 8),
+          Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.text)),
+        ],
+      );
+
+  Widget _skinThumb(SkinEntry? e, McColors c, {double size = 64}) {
+    final path = e == null ? '' : '${_lib.rootDir}${Platform.pathSeparator}${e.fileName}';
+    final failed = e != null && _failedPreviews.contains(e.id);
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.line2),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: (e != null && !failed && File(path).existsSync())
+          ? Image.file(
+              File(path),
+              fit: BoxFit.contain,
+              filterQuality: FilterQuality.none,
+              errorBuilder: (_, _, _) {
+                _failedPreviews.add(e.id);
+                return Icon(Icons.broken_image_outlined, size: size * 0.5, color: c.muted);
+              },
+            )
+          : Icon(Icons.person_outline, size: size * 0.55, color: c.muted),
+    );
+  }
+
+  Widget _skinCard(SkinEntry e, McColors c) {
+    final inUse = _lib.currentId == e.id;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: inUse ? c.grass : c.line2, width: inUse ? 2 : 1),
+      ),
+      child: Column(
+        children: [
+          Expanded(child: Center(child: _skinThumb(e, c, size: 76))),
+          const SizedBox(height: 8),
+          Text(
+            e.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            inUse ? '使用中' : e.model.label,
+            style: TextStyle(fontSize: 11, color: inUse ? c.grass : c.muted),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (!inUse)
+                TextButton(
+                  onPressed: _busy ? null : () => _install(e),
+                  child: const Text('安装', style: TextStyle(fontSize: 12)),
+                )
+              else
+                TextButton(
+                  onPressed: _busy ? null : _uninstall,
+                  child: const Text('卸载', style: TextStyle(fontSize: 12)),
+                ),
+              TextButton(
+                onPressed: _busy ? null : () => _delete(e),
+                child: const Text('删除', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}

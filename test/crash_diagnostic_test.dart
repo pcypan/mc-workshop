@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/launcher/crash_analyzer.dart';
 
@@ -71,6 +74,52 @@ java.lang.OutOfMemoryError: Java heap space
       final stopped = analyzeCrash(logTail: 'bye', exitCode: 1, userStopped: true);
       final text = buildDiagnosticReport(stopped, appVersion: '1.2');
       expect(text, contains('游戏已由用户停止'));
+    });
+  });
+
+  group('可操作修复建议', () {
+    test('OOM 给出调高内存动作', () {
+      final d = analyzeCrash(
+        logTail: 'java.lang.OutOfMemoryError: Java heap space',
+        exitCode: 1,
+      );
+      expect(d.actions.map((a) => a.kind), contains(CrashActionKind.raiseMemory));
+    });
+
+    test('Java 版本错误与重复 Mod 分别给出动作', () {
+      final java = analyzeCrash(
+        logTail: 'UnsupportedClassVersionError: class file version 65.0',
+        exitCode: 1,
+      );
+      expect(java.actions.map((a) => a.kind), contains(CrashActionKind.switchJava));
+
+      final dup = analyzeCrash(
+        logTail: 'DuplicateModsFoundException: duplicate mod jar',
+        exitCode: 1,
+      );
+      expect(dup.actions.map((a) => a.kind), contains(CrashActionKind.locateMod));
+    });
+
+    test('导入 zip 日志包能复用同一套分析规则', () async {
+      final tmp = Directory.systemTemp.createTempSync('crash_zip_test');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final archive = Archive()
+        ..addFile(
+          ArchiveFile.string(
+            'logs/latest.log',
+            'java.lang.OutOfMemoryError: Java heap space',
+          ),
+        );
+      final zip = File('${tmp.path}${Platform.pathSeparator}crash.zip')
+        ..writeAsBytesSync(ZipEncoder().encode(archive)!);
+
+      final d = await analyzeCrashArchive(zip.path);
+      expect(d.crashed, isTrue);
+      expect(d.actions.map((a) => a.kind), contains(CrashActionKind.raiseMemory));
     });
   });
 }

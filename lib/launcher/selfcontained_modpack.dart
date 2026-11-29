@@ -20,6 +20,7 @@ import 'package:archive/archive.dart';
 
 import '../core/modpack.dart' show safeModpackTarget;
 import 'downloader.dart';
+import 'download_manager.dart' show DownloadManager;
 import 'instance.dart';
 import 'mod_center.dart' show ModpackMissingFile, installModpack;
 import 'net_engine.dart';
@@ -87,26 +88,46 @@ String safePackFolderName(String name) {
 
 /// 读压缩包，解析整合包依赖需求。纯文件操作，不发网络请求。
 ///
-/// 支持 Modrinth(.mrpack) 的 `dependencies` 与 CurseForge 的 `manifest.json`。
-/// [bundled] 判定：zip 内是否存在 `versions/*/<id>.json` 且带 client.jar，
-/// 或 overrides 下有 versions 树 —— 这类"懒人包"自带游戏本体，优先使用。
+/// 支持 Modrinth(.mrpack)、CurseForge(manifest.json)、MCBBS(mcbbs.packmeta)、
+/// MultiMC/Prism(mmc-pack.json) 与 HMCL(modpack.json)；清单可在 zip 根目录
+/// 或一级目录下（PCL 同款查法）。
+/// [bundled] 判定：zip 内是否存在 `versions/*/<id>.json` —— 这类"懒人包"
+/// 自带游戏本体，优先使用。
 PackRequirement readPackRequirement(String archivePath) {
   final f = File(archivePath);
   if (!f.existsSync()) throw Exception('整合包文件不存在：$archivePath');
   final zip = ZipDecoder().decodeBytes(f.readAsBytesSync());
-  final names = {for (final e in zip.files) e.name.toLowerCase(): e.name};
+  final fallbackName = _baseName(archivePath);
 
+  // 根目录和一级目录都查（PCL ModModpack.vb:27 同款），并按优先级选一种，
+  // 避免 manifest.json 与 modrinth.index.json 共存时选错。
+  const List<({String file, String kind})> manifestKinds = [
+    (file: 'modrinth.index.json', kind: 'modrinth'),
+    (file: 'manifest.json', kind: 'curseforge'),
+    (file: 'mcbbs.packmeta', kind: 'mcbbs'),
+    (file: 'mmc-pack.json', kind: 'mmc'),
+    (file: 'modpack.json', kind: 'hmcl'),
+  ];
   ArchiveFile? rec;
-  var isCf = false;
-  if (names.containsKey('modrinth.index.json')) {
-    rec = zip.files.firstWhere(
-      (e) => e.name.toLowerCase() == 'modrinth.index.json',
+  String? kind;
+  for (final entry in manifestKinds) {
+    for (final e in zip.files) {
+      final n = e.name.replaceAll('\\', '/').toLowerCase();
+      final seg = n.split('/');
+      if (seg.length > 2) continue;
+      if (seg.last == entry.file) {
+        rec = e;
+        kind = entry.kind;
+        break;
+      }
+    }
+    if (rec != null) break;
+  }
+  if (rec == null || kind == null) {
+    throw Exception(
+      '未识别的整合包：需要 modrinth.index.json / manifest.json / '
+      'mcbbs.packmeta / mmc-pack.json / modpack.json',
     );
-  } else if (names.containsKey('manifest.json')) {
-    rec = zip.files.firstWhere((e) => e.name.toLowerCase() == 'manifest.json');
-    isCf = true;
-  } else {
-    throw Exception('未识别的整合包：需要 modrinth.index.json 或 manifest.json');
   }
 
   final recBytes = rec.content;
@@ -114,50 +135,133 @@ PackRequirement readPackRequirement(String archivePath) {
   final decoded = jsonDecode(utf8.decode(recBytes));
   if (decoded is! Map) throw Exception('整合包清单格式异常');
 
-  String name;
-  String mcVersion;
-  String loader;
-  String loaderVersion;
+  var name = fallbackName;
+  var mcVersion = '';
+  var loader = '';
+  var loaderVersion = '';
 
-  if (isCf) {
-    name = '${decoded['name'] ?? 'modpack'}';
-    final mc = decoded['minecraft'];
-    mcVersion = mc is Map ? '${mc['version'] ?? ''}' : '';
-    loader = '';
-    loaderVersion = '';
-    if (mc is Map && mc['modLoaders'] is List) {
-      for (final e in (mc['modLoaders'] as List).whereType<Map>()) {
-        final id = '${e['id'] ?? ''}';
-        final i = id.indexOf('-');
-        if (i > 0) {
-          loader = id.substring(0, i).toLowerCase();
-          loaderVersion = id.substring(i + 1);
+  String str(Map m, List<String> keys) {
+    for (final k in keys) {
+      final v = m[k];
+      if (v != null && '$v'.trim().isNotEmpty) return '$v'.trim();
+    }
+    return '';
+  }
+
+  /// 从 `forge-47.2.0` / `fabric-loader 0.14.21` 这类文本里取加载器与版本。
+  void loaderFrom(String text) {
+    if (text.trim().isEmpty) return;
+    final m = RegExp(r'(neoforge|forge|fabric|quilt)', caseSensitive: false)
+        .firstMatch(text);
+    if (m == null) return;
+    loader = _normalizeLoader(m.group(1)!);
+    final tail = text
+        .substring(m.end)
+        .replaceFirst(RegExp(r'^[\s_\-]*(loader)?[\s_\-]*'), '')
+        .trim();
+    if (tail.isNotEmpty) loaderVersion = tail;
+  }
+
+  switch (kind) {
+    case 'curseforge': {
+      final n = str(decoded, ['name']);
+      if (n.isNotEmpty) name = n;
+      final mc = decoded['minecraft'];
+      mcVersion = mc is Map ? str(mc, ['version']) : '';
+      if (mc is Map && mc['modLoaders'] is List) {
+        for (final e in (mc['modLoaders'] as List).whereType<Map>()) {
+          final id = str(e, ['id']);
+          final i = id.indexOf('-');
+          if (i > 0) {
+            loader = id.substring(0, i).toLowerCase();
+            loaderVersion = id.substring(i + 1);
+            break;
+          }
+        }
+      }
+    }
+    case 'modrinth': {
+      final n = str(decoded, ['name']);
+      if (n.isNotEmpty) name = n;
+      final deps = decoded['dependencies'];
+      final d = deps is Map ? deps : const <dynamic, dynamic>{};
+      mcVersion = str(d, ['minecraft']);
+      // Modrinth 官方 dependencies 键名是 fabric-loader / quilt-loader；
+      // 同时兼容旧写法 fabric / quilt，统一归一化成 fabric / quilt。
+      for (final key in [
+        'neoforge',
+        'forge',
+        'fabric-loader',
+        'fabric',
+        'quilt-loader',
+        'quilt',
+      ]) {
+        if (d.containsKey(key)) {
+          loader = _normalizeLoader(key);
+          loaderVersion = '${d[key] ?? ''}';
           break;
         }
       }
     }
-  } else {
-    name = '${decoded['name'] ?? 'modpack'}';
-    final deps = decoded['dependencies'];
-    final d = deps is Map ? deps : const <dynamic, dynamic>{};
-    mcVersion = '${d['minecraft'] ?? ''}';
-    loader = '';
-    loaderVersion = '';
-    // Modrinth 官方 dependencies 键名是 fabric-loader / quilt-loader；
-    // 同时兼容旧写法 fabric / quilt，统一归一化成 fabric / quilt。
-    for (final key in [
-      'neoforge',
-      'forge',
-      'fabric-loader',
-      'fabric',
-      'quilt-loader',
-      'quilt',
-    ]) {
-      if (d.containsKey(key)) {
-        loader = _normalizeLoader(key);
-        loaderVersion = '${d[key] ?? ''}';
-        break;
+    case 'mcbbs': {
+      final manifest = decoded['manifest'] is Map
+          ? decoded['manifest'] as Map
+          : decoded;
+      final n = str(manifest, ['name']);
+      if (n.isNotEmpty) name = n;
+      mcVersion = str(manifest, [
+        'mcVersion',
+        'minecraftVersion',
+        'minecraft',
+        'gameVersion',
+      ]);
+      final launch = decoded['launchInfo'] is Map
+          ? decoded['launchInfo'] as Map
+          : const <dynamic, dynamic>{};
+      loaderFrom(str(launch, ['loader', 'loaderVersion']));
+      if (loader.isEmpty) {
+        loaderFrom(str(manifest, ['loader', 'loaderVersion']));
       }
+    }
+    case 'mmc': {
+      final comps = decoded['components'] is List
+          ? decoded['components'] as List
+          : const <dynamic>[];
+      for (final c in comps.whereType<Map>()) {
+        final uid = str(c, ['uid']).toLowerCase();
+        final v = str(c, ['version']);
+        if (uid == 'net.minecraft') {
+          mcVersion = v;
+        } else if (uid.contains('neoforge') ||
+            uid.contains('forge') ||
+            uid.contains('fabric') ||
+            uid.contains('quilt')) {
+          // 必须传归一化名：net.fabricmc.fabric-loader 里的第一个 fabric
+          // 出现在 fabricmc 中，直接整串匹配会把 "mc.fabric-loader" 当版本。
+          final key = uid.contains('neoforge')
+              ? 'neoforge'
+              : uid.contains('forge')
+                  ? 'forge'
+                  : uid.contains('fabric')
+                      ? 'fabric'
+                      : 'quilt';
+          loaderFrom('$key $v');
+        }
+      }
+    }
+    case 'hmcl': {
+      final n = str(decoded, ['name']);
+      if (n.isNotEmpty) name = n;
+      mcVersion = str(decoded, ['minecraft', 'mcVersion', 'gameVersion']);
+      final ver = decoded['version'] is Map
+          ? decoded['version'] as Map
+          : const <dynamic, dynamic>{};
+      final id = str(ver, ['id']);
+      if (mcVersion.isEmpty) {
+        final vm = RegExp(r'\d+\.\d+(?:\.\d+)?').firstMatch(id);
+        if (vm != null) mcVersion = vm.group(0)!;
+      }
+      loaderFrom('${str(decoded, ['loader', 'loaderVersion'])} $id');
     }
   }
 
@@ -412,6 +516,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
   final (int count, String name) = await installModpack(
     archivePath,
     target,
+    manager: DownloadManager.instance,
     versionRoots: [target, ...searchRoots],
     onProgress: onProgress,
     cancel: cancel,

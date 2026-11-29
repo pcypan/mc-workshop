@@ -1,0 +1,466 @@
+[
+  {
+    "file": "maple-hoodie.png",
+    "name": "Maple Hoodie",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "rainy-day.png",
+    "name": "Rainy Day",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "knit-reader.png",
+    "name": "Knit Reader",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "sunday-pajamas.png",
+    "name": "Sunday Pajamas",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "cafe-barista.png",
+    "name": "Cafe Barista",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "garden-overalls.png",
+    "name": "Garden Overalls",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "lofi-headphones.png",
+    "name": "Lo-fi Headphones",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "winter-puffer.png",
+    "name": "Winter Puffer",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "skatepark-tee.png",
+    "name": "Skatepark Tee",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "bookshop-cardigan.png",
+    "name": "Bookshop Cardigan",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "picnic-sundress.png",
+    "name": "Picnic Sundress",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "campfire-flannel.png",
+    "name": "Campfire Flannel",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "fox-ear-hoodie.png",
+    "name": "Fox-ear Hoodie",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "track-day.png",
+    "name": "Track Day",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "canyon-cartographer.png",
+    "name": "Canyon Cartographer",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "jungle-trailblazer.png",
+    "name": "Jungle Trailblazer",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "arctic-surveyor.png",
+    "name": "Arctic Surveyor",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "deep-cave-spelunker.png",
+    "name": "Deep Cave Spelunker",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "sky-balloonist.png",
+    "name": "Sky Balloonist",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "coral-diver.png",
+    "name": "Coral Diver",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "dune-nomad.png",
+    "name": "Dune Nomad",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "river-guide.png",
+    "name": "River Guide",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "highland-trekker.png",
+    "name": "Highland Trekker",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "ruin-archaeologist.png",
+    "name": "Ruin Archaeologist",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "mangrove-botanist.png",
+    "name": "Mangrove Botanist",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "mountain-ranger.png",
+    "name": "Mountain Ranger",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "tundra-tracker.png",
+    "name": "Tundra Tracker",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "lantern-wanderer.png",
+    "name": "Lantern Wanderer",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "reef-sailor.png",
+    "name": "Reef Sailor",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "copper-vanguard.png",
+    "name": "Copper Vanguard",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "ashen-squire.png",
+    "name": "Ashen Squire",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "moonlit-sentinel.png",
+    "name": "Moonlit Sentinel",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "thornwood-warden.png",
+    "name": "Thornwood Warden",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "ember-gladiator.png",
+    "name": "Ember Gladiator",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "frostpeak-guardian.png",
+    "name": "Frostpeak Guardian",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "desert-lancer.png",
+    "name": "Desert Lancer",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "ivory-paladin.png",
+    "name": "Ivory Paladin",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "rustblade-mercenary.png",
+    "name": "Rustblade Mercenary",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "jade-sentinel.png",
+    "name": "Jade Sentinel",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "crimson-duelist.png",
+    "name": "Crimson Duelist",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "stormhold-captain.png",
+    "name": "Stormhold Captain",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "nightglass-knight.png",
+    "name": "Nightglass Knight",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "fjord-shieldbearer.png",
+    "name": "Fjord Shieldbearer",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "neon-courier.png",
+    "name": "Neon Courier",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "orbit-engineer.png",
+    "name": "Orbit Engineer",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "chrome-pilot.png",
+    "name": "Chrome Pilot",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "circuit-medic.png",
+    "name": "Circuit Medic",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "void-ranger.png",
+    "name": "Void Ranger",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "solar-technician.png",
+    "name": "Solar Technician",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "hologram-hacker.png",
+    "name": "Hologram Hacker",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "mech-mechanic.png",
+    "name": "Mech Mechanic",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "starship-cadet.png",
+    "name": "Starship Cadet",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "plasma-sentinel.png",
+    "name": "Plasma Sentinel",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "aurora-scientist.png",
+    "name": "Aurora Scientist",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "terraform-scout.png",
+    "name": "Terraform Scout",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "quantum-runner.png",
+    "name": "Quantum Runner",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "orbital-gardener.png",
+    "name": "Orbital Gardener",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  },
+  {
+    "file": "circuit-skater.png",
+    "name": "Circuit Skater",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "source": "MC Seed Maps",
+    "credit": "Original design by MC Seed Maps"
+  }
+]

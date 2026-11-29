@@ -141,7 +141,22 @@ class Library {
 
   /// 去重键：group + artifact + classifier（不同 classifier 是不同文件）。
   /// 不含 version —— 子版本会用它覆盖父版本的同名库。
-  String get key => '$group:$artifactName:${classifier ?? ''}';
+  ///
+  /// 扁平 version json（整合包 / PCL 生成）里，同一个 name 常拆成两条：
+  /// 一条主 jar（无 natives 字段）+ 一条原生库（带 natives 字段），两者
+  /// classifier 都为 null。若不加区分，后出现的 natives 条目会覆盖主 jar
+  /// 条目，导致主 jar 不进 classpath（lwjgl 丢失 → MemoryUtil 找不到）。
+  /// 因此 natives 变体在 key 上追加 '@natives' 与主 jar 分开去重；
+  /// 父子版本同一变体仍是同键，覆盖语义不变。
+  String get key {
+    final base = '$group:$artifactName:${classifier ?? ''}';
+    // name 已带 classifier（标准 Mojang 1.13+ 格式）时天然与主 jar 区分，
+    // 只有 natives 从 `natives` 字段声明、name 无 classifier 时才需要后缀。
+    if (isNativeArchive && (classifier == null || classifier!.isEmpty)) {
+      return '$base@natives';
+    }
+    return base;
+  }
 
   bool allows(OsContext os, Map<String, bool> features) =>
       rulesAllow(rules, os: os, features: features);

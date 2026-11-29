@@ -1,0 +1,239 @@
+// 图像生成 API：多供应商请求体构造、响应解析（URL/base64）、图生图、异常。
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
+import 'package:mc_localizer_flutter/core/image_api.dart';
+import 'package:test/test.dart';
+
+/// 最小合法 1×1 PNG（0x89 PNG 头 + IHDR），够服务层做格式校验。
+final String _tinyPngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==';
+
+Uint8List get _tinyPng => base64Decode(_tinyPngBase64);
+
+ImageApiConfig _cfg(String provider) {
+  final p = imagePresetById(provider)!;
+  return ImageApiConfig(
+    provider: p.id,
+    baseUrl: p.baseUrl,
+    t2iModel: p.t2iModel,
+    i2iModel: p.i2iModel,
+    apiKey: 'sk-test',
+  );
+}
+
+void main() {
+  group('ImageApiConfig', () {
+    test('预设填充 base/模型，applyPreset 保留 Key', () {
+      final c = ImageApiConfig(
+        provider: 'custom',
+        baseUrl: '',
+        t2iModel: '',
+        i2iModel: '',
+        apiKey: 'my-key',
+      ).applyPreset('siliconflow');
+      expect(c.baseUrl, 'https://api.siliconflow.cn/v1');
+      expect(c.t2iModel, 'Kwai-Kolors/Kolors');
+      expect(c.apiKey, 'my-key');
+    });
+
+    test('toJson/fromJson 往返保留配置，Key 单独注入', () {
+      final c = _cfg('zhipu');
+      final json = c.toJson();
+      final back = ImageApiConfig.fromJson(json, 'injected-key');
+      expect(back.provider, 'zhipu');
+      expect(back.t2iModel, 'cogview-3-flash');
+      expect(back.apiKey, 'injected-key');
+    });
+
+    test('configured 要求 Key 与地址都非空', () {
+      expect(_cfg('openai').configured, isTrue);
+      expect(
+        ImageApiConfig(
+          provider: 'openai',
+          baseUrl: 'https://api.openai.com/v1',
+          t2iModel: 'gpt-image-1',
+          i2iModel: 'gpt-image-1',
+          apiKey: '',
+        ).configured,
+        isFalse,
+      );
+    });
+  });
+
+  group('文生图响应解析', () {
+    test('硅基流动：images[0].url → 下载得到 PNG', () async {
+      http.BaseRequest? genReq;
+      final client2 = MockClient((req) async {
+        if (req.method == 'POST') {
+          genReq = req;
+          return http.Response(
+            jsonEncode({'images': [{'url': 'https://img.test/a.png'}]}),
+            200,
+          );
+        }
+        return http.Response.bytes(_tinyPng, 200);
+      });
+      final result = await ImageApiClient(client: client2)
+          .textToImage(_cfg('siliconflow'), 'a knight');
+      expect(result.length, greaterThan(20));
+      expect(result[0], 0x89);
+      final sent = jsonDecode(utf8.decode((genReq! as http.Request).bodyBytes)) as Map;
+      expect(sent['model'], 'Kwai-Kolors/Kolors');
+      expect(sent['prompt'], 'a knight');
+      expect(sent['image_size'], '1024x1024');
+      client2.close();
+    });
+
+    test('智谱：data[0].url → 下载得到 PNG', () async {
+      http.BaseRequest? genReq;
+      final client = MockClient((req) async {
+        if (req.method == 'POST') {
+          genReq = req;
+          return http.Response(
+            jsonEncode({'data': [{'url': 'https://img.test/z.png'}]}),
+            200,
+          );
+        }
+        return http.Response.bytes(_tinyPng, 200);
+      });
+      final result =
+          await ImageApiClient(client: client).textToImage(_cfg('zhipu'), '猫');
+      expect(result[1], 0x50);
+      final sent = jsonDecode(utf8.decode((genReq! as http.Request).bodyBytes)) as Map;
+      expect(sent['model'], 'cogview-3-flash');
+      expect(sent['size'], '1024x1024');
+      client.close();
+    });
+
+    test('OpenAI：data[0].b64_json 直接解码，无需二次下载', () async {
+      var calls = 0;
+      final client = MockClient((req) async {
+        calls++;
+        return http.Response(
+          jsonEncode({'data': [{'b64_json': _tinyPngBase64}]}),
+          200,
+        );
+      });
+      final result = await ImageApiClient(client: client)
+          .textToImage(_cfg('openai'), 'astronaut');
+      expect(result[0], 0x89);
+      expect(calls, 1);
+      client.close();
+    });
+  });
+
+  group('图生图', () {
+    test('硅基流动：请求体带 image base64 data URI，用编辑模型', () async {
+      http.BaseRequest? genReq;
+      final client = MockClient((req) async {
+        if (req.method == 'POST') {
+          genReq = req;
+          return http.Response(
+            jsonEncode({'images': [{'url': 'https://img.test/e.png'}]}),
+            200,
+          );
+        }
+        return http.Response.bytes(_tinyPng, 200);
+      });
+      final result = await ImageApiClient(client: client).imageToImage(
+        _cfg('siliconflow'),
+        'change to knight',
+        _tinyPng,
+      );
+      expect(result.length, greaterThan(20));
+      final sent = jsonDecode(utf8.decode((genReq! as http.Request).bodyBytes)) as Map;
+      expect(sent['model'], 'Qwen/Qwen-Image-Edit-2509');
+      expect(sent['image'], startsWith('data:image/png;base64,'));
+      client.close();
+    });
+
+    test('智谱图生图：明确报错提示切换供应商', () async {
+      final client = MockClient((req) async => http.Response('{}', 200));
+      expect(
+        () => ImageApiClient(client: client).imageToImage(
+          _cfg('zhipu'),
+          'x',
+          _tinyPng,
+        ),
+        throwsA(
+          isA<ImageApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('CogView 暂不支持图生图'),
+          ),
+        ),
+      );
+      client.close();
+    });
+  });
+
+  group('异常处理', () {
+    test('未配置 Key 抛用户可读异常', () async {
+      final client = MockClient((req) async => http.Response('{}', 200));
+      final cfg = _cfg('openai').copyWith(apiKey: '');
+      expect(
+        () => ImageApiClient(client: client).textToImage(cfg, 'x'),
+        throwsA(
+          isA<ImageApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('未配置'),
+          ),
+        ),
+      );
+      client.close();
+    });
+
+    test('接口 error 字段转成可读消息', () async {
+      final client = MockClient((req) async => http.Response(
+            jsonEncode({'error': {'message': 'invalid api key'}}),
+            401,
+          ));
+      expect(
+        () => ImageApiClient(client: client).textToImage(_cfg('openai'), 'x'),
+        throwsA(
+          isA<ImageApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('invalid api key'),
+          ),
+        ),
+      );
+      client.close();
+    });
+
+    test('HTTP 500 抛带状态码的异常', () async {
+      final client = MockClient((req) async => http.Response('boom', 500));
+      expect(
+        () => ImageApiClient(client: client).textToImage(_cfg('openai'), 'x'),
+        throwsA(
+          isA<ImageApiException>().having(
+            (e) => e.message,
+            'message',
+            contains('500'),
+          ),
+        ),
+      );
+      client.close();
+    });
+  });
+}
+
+/// 测试辅助：轻量 mock client。
+class MockClient extends http.BaseClient {
+  MockClient(this._handler);
+  final Future<http.Response> Function(http.BaseRequest req) _handler;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final resp = await _handler(request);
+    return http.StreamedResponse(
+      Stream<Uint8List>.value(resp.bodyBytes),
+      resp.statusCode,
+      headers: resp.headers,
+      request: request,
+    );
+  }
+}

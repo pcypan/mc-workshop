@@ -13,15 +13,24 @@ void main() {
     cfg.engine.apiKey = 'sk-primary';
     cfg.extraApiKeys = 'sk-extra1\nsk-extra2';
     cfg.verifyApiKey = 'sk-verify';
+    cfg.imageApiKey = 'sk-image';
   });
 
   group('API Key 保存必须回读确认', () {
-    test('凭据库正常时三个槽位都写入成功', () async {
+    test('凭据库正常时四个槽位都写入成功', () async {
       final ok = await saveApiKeys(cfg);
       expect(ok, isTrue);
       expect(store.peek(kPrefPrimary), 'sk-primary');
       expect(store.peek(kPrefExtra), 'sk-extra1\nsk-extra2');
       expect(store.peek(kPrefVerify), 'sk-verify');
+      expect(store.peek(kPrefImageApi), 'sk-image');
+    });
+
+    test('图像 Key 独立槽位：load 注入 cfg.imageApiKey', () async {
+      await store.write(kPrefImageApi, 'sk-image-loaded');
+      final fresh = AppConfig(dataDir: 'build/api_key_save_test');
+      await store.load(fresh);
+      expect(fresh.imageApiKey, 'sk-image-loaded');
     });
 
     test('凭据库失败时返回 false，调用方据此不写占位符（不丢 Key）', () async {

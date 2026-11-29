@@ -19,7 +19,8 @@ import 'core/stats/stats.dart';
 import 'core/web_launcher.dart';
 import 'launcher/center_zh_names.dart';
 import 'launcher/download_diagnostics.dart';
-import 'launcher/instance.dart' show resourceDirForId;
+import 'launcher/download_manager.dart' show DownloadManager;
+import 'launcher/instance.dart' show gameInstanceResourceDir;
 import 'launcher/launcher_store.dart' show LauncherStore;
 import 'launcher/mcmod_center.dart';
 import 'launcher/mod_center.dart';
@@ -119,6 +120,8 @@ class DownloadCenterPanel extends StatefulWidget {
     this.cfg,
     this.downloadScope = 'resource',
     this.instanceId = '',
+    this.gameInstanceDir = '',
+    this.gameInstanceIsolated = false,
     this.onOpenModpackCenter,
     this.onModpackDownloaded,
     this.onModpackInstallRequested,
@@ -132,7 +135,8 @@ class DownloadCenterPanel extends StatefulWidget {
   final McColors c;
   final String mcDir;
 
-  /// 兼容保留字段：下载目标目录现由 downloadScope + 配置解析，此值不再参与决策。
+  /// 模组页实际扫描的 mods 目录。游戏中心下载 Mod 时必须落到这里，
+  /// 否则下载面板显示「已安装」后模组页看不到（见 gameInstanceResourceDir）。
   final String modsDir;
   final String gameVersion;
   final String loader;
@@ -152,12 +156,18 @@ class DownloadCenterPanel extends StatefulWidget {
   /// 提供时持久化分类/平台/版本/加载器/排序等视图偏好，重启后保持。
   final AppConfig? cfg;
 
-  /// 下载场景：'game' = 游戏中心（默认装到该游戏版本目录）；
-  /// 'resource' = 资源获取页（默认装到 MC 模组工坊安装路径下）。
+  /// 下载场景：'game' = 游戏中心（除整合包外，所有资源都装到该实例对应文件夹）；
+  /// 'resource' = 其他入口（按系统设置里的资源下载目录保存）。
   final String downloadScope;
 
-  /// 游戏中心当前选中的实例 id，仅 downloadScope == 'game' 时用于版本隔离。
+  /// 游戏中心当前选中的实例 id，仅用于搜索版本/加载器筛选，不参与目录决策。
   final String instanceId;
+
+  /// 实例的 `versions/<id>` 目录，仅 downloadScope == 'game' 时参与目录决策。
+  final String gameInstanceDir;
+
+  /// 该实例当前是否启用版本隔离，决定资源落在版本目录还是游戏根目录。
+  final bool gameInstanceIsolated;
 
   /// 有值时「整合包导入」收成跳转入口，安装统一在整合包中心完成。
   final VoidCallback? onOpenModpackCenter;
@@ -430,21 +440,21 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     return root.isNotEmpty ? root : widget.mcDir;
   }
 
-  /// Mod / 资源包的下载目标目录。
+  /// 非整合包资源的下载目标目录（两套逻辑只在这里分流）。
   ///
-  /// 游戏中心：在「游戏根目录」下按版本隔离（配置值 > 当前游戏目录）。
-  /// 资源获取页：默认 <安装路径>/downloads/<类型子目录>，设置页可覆盖根目录。
+  /// 游戏中心：mod / 资源包 / 光影 / 数据包一律落到该实例对应文件夹，
+  /// 完全不读 gameCenterDownloadDir（老配置常被误填成 downloads）。
+  /// 其他入口：按系统设置的资源下载目录保存。
   String get _effectiveTargetDir {
     final cfg = widget.cfg;
     final scopeIsGame = widget.downloadScope == 'game';
     if (scopeIsGame) {
-      // 设置页填充的是游戏根目录（.minecraft），其下仍按版本隔离；
-      // 无配置时退回当前实例的游戏目录。
-      final gameRoot = (cfg?.gameCenterDownloadDir ?? '').trim();
-      return resourceDirForId(
-        gameRoot.isNotEmpty ? gameRoot : widget.mcDir,
-        widget.instanceId,
-        _subFolder,
+      return gameInstanceResourceDir(
+        mcDir: widget.mcDir,
+        instanceDir: widget.gameInstanceDir,
+        isolated: widget.gameInstanceIsolated,
+        subFolder: _subFolder,
+        modsDir: widget.modsDir,
       );
     }
     final custom = (cfg?.resourceDownloadDir ?? '').trim();
@@ -825,6 +835,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           if (mounted) setState(() => _progress = p);
         },
         cancel: () => _cancelRequested,
+        manager: DownloadManager.instance,
       );
       if (!mounted) return;
       widget.onLog('已下载：${File(out).lengthSync()} 字节 → $out');
@@ -939,6 +950,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
             if (mounted) setState(() => _progress = p);
           },
           cancel: () => _cancelRequested,
+          manager: DownloadManager.instance,
         );
         if (!mounted) return;
         widget.onLog('批量安装：${File(out).lengthSync()} 字节 → $out');
@@ -1005,6 +1017,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           if (mounted) setState(() => _progress = p);
         },
         cancel: () => _cancelRequested,
+        manager: DownloadManager.instance,
       );
       if (!mounted) return;
       widget.onLog('整合包已下载：${File(out).lengthSync()} 字节 → $out');
@@ -1203,6 +1216,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
             item.file,
             item.target,
             cancel: () => _cancelRequested,
+            manager: DownloadManager.instance,
           );
           ok++;
           if (mounted) {
@@ -1695,7 +1709,8 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                         border: Border.all(
                           color: _statusColor(c).withValues(alpha: 0.35),
                         ),
-                        borderRadius: BorderRadius.circular(mcCardRadius),
+                        borderRadius:
+                            BorderRadius.circular(McShapeTheme.of(context)),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1742,7 +1757,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                       padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
                       decoration: BoxDecoration(
                         color: c.card2,
-                        borderRadius: BorderRadius.circular(mcCardRadius),
+                        borderRadius: BorderRadius.circular(
+                          McShapeTheme.of(context),
+                        ),
                         border: Border.all(color: c.red.withValues(alpha: 0.4)),
                       ),
                       child: Column(
@@ -2157,6 +2174,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         gameVersion: _effectiveVersion,
         loader: _effectiveLoader,
         onLog: widget.onLog,
+        manager: DownloadManager.instance,
       );
       if (!mounted) return;
       _recordStats(d.title);
@@ -2193,6 +2211,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           gameVersion: _effectiveVersion,
           loader: _effectiveLoader,
           onLog: widget.onLog,
+          manager: DownloadManager.instance,
         );
         ok++;
       } catch (e) {

@@ -180,7 +180,7 @@ class _QcReviewDialogState extends State<QcReviewDialog> {
             const Text('')
           else
             Text('$_errorCount 错误 · $_warnCount 警告',
-                style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                style: TextStyle(fontSize: 12, color: McColors.of(context).muted)),
         ],
       ),
       content: SizedBox(
@@ -231,8 +231,8 @@ class _QcReviewDialogState extends State<QcReviewDialog> {
                       ),
                       const Spacer(),
                       Text('共 ${visible.length} 项',
-                          style: const TextStyle(
-                              fontSize: 12, color: Colors.grey)),
+                          style: TextStyle(
+                              fontSize: 12, color: McColors.of(context).muted)),
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -252,10 +252,10 @@ class _QcReviewDialogState extends State<QcReviewDialog> {
                                   style: const TextStyle(fontSize: 14),
                                 ),
                                 const SizedBox(height: 6),
-                                const Text(
+                                Text(
                                   '先扫描并翻译 Mod，再来做质量检查',
                                   style: TextStyle(
-                                      fontSize: 12, color: Colors.grey),
+                                      fontSize: 12, color: McColors.of(context).muted),
                                 ),
                               ],
                             ),
@@ -310,7 +310,7 @@ class _QcReviewDialogState extends State<QcReviewDialog> {
               ),
               const SizedBox(width: 6),
               Text(_typeLabel(r.issue.type),
-                  style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                  style: TextStyle(fontSize: 11, color: McColors.of(context).muted)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
@@ -325,7 +325,7 @@ class _QcReviewDialogState extends State<QcReviewDialog> {
           const SizedBox(height: 4),
           Text(
             r.issue.detail,
-            style: const TextStyle(fontSize: 11, color: Colors.grey),
+            style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
           ),
           const SizedBox(height: 4),
           Text('原文：${r.issue.en}',

@@ -160,7 +160,7 @@ class _TaskCenterPopup extends StatelessWidget {
       constraints: const BoxConstraints(maxHeight: _kPopupHeight),
       decoration: BoxDecoration(
         color: c.card,
-        borderRadius: BorderRadius.circular(mcCardRadius),
+        borderRadius: BorderRadius.circular(McShapeTheme.of(context)),
         border: Border.all(color: c.line),
         boxShadow: [
           BoxShadow(

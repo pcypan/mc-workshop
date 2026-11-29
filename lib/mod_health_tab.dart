@@ -47,11 +47,18 @@ class ModHealthTab extends StatefulWidget {
   State<ModHealthTab> createState() => ModHealthTabState();
 }
 
+/// 一次扫描的完整结果：体检报告 + 依赖关系图。
+class ModScanResult {
+  const ModScanResult(this.report, this.graph);
+  final ModHealthReport report;
+  final ModDependencyGraph graph;
+}
+
 /// 在独立 isolate 里完成 Mod 体检的重活（列目录 + 逐 jar 读前置 + 分析）。
 ///
 /// 闭包在顶层函数中创建、只捕获 [modsDir]/[mcVersion]/[loader]（均为 String，
 /// 可发送），不会连带捕获 State 持有的 WidgetsFlutterBinding。
-Future<ModHealthReport> _scanHealthInIsolate(
+Future<ModScanResult> _scanHealthInIsolate(
   String modsDir,
   String mcVersion,
   String loader,
@@ -74,16 +81,22 @@ Future<ModHealthReport> _scanHealthInIsolate(
                 loaderKind: m.loaderKind,
               ))
           .toList();
-      return analyzeMods(
-        healthMods,
-        mcVersion: mcVersion,
-        loader: loader,
-        requirements: reqs,
+      return ModScanResult(
+        analyzeMods(
+          healthMods,
+          mcVersion: mcVersion,
+          loader: loader,
+          requirements: reqs,
+        ),
+        buildDependencyGraph(healthMods, requirements: reqs),
       );
     });
 
 class ModHealthTabState extends State<ModHealthTab> {
   ModHealthReport? _report;
+  ModDependencyGraph? _graph;
+  /// 0 = 问题列表，1 = 依赖关系图。
+  int _view = 0;
   bool _scanning = false;
   String _scanStage = '';
   String _dir = '';
@@ -120,6 +133,7 @@ class ModHealthTabState extends State<ModHealthTab> {
     if (!mounted) {
       return analyzeMods(const [], mcVersion: _mcVersion, loader: _loader);
     }
+    // 保持对外签名：未挂载时返回空报告（main 启动前体检走此分支）。
     setState(() {
       _syncFromWidget();
       _scanning = true;
@@ -133,21 +147,22 @@ class ModHealthTabState extends State<ModHealthTab> {
             : modsDirFor(_dir, widget.instance!));
     // 重活搬进独立 isolate：转圈与按钮禁用态能先画出，UI 不再假死。
     // main 启动前体检走 !mounted 分支（上方），保持同步返回空报告的语义。
-    final report = await _scanHealthInIsolate(
+    final result = await _scanHealthInIsolate(
       modsDir,
       _mcVersion,
       _loader,
     );
     if (mounted) {
       setState(() {
-        _report = report;
+        _report = result.report;
+        _graph = result.graph;
         _scanning = false;
         _scanStage = '';
       });
-      widget.onLog('Mod 体检完成：${report.enabledMods} 个 mod，'
-          '${report.errors} 项错误 / ${report.warnings} 项警告');
+      widget.onLog('Mod 体检完成：${result.report.enabledMods} 个 mod，'
+          '${result.report.errors} 项错误 / ${result.report.warnings} 项警告');
     }
-    return report;
+    return result.report;
   }
 
   @override
@@ -162,6 +177,13 @@ class ModHealthTabState extends State<ModHealthTab> {
           title: 'Mod 健康诊断',
           desc: '启动前静态体检：缺前置 / 版本不符 / 加载器不符 / 重复安装 —— 只读分析，不改 mod 文件',
           actions: [
+            if (_graph != null)
+              smallBtn(
+                context,
+                label: _view == 0 ? '关系图' : '问题列表',
+                icon: _view == 0 ? Icons.account_tree_outlined : Icons.list_alt,
+                onTap: () => setState(() => _view = _view == 0 ? 1 : 0),
+              ),
             smallBtn(
               context,
               label: '重新体检',
@@ -196,42 +218,162 @@ class ModHealthTabState extends State<ModHealthTab> {
           ),
         ),
         Expanded(
-          child: _scanning
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const CircularProgressIndicator(),
-                      const SizedBox(height: 12),
-                      Text(_scanStage,
-                          style: TextStyle(fontSize: 12, color: c.muted)),
-                    ],
-                  ),
-                )
-              : report == null
-                  ? const McEmpty('尚未体检', icon: Icons.health_and_safety_outlined)
-                  : report.healthy
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.verified_outlined, size: 52, color: c.grass),
-                              const SizedBox(height: 14),
-                              Text('未发现明显问题',
-                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text)),
-                              const SizedBox(height: 7),
-                              Text('扫描 ${report.enabledMods} 个 mod，版本与前置检查均通过',
-                                  style: TextStyle(fontSize: 12, color: c.muted)),
-                            ],
-                          ),
-                        )
-                      : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(24, 4, 24, 18),
-                          itemCount: report.issues.length,
-                          itemBuilder: (ctx, i) => _issueTile(c, report.issues[i]),
-                        ),
+          child: _view == 1 && _graph != null
+              ? _dependencyGraphView(c, _graph!)
+              : _scanning
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const CircularProgressIndicator(),
+                          const SizedBox(height: 12),
+                          Text(_scanStage,
+                              style: TextStyle(fontSize: 12, color: c.muted)),
+                        ],
+                      ),
+                    )
+                  : report == null
+                      ? const McEmpty('尚未体检', icon: Icons.health_and_safety_outlined)
+                      : report.healthy
+                          ? Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.verified_outlined, size: 52, color: c.grass),
+                                  const SizedBox(height: 14),
+                                  Text('未发现明显问题',
+                                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text)),
+                                  const SizedBox(height: 7),
+                                  Text('扫描 ${report.enabledMods} 个 mod，版本与前置检查均通过',
+                                      style: TextStyle(fontSize: 12, color: c.muted)),
+                                ],
+                              ),
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.fromLTRB(24, 4, 24, 18),
+                              itemCount: report.issues.length,
+                              itemBuilder: (ctx, i) => _issueTile(c, report.issues[i]),
+                            ),
         ),
       ],
+    );
+  }
+
+  /// 依赖关系图视图：每个 mod 一张卡，列出它依赖的前置、依赖它的 mod、缺失前置。
+  Widget _dependencyGraphView(McColors c, ModDependencyGraph graph) {
+    if (graph.nodes.isEmpty) {
+      return const McEmpty('没有可分析的 mod', icon: Icons.account_tree_outlined);
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(24, 4, 24, 18),
+      itemCount: graph.nodes.length + (graph.uninstalledDependencies.isEmpty ? 0 : 1),
+      itemBuilder: (ctx, i) {
+        if (i == graph.nodes.length) {
+          final missing = graph.uninstalledDependencies.entries.toList()
+            ..sort((a, b) => a.key.compareTo(b.key));
+          return Container(
+            margin: const EdgeInsets.only(bottom: 9),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+            decoration: BoxDecoration(
+              color: c.card,
+              border: Border.all(color: c.line),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.download_for_offline_outlined, size: 17, color: c.red),
+                    const SizedBox(width: 9),
+                    Text('未安装的前置（${missing.length}）',
+                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                ...missing.map((e) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${e.key}  ←  ${e.value.join('、')}',
+                              style: TextStyle(fontSize: 11.5, color: c.text2),
+                            ),
+                          ),
+                          if (widget.onSearchMod != null)
+                            smallBtn(
+                              context,
+                              label: '下载',
+                              icon: Icons.search,
+                              onTap: () => widget.onSearchMod!(e.key),
+                            ),
+                        ],
+                      ),
+                    )),
+              ],
+            ),
+          );
+        }
+        final node = graph.nodes[i];
+        return Container(
+          margin: const EdgeInsets.only(bottom: 9),
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: c.card,
+            border: Border.all(color: c.line),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    node.enabled ? Icons.extension : Icons.extension_off,
+                    size: 17,
+                    color: node.enabled ? c.grass : c.muted,
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      node.displayName,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: node.enabled ? c.text : c.muted,
+                      ),
+                    ),
+                  ),
+                  if (node.missingDependencies.isNotEmpty)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: c.red.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text('缺 ${node.missingDependencies.length}',
+                          style: TextStyle(fontSize: 10, color: c.red)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text('文件：${node.fileName}',
+                  style: McColors.mono.copyWith(fontSize: 10.5, color: c.muted)),
+              if (node.dependencies.isNotEmpty) ...[
+                const SizedBox(height: 5),
+                Text('依赖：${node.dependencies.keys.join('、')}',
+                    style: TextStyle(fontSize: 11, color: c.text2)),
+              ],
+              if (node.dependedBy.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text('被依赖：${node.dependedBy.join('、')}',
+                    style: TextStyle(fontSize: 11, color: c.text2)),
+              ],
+            ],
+          ),
+        );
+      },
     );
   }
 

@@ -784,12 +784,12 @@ class _GlossaryTabState extends State<GlossaryTab> {
                     const Divider(height: 16),
                     Text(
                       '明细（每类最多列 12 项，共 ${report.issues.length} 行，可用鼠标选中复制）',
-                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                      style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
                     ),
-                    const Text(
+                    Text(
                       '残留英文 / 共用译文 / 占位符 / 过长 等提示类问题仅供参考，'
                       '一键修复不会擅自改动译文内容。',
-                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                      style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
                     ),
                     const SizedBox(height: 4),
                     for (final i in report.issues)
@@ -1085,9 +1085,9 @@ class _GlossaryTabState extends State<GlossaryTab> {
                 onChanged: (v) =>
                     setDlgState(() => includeBuiltin = v ?? false),
               ),
-              const Text(
+              Text(
                 '对所有匹配条目，把中文译文里出现的「查找」子串替换为「替换为」。',
-                style: TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
               ),
             ],
           ),
@@ -1230,7 +1230,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12,
-              color: _stats.duplicateGroups > 0 ? Colors.deepOrange : Colors.grey,
+              color: _stats.duplicateGroups > 0 ? Colors.deepOrange : McColors.of(context).muted,
             ),
           ),
         ),
@@ -1389,7 +1389,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
             if (_matchInfo.isNotEmpty)
               Text(
                 _matchInfo,
-                style: const TextStyle(fontSize: 12, color: Colors.grey),
+                style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
               ),
           ],
         ),
@@ -1867,7 +1867,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
               '提示：内置词库（${builtinGlossary.length} 条）只读且自动套用；'
               '「复制为我的词条」可覆盖内置译名，「忽略」可让某条内置词不再套用。'
               '列表默认紧凑显示（只隐藏显示、不改词库）；悬停看全文，右键或复制按钮可复制完整原文。',
-              style: const TextStyle(fontSize: 12, color: Colors.grey),
+              style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
             ),
           ],
         ),
@@ -1979,7 +1979,7 @@ class _GlossaryTileState extends State<_GlossaryTile> {
   }
 
   Widget _highlight(String text, bool hit, bool isBuiltin) {
-    final base = TextStyle(color: isBuiltin ? Colors.grey : null);
+    final base = TextStyle(color: isBuiltin ? McColors.of(context).muted : null);
     final q = widget.query;
     if (!hit || q.isEmpty) {
       return Text(
@@ -2072,7 +2072,7 @@ class _GlossaryTileState extends State<_GlossaryTile> {
             const SizedBox(width: 8),
             Text(
               r.source,
-              style: const TextStyle(fontSize: 11, color: Colors.grey),
+              style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
             ),
             IconButton(
               icon: const Icon(Icons.copy_all_outlined, size: 18),

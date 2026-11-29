@@ -49,6 +49,9 @@ void main() {
     // 明文 Key 绝不落盘：config.json 只写占位符，真实值在系统凭据库。
     expect(data['openaiKey'], kKeyPlaceholder);
     expect(data['openaiKey'], isNot(contains('sk-test')));
+    // 图像 API Key 同样不落明文。
+    expect(data['imageApiKey'], isNot(contains('sk-image')));
+    expect(data['imageApiProvider'], 'siliconflow');
     expect(data['openaiModel'], 'gpt-4o-mini');
     expect(data['themeMode'], 'dark');
     expect(data['wallpaperPath'], 'C:/wallpaper.png');
@@ -83,6 +86,37 @@ void main() {
       'b.snbt|body|World',
     });
     expect(reloaded.lastHardcodedJarPath, 'D:/mods/x.jar');
+  });
+
+  test('图像 API 配置往返一致，Key 占位符还原为空', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.imageApiProvider = 'zhipu';
+    cfg.imageApiBaseUrl = 'https://open.bigmodel.cn/api/paas/v4';
+    cfg.imageApiT2iModel = 'cogview-3-flash';
+    cfg.imageApiI2iModel = '';
+    cfg.imageApiKey = 'sk-image-secret';
+    cfg.saveConfig();
+
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.imageApiProvider, 'zhipu');
+    expect(reloaded.imageApiBaseUrl, 'https://open.bigmodel.cn/api/paas/v4');
+    expect(reloaded.imageApiT2iModel, 'cogview-3-flash');
+    // 明文 Key 不落盘，load 后为空（真实值由凭据库注入）。
+    expect(reloaded.imageApiKey, isEmpty);
+  });
+
+  test('旧配置缺少图像 API 字段时回退到 siliconflow', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.saveConfig();
+    final data = jsonDecode(
+      File(cfg.configPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    data.remove('imageApiProvider');
+    data.remove('imageApiBaseUrl');
+    File(cfg.configPath).writeAsStringSync(jsonEncode(data));
+    final reloaded = AppConfig.loadFrom(tmp.path);
+    expect(reloaded.imageApiProvider, 'siliconflow');
+    expect(reloaded.imageApiBaseUrl, '');
   });
 
   test('旧配置缺少新字段时回退为空', () {
