@@ -149,7 +149,7 @@ void main() {
 
       if (fabricJson != null) add('fabric.mod.json', fabricJson);
       extra.forEach(add);
-      final data = ZipEncoder().encode(archive)!;
+      final data = ZipEncoder().encode(archive);
       final f = File('$modsDir${Platform.pathSeparator}$fileName');
       f.writeAsBytesSync(data);
       return f.path;

@@ -8,8 +8,42 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
+
+/// 容错解码 zip/jar 中央目录。
+///
+/// 不少中文整合包（如「沉浸战斗」）用 GBK 编码文件名且未设置 UTF-8 标志，
+/// archive 旧版会直接对文件名做严格 UTF-8 解码并抛 FormatException，
+/// 导致整包识别/解包失败、扫描不到任何 Mod。这里给 ZipDecoder 传
+/// latin1 作兜底编码：ASCII 路径逐字节无损，非 UTF-8 的 GBK 字节也不会
+/// 抛异常（归档库内部会按 CP437 回退），保证 mods/ 下的 JAR 能被扫到。
+Archive decodeZipTolerant(InputFileStream input) =>
+    ZipDecoder(filenameEncoding: latin1).decodeStream(input);
+
+/// archive 4.x 的 ZipDecoder 对非 zip 文件过于宽松（读不到 EOCD 时返回空
+/// Archive 而不抛异常），会把普通文本误判成"有效 zip / 0 Mods"。解码前先
+/// 校验本地文件头 magic `PK\x03\x04` / 空归档 `PK\x05\x06` / 跨盘 `PK\x07\x08`。
+bool looksLikeZip(String path) {
+  try {
+    final f = File(path);
+    if (!f.existsSync()) return false;
+    final raf = f.openSync();
+    try {
+      final head = raf.readSync(4);
+      return head.length == 4 &&
+          head[0] == 0x50 &&
+          head[1] == 0x4b &&
+          (head[2] == 0x03 || head[2] == 0x05 || head[2] == 0x07) &&
+          (head[3] == 0x04 || head[3] == 0x06 || head[3] == 0x08);
+    } finally {
+      raf.closeSync();
+    }
+  } catch (_) {
+    return false;
+  }
+}
 
 /// 索引文件名
 const String mrpackIndex = 'modrinth.index.json';
@@ -326,6 +360,17 @@ ModpackInfo detectModpack(String path) {
   }
 
   // 文件：判断是否 zip。
+  // archive 4.x 对非 zip 文件返回空 Archive 而不抛异常，先校验 magic 防止
+  // 把 readme.txt 之类的普通文件误判成「有效 zip / 0 Mods」。
+  if (!looksLikeZip(path)) {
+    return ModpackInfo(
+      ok: false,
+      kind: ModpackKind.unknown,
+      path: path,
+      name: basename,
+      error: '不是有效的 zip 压缩包（.mrpack / .zip）',
+    );
+  }
   // 用 InputFileStream 流式解码而非 readAsBytesSync + decodeBytes：后者会把
   // 整包读进内存再复制一份解码，几百 MB 的整合包极易 OOM / 卡死，是用户
   // 反馈「zip 解析不了」的主因。流式解码只读中央目录，内存占用与包大小无关。
@@ -333,7 +378,7 @@ ModpackInfo detectModpack(String path) {
   try {
     final input = InputFileStream(path);
     try {
-      archive = ZipDecoder().decodeBuffer(input);
+      archive = decodeZipTolerant(input);
     } finally {
       input.close();
     }
@@ -408,11 +453,10 @@ Map<String, dynamic>? _zipReadJson(String path, String entry) {
   InputFileStream? input;
   try {
     input = InputFileStream(path);
-    final archive = ZipDecoder().decodeBuffer(input);
+    final archive = decodeZipTolerant(input);
     for (final f in archive.files) {
       if (f.name == entry) {
         final raw = f.content;
-        if (raw is! List<int>) continue;
         final obj = jsonDecode(utf8.decode(raw, allowMalformed: true));
         if (obj is Map<String, dynamic>) return obj;
       }
@@ -499,7 +543,7 @@ class UnpackStats {
   InputFileStream? input;
   try {
     input = InputFileStream(path);
-    final archive = ZipDecoder().decodeBuffer(input);
+    final archive = decodeZipTolerant(input);
     final total = archive.files.length;
     var i = 0;
     for (final item in archive.files) {
@@ -508,13 +552,9 @@ class UnpackStats {
         if (target != null) {
           try {
             final data = item.content;
-            if (data is List<int>) {
-              File(target).parent.createSync(recursive: true);
-              File(target).writeAsBytesSync(data);
-              stats.files++;
-            } else {
-              stats.errors++;
-            }
+            File(target).parent.createSync(recursive: true);
+            File(target).writeAsBytesSync(data);
+            stats.files++;
           } catch (_) {
             stats.errors++;
           }
@@ -831,7 +871,7 @@ Future<(String?, String)> packModpack(
     await Future<void>.delayed(Duration.zero);
     final out = ZipEncoder().encode(archive);
     File(outPath).parent.createSync(recursive: true);
-    File(outPath).writeAsBytesSync(out!);
+    File(outPath).writeAsBytesSync(out);
   } catch (e) {
     return (null, '打包失败：$e');
   }

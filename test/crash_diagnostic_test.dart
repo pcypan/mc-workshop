@@ -115,7 +115,7 @@ java.lang.OutOfMemoryError: Java heap space
           ),
         );
       final zip = File('${tmp.path}${Platform.pathSeparator}crash.zip')
-        ..writeAsBytesSync(ZipEncoder().encode(archive)!);
+        ..writeAsBytesSync(ZipEncoder().encode(archive));
 
       final d = await analyzeCrashArchive(zip.path);
       expect(d.crashed, isTrue);

@@ -155,6 +155,5 @@ void _writeJar(String path, Map<String, List<int>> entries) {
     archive.addFile(ArchiveFile(name, bytes.length, bytes));
   });
   final encoded = ZipEncoder().encode(archive);
-  if (encoded == null) throw Exception('构造测试 jar 失败');
   File(path).writeAsBytesSync(encoded);
 }

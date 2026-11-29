@@ -69,7 +69,7 @@ import 'jar_utils.dart'
     out.addFile(ArchiveFile(n, b.length, b));
   });
   final bytes = ZipEncoder().encode(out);
-  File(tmp).writeAsBytesSync(bytes!);
+  File(tmp).writeAsBytesSync(bytes);
   File(tmp).renameSync(jarPath); // 原地覆盖
   return (jarPath, backupPath, signed);
 }

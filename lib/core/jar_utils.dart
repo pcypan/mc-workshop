@@ -200,15 +200,15 @@ String? backupJarOriginalOrThrow(String jarPath, JarBackupMode mode) {
       continue; // 有签名时移除签名文件（重打包会使签名失效）
     }
     final content = List<int>.from(item.content as List<int>);
-    final f = ArchiveFile(name, 0, content)
-      ..compress = item.compress && !_shouldStore(name);
+    final f = ArchiveFile.bytes(name, content)
+      ..compression = !_shouldStore(name) &&
+              item.compression != CompressionType.none
+          ? CompressionType.deflate
+          : CompressionType.none;
     outArchive.addFile(f);
   }
-  outArchive.addFile(ArchiveFile(zhEntry, 0, zhBytes));
+  outArchive.addFile(ArchiveFile.bytes(zhEntry, zhBytes));
   final outBytes = ZipEncoder().encode(outArchive);
-  if (outBytes == null) {
-    throw Exception('重新打包失败（编码错误）');
-  }
   return (bytes: outBytes, signed: signed);
 }
 

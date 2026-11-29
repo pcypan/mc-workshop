@@ -16,7 +16,7 @@ void _makeJar(String path, Map<String, String> entries) {
     archive.addFile(ArchiveFile(name, bytes.length, bytes));
   });
   final encoded = ZipEncoder().encode(archive);
-  File(path).writeAsBytesSync(encoded!);
+  File(path).writeAsBytesSync(encoded);
 }
 
 String _read(String jarPath, String entry) =>

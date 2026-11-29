@@ -136,7 +136,7 @@ void main() {
     }
     final okBytes = utf8.encode('正常文件');
     archive.addFile(ArchiveFile('ok.txt', okBytes.length, okBytes));
-    File(evilZip).writeAsBytesSync(ZipEncoder().encode(archive)!);
+    File(evilZip).writeAsBytesSync(ZipEncoder().encode(archive));
 
     final out = '${tmp.path}${Platform.pathSeparator}unpack_evil';
     unpackModpack(evilZip, out);

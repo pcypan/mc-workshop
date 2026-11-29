@@ -35,10 +35,10 @@ void main() {
   String makeZip(Map<String, String> files, [String name = 'in.zip']) {
     final a = Archive();
     files.forEach((k, v) {
-      a.addFile(ArchiveFile(k, 0, utf8.encode(v)));
+      a.addFile(ArchiveFile.bytes(k, utf8.encode(v)));
     });
     final path = p(name);
-    File(path).writeAsBytesSync(ZipEncoder().encode(a)!);
+    File(path).writeAsBytesSync(ZipEncoder().encode(a));
     return path;
   }
 

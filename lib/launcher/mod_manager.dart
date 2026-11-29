@@ -11,6 +11,12 @@ import 'dart:isolate';
 
 import 'package:archive/archive_io.dart';
 
+/// jar 元数据读取的容错解码：部分中文整合包的 jar 用 GBK 文件名且无 UTF-8
+/// 标志，严格 UTF-8 解码会抛 FormatException。latin1 兜底保证 ASCII 路径
+/// 无损、非 UTF-8 字节不致崩。
+Archive _decodeJarTolerant(InputFileStream input) =>
+    ZipDecoder(filenameEncoding: latin1).decodeStream(input);
+
 class ModEntry {
   final String fileName;
   final String path;
@@ -174,7 +180,7 @@ _JarMeta _readJarMeta(String jarPath) {
   InputFileStream? input;
   try {
     input = InputFileStream(jarPath);
-    final archive = ZipDecoder().decodeBuffer(input);
+    final archive = _decodeJarTolerant(input);
     String? fabricJson;
     String? modsToml;
     String? neoToml;
@@ -246,7 +252,7 @@ _JarMeta _readJarMeta(String jarPath) {
 String _text(ArchiveFile f) {
   try {
     final c = f.content;
-    if (c is List<int>) return utf8.decode(c, allowMalformed: true);
+    return utf8.decode(c, allowMalformed: true);
     return '';
   } catch (_) {
     return '';

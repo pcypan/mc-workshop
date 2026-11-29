@@ -17,7 +17,7 @@ void _writeJar(String path, Map<String, List<int>> entries) {
   });
   File(path)
     ..parent.createSync(recursive: true)
-    ..writeAsBytesSync(ZipEncoder().encode(archive)!);
+    ..writeAsBytesSync(ZipEncoder().encode(archive));
 }
 
 List<int> _jsonBytes(Object value) => utf8.encode(jsonEncode(value));

@@ -131,7 +131,6 @@ PackRequirement readPackRequirement(String archivePath) {
   }
 
   final recBytes = rec.content;
-  if (recBytes is! List<int>) throw Exception('整合包清单读取失败');
   final decoded = jsonDecode(utf8.decode(recBytes));
   if (decoded is! Map) throw Exception('整合包清单格式异常');
 
@@ -387,7 +386,6 @@ int extractBundledGameRoot(String archivePath, String dst) {
     final out = safeModpackTarget(dst, rel);
     if (out == null) throw Exception('整合包含非法文件路径：$rel');
     final bytes = f.content;
-    if (bytes is! List<int>) continue;
     final of = File(out);
     if (of.existsSync() && of.lengthSync() == bytes.length) {
       continue;

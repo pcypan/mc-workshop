@@ -32,13 +32,12 @@ void main() {
     final src = p('mod.jar');
     final ar = Archive()
       ..addFile(
-        ArchiveFile(
+        ArchiveFile.bytes(
           'assets/x/lang/en_us.json',
-          0,
           utf8.encode('{"a":"Hello"}'),
         ),
       );
-    File(src).writeAsBytesSync(ZipEncoder().encode(ar)!);
+    File(src).writeAsBytesSync(ZipEncoder().encode(ar));
 
     final r = repackJar(
       src,
@@ -165,13 +164,12 @@ void main() {
     final src = p('demo.jar');
     final ar = Archive()
       ..addFile(
-        ArchiveFile(
+        ArchiveFile.bytes(
           'assets/x/lang/en_us.json',
-          0,
           utf8.encode('{"a":"Hello"}'),
         ),
       );
-    File(src).writeAsBytesSync(ZipEncoder().encode(ar)!);
+    File(src).writeAsBytesSync(ZipEncoder().encode(ar));
 
     final repacked = repackJar(
       src,

@@ -124,7 +124,7 @@ void main() {
     archive.addFile(ArchiveFile(evilName, bytes.length, bytes));
     final good = 'SafeWorld${Platform.pathSeparator}level.dat';
     archive.addFile(ArchiveFile(good, bytes.length, bytes));
-    File(zipPath).writeAsBytesSync(ZipEncoder().encode(archive)!);
+    File(zipPath).writeAsBytesSync(ZipEncoder().encode(archive));
 
     final (_, result) = restoreSave(zipPath, mcDir);
     expect(result.ok, isTrue);

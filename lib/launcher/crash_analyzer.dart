@@ -277,7 +277,6 @@ Future<CrashDiagnosis> analyzeCrashArchive(String path) async {
         (entry.name.toLowerCase().endsWith('.log') ||
             entry.name.toLowerCase().endsWith('.txt'))) {
       final raw = entry.content;
-      if (raw is! List<int>) continue;
       parts.add(utf8.decode(raw, allowMalformed: true));
     }
   }

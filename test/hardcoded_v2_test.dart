@@ -18,7 +18,7 @@ void _makeJar(String path, Map<String, List<int>> entries) {
   entries.forEach((name, bytes) {
     archive.addFile(ArchiveFile(name, bytes.length, bytes));
   });
-  File(path).writeAsBytesSync(ZipEncoder().encode(archive)!);
+  File(path).writeAsBytesSync(ZipEncoder().encode(archive));
 }
 
 List<int> _b(String s) => utf8.encode(s);

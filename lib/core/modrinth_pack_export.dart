@@ -231,9 +231,6 @@ ShareExportResult exportModpack(ModpackExportConfig cfg) {
     }
 
     final encoded = ZipEncoder().encode(archive);
-    if (encoded == null) {
-      return const ShareExportResult(ok: false, message: '压缩失败');
-    }
     File(cfg.outputPath).parent.createSync(recursive: true);
     File(cfg.outputPath).writeAsBytesSync(encoded);
 

@@ -437,9 +437,24 @@ HardcodedScanResult scanHardcoded(
   var classScanned = 0;
   var truncated = false;
 
+  // archive 4.x 对非 zip 文件返回空 Archive 而不抛异常，先校验 magic 防止
+  // 损坏的 jar 被当成"扫描成功但 0 命中"。读取失败（文件不存在等）也要
+  // 转成 ok=false，而不是把异常抛给调用方。
+  final List<int> rawBytes;
+  try {
+    rawBytes = File(jarPath).readAsBytesSync();
+  } catch (e) {
+    return HardcodedScanResult(ok: false, msg: '读取 jar 失败：$e');
+  }
+  if (rawBytes.length < 4 ||
+      rawBytes[0] != 0x50 ||
+      rawBytes[1] != 0x4b ||
+      (rawBytes[2] != 0x03 && rawBytes[2] != 0x05 && rawBytes[2] != 0x07)) {
+    return HardcodedScanResult(ok: false, msg: '读取 jar 失败：不是有效的 zip/jar');
+  }
   Archive archive;
   try {
-    archive = ZipDecoder().decodeBytes(File(jarPath).readAsBytesSync());
+    archive = ZipDecoder(filenameEncoding: latin1).decodeBytes(rawBytes);
   } catch (e) {
     return HardcodedScanResult(ok: false, msg: '读取 jar 失败：$e');
   }

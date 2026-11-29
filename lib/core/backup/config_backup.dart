@@ -84,7 +84,7 @@ String _stamp(DateTime t) {
 
 void _addText(Archive archive, String name, String content) {
   archive.addFile(
-    ArchiveFile(name, 0, utf8.encode(content))
+    ArchiveFile.bytes(name, utf8.encode(content))
       ..lastModTime = DateTime.now().millisecondsSinceEpoch ~/ 1000,
   );
 }
@@ -177,7 +177,7 @@ ConfigBackupResult exportConfigBackup(
     );
 
     final bytes = ZipEncoder().encode(archive);
-    if (bytes == null || bytes.isEmpty) {
+    if (bytes.isEmpty) {
       return const ConfigBackupResult(
         ok: false,
         path: '',
@@ -260,7 +260,7 @@ ConfigImportPreview inspectConfigBackup(String zipPath, String dataDir) {
       if (name == null) continue;
       if (!seen.add(name)) continue;
       final raw = f.content;
-      if (raw is! List<int> || raw.isEmpty) continue;
+      if (raw.isEmpty) continue;
       final bytes = raw;
       if (bytes.length > kConfigBackupMaxFileBytes) {
         return ConfigImportPreview(
@@ -342,7 +342,7 @@ ConfigImportResult importConfigBackup(
       final name = safeConfigBackupName(f.name);
       if (name == null) continue;
       final raw = f.content;
-      if (raw is! List<int> || raw.isEmpty || pending.containsKey(name)) {
+      if (raw.isEmpty || pending.containsKey(name)) {
         continue;
       }
       pending[name] = raw;

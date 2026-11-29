@@ -15,7 +15,7 @@ void _writeJar(String path, Map<String, String> lang) {
   archive.addFile(ArchiveFile('assets/demo/lang/en_us.json', bytes.length, bytes));
   File(path)
     ..parent.createSync(recursive: true)
-    ..writeAsBytesSync(ZipEncoder().encode(archive)!);
+    ..writeAsBytesSync(ZipEncoder().encode(archive));
 }
 
 LocalizationPrep _prep(String path) => LocalizationPrep(

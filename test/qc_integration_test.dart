@@ -13,7 +13,7 @@ void _writeJar(String path, Map<String, String> lang) {
   final encoded = ZipEncoder().encode(archive);
   File(path)
     ..parent.createSync(recursive: true)
-    ..writeAsBytesSync(encoded!);
+    ..writeAsBytesSync(encoded);
 }
 
 void main() {
@@ -102,7 +102,7 @@ void main() {
     archive.addFile(ArchiveFile('assets/demo/lang/en_us.json', en.length, en));
     archive.addFile(ArchiveFile('assets/demo/lang/zh_cn.json', zh.length, zh));
     File('${mods.path}${Platform.pathSeparator}done.jar')
-        .writeAsBytesSync(ZipEncoder().encode(archive)!);
+        .writeAsBytesSync(ZipEncoder().encode(archive));
     final scanned = await scanWorkshopDirectory(mods.path, glossary: const {});
 
     final result = await translateWorkshopEntries(

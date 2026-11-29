@@ -14,7 +14,7 @@ List<int> _zip(Map<String, String> entries) {
     final bytes = utf8.encode(e.value);
     archive.addFile(ArchiveFile(e.key, bytes.length, bytes));
   }
-  return ZipEncoder().encode(archive)!;
+  return ZipEncoder().encode(archive);
 }
 
 void main() {

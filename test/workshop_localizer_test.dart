@@ -13,7 +13,7 @@ void _writeJar(String path, Map<String, String> lang) {
   final encoded = ZipEncoder().encode(archive);
   File(path)
     ..parent.createSync(recursive: true)
-    ..writeAsBytesSync(encoded!);
+    ..writeAsBytesSync(encoded);
 }
 
 ArchiveFile? _find(Archive archive, String name) {
@@ -40,7 +40,7 @@ void _writeJarWithZh(
   final encoded = ZipEncoder().encode(archive);
   File(path)
     ..parent.createSync(recursive: true)
-    ..writeAsBytesSync(encoded!);
+    ..writeAsBytesSync(encoded);
 }
 
 void main() {

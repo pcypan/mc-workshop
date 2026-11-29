@@ -234,7 +234,6 @@ ShareExportResult exportSharePack(
     }
 
     final encoded = ZipEncoder().encode(archive);
-    if (encoded == null) return const ShareExportResult(ok: false, message: '压缩失败');
     File(outPath).parent.createSync(recursive: true);
     File(outPath).writeAsBytesSync(encoded);
     return ShareExportResult(

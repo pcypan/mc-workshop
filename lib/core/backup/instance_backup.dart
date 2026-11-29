@@ -74,9 +74,6 @@ InstanceBackupResult backupInstancePart(
       count++;
     }
     final encoded = ZipEncoder().encode(archive);
-    if (encoded == null) {
-      return const InstanceBackupResult(ok: false, message: '压缩失败：编码器返回空');
-    }
     File(out).writeAsBytesSync(encoded);
     return InstanceBackupResult(
       ok: true,

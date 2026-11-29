@@ -18,7 +18,7 @@ List<int> _innerJar(String id, {Map<String, String> depends = const {}}) {
   final a = Archive();
   final bytes = utf8.encode(_fabricMod(id, depends: depends));
   a.addFile(ArchiveFile('fabric.mod.json', bytes.length, bytes));
-  return ZipEncoder().encode(a)!;
+  return ZipEncoder().encode(a);
 }
 
 /// 造一个主 jar（可含若干 JiJ 内嵌 jar）。
@@ -30,7 +30,7 @@ String _writeJar(String dir, String name, String mainJson, List<List<int>> inner
     a.addFile(ArchiveFile('META-INF/jars/inner$i.jar', inners[i].length, inners[i]));
   }
   final path = '$dir${Platform.pathSeparator}$name';
-  File(path).writeAsBytesSync(ZipEncoder().encode(a)!);
+  File(path).writeAsBytesSync(ZipEncoder().encode(a));
   return path;
 }
 
@@ -130,7 +130,7 @@ void main() {
     a.addFile(ArchiveFile('fabric.mod.json', mainBytes.length, mainBytes));
     a.addFile(ArchiveFile('META-INF/jars/broken.jar', 5, utf8.encode('xxxxx')));
     final path = '${tmp.path}${Platform.pathSeparator}main.jar';
-    File(path).writeAsBytesSync(ZipEncoder().encode(a)!);
+    File(path).writeAsBytesSync(ZipEncoder().encode(a));
 
     final req = readModRequirements(path);
     expect(req.dependencies['lib'], '*');
@@ -160,7 +160,7 @@ versionRange = "[2.0,)"
     final tomlBytes = utf8.encode(toml);
     a.addFile(ArchiveFile('META-INF/mods.toml', tomlBytes.length, tomlBytes));
     final path = '${tmp.path}${Platform.pathSeparator}forge.jar';
-    File(path).writeAsBytesSync(ZipEncoder().encode(a)!);
+    File(path).writeAsBytesSync(ZipEncoder().encode(a));
 
     final req = readModRequirements(path);
     expect(req.dependencies.containsKey('mymod'), isFalse,

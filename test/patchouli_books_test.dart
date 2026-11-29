@@ -137,7 +137,7 @@ void main() {
       // 一个非 Patchouli 条目，验证重打包后仍在
       archive.addFile(ArchiveFile('assets/testmod/lang/en_us.json', 2, utf8.encode('{}')));
       jarPath = '${tmp.path}${Platform.pathSeparator}testmod.jar';
-      File(jarPath).writeAsBytesSync(ZipEncoder().encode(archive)!);
+      File(jarPath).writeAsBytesSync(ZipEncoder().encode(archive));
     });
 
     tearDown(() {

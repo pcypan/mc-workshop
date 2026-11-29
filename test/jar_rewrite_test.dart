@@ -18,7 +18,7 @@ void main() {
       final bytes = utf8.encode(text);
       archive.addFile(ArchiveFile(name, bytes.length, bytes));
     });
-    return ZipEncoder().encode(archive)!;
+    return ZipEncoder().encode(archive);
   }
 
   Map<String, String> readJar(String path) {

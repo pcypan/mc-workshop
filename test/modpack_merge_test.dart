@@ -16,7 +16,7 @@ void _writeZip(String path, Map<String, List<int>> entries) {
     archive.addFile(ArchiveFile(name, bytes.length, bytes));
   });
   final encoded = ZipEncoder().encode(archive);
-  File(path).writeAsBytesSync(encoded!);
+  File(path).writeAsBytesSync(encoded);
 }
 
 Directory _mcDir(Directory tmp) {

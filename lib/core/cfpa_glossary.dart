@@ -76,7 +76,6 @@ CfpaImportResult parseCfpaZip(List<int> bytes) {
       if (!isEn && !isZh) continue;
 
       final raw = file.content;
-      if (raw is! List<int>) continue;
       final decoded = jsonDecode(utf8.decode(raw));
       if (decoded is! Map<String, dynamic>) continue;
       final map = <String, String>{};

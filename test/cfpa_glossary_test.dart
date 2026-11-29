@@ -11,9 +11,9 @@ void main() {
   List<int> makeZip(Map<String, String> files) {
     final a = Archive();
     files.forEach((k, v) {
-      a.addFile(ArchiveFile(k, 0, utf8.encode(v)));
+      a.addFile(ArchiveFile.bytes(k, utf8.encode(v)));
     });
-    return ZipEncoder().encode(a)!;
+    return ZipEncoder().encode(a);
   }
 
   test('从 en_us + zh_cn 配对生成词库', () {

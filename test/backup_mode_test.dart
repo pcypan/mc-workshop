@@ -26,9 +26,9 @@ void main() {
     final path = p(name);
     final ar = Archive()
       ..addFile(
-        ArchiveFile(langEntry, 0, utf8.encode('{"a":"Hello","b":"World"}')),
+        ArchiveFile.bytes(langEntry, utf8.encode('{"a":"Hello","b":"World"}')),
       );
-    File(path).writeAsBytesSync(ZipEncoder().encode(ar)!);
+    File(path).writeAsBytesSync(ZipEncoder().encode(ar));
     return path;
   }
 

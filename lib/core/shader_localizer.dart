@@ -75,7 +75,7 @@ ShaderLangFile? scanShaderLangFromZip(List<int> bytes) {
     if (f.isFile) {
       final name = f.name.replaceAll('\\', '/');
       final raw = f.content;
-      if (raw is List<int>) files[name] = raw;
+      files[name] = raw;
     }
   }
   return _pickLang(files);
@@ -141,7 +141,7 @@ List<int> buildLocalizedShaderZip(
     if (name == zhPath) continue; // 用新译文替换旧中文文件
     final raw = f.content;
     out.addFile(
-      ArchiveFile(name, raw is List<int> ? raw.length : 0, raw),
+      ArchiveFile(name, raw.length, raw),
     );
   }
   final merged = <String, String>{

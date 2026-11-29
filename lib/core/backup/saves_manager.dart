@@ -138,7 +138,6 @@ List<SaveInfo> listSaves(String minecraftDir) {
       archive.addFile(ArchiveFile(safe, bytes.length, bytes));
     }
     final encoded = ZipEncoder().encode(archive);
-    if (encoded == null) return (null, '压缩失败：编码器返回空结果');
     File(out).writeAsBytesSync(encoded);
     return (out, '已备份「${save.displayName}」→ ${File(out).lengthSync()} 字节');
   } catch (e) {

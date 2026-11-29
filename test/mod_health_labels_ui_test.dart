@@ -65,7 +65,7 @@ void main() {
       'depends': {'missinglib': '>=1.0'},
     }));
     archive.addFile(ArchiveFile('fabric.mod.json', json.length, json));
-    final bytes = ZipEncoder().encode(archive)!;
+    final bytes = ZipEncoder().encode(archive);
     File('${modsDir.path}${Platform.pathSeparator}demo-mod-1.0.0.jar')
         .writeAsBytesSync(bytes);
 

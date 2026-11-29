@@ -108,7 +108,7 @@ String _stamp(DateTime t) {
 
 void _addText(Archive archive, String name, String content) {
   archive.addFile(
-    ArchiveFile(name, 0, utf8.encode(content))
+    ArchiveFile.bytes(name, utf8.encode(content))
       ..lastModTime = DateTime.now().millisecondsSinceEpoch ~/ 1000,
   );
 }
@@ -278,7 +278,7 @@ DiagnosticBundleResult buildDiagnosticBundle(
     }
 
     final bytes = ZipEncoder().encode(archive);
-    if (bytes == null || bytes.isEmpty) {
+    if (bytes.isEmpty) {
       return DiagnosticBundleResult(
         ok: false,
         path: '',

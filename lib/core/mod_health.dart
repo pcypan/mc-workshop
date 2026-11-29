@@ -275,7 +275,6 @@ ModRequirements readModRequirements(String jarPath) {
       final lower = f.name.toLowerCase();
       if (!lower.startsWith('meta-inf/jars/') || !lower.endsWith('.jar')) continue;
       final raw = f.content;
-      if (raw is! List<int>) continue;
       try {
         final inner = ZipDecoder().decodeBytes(raw);
         final req = _requirementsFromArchive(inner, embedded: true);

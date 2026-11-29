@@ -153,7 +153,7 @@ void main() {
       }
       final okData = utf8.encode('hello');
       archive.addFile(ArchiveFile('ok.txt', okData.length, okData));
-      File(zipPath).writeAsBytesSync(ZipEncoder().encode(archive)!);
+      File(zipPath).writeAsBytesSync(ZipEncoder().encode(archive));
 
       unpackModpack(zipPath, outDir);
 

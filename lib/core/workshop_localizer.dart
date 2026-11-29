@@ -493,7 +493,6 @@ Future<WorkshopExportResult> exportWorkshopResourcePack(
   }
 
   final encoded = ZipEncoder().encode(archive);
-  if (encoded == null) throw Exception('资源包压缩失败');
   final out = File(outputPath);
   await out.parent.create(recursive: true);
 
