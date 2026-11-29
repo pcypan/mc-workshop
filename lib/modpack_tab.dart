@@ -20,10 +20,12 @@ import 'core/modrinth_hash_lookup.dart' show lookupModrinthVersions;
 import 'core/modrinth_pack_export.dart';
 import 'core/one_click_flow.dart';
 import 'core/stats/stats.dart';
+import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/downloader.dart';
 import 'launcher/launcher_store.dart';
-import 'launcher/net_engine.dart' show DlSources, FileChecker, NetFile, NetTask;
+import 'launcher/net_engine.dart' show DlSources, FileChecker, NetFile;
 import 'main.dart';
+import 'ui/download_session_cards.dart' show DownloadSessionCards;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
@@ -267,7 +269,12 @@ class _ModpackTabState extends State<ModpackTab> {
 
   /// 下载必要依赖类：把整合包声明的 Minecraft 版本 + 加载器装进目标游戏目录。
   /// 本机已有完全一致的可启动实例时不会重复下载。
-  Future<void> _downloadDependencies() async {
+  ///
+  /// [onPhaseProgress] 供一键汉化流水线把下载进度并入「补下资源」阶段；
+  /// 手动点按钮时不传，各按钮仍用 [_depProgress] 显示自己的进度条。
+  Future<void> _downloadDependencies({
+    void Function(double ratio, String detail)? onPhaseProgress,
+  }) async {
     final info = _info;
     if (info == null || !info.ok) {
       widget.onWarn('请先选择有效的整合包');
@@ -300,14 +307,21 @@ class _ModpackTabState extends State<ModpackTab> {
       _depStage = '正在读取版本清单…';
       _status = '正在下载必要依赖：Minecraft ${info.mcVersion}…';
     });
+    // 登记成 PCL 式阶段会话：下载管理页与本页内嵌卡片都能看到逐阶段进度。
+    final tracker = DownloadManager.instance.startStaged(
+      '整合包依赖 · Minecraft ${info.mcVersion}',
+      stages: const ['版本清单', '原版', '加载器'],
+    );
     final source = const DownloadSource();
+    bool cancel() => _cancelRequested || tracker.cancelled;
     try {
       Directory(_mcDir).createSync(recursive: true);
       // ① 原版：从版本清单找到目标版本。
-      final versions = await fetchVersionManifest(source, cancel: () => _cancelRequested);
+      final versions = await fetchVersionManifest(source, cancel: cancel);
       final rv = versions.where((v) => v.id == info.mcVersion).toList();
       if (rv.isEmpty) {
         widget.onWarn('版本清单里没有 ${info.mcVersion}，请确认版本号是否正确');
+        tracker.fail('版本清单里没有 ${info.mcVersion}');
         return;
       }
       final target = rv.firstWhere((v) => v.isRelease, orElse: () => rv.first);
@@ -316,15 +330,18 @@ class _ModpackTabState extends State<ModpackTab> {
         target,
         source,
         onProgress: (p) {
-          if (!mounted) return;
+          tracker.report(p);
           // 原版占依赖下载的 0~0.7，加载器占 0.7~1.0。
+          // 补下阶段内部：依赖整体占 0~0.5，其中原版占前半。
+          onPhaseProgress?.call(p.ratio * 0.25, '原版 · ${p.stage} ${p.done}/${p.total}');
+          if (!mounted) return;
           setState(() {
             _depProgress = p.ratio * 0.7;
             _depStage = '原版 · ${p.stage} ${p.done}/${p.total}';
             _status = '必要依赖 · ${p.stage} ${p.done}/${p.total}';
           });
         },
-        cancel: () => _cancelRequested,
+        cancel: cancel,
       );
 
       // ② 加载器：Forge/NeoForge 需要 Java，Fabric/Quilt 不需要。
@@ -333,6 +350,7 @@ class _ModpackTabState extends State<ModpackTab> {
         final javaPath = store.javaPath;
         if (javaPath.isEmpty) {
           widget.onWarn('安装 ${loaderKind.toUpperCase()} 需要先在「游戏启动 → 设置」里指定 Java');
+          tracker.fail('未指定 Java');
           return;
         }
         await installForgeLike(
@@ -343,6 +361,10 @@ class _ModpackTabState extends State<ModpackTab> {
           neoForge: loaderKind == 'neoforge',
           source: source,
           onProgress: (p) {
+            tracker.report(p);
+            // 补下阶段内部：加载器占 0.25~0.5。
+            onPhaseProgress?.call(0.25 + p.ratio * 0.25,
+                '加载器 · ${p.stage} ${p.done}/${p.total}');
             if (!mounted) return;
             setState(() {
               _depProgress = 0.7 + p.ratio * 0.3;
@@ -350,7 +372,7 @@ class _ModpackTabState extends State<ModpackTab> {
               _status = '加载器 · ${p.stage} ${p.done}/${p.total}';
             });
           },
-          cancel: () => _cancelRequested,
+          cancel: cancel,
         );
       } else if (loaderKind == 'fabric' || loaderKind == 'quilt') {
         await installFabricLike(
@@ -360,6 +382,10 @@ class _ModpackTabState extends State<ModpackTab> {
           loaderVersion: loaderVer,
           source: source,
           onProgress: (p) {
+            tracker.report(p);
+            // 补下阶段内部：加载器占 0.25~0.5。
+            onPhaseProgress?.call(0.25 + p.ratio * 0.25,
+                '加载器 · ${p.stage} ${p.done}/${p.total}');
             if (!mounted) return;
             setState(() {
               _depProgress = 0.7 + p.ratio * 0.3;
@@ -367,9 +393,11 @@ class _ModpackTabState extends State<ModpackTab> {
               _status = '加载器 · ${p.stage} ${p.done}/${p.total}';
             });
           },
-          cancel: () => _cancelRequested,
+          cancel: cancel,
         );
       }
+      onPhaseProgress?.call(0.5, '必要依赖就绪');
+      tracker.finish();
       if (!mounted) return;
       _refreshResources();
       setState(() {
@@ -380,6 +408,7 @@ class _ModpackTabState extends State<ModpackTab> {
       });
       widget.onLog('必要依赖下载完成：Minecraft ${info.mcVersion} · ${info.loader} → $_mcDir');
     } catch (e) {
+      tracker.fail(e);
       if (!mounted) return;
       widget.onWarn('下载必要依赖失败：$e');
       setState(() => _status = '下载必要依赖失败：$e');
@@ -390,7 +419,12 @@ class _ModpackTabState extends State<ModpackTab> {
 
   /// 下载 Mod 文件类：mrpack 走清单直链；CurseForge 先联网解析 projectID/fileID。
   /// 下载到解包目录（若尚未解包则先解包），供汉化扫描与重打包带走。
-  Future<void> _downloadMissingMods() async {
+  ///
+  /// [onPhaseProgress] 供一键汉化流水线把下载进度并入「补下资源」阶段
+  /// （Mod 部分占该阶段的 0.5~1.0）；手动点按钮时不传。
+  Future<void> _downloadMissingMods({
+    void Function(double ratio, String detail)? onPhaseProgress,
+  }) async {
     final info = _info;
     final pack = _packPath;
     if (info == null || !info.ok || pack == null) {
@@ -453,6 +487,9 @@ class _ModpackTabState extends State<ModpackTab> {
           resolved++;
           if (mounted) {
             final text = '解析直链 $resolved/$needResolve · ${m.label}';
+            onPhaseProgress?.call(
+                0.5 + (needResolve > 0 ? (resolved / needResolve) * 0.1 : 0.1),
+                text);
             setState(() {
               _modStage = text;
               _status = text;
@@ -486,17 +523,24 @@ class _ModpackTabState extends State<ModpackTab> {
       }
 
       setState(() {
-        _modStage = '正在下载 $tasks.length 个 Mod…';
+        _modStage = '正在下载 ${tasks.length} 个 Mod…';
         _modProgress = needResolve > 0 ? 0.3 : 0;
         _status = _modStage;
       });
-      final task = NetTask(tasks);
-      await task.run(
+      // 登记成 PCL 式逐文件会话：下载管理页与本页内嵌卡片都能看到每个
+      // Mod 一条独立进度条（含速度 / 分块 / 暂停 / 单条重试）。
+      final session = await DownloadManager.instance.runNetTask(
+        '整合包 Mod（${tasks.length} 个）',
+        tasks,
         onProgress: (p) {
-          if (!mounted) return;
           final downloadPart = p.total > 0 ? p.done / p.total : 0.0;
+          // 补下阶段内部：Mod 下载占 0.6~1.0。
+          onPhaseProgress?.call(
+              0.6 + downloadPart * 0.4, '下载 Mod ${p.done}/${p.total}');
+          if (!mounted) return;
           setState(() {
-            _modProgress = (needResolve > 0 ? 0.3 : 0) + downloadPart * (needResolve > 0 ? 0.7 : 1);
+            _modProgress = (needResolve > 0 ? 0.3 : 0) +
+                downloadPart * (needResolve > 0 ? 0.7 : 1);
             _modStage = '下载 Mod ${p.done}/${p.total}';
             _status = _modStage;
           });
@@ -506,16 +550,17 @@ class _ModpackTabState extends State<ModpackTab> {
       if (!mounted) return;
       _refreshResources();
       final remain = _resources?.hasMissingMod ?? false;
+      final failed = session.failedFiles;
       setState(() {
         _modProgress = 1;
-        _modStage = '完成：成功 ${tasks.length - task.failed}/${tasks.length}'
+        _modStage = '完成：成功 ${tasks.length - failed}/${tasks.length}'
             '${unresolved > 0 ? '，$unresolved 个直链解析失败' : ''}'
             '${remain ? '（仍有缺失，可重试）' : ''}';
         _status = 'Mod 下载完成：$_modStage';
       });
       widget.onLog(
-        'Mod 下载完成：成功 ${tasks.length - task.failed}/${tasks.length}，'
-        '失败 ${task.failed}，解析失败 $unresolved',
+        'Mod 下载完成：成功 ${tasks.length - failed}/${tasks.length}，'
+        '失败 $failed，解析失败 $unresolved',
       );
     } catch (e) {
       if (!mounted) return;
@@ -608,8 +653,9 @@ class _ModpackTabState extends State<ModpackTab> {
       _refreshResources();
       setState(() => _unpackDir = root);
 
-      // ② 不再自动补下缺失资源。按用户约定：先提醒 → 由玩家点上方两个
-      //    下载按钮分别补必要依赖 / Mod；一键汉化只做解包 → 汉化 → 重打包。
+      // ② PCL 式自动补下：解包后立即下载必要依赖与缺失 Mod，点击即执行。
+      //    两批下载分别登记到「下载管理」会话，本页内嵌逐文件进度条可实时查看。
+      _setPipelinePhase(PackPipelinePhase.fetch, 0, '正在检查缺失资源…');
       final report = _resources;
       var fetchNote = '';
       if (report != null && report.hasAnyMissing) {
@@ -618,8 +664,41 @@ class _ModpackTabState extends State<ModpackTab> {
             : '';
         final mod = report.hasMissingMod ? 'Mod ${report.mods.length} 个' : '';
         final parts = [dep, mod].where((s) => s.isNotEmpty).join('、');
-        fetchNote = '（仍缺 $parts，可点上方按钮补下）';
-        widget.onLog('一键汉化跳过补下：$parts');
+        _setPipelinePhase(PackPipelinePhase.fetch, 0.02, '待补下：$parts');
+        widget.onLog('一键汉化自动补下：$parts');
+      }
+
+      // ②-a 必要依赖（Minecraft + 加载器）：装进玩家选的整合包安装目录。
+      if (_mcDir.trim().isEmpty) {
+        // 未设安装目录时退回默认路径，保证一键流程不中断。
+        _mcDir = widget.cfg.modpackInstallRoot();
+        _mcCtl.text = _mcDir;
+        _refreshResources();
+      }
+      _setPipelinePhase(PackPipelinePhase.fetch, 0.05, '检查必要依赖…');
+      await _downloadDependencies(
+        onPhaseProgress: (ratio, detail) =>
+            _setPipelinePhase(PackPipelinePhase.fetch, ratio.clamp(0.0, 0.5), detail),
+      );
+      if (!mounted) return;
+      if (_cancelRequested) {
+        _setPipelinePhase(PackPipelinePhase.fetch, 0, '已取消补下');
+        return;
+      }
+      // 依赖已齐时会早退、没有进度回调，这里显式推进到中点避免阶段条跳变。
+      _setPipelinePhase(PackPipelinePhase.fetch, 0.5, '必要依赖就绪');
+
+      // ②-b 缺失 Mod：下载到解包目录，汉化扫描与重打包都会带走。
+      _setPipelinePhase(PackPipelinePhase.fetch, 0.5, '检查缺失 Mod…');
+      await _downloadMissingMods(
+        onPhaseProgress: (ratio, detail) =>
+            _setPipelinePhase(PackPipelinePhase.fetch, ratio.clamp(0.5, 1.0), detail),
+      );
+      if (!mounted) return;
+      _setPipelinePhase(PackPipelinePhase.fetch, 1, '补下完成');
+      final after = _resources;
+      if (after != null && after.hasAnyMissing) {
+        fetchNote = '（部分资源仍缺，可点上方按钮重试）';
       }
 
       // ③ 扫描 + 翻译 + 内置汉化包。
@@ -1339,11 +1418,12 @@ class _ModpackTabState extends State<ModpackTab> {
                     : '一键汉化并打包'),
               ),
               // 两个下载按钮：分别补「必要依赖」与「Mod 文件」。
+              // 一键汉化会自动执行这两步；按钮保留用于失败后单独重试。
               OutlinedButton.icon(
                 onPressed: (_busy || !hasPack || res == null ||
                         !res.hasMissingDependency)
                     ? null
-                    : _downloadDependencies,
+                    : () => _downloadDependencies(),
                 icon: _resourceDownloading == 'dependency'
                     ? const SizedBox(
                         width: 14,
@@ -1360,7 +1440,7 @@ class _ModpackTabState extends State<ModpackTab> {
                 onPressed: (_busy || !hasPack || res == null ||
                         !res.hasMissingMod)
                     ? null
-                    : _downloadMissingMods,
+                    : () => _downloadMissingMods(),
                 icon: _resourceDownloading == 'mod'
                     ? const SizedBox(
                         width: 14,
@@ -1392,6 +1472,14 @@ class _ModpackTabState extends State<ModpackTab> {
             const SizedBox(height: 8),
             _resourceDownloadProgressCard(c),
           ],
+          // PCL 式多进度条：本次补下的依赖 / 每个 Mod 各一条独立进度条，
+          // 就地可见；完整会话（速度 / 分块 / 暂停 / 重试）同步在「下载管理」页。
+          const SizedBox(height: 8),
+          DownloadSessionCards(
+            labelContains: '整合包',
+            limit: 2,
+            title: '逐文件下载进度（详情见「下载管理」）',
+          ),
           if (_repackedPackPath != null && !_pipelineRunning) ...[
             const SizedBox(height: 10),
             Row(

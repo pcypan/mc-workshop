@@ -20,6 +20,7 @@ import 'core/web_launcher.dart';
 import 'launcher/center_zh_names.dart';
 import 'launcher/download_diagnostics.dart';
 import 'launcher/download_manager.dart' show DownloadManager;
+import 'launcher/downloader.dart' show DownloadTaskProgress;
 import 'launcher/instance.dart' show gameInstanceResourceDir;
 import 'launcher/launcher_store.dart' show LauncherStore;
 import 'launcher/mcmod_center.dart';
@@ -28,6 +29,7 @@ import 'launcher/net_engine.dart';
 import 'launcher/selfcontained_modpack.dart';
 import 'ui/download_dependencies_panel.dart';
 import 'ui/download_mcmod_panel.dart';
+import 'ui/download_session_cards.dart' show DownloadSessionCards;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
@@ -1128,6 +1130,12 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       _canCancel = true;
       _status = '安装整合包：${path.split(Platform.pathSeparator).last}…';
     });
+    // PCL 式阶段会话：游戏本体 / 加载器 / 整合包文件各一条进度条；
+    // Mod 逐文件下载由 installModpack 内部另登记会话。
+    final tracker = DownloadManager.instance.startStaged(
+      '整合包安装 · ${path.split(Platform.pathSeparator).last}',
+      stages: const ['游戏本体', '加载器', '整合包文件', '完成'],
+    );
     try {
       // 本地游戏根（含游戏库收录的 root）用于「同版本复制」与依赖校验。
       final store = LauncherStore.load(widget.cfg?.dataDir ?? '');
@@ -1144,7 +1152,10 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         onProgress: (p) {
           if (mounted) setState(() => _progress = p);
         },
-        cancel: () => _cancelRequested,
+        onStage: (stage, done, total, msg) {
+          tracker.report(DownloadTaskProgress(stage, done, total, msg));
+        },
+        cancel: () => _cancelRequested || tracker.cancelled,
         onFailures: (n) => widget.onWarn('$n 个整合包文件下载失败，内容可能不完整'),
         onMissing: (missing) {
           if (missing.isEmpty) return;
@@ -1155,6 +1166,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           );
         },
       );
+      tracker.finish();
       if (!mounted) return;
       final srcLabel = switch (result.source) {
         GameRootSource.bundled => '整合包自带版本',
@@ -1170,6 +1182,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       widget.onModpackInstalled?.call(result.targetDir, result.name, widget.gameVersion);
       widget.onInstalled();
     } catch (e) {
+      tracker.fail(e);
       if (!mounted) return;
       final msg = e.toString();
       setState(() => _status = msg.contains('取消') ? '已取消' : '安装失败：$msg');
@@ -2073,6 +2086,13 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                             ),
                           ],
                         ],
+                      ),
+                      const SizedBox(height: 8),
+                      // PCL 式多进度条：阶段会话 + Mod 逐文件会话就地可见。
+                      DownloadSessionCards(
+                        labelContains: '整合包安装',
+                        limit: 2,
+                        title: '逐文件下载进度（详情见「下载管理」）',
                       ),
                     ],
                   )

@@ -10,6 +10,7 @@ import 'core/app_config.dart';
 import 'launcher/downloader.dart';
 import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/download_registry.dart' show DownloadItemStatus;
+import 'ui/download_session_cards.dart' show DownloadSessionCards;
 import 'launcher/instance.dart';
 import 'launcher/java_installer.dart' show downloadJava;
 import 'launcher/java_runtime.dart';
@@ -78,6 +79,7 @@ class _InstallPanelState extends State<InstallPanel> {
 
   // 从整合包汉化页带入的安装任务状态（与原版/加载器安装互相独立）。
   bool _modpackBusy = false;
+  bool _modpackCancel = false;
   String _modpackMsg = '';
   /// 上次安装缺失的文件清单：安装完明确列出缺了什么，并提供重试入口。
   List<ModpackMissingFile> _lastMissing = const [];
@@ -204,10 +206,19 @@ class _InstallPanelState extends State<InstallPanel> {
     if (ok != true || !mounted) return;
     setState(() {
       _modpackBusy = true;
+      _modpackCancel = false;
       _modpackMsg = '正在安装…';
       _lastMissing = const [];
       _lastPackPath = path;
     });
+    // PCL 式阶段会话：把「游戏本体 / 加载器 / 整合包文件 / 完成」各阶段
+    // 登记成一条独立进度条，下载管理页与本页内嵌卡片都能实时查看。
+    // 注：Mod 逐文件下载由 installModpack 内部另登记一个会话。
+    final packName = path.split(Platform.pathSeparator).last;
+    final tracker = DownloadManager.instance.startStaged(
+      '整合包安装 · $packName',
+      stages: const ['游戏本体', '加载器', '整合包文件', '完成'],
+    );
     try {
       // 本地游戏根：版本管理的 .minecraft + 游戏库里已收录的各 root，用于
       // 「完全相同版本」复制与依赖校验；加载器小版本不同则自动重新下载。
@@ -230,12 +241,17 @@ class _InstallPanelState extends State<InstallPanel> {
                 _modpackMsg = '${p.stage} ${(p.ratio * 100).round()}%');
           }
         },
+        onStage: (stage, done, total, msg) {
+          tracker.report(DownloadTaskProgress(stage, done, total, msg));
+        },
+        cancel: () => _modpackCancel || tracker.cancelled,
         onFailures: (n) =>
             widget.onWarn('$n 个整合包文件下载失败，内容可能不完整'),
         onMissing: (missing) {
           if (mounted) setState(() => _lastMissing = missing);
         },
       );
+      tracker.finish();
       if (!mounted) return;
       final srcLabel = switch (result.source) {
         GameRootSource.bundled => '整合包自带版本',
@@ -257,6 +273,7 @@ class _InstallPanelState extends State<InstallPanel> {
       widget.onModpackInstalled?.call(result.targetDir, result.name);
       widget.onInstalled();
     } catch (e) {
+      tracker.fail(e);
       if (!mounted) return;
       setState(() => _modpackMsg = '安装失败：$e');
       widget.onWarn('整合包安装失败：$e');
@@ -615,7 +632,22 @@ class _InstallPanelState extends State<InstallPanel> {
                       label: Text(_modpackBusy ? '安装中…' : '安装汉化产物'),
                     ),
                   ],
+                  if (_modpackBusy) ...[
+                    const SizedBox(width: 8),
+                    TextButton(
+                      onPressed: () => setState(() => _modpackCancel = true),
+                      child: const Text('取消', style: TextStyle(fontSize: 11)),
+                    ),
+                  ],
                 ],
+              ),
+              // PCL 式多进度条：阶段会话 + Mod 逐文件会话就地可见；
+              // 完整详情（速度 / 分块 / 暂停 / 重试）在「下载管理」页。
+              const SizedBox(height: 8),
+              DownloadSessionCards(
+                labelContains: '整合包安装',
+                limit: 2,
+                title: '逐文件下载进度（详情见「下载管理」）',
               ),
             ],
           ),
