@@ -15,6 +15,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 import 'package:archive/archive_io.dart';
@@ -338,6 +339,27 @@ PackRequirement readPackRequirement(String archivePath) {
   );
 }
 
+/// 在后台 isolate 读包需求：1~2 GB 完整包的中央目录解析耗时较长，
+/// 同步执行会卡住安装页主线程。Isolate.run 只接受单个参数，用 Record 打包。
+Future<PackRequirement> readPackRequirementInIsolate(
+  String archivePath,
+) =>
+    Isolate.run(() => readPackRequirement(archivePath));
+
+/// 在后台 isolate 解压整合包自带的游戏根，避免同步解压 1~2 GB 卡死 UI。
+Future<int> extractBundledGameRootInIsolate(
+  String archivePath,
+  String dst,
+) =>
+    Isolate.run(() => extractBundledGameRoot(archivePath, dst));
+
+/// 在后台 isolate 解压完整包的 mods/config/资源包等客户端文件。
+Future<int> installFullPackClientFilesInIsolate(
+  String archivePath,
+  String dst,
+) =>
+    Isolate.run(() => installFullPackClientFiles(archivePath, dst));
+
 /// 在本地若干游戏根中找「MC 版本 + 加载器版本完全相同」的可启动实例。
 /// 找不到返回 null —— 调用方据此决定是否重新下载。
 InstanceInfo? findExactInstance(
@@ -541,7 +563,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
   void Function(List<ModpackMissingFile> missing)? onMissing,
   StageReporter? onStage,
 }) async {
-  final req = readPackRequirement(archivePath);
+  final req = await readPackRequirementInIsolate(archivePath);
   final sep = Platform.pathSeparator;
   final target = safeModpackTarget(
     installRoot,
@@ -560,8 +582,8 @@ Future<SelfContainedResult> installSelfContainedModpack(
 
   // ① 整合包自带游戏根 —— 优先解压使用。
   if (req.bundled) {
-    report('游戏本体', 0, 1, '整合包自带游戏版本，正在解压');
-    extractBundledGameRoot(archivePath, target);
+    report('游戏本体', 0, 1, '整合包自带游戏版本，正在后台解压');
+    await extractBundledGameRootInIsolate(archivePath, target);
     ready = scanInstances(target).any((e) => e.launchable);
     if (ready) gameSource = GameRootSource.bundled;
   }
@@ -641,7 +663,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
   // 完整包没有 modrinth/manifest 清单，installModpack 会直接拒绝；
   // 这里的 mods/config/资源包都在 .minecraft/ 下，按完整包专用路径落盘。
   final (int count, String name) = req.fullPack
-      ? (installFullPackClientFiles(archivePath, target), req.name)
+      ? (await installFullPackClientFilesInIsolate(archivePath, target), req.name)
       : await installModpack(
           archivePath,
           target,

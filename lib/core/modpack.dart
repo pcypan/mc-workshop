@@ -7,6 +7,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 
 import 'package:archive/archive_io.dart';
@@ -641,6 +642,15 @@ class UnpackStats {
     stats,
   );
 }
+
+/// 在后台 isolate 里解包，避免 1~2 GB 完整包的同步解压卡死 UI（白屏）。
+/// 闭包必须放在顶层函数里，否则 Isolate.run 序列化时会捕获调用方的 this。
+/// 进度回传在 isolate 场景下不便实现，调用方改用阶段式提示；解包完成后
+/// 一次性刷新进度即可。
+Future<(ModpackInfoUnpack?, String, UnpackStats)> unpackModpackInIsolate(
+  String path,
+  String outDir,
+) => Isolate.run(() => unpackModpack(path, outDir));
 
 /// 「放入即一键汉化」流水线使用的自动解包目录。
 ///

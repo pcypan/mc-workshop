@@ -336,17 +336,23 @@ class _ModpackTabState extends State<ModpackTab> {
       loaderKind,
       loaderVer,
     );
-    // 解包过程还没结束、或解包目录结构不规范时，直接读原始 zip 内的版本
-    // json 兜底，避免「检查卡说已齐、流水线却在下 3600 个原版资源」。
-    final zipReady = zipPackHasEnvironment(
+    if (gameRootReady || packRootReady) {
+      final where = packRootReady && !gameRootReady ? '（整合包自带）' : '';
+      widget.onLog('必要依赖已就绪$where：Minecraft ${info.mcVersion}'
+          '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}');
+      return;
+    }
+    // 解包目录结构不规范时，读原始 zip 内的版本 json 兜底，避免
+    // 「检查卡说已齐、流水线却在下 3600 个原版资源」。这一步放后台 isolate，
+    // 只在前面都没识别到时才跑，正常完整包不会为此再读一遍 1~2 GB 大包。
+    final zipReady = await zipPackHasEnvironmentInIsolate(
       _packPath ?? '',
       info.mcVersion,
       loaderKind,
       loaderVer,
     );
-    if (gameRootReady || packRootReady || zipReady) {
-      final where = packRootReady && !gameRootReady ? '（整合包自带）' : '';
-      widget.onLog('必要依赖已就绪$where：Minecraft ${info.mcVersion}'
+    if (zipReady) {
+      widget.onLog('必要依赖已就绪（整合包自带）：Minecraft ${info.mcVersion}'
           '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}');
       return;
     }
@@ -641,6 +647,10 @@ class _ModpackTabState extends State<ModpackTab> {
   /// 解包输出目录、重打包保存路径都不再弹窗；最终产物直接落到
   /// 「安装整合包」要用的位置。任一步失败都会停在本步并标红该步骤。
   Future<void> _oneClickPipeline() async {
+    // 同步重入守卫：完整包解包耗时长，UI 来不及重建禁用按钮，重复点击会
+    // 并发跑两条流水线写同一工作目录，导致状态错乱甚至白屏闪退。
+    // 这里在入口立即置位，先于任何 setState / await，确保只跑一条。
+    if (_pipelineRunning) return;
     final pack = _packPath;
     final info = _info;
     if (pack == null || info == null || !info.ok) {
@@ -674,18 +684,11 @@ class _ModpackTabState extends State<ModpackTab> {
           final d = Directory(root);
           if (d.existsSync()) d.deleteSync(recursive: true);
         } catch (_) {}
-        _setPipelinePhase(PackPipelinePhase.unpack, 0, '正在解包整合包…');
-        final (_, msg, stats) = unpackModpack(
-          pack,
-          root,
-          progressCb: (done, total, phase) {
-            _setPipelinePhase(
-              PackPipelinePhase.unpack,
-              total > 0 ? done / total : 0.05,
-              total > 0 ? '释放文件 $done/$total' : '正在解压…',
-            );
-          },
-        );
+        // 解包放到后台 isolate：1~2 GB 完整包同步解压会卡死主线程，
+        // 表现为点击后长时间无响应、按钮来不及禁用被重复点 → 白屏闪退。
+        // isolate 无法实时回传逐文件进度，改为阶段式提示，完成后一次性刷新。
+        _setPipelinePhase(PackPipelinePhase.unpack, 0.05, '正在后台解包整合包…');
+        final (_, msg, stats) = await unpackModpackInIsolate(pack, root);
         if (!File('$root${Platform.pathSeparator}mods').existsSync() &&
             !Directory('$root${Platform.pathSeparator}mods').existsSync()) {
           // 允许 mod 散在根目录（部分自制 zip），交由扫描器递归判断；
@@ -700,9 +703,10 @@ class _ModpackTabState extends State<ModpackTab> {
         _setPipelinePhase(PackPipelinePhase.unpack, 1, '解包完成，共 ${stats.files} 个文件');
       }
       if (!mounted) return;
-      // 解包后重算缺失资源（此时能精确判断哪些 Mod 已在本地）。
-      _refreshResources();
+      // 先登记解包目录，再重算缺失资源：这样资源判定走已解包的目录，
+      // 不会再为「未解包完整包」同步读一遍 1~2 GB 的 zip 中央目录。
       setState(() => _unpackDir = root);
+      _refreshResources();
 
       // ② PCL 式自动补下：解包后立即下载必要依赖与缺失 Mod，点击即执行。
       //    两批下载分别登记到「下载管理」会话，本页内嵌逐文件进度条可实时查看。

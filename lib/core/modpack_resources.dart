@@ -12,6 +12,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 import 'package:archive/archive_io.dart';
@@ -270,6 +271,20 @@ bool zipPackHasEnvironment(
     input.close();
   }
 }
+
+/// 在后台 isolate 判定未解包完整包是否自带环境，避免 1~2 GB 包的
+/// 中央目录解析卡住 UI 主线程。Isolate.run 只接受单个参数，用 Record 打包。
+Future<bool> zipPackHasEnvironmentInIsolate(
+  String archivePath,
+  String mcVersion,
+  String loaderKind,
+  String loaderVersion,
+) => Isolate.run(() => zipPackHasEnvironment(
+      archivePath,
+      mcVersion,
+      loaderKind,
+      loaderVersion,
+    ));
 
 /// 扫描游戏目录，返回每条 (mcVersion, loaderKind, 有 client.jar, 版本标识文本)。
 List<(String, String, bool, String)> _scanGameRoot(String gameRoot) {
