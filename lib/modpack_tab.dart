@@ -209,6 +209,7 @@ class _ModpackTabState extends State<ModpackTab> {
       info: info,
       unpackDir: _unpackDir ?? '',
       gameRoot: _mcDir,
+      archivePath: (_unpackDir == null && _packPath != null) ? _packPath! : '',
     );
   }
 
@@ -1058,7 +1059,10 @@ class _ModpackTabState extends State<ModpackTab> {
 
     String modText;
     if (!res.hasMissingMod) {
-      modText = '本地已齐（${res.localModCount}）';
+      // 完整包在解包前 localModCount=0，但不能误导成「本地已齐（0）」。
+      modText = res.declaredModCount > 0 && res.localModCount == 0
+          ? '包内自带（${res.declaredModCount}），无需补下'
+          : '本地已齐（${res.localModCount}）';
     } else {
       final extra = res.needResolveCount > 0
           ? '，其中 ${res.needResolveCount} 个需联网解析直链'
@@ -1141,7 +1145,8 @@ class _ModpackTabState extends State<ModpackTab> {
             Padding(
               padding: const EdgeInsets.only(top: 5),
               child: Text(
-                '一键汉化不会自动下载缺失资源，请按需点下方两个按钮补下。',
+                '一键汉化将按 PCL 逻辑自动补下缺失依赖与 Mod，'
+                '并为每项资源单独显示进度。',
                 style: TextStyle(fontSize: 10.5, color: c.muted),
               ),
             ),

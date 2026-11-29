@@ -13,9 +13,17 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
+
 import 'http_client.dart' show newHttpClient;
 import 'modpack.dart'
-    show ModpackInfo, ModpackKind, parseFullPackVersionText, safeModpackTarget;
+    show
+        ModpackInfo,
+        ModpackKind,
+        decodeZipTolerant,
+        parseFullPackVersionText,
+        safeModpackTarget;
 
 /// 一条必要依赖（游戏运行环境）。
 class MissingDependency {
@@ -202,6 +210,53 @@ bool packRootHasEnvironment(
   return false;
 }
 
+/// 未解包的 PCL/HMCL 完整包 zip 里是否已自带 [mcVersion] + [loaderKind] 环境。
+///
+/// 选中 zip 后、解包前就要正确显示「依赖已齐」，否则识别面板明明显示了
+/// forge-47.4.6，资源卡却又报缺 Forge，并误导一键汉化去下 3600 个原版资源。
+/// 只流式读 zip 中央目录 + 解压体积很小的版本 json，不把 1~2 GB 整包读进内存。
+bool zipPackHasEnvironment(
+  String archivePath,
+  String mcVersion,
+  String loaderKind,
+  String loaderVersion,
+) {
+  if (archivePath.trim().isEmpty || mcVersion.trim().isEmpty) return false;
+  if (!File(archivePath).existsSync()) return false;
+  final input = InputFileStream(archivePath);
+  try {
+    final zip = decodeZipTolerant(input);
+    // ArchiveFile.content 可能是惰性读取：必须在 input 关闭前读完，
+    // 否则有些包会读到空内容，临时文件也可能因句柄未释放而无法删除。
+    for (final f in zip.files) {
+      final parts = f.name.replaceAll('\\', '/').toLowerCase().split('/');
+      final vi = parts.indexOf('.minecraft');
+      if (vi < 0 || parts.length < vi + 4 || parts[vi + 1] != 'versions') {
+        continue;
+      }
+      if (!parts.last.endsWith('.json')) continue;
+      try {
+        final meta = parseFullPackVersionText(
+          utf8.decode(f.content, allowMalformed: true),
+        );
+        if (meta == null || meta.mcVersion != mcVersion) continue;
+        if (loaderKind == 'vanilla') return true;
+        if (normalizeLoaderKind(meta.loader) != loaderKind) continue;
+        if (loaderVersion.isEmpty ||
+            meta.loader.contains(loaderVersion) ||
+            meta.loader.contains('-$loaderVersion')) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  } catch (_) {
+    return false;
+  } finally {
+    input.close();
+  }
+}
+
 /// 扫描游戏目录，返回每条 (mcVersion, loaderKind, 有 client.jar, 版本标识文本)。
 List<(String, String, bool, String)> _scanGameRoot(String gameRoot) {
   if (gameRoot.isEmpty) return const [];
@@ -235,10 +290,13 @@ List<(String, String, bool, String)> _scanGameRoot(String gameRoot) {
 ///
 /// [unpackDir] 已解包目录（可为空）：用于精确判断 Modrinth mod 是否已下载、
 /// 以及统计本地 jar 数。[gameRoot] 目标游戏目录：用于判断必要依赖是否已装。
+/// [archivePath] 原始整合包文件（可为空）：未解包时直接读 zip 内版本 json，
+/// 避免完整包在选择文件后就被误判为缺依赖。
 ModpackResourceReport analyzeModpackResources({
   required ModpackInfo info,
   String unpackDir = '',
   String gameRoot = '',
+  String archivePath = '',
 }) {
   final deps = <MissingDependency>[];
   final mc = info.mcVersion.trim();
@@ -248,7 +306,9 @@ ModpackResourceReport analyzeModpackResources({
 
   // 完整包（PCL/HMCL）自带版本环境时，汉化只需处理包内文件，不需要
   // 再按目标安装目录判定为缺依赖并下载原版资源。
-  final packReady = packRootHasEnvironment(unpackDir, mc, loaderKind, loaderVer);
+  final packReady =
+      packRootHasEnvironment(unpackDir, mc, loaderKind, loaderVer) ||
+      zipPackHasEnvironment(archivePath, mc, loaderKind, loaderVer);
 
   if (mc.isNotEmpty) {
     deps.add(MissingDependency(

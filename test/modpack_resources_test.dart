@@ -4,6 +4,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
+import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mc_localizer_flutter/core/http_client.dart';
@@ -77,6 +79,27 @@ void _writeFullPackVersion(
       .writeAsStringSync(jsonEncode(doc));
   File('${dir.path}${Platform.pathSeparator}$id.jar')
       .writeAsBytesSync([1, 2, 3]);
+}
+
+/// 造一个「未解包的完整包 zip」：版本 json 在 .minecraft/versions 下，
+/// 没有 inheritsFrom，MC/加载器版本藏在 libraries 串里（真实沉浸战斗包同款）。
+String _writeFullPackZip(String dir) {
+  final archive = Archive();
+  final doc = jsonEncode(<String, dynamic>{
+    'id': 'Immersive Fight 4.1',
+    'type': 'release',
+    'mainClass': 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+    'libraries': [
+      <String, String>{'name': 'net.minecraftforge:forge:1.20.1-47.4.6'},
+    ],
+  });
+  archive.addFile(ArchiveFile.bytes(
+    'immersion/.minecraft/versions/Immersive Fight 4.1/Immersive Fight 4.1.json',
+    utf8.encode(doc),
+  ));
+  final path = '$dir${Platform.pathSeparator}fullpack.zip';
+  File(path).writeAsBytesSync(ZipEncoder().encode(archive));
+  return path;
 }
 
 void main() {
@@ -165,6 +188,45 @@ void main() {
         gameRoot: '${tmp.path}${Platform.pathSeparator}empty-game-root',
       );
       expect(res.hasMissingDependency, isFalse);
+    });
+
+    test('未解包的完整包 zip：选中文件后不误报缺 Forge', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final zipPath = _writeFullPackZip(tmp.path);
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.zip,
+        path: zipPath,
+        name: '沉浸战斗v4.1完整包',
+        mcVersion: '1.20.1',
+        loader: 'forge-47.4.6',
+        modCount: 292,
+      );
+      final gameRoot = '${tmp.path}${Platform.pathSeparator}empty-game-root';
+      // 旧行为（只看解包目录/安装目录）确实会误报，证明这是修复点。
+      final before = analyzeModpackResources(info: info, gameRoot: gameRoot);
+      expect(before.hasMissingDependency, isTrue);
+      final after = analyzeModpackResources(
+        info: info,
+        gameRoot: gameRoot,
+        archivePath: zipPath,
+      );
+      expect(after.dependencies.length, 2);
+      expect(after.hasMissingDependency, isFalse);
+    });
+
+    test('普通 zip 没有版本 json 时不误判为自带环境', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final archive = Archive()
+        ..addFile(ArchiveFile.bytes('mods/a.jar', <int>[1, 2, 3]));
+      final zipPath = '${tmp.path}${Platform.pathSeparator}plain.zip';
+      File(zipPath).writeAsBytesSync(ZipEncoder().encode(archive));
+      expect(
+        zipPackHasEnvironment(zipPath, '1.20.1', 'forge', '47.4.6'),
+        isFalse,
+      );
     });
 
     test('MC 版本不同即使有实例也算缺失', () {
