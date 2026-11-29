@@ -13,6 +13,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'core/modpack.dart';
+import 'core/modpack_pipeline_steps.dart';
 import 'core/modpack_resources.dart';
 import 'core/modpack_share.dart';
 import 'core/modrinth_hash_lookup.dart' show lookupModrinthVersions;
@@ -75,14 +76,23 @@ class _ModpackTabState extends State<ModpackTab> {
   /// 下载资源时的独立忙碌标记（与一键汉化流水线互不干扰）
   String _resourceDownloading = ''; // '' / 'dependency' / 'mod'
 
-  // 一键汉化状态
+  /// 两个下载按钮各自的进度条状态（0~1 / 阶段文字），互不覆盖。
+  double? _depProgress;
+  String _depStage = '';
+  double? _modProgress;
+  String _modStage = '';
+
+  // 一键汉化状态（分步流程：解包 → 汉化 → 重打包）
+  PackPipelinePhase? _pipelinePhase;
+  String _pipelineDetail = ''; // 当前步骤的细分说明
+  bool _pipelineFailed = false;
+  final Map<PackPipelinePhase, double> _phaseProgress = {};
 
   // 重打包状态
   String? _repackedPackPath; // 最近一次重打包产物，供「去游戏中心安装」使用
 
   // 放入即一键汉化流水线状态（解包 → 补下 → 汉化 → 重打包，全自动）
   bool _pipelineRunning = false;
-  String _pipelineStage = '';
   double? _pipelineProgress; // 0~1 流水线总进度
 
   // 分享 / 增量更新状态
@@ -135,7 +145,13 @@ class _ModpackTabState extends State<ModpackTab> {
       // 换了整合包，之前的汉化与重打包结果作废。
       _repackedPackPath = null;
       _pipelineProgress = null;
-      _pipelineStage = '';
+      _pipelinePhase = null;
+      _pipelineDetail = '';
+      _pipelineFailed = false;
+      _phaseProgress.clear();
+      _pipelinePhase = null;
+      _depProgress = null;
+      _modProgress = null;
       _status = info.ok
           ? '识别成功：${info.kindLabel} · ${info.modCount} Mods'
           : '识别失败：${info.error}';
@@ -279,6 +295,9 @@ class _ModpackTabState extends State<ModpackTab> {
 
     setState(() {
       _resourceDownloading = 'dependency';
+      _cancelRequested = false; // 取消标记与流水线共用，开始前复位避免误取消。
+      _depProgress = 0;
+      _depStage = '正在读取版本清单…';
       _status = '正在下载必要依赖：Minecraft ${info.mcVersion}…';
     });
     final source = const DownloadSource();
@@ -298,7 +317,12 @@ class _ModpackTabState extends State<ModpackTab> {
         source,
         onProgress: (p) {
           if (!mounted) return;
-          setState(() => _status = '必要依赖 · ${p.stage} ${p.done}/${p.total}');
+          // 原版占依赖下载的 0~0.7，加载器占 0.7~1.0。
+          setState(() {
+            _depProgress = p.ratio * 0.7;
+            _depStage = '原版 · ${p.stage} ${p.done}/${p.total}';
+            _status = '必要依赖 · ${p.stage} ${p.done}/${p.total}';
+          });
         },
         cancel: () => _cancelRequested,
       );
@@ -320,7 +344,11 @@ class _ModpackTabState extends State<ModpackTab> {
           source: source,
           onProgress: (p) {
             if (!mounted) return;
-            setState(() => _status = '加载器 · ${p.stage} ${p.done}/${p.total}');
+            setState(() {
+              _depProgress = 0.7 + p.ratio * 0.3;
+              _depStage = '加载器 · ${p.stage} ${p.done}/${p.total}';
+              _status = '加载器 · ${p.stage} ${p.done}/${p.total}';
+            });
           },
           cancel: () => _cancelRequested,
         );
@@ -333,14 +361,23 @@ class _ModpackTabState extends State<ModpackTab> {
           source: source,
           onProgress: (p) {
             if (!mounted) return;
-            setState(() => _status = '加载器 · ${p.stage} ${p.done}/${p.total}');
+            setState(() {
+              _depProgress = 0.7 + p.ratio * 0.3;
+              _depStage = '加载器 · ${p.stage} ${p.done}/${p.total}';
+              _status = '加载器 · ${p.stage} ${p.done}/${p.total}';
+            });
           },
           cancel: () => _cancelRequested,
         );
       }
       if (!mounted) return;
       _refreshResources();
-      setState(() => _status = '必要依赖已下载到 $_mcDir');
+      setState(() {
+        _depProgress = 1;
+        _depStage = '完成：Minecraft ${info.mcVersion}'
+            '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}';
+        _status = '必要依赖已下载到 $_mcDir';
+      });
       widget.onLog('必要依赖下载完成：Minecraft ${info.mcVersion} · ${info.loader} → $_mcDir');
     } catch (e) {
       if (!mounted) return;
@@ -362,12 +399,16 @@ class _ModpackTabState extends State<ModpackTab> {
     }
     setState(() {
       _resourceDownloading = 'mod';
+      _cancelRequested = false;
+      _modProgress = 0;
+      _modStage = '正在检查 Mod 缺失…';
       _status = '正在检查 Mod 缺失…';
     });
     try {
       // 尚未解包时先解到工作目录。
       var root = _unpackDir;
       if (root == null || !Directory(root).existsSync()) {
+        if (mounted) setState(() => _modStage = '正在解包整合包…');
         root = modpackWorkDir(
           widget.cfg.dataDir,
           info.name.isNotEmpty
@@ -389,8 +430,15 @@ class _ModpackTabState extends State<ModpackTab> {
         return;
       }
 
+      final rootDir = root; // 闭包里 root 不会被提升为非空，固定一份 final 引用。
       final tasks = <NetFile>[];
       var unresolved = 0;
+      var resolved = 0;
+      final needResolve = report.mods
+          .where((m) => !m.hasUrl && m.needsResolve &&
+              (safeModpackTarget(rootDir, m.relativePath) == null ||
+                  !File(safeModpackTarget(rootDir, m.relativePath)!).existsSync()))
+          .length;
       for (final m in report.mods) {
         // 已存在则跳过（幂等，重复点不会重复下载）。
         final out = safeModpackTarget(root, m.relativePath);
@@ -402,8 +450,14 @@ class _ModpackTabState extends State<ModpackTab> {
             checker: FileChecker(actualSize: m.size, hash: m.sha1),
           ));
         } else if (m.needsResolve) {
+          resolved++;
           if (mounted) {
-            setState(() => _status = '正在解析 ${m.label} 的下载地址…');
+            final text = '解析直链 $resolved/$needResolve · ${m.label}';
+            setState(() {
+              _modStage = text;
+              _status = text;
+              if (needResolve > 0) _modProgress = (resolved / needResolve) * 0.3;
+            });
           }
           final link = await resolveCfModLink(m.projectId, m.fileId);
           if (link == null) {
@@ -431,22 +485,34 @@ class _ModpackTabState extends State<ModpackTab> {
         return;
       }
 
-      setState(() => _status = '正在下载 ${tasks.length} 个 Mod…');
+      setState(() {
+        _modStage = '正在下载 $tasks.length 个 Mod…';
+        _modProgress = needResolve > 0 ? 0.3 : 0;
+        _status = _modStage;
+      });
       final task = NetTask(tasks);
       await task.run(
         onProgress: (p) {
           if (!mounted) return;
-          setState(() => _status = '下载 Mod ${p.done}/${p.total}');
+          final downloadPart = p.total > 0 ? p.done / p.total : 0.0;
+          setState(() {
+            _modProgress = (needResolve > 0 ? 0.3 : 0) + downloadPart * (needResolve > 0 ? 0.7 : 1);
+            _modStage = '下载 Mod ${p.done}/${p.total}';
+            _status = _modStage;
+          });
         },
         cancel: () => _cancelRequested,
       );
       if (!mounted) return;
       _refreshResources();
       final remain = _resources?.hasMissingMod ?? false;
-      setState(() => _status =
-          'Mod 下载完成：成功 ${tasks.length - task.failed}/${tasks.length}'
-          '${unresolved > 0 ? '，$unresolved 个直链解析失败' : ''}'
-          '${remain ? '（仍有缺失，可重试）' : ''}');
+      setState(() {
+        _modProgress = 1;
+        _modStage = '完成：成功 ${tasks.length - task.failed}/${tasks.length}'
+            '${unresolved > 0 ? '，$unresolved 个直链解析失败' : ''}'
+            '${remain ? '（仍有缺失，可重试）' : ''}';
+        _status = 'Mod 下载完成：$_modStage';
+      });
       widget.onLog(
         'Mod 下载完成：成功 ${tasks.length - task.failed}/${tasks.length}，'
         '失败 ${task.failed}，解析失败 $unresolved',
@@ -461,11 +527,23 @@ class _ModpackTabState extends State<ModpackTab> {
   }
 
 
-  /// 放入整合包后点一次，全自动走完 解包 → 汉化 → 重打包。
+  /// 设置当前流水线阶段 + 该步子进度（0~1），同步驱动总进度条与步骤条。
+  void _setPipelinePhase(PackPipelinePhase phase, double ratio, String detail) {
+    if (!mounted) return;
+    setState(() {
+      _pipelinePhase = phase;
+      _pipelineDetail = detail;
+      _phaseProgress[phase] = ratio.clamp(0.0, 1.0);
+      _pipelineProgress = packPhaseToOverall(phase, ratio);
+    });
+  }
+
+  /// 放入整合包后点一次，全自动走完 ① 解包 → ② 汉化 → ③ 重打包。
   ///
-  /// 与手动三步的区别：解包输出目录、重打包保存路径都不再弹窗，分别用
-  /// [modpackWorkDir] / [modpackLocalizedOutputPath] 自动确定；最终产物直接
-  /// 落到「安装整合包」要用的位置。任一步失败都会停在本步并给出明确提示。
+  /// 三个步骤各自有独立进度区间（见 modpack_pipeline_steps.dart），界面上
+  /// 逐步显示「等待 / 进行中 / 完成 / 失败」，不再只有一个笼统百分比。
+  /// 解包输出目录、重打包保存路径都不再弹窗；最终产物直接落到
+  /// 「安装整合包」要用的位置。任一步失败都会停在本步并标红该步骤。
   Future<void> _oneClickPipeline() async {
     final pack = _packPath;
     final info = _info;
@@ -476,7 +554,10 @@ class _ModpackTabState extends State<ModpackTab> {
     setState(() {
       _pipelineRunning = true;
       _pipelineProgress = 0;
-      _pipelineStage = '准备解包…';
+      _pipelinePhase = PackPipelinePhase.unpack;
+      _pipelineDetail = '准备解包…';
+      _pipelineFailed = false;
+      _phaseProgress.clear();
       _repackedPackPath = null;
       _cancelRequested = false;
       _status = '一键汉化中…';
@@ -487,12 +568,7 @@ class _ModpackTabState extends State<ModpackTab> {
       String root;
       if (isDir) {
         root = pack;
-        if (mounted) {
-          setState(() {
-            _pipelineStage = '已选目录，直接汉化…';
-            _pipelineProgress = 0.05;
-          });
-        }
+        _setPipelinePhase(PackPipelinePhase.unpack, 1, '已选目录，直接使用');
       } else {
         root = modpackWorkDir(widget.cfg.dataDir, info.name.isNotEmpty
             ? info.name
@@ -502,21 +578,16 @@ class _ModpackTabState extends State<ModpackTab> {
           final d = Directory(root);
           if (d.existsSync()) d.deleteSync(recursive: true);
         } catch (_) {}
-        if (mounted) {
-          setState(() {
-            _pipelineStage = '正在解包整合包…';
-            _pipelineProgress = 0.05;
-          });
-        }
+        _setPipelinePhase(PackPipelinePhase.unpack, 0, '正在解包整合包…');
         final (_, msg, stats) = unpackModpack(
           pack,
           root,
           progressCb: (done, total, phase) {
-            if (!mounted) return;
-            setState(() {
-              _pipelineStage = '正在解包（$done/$total）…';
-              _pipelineProgress = total > 0 ? (done / total) * 0.15 : 0.1;
-            });
+            _setPipelinePhase(
+              PackPipelinePhase.unpack,
+              total > 0 ? done / total : 0.05,
+              total > 0 ? '释放文件 $done/$total' : '正在解压…',
+            );
           },
         );
         if (!File('$root${Platform.pathSeparator}mods').existsSync() &&
@@ -530,6 +601,7 @@ class _ModpackTabState extends State<ModpackTab> {
           }
         }
         if (!mounted) return;
+        _setPipelinePhase(PackPipelinePhase.unpack, 1, '解包完成，共 ${stats.files} 个文件');
       }
       if (!mounted) return;
       // 解包后重算缺失资源（此时能精确判断哪些 Mod 已在本地）。
@@ -552,79 +624,91 @@ class _ModpackTabState extends State<ModpackTab> {
 
       // ③ 扫描 + 翻译 + 内置汉化包。
       if (!mounted) return;
-      setState(() {
-        _pipelineStage = '正在扫描并汉化 Mod…';
-        _pipelineProgress = 0.3;
-      });
+      _setPipelinePhase(PackPipelinePhase.localize, 0, '正在扫描 Mod 与手册…');
       final result = await runModpackOneClickLocalize(
         cfg: widget.cfg,
         unpackDir: root,
         gameVersion: info.mcVersion,
         onStage: (stage) {
           if (!mounted) return;
-          setState(() {
-            _pipelineStage = modpackLocalizeStageLabel(stage);
-            if (stage == ModpackLocalizeStage.exporting) {
-              _pipelineProgress = 0.85;
-            } else if (stage == ModpackLocalizeStage.done) {
-              _pipelineProgress = 0.88;
-            }
-          });
+          // 阶段切换时保留已走过的子进度，只推进到该阶段的起点。
+          final start = switch (stage) {
+            ModpackLocalizeStage.scanning => 0.0,
+            ModpackLocalizeStage.translating => 0.1,
+            ModpackLocalizeStage.exporting => 0.9,
+            ModpackLocalizeStage.done => 1.0,
+          };
+          _setPipelinePhase(
+            PackPipelinePhase.localize,
+            start,
+            modpackLocalizeStageLabel(stage),
+          );
         },
         onProgress: (done, total) {
           if (!mounted) return;
-          setState(() {
-            _pipelineProgress = total <= 0
-                ? 0.3
-                : 0.3 + (done / total).clamp(0.0, 1.0) * 0.55;
-          });
+          final ratio = total <= 0
+              ? 0.1
+              : 0.1 + (done / total).clamp(0.0, 1.0) * 0.8;
+          _setPipelinePhase(
+            PackPipelinePhase.localize,
+            ratio,
+            total > 0 ? '处理 Mod/词条 $done/$total' : '正在翻译…',
+          );
         },
       );
       if (!mounted) return;
       if (!result.ok) {
-        setState(() => _status = '一键汉化失败：${result.error}');
+        if (mounted) {
+          setState(() {
+            _pipelineFailed = true;
+            _pipelineDetail = result.error ?? '汉化失败';
+            _status = '一键汉化失败：${result.error}';
+          });
+        }
         widget.onWarn('一键汉化失败：${result.error}');
         return;
       }
       for (final w in result.warnings) {
         widget.onWarn(w);
       }
+      _setPipelinePhase(
+        PackPipelinePhase.localize,
+        1,
+        '汉化完成：${result.modCount} 个 Mod，新译 ${result.appliedKeys} 条',
+      );
 
       // ④ 自动重打包到默认路径（不弹窗），产物直接供安装使用。
       final out = modpackLocalizedOutputPath(pack, info.kind);
       final cf = info.kind == ModpackKind.curseforge;
-      if (mounted) {
-        setState(() {
-          _pipelineStage = '正在重打包…';
-          _pipelineProgress = 0.9;
-        });
-      }
+      _setPipelinePhase(PackPipelinePhase.repack, 0, '正在重打包…');
       final (packedPath, msg) = await packModpack(
         root,
         out,
         kind: cf ? 'zip' : (info.kind == ModpackKind.mrpack ? 'mrpack' : 'zip'),
         index: info.index,
         progressCb: (done, total, phase) {
-          if (!mounted) return;
-          setState(() {
-            _pipelineStage = total > 0
-                ? '$phase $done/$total 个文件'
-                : phase;
-            _pipelineProgress = total > 0
-                ? 0.9 + (done / total).clamp(0.0, 1.0) * 0.1
-                : 0.95;
-          });
+          _setPipelinePhase(
+            PackPipelinePhase.repack,
+            total > 0 ? done / total : 0.05,
+            total > 0 ? '$phase $done/$total 个文件' : phase,
+          );
         },
       );
       if (!mounted) return;
       if (packedPath == null) {
-        setState(() => _status = '重打包失败：$msg');
+        if (mounted) {
+          setState(() {
+            _pipelineFailed = true;
+            _pipelineDetail = msg;
+            _status = '重打包失败：$msg';
+          });
+        }
         widget.onWarn('重打包失败：$msg');
         return;
       }
+      _setPipelinePhase(PackPipelinePhase.repack, 1, '重打包完成');
       setState(() {
         _pipelineProgress = 1;
-        _pipelineStage = '完成';
         _repackedPackPath = packedPath;
         final manualNote =
             result.manualBooks > 0 || result.manualFtbFiles > 0
@@ -640,7 +724,11 @@ class _ModpackTabState extends State<ModpackTab> {
       );
     } catch (e) {
       if (!mounted) return;
-      setState(() => _status = '一键汉化失败：$e');
+      setState(() {
+        _pipelineFailed = true;
+        _pipelineDetail = '$e';
+        _status = '一键汉化失败：$e';
+      });
       widget.onWarn('一键汉化失败：$e');
     } finally {
       if (mounted) setState(() => _pipelineRunning = false);
@@ -941,6 +1029,277 @@ class _ModpackTabState extends State<ModpackTab> {
     );
   }
 
+  /// 一键汉化的三步流程卡：每步一个圆圈序号 + 标题 + 说明 + 独立进度条。
+  /// 状态用颜色与图标区分：等待=灰、进行中=草绿+转圈、完成=勾、失败=红叉。
+  Widget _pipelineStepsCard(McColors c) {
+    final finished = _repackedPackPath != null && !_pipelineRunning;
+    final failedPhase = _pipelineFailed ? _pipelinePhase : null;
+    final headline = _pipelineRunning
+        ? '${((_pipelineProgress ?? 0) * 100).round()}%'
+        : finished
+            ? '全部完成'
+            : _cancelRequested
+                ? '已取消'
+                : _pipelineFailed
+                    ? '失败'
+                    : '';
+    final views = buildPackStepViews(
+      current: _pipelinePhase,
+      phaseProgress: _phaseProgress,
+      detail: _pipelineDetail,
+      finished: finished,
+      cancelled: _cancelRequested,
+      failedPhase: failedPhase,
+    );
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        border: Border.all(color: c.line2),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.account_tree_outlined, size: 15, color: c.muted),
+              const SizedBox(width: 6),
+              Text(
+                '一键汉化进度',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const Spacer(),
+              Text(headline, style: TextStyle(fontSize: 11, color: c.muted)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: _pipelineProgress ?? 0,
+              minHeight: 5,
+              color: c.grass,
+              backgroundColor: c.line2,
+            ),
+          ),
+          const SizedBox(height: 10),
+          for (final v in views) ...[
+            _pipelineStepRow(c, v, index: v.phase.index + 1),
+            if (v.phase != PackPipelinePhase.repack) const SizedBox(height: 10),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _pipelineStepRow(McColors c, PackStepView v, {required int index}) {
+    final Color iconBg;
+    final Color iconFg;
+    IconData icon;
+    switch (v.state) {
+      case PackStepState.done:
+        iconBg = c.grassSoft;
+        iconFg = c.grass;
+        icon = Icons.check;
+      case PackStepState.running:
+        iconBg = c.grassSoft;
+        iconFg = c.grass;
+        icon = Icons.play_arrow;
+      case PackStepState.failed:
+        iconBg = c.red.withValues(alpha: 0.15);
+        iconFg = c.red;
+        icon = Icons.close;
+      case PackStepState.pending:
+        iconBg = c.line2;
+        iconFg = c.muted;
+        icon = Icons.radio_button_unchecked;
+    }
+    final titleColor = v.state == PackStepState.pending
+        ? c.muted
+        : v.state == PackStepState.failed
+            ? c.red
+            : c.text;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            color: iconBg,
+            shape: BoxShape.circle,
+          ),
+          child: v.state == PackStepState.running
+              ? Padding(
+                  padding: const EdgeInsets.all(5),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    valueColor: AlwaysStoppedAnimation<Color>(iconFg),
+                  ),
+                )
+              : Icon(icon, size: 14, color: iconFg),
+        ),
+        const SizedBox(width: 9),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    '$index. ${v.title}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: titleColor,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    switch (v.state) {
+                      PackStepState.done => '完成',
+                      PackStepState.running => '${(v.progress * 100).round()}%',
+                      PackStepState.failed => '失败',
+                      PackStepState.pending => '等待',
+                    },
+                    style: TextStyle(fontSize: 10.5, color: iconFg),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                v.detail.isNotEmpty ? v.detail : v.hint,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: v.detail.isNotEmpty ? c.text2 : c.muted,
+                  height: 1.3,
+                ),
+              ),
+              if (v.state == PackStepState.running) ...[
+                const SizedBox(height: 5),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(2),
+                  child: LinearProgressIndicator(
+                    value: v.progress,
+                    minHeight: 3,
+                    color: c.grass,
+                    backgroundColor: c.line2,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 两个下载按钮各自的进度条（必要依赖 / 缺失 Mod），完成后保留 100%。
+  Widget _resourceDownloadProgressCard(McColors c) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        border: Border.all(color: c.line2),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.downloading, size: 15, color: c.muted),
+              const SizedBox(width: 6),
+              Text(
+                '资源下载进度',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+            ],
+          ),
+          if (_depProgress != null) ...[
+            const SizedBox(height: 8),
+            _downloadProgressRow(
+              c,
+              label: '必要依赖',
+              icon: Icons.extension_outlined,
+              progress: _depProgress!,
+              stage: _depStage,
+              active: _resourceDownloading == 'dependency',
+            ),
+          ],
+          if (_modProgress != null) ...[
+            const SizedBox(height: 8),
+            _downloadProgressRow(
+              c,
+              label: '缺失 Mod',
+              icon: Icons.extension_outlined,
+              progress: _modProgress!,
+              stage: _modStage,
+              active: _resourceDownloading == 'mod',
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _downloadProgressRow(
+    McColors c, {
+    required String label,
+    required IconData icon,
+    required double progress,
+    required String stage,
+    required bool active,
+  }) {
+    final p = progress.clamp(0.0, 1.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(icon, size: 14, color: c.muted),
+            const SizedBox(width: 5),
+            Text(label, style: TextStyle(fontSize: 11, color: c.text2)),
+            const Spacer(),
+            Text(
+              '${(p * 100).round()}%',
+              style: TextStyle(
+                fontSize: 11,
+                color: p >= 1 ? c.grass : c.text2,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: LinearProgressIndicator(
+            value: p,
+            minHeight: 5,
+            color: p >= 1 ? c.grass : c.diamond,
+            backgroundColor: c.line2,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          stage,
+          style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.3),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    );
+  }
+
   /// 放入即一键汉化：解包 → 汉化 → 重打包。缺失资源单独提醒并手动下载。
   /// 支持任意格式（mrpack / zip / 目录），不再要求先手动解包、手选保存路径。
   Widget _quickPipelinePanel(McColors c) {
@@ -1023,26 +1382,15 @@ class _ModpackTabState extends State<ModpackTab> {
                 Icon(Icons.check_circle, size: 18, color: c.grass),
             ],
           ),
-          if (_pipelineRunning || (_pipelineProgress != null && _repackedPackPath != null)) ...[
+          if (_pipelineRunning ||
+              _pipelinePhase != null ||
+              _repackedPackPath != null) ...[
             const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: _pipelineProgress,
-                minHeight: 6,
-                color: c.grass,
-                backgroundColor: c.line2,
-              ),
-            ),
-            const SizedBox(height: 5),
-            Text(
-              _pipelineRunning
-                  ? (_pipelineProgress == null
-                      ? _pipelineStage
-                      : '$_pipelineStage · ${(_pipelineProgress! * 100).round()}%')
-                  : '流水线完成',
-              style: TextStyle(fontSize: 11, color: c.text2),
-            ),
+            _pipelineStepsCard(c),
+          ],
+          if (_depProgress != null || _modProgress != null) ...[
+            const SizedBox(height: 8),
+            _resourceDownloadProgressCard(c),
           ],
           if (_repackedPackPath != null && !_pipelineRunning) ...[
             const SizedBox(height: 10),
