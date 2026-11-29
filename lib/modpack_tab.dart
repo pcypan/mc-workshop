@@ -78,7 +78,7 @@ class _ModpackTabState extends State<ModpackTab> {
   /// 下载资源时的独立忙碌标记（与一键汉化流水线互不干扰）
   String _resourceDownloading = ''; // '' / 'dependency' / 'mod'
 
-  /// 两个下载按钮各自的进度条状态（0~1 / 阶段文字），互不覆盖。
+  /// 依赖 / Mod 两批下载的进度条状态（0~1 / 阶段文字），由一键汉化流水线驱动。
   double? _depProgress;
   String _depStage = '';
   double? _modProgress;
@@ -270,8 +270,7 @@ class _ModpackTabState extends State<ModpackTab> {
   /// 下载必要依赖类：把整合包声明的 Minecraft 版本 + 加载器装进目标游戏目录。
   /// 本机已有完全一致的可启动实例时不会重复下载。
   ///
-  /// [onPhaseProgress] 供一键汉化流水线把下载进度并入「补下资源」阶段；
-  /// 手动点按钮时不传，各按钮仍用 [_depProgress] 显示自己的进度条。
+  /// [onPhaseProgress] 供一键汉化流水线把下载进度并入「补下资源」阶段。
   Future<void> _downloadDependencies({
     void Function(double ratio, String detail)? onPhaseProgress,
   }) async {
@@ -421,7 +420,7 @@ class _ModpackTabState extends State<ModpackTab> {
   /// 下载到解包目录（若尚未解包则先解包），供汉化扫描与重打包带走。
   ///
   /// [onPhaseProgress] 供一键汉化流水线把下载进度并入「补下资源」阶段
-  /// （Mod 部分占该阶段的 0.5~1.0）；手动点按钮时不传。
+  /// （Mod 部分占该阶段的 0.5~1.0）。
   Future<void> _downloadMissingMods({
     void Function(double ratio, String detail)? onPhaseProgress,
   }) async {
@@ -1040,7 +1039,7 @@ class _ModpackTabState extends State<ModpackTab> {
               Icon(icon, size: 16, color: borderColor),
               const SizedBox(width: 6),
               Text(
-                hasAny ? '检测到缺失资源（可分别下载）' : '资源检查结果',
+                hasAny ? '检测到缺失资源（一键汉化将自动补下）' : '资源检查结果',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -1278,7 +1277,7 @@ class _ModpackTabState extends State<ModpackTab> {
     );
   }
 
-  /// 两个下载按钮各自的进度条（必要依赖 / 缺失 Mod），完成后保留 100%。
+  /// 依赖 / Mod 两批下载的进度条（必要依赖 / 缺失 Mod），完成后保留 100%。
   Widget _resourceDownloadProgressCard(McColors c) {
     return Container(
       padding: const EdgeInsets.all(10),
@@ -1379,14 +1378,14 @@ class _ModpackTabState extends State<ModpackTab> {
     );
   }
 
-  /// 放入即一键汉化：解包 → 汉化 → 重打包。缺失资源单独提醒并手动下载。
+  /// 放入即一键汉化：解包 → 自动补下依赖与 Mod → 汉化 → 重打包。
   /// 支持任意格式（mrpack / zip / 目录），不再要求先手动解包、手选保存路径。
   Widget _quickPipelinePanel(McColors c) {
     final hasPack = _packPath != null && _info?.ok == true;
     final res = _resources;
     return McPanel(
       title: '一键汉化',
-      note: '放入整合包后点一次：解包 → 汉化 → 重打包（缺失资源单独补）',
+      note: '放入整合包后点一次：解包 → 自动补下依赖与 Mod → 汉化 → 重打包',
       icon: Icons.auto_awesome,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1417,42 +1416,8 @@ class _ModpackTabState extends State<ModpackTab> {
                     ? '再次一键汉化'
                     : '一键汉化并打包'),
               ),
-              // 两个下载按钮：分别补「必要依赖」与「Mod 文件」。
-              // 一键汉化会自动执行这两步；按钮保留用于失败后单独重试。
-              OutlinedButton.icon(
-                onPressed: (_busy || !hasPack || res == null ||
-                        !res.hasMissingDependency)
-                    ? null
-                    : () => _downloadDependencies(),
-                icon: _resourceDownloading == 'dependency'
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.extension_outlined, size: 16),
-                label: Text(res != null && !res.hasMissingDependency
-                    ? '依赖已齐'
-                    : '下载必要依赖'
-                        '${res != null && res.hasMissingDependency ? '（${res.missingDependencies.length}）' : ''}'),
-              ),
-              OutlinedButton.icon(
-                onPressed: (_busy || !hasPack || res == null ||
-                        !res.hasMissingMod)
-                    ? null
-                    : () => _downloadMissingMods(),
-                icon: _resourceDownloading == 'mod'
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.download_outlined, size: 16),
-                label: Text(res != null && !res.hasMissingMod
-                    ? 'Mod 已齐'
-                    : '下载缺失 Mod'
-                        '${res != null && res.hasMissingMod ? '（${res.mods.length}）' : ''}'),
-              ),
+              // PCL 式全自动：依赖与 Mod 的补下已内置到「一键汉化」流水线，
+              // 点主按钮即自动执行，无需也不再提供单独的下载按钮；失败后重跑即可。
               if (_pipelineRunning && _cancelRequested == false)
                 TextButton(
                   onPressed: () => setState(() => _cancelRequested = true),
