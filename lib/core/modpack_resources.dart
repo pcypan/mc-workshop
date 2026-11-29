@@ -15,7 +15,7 @@ import 'dart:io';
 
 import 'http_client.dart' show newHttpClient;
 import 'modpack.dart'
-    show ModpackInfo, ModpackKind, safeModpackTarget;
+    show ModpackInfo, ModpackKind, parseFullPackVersionText, safeModpackTarget;
 
 /// 一条必要依赖（游戏运行环境）。
 class MissingDependency {
@@ -157,6 +157,51 @@ bool gameRootHasEnvironment(
       e.$3);
 }
 
+/// PCL/HMCL 完整包解包目录里是否已自带 [mcVersion] + [loaderKind] 环境。
+///
+/// 完整包的版本 json 常没有 `inheritsFrom`，MC/加载器版本藏在 libraries
+/// 版本串里，所以先按普通 gameRoot 规则扫，再用 [parseFullPackVersionText]
+/// 从版本 json 文本中识别。用于「一键汉化只处理包内文件」的场景：
+/// 包内已有环境时不需要再补下原版资源文件。
+bool packRootHasEnvironment(
+  String packRoot,
+  String mcVersion,
+  String loaderKind,
+  String loaderVersion,
+) {
+  if (packRoot.trim().isEmpty || mcVersion.trim().isEmpty) return false;
+  for (final base in <String>[
+    packRoot,
+    '$packRoot${Platform.pathSeparator}.minecraft',
+  ]) {
+    if (gameRootHasEnvironment(base, mcVersion, loaderKind, loaderVersion)) {
+      return true;
+    }
+    final versionsDir = Directory('$base${Platform.pathSeparator}versions');
+    if (!versionsDir.existsSync()) continue;
+    for (final entity in versionsDir.listSync()) {
+      if (entity is! Directory) continue;
+      for (final file in entity.listSync()) {
+        if (file is! File || !file.path.toLowerCase().endsWith('.json')) {
+          continue;
+        }
+        try {
+          final meta = parseFullPackVersionText(file.readAsStringSync());
+          if (meta == null || meta.mcVersion != mcVersion) continue;
+          if (loaderKind == 'vanilla') return true;
+          if (normalizeLoaderKind(meta.loader) != loaderKind) continue;
+          if (loaderVersion.isEmpty ||
+              meta.loader.contains(loaderVersion) ||
+              meta.loader.contains('-$loaderVersion')) {
+            return true;
+          }
+        } catch (_) {}
+      }
+    }
+  }
+  return false;
+}
+
 /// 扫描游戏目录，返回每条 (mcVersion, loaderKind, 有 client.jar, 版本标识文本)。
 List<(String, String, bool, String)> _scanGameRoot(String gameRoot) {
   if (gameRoot.isEmpty) return const [];
@@ -201,13 +246,17 @@ ModpackResourceReport analyzeModpackResources({
   final loaderKind = normalizeLoaderKind(loaderText);
   final loaderVer = loaderKind == 'vanilla' ? '' : extractLoaderVersion(loaderText);
 
+  // 完整包（PCL/HMCL）自带版本环境时，汉化只需处理包内文件，不需要
+  // 再按目标安装目录判定为缺依赖并下载原版资源。
+  final packReady = packRootHasEnvironment(unpackDir, mc, loaderKind, loaderVer);
+
   if (mc.isNotEmpty) {
     deps.add(MissingDependency(
       id: 'minecraft:$mc',
       label: 'Minecraft $mc',
       kind: 'minecraft',
       version: mc,
-      installed: gameRootHasMcVersion(gameRoot, mc),
+      installed: gameRootHasMcVersion(gameRoot, mc) || packReady,
     ));
   }
   if (loaderKind != 'vanilla') {
@@ -217,7 +266,9 @@ ModpackResourceReport analyzeModpackResources({
           '${loaderVer.isNotEmpty ? ' $loaderVer' : ''}',
       kind: loaderKind,
       version: loaderVer,
-      installed: gameRootHasEnvironment(gameRoot, mc, loaderKind, loaderVer),
+      installed:
+          gameRootHasEnvironment(gameRoot, mc, loaderKind, loaderVer) ||
+          packReady,
     ));
   }
 

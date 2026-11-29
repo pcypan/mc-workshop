@@ -50,6 +50,35 @@ void _writeVersions(
       .writeAsBytesSync([1, 2, 3]);
 }
 
+void _writeFullPackVersion(
+  String packRoot, {
+  required String id,
+  required String mcVersion,
+  required String loaderVersion,
+}) {
+  // PCL/HMCL 完整包常见形态：版本目录在 `.minecraft/versions` 下，
+  // 版本 json 没有 inheritsFrom，MC/加载器版本藏在 libraries 版本串里。
+  final dir = Directory(
+    '$packRoot${Platform.pathSeparator}.minecraft${Platform.pathSeparator}versions'
+    '${Platform.pathSeparator}$id',
+  );
+  dir.createSync(recursive: true);
+  final doc = <String, dynamic>{
+    'id': id,
+    'type': 'release',
+    'mainClass': 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+    'libraries': [
+      {
+        'name': 'net.minecraftforge:forge:$mcVersion-$loaderVersion',
+      },
+    ],
+  };
+  File('${dir.path}${Platform.pathSeparator}$id.json')
+      .writeAsStringSync(jsonEncode(doc));
+  File('${dir.path}${Platform.pathSeparator}$id.jar')
+      .writeAsBytesSync([1, 2, 3]);
+}
+
 void main() {
   tearDown(() => resetHttpClientFactory());
 
@@ -107,6 +136,34 @@ void main() {
       );
       final res = analyzeModpackResources(info: info, gameRoot: tmp.path);
       expect(res.dependencies.length, 2);
+      expect(res.hasMissingDependency, isFalse);
+    });
+
+    test('PCL/HMCL 完整包自带版本环境时不再报缺必要依赖', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final unpack = '${tmp.path}${Platform.pathSeparator}unpacked';
+      _writeFullPackVersion(
+        unpack,
+        id: 'Immersive Fight 4.1',
+        mcVersion: '1.20.1',
+        loaderVersion: '47.4.6',
+      );
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.zip,
+        path: 'x.zip',
+        name: '沉浸战斗',
+        mcVersion: '1.20.1',
+        loader: 'forge-47.4.6',
+        modCount: 0,
+      );
+      // 安装目录是空的，但包内自带完整环境：汉化不需要再下载原版资源。
+      final res = analyzeModpackResources(
+        info: info,
+        unpackDir: unpack,
+        gameRoot: '${tmp.path}${Platform.pathSeparator}empty-game-root',
+      );
       expect(res.hasMissingDependency, isFalse);
     });
 

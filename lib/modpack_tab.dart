@@ -292,10 +292,21 @@ class _ModpackTabState extends State<ModpackTab> {
         ? ''
         : extractLoaderVersion(info.loader);
     // 依赖已齐时给出提示，不重复下载。
-    if (gameRootHasMcVersion(_mcDir, info.mcVersion) &&
+    // PCL/HMCL 完整包自带 .minecraft/versions 时，一键汉化只处理包内文件，
+    // 不需要为了「将来能安装」把原版资源文件（约 3600 个）再下一遍。
+    final gameRootReady = gameRootHasMcVersion(_mcDir, info.mcVersion) &&
         (loaderKind == 'vanilla' ||
-            gameRootHasEnvironment(_mcDir, info.mcVersion, loaderKind, loaderVer))) {
-      widget.onLog('必要依赖已就绪：Minecraft ${info.mcVersion}${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}');
+            gameRootHasEnvironment(_mcDir, info.mcVersion, loaderKind, loaderVer));
+    final packRootReady = packRootHasEnvironment(
+      _unpackDir ?? '',
+      info.mcVersion,
+      loaderKind,
+      loaderVer,
+    );
+    if (gameRootReady || packRootReady) {
+      final where = packRootReady && !gameRootReady ? '（整合包自带）' : '';
+      widget.onLog('必要依赖已就绪$where：Minecraft ${info.mcVersion}'
+          '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}');
       return;
     }
 
