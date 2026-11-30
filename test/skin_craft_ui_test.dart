@@ -91,6 +91,59 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('API 设置区提示与翻译共用，一键共用可清空独立 Key', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('skin_craft_shared_ui');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.binding.setSurfaceSize(const Size(1100, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    // 翻译配置已填 Key/地址，皮肤自己留空 → 应提示继承翻译。
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.engine
+      ..apiKey = 'sk-translate'
+      ..baseUrl = 'https://api.deepseek.com/v1';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SkinCraftPage(
+          cfg: cfg,
+          onLog: (_) {},
+          onWarn: (_) {},
+          onSaved: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI 生成'));
+    await tester.pumpAndSettle();
+
+    // 继承翻译 Key 后 configured=true，API 设置区默认折叠，先展开。
+    await tester.tap(find.byKey(const Key('skin_ai_settings')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('与翻译共用 API'), findsOneWidget);
+    expect(find.text('共用翻译配置'), findsOneWidget);
+    expect(find.textContaining('当前生效：Key 来自翻译'), findsOneWidget);
+    expect(find.text('已继承翻译配置，留空即可'), findsOneWidget);
+
+    // 填一个独立 Key → 来源提示切换为「皮肤独立」；点一键共用后清空回到继承。
+    final keyField = find.byWidgetPredicate(
+      (w) => w is TextField && w.decoration?.labelText == 'API Key（留空 = 用翻译的）',
+    );
+    expect(keyField, findsOneWidget);
+    await tester.enterText(keyField, 'sk-skin-only');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('当前生效：Key 皮肤独立'), findsOneWidget);
+
+    await tester.tap(find.text('共用翻译配置'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('当前生效：Key 来自翻译'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   test('生成预览与皮肤库共用同一套 SkinFigure 渲染', () {
     // 生成器不再自绘小人：UV 分区、体型、缩放必须由 skin_preview.dart 统一提供。
     final src = File('lib/ui/skin_craft_page.dart').readAsStringSync();

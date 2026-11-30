@@ -171,6 +171,38 @@ class AppConfig {
   /// config.json 永久只写占位符，不落明文。
   String imageApiKey = '';
 
+  // ===== 皮肤生成 API 与翻译 API 共用连接配置 =====
+  // 皮肤页的 Key / 接口地址留空 = 继承翻译（engine）那套，用户只需填一次；
+  // 皮肤页单独填过的值优先，老配置行为完全不变（自动兼容）。
+  // 模型名各自的字段独立：翻译模型 engine.model、皮肤设计模型
+  // imageApiExpandModel、备用生图模型 imageApiT2iModel 互不干扰。
+  bool get imageUsesSharedKey => imageApiKey.trim().isEmpty;
+  bool get imageUsesSharedBaseUrl => imageApiBaseUrl.trim().isEmpty;
+
+  /// 皮肤生成实际生效的 API Key（自己留空则继承翻译 Key）。
+  String get effectiveImageApiKey =>
+      imageUsesSharedKey ? engine.apiKey.trim() : imageApiKey.trim();
+
+  /// 皮肤生成实际生效的接口地址（自己留空则继承翻译地址）。
+  String get effectiveImageBaseUrl =>
+      imageUsesSharedBaseUrl ? engine.baseUrl.trim() : imageApiBaseUrl.trim();
+
+  /// 纯函数：连接配置回退。皮肤页用「未保存的临时输入」计算实际生效值时调用，
+  /// own 留空则回退 shared。独立于 AppConfig 便于单测。
+  static ({String baseUrl, String apiKey}) resolveApiConnection({
+    required String ownBaseUrl,
+    required String ownApiKey,
+    required String sharedBaseUrl,
+    required String sharedApiKey,
+  }) =>
+      (
+        baseUrl: ownBaseUrl.trim().isNotEmpty
+            ? ownBaseUrl.trim()
+            : sharedBaseUrl.trim(),
+        apiKey:
+            ownApiKey.trim().isNotEmpty ? ownApiKey.trim() : sharedApiKey.trim(),
+      );
+
   // 词库页：排序与类型筛选
   String glossarySort = 'enAsc';
   String glossaryTypeFilter = 'all';

@@ -467,4 +467,57 @@ void main() {
         .writeAsStringSync('{"themeMode":"dark"}');
     expect(AppConfig.loadFrom(tmp.path).hasSeenWelcome, isFalse);
   });
+
+  group('皮肤 API 继承翻译配置', () {
+    test('resolveApiConnection：own 留空回退 shared，own 非空优先', () {
+      final inherited = AppConfig.resolveApiConnection(
+        ownBaseUrl: '',
+        ownApiKey: '',
+        sharedBaseUrl: 'https://api.deepseek.com/v1',
+        sharedApiKey: 'sk-shared',
+      );
+      expect(inherited.baseUrl, 'https://api.deepseek.com/v1');
+      expect(inherited.apiKey, 'sk-shared');
+
+      final overridden = AppConfig.resolveApiConnection(
+        ownBaseUrl: 'https://api.siliconflow.cn/v1',
+        ownApiKey: 'sk-own',
+        sharedBaseUrl: 'https://api.deepseek.com/v1',
+        sharedApiKey: 'sk-shared',
+      );
+      expect(overridden.baseUrl, 'https://api.siliconflow.cn/v1');
+      expect(overridden.apiKey, 'sk-own');
+
+      // 只覆盖 Key、地址仍继承：两者独立回退。
+      final mixed = AppConfig.resolveApiConnection(
+        ownBaseUrl: '  ',
+        ownApiKey: 'sk-own',
+        sharedBaseUrl: 'https://api.deepseek.com/v1',
+        sharedApiKey: 'sk-shared',
+      );
+      expect(mixed.baseUrl, 'https://api.deepseek.com/v1');
+      expect(mixed.apiKey, 'sk-own');
+    });
+
+    test('effectiveImage*：皮肤字段空时继承 engine，非空时独立', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine
+        ..baseUrl = 'https://api.deepseek.com/v1'
+        ..apiKey = 'sk-translate';
+
+      // 新用户：皮肤字段空 → 继承翻译。
+      expect(cfg.imageUsesSharedKey, isTrue);
+      expect(cfg.imageUsesSharedBaseUrl, isTrue);
+      expect(cfg.effectiveImageApiKey, 'sk-translate');
+      expect(cfg.effectiveImageBaseUrl, 'https://api.deepseek.com/v1');
+
+      // 老用户：皮肤单独填过 → 独立优先。
+      cfg.imageApiKey = 'sk-skin';
+      cfg.imageApiBaseUrl = 'https://api.siliconflow.cn/v1';
+      expect(cfg.imageUsesSharedKey, isFalse);
+      expect(cfg.imageUsesSharedBaseUrl, isFalse);
+      expect(cfg.effectiveImageApiKey, 'sk-skin');
+      expect(cfg.effectiveImageBaseUrl, 'https://api.siliconflow.cn/v1');
+    });
+  });
 }

@@ -110,22 +110,41 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     super.dispose();
   }
 
+  /// Key / 接口地址留空时继承翻译（engine）那套配置，用户只需填一次。
+  /// 皮肤页单独填过的值优先。模型字段仍各自独立。
+  ({String baseUrl, String apiKey}) get _connection {
+    final preset = imagePresetById(_provider);
+    final resolved = AppConfig.resolveApiConnection(
+      ownBaseUrl: _baseCtrl.text,
+      ownApiKey: _keyCtrl.text,
+      sharedBaseUrl: widget.cfg.engine.baseUrl,
+      sharedApiKey: widget.cfg.engine.apiKey,
+    );
+    // 地址回退链：皮肤输入 → 翻译地址 → 当前供应商预设地址。
+    final base = resolved.baseUrl.isNotEmpty
+        ? resolved.baseUrl
+        : (preset?.baseUrl ?? '');
+    return (baseUrl: base, apiKey: resolved.apiKey);
+  }
+
   ImageApiConfig get _aiConfig {
     final preset = imagePresetById(_provider);
-    final base = _baseCtrl.text.trim().isEmpty
-        ? (preset?.baseUrl ?? '')
-        : _baseCtrl.text.trim();
+    final conn = _connection;
     final t2i = _t2iCtrl.text.trim().isEmpty
         ? (preset?.t2iModel ?? '')
         : _t2iCtrl.text.trim();
     return ImageApiConfig(
       provider: _provider,
-      baseUrl: base,
+      baseUrl: conn.baseUrl,
       t2iModel: t2i,
       i2iModel: preset?.i2iModel ?? '',
-      apiKey: _keyCtrl.text.trim(),
+      apiKey: conn.apiKey,
     );
   }
+
+  /// 当前 Key / 地址是否来自翻译配置（用于 UI 提示）。
+  bool get _keyInherited => _keyCtrl.text.trim().isEmpty;
+  bool get _baseInherited => _baseCtrl.text.trim().isEmpty;
 
   ImageApiPreset? get _preset => imagePresetById(_provider);
 
@@ -879,12 +898,81 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                 ),
               ],
               const SizedBox(height: 12),
+              // 与翻译 API 共用连接配置的说明 + 一键继承入口。
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: c.grass.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: c.line2),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.link_rounded, size: 15, color: c.grass),
+                        const SizedBox(width: 6),
+                        Text(
+                          '与翻译共用 API',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: c.text,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '下面 Key 和接口地址留空即自动使用「翻译」里的配置，只需填一次；'
+                      '单独填写则只用于皮肤生成。模型各自独立。',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: c.muted,
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '当前生效：Key ${_keyInherited ? "来自翻译" : "皮肤独立"} · '
+                            '地址 ${_baseInherited ? "来自翻译/预设" : "皮肤独立"}',
+                            style: TextStyle(fontSize: 11, color: c.text2),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _busy
+                              ? null
+                              : () => setState(() {
+                                  _keyCtrl.clear();
+                                  _baseCtrl.clear();
+                                }),
+                          icon: const Icon(Icons.link_off_rounded, size: 15),
+                          label: const Text('共用翻译配置'),
+                          style: TextButton.styleFrom(
+                            foregroundColor: c.grass,
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
               TextField(
                 controller: _keyCtrl,
                 obscureText: !_showKey,
+                onChanged: (_) => setState(() {}), // 刷新「当前生效来源」提示。
                 decoration: InputDecoration(
-                  labelText: 'API Key',
-                  hintText: 'sk-...',
+                  labelText: 'API Key（留空 = 用翻译的）',
+                  hintText: widget.cfg.engine.apiKey.trim().isNotEmpty
+                      ? '已继承翻译配置，留空即可'
+                      : 'sk-...',
                   border: const OutlineInputBorder(),
                   suffixIcon: IconButton(
                     icon: Icon(
@@ -898,9 +986,13 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               const SizedBox(height: 8),
               TextField(
                 controller: _baseCtrl,
-                decoration: const InputDecoration(
-                  labelText: '接口地址（可留空用预设）',
-                  border: OutlineInputBorder(),
+                onChanged: (_) => setState(() {}), // 刷新「当前生效来源」提示。
+                decoration: InputDecoration(
+                  labelText: '接口地址（留空 = 用翻译的/预设）',
+                  hintText: widget.cfg.engine.baseUrl.trim().isNotEmpty
+                      ? widget.cfg.engine.baseUrl
+                      : 'https://api.deepseek.com/v1',
+                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 12),
