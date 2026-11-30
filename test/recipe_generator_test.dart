@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:mc_localizer_flutter/core/image_api.dart';
 import 'package:mc_localizer_flutter/core/recipe_generator.dart';
+import 'package:mc_localizer_flutter/core/skin_recipe.dart' show parseRecipeResponse;
 import 'package:test/test.dart';
 
 void main() {
@@ -336,6 +337,78 @@ void main() {
     expect(recipe.body.chest, 'none');
     expect(recipe.palette['accent'], isNot('#C4182C'));
     expect(recipe.palette['accent2'], isNot('#E8B830'));
+  });
+
+  group('披风描述兜底（模型漏写 cape 时不丢披风）', () {
+    test('描述含 crimson cape 但模型未输出 cape 时自动启用并取红色', () {
+      final base = parseRecipeResponse('''{
+        "palette": {"accent": "#969CA6"},
+        "body": {"base": "base"}
+      }''');
+      expect(base.cape.enabled, isFalse);
+      final withCape = ensureCapeFromDescription(
+        base,
+        'Erlang Shen, golden armor, flowing crimson cape from the shoulders.',
+      );
+      expect(withCape.cape.enabled, isTrue);
+      expect(withCape.color(withCape.cape.base)?.toARGB32(), 0xFFC4182C);
+      expect(withCape.cape.style, isNot('plain'));
+    });
+
+    test('描述无披风关键词时不误启用', () {
+      final r = parseRecipeResponse('{"palette": {"accent": "#C4182C"}}');
+      final out = ensureCapeFromDescription(r, 'a knight in blue armor with a helmet');
+      expect(out.cape.enabled, isFalse);
+    });
+
+    test('明确说 no cape / 没有披风时尊重描述', () {
+      final r = parseRecipeResponse('{"palette": {"accent": "#C4182C"}}');
+      expect(
+        ensureCapeFromDescription(r, 'a wizard without a cape').cape.enabled,
+        isFalse,
+      );
+      expect(
+        ensureCapeFromDescription(r, '角色没有披风').cape.enabled,
+        isFalse,
+      );
+    });
+
+    test('模型已启用披风时原样保留，不覆盖配色', () {
+      final r = parseRecipeResponse('''{
+        "palette": {"accent": "#2B5FC8"},
+        "cape": {"enabled": true, "base": "accent", "style": "emblem"}
+      }''');
+      final out = ensureCapeFromDescription(r, 'hero with blue cape');
+      expect(out.cape.enabled, isTrue);
+      expect(out.cape.base, 'accent');
+      expect(out.cape.style, 'emblem');
+      expect(out.palette['accent'], '#2B5FC8');
+    });
+
+    test('generateRecipe 端到端：模型漏写 cape 但描述有 cloak 也补上披风', () async {
+      final client = _MockClient((req) async {
+        return jsonResponse({
+          'choices': [
+            {
+              'message': {
+                'content': jsonEncode({
+                  'name': 'Ghost Knight',
+                  'palette': {'base': '#E4E7EC', 'accent': '#969CA6'},
+                })
+              }
+            }
+          ]
+        });
+      });
+      final recipe = await generateRecipe(
+        cfgFor('siliconflow'),
+        'a lone ghost knight in a flowing white cloak',
+        model: 'm',
+        client: client,
+      );
+      expect(recipe.cape.enabled, isTrue);
+      expect(recipe.color(recipe.cape.base)?.toARGB32(), 0xFFE4E7EC);
+    });
   });
 }
 

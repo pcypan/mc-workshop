@@ -267,6 +267,105 @@ SkinRecipe ensureInnerDetail(SkinRecipe r) {
   return SkinRecipe.fromJson(json);
 }
 
+/// 披风关键词（中英文，小写匹配）。命中即认为角色该有披风。
+/// 扩写后的英文描述里常见 cape / cloak / mantle；中文输入常见 披风 / 斗篷。
+const List<String> _capeKeywords = [
+  'cape',
+  'cloak',
+  'mantle',
+  'shawl',
+  '披风',
+  '斗篷',
+  '披肩',
+  '风衣',
+];
+
+/// 披风颜色词 → #RRGGBB。用于模型漏写 cape 时按描述补一个合理主色，
+/// 避免退回中性灰 accent（那样披风等于没有辨识度）。
+const Map<String, String> _capeColorWords = {
+  'crimson': '#C4182C',
+  'scarlet': '#C4182C',
+  'red': '#C4182C',
+  'ruby': '#C4182C',
+  'blue': '#2B5FC8',
+  'navy': '#1D3F8A',
+  'golden': '#E8B830',
+  'gold': '#E8B830',
+  'yellow': '#E8B830',
+  'purple': '#6A3D9A',
+  'violet': '#6A3D9A',
+  'black': '#141418',
+  'white': '#E4E7EC',
+  'silver': '#C8CCD4',
+  'green': '#2E8B57',
+  'emerald': '#2E8B57',
+};
+
+/// 用角色描述兜底判定披风。
+///
+/// 根因：cape 是配方 JSON 的最后一个字段，模型经常漏写、写成 false、或
+/// 在 max_tokens 处被截断。此前代码 100% 信任模型的 cape.enabled，一旦
+/// 漏写就静默丢掉披风——扩写里明明写了 crimson cape，游戏里却没有。
+/// 这里改成：描述里出现披风关键词而模型没启用时，强制补上披风，并按
+/// 描述里的颜色词给它一个可辨识的主色。已经启用的配方原样保留。
+SkinRecipe ensureCapeFromDescription(SkinRecipe r, String description) {
+  if (r.cape.enabled) return r;
+  final text = description.toLowerCase();
+  if (!_capeKeywords.any(text.contains)) return r;
+  // 明确说「没有披风」时不兜底，尊重描述。
+  final hasNegation = text.contains('no cape') ||
+      text.contains('without a cape') ||
+      text.contains('without cape') ||
+      text.contains('没有披风') ||
+      text.contains('不带披风') ||
+      text.contains('无披风');
+  if (hasNegation) return r;
+
+  final json = r.toJson();
+  final palette = Map<String, String>.from(json['palette'] as Map);
+  final cape = Map<String, dynamic>.from(json['cape'] as Map);
+
+  // 从描述里找披风颜色词（取最靠近 cape/cloak 的一个即可，简单起见取首个命中）。
+  String? describedColor;
+  for (final entry in _capeColorWords.entries) {
+    if (text.contains(entry.key)) {
+      describedColor = entry.value;
+      break;
+    }
+  }
+  if (describedColor != null) {
+    // 直接写 #RRGGBB：color() 支持 hex 字面量，且不污染 palette
+    // （fromJson 只收 kDefaultPalette 的键，自定义色名会在往返中丢失）。
+    cape['base'] = describedColor;
+  } else {
+    // 没写颜色：用 accent，但若它是中性灰兜底则换成醒目的深红，保证看得见。
+    final accent = palette['accent'] ?? '';
+    if (accent.isEmpty || accent.toUpperCase() == '#969CA6') {
+      cape['base'] = '#C4182C';
+    } else {
+      cape['base'] = 'accent';
+    }
+  }
+  // 描述提到徽记/太阳/S 标志时用 emblem 样式，否则描边款更有辨识度。
+  if (text.contains('emblem') ||
+      text.contains('symbol') ||
+      text.contains('sun') ||
+      text.contains('徽') ||
+      text.contains('标志')) {
+    cape['style'] = 'emblem';
+    if (cape['emblem'] == 'none' || cape['emblem'] == null) {
+      cape['emblem'] = 'glow';
+    }
+  } else if (cape['style'] == 'plain') {
+    cape['style'] = 'border';
+  }
+  cape['enabled'] = true;
+
+  json['palette'] = palette;
+  json['cape'] = cape;
+  return SkinRecipe.fromJson(json);
+}
+
 String _shadeHex(int argb, double factor) {
   final r = ((argb >> 16) & 0xFF) * factor;
   final g = ((argb >> 8) & 0xFF) * factor;
@@ -305,7 +404,7 @@ Future<SkinRecipe> generateRecipe(
 
   // canonical 角色先用本地标准配方，避免模型把披风主色扩散成全身纯色。
   final preset = canonicalRecipeFor(t);
-  if (preset != null) return preset;
+  if (preset != null) return ensureCapeFromDescription(preset, t);
 
   final body = jsonEncode({
     'model': chatCfg.model,
@@ -372,7 +471,9 @@ Future<SkinRecipe> generateRecipe(
     throw const RecipeGenException('配方接口返回内容为空。');
   }
   try {
-    return ensureInnerDetail(parseRecipeResponse(content));
+    final recipe = ensureInnerDetail(parseRecipeResponse(content));
+    // 模型常漏写 cape（JSON 末字段被截断/省略）；用描述兜底，避免披风静默丢失。
+    return ensureCapeFromDescription(recipe, t);
   } on FormatException catch (e) {
     throw RecipeGenException('模型返回的配方不是合法 JSON：$e');
   }
