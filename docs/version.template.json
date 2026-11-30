@@ -3,5 +3,5 @@
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
   "notes": "v1.6.6：修复 AI 生成皮肤时披风不生效。此前 cape 是配方 JSON 最后一个字段，模型常漏写/写成 false/被 max_tokens 截断，代码又 100% 信任模型输出，导致扩写里写了 crimson cape 但游戏里没披风。新增 ensureCapeFromDescription()：描述出现 cape/cloak/mantle/披风/斗篷等关键词而模型未启用时强制补上，并从描述颜色词（crimson/blue/gold/purple/black/white 等）直接写入醒目 hex 主色，避免退回中性灰；提到徽记/太阳/标志自动切 emblem 样式点亮纹章，否则 plain 改 border 描边；明确说「没有披风/no cape」则尊重描述不兜底。canonical 标准角色与模型输出两条路径都覆盖。全量 1611/1611 测试通过。",
-  "sha256": ""
+  "sha256": "5df7ae45bfbcd393f2a9d1f060193907278e84826773b2f2e7145c93f809b3f6"
 }
