@@ -1934,34 +1934,39 @@ class _ModpackTabState extends State<ModpackTab> {
                     ),
                     const SizedBox(height: 12),
                     _quickPipelinePanel(c),
-                    const SizedBox(height: 12),
-                    McPanel(
-                      title: '游戏中心安装',
-                      note: '把汉化好的整合包交给游戏中心安装',
-                      icon: Icons.sports_esports_outlined,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: (_busy || _installablePackPath == null)
-                                ? null
-                                : _goInstallInLauncher,
-                            icon: const Icon(
-                                Icons.sports_esports_outlined, size: 16),
-                            label: const Text('去游戏中心安装整合包'),
-                          ),
-                          if (_installablePackPath != null)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4),
-                              child: Text(
-                                '待安装：${_installablePackPath!.split(Platform.pathSeparator).last}'
-                                '${_repackedPackPath != null ? '（重打包产物）' : '（已选整合包）'}',
-                                style: TextStyle(fontSize: 11, color: c.muted),
-                              ),
+                    // 汉化完成后，上方产物行已有「安装整合包」按钮，且两者
+                    // 调用同一个 _goInstallInLauncher；此时收起本面板避免重复。
+                    // 未汉化时仍是「直接安装已选原始包」的唯一入口，保留。
+                    if (_repackedPackPath == null) ...[
+                      const SizedBox(height: 12),
+                      McPanel(
+                        title: '游戏中心安装',
+                        note: '把汉化好的整合包交给游戏中心安装',
+                        icon: Icons.sports_esports_outlined,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: (_busy || _installablePackPath == null)
+                                  ? null
+                                  : _goInstallInLauncher,
+                              icon: const Icon(
+                                  Icons.sports_esports_outlined, size: 16),
+                              label: const Text('去游戏中心安装整合包'),
                             ),
-                        ],
+                            if (_installablePackPath != null)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Text(
+                                  '待安装：${_installablePackPath!.split(Platform.pathSeparator).last}'
+                                  '（已选整合包）',
+                                  style: TextStyle(fontSize: 11, color: c.muted),
+                                ),
+                              ),
+                          ],
+                        ),
                       ),
-                    ),
+                    ],
                     const SizedBox(height: 12),
                     McPanel(
                       title: '分享与增量更新',
