@@ -17,14 +17,24 @@ const String kSkinPromptHint =
     '用英文描述你想要的角色，例如：a knight in red armor, holding a sword。'
     '系统会自动补充「单人正面站姿、纯色背景、无文字水印」等要求，让出图更适合做皮肤。';
 
+/// 体型提示词：男 = classic（宽肩宽臂），女 = slim（细臂）。
+/// 和角色性别选择保持一致，避免出图体型与保存后的皮肤模型对不上。
+const String kSkinPromptBodyMale =
+    'male character, broad shoulders, classic body proportions';
+const String kSkinPromptBodyFemale =
+    'female character, slim body proportions, slender arms';
+
 /// 把用户输入拼成完整提示词。空输入回退到通用人形模板。
-String buildSkinPrompt(String userInput) {
+///
+/// [slim] 为 true 时按女性（Alex/slim 模型）描述体型，默认男性（Steve/classic）。
+String buildSkinPrompt(String userInput, {bool slim = false}) {
   final t = userInput.trim();
+  final body = slim ? kSkinPromptBodyFemale : kSkinPromptBodyMale;
   if (t.isEmpty) {
-    return 'a stylized Minecraft-style character, colorful outfit, $kSkinPromptSuffix';
+    return 'a stylized Minecraft-style character, $body, colorful outfit, '
+        '$kSkinPromptSuffix';
   }
-  // 用户已经写了完整句式就不再叠加前缀，只补质量后缀。
-  return '$t, $kSkinPromptSuffix';
+  return '$t, $body, $kSkinPromptSuffix';
 }
 
 /// 图生图提示词：强调「保持主体、改成皮肤风格」。

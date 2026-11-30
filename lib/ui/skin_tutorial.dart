@@ -63,8 +63,9 @@ class _SkinCraftTutorialDialog extends StatelessWidget {
                 c,
                 'AI',
                 'AI 生成（可选）',
-                '切到「AI 生成」页，输入英文角色描述（如 a knight in red armor）'
-                '即可让 AI 画一张角色图，再自动转成皮肤。图生图则是上传参考图重绘。'
+                '切到「AI 生成」页，输入英文角色描述（如 a knight in red armor），'
+                '选好性别，点「生成皮肤」即可；生成时有进度条，出图后自动转成皮肤并'
+                '在提示词下方展示预览，确认后到页面底部保存。'
                 '首次使用需在「API 设置」里填图像 API Key（硅基流动 / 智谱 / '
                 '通义万相 / OpenAI 四选一），Key 存系统凭据库，出图消耗你账户额度。'
                 '不配也能用——「图片制作」页完全离线，不需要任何 Key。',

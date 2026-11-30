@@ -1,0 +1,99 @@
+/// 皮肤生成器 UI 回归：提示词直出、性别选择、进度入口与预览位置。
+/// 独立文件：widget binding 会拦截 HttpClient，不和真实网络测试混放。
+library;
+
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/app_config.dart';
+import 'package:mc_localizer_flutter/ui/skin_craft_page.dart';
+
+void main() {
+  testWidgets('AI 生成区只保留提示词直出，含性别选择与进度条入口', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('skin_craft_ui');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.binding.setSurfaceSize(const Size(1100, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final warns = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SkinCraftPage(
+          cfg: AppConfig(dataDir: tmp.path),
+          onLog: (_) {},
+          onWarn: warns.add,
+          onSaved: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('用提示词直接生成皮肤，或把图片做成皮肤'), findsOneWidget);
+
+    // 切到 AI 生成页。
+    await tester.tap(find.text('AI 生成'));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('skin_ai_prompt')), findsOneWidget);
+    expect(find.byKey(const Key('skin_ai_generate')), findsOneWidget);
+    expect(find.text('生成皮肤'), findsOneWidget);
+    // 文生图 / 图生图双模式与参考图入口已删除。
+    expect(find.text('文生图（输入描述出图）'), findsNothing);
+    expect(find.text('图生图（参考图重绘）'), findsNothing);
+    expect(find.byKey(const Key('skin_ai_ref')), findsNothing);
+    expect(find.byKey(const Key('skin_ai_ref_prompt')), findsNothing);
+
+    // 性别选择：默认男，可切到女。
+    final male = find.byKey(const Key('skin_craft_gender_male'));
+    final female = find.byKey(const Key('skin_craft_gender_female'));
+    expect(male, findsOneWidget);
+    expect(female, findsOneWidget);
+    expect(tester.widget<ChoiceChip>(male).selected, isTrue);
+    await tester.tap(female);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ChoiceChip>(female).selected, isTrue);
+
+    // 未生成时不显示进度条和预览；未配置 API 时点击生成给明确提示。
+    expect(find.byKey(const Key('skin_ai_progress')), findsNothing);
+    expect(find.text('生成预览'), findsNothing);
+    await tester.tap(find.byKey(const Key('skin_ai_generate')));
+    await tester.pumpAndSettle();
+    expect(warns.any((w) => w.contains('API Key')), isTrue);
+    expect(find.byKey(const Key('skin_ai_progress')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('图片制作页仍有选图入口、处理方式与性别选择', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('skin_craft_img');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.binding.setSurfaceSize(const Size(1100, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SkinCraftPage(
+          cfg: AppConfig(dataDir: tmp.path),
+          onLog: (_) {},
+          onWarn: (_) {},
+          onSaved: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('skin_craft_pick')), findsOneWidget);
+    expect(find.byKey(const Key('skin_craft_mode_cover')), findsOneWidget);
+    expect(find.byKey(const Key('skin_craft_gender_female')), findsOneWidget);
+    expect(find.text('4 · 预览'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

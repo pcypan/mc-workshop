@@ -17,6 +17,16 @@ void main() {
     expect(p, contains('front view'));
   });
 
+  test('性别描述：男 classic / 女 slim 体型进入提示词', () {
+    final male = buildSkinPrompt('a knight', slim: false);
+    final female = buildSkinPrompt('a knight', slim: true);
+    expect(male, contains('male character'));
+    expect(male, contains('classic body proportions'));
+    expect(female, contains('female character'));
+    expect(female, contains('slim body proportions'));
+    expect(female, isNot(contains(kSkinPromptBodyMale)));
+  });
+
   test('图生图：保留主体 + 皮肤风格要求', () {
     final p = buildSkinEditPrompt('make it blue');
     expect(p, contains('make it blue'));
