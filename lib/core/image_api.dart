@@ -143,6 +143,11 @@ const Map<String, List<T2iModelOption>> kT2iModelOptions = {
       '指令遵循最强，能稳定画平涂像素角色；需可访问 OpenAI',
     ),
     T2iModelOption(
+      'gpt-image-2',
+      'gpt-image-2',
+      '新一代出图，指令遵循更强；返回 base64',
+    ),
+    T2iModelOption(
       'dall-e-3',
       'DALL·E 3',
       '构图理解好，但偏插画写实；需配合负面词',

@@ -47,7 +47,7 @@ void main() {
       cfgFor('dashscope', 'https://dashscope.aliyuncs.com/api/v1'),
     );
     expect(dash.baseUrl, 'https://dashscope.aliyuncs.com/compatible-mode/v1');
-    expect(dash.model, 'qwen-max');
+    expect(dash.model, 'qwen4-max');
 
     final custom = PromptExpandConfig.fromImageApi(
       cfgFor('custom', 'https://my.api/v1'),
@@ -64,17 +64,40 @@ void main() {
       expect(opts.first.note, isNot(contains('不认识')));
     }
     expect(defaultExpandModelFor('siliconflow'), 'Qwen/Qwen2.5-72B-Instruct');
-    expect(defaultExpandModelFor('zhipu'), 'glm-4-plus');
-    expect(defaultExpandModelFor('dashscope'), 'qwen-max');
-    expect(defaultExpandModelFor('openai'), 'gpt-4o');
+    expect(defaultExpandModelFor('zhipu'), 'glm-5.3');
+    expect(defaultExpandModelFor('dashscope'), 'qwen4-max');
+    expect(defaultExpandModelFor('openai'), 'gpt-6.1-sol');
+    expect(defaultExpandModelFor('deepseek'), 'deepseek-flash');
     expect(defaultExpandModelFor('custom'), isNotEmpty);
 
     expect(isWeakExpandModel('Qwen/Qwen2.5-7B-Instruct'), isTrue);
     expect(isWeakExpandModel('glm-4-flash'), isTrue);
     expect(isWeakExpandModel('qwen-turbo'), isTrue);
     expect(isWeakExpandModel('gpt-4o-mini'), isTrue);
+    expect(isWeakExpandModel('gpt-4o'), isTrue);
+    expect(isWeakExpandModel('deepseek-chat'), isTrue);
+    expect(isWeakExpandModel('deepseek-reasoner'), isTrue);
     expect(isWeakExpandModel('Qwen/Qwen2.5-72B-Instruct'), isFalse);
-    expect(isWeakExpandModel('gpt-4o'), isFalse);
+    expect(isWeakExpandModel('deepseek-flash'), isFalse);
+  });
+
+  test('UI 模型下拉含 DeepSeek V4.1 Flash 且跨供应商去重、当前家优先', () {
+    final opts = expandModelOptionsForUi('siliconflow');
+    expect(opts.length, greaterThan(10));
+    // 当前供应商的推荐项排最前。
+    expect(opts.first.model, 'Qwen/Qwen2.5-72B-Instruct');
+    // 用户点名的 DeepSeek V4.1 Flash 在列表里。
+    expect(
+      opts.any((o) => o.model == 'deepseek-flash'),
+      isTrue,
+      reason: '下拉必须能选到 DeepSeek 官方 V4.1 Flash',
+    );
+    final flash = opts.firstWhere((o) => o.model == 'deepseek-flash');
+    expect(flash.label, contains('DeepSeek'));
+    // 模型 ID 不重复。
+    expect(opts.map((e) => e.model).toSet().length, opts.length);
+    // 选 DeepSeek 供应商时，官方 Flash 就是首选。
+    expect(expandModelOptionsForUi('deepseek').first.model, 'deepseek-flash');
   });
 
   test('知名角色识别规则写入系统提示词', () {

@@ -27,11 +27,45 @@ class ExpandModelOption {
 /// 关键：扩写「迪迦奥特曼」这类中文 IP 名时，小模型（7B/flash/turbo）
 /// 不认识角色，会泛化成通用蓝色机甲；旗舰模型知识量大，能还原标志性配色。
 const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
+  /// DeepSeek 官方 API：旧名 deepseek-chat / deepseek-reasoner 已于 2026-07 停用，
+  /// 现役只有 deepseek-flash（V4.1 Flash）与 deepseek-v4-pro。
+  'deepseek': [
+    ExpandModelOption(
+      'deepseek-flash',
+      'DeepSeek V4.1 Flash（推荐）',
+      '现役主力，552B MoE、原生视觉理解，便宜且认得知名角色；闲时半价',
+    ),
+    ExpandModelOption(
+      'deepseek-v4-pro',
+      'DeepSeek V4 Pro',
+      '旗舰推理模型，知识量大；成本高于 Flash',
+    ),
+  ],
   'siliconflow': [
     ExpandModelOption(
       'Qwen/Qwen2.5-72B-Instruct',
       'Qwen2.5-72B（推荐）',
       '知识量大，认得迪迦奥特曼等知名角色，能保住银红紫配色；按量计费',
+    ),
+    ExpandModelOption(
+      'deepseek-ai/DeepSeek-V4-Flash',
+      'DeepSeek V4 Flash（硅基）',
+      '硅基流动上架版 V4 Flash，速度快；注意与官方 deepseek-flash 不是同一 ID',
+    ),
+    ExpandModelOption(
+      'zai-org/GLM-5.3',
+      'GLM-5.3（硅基）',
+      '智谱最新旗舰，1M 上下文，角色理解强',
+    ),
+    ExpandModelOption(
+      'Qwen/Qwen3.8-27B',
+      'Qwen3.8-27B（硅基）',
+      '新一代通义，支持图片输入，性价比较好',
+    ),
+    ExpandModelOption(
+      'moonshotai/Kimi-K2.7-Code',
+      'Kimi K2.7（硅基）',
+      '月之暗面新一代，中文角色理解好',
     ),
     ExpandModelOption(
       'deepseek-ai/DeepSeek-V3',
@@ -51,11 +85,23 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
   ],
   'zhipu': [
     ExpandModelOption(
-      'glm-4-plus',
-      'GLM-4-Plus（推荐）',
-      '智谱旗舰，知识量大，能识别知名角色；按量计费',
+      'glm-5.3',
+      'GLM-5.3（推荐）',
+      '智谱最新旗舰，1M 上下文，能识别知名角色；按量计费',
     ),
-    ExpandModelOption('glm-4-air', 'GLM-4-Air', '能力/价格均衡'),
+    ExpandModelOption(
+      'glm-5.3-flash',
+      'GLM-5.3-Flash',
+      '新版快模型，支持图片输入，价格低、速度较快',
+    ),
+    ExpandModelOption('glm-5.2', 'GLM-5.2', '上一代旗舰，能力/价格均衡'),
+    ExpandModelOption('glm-4.7', 'GLM-4.7', '上一代模型，知识量足够'),
+    ExpandModelOption(
+      'glm-4.7-flash',
+      'GLM-4.7-Flash',
+      '免费快速，可作为低成本备选',
+    ),
+    ExpandModelOption('glm-4-plus', 'GLM-4-Plus（旧）', '旧旗舰，可用但已过时'),
     ExpandModelOption(
       'glm-4-flash',
       'GLM-4-Flash（旧默认）',
@@ -64,9 +110,17 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
   ],
   'dashscope': [
     ExpandModelOption(
+      'qwen4-max',
+      'Qwen4-Max（推荐）',
+      '通义最新旗舰，中文角色理解最强；按量计费',
+    ),
+    ExpandModelOption('qwen3.8-max', 'Qwen3.8-Max', '新一代旗舰，支持图片输入'),
+    ExpandModelOption('qwen3.7-plus', 'Qwen3.7-Plus', '能力/价格均衡'),
+    ExpandModelOption('qwen3.8-flash', 'Qwen3.8-Flash', '新一代快模型，价格低'),
+    ExpandModelOption(
       'qwen-max',
-      'Qwen-Max（推荐）',
-      '通义旗舰，中文角色理解强；按量计费',
+      'Qwen-Max（旧）',
+      '旧旗舰，中文角色理解强但已过时',
     ),
     ExpandModelOption('qwen-plus', 'Qwen-Plus', '能力/价格均衡'),
     ExpandModelOption(
@@ -77,18 +131,64 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
   ],
   'openai': [
     ExpandModelOption(
-      'gpt-4o',
-      'GPT-4o（推荐）',
-      '旗舰多模态模型，知识量大、指令遵循好',
+      'gpt-6.1-sol',
+      'GPT-6.1 Sol（推荐）',
+      'OpenAI 最新旗舰，知识量与指令遵循最好；成本较高',
     ),
+    ExpandModelOption('gpt-5.6-luna', 'GPT-5.6 Luna', '低成本高速度，适合批量生成'),
+    ExpandModelOption('gpt-5.6-sol', 'GPT-5.6 Sol', '上一代旗舰，能力均衡'),
     ExpandModelOption('gpt-4.1-mini', 'GPT-4.1-mini', '性价比高'),
     ExpandModelOption(
+      'gpt-4o',
+      'GPT-4o（旧默认，已弃用）',
+      '官方已列入弃用，建议换用新模型',
+    ),
+    ExpandModelOption(
       'gpt-4o-mini',
-      'GPT-4o-mini（旧默认）',
+      'GPT-4o-mini（旧）',
       '快、便宜，但知名角色容易认错',
     ),
   ],
 };
+
+/// 供应商展示名：用于跨供应商下拉里给模型标来源。
+const Map<String, String> kExpandProviderLabels = {
+  'deepseek': 'DeepSeek',
+  'siliconflow': '硅基流动',
+  'zhipu': '智谱 GLM',
+  'dashscope': '通义千问',
+  'openai': 'OpenAI',
+  'glm': '智谱 GLM',
+  'qwen': '通义千问',
+  'kimi': 'Kimi',
+  'custom': '自定义',
+};
+
+/// UI 下拉用的完整模型列表：当前供应商推荐项排前面，其余服务商的主流模型
+/// 也一并列出（模型名带来源前缀），最后去重。
+///
+/// 皮肤页的供应商 chip 来自「图像」预设（不含 DeepSeek），但皮肤主流程是
+/// chat 文本模型，且 Key/地址可继承翻译配置，所以必须允许跨供应商选模型。
+List<ExpandModelOption> expandModelOptionsForUi(String provider) {
+  final preferred = kExpandModelOptions[provider] ?? const <ExpandModelOption>[];
+  final result = <ExpandModelOption>[...preferred];
+  final seen = <String>{for (final o in preferred) o.model};
+  for (final entry in kExpandModelOptions.entries) {
+    if (entry.key == provider) continue;
+    final label = kExpandProviderLabels[entry.key] ?? entry.key;
+    for (final o in entry.value) {
+      if (seen.add(o.model)) {
+        result.add(ExpandModelOption(
+          o.model,
+          '$label · ${o.label}',
+          '${o.note}（需把接口地址/Key 换成对应服务商）',
+        ));
+      }
+    }
+  }
+  if (result.isEmpty) result.addAll(kExpandModelCustomOptions);
+  return result;
+}
 
 /// 自定义接口的兜底选项。
 const List<ExpandModelOption> kExpandModelCustomOptions = [
@@ -110,8 +210,14 @@ String defaultExpandModelFor(String provider) {
 bool isWeakExpandModel(String model) => const {
       'Qwen/Qwen2.5-7B-Instruct',
       'glm-4-flash',
+      'glm-4-plus',
       'qwen-turbo',
+      'qwen-max',
       'gpt-4o-mini',
+      'gpt-4o',
+      // 已停用的 DeepSeek 旧名，选了必然请求失败。
+      'deepseek-chat',
+      'deepseek-reasoner',
     }.contains(model.trim());
 
 /// 扩写系统提示词：明确只要英文外观描述，禁止展开图/UV 等术语。

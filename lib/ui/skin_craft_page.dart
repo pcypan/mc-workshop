@@ -1007,7 +1007,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               const SizedBox(height: 6),
               Text(
                 '主流程不调用生图模型：文本模型输出配色/零件配方后，本地画成硬边像素皮肤。'
-                '只有配方接口失败时才用下面的备用生图模型兜底。',
+                '只有配方接口失败时才用下面的备用生图模型兜底。'
+                '下拉含各家主流模型（如 DeepSeek V4.1 Flash）；选其他家的模型时，'
+                '记得把上方的接口地址和 Key 换成对应服务商，否则会报模型不存在。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
               const SizedBox(height: 12),
@@ -1124,11 +1126,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     );
   }
 
-  /// 扩写模型下拉列表：按当前供应商给推荐模型，允许自定义（填模型名）。
+  /// 扩写模型下拉列表：当前图像供应商推荐项在前，其余主流模型（含 DeepSeek
+  /// 官方 V4.1 Flash）也列出。注意跨供应商选模型时要把 Key/地址换成对应家。
   Widget _buildExpandModelSelector(McColors c) {
-    final options = <ExpandModelOption>[
-      ...(kExpandModelOptions[_provider] ?? kExpandModelCustomOptions),
-    ];
+    final options = <ExpandModelOption>[...expandModelOptionsForUi(_provider)];
     // 用户填了列表外的模型名时，补一个临时项，避免下拉显示空白。
     if (_expandModel.trim().isNotEmpty &&
         !options.any((o) => o.model == _expandModel.trim())) {

@@ -26,7 +26,8 @@ const List<ApiPreset> kApiPresets = [
     id: 'deepseek',
     label: 'DeepSeek（推荐）',
     baseUrl: 'https://api.deepseek.com/v1',
-    model: 'deepseek-chat',
+    // 官方已停用 deepseek-chat / deepseek-reasoner（2026-07），现用 deepseek-flash（V4.1 Flash）。
+    model: 'deepseek-flash',
   ),
   ApiPreset(
     id: 'kimi',
