@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 模组工坊 · 启动 · 汉化 · 皮肤，一个窗口搞定</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.6.3 新增皮肤管理与皮肤生成器。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.6.4 整理皮肤生成模型下拉。">
 <meta name="theme-color" content="#1c2419">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -18,7 +18,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 模组工坊</span>
-      <span class="ver">v1.6.3</span>
+      <span class="ver">v1.6.4</span>
     </a>
     <nav aria-label="主导航">
       <a href="#features">能做什么</a>
@@ -34,11 +34,11 @@
   <section class="hero">
     <div class="wrap hero-inner">
       <div class="hero-copy">
-        <div class="edition">Windows 桌面工具 · 免费非商业 · 2026.11.29 更新</div>
+        <div class="edition">Windows 桌面工具 · 免费非商业 · 2026.11.30 更新</div>
         <h1>把游戏、汉化、皮肤<br>收进<span class="mark">同一个窗口</span></h1>
         <p class="lede">找 Mod、装整合包、翻中文、进游戏验证，现在还能挑皮肤、把图片做成自己的皮肤。从下载到开玩，不用在四五个工具之间来回切。</p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.6.3</a>
+          <a class="btn btn-solid" href="#download">下载 v1.6.4</a>
           <a class="btn btn-line" href="#features">看看它能做什么</a>
         </div>
         <p class="hero-foot">Windows 10 / 11 x64 · 安装版与免安装便携版可选 · 内置更新检查</p>
@@ -48,7 +48,7 @@
           <div class="window-bar">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="window-title">皮肤管理</span>
-            <span class="window-tag">v1.6.3</span>
+            <span class="window-tag">v1.6.4</span>
           </div>
           <img src="assets/screenshot-skin-v163.png" alt="皮肤管理界面：当前皮肤、皮肤库、内置皮肤，每张卡片显示穿着小人的正反面预览">
         </div>
@@ -159,21 +159,21 @@
   <section id="download" class="section download-section">
     <div class="wrap download-inner">
       <div class="download-copy">
-        <h2>下载 v1.6.3</h2>
+        <h2>下载 v1.6.4</h2>
         <p class="section-sub">两个文件都在同一个夸克分享页里，按需选一个：</p>
         <ul class="file-list">
-          <li><span class="file-kind">安装版</span><code>MC模组工坊_Setup_v1.6.3.exe</code></li>
-          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.6.3.zip</code><small>解压即用，配置随文件夹走</small></li>
+          <li><span class="file-kind">安装版</span><code>MC模组工坊_Setup_v1.6.4.exe</code></li>
+          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.6.4.zip</code><small>解压即用，配置随文件夹走</small></li>
         </ul>
         <div class="hash">
           <span>安装包 SHA256</span>
-          <code id="sha">237d52a400e5e86ea356613165de967cb998d72441d303bae2f1d5febd265594</code>
+          <code id="sha">f092f4157db353ea6d28ae40e997e2eec6f68774ce4982836b5f586617f909b7</code>
           <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
         </div>
       </div>
       <div class="download-actions">
         <a class="btn btn-solid large" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘下载</a>
-        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.6.3" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
+        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.6.4" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
         <p>打开软件后会自动检查更新，后续新版本会在启动时提示。</p>
       </div>
     </div>
@@ -186,6 +186,10 @@
         <p>按版本倒序，只列最近三条。</p>
       </div>
       <div class="logs">
+        <article class="log">
+          <div class="log-v">v1.6.4 <span>2026-11-30</span></div>
+          <p>皮肤生成器「提示词扩写」模型下拉精简为当前在售、适合扩写提示词的文本模型，按参考价格从低到高排序；DeepSeek Flash 与 GLM-5.3 Flash 两款加 ⭐ 性价比标记。</p>
+        </article>
         <article class="log">
           <div class="log-v">v1.6.3 <span>2026-11-29</span></div>
           <p>新增独立皮肤管理与皮肤生成器：离线皮肤导入/安装/卸载/删除，58 张内置皮肤，英文名搜索，正反面小人预览；图片转皮肤与 AI 文生图/图生图；自定义底板色可视化拾色器。修复整合包汉化识别，补全 MCBBS/HMCL/MultiMC 清单与子目录检测。</p>
@@ -223,7 +227,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 模组工坊</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.6.3</p>
+    <p>免费非商业工具 · Windows x64 · v1.6.4</p>
   </div>
 </footer>
 <script>

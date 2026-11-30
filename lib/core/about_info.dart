@@ -40,6 +40,14 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.6.4',
+    date: '2026-11-30',
+    notes:
+        '皮肤管理「提示词扩写」模型下拉精简为当前在售、适合扩写提示词的文本模型，'
+        '按参考价格从低到高排序并标注供应商；DeepSeek Flash 与 GLM-5.3 Flash '
+        '两款高性价比模型加 ⭐ 特殊标记。',
+  ),
+  ChangeEntry(
     version: '1.6.3',
     date: '2026-11-29',
     notes:
