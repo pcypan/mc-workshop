@@ -34,6 +34,7 @@ import 'launcher/java_installer.dart';
 import 'launcher/java_env_dialog.dart';
 import 'launcher/java_runtime.dart';
 import 'launcher/authlib_asset.dart';
+import 'launcher/csl_skin_service.dart';
 import 'launcher/launch_plan.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/skin_service.dart';
@@ -1456,6 +1457,20 @@ class LauncherTabState extends State<LauncherTab> {
       if (needsSkinInjection) {
         try {
           setState(() => _prepMsg = '准备离线皮肤…');
+          // 整合包自带 CustomSkinLoader 时会劫持皮肤加载、绕过 authlib-injector；
+          // 把当前皮肤/披风同步到它的 LocalSkin 目录并设为优先，才能真正生效。
+          // 这一步是增强项，失败只告警，绝不影响正常的 agent 注入流程。
+          try {
+            final csl = syncSkinToCsl(
+              gameDir: gameDir,
+              username: _store.username,
+              skinBytes: effectiveSkin.bytes,
+              capeBytes: effectiveSkin.capeBytes,
+            );
+            if (csl.applied) widget.onLog(csl.message);
+          } catch (e) {
+            widget.onWarn('同步皮肤到 CustomSkinLoader 失败（不影响启动）：$e');
+          }
           skinJarPath = await ensureAuthlibJar('${widget.cfg.dataDir}${Platform.pathSeparator}authlib');
           _skinServer = LocalYggdrasilServer(
             username: _store.username,
