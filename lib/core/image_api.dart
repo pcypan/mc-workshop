@@ -80,6 +80,83 @@ ImageApiPreset? imagePresetById(String id) {
   return null;
 }
 
+/// 生图模型选项（生成模型下拉列表用）：模型 id + 展示名 + 说明。
+class T2iModelOption {
+  const T2iModelOption(this.model, this.label, this.note);
+
+  final String model;
+  final String label;
+  final String note;
+}
+
+/// 按服务商列出的文生图模型，第一个是默认推荐。
+///
+/// 重要：没有专门画「Minecraft 像素皮肤」的文生图模型。皮肤像素硬边主要靠
+/// 内置技能 v4 的提示词 + 本地像素化（降采样+量化）实现；这里按「指令遵循强、
+/// 能干净画出平涂色块角色、国内可用」排序，避免选到只会出写实照片的模型。
+const Map<String, List<T2iModelOption>> kT2iModelOptions = {
+  'siliconflow': [
+    T2iModelOption(
+      'Kwai-Kolors/Kolors',
+      'Kolors（推荐）',
+      '快手可图，对「平涂角色/像素风/色块」指令遵循好，支持负面词；国内直连',
+    ),
+    T2iModelOption(
+      'Qwen/Qwen-Image',
+      'Qwen-Image',
+      '通义文生图，构图与文字指令理解更强；按量计费（约 0.3 元/张）',
+    ),
+    T2iModelOption(
+      'black-forest-labs/FLUX.1-schnell',
+      'FLUX.1-schnell',
+      '出图快，细节好，但偏写实；需配合负面词压制渐变',
+    ),
+  ],
+  'zhipu': [
+    T2iModelOption(
+      'cogview-3-flash',
+      'CogView-3-Flash（推荐）',
+      '免费、国内直连，卡通/平涂角色表现稳定；皮肤生成器首选',
+    ),
+    T2iModelOption(
+      'cogview-4',
+      'CogView-4',
+      '智谱新一代，指令遵循更强；按量计费',
+    ),
+  ],
+  'dashscope': [
+    T2iModelOption(
+      'wanx2.1-t2i-turbo',
+      '万相 2.1 Turbo（推荐）',
+      '通义万相，_async 任务制，卡通/插画风稳定，出图快',
+    ),
+    T2iModelOption(
+      'wanx2.1-t2i-plus',
+      '万相 2.1 Plus',
+      '画质更好，细节更丰富；按量计费',
+    ),
+  ],
+  'openai': [
+    T2iModelOption(
+      'gpt-image-1',
+      'gpt-image-1（推荐）',
+      '指令遵循最强，能稳定画平涂像素角色；需可访问 OpenAI',
+    ),
+    T2iModelOption(
+      'dall-e-3',
+      'DALL·E 3',
+      '构图理解好，但偏插画写实；需配合负面词',
+    ),
+  ],
+};
+
+/// 某供应商的默认推荐生图模型；未知供应商回退到硅基 Kolors。
+String defaultT2iModelFor(String provider) {
+  final list = kT2iModelOptions[provider];
+  if (list != null && list.isNotEmpty) return list.first.model;
+  return kImageApiPresets.first.t2iModel;
+}
+
 /// 图像 API 运行时配置（不含敏感 Key 之外的东西；Key 由凭据库注入）。
 class ImageApiConfig {
   final String provider;

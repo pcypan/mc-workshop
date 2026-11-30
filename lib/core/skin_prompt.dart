@@ -5,23 +5,29 @@
 /// 出图后交给现有 skin_craft_service 的三种模式转成皮肤贴图。
 library;
 
-/// 统一的质量后缀：让 AI 直接按「皮肤拆件」的思路画，便于映射到 64×64 UV。
+/// 统一的质量后缀：让 AI 画出「适合拆成 64×64 皮肤的像素 sprite」。
 ///
-/// 规则来源（2026-11-30 网上调研后合并）：
-/// - ImagineGo《12 个可修改的原创皮肤提示词》：明确主色上衣/裤子/鞋子、
-///   只留一个辨识点、写明背面、保持脸部可见、控制在 500 字符内；
-/// - BLOCK 论文（arXiv 2603.03964）两阶段管线的关键措辞：出「3D 角色预览」
-///   而不是皮肤展开图（skin texture atlas / UV layout / unwrapped sheet）。
-/// 重点仍是：头/身/双臂/双腿分明、正面站姿、平涂色块。
+/// v4 修正（2026-11-30）：v3 用了「3D rendered character preview」，模型出的是
+/// 写实渲染图（渐变、光影、抗锯齿），拆到 UV 上糊成一团。用户要的是 Minecraft
+/// 游戏里那种硬边色块像素皮肤，所以改成强制 pixel sprite + flat colors +
+/// 禁渐变/光影/抗锯齿，并明确「为 3D 方块人物模型设计贴图」（保留用户的 3D 语义，
+/// 但不再让模型渲染 3D 写实图）。
+///
+/// 规则来源：
+/// - ImagineGo《12 个可修改的原创皮肤提示词》：主色上衣/裤子/鞋子 + 单辨识点
+///   + 写明背面 + 脸部可见 + 500 字符内；
+/// - BLOCK 论文（arXiv 2603.03964）：禁 skin texture atlas / UV layout / unwrapped sheet。
 const String kSkinPromptSuffix =
-    'Minecraft player skin design, front view, full body, '
+    'Minecraft pixel art character sprite, front view, full body, '
     'standing straight with arms at sides, each body part clearly separated: '
     'head, torso, left arm, right arm, left leg, right leg, '
-    'solid flat colors, crisp pixel art style, simple bold shapes, '
-    'clear top, trousers and shoes in distinct main colors, '
+    'flat solid colors only, hard crisp pixel edges, blocky geometric shapes, '
+    'no gradients, no shading, no antialiasing, no smooth blending, '
+    '16-bit sandbox voxel game pixel art style, '
+    'top, trousers and shoes in distinct main colors, '
     'one simple accent only, keep the face visible, '
-    'front and back of the outfit both fully designed and detailed, '
-    '3D rendered character preview, '
+    'front and back of the outfit both fully designed, '
+    'texture designed to wrap a 3D blocky Minecraft player model, '
     'NO skin texture atlas, NO UV layout, NO unwrapped texture sheet, '
     'NO flat texture map, no perspective, '
     'plain solid background, no text, no watermark, no logo, '
@@ -31,8 +37,8 @@ const String kSkinPromptSuffix =
 const String kSkinPromptHint =
     '用英文描述你想在游戏里看到的最终效果，例如：blue and silver armored knight, '
     'red cape。写清上衣/裤子/鞋子的主色、只留一个辨识点、背面怎么处理，'
-    '控制在 500 字符内。系统会自动补充「正面站姿、3D 角色预览、部位分明、'
-    '平涂色块、不要展开图」等要求，出图后按皮肤制作方式贴到对应部位。';
+    '控制在 500 字符内。系统会自动补充「正面站姿、MC 像素风、硬边色块、'
+    '无渐变光影、部位分明、不要展开图」等要求，出图后按皮肤制作方式贴到对应部位。';
 
 /// 用户提示词建议上限（ImagineGo 实测：500 字符内模型遵循度最好）。
 const int kSkinPromptMaxChars = 500;
@@ -79,5 +85,7 @@ String buildSkinEditPrompt(String userInput) {
 /// 末尾三项来自 BLOCK 论文：明确排除「展开图/UV 图」，逼模型出 3D 角色预览。
 const String kSkinNegativePrompt =
     'text, watermark, logo, signature, multiple people, group, crowd, '
-    'blurry, realistic photo, complex background, shadow, cropped, close-up, '
+    'blurry, realistic photo, photorealistic, 3D render, CGI, octane render, '
+    'gradient, smooth shading, soft lighting, antialiasing, airbrush, '
+    'complex background, shadow, cropped, close-up, '
     'skin texture atlas, UV layout, unwrapped texture sheet, flat texture map';

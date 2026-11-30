@@ -5,13 +5,15 @@
 /// 不需要理解提示词怎么写、出图怎么拆成皮肤。
 ///
 /// 稳定性来自四点：
-/// 1. 提示词强制「皮肤拆件视角」（正面站姿、头/身/手/腿分明、平涂色块），
+/// 1. 提示词强制「像素 sprite 视角」（正面站姿、头/身/手/腿分明、硬边色块），
 ///    而不是让模型自由画一张写实立绘；
-/// 2. v3 起并入网上验证过的规则：ImagineGo 的「主色上衣/裤子/鞋子 +
-///    单辨识点 + 写明背面 + 500 字符内」、BLOCK 论文的「要 3D 角色预览、
-///    禁止 skin texture atlas / UV layout / unwrapped sheet」；
-/// 3. 出图统一走 skin_craft_service 的 figure 映射，按 UV 贴到对应部位；
-/// 4. 负面词固定排除照片/透视/水印/多人/展开图等会把拆件搞乱的元素。
+/// 2. v4 起修正：v3 的「3D 渲染预览」会出渐变写实图，拆到 UV 上糊成一团；
+///    改为 Minecraft 像素风 + 禁渐变/光影/抗锯齿，并保留「为 3D 方块人物
+///    模型设计贴图」的语义；早期并入 ImagineGo 的主色/单辨识点/背面规则、
+///    BLOCK 论文的禁展开图规则；
+/// 3. 出图统一走 skin_craft_service 的 figure 映射，拆件前先降采样硬边像素化，
+///    再按 UV 贴到对应部位；
+/// 4. 负面词固定排除照片/3D 渲染/渐变光影/水印/多人/展开图等捣乱元素。
 library;
 
 import '../core/skin_prompt.dart';
@@ -47,14 +49,15 @@ class SkinGenPlan {
 /// 内置皮肤生成技能：唯一的生成入口。
 class SkinGenSkill {
   static const String name = '完整角色皮肤';
-  static const String version = 'v3';
+  static const String version = 'v4';
   static const String id = 'mc_skin_figure_$version';
 
   /// 技能说明（生成器界面展示）。
   static const String description =
       '内置技能按社区验证过的规则补全提示词：写清上衣/裤子/鞋子主色、'
-      '只留一个辨识点、正背面都有设计，并要求出 3D 角色预览而非展开图；'
-      '出图后按头/身/手/腿贴到 64×64 皮肤对应部位。';
+      '只留一个辨识点、正背面都有设计，并要求出 Minecraft 像素 sprite '
+      '（硬边色块、无渐变光影）而非写实渲染图或展开图；'
+      '出图后先硬边像素化，再按头/身/手/腿贴到 64×64 皮肤对应部位。';
 
   const SkinGenSkill();
 

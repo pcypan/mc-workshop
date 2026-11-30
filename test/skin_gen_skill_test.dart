@@ -17,7 +17,8 @@ void main() {
     expect(plan.negativePrompt, contains('realistic photo'));
     expect(plan.negativePrompt, contains('skin texture atlas'));
     expect(plan.negativePrompt, contains('UV layout'));
-    expect(plan.prompt, contains('3D rendered character preview'));
+    expect(plan.prompt, contains('Minecraft pixel art character sprite'));
+    expect(plan.prompt, contains('no gradients'));
     expect(plan.mode, SkinCraftMode.figure);
     expect(plan.slim, isFalse);
     expect(plan.skillName, contains(SkinGenSkill.name));

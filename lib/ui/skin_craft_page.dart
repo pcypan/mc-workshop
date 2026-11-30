@@ -85,7 +85,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         ? 'siliconflow'
         : widget.cfg.imageApiProvider;
     _baseCtrl = TextEditingController(text: widget.cfg.imageApiBaseUrl);
-    _t2iCtrl = TextEditingController(text: widget.cfg.imageApiT2iModel);
+    final savedT2i = widget.cfg.imageApiT2iModel.trim();
+    _t2iCtrl = TextEditingController(
+      text: savedT2i.isEmpty ? defaultT2iModelFor(_provider) : savedT2i,
+    );
     _keyCtrl = TextEditingController(text: widget.cfg.imageApiKey);
     final savedExpand = widget.cfg.imageApiExpandModel.trim();
     _expandModel = savedExpand.isEmpty
@@ -823,7 +826,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                               setState(() {
                                 _provider = p.id;
                                 _baseCtrl.text = p.baseUrl;
-                                _t2iCtrl.text = p.t2iModel;
+                                _t2iCtrl.text = defaultT2iModelFor(p.id);
                                 _expandModel = defaultExpandModelFor(p.id);
                               });
                             },
@@ -870,6 +873,19 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                   border: OutlineInputBorder(),
                 ),
               ),
+              const SizedBox(height: 6),
+              Text(
+                '推荐生图模型（优先选指令遵循强、能画平涂色块的）',
+                style: TextStyle(fontSize: 12, color: c.text2),
+              ),
+              const SizedBox(height: 6),
+              _buildT2iModelSelector(c),
+              const SizedBox(height: 6),
+              Text(
+                '像素皮肤效果主要由内置技能 v4 的提示词 + 本地像素化保证，'
+                '换模型只影响角色辨识度和色块干净程度，不必迷信某个模型。',
+                style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+              ),
               const SizedBox(height: 12),
               Text(
                 '角色扩写模型（输入角色名时先用它扩写形象）',
@@ -904,6 +920,65 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 生图模型下拉列表：按当前供应商给推荐（平涂/像素角色友好），可自定义。
+  Widget _buildT2iModelSelector(McColors c) {
+    final options = <T2iModelOption>[
+      ...(kT2iModelOptions[_provider] ?? const <T2iModelOption>[]),
+    ];
+    final typed = _t2iCtrl.text.trim();
+    if (typed.isNotEmpty && !options.any((o) => o.model == typed)) {
+      options.add(T2iModelOption(typed, '自定义：$typed', '使用上面填写的模型名'));
+    }
+    if (options.isEmpty) {
+      options.add(
+        T2iModelOption(
+          defaultT2iModelFor(_provider),
+          '默认（${defaultT2iModelFor(_provider)}）',
+          '当前供应商未配置推荐列表，使用默认模型',
+        ),
+      );
+    }
+    final selected = options.any((o) => o.model == typed)
+        ? typed
+        : options.first.model;
+    return Container(
+      key: const Key('skin_ai_t2i_model'),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border.all(color: c.line2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: DropdownButton<String>(
+        key: ValueKey('t2i_$selected'),
+        value: selected,
+        isExpanded: true,
+        underline: const SizedBox.shrink(),
+        style: TextStyle(fontSize: 12, color: c.text),
+        dropdownColor: c.card,
+        items: [
+          for (final o in options)
+            DropdownMenuItem<String>(
+              value: o.model,
+              child: Tooltip(
+                message: o.note,
+                child: Text(
+                  o.label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: c.text),
+                ),
+              ),
+            ),
+        ],
+        onChanged: _busy
+            ? null
+            : (v) {
+                if (v == null) return;
+                setState(() => _t2iCtrl.text = v);
+              },
+      ),
     );
   }
 

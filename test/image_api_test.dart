@@ -24,6 +24,7 @@ ImageApiConfig _cfg(String provider) {
 }
 
 void main() {
+  t2iModelOptionTests();
   group('ImageApiConfig', () {
     test('预设填充 base/模型，applyPreset 保留 Key', () {
       final c = ImageApiConfig(
@@ -217,6 +218,28 @@ void main() {
         ),
       );
       client.close();
+    });
+  });
+}
+
+/// 生图模型推荐列表：每家都有推荐项，默认与供应商预设一致，未知供应商有兜底。
+void t2iModelOptionTests() {
+  group('生图模型推荐', () {
+    for (final provider in ['siliconflow', 'zhipu', 'dashscope', 'openai']) {
+      test('$provider 有非空推荐列表且默认项为真实模型', () {
+        final opts = kT2iModelOptions[provider]!;
+        expect(opts, isNotEmpty);
+        expect(opts.first.model, isNotEmpty);
+        expect(defaultT2iModelFor(provider), opts.first.model);
+      });
+    }
+    test('默认推荐与供应商预设保持一致', () {
+      for (final preset in kImageApiPresets) {
+        expect(defaultT2iModelFor(preset.id), preset.t2iModel);
+      }
+    });
+    test('未知供应商回退到硅基 Kolors', () {
+      expect(defaultT2iModelFor('custom'), 'Kwai-Kolors/Kolors');
     });
   });
 }

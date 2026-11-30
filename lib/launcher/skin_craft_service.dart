@@ -9,6 +9,7 @@
 /// 全程在本机完成，不联网。输出标准 64×64 RGBA PNG，可直接进皮肤库。
 library;
 
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -34,6 +35,66 @@ extension SkinCraftModeX on SkinCraftMode {
 
 /// 皮肤贴图边长（Java 版 64×64）。
 const int kSkinTextureSize = 64;
+
+/// figure 模式降采样网格：AI 出图先压到 32×32 再硬边放大，消除渐变/抗锯齿。
+const int kFigurePixelGrid = 32;
+
+/// 颜色量化档位（每通道量化到 6 档），把残存渐变压成第一张那种纯色块。
+const int kFigureColorLevels = 6;
+
+/// 把 RGBA 字节按 [levels] 档量化（纯函数，便于单测）。
+void quantizeRgbaInPlace(Uint8List rgba, int levels) {
+  if (levels < 2) return;
+  final step = 255 / (levels - 1);
+  for (var i = 0; i < rgba.length; i += 4) {
+    for (var c = 0; c < 3; c++) {
+      final q = (rgba[i + c] / step).round() * step;
+      rgba[i + c] = q.round().clamp(0, 255);
+    }
+  }
+}
+
+/// AI 出图 → 硬边像素图：降采样 [kFigurePixelGrid] + 颜色量化 + 硬边放大回 64。
+Future<ui.Image> _pixelateForFigure(ui.Image src) async {
+  const grid = kFigurePixelGrid;
+  final rec = ui.PictureRecorder();
+  final canvas = ui.Canvas(rec);
+  canvas.drawImageRect(
+    src,
+    ui.Rect.fromLTWH(0, 0, src.width.toDouble(), src.height.toDouble()),
+    ui.Rect.fromLTWH(0, 0, grid.toDouble(), grid.toDouble()),
+    ui.Paint()..filterQuality = ui.FilterQuality.medium,
+  );
+  final small = await rec.endRecording().toImage(grid, grid);
+  final data = await small.toByteData(format: ui.ImageByteFormat.rawRgba);
+  if (data == null) return src;
+  final rgba = Uint8List.fromList(data.buffer.asUint8List());
+  quantizeRgbaInPlace(rgba, kFigureColorLevels);
+  // 当前 Flutter 版本的 decodeImageFromPixels 是 callback 风格，用 Completer 桥接。
+  final completer = Completer<ui.Image>();
+  ui.decodeImageFromPixels(
+    rgba,
+    grid,
+    grid,
+    ui.PixelFormat.rgba8888,
+    completer.complete,
+  );
+  final quantized = await completer.future;
+  final outRec = ui.PictureRecorder();
+  final outCanvas = ui.Canvas(outRec);
+  outCanvas.drawImageRect(
+    quantized,
+    ui.Rect.fromLTWH(0, 0, grid.toDouble(), grid.toDouble()),
+    ui.Rect.fromLTWH(
+      0,
+      0,
+      kSkinTextureSize.toDouble(),
+      kSkinTextureSize.toDouble(),
+    ),
+    ui.Paint()..filterQuality = ui.FilterQuality.none,
+  );
+  return outRec.endRecording().toImage(kSkinTextureSize, kSkinTextureSize);
+}
 
 /// 居中裁剪坐标（纯函数，便于单测）。
 ({double x, double y, double side}) craftCoverCrop(int width, int height) {
@@ -104,7 +165,9 @@ Future<Uint8List> craftSkinFromImage(
             kSkinTextureSize,
             kSkinTextureSize,
           );
-      _paintFigureSkin(canvas, work);
+      // v4：先硬边像素化（降采样+量化），再拆件，避免写实渐变糊在 UV 上。
+      final pixelWork = await _pixelateForFigure(work);
+      _paintFigureSkin(canvas, pixelWork);
   }
 
   final picture = recorder.endRecording();
@@ -124,7 +187,7 @@ void _paintFigureSkin(ui.Canvas canvas, ui.Image src) {
       src,
       ui.Rect.fromLTWH(sx.toDouble(), sy.toDouble(), sw.toDouble(), sh.toDouble()),
       ui.Rect.fromLTWH(dx.toDouble(), dy.toDouble(), dw.toDouble(), dh.toDouble()),
-      ui.Paint()..filterQuality = ui.FilterQuality.medium,
+      ui.Paint()..filterQuality = ui.FilterQuality.none,
     );
   }
 

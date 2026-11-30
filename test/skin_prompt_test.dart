@@ -13,12 +13,16 @@ void main() {
     expect(p, contains('no watermark'));
   });
 
-  test('社区规则：写明主色衣物/单点缀/脸可见 + 3D 预览禁展开图', () {
+  test('v4 像素风：硬边色块/无渐变，3D 只指方块人物模型，禁展开图', () {
     final p = buildSkinPrompt('a forest ranger');
-    expect(p, contains('clear top, trousers and shoes in distinct main colors'));
+    expect(p, contains('top, trousers and shoes in distinct main colors'));
     expect(p, contains('one simple accent only'));
     expect(p, contains('keep the face visible'));
-    expect(p, contains('3D rendered character preview'));
+    expect(p, contains('Minecraft pixel art character sprite'));
+    expect(p, contains('flat solid colors only, hard crisp pixel edges'));
+    expect(p, contains('no gradients'));
+    expect(p, contains('3D blocky Minecraft player model'));
+    expect(p, isNot(contains('3D rendered character preview')));
     expect(p, contains('NO skin texture atlas'));
     expect(p, contains('NO UV layout'));
   });
@@ -65,5 +69,9 @@ void main() {
     expect(kSkinNegativePrompt, contains('watermark'));
     expect(kSkinNegativePrompt, contains('multiple people'));
     expect(kSkinNegativePrompt, contains('blurry'));
+    expect(kSkinNegativePrompt, contains('gradient'));
+    expect(kSkinNegativePrompt, contains('3D render'));
+    expect(kSkinNegativePrompt, contains('antialiasing'));
+    expect(kSkinNegativePrompt, contains('UV layout'));
   });
 }
