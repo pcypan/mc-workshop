@@ -37,6 +37,48 @@ void main() {
     expect(() => validateSkinPng(ascii.encode('hello')), throwsFormatException);
   });
 
+  test('validateCapePng 仅接受 64×32', () {
+    validateCapePng(fakePng(w: 64, h: 32)); // 合法尺寸不抛异常
+    expect(() => validateCapePng(fakePng(w: 64, h: 64)), throwsFormatException);
+    expect(() => validateCapePng(ascii.encode('nope')), throwsFormatException);
+  });
+
+  test('buildTexturesJson 有 capeHash 时下发 CAPE.url', () {
+    final noCape = jsonDecode(buildTexturesJson(
+      skinHash: 'a' * 64,
+      apiRoot: 'http://127.0.0.1:1234',
+    )) as Map<String, dynamic>;
+    expect((noCape['textures'] as Map).containsKey('CAPE'), isFalse);
+
+    final withCape = jsonDecode(buildTexturesJson(
+      skinHash: 'a' * 64,
+      apiRoot: 'http://127.0.0.1:1234',
+      capeHash: 'b' * 64,
+    )) as Map<String, dynamic>;
+    final tex = withCape['textures'] as Map<String, dynamic>;
+    expect(tex['CAPE']['url'], 'http://127.0.0.1:1234/textures/${'b' * 64}');
+    expect(tex['SKIN']['url'], 'http://127.0.0.1:1234/textures/${'a' * 64}');
+  });
+
+  test('SkinLibrary 导入带披风后随皮肤落盘，删除时一并清理', () async {
+    final dir = Directory.systemTemp.createTempSync('capelib_test');
+    final lib = SkinLibrary(dir.path);
+    await lib.load();
+    final entry = await lib.importBytes(
+      fakePng(),
+      name: 'superman',
+      capeBytes: fakePng(w: 64, h: 32),
+    );
+    expect(entry.capeFileName, isNotEmpty);
+    expect(File('${dir.path}${Platform.pathSeparator}${entry.capeFileName}')
+        .existsSync(), isTrue);
+    await lib.setCurrent(entry.id);
+    await lib.delete(entry.id);
+    expect(File('${dir.path}${Platform.pathSeparator}${entry.capeFileName}')
+        .existsSync(), isFalse);
+    dir.deleteSync(recursive: true);
+  });
+
   test('signTextures 生成的签名能被内置公钥用 SHA1withRSA 验过', () {
     final value = base64.encode(utf8.encode('{"textures":{}}'));
     final sig = signTextures(value);

@@ -15,15 +15,18 @@ import '../core/skin_recipe.dart';
 
 /// 64×64 RGBA 像素缓冲，支持硬边填色（无抗锯齿）。
 class PixelBuffer {
-  PixelBuffer([this.size = 64])
-      : _data = Uint8List(size * size * 4);
+  /// [size] 为宽度；披风用 64×32 时传 [height] = 32，皮肤用默认 64×64。
+  PixelBuffer([this.size = 64, int? height])
+      : height = height ?? size,
+        _data = Uint8List(size * (height ?? size) * 4);
 
   final int size;
+  final int height;
   final Uint8List _data;
 
   /// 写一个像素（越界忽略）。
   void set(int x, int y, ui.Color color) {
-    if (x < 0 || y < 0 || x >= size || y >= size) return;
+    if (x < 0 || y < 0 || x >= size || y >= height) return;
     final i = (y * size + x) * 4;
     final v = color.toARGB32();
     _data[i] = (v >> 16) & 0xFF;
@@ -62,7 +65,7 @@ class PixelBuffer {
     ui.decodeImageFromPixels(
       _data,
       size,
-      size,
+      height,
       ui.PixelFormat.rgba8888,
       completer.complete,
     );
@@ -186,6 +189,92 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
     _faces('rightLeg').fillAll(b, pants);
     _faces('leftLeg').fillAll(b, pants);
   }
+
+  // —— 眼镜（头部外层，只画镜框，镜片留空露出内层眼睛）——
+  final glasses = r.color(o.glasses);
+  if (glasses != null && o.glasses != 'none') {
+    final f = _faces('head');
+    final style = o.glassesStyle;
+    if (style == 'visor') {
+      // 护目镜：正面一条 8×3 横带，中间两行挖空露出眼睛。
+      b.fill(f.frontX, f.sideY + 2, f.w, 3, glasses);
+      _clearRect(b, f.frontX + 1, f.sideY + 3, 2, 1);
+      _clearRect(b, f.frontX + 5, f.sideY + 3, 2, 1);
+      b.fill(f.x, f.sideY + 3, f.d, 1, glasses);
+      b.fill(f.leftX, f.sideY + 3, f.d, 1, glasses);
+    } else {
+      // round/square：双眼各一个 3×3 镜框，中心 1×1 挖空露出内层眼睛。
+      for (final ex in [1, 5]) {
+        final gx = f.frontX + ex - 1;
+        final gy = f.sideY + 3;
+        b.fill(gx, gy, 3, 1, glasses); // 上沿
+        b.fill(gx, gy + 2, 3, 1, glasses); // 下沿
+        b.set(gx, gy + 1, glasses);
+        b.set(gx + 2, gy + 1, glasses);
+        if (style == 'square') {
+          // 方框：上下沿补满，中心 1×1 挖空。
+          _clearRect(b, gx + 1, gy + 1, 1, 1);
+        }
+      }
+      b.fill(f.frontX + 3, f.sideY + 4, 2, 1, glasses); // 鼻梁
+      b.fill(f.x, f.sideY + 4, f.d, 1, glasses); // 镜腿
+      b.fill(f.leftX, f.sideY + 4, f.d, 1, glasses);
+    }
+  }
+
+  // —— 袖口（双臂外层末端一圈）——
+  final cuffs = r.color(o.cuffs);
+  if (cuffs != null && o.cuffs != 'none') {
+    for (final key in ['rightArm', 'leftArm']) {
+      final f = _faces(key);
+      b.fill(f.frontX, f.sideY + f.h - 2, f.w, 2, cuffs);
+      b.fill(f.backX, f.sideY + f.h - 2, f.w, 2, cuffs);
+      b.fill(f.x, f.sideY + f.h - 2, f.d, 2, cuffs);
+      b.fill(f.leftX, f.sideY + f.h - 2, f.d, 2, cuffs);
+    }
+  }
+}
+
+/// 按配方绘制一张 64×32 披风 PNG（Java 版披风纹理）。
+///
+/// 披风模型 10×16×1，纹理只用到左上角 22×17 区域：
+/// outside (12,1) 10×16（别人看到的面）、inside (1,1) 10×16、
+/// top (1,0) 10×1、bottom (11,0) 10×1、左右各 1×16 边条。
+/// 其余像素保持全透明——这是原版披风模板的实际布局。
+Future<Uint8List> paintCape(SkinRecipe r) async {
+  final c = r.cape;
+  final b = PixelBuffer(64, 32);
+  final base = r.color(c.base) ?? const ui.Color(0xFFC4182C);
+  final trim = r.color(c.trim) ?? const ui.Color(0xFF141418);
+  final emblem = r.color(c.emblem);
+
+  // 两个大面（外面 + 内面）。
+  for (final x0 in [1, 12]) {
+    b.fill(x0, 1, 10, 16, base);
+  }
+  // 四条边条。
+  b.fill(1, 0, 10, 1, trim);
+  b.fill(11, 0, 10, 1, trim);
+  b.fill(0, 1, 1, 16, trim);
+  b.fill(11, 1, 1, 16, trim);
+
+  // 图案：只画在 outside 面（x 12..21），因为只有这面别人看得见。
+  if (c.style == 'border' || c.style == 'emblem') {
+    for (var i = 0; i < 10; i++) {
+      b.set(12 + i, 1, trim);
+      b.set(12 + i, 16, trim);
+    }
+  }
+  if (c.style == 'emblem' && emblem != null) {
+    // 中央 4×5 菱形徽记（超人 S 那种居中标识的抽象版）。
+    for (var row = 0; row < 5; row++) {
+      final half = row == 0 || row == 4 ? 0 : (row == 1 || row == 3 ? 1 : 2);
+      for (var col = 2 - half; col <= 2 + half; col++) {
+        b.set(12 + col, 6 + row, emblem);
+      }
+    }
+  }
+  return b.toPng();
 }
 
 /// 把一块矩形擦成全透明（用于头盔挖眼睛窗口）。

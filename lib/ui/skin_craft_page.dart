@@ -55,6 +55,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   Uint8List? _sourceImage; // 图片制作模式选的本地图片
   Uint8List? _aiImage; // AI 生成的原图
   Uint8List? _skinPng; // 最终 64×64 皮肤贴图
+  Uint8List? _capePng; // 可选 64×32 披风贴图
   String? _skinCacheKey; // 每次生成换新 key，确保 SkinFigure 刷新缓存
   SkinCraftMode _mode = SkinCraftMode.cover;
   CharacterGender _gender = CharacterGender.male;
@@ -238,6 +239,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       _expandedPrompt = '';
       _aiImage = null;
       _skinPng = null;
+      _capePng = null;
       _skinCacheKey = null;
     });
 
@@ -254,7 +256,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         slim: slim,
       );
       if (!mounted) return;
-      _advanceProgress(0.55, '配方已生成，正在按 UV 精确绘制 64×64 皮肤…');
+      _advanceProgress(0.55, '配方已生成，正在按 UV 精确绘制皮肤…');
       widget.onLog('皮肤配方：${recipe.name}（${recipe.palette.length} 色调色板）');
       final png = await paintPixelSkin(recipe);
       if (!mounted) return;
@@ -262,6 +264,13 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       if (_skinPng == null) {
         _clearProgress();
         return;
+      }
+      // 角色带披风时按配方画 64×32 披风贴图，随皮肤一起保存、下发。
+      if (recipe.cape.enabled) {
+        _advanceProgress(0.75, '角色带披风，正在绘制 64×32 披风贴图…');
+        final capePng = await paintCape(recipe);
+        if (mounted) setState(() => _capePng = capePng);
+        widget.onLog('已为该角色生成披风（${recipe.cape.style}），进游戏自动穿戴。');
       }
       _advanceProgress(1, '生成完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型');
       widget.onLog('${recipe.name} 按 UV 精确绘制完成，硬边色块可直接进游戏。');
@@ -375,11 +384,13 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         name: name,
         model: _gender.expectedModel,
         source: 'craft',
+        capeBytes: _capePng,
       );
       await lib.setCurrent(entry.id);
       widget.onLog(
         '已制作并启用皮肤：$name（${_gender.label}性 / '
-        '${_gender.expectedModel.label}，下次启动生效）',
+        '${_gender.expectedModel.label}${_capePng != null ? ' / 含披风' : ''}，'
+        '下次启动生效）',
       );
       widget.onSaved();
       if (mounted) Navigator.of(context).pop();
@@ -1147,6 +1158,30 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                     filterQuality: FilterQuality.none,
                   ),
           ),
+          if (_capePng != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              '披风贴图（64×32 · 进游戏自动穿戴）',
+              style: TextStyle(fontSize: 12, color: c.muted),
+            ),
+            const SizedBox(height: 6),
+            Container(
+              width: 160,
+              height: 80,
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: c.card2,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: c.line2),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Image.memory(
+                _capePng!,
+                fit: BoxFit.contain,
+                filterQuality: FilterQuality.none,
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           Text(
             '预览为本地渲染，进游戏后光照与模型细节略有差异。',

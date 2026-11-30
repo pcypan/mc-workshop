@@ -66,7 +66,8 @@ Here is the skin recipe:
     test('解析外层配件字段', () {
       final r = parseRecipeResponse('''
       {"outer":{"hat":"dark","hatStyle":"hair","hatTrim":"accent",
-                "jacket":"base","sleeves":"accent","pants":"none"}}
+                "jacket":"base","sleeves":"accent","pants":"none",
+                "glasses":"trim","glassesStyle":"round","cuffs":"accent"}}
       ''');
       expect(r.outer.hat, 'dark');
       expect(r.outer.hatStyle, 'hair');
@@ -74,6 +75,31 @@ Here is the skin recipe:
       expect(r.outer.jacket, 'base');
       expect(r.outer.sleeves, 'accent');
       expect(r.outer.pants, 'none');
+      expect(r.outer.glasses, 'trim');
+      expect(r.outer.glassesStyle, 'round');
+      expect(r.outer.cuffs, 'accent');
+    });
+
+    test('眼镜/袖口缺字段默认 none（旧配方兼容）', () {
+      final r = parseRecipeResponse('{"name":"old"}');
+      expect(r.outer.glasses, 'none');
+      expect(r.outer.glassesStyle, 'round');
+      expect(r.outer.cuffs, 'none');
+    });
+
+    test('披风配方：默认关闭，支持布尔与字符串 enabled', () {
+      final none = parseRecipeResponse('{"name":"x"}');
+      expect(none.cape.enabled, isFalse);
+      final cape = parseRecipeResponse('''
+      {"cape":{"enabled":true,"base":"accent","trim":"trim",
+               "emblem":"glow","style":"emblem"}}
+      ''');
+      expect(cape.cape.enabled, isTrue);
+      expect(cape.cape.base, 'accent');
+      expect(cape.cape.emblem, 'glow');
+      expect(cape.cape.style, 'emblem');
+      final str = parseRecipeResponse('{"cape":{"enabled":"yes"}}');
+      expect(str.cape.enabled, isTrue);
     });
   });
 
@@ -227,6 +253,57 @@ Here is the skin recipe:
       expect(hex(24, 25), '#C8CCD4');
     });
 
+    test('眼镜按外层头 UV 落位，镜片中心透明露出眼睛', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"base":"#C8CCD4","trim":"#141418","eye":"#F5D547"},
+        "head": {"base":"base","crest":"none","foreheadGem":"none",
+                 "eyeStyle":"oval","eye":"eye","jaw":"dark"},
+        "outer": {"glasses":"trim","glassesStyle":"square"}
+      }
+      ''');
+      final png = await paintPixelSkin(r);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      String hex(int x, int y) {
+        final i = (y * 64 + x) * 4;
+        return '#${px[i].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 1].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
+      }
+      int alpha(int x, int y) => px[(y * 64 + x) * 4 + 3];
+      // 外层头正面 (40,8)：眼镜上沿 (40,11) 应为深色镜框。
+      expect(hex(40, 11), '#141418');
+      // 镜片中心挖空，呈透明（露出内层眼睛由 3D 渲染处理）。
+      expect(alpha(41, 12), 0);
+    });
+
+    test('袖口画在双臂外层末端', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"base":"#C8CCD4","accent":"#C4182C"},
+        "outer": {"sleeves":"base","cuffs":"accent"}
+      }
+      ''');
+      final png = await paintPixelSkin(r);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      String hex(int x, int y) {
+        final i = (y * 64 + x) * 4;
+        return '#${px[i].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 1].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
+      }
+      // 右臂外层正面 (44,36) h12，末端两行 y=46,47 应为红色袖口。
+      expect(hex(46, 46), '#C4182C');
+      // 袖子上部 (46,40) 仍是银色。
+      expect(hex(46, 40), '#C8CCD4');
+    });
+
     test('不同配方产生不同 PNG（模型配色确实生效）', () async {
       final red = await paintPixelSkin(parseRecipeResponse(
         '{"palette":{"base":"#FF0000"}}',
@@ -235,6 +312,68 @@ Here is the skin recipe:
         '{"palette":{"base":"#0000FF"}}',
       ));
       expect(red, isNot(equals(blue)));
+    });
+  });
+
+  group('paintCape', () {
+    test('输出合法 64×32 PNG，outside 面在 (12,1)', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"accent":"#C4182C","trim":"#141418","glow":"#3EC6FF"},
+        "cape": {"enabled":true,"base":"accent","trim":"trim",
+                 "emblem":"glow","style":"plain"}
+      }
+      ''');
+      final png = await paintCape(r);
+      expect(png.sublist(0, 8), equals([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]));
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      expect(frame.image.width, 64);
+      expect(frame.image.height, 32);
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      String hex(int x, int y) {
+        final i = (y * 64 + x) * 4;
+        return '#${px[i].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 1].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
+      }
+      int alpha(int x, int y) => px[(y * 64 + x) * 4 + 3];
+      // outside 面 (12,1) 10×16 主色。
+      expect(hex(15, 5), '#C4182C');
+      // inside 面 (1,1) 同样主色。
+      expect(hex(5, 5), '#C4182C');
+      // 顶部边条 (1,0) 描边色。
+      expect(hex(5, 0), '#141418');
+      // 底部边条 (11,0) 描边色。
+      expect(hex(15, 0), '#141418');
+      // 64×32 右下角未使用区域保持透明。
+      expect(alpha(63, 31), 0);
+    });
+
+    test('emblem 样式在 outside 背面画中央徽记', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"accent":"#3C6EC6","trim":"#C4182C","glow":"#FFD700"},
+        "cape": {"enabled":true,"base":"accent","trim":"trim",
+                 "emblem":"glow","style":"emblem"}
+      }
+      ''');
+      final png = await paintCape(r);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      String hex(int x, int y) {
+        final i = (y * 64 + x) * 4;
+        return '#${px[i].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 1].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
+      }
+      // outside 中央 (12+2,8) 附近应有金色徽记。
+      expect(hex(14, 8), '#FFD700');
+      // 徽记外 (20,12) 仍是蓝色主色（在 outside 面 12..21 / 1..16 内）。
+      expect(hex(20, 12), '#3C6EC6');
     });
   });
 }

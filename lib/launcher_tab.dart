@@ -1447,10 +1447,12 @@ class LauncherTabState extends State<LauncherTab> {
           '角色为 ${gender.label}，将使用默认皮肤 ${gender.defaultSkinName} 进入游戏。',
         );
       }
-      // 男 + 未选皮肤：游戏内建就是 Steve，保持原行为不注入 agent；
-      // 女 或 选了皮肤：必须注入，才能把 Alex / 自定义皮肤交给游戏。
-      final needsSkinInjection =
-          gender == CharacterGender.female || skinLib.current != null;
+      // 男 + 未选皮肤 + 无披风：游戏内建就是 Steve，保持原行为不注入 agent；
+      // 女 / 选了皮肤 / 生效皮肤带披风：必须注入，才能把 Alex / 自定义皮肤
+      // 或 CAPE.url 交给游戏。
+      final needsSkinInjection = gender == CharacterGender.female ||
+          skinLib.current != null ||
+          (effectiveSkin.capeBytes?.isNotEmpty ?? false);
       if (needsSkinInjection) {
         try {
           setState(() => _prepMsg = '准备离线皮肤…');

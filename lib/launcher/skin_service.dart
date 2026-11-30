@@ -72,11 +72,15 @@ class EffectiveSkin {
   final SkinModel model;
   final bool mismatch;
 
+  /// 随皮肤一起生效的披风 PNG 字节（64×32）；为空表示没有披风。
+  final List<int>? capeBytes;
+
   const EffectiveSkin({
     this.entry,
     required this.bytes,
     required this.model,
     this.mismatch = false,
+    this.capeBytes,
   });
 
   bool get isDefault => entry == null;
@@ -104,10 +108,18 @@ EffectiveSkin resolveEffectiveSkin(
   final file = currentPath.isEmpty ? null : File(currentPath);
   final readable = file != null && file.existsSync();
   if (current.model == expected && readable) {
+    // 披风是随皮肤一起的可选 PNG；文件丢失只降级为无披风，不影响皮肤本身。
+    List<int>? capeBytes;
+    final capeName = current.capeFileName;
+    if (capeName.isNotEmpty) {
+      final capeFile = File('${file.parent.path}${Platform.pathSeparator}$capeName');
+      if (capeFile.existsSync()) capeBytes = capeFile.readAsBytesSync();
+    }
     return EffectiveSkin(
       entry: current,
       bytes: file.readAsBytesSync(),
       model: current.model,
+      capeBytes: capeBytes,
     );
   }
   // 不一致（或选中的文件已丢失）：回退到角色性别对应的默认皮肤。
@@ -142,12 +154,16 @@ class SkinEntry {
   final SkinModel model;
   final String source;
 
+  /// 随皮肤一起保存的披风 PNG 文件名（空串表示无披风）。
+  final String capeFileName;
+
   const SkinEntry({
     required this.id,
     required this.name,
     required this.fileName,
     required this.model,
     this.source = 'local',
+    this.capeFileName = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -156,6 +172,7 @@ class SkinEntry {
         'fileName': fileName,
         'model': model.wire,
         'source': source,
+        'capeFileName': capeFileName,
       };
 
   factory SkinEntry.fromJson(Map<String, dynamic> j) => SkinEntry(
@@ -164,6 +181,7 @@ class SkinEntry {
         fileName: (j['fileName'] as String?) ?? '',
         model: SkinModelX.fromWire(j['model'] as String?),
         source: (j['source'] as String?) ?? 'local',
+        capeFileName: (j['capeFileName'] as String?) ?? '',
       );
 }
 
@@ -191,6 +209,24 @@ SkinPngInfo validateSkinPng(
     throw FormatException('皮肤尺寸必须是 64×32 / 64×64 / 64×128，当前是 $w×$h');
   }
   return info;
+}
+
+/// 校验披风 PNG：必须 64×32（Java 版披风纹理尺寸）。
+void validateCapePng(List<int> bytes) {
+  const sig = <int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+  if (bytes.length < 24) throw const FormatException('披风文件过小');
+  for (var i = 0; i < sig.length; i++) {
+    if (bytes[i] != sig[i]) throw const FormatException('披风不是 PNG 文件');
+  }
+  if (ascii.decode(bytes.sublist(12, 16)) != 'IHDR') {
+    throw const FormatException('披风 PNG 缺少 IHDR 块');
+  }
+  final data = ByteData.sublistView(Uint8List.fromList(bytes));
+  final w = data.getUint32(16, Endian.big);
+  final h = data.getUint32(20, Endian.big);
+  if (w != 64 || h != 32) {
+    throw FormatException('披风尺寸必须是 64×32，当前是 $w×$h');
+  }
 }
 
 /// 从字节构造 Yggdrasil profile 响应里的 textures property（未签名 value）。
@@ -342,23 +378,40 @@ class SkinLibrary {
   }
 
   /// 校验并导入一张皮肤 PNG。返回新条目。
+  ///
+  /// [capeBytes] 是可选的 64×32 披风 PNG，会与皮肤同目录保存，并在 Yggdrasil
+  /// profile 里下发 CAPE.url。传入非法披风字节时忽略（不影响皮肤导入）。
   Future<SkinEntry> importBytes(
     List<int> bytes, {
     required String name,
     SkinModel model = SkinModel.classic,
     String source = 'local',
+    List<int>? capeBytes,
   }) async {
     final info = validateSkinPng(bytes, preferredModel: model);
     final base = '${_slug(name)}.png';
     final fileName = _uniqueName(base);
     final dir = Directory(rootDir)..createSync(recursive: true);
     await File('${dir.path}${Platform.pathSeparator}$fileName').writeAsBytes(bytes);
+    // 披风改名与皮肤同名（_<skinBase>_cape.png），随皮肤一起落盘。
+    var capeFileName = '';
+    if (capeBytes != null && capeBytes.isNotEmpty) {
+      try {
+        validateCapePng(capeBytes);
+        capeFileName = '${fileName.replaceAll('.png', '')}_cape.png';
+        await File('${dir.path}${Platform.pathSeparator}$capeFileName')
+            .writeAsBytes(capeBytes);
+      } catch (_) {
+        capeFileName = '';
+      }
+    }
     final entry = SkinEntry(
       id: skinHash(bytes),
       name: name.trim().isEmpty ? base : name.trim(),
       fileName: fileName,
       model: info.model,
       source: source,
+      capeFileName: capeFileName,
     );
     _entries[entry.id] = entry;
     await _save();
@@ -400,6 +453,11 @@ class SkinLibrary {
     await _save();
     final f = File('$rootDir${Platform.pathSeparator}${entry.fileName}');
     if (f.existsSync()) await f.delete();
+    if (entry.capeFileName.isNotEmpty) {
+      final capeFile =
+          File('$rootDir${Platform.pathSeparator}${entry.capeFileName}');
+      if (capeFile.existsSync()) await capeFile.delete();
+    }
     return entry.fileName;
   }
 
@@ -489,8 +547,18 @@ class LocalYggdrasilServer {
         // 这样「选女用 Alex 皮肤」才生效（游戏内建默认是 Steve）。
         final eff = _effective();
         final hash = skinHash(eff.bytes);
+        // 有披风时按内容哈希生成 CAPE.url，与皮肤走同一个 /textures 路由。
+        final cape = eff.capeBytes;
+        final capeHashValue = cape != null && cape.isNotEmpty
+            ? skinHash(cape)
+            : null;
         final value = base64.encode(utf8.encode(
-          buildTexturesJson(skinHash: hash, apiRoot: root, model: eff.model),
+          buildTexturesJson(
+            skinHash: hash,
+            apiRoot: root,
+            model: eff.model,
+            capeHash: capeHashValue,
+          ),
         ));
         await _respond(req, buildProfileJson(
           username: username,
@@ -503,14 +571,24 @@ class LocalYggdrasilServer {
       if (texMatch != null) {
         final hash = texMatch.group(1)!;
         final eff = _effective();
-        if (skinHash(eff.bytes) != hash) {
+        // 同时接受皮肤哈希与披风哈希；命中哪个就返回哪张 PNG。
+        List<int>? payload;
+        if (skinHash(eff.bytes) == hash) {
+          payload = eff.bytes;
+        } else {
+          final cape = eff.capeBytes;
+          if (cape != null && cape.isNotEmpty && skinHash(cape) == hash) {
+            payload = cape;
+          }
+        }
+        if (payload == null) {
           await _respond(req, '{}', status: HttpStatus.notFound);
           return;
         }
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.contentType = ContentType.parse('image/png');
         req.response.headers.add('Cache-Control', 'no-store');
-        req.response.add(eff.bytes);
+        req.response.add(payload);
         await req.response.close();
         return;
       }

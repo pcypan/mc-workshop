@@ -232,7 +232,7 @@ class RecipeLegs {
       };
 }
 
-/// 外层（overlay）配件配置：帽子/头发、夹克、袖子、裤腿。
+/// 外层（overlay）配件配置：帽子/头发、夹克、袖子、裤腿、眼镜、袖口。
 ///
 /// Minecraft 64×64 皮肤有内外两层：外层比内层略大一圈，专门放帽子、头发、
 /// 眼镜、外套这些立体配件；没画的地方保持透明，露出内层。这里用色名引用
@@ -245,6 +245,9 @@ class RecipeOuter {
     this.jacket = 'none',
     this.sleeves = 'none',
     this.pants = 'none',
+    this.glasses = 'none',
+    this.glassesStyle = 'round',
+    this.cuffs = 'none',
   });
 
   /// 帽子/头发主色；'none' 表示不戴帽子。
@@ -265,6 +268,15 @@ class RecipeOuter {
   /// 裤腿（双腿外层）色；'none' 无。
   final String pants;
 
+  /// 眼镜颜色；'none' 表示不戴眼镜。
+  final String glasses;
+
+  /// 眼镜造型：round（圆框）/ square（方框）/ visor（护目镜）
+  final String glassesStyle;
+
+  /// 袖口（双臂外层末端一圈）色；'none' 无。
+  final String cuffs;
+
   factory RecipeOuter.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
@@ -277,6 +289,9 @@ class RecipeOuter {
       jacket: s('jacket', 'none'),
       sleeves: s('sleeves', 'none'),
       pants: s('pants', 'none'),
+      glasses: s('glasses', 'none'),
+      glassesStyle: s('glassesStyle', 'round'),
+      cuffs: s('cuffs', 'none'),
     );
   }
 
@@ -287,6 +302,70 @@ class RecipeOuter {
         'jacket': jacket,
         'sleeves': sleeves,
         'pants': pants,
+        'glasses': glasses,
+        'glassesStyle': glassesStyle,
+        'cuffs': cuffs,
+      };
+}
+
+/// 披风配方：披风是独立 64×32 PNG，不走皮肤 UV，通过 Yggdrasil textures 的
+/// CAPE.url 下发。这里给绘制器提供配色与图案参数。
+class RecipeCape {
+  const RecipeCape({
+    this.enabled = false,
+    this.base = 'accent',
+    this.trim = 'trim',
+    this.emblem = 'none',
+    this.style = 'plain',
+  });
+
+  /// 是否有披风；false 时不生成披风 PNG，也不下发 CAPE.url。
+  final bool enabled;
+
+  /// 披风主色（色名或 #RRGGBB）。
+  final String base;
+
+  /// 边缘/内衬色。
+  final String trim;
+
+  /// 背部中央图案色；'none' 无。
+  final String emblem;
+
+  /// 图案样式：plain（纯色）/ border（描边）/ emblem（中央徽记）
+  final String style;
+
+  factory RecipeCape.fromJson(Map<String, dynamic>? d) {
+    if (d == null) return const RecipeCape();
+    bool b(String k, bool def) => d[k] is bool ? d[k] as bool : def;
+    String s(String k, String def) => d[k] is String && (d[k] as String).isNotEmpty
+        ? d[k] as String
+        : def;
+    // 模型也可能把 enabled 写成 "true"/"yes"，宽松处理。
+    if (d['enabled'] is String) {
+      final v = (d['enabled'] as String).toLowerCase();
+      return RecipeCape(
+        enabled: v == 'true' || v == 'yes' || v == '1',
+        base: s('base', 'accent'),
+        trim: s('trim', 'trim'),
+        emblem: s('emblem', 'none'),
+        style: s('style', 'plain'),
+      );
+    }
+    return RecipeCape(
+      enabled: b('enabled', false),
+      base: s('base', 'accent'),
+      trim: s('trim', 'trim'),
+      emblem: s('emblem', 'none'),
+      style: s('style', 'plain'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'base': base,
+        'trim': trim,
+        'emblem': emblem,
+        'style': style,
       };
 }
 
@@ -300,6 +379,7 @@ class SkinRecipe {
     this.arms = const RecipeArms(),
     this.legs = const RecipeLegs(),
     this.outer = const RecipeOuter(),
+    this.cape = const RecipeCape(),
   });
 
   final String name;
@@ -309,8 +389,11 @@ class SkinRecipe {
   final RecipeArms arms;
   final RecipeLegs legs;
 
-  /// 外层配件（帽子/外套等）；缺省为空配置，保证旧配方完全兼容。
+  /// 外层配件（帽子/外套/眼镜等）；缺省为空配置，保证旧配方完全兼容。
   final RecipeOuter outer;
+
+  /// 披风（独立 64×32 PNG）；缺省关闭，保证旧配方完全兼容。
+  final RecipeCape cape;
 
   /// 取色名对应的 Color；'none' 或未知返回 null（表示不画该零件）。
   Color? color(String name) {
@@ -341,6 +424,7 @@ class SkinRecipe {
       arms: RecipeArms.fromJson(section('arms')),
       legs: RecipeLegs.fromJson(section('legs')),
       outer: RecipeOuter.fromJson(section('outer')),
+      cape: RecipeCape.fromJson(section('cape')),
     );
   }
 
@@ -352,6 +436,7 @@ class SkinRecipe {
         'arms': arms.toJson(),
         'legs': legs.toJson(),
         'outer': outer.toJson(),
+        'cape': cape.toJson(),
       };
 }
 
