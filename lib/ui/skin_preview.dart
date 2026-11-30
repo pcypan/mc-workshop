@@ -41,7 +41,9 @@ List<SkinFigurePart> skinFigureParts({
   required bool back,
   required bool slim,
   bool legacy32 = false,
+  bool outer = false,
 }) {
+  if (outer) return _outerFigureParts(back: back, slim: slim);
   final parts = <SkinFigurePart>[];
 
   void part(int sx, int sy, int sw, int sh, double dxPx, double dyPx) {
@@ -95,6 +97,48 @@ List<SkinFigurePart> skinFigureParts({
   return parts;
 }
 
+/// 外层（帽子/头发/夹克/袖子/裤腿）的 UV 分区。
+///
+/// 外层块起点：头 x+32、身 y+16、右臂/腿 y+16、左臂 x+16、左腿 x-16。
+/// 绘制时叠在内层之上、四边各外扩约半个像素（这里放大到 6 逻辑像素/单位，
+/// 内层 5），透明像素自动露出内层——与游戏里外层模型的行为一致。
+List<SkinFigurePart> _outerFigureParts({required bool back, required bool slim}) {
+  final parts = <SkinFigurePart>[];
+  void part(int sx, int sy, int sw, int sh, double dxPx, double dyPx) {
+    parts.add(SkinFigurePart(
+      sx.toDouble(), sy.toDouble(), sw.toDouble(), sh.toDouble(), dxPx, dyPx));
+  }
+
+  // 头外层：右(32,8) 正(40,8) 左(48,8) 背(56,8)，顶(40,0) 底(48,0)。
+  part(back ? 56 : 40, 8, 8, 8, 19.5, -0.5);
+
+  // 身外层：右(16,36) 正(20,36) 左(28,36) 背(32,36)。
+  part(back ? 32 : 20, 36, 8, 12, 19.5, 39.5);
+
+  // 右臂外层块 (40,32)：正(44,36) 背(52,36)；左臂外层块 (48,48)：正(52,52) 背(60,52)。
+  // 与内层同样：正面看屏幕左臂=角色右臂、背面看屏幕左臂=角色左臂。
+  final armW = slim ? 3 : 4;
+  final double sideSlot = slim ? 1.5 : -0.5;
+  final double otherSlot = slim ? 62.5 : 60.5;
+  if (back) {
+    part(slim ? 56 : 60, 52, armW, 12, sideSlot, 39.5); // 左臂背
+    part(slim ? 50 : 52, 36, armW, 12, otherSlot, 39.5); // 右臂背
+  } else {
+    part(slim ? 46 : 44, 36, armW, 12, sideSlot, 39.5); // 右臂正
+    part(slim ? 54 : 52, 52, armW, 12, otherSlot, 39.5); // 左臂正
+  }
+
+  // 右腿外层块 (0,32)：正(4,36) 背(12,36)；左腿外层块 (0,48)：正(4,52) 背(12,52)。
+  if (back) {
+    part(12, 52, 4, 12, 19.5, 99.5); // 左腿背
+    part(12, 36, 4, 12, 39.5, 99.5); // 右腿背
+  } else {
+    part(4, 36, 4, 12, 19.5, 99.5); // 右腿正
+    part(4, 52, 4, 12, 39.5, 99.5); // 左腿正
+  }
+  return parts;
+}
+
 /// 用皮肤贴图拼出小人的 CustomPainter。
 class SkinFigurePainter extends CustomPainter {
   const SkinFigurePainter(
@@ -102,12 +146,16 @@ class SkinFigurePainter extends CustomPainter {
     this.back = false,
     this.slim = false,
     this.legacy32 = false,
+    this.showOuter = false,
   });
 
   final ui.Image? skin;
   final bool back;
   final bool slim;
   final bool legacy32;
+
+  /// 是否叠加外层（帽子/外套）。内置皮肤库默认关闭，AI 生成预览打开。
+  final bool showOuter;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -119,20 +167,30 @@ class SkinFigurePainter extends CustomPainter {
     if (img == null) return;
 
     final scale = size.width / kFigureWidth;
-    for (final p in skinFigureParts(back: back, slim: slim, legacy32: legacy32)) {
-      // 越界的 UV（例如 64×32 贴图没有左臂区域）跳过，避免整块绘制失败。
-      if (p.sx + p.sw > img.width || p.sy + p.sh > img.height) continue;
-      canvas.drawImageRect(
-        img,
-        ui.Rect.fromLTWH(p.sx, p.sy, p.sw, p.sh),
-        ui.Rect.fromLTWH(
-          p.dx * scale,
-          p.dy * scale,
-          p.sw * _kUnit * scale,
-          p.sh * _kUnit * scale,
-        ),
-        Paint()..filterQuality = ui.FilterQuality.none,
-      );
+    final paint = Paint()..filterQuality = ui.FilterQuality.none;
+
+    void drawParts(List<SkinFigurePart> parts, double unit) {
+      for (final p in parts) {
+        // 越界的 UV（例如 64×32 贴图没有左臂区域）跳过，避免整块绘制失败。
+        if (p.sx + p.sw > img.width || p.sy + p.sh > img.height) continue;
+        canvas.drawImageRect(
+          img,
+          ui.Rect.fromLTWH(p.sx, p.sy, p.sw, p.sh),
+          ui.Rect.fromLTWH(
+            p.dx * scale,
+            p.dy * scale,
+            p.sw * unit * scale,
+            p.sh * unit * scale,
+          ),
+          paint,
+        );
+      }
+    }
+
+    drawParts(skinFigureParts(back: back, slim: slim, legacy32: legacy32), _kUnit);
+    // 外层叠在内层之上、略大一圈；透明像素露出内层。
+    if (showOuter && !legacy32 && img.width >= 64 && img.height >= 64) {
+      drawParts(_outerFigureParts(back: back, slim: slim), 6);
     }
   }
 
@@ -141,7 +199,8 @@ class SkinFigurePainter extends CustomPainter {
       old.skin != skin ||
       old.back != back ||
       old.slim != slim ||
-      old.legacy32 != legacy32;
+      old.legacy32 != legacy32 ||
+      old.showOuter != showOuter;
 }
 
 /// 皮肤图片解码缓存。文件按修改时间区分，重新导入同名文件会重新解码。
@@ -206,6 +265,7 @@ class SkinFigure extends StatefulWidget {
     this.cacheKey,
     this.model = SkinModel.classic,
     this.back = false,
+    this.showOuter = false,
     this.width = 64,
     this.height = 128,
   });
@@ -216,6 +276,9 @@ class SkinFigure extends StatefulWidget {
   final String? cacheKey;
   final SkinModel model;
   final bool back;
+
+  /// 叠加外层配件（帽子/外套）；AI 生成皮肤需要，内置皮肤库默认关闭。
+  final bool showOuter;
   final double width;
   final double height;
 
@@ -270,6 +333,7 @@ class _SkinFigureState extends State<SkinFigure> {
                 back: widget.back,
                 slim: widget.model == SkinModel.slim,
                 legacy32: _image!.height <= 32,
+                showOuter: widget.showOuter,
               ),
             ),
     );

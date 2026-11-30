@@ -68,6 +68,39 @@ void main() {
       expect(parts[4].sx, parts[5].sx); // 左右腿同源
     });
 
+    test('外层：正面用外层 UV（头 40,8 / 身 20,36 / 右臂 44,36 / 左臂 52,52）', () {
+      final front = skinFigureParts(back: false, slim: false, outer: true);
+      expect(front.length, 6);
+      expect(front[0].sx, 40);
+      expect(front[0].sy, 8);
+      expect(front[1].sx, 20);
+      expect(front[1].sy, 36);
+      expect(front[2].sx, 44);
+      expect(front[2].sy, 36);
+      expect(front[3].sx, 52);
+      expect(front[3].sy, 52);
+      expect(front[4].sx, 4);
+      expect(front[4].sy, 36);
+      expect(front[5].sx, 4);
+      expect(front[5].sy, 52);
+    });
+
+    test('外层背面：头 56,8 / 身 32,36 / 左右手臂腿互换', () {
+      final back = skinFigureParts(back: true, slim: false, outer: true);
+      expect(back[0].sx, 56);
+      expect(back[1].sx, 32);
+      expect(back[2].sx, 60); // 左臂背
+      expect(back[3].sx, 52); // 右臂背
+      expect(back[4].sx, 12); // 左腿背
+      expect(back[5].sx, 12); // 右腿背
+    });
+
+    test('外层 slim：手臂宽度 3px', () {
+      final slim = skinFigureParts(back: false, slim: true, outer: true);
+      expect(slim[2].sw, 3);
+      expect(slim[3].sw, 3);
+    });
+
     test('目标坐标在 80×160 画布范围内', () {
       for (final back in [false, true]) {
         for (final slim in [false, true]) {

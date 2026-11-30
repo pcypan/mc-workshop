@@ -53,6 +53,28 @@ Here is the skin recipe:
       expect(r.body.emblem, 'glow');
       expect(r.legs.center, 'accent');
     });
+
+    test('外层配件缺字段时默认全 none（旧配方兼容）', () {
+      final r = parseRecipeResponse('{"name":"old"}');
+      expect(r.outer.hat, 'none');
+      expect(r.outer.hatStyle, 'helmet');
+      expect(r.outer.jacket, 'none');
+      expect(r.outer.sleeves, 'none');
+      expect(r.outer.pants, 'none');
+    });
+
+    test('解析外层配件字段', () {
+      final r = parseRecipeResponse('''
+      {"outer":{"hat":"dark","hatStyle":"hair","hatTrim":"accent",
+                "jacket":"base","sleeves":"accent","pants":"none"}}
+      ''');
+      expect(r.outer.hat, 'dark');
+      expect(r.outer.hatStyle, 'hair');
+      expect(r.outer.hatTrim, 'accent');
+      expect(r.outer.jacket, 'base');
+      expect(r.outer.sleeves, 'accent');
+      expect(r.outer.pants, 'none');
+    });
   });
 
   group('SkinRecipe.color', () {
@@ -141,6 +163,68 @@ Here is the skin recipe:
       expect(hex(9, 11), '#F5D547');
       // 胸口计时器 (23,23) 2×2 蓝色。
       expect(hex(23, 23), '#3EC6FF');
+    });
+
+    test('外层头盔按外层 UV 落位，眼部窗口保持透明', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"base":"#C8CCD4","dark":"#969CA6","accent":"#C4182C"},
+        "head": {"base":"base","crest":"none","foreheadGem":"none",
+                 "eyeStyle":"none","jaw":"dark"},
+        "outer": {"hat":"accent","hatStyle":"helmet","hatTrim":"none"}
+      }
+      ''');
+      final png = await paintPixelSkin(r);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      String hex(int x, int y) {
+        final i = (y * 64 + x) * 4;
+        return '#${px[i].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 1].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
+      }
+      int alpha(int x, int y) => px[(y * 64 + x) * 4 + 3];
+
+      // 头外层正面 (40,8) 应为红色头盔（避开眼部窗口取 (42,14)）。
+      expect(hex(42, 14), '#C4182C');
+      // 内层头正面 (10,12) 不受影响，仍是银色。
+      expect(hex(10, 12), '#C8CCD4');
+      // 头盔眼部窗口 (41,11) 与 (45,11) 被挖成透明，
+      // 3D 渲染时这些透明像素会露出内层模型的眼睛。
+      expect(alpha(41, 11), 0);
+      expect(alpha(45, 11), 0);
+      // 未使用的外层区域保持全透明。
+      expect(alpha(0, 0), 0);
+    });
+
+    test('外层夹克/袖子/裤腿按外层 UV 落位', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"base":"#C8CCD4","dark":"#969CA6","accent":"#C4182C"},
+        "outer": {"hat":"none","jacket":"accent","sleeves":"dark","pants":"accent"}
+      }
+      ''');
+      final png = await paintPixelSkin(r);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      String hex(int x, int y) {
+        final i = (y * 64 + x) * 4;
+        return '#${px[i].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 1].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
+      }
+      // 身外层正面 (20,36) 红色夹克。
+      expect(hex(24, 40), '#C4182C');
+      // 右臂外层正面 (44,36) 深色袖子。
+      expect(hex(46, 40), '#969CA6');
+      // 左腿外层正面 (4,52) 红色裤腿。
+      expect(hex(6, 56), '#C4182C');
+      // 内层身体 (24,25) 不受夹克影响。
+      expect(hex(24, 25), '#C8CCD4');
     });
 
     test('不同配方产生不同 PNG（模型配色确实生效）', () async {

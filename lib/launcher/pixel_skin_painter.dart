@@ -85,8 +85,116 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r) async {
   _drawBody(b, r, base, dark, light);
   _drawArms(b, r, base, dark, light);
   _drawLegs(b, r, base, dark, light);
+  _drawOuter(b, r);
 
   return b.toPng();
+}
+
+/// 一个身体部位的六面展开坐标（由块起点 + 宽 w + 深 d + 高 h 推出）。
+/// 块起点 (x,y) = 右侧面左上角。六面按 T 字排列：
+/// 顶(x+d,y) 底(x+d+w,y)（各 w×d），下面一行是右(x,y+d) 正(x+d,y+d)
+/// 左(x+d+w,y+d) 背(x+2d+w,y+d)（侧面 d×h，正背 w×h）。
+class _OuterFaces {
+  const _OuterFaces(this.x, this.y, this.w, this.d, this.h);
+
+  final int x, y, w, d, h;
+
+  int get sideY => y + d;
+  int get topX => x + d;
+  int get frontX => x + d;
+  int get leftX => x + d + w;
+  int get backX => x + 2 * d + w;
+
+  /// 六面全部填色。
+  void fillAll(PixelBuffer b, ui.Color color) {
+    b.fill(topX, y, w, d, color);
+    b.fill(topX + w, y, w, d, color);
+    b.fill(x, sideY, d, h, color);
+    b.fill(frontX, sideY, w, h, color);
+    b.fill(leftX, sideY, d, h, color);
+    b.fill(backX, sideY, w, h, color);
+  }
+}
+
+/// 外层块起点：头(32,0) w8 d8 h8；身(16,32) w8 d4 h12；
+/// 右臂(40,32) w4 d4 h12；左臂(48,48)；右腿(0,32)；左腿(0,48)。
+const Map<String, List<int>> kOuterBlocks = {
+  'head': [32, 0, 8, 8, 8],
+  'body': [16, 32, 8, 4, 12],
+  'rightArm': [40, 32, 4, 4, 12],
+  'leftArm': [48, 48, 4, 4, 12],
+  'rightLeg': [0, 32, 4, 4, 12],
+  'leftLeg': [0, 48, 4, 4, 12],
+};
+
+_OuterFaces _faces(String part) {
+  final v = kOuterBlocks[part]!;
+  return _OuterFaces(v[0], v[1], v[2], v[3], v[4]);
+}
+
+/// 画外层配件。没有配件时一个像素都不写，外层保持全透明（露出内层）。
+void _drawOuter(PixelBuffer b, SkinRecipe r) {
+  final o = r.outer;
+
+  // —— 帽子 / 头发 ——
+  final hat = r.color(o.hat);
+  if (hat != null && o.hat != 'none') {
+    final f = _faces('head');
+    final trim = r.color(o.hatTrim);
+    final style = o.hatStyle;
+
+    if (style == 'hair') {
+      // 头发：顶/底/背全铺，两侧各 2 列，正面只留额头 3 行刘海（露出眼睛）。
+      b.fill(f.topX, f.y, f.w, f.d, hat);
+      b.fill(f.topX + f.w, f.y, f.w, f.d, hat);
+      b.fill(f.backX, f.sideY, f.w, f.h, hat);
+      b.fill(f.x, f.sideY, 2, f.h, hat);
+      b.fill(f.leftX + f.d - 2, f.sideY, 2, f.h, hat);
+      b.fill(f.frontX, f.sideY, f.w, 3, hat);
+      if (trim != null) b.fill(f.frontX, f.sideY + 3, f.w, 1, trim);
+    } else if (style == 'cap') {
+      // 鸭舌帽：顶面 + 两侧/背面各上 4 行 + 正面上 2 行 + 帽檐。
+      b.fill(f.topX, f.y, f.w, f.d, hat);
+      b.fill(f.x, f.sideY, 2, 4, hat);
+      b.fill(f.leftX + f.d - 2, f.sideY, 2, 4, hat);
+      b.fill(f.backX, f.sideY, f.w, 4, hat);
+      b.fill(f.frontX, f.sideY, f.w, 2, hat);
+      if (trim != null) b.fill(f.frontX, f.sideY + 2, f.w, 1, trim);
+    } else {
+      // helmet（默认）：六面全铺，正面挖出眼睛窗口让内层眼睛可见。
+      f.fillAll(b, hat);
+      _clearRect(b, f.frontX + 1, f.sideY + 3, 2, 2);
+      _clearRect(b, f.frontX + 5, f.sideY + 3, 2, 2);
+      if (trim != null) b.fill(f.frontX, f.sideY + 7, f.w, 1, trim);
+    }
+  }
+
+  // —— 夹克（身体外层）——
+  final jacket = r.color(o.jacket);
+  if (jacket != null && o.jacket != 'none') {
+    _faces('body').fillAll(b, jacket);
+  }
+
+  // —— 袖子（双臂外层）与裤腿（双腿外层）——
+  final sleeves = r.color(o.sleeves);
+  if (sleeves != null && o.sleeves != 'none') {
+    _faces('rightArm').fillAll(b, sleeves);
+    _faces('leftArm').fillAll(b, sleeves);
+  }
+  final pants = r.color(o.pants);
+  if (pants != null && o.pants != 'none') {
+    _faces('rightLeg').fillAll(b, pants);
+    _faces('leftLeg').fillAll(b, pants);
+  }
+}
+
+/// 把一块矩形擦成全透明（用于头盔挖眼睛窗口）。
+void _clearRect(PixelBuffer b, int x, int y, int w, int h) {
+  for (var row = y; row < y + h; row++) {
+    for (var col = x; col < x + w; col++) {
+      b.set(col, row, const ui.Color(0x00000000));
+    }
+  }
 }
 
 /// 头部 8×8×8：top(8,0) bottom(16,0) right(0,8) front(8,8) left(16,8) back(24,8)

@@ -232,6 +232,64 @@ class RecipeLegs {
       };
 }
 
+/// 外层（overlay）配件配置：帽子/头发、夹克、袖子、裤腿。
+///
+/// Minecraft 64×64 皮肤有内外两层：外层比内层略大一圈，专门放帽子、头发、
+/// 眼镜、外套这些立体配件；没画的地方保持透明，露出内层。这里用色名引用
+/// palette，'none' 表示这一项不画（保持透明）。
+class RecipeOuter {
+  const RecipeOuter({
+    this.hat = 'none',
+    this.hatStyle = 'helmet',
+    this.hatTrim = 'none',
+    this.jacket = 'none',
+    this.sleeves = 'none',
+    this.pants = 'none',
+  });
+
+  /// 帽子/头发主色；'none' 表示不戴帽子。
+  final String hat;
+
+  /// 造型：helmet（全覆盖）/ hair（顶部+后发+两侧刘海）/ cap（顶+帽檐）
+  final String hatStyle;
+
+  /// 帽檐/发带/装饰色；'none' 无。
+  final String hatTrim;
+
+  /// 夹克（身体外层）色；'none' 无。
+  final String jacket;
+
+  /// 袖子（双臂外层）色；'none' 无。
+  final String sleeves;
+
+  /// 裤腿（双腿外层）色；'none' 无。
+  final String pants;
+
+  factory RecipeOuter.fromJson(Map<String, dynamic>? d) {
+    d ??= const {};
+    String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
+        ? d[k] as String
+        : def;
+    return RecipeOuter(
+      hat: s('hat', 'none'),
+      hatStyle: s('hatStyle', 'helmet'),
+      hatTrim: s('hatTrim', 'none'),
+      jacket: s('jacket', 'none'),
+      sleeves: s('sleeves', 'none'),
+      pants: s('pants', 'none'),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'hat': hat,
+        'hatStyle': hatStyle,
+        'hatTrim': hatTrim,
+        'jacket': jacket,
+        'sleeves': sleeves,
+        'pants': pants,
+      };
+}
+
 /// 一份完整皮肤配方。
 class SkinRecipe {
   const SkinRecipe({
@@ -241,6 +299,7 @@ class SkinRecipe {
     this.body = const RecipeBody(),
     this.arms = const RecipeArms(),
     this.legs = const RecipeLegs(),
+    this.outer = const RecipeOuter(),
   });
 
   final String name;
@@ -249,6 +308,9 @@ class SkinRecipe {
   final RecipeBody body;
   final RecipeArms arms;
   final RecipeLegs legs;
+
+  /// 外层配件（帽子/外套等）；缺省为空配置，保证旧配方完全兼容。
+  final RecipeOuter outer;
 
   /// 取色名对应的 Color；'none' 或未知返回 null（表示不画该零件）。
   Color? color(String name) {
@@ -278,6 +340,7 @@ class SkinRecipe {
       body: RecipeBody.fromJson(section('body')),
       arms: RecipeArms.fromJson(section('arms')),
       legs: RecipeLegs.fromJson(section('legs')),
+      outer: RecipeOuter.fromJson(section('outer')),
     );
   }
 
@@ -288,6 +351,7 @@ class SkinRecipe {
         'body': body.toJson(),
         'arms': arms.toJson(),
         'legs': legs.toJson(),
+        'outer': outer.toJson(),
       };
 }
 
