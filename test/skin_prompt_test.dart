@@ -3,10 +3,12 @@ import 'package:mc_localizer_flutter/core/skin_prompt.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('文生图：用户输入 + 质量后缀', () {
+  test('文生图：游戏内效果描述 + 皮肤拆件要求', () {
     final p = buildSkinPrompt('a knight in red armor');
-    expect(p, startsWith('a knight in red armor'));
+    expect(p, startsWith('final in-game look: a knight in red armor'));
     expect(p, contains('front view'));
+    expect(p, contains('body part clearly separated'));
+    expect(p, contains('front and back'));
     expect(p, contains('no text'));
     expect(p, contains('no watermark'));
   });

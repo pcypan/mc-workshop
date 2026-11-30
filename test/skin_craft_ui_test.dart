@@ -61,6 +61,8 @@ void main() {
     // 未生成时不显示进度条和预览；未配置 API 时点击生成给明确提示。
     expect(find.byKey(const Key('skin_ai_progress')), findsNothing);
     expect(find.text('生成预览'), findsNothing);
+    expect(find.byKey(const Key('skin_craft_figure_front')), findsNothing);
+    expect(find.byKey(const Key('skin_craft_figure_back')), findsNothing);
     await tester.tap(find.byKey(const Key('skin_ai_generate')));
     await tester.pumpAndSettle();
     expect(warns.any((w) => w.contains('API Key')), isTrue);

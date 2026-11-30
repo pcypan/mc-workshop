@@ -1,9 +1,10 @@
 /// 图片转皮肤：把任意图片（PNG/JPG/WEBP）转换成 64×64 Minecraft 皮肤贴图。
 ///
-/// 三种处理方式：
+/// 四种处理方式：
 /// - stretch：整张图拉伸铺满 64×64，颜色随机分布在身体上，抽象效果。
 /// - cover：保持比例居中裁剪成正方形再缩放，最通用。
 /// - head：图片只放到头部正面 8×8，其余部位用基础配色，效果最直观。
+/// - figure：正面角色图按头/身/手/腿映射到皮肤 UV 对应部位，游戏内效果最接近原图。
 ///
 /// 全程在本机完成，不联网。输出标准 64×64 RGBA PNG，可直接进皮肤库。
 library;
@@ -12,19 +13,22 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 /// 图片转皮肤的处理方式。
-enum SkinCraftMode { stretch, cover, head }
+enum SkinCraftMode { stretch, cover, head, figure }
 
 extension SkinCraftModeX on SkinCraftMode {
   String get label => switch (this) {
         SkinCraftMode.stretch => '拉伸铺满',
         SkinCraftMode.cover => '裁剪填充',
         SkinCraftMode.head => '只做头像',
+        SkinCraftMode.figure => '角色效果',
       };
 
   String get description => switch (this) {
         SkinCraftMode.stretch => '整张图铺满皮肤贴图，颜色随机分布在身体上',
         SkinCraftMode.cover => '保持比例居中裁剪，身体各处颜色更均匀',
         SkinCraftMode.head => '图片只出现在头部，身体用默认配色，效果最直观',
+        SkinCraftMode.figure =>
+          '按头/身/手/腿把角色图贴到皮肤对应部位，游戏内正面效果最接近原图',
       };
 }
 
@@ -85,6 +89,22 @@ Future<Uint8List> craftSkinFromImage(
         const ui.Rect.fromLTWH(8, 8, 8, 8),
         ui.Paint()..filterQuality = ui.FilterQuality.none,
       );
+    case SkinCraftMode.figure:
+      // 先把角色图裁成正方形正面视图，再按头/身/手/腿拆到皮肤 UV 对应部位。
+      final crop = craftCoverCrop(src.width, src.height);
+      final workRecorder = ui.PictureRecorder();
+      final workCanvas = ui.Canvas(workRecorder);
+      workCanvas.drawImageRect(
+        src,
+        ui.Rect.fromLTWH(crop.x, crop.y, crop.side, crop.side),
+        const ui.Rect.fromLTWH(0, 0, 64, 64),
+        ui.Paint()..filterQuality = ui.FilterQuality.medium,
+      );
+      final work = await workRecorder.endRecording().toImage(
+            kSkinTextureSize,
+            kSkinTextureSize,
+          );
+      _paintFigureSkin(canvas, work);
   }
 
   final picture = recorder.endRecording();
@@ -92,6 +112,42 @@ Future<Uint8List> craftSkinFromImage(
   final data = await out.toByteData(format: ui.ImageByteFormat.png);
   if (data == null) throw StateError('PNG 编码失败');
   return Uint8List.sublistView(data);
+}
+
+/// figure 模式：把 64×64 正面角色图按人体部位贴到 Minecraft 皮肤 UV。
+/// 源图约定：头在上中、身体居中、手臂两侧、腿在下中（AI 提示词就是这么要求的）。
+void _paintFigureSkin(ui.Canvas canvas, ui.Image src) {
+  _paintBaseSkin(canvas); // 先铺基础皮肤，未覆盖到的区域保持 Steve 配色
+
+  void copy(int sx, int sy, int sw, int sh, int dx, int dy, int dw, int dh) {
+    canvas.drawImageRect(
+      src,
+      ui.Rect.fromLTWH(sx.toDouble(), sy.toDouble(), sw.toDouble(), sh.toDouble()),
+      ui.Rect.fromLTWH(dx.toDouble(), dy.toDouble(), dw.toDouble(), dh.toDouble()),
+      ui.Paint()..filterQuality = ui.FilterQuality.medium,
+    );
+  }
+
+  // 正面：头 8×8、身体 8×12、双臂 4×12、双腿 4×12。
+  copy(24, 4, 16, 16, 8, 8, 8, 8); // 头
+  copy(20, 20, 24, 22, 20, 20, 8, 12); // 身体
+  copy(8, 20, 12, 22, 44, 20, 4, 12); // 右臂（屏幕左）
+  copy(44, 20, 12, 22, 36, 52, 4, 12); // 左臂（屏幕右）
+  copy(24, 42, 8, 20, 4, 20, 4, 12); // 右腿（屏幕左）
+  copy(32, 42, 8, 20, 20, 52, 4, 12); // 左腿（屏幕右）
+
+  // 背面用同样的部位颜色填充，避免转过去是空白或纯 Steve 色。
+  copy(24, 4, 16, 16, 16, 8, 8, 8); // 头后
+  copy(20, 20, 24, 22, 32, 20, 8, 12); // 身体后
+  copy(8, 20, 12, 22, 48, 20, 4, 12); // 右臂外侧
+  copy(44, 20, 12, 22, 52, 52, 4, 12); // 左臂外侧
+  copy(24, 42, 8, 20, 8, 20, 4, 12); // 右腿后
+  copy(32, 42, 8, 20, 24, 52, 4, 12); // 左腿后
+
+  // 头顶 / 脚底用对应部位颜色，视觉上更连贯。
+  copy(24, 0, 16, 8, 8, 0, 8, 8); // 头顶
+  copy(24, 54, 8, 10, 4, 28, 4, 4); // 右脚底
+  copy(32, 54, 8, 10, 20, 60, 4, 4); // 左脚底
 }
 
 /// head 模式的基础配色（ Steve 风格：头发 / 肤色 / 上衣 / 裤子 / 鞋）。

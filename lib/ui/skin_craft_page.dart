@@ -139,7 +139,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   }
 
   /// [manageBusy] 为 false 时由调用方（AI 生成）自己管理 busy 与进度。
-  Future<void> _craftFrom(Uint8List bytes, {bool manageBusy = true}) async {
+  /// [mode] 用于 AI 生成强制走「角色效果」映射，图片制作仍用界面选的 [_mode]。
+  Future<void> _craftFrom(
+    Uint8List bytes, {
+    bool manageBusy = true,
+    SkinCraftMode? mode,
+  }) async {
     if (manageBusy) {
       setState(() {
         _busy = true;
@@ -147,7 +152,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       });
     }
     try {
-      final png = await craftSkinFromImage(bytes, _mode);
+      final png = await craftSkinFromImage(bytes, mode ?? _mode);
       await _applySkinPng(png);
       if (manageBusy) setState(() => _status = '转换完成：64×64 皮肤贴图');
     } catch (e) {
@@ -206,7 +211,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       return;
     }
     if (_promptCtrl.text.trim().isEmpty) {
-      widget.onWarn('请先输入提示词，例如：a knight in red armor。');
+      widget.onWarn('请先输入提示词，例如：blue and silver armored knight。');
       return;
     }
 
@@ -232,7 +237,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       );
       _advanceProgress(0.75, '出图成功，正在转换为皮肤贴图…');
       setState(() => _aiImage = bytes);
-      await _craftFrom(bytes, manageBusy: false);
+      await _craftFrom(bytes, manageBusy: false, mode: SkinCraftMode.figure);
       if (_skinPng == null) {
         // 转换失败已由 _craftFrom 提示，进度条清掉避免停在半途。
         _clearProgress();
@@ -516,11 +521,13 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             _mode.description,
             style: TextStyle(fontSize: 12, color: c.muted, height: 1.5),
           ),
-          if (_mode == SkinCraftMode.head)
+          if (_mode == SkinCraftMode.head || _mode == SkinCraftMode.figure)
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                '推荐：图片只占头部，身体是默认配色，进游戏后效果最清楚。',
+                _mode == SkinCraftMode.figure
+                    ? '推荐：用正面站姿角色图，头/身/手/腿会被贴到皮肤对应部位，正面背面都有图案。'
+                    : '推荐：图片只占头部，身体是默认配色，进游戏后效果最清楚。',
                 style: TextStyle(fontSize: 12, color: c.grass, height: 1.5),
               ),
             ),
@@ -548,7 +555,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           controller: _promptCtrl,
           maxLines: 4,
           decoration: InputDecoration(
-            hintText: '例如：a knight in red armor holding a sword',
+            hintText: '例如：blue and silver armored knight, red cape, glowing eyes',
             helperText: kSkinPromptHint,
             helperMaxLines: 3,
             border: const OutlineInputBorder(),
@@ -578,7 +585,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
-                '已自动套用「${_mode.label}」转成皮肤贴图，可在下方确认后保存。',
+                '已按「皮肤制作」方式贴成完整皮肤：正面、背面、展开图都在下方预览。',
                 style: TextStyle(fontSize: 12, color: c.grass, height: 1.5),
               ),
             ),
@@ -745,85 +752,86 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           borderRadius: BorderRadius.circular(10),
           border: Border.all(color: c.line2),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
           children: [
-            _previewBox(
-              c,
-              label: _source == _Source.ai && _aiImage != null
-                  ? 'AI 原图'
-                  : '原图',
-              child: _displaySource == null
-                  ? Icon(Icons.image_outlined, size: 32, color: c.muted)
-                  : Image.memory(
-                      _displaySource!,
-                      fit: BoxFit.contain,
-                      filterQuality: FilterQuality.medium,
-                    ),
+            Text(
+              '${_gender == CharacterGender.female ? 'Alex' : 'Steve'} 模型 · 正面 / 背面',
+              style: TextStyle(fontSize: 12, color: c.muted),
             ),
-            const SizedBox(width: 14),
-            _previewBox(
-              c,
-              label: '皮肤贴图 64×64',
-              child: _skinPng == null
-                  ? Icon(Icons.grid_on, size: 32, color: c.muted)
-                  : Image.memory(
-                      _skinPng!,
-                      fit: BoxFit.contain,
-                      filterQuality: FilterQuality.none,
-                    ),
+            const SizedBox(height: 8),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _figureCard(c, label: '正面', back: false, heroTag: 'front'),
+                const SizedBox(width: 18),
+                _figureCard(c, label: '背面', back: true, heroTag: 'back'),
+              ],
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                children: [
-                  Text(
-                    '游戏内效果（正面）',
-                    style: TextStyle(fontSize: 12, color: c.muted),
-                  ),
-                  const SizedBox(height: 6),
-                  SizedBox(
-                    width: 80,
-                    height: 160,
-                    child: CustomPaint(
-                      key: const Key('skin_craft_figure'),
-                      painter: _FigurePainter(
-                        _skinImage,
-                        slim: _gender == CharacterGender.female,
+            const SizedBox(height: 14),
+            Text(
+              '原始贴图（64×64 展开图）',
+              style: TextStyle(fontSize: 12, color: c.muted),
+            ),
+            const SizedBox(height: 8),
+            Center(
+              child: Container(
+                width: 140,
+                height: 140,
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: c.card2,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: c.line2),
+                ),
+                child: _skinPng == null
+                    ? Icon(Icons.grid_on, size: 28, color: c.muted)
+                    : Image.memory(
+                        _skinPng!,
+                        fit: BoxFit.contain,
+                        filterQuality: FilterQuality.none,
                       ),
-                    ),
-                  ),
-                ],
               ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              '预览为本地渲染，进游戏后光照与模型细节略有差异。',
+              style: TextStyle(fontSize: 11, color: c.muted),
             ),
           ],
         ),
       );
 
-  Uint8List? get _displaySource =>
-      _source == _Source.ai && _aiImage != null ? _aiImage : _sourceImage;
-
-  Widget _previewBox(McColors c, {required String label, required Widget child}) =>
-      SizedBox(
-        width: 112,
-        child: Column(
-          children: [
-            Container(
-              width: 100,
-              height: 100,
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: c.card2,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: c.line2),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: child,
+  Widget _figureCard(McColors c,
+      {required String label, required bool back, required String heroTag}) => Column(
+        children: [
+          Container(
+            width: 96,
+            height: 176,
+            decoration: BoxDecoration(
+              color: c.card2,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: c.line2),
             ),
-            const SizedBox(height: 6),
-            Text(label, style: TextStyle(fontSize: 11, color: c.muted)),
-          ],
-        ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 96,
+                height: 176,
+                child: CustomPaint(
+                  key: Key('skin_craft_figure_$heroTag'),
+                  painter: _FigurePainter(
+                    _skinImage,
+                    slim: _gender == CharacterGender.female,
+                    back: back,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(label, style: TextStyle(fontSize: 11, color: c.muted)),
+        ],
       );
 
   Widget _sectionLabel(McColors c, IconData icon, String text) => Row(
@@ -838,13 +846,14 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       );
 }
 
-/// 用 64×64 皮肤贴图拼出正面小人（5 倍放大）。
+/// 用 64×64 皮肤贴图拼出小人（5 倍放大），正面 / 背面可切换。
 /// slim 模型手臂为 3 像素宽，classic 为 4 像素宽。
 class _FigurePainter extends CustomPainter {
-  const _FigurePainter(this.skin, {this.slim = false});
+  const _FigurePainter(this.skin, {this.slim = false, this.back = false});
 
   final ui.Image? skin;
   final bool slim;
+  final bool back;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -865,20 +874,34 @@ class _FigurePainter extends CustomPainter {
       );
     }
 
-    part(8, 8, 8, 8, 20, 0); // 头（正面）
-    part(20, 20, 8, 12, 20, 40); // 身体（正面）
-    if (slim) {
-      part(45, 20, 3, 12, 5, 40); // 右臂（屏幕左，3px）
-      part(37, 52, 3, 12, 60, 40); // 左臂（屏幕右，3px）
+    if (back) {
+      part(16, 8, 8, 8, 20, 0); // 头（背面）
+      part(32, 20, 8, 12, 20, 40); // 身体（背面）
+      if (slim) {
+        part(51, 20, 3, 12, 5, 40); // 右臂外侧（屏幕左，3px）
+        part(43, 52, 3, 12, 60, 40); // 左臂外侧（屏幕右，3px）
+      } else {
+        part(52, 20, 4, 12, 0, 40); // 右臂外侧（屏幕左，4px）
+        part(44, 52, 4, 12, 60, 40); // 左臂外侧（屏幕右，4px）
+      }
+      part(8, 20, 4, 12, 20, 100); // 右腿后（屏幕左）
+      part(24, 52, 4, 12, 40, 100); // 左腿后（屏幕右）
     } else {
-      part(44, 20, 4, 12, 0, 40); // 右臂（屏幕左，4px）
-      part(36, 52, 4, 12, 60, 40); // 左臂（屏幕右，4px）
+      part(8, 8, 8, 8, 20, 0); // 头（正面）
+      part(20, 20, 8, 12, 20, 40); // 身体（正面）
+      if (slim) {
+        part(45, 20, 3, 12, 5, 40); // 右臂（屏幕左，3px）
+        part(37, 52, 3, 12, 60, 40); // 左臂（屏幕右，3px）
+      } else {
+        part(44, 20, 4, 12, 0, 40); // 右臂（屏幕左，4px）
+        part(36, 52, 4, 12, 60, 40); // 左臂（屏幕右，4px）
+      }
+      part(4, 20, 4, 12, 20, 100); // 右腿（屏幕左）
+      part(20, 52, 4, 12, 40, 100); // 左腿（屏幕右）
     }
-    part(4, 20, 4, 12, 20, 100); // 右腿（屏幕左）
-    part(20, 52, 4, 12, 40, 100); // 左腿（屏幕右）
   }
 
   @override
   bool shouldRepaint(covariant _FigurePainter old) =>
-      old.skin != skin || old.slim != slim;
+      old.skin != skin || old.slim != slim || old.back != back;
 }
