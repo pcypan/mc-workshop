@@ -30,7 +30,7 @@ const String kRecipeGenSystem =
     '  "name": "character name",\n'
     '  "palette": {"base":"#RRGGBB","dark":"#RRGGBB","light":"#RRGGBB",'
     '"accent":"#RRGGBB","accent2":"#RRGGBB","eye":"#RRGGBB",'
-    '"glow":"#RRGGBB","trim":"#RRGGBB"},\n'
+    '"glow":"#RRGGBB","trim":"#RRGGBB","skin":"#RRGGBB"},\n'
     '  "head": {"base":"base","crest":"accent|none",'
     '"crestStyle":"center|horns|stripe|none","foreheadGem":"glow|none",'
     '"eyeStyle":"oval|narrow|visor|none","eye":"eye","jaw":"dark"},\n'
@@ -39,7 +39,7 @@ const String kRecipeGenSystem =
     '  "arms": {"base":"base","shoulder":"accent|none","side":"accent2|none",'
     '"wrist":"accent|none","lower":"dark"},\n'
     '  "legs": {"base":"base","center":"accent|none","side":"accent2|none",'
-    '"boot":"dark"},\n'
+    '"boot":"dark","trunks":"accent|none","belt":"accent2|none"},\n'
     '  "outer": {"hat":"base|accent|dark|none",'
     '"hatStyle":"helmet|hair|cap","hatTrim":"accent|none",'
     '"jacket":"base|accent|none","sleeves":"base|accent|none",'
@@ -50,7 +50,14 @@ const String kRecipeGenSystem =
     '}\n'
     'Rules:\n'
     '- Base/dark/light are the main suit color and its shading; '
-    'accent is the main trim color; accent2 is the secondary side color.\n'
+    'accent is the main trim color; accent2 is the secondary side color. '
+    'skin is the exposed face color when the hero does not wear a mask.\n'
+    '- INNER LAYER MUST HAVE CONTRAST: torso, arms and legs must NEVER be a '
+    'single flat color. Fill at least body.side/inner/lower, '
+    'arms.shoulder/side/lower and legs.center/side/boot with DIFFERENT palette '
+    'keys (usually base + dark + accent). Do not set all of them to "none" '
+    'or to the same key. A red-caped hero is still blue/dark-blue in the '
+    'body; red goes to cape, trunks, boots and emblem.\n'
     '- Keep it FLAT and BLOCKY: few bold colors, no gradients, no textures. '
     'Think 16-bit pixel art, not realistic.\n'
     '- Famous character names MUST use canonical colors and marks. '
@@ -61,8 +68,10 @@ const String kRecipeGenSystem =
     '- Use "none" to omit a part (e.g. a character with no chest emblem).\n'
     '- IMPORTANT: ANALYZE THE CHARACTER and add the accessories they actually '
     'wear. Do not blindly leave everything "none". Famous examples:\n'
-    '  * Superman: cape ENABLED (blue base, red trim, emblem on back), '
-    'no hat, no glasses (Clark Kent has glasses but Superman does not).\n'
+    '  * Superman: canonical BLUE suit base (#2B5FC8), dark blue shadows, '
+    'RED trunks/boots/cape (#C4182C), YELLOW belt/S emblem (#FFD700), '
+    'skin-tone face with black hair outer layer, no glasses. NEVER make the '
+    'whole body solid red.\n'
     '  * Spider-Man / Batman: cape ENABLED Batman (black/dark base); '
     'Spider-Man NO cape but full-head mask -> hat="accent" style="helmet".\n'
     '  * Harry Potter: hat="dark" style="hair" (dark hair), '
@@ -87,9 +96,10 @@ const String kRecipeGenSystem =
     '(Superman, Batman, wizards, dracula, knights with cloaks). The cape is '
     'rendered behind the player; "base" is the main color, "trim" the edge, '
     '"emblem" a centered back symbol, "style" plain/border/emblem.\n'
-    '- PNG preview shows: head with eyes/crest/hat/glasses, torso with chest '
-    'plate, striped arms/legs, outer hat/jacket/sleeves/cuffs, and a separate '
-    'cape texture. Design for that.\n'
+    '- PNG preview shows: head with eyes/crest/hat/glasses/hair, torso with '
+    'chest plate and lower color blocks, arms/legs with side stripes, trunks '
+    'and belt, outer hat/jacket/sleeves/cuffs, and a separate cape texture. '
+    'Design for that.\n'
     '- Respect body type if stated (slim = narrower, but the JSON is the same).';
 
 /// 配方生成异常。
@@ -99,6 +109,170 @@ class RecipeGenException implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// 明确知道标准配色的角色直接走本地模板，不再让模型自由发挥。
+///
+/// 用户只输入「超人」这种 canonical 角色名时，模型很容易把红披风的主色
+/// 蔓延成全身纯红。这里用固定配方保证蓝衣/红裤/黄腰带/S 徽记的标准造型，
+/// 同时保留外层头发与披风；带额外描述（如「赛博朋克超人」）时不套模板。
+SkinRecipe? canonicalRecipeFor(String input) {
+  final n = input
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'[\s·・._-]+'), '');
+  const keys = <String>{
+    '超人',
+    'superman',
+    '超人superman',
+    '克拉克肯特',
+    'clarkkent',
+  };
+  if (!keys.contains(n)) return null;
+
+  return SkinRecipe.fromJson({
+    'name': '超人 Superman',
+    'palette': {
+      'base': '#2B5FC8', // 战衣蓝
+      'dark': '#1D3F8A', // 阴影蓝
+      'light': '#5B8EEA',
+      'accent': '#C4182C', // 红裤/靴/披风
+      'accent2': '#FFD700', // 腰带
+      'eye': '#141418',
+      'glow': '#FFD700', // 胸口 S 徽记
+      'trim': '#141418', // 黑发/披风描边
+      'skin': '#E8BD93',
+    },
+    'head': {
+      'base': 'skin',
+      'crest': 'none',
+      'crestStyle': 'none',
+      'foreheadGem': 'none',
+      'eyeStyle': 'narrow',
+      'eye': 'eye',
+      'jaw': 'skin',
+    },
+    'body': {
+      'base': 'base',
+      'chest': 'none',
+      'side': 'dark',
+      'inner': 'none',
+      'emblem': 'glow',
+      'lower': 'dark',
+    },
+    'arms': {
+      'base': 'base',
+      'shoulder': 'none',
+      'side': 'dark',
+      'wrist': 'none',
+      'lower': 'dark',
+    },
+    'legs': {
+      'base': 'base',
+      'center': 'none',
+      'side': 'dark',
+      'boot': 'accent',
+      'trunks': 'accent',
+      'belt': 'accent2',
+    },
+    'outer': {
+      'hat': 'trim',
+      'hatStyle': 'hair',
+      'hatTrim': 'none',
+      'jacket': 'none',
+      'sleeves': 'none',
+      'pants': 'none',
+      'glasses': 'none',
+      'glassesStyle': 'round',
+      'cuffs': 'none',
+    },
+    'cape': {
+      'enabled': true,
+      'base': 'accent',
+      'trim': 'trim',
+      'emblem': 'glow',
+      'style': 'emblem',
+    },
+  });
+}
+
+/// 模型把整套内层都写成同一个色时，强制补出暗部/强调色分区。
+/// 只处理「几乎全是同色」的退化配方，正常配方原样返回。
+SkinRecipe ensureInnerDetail(SkinRecipe r) {
+  int? argb(String? name) {
+    if (name == null || name.isEmpty || name == 'none') return null;
+    return r.color(name)?.toARGB32();
+  }
+
+  final partColors = <String?>[
+    r.body.base,
+    r.body.chest,
+    r.body.side,
+    r.body.inner,
+    r.body.lower,
+    r.arms.base,
+    r.arms.shoulder,
+    r.arms.side,
+    r.arms.wrist,
+    r.arms.lower,
+    r.legs.base,
+    r.legs.center,
+    r.legs.side,
+    r.legs.boot,
+  ];
+  final distinct = partColors.map(argb).whereType<int>().toSet();
+  if (distinct.length > 2) return r;
+
+  final json = r.toJson();
+  final palette = Map<String, String>.from(json['palette'] as Map);
+  final base = argb('base') ?? 0xFFC8CCD4;
+
+  if (argb('dark') == null || argb('dark') == base) {
+    palette['dark'] = _shadeHex(base, 0.62);
+  }
+  final accentNow = parseRecipeColor(palette['accent'] ?? '').toARGB32();
+  if (argb('accent') == null || accentNow == base) {
+    final isRed = ((base >> 16) & 0xFF) > 150 &&
+        ((base >> 8) & 0xFF) < 110 &&
+        (base & 0xFF) < 110;
+    palette['accent'] = isRed ? '#3C6EC6' : '#C4182C';
+  }
+  final accent2Now = parseRecipeColor(palette['accent2'] ?? '').toARGB32();
+  final accentAfter = parseRecipeColor(palette['accent'] ?? '').toARGB32();
+  if (argb('accent2') == null ||
+      accent2Now == base ||
+      accent2Now == accentAfter) {
+    palette['accent2'] = '#E8B830';
+  }
+  json['palette'] = palette;
+
+  void ensureField(String section, String field, String value) {
+    final map = json[section] as Map<String, dynamic>;
+    final cur = map[field] as String?;
+    if (cur == null || cur.isEmpty || cur == 'none' || argb(cur) == base) {
+      map[field] = value;
+    }
+  }
+
+  ensureField('body', 'side', 'dark');
+  ensureField('body', 'inner', 'accent');
+  ensureField('body', 'lower', 'dark');
+  ensureField('arms', 'shoulder', 'accent');
+  ensureField('arms', 'side', 'dark');
+  ensureField('arms', 'lower', 'dark');
+  ensureField('legs', 'center', 'accent');
+  ensureField('legs', 'side', 'dark');
+  ensureField('legs', 'boot', 'dark');
+
+  return SkinRecipe.fromJson(json);
+}
+
+String _shadeHex(int argb, double factor) {
+  final r = ((argb >> 16) & 0xFF) * factor;
+  final g = ((argb >> 8) & 0xFF) * factor;
+  final b = (argb & 0xFF) * factor;
+  String h(num v) => v.round().clamp(0, 255).toInt().toRadixString(16).padLeft(2, '0');
+  return '#${h(r)}${h(g)}${h(b)}'.toUpperCase();
 }
 
 /// 从图像 API 配置构造 chat 配置（复用扩写器推导逻辑）。
@@ -120,6 +294,10 @@ Future<SkinRecipe> generateRecipe(
   }
   final t = character.trim();
   if (t.isEmpty) throw const RecipeGenException('角色描述为空。');
+
+  // canonical 角色先用本地标准配方，避免模型把披风主色扩散成全身纯色。
+  final preset = canonicalRecipeFor(t);
+  if (preset != null) return preset;
 
   final body = jsonEncode({
     'model': chatCfg.model,
@@ -186,7 +364,7 @@ Future<SkinRecipe> generateRecipe(
     throw const RecipeGenException('配方接口返回内容为空。');
   }
   try {
-    return parseRecipeResponse(content);
+    return ensureInnerDetail(parseRecipeResponse(content));
   } on FormatException catch (e) {
     throw RecipeGenException('模型返回的配方不是合法 JSON：$e');
   }

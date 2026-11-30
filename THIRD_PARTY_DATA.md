@@ -90,10 +90,12 @@ PeakXing 等社区成员。完整贡献者名单见项目
 - **官网 / 下载**：<https://authlib-injector.yushi.moe/>（BMCLAPI 镜像：<https://bmclapi2.bangbang93.com/mirrors/authlib-injector/>）
 - **授权协议**：AGPL-3.0 或更高版本，附带「AUTHLIB-INJECTOR 例外」条款
   - 协议全文：<https://github.com/yushijinhun/authlib-injector/blob/develop/AGPLv3-with-authlib-injector-exception.txt>
-- **使用方式**：**不随软件打包**。仅在用户启用离线皮肤时，从 BMCLAPI 镜像下载 jar 到数据目录，
-  校验 SHA-256 后作为外部 Java Agent 通过 `-javaagent:` 参数加载进游戏进程。
+- **使用方式**：jar（v1.2.8，SHA-256 `9c7f4343…b10`）**以未经修改的二进制形式随安装包分发**
+  （`assets/authlib-injector-1.2.8.jar`），启动时复制到数据目录 `authlib/` 并校验 SHA-256；
+  内置资源缺失/校验不过时降级从 BMCLAPI 镜像下载。均以外部 Java Agent 通过 `-javaagent:`
+  参数加载进游戏进程，不修改、不链接进本软件代码。
 - **合规依据**：AGPL 例外条款明确允许以下三种用法不导致本软件被 AGPL 涵盖：
-  1. 以未经修改的二进制形式打包（本软件未打包，改为运行时下载）；
+  1. **以未经修改的二进制形式打包（本软件采用的方式，jar 原样随包分发）**；
   2. 通过其进程间通信接口（HTTP API）交互；
-  3. **作为 Java Agent 加载进 JVM（本软件采用的方式）**。
+  3. **作为 Java Agent 加载进 JVM（本软件同时采用的方式）**。
 - **致谢**：感谢 authlib-injector 及其作者 yushijinhun，以及 BMCLAPI 提供的国内下载镜像。

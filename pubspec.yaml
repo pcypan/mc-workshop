@@ -75,6 +75,8 @@ flutter:
   assets:
     - assets/brand.png
     - assets/builtin_skins/
+    # 离线皮肤：内置 authlib-injector jar，纯离线首次启动也能生效，无需联网下载。
+    - assets/authlib-injector-1.2.8.jar
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

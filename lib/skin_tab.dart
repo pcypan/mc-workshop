@@ -231,6 +231,18 @@ class SkinTabState extends State<SkinTab> {
     });
   }
 
+  /// 打开本地皮肤目录（`dataDir/skins`），用户可直接往里放 PNG。
+  void _openSkinDir() {
+    final path = _lib.rootDir;
+    if (path.isEmpty) return;
+    try {
+      Directory(path).createSync(recursive: true);
+      Process.start('explorer', [path]);
+    } catch (_) {
+      widget.onWarn('无法打开本地皮肤目录：$path');
+    }
+  }
+
   Future<void> _loadBuiltin() async {
     try {
       final list = await BuiltinSkinCatalog.load();
@@ -384,13 +396,21 @@ class SkinTabState extends State<SkinTab> {
                   ],
                 ),
               ),
-              _busy
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const SizedBox.shrink(),
+              if (_busy)
+                const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              const SizedBox(width: 8),
+              Tooltip(
+                message: '打开本地皮肤目录，可直接放入 PNG',
+                child: OutlinedButton.icon(
+                  onPressed: _openSkinDir,
+                  icon: const Icon(Icons.folder_open_outlined, size: 16),
+                  label: const Text('本地皮肤目录'),
+                ),
+              ),
             ],
           ),
           const SizedBox(height: 8),

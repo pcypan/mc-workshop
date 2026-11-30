@@ -166,6 +166,86 @@ void main() {
       throwsA(isA<RecipeGenException>()),
     );
   });
+
+  test('超人走本地标准配方：蓝衣红裤黄腰带+披风，不请求模型', () async {
+    var called = false;
+    final client = _MockClient((req) async {
+      called = true;
+      return jsonResponse({'choices': []});
+    });
+    final recipe = await generateRecipe(
+      cfgFor('siliconflow'),
+      '超人',
+      model: 'ignored',
+      client: client,
+    );
+    expect(called, isFalse);
+    expect(recipe.name, '超人 Superman');
+    expect(recipe.palette['base'], '#2B5FC8');
+    expect(recipe.body.base, 'base');
+    expect(recipe.legs.trunks, 'accent');
+    expect(recipe.legs.belt, 'accent2');
+    expect(recipe.cape.enabled, isTrue);
+    expect(recipe.outer.hat, 'trim');
+    expect(recipe.outer.hatStyle, 'hair');
+  });
+
+  test('模型输出全身同色时自动补出内层对比色', () async {
+    final client = _MockClient((req) async {
+      return jsonResponse({
+        'choices': [
+          {
+            'message': {
+              'content': jsonEncode({
+                'name': 'Red Hero',
+                'palette': {
+                  'base': '#FF0000',
+                  'dark': '#FF0000',
+                  'light': '#FF0000',
+                  'accent': '#FF0000',
+                  'accent2': '#FF0000',
+                },
+                'head': {'base': 'base'},
+                'body': {
+                  'base': 'base',
+                  'chest': 'none',
+                  'side': 'none',
+                  'inner': 'none',
+                  'lower': 'none',
+                },
+                'arms': {
+                  'base': 'base',
+                  'shoulder': 'none',
+                  'side': 'none',
+                  'wrist': 'none',
+                  'lower': 'none',
+                },
+                'legs': {
+                  'base': 'base',
+                  'center': 'none',
+                  'side': 'none',
+                  'boot': 'none',
+                },
+              })
+            }
+          }
+        ]
+      });
+    });
+    final recipe = await generateRecipe(
+      cfgFor('siliconflow'),
+      '红色英雄',
+      model: 'm',
+      client: client,
+    );
+    expect(recipe.palette['dark'], isNot('#FF0000'));
+    expect(recipe.palette['accent'], isNot('#FF0000'));
+    expect(recipe.body.side, 'dark');
+    expect(recipe.body.lower, 'dark');
+    expect(recipe.arms.lower, 'dark');
+    expect(recipe.legs.center, 'accent');
+    expect(recipe.legs.boot, 'dark');
+  });
 }
 
 class _MockClient extends http.BaseClient {

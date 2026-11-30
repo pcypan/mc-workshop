@@ -22,6 +22,10 @@ class DownloadSessionCards extends StatefulWidget {
   /// 最多显示几个会话（最新在前）。
   final int limit;
 
+  /// 内嵌进度卡默认只展示在途/失败会话；已完成的卡片留在「下载管理」页回看，
+  /// 不在这里长期占位。需要展示历史时显式传 true。
+  final bool showFinished;
+
   final String title;
 
   DownloadSessionCards({
@@ -30,6 +34,7 @@ class DownloadSessionCards extends StatefulWidget {
     DownloadManager? manager,
     this.labelContains = '',
     this.limit = 3,
+    this.showFinished = false,
     this.title = '下载进度',
   })  : registry = registry ?? DownloadRegistry.instance,
         manager = manager ?? DownloadManager.instance;
@@ -59,9 +64,16 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     final all = widget.registry.sessions;
-    final matched = widget.labelContains.isEmpty
-        ? all
-        : all.where((s) => s.label.contains(widget.labelContains)).toList();
+    final matched = all.where((s) {
+      if (widget.labelContains.isNotEmpty &&
+          !s.label.contains(widget.labelContains)) {
+        return false;
+      }
+      if (widget.showFinished) return true;
+      // 完成后立刻从业务面板消失；失败保留，避免用户漏看缺文件/异常。
+      return s.status != DownloadSessionStatus.done &&
+          s.status != DownloadSessionStatus.cancelled;
+    }).toList();
     final sessions = matched.take(widget.limit).toList();
     if (sessions.isEmpty) return const SizedBox.shrink();
 

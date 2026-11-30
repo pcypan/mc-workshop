@@ -39,6 +39,9 @@ app.*.symbols
 # Obfuscation related
 app.*.map.json
 
+# 词库编辑滚动快照（运行时生成，不进版本库）
+glossary.snap.*.json
+
 # Android Studio will place build artifacts here
 /android/app/debug
 /android/app/profile

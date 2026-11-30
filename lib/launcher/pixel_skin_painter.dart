@@ -382,6 +382,9 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   final side = r.color(r.body.side) ?? base;
   final inner = r.color(r.body.inner);
   final emblem = r.color(r.body.emblem);
+  // lower 之前只定义不绘制：模型一旦把胸板/侧条写成 none，下半身就塌成纯色。
+  // 默认仍是 dark，老配方外观不变；填了新色就能画出腰腹/战衣分区。
+  final lower = r.color(r.body.lower) ?? dark;
 
   void face(int x, int y, bool mirror, bool drawEmblem) {
     b.fill(x, y, 8, 12, base);
@@ -393,7 +396,7 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
         } else if (cx == 1 || cx == 6) {
           b.set(x + col, y + row, inner != null && row < 5 ? inner : dark);
         } else {
-          b.set(x + col, y + row, row < 8 ? base : dark);
+          b.set(x + col, y + row, row < 8 ? base : lower);
         }
       }
     }
@@ -428,12 +431,13 @@ void _drawArms(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   final shoulder = r.color(r.arms.shoulder);
   final side = r.color(r.arms.side);
   final wrist = r.color(r.arms.wrist);
+  final lower = r.color(r.arms.lower) ?? dark;
 
   void face(int x, int y, bool isSide) {
     b.fill(x, y, 4, 12, base);
     if (shoulder != null) b.fill(x, y, 4, 3, shoulder);
     if (isSide && side != null) b.fill(x, y, 1, 12, side);
-    b.fill(x, y + 8, 4, 4, dark);
+    b.fill(x, y + 8, 4, 4, lower);
     if (wrist != null) b.fill(x + 1, y + 8, 2, 2, wrist);
   }
 
@@ -458,6 +462,8 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   final center = r.color(r.legs.center);
   final side = r.color(r.legs.side);
   final boot = r.color(r.legs.boot) ?? dark;
+  final trunks = r.color(r.legs.trunks);
+  final belt = r.color(r.legs.belt);
 
   void face(int x, int y, bool isSide) {
     b.fill(x, y, 4, 12, base);
@@ -466,6 +472,9 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
       b.fill(x + 1, y, 2, 4, PixelBuffer.darken(center));
     }
     if (isSide && side != null) b.fill(x, y, 1, 12, side);
+    // 短裤 + 腰带放在靴子之前：超人、骑士这类角色靠这两条区分内外层。
+    if (trunks != null) b.fill(x, y, 4, 2, trunks);
+    if (belt != null) b.fill(x, y + 2, 4, 1, belt);
     b.fill(x, y + 10, 4, 2, boot);
   }
 

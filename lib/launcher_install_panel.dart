@@ -296,9 +296,13 @@ class _InstallPanelState extends State<InstallPanel> {
         GameRootSource.reused => '复用目标目录版本',
         GameRootSource.downloaded => '已下载原版+加载器',
       };
-      setState(() =>
-          _modpackMsg = '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）'
-              '${_lastMissing.isEmpty ? '' : '，缺 ${_lastMissing.length} 个'}');
+      setState(() {
+        // 装完就回到「未选择文件」状态，避免待安装卡片与完成进度条常驻；
+        // _lastPackPath 保留，缺文件重试入口仍可用。
+        _selectedModpackPath = '';
+        _modpackMsg = '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）'
+            '${_lastMissing.isEmpty ? '' : '，缺 ${_lastMissing.length} 个'}';
+      });
       widget.onLog(
         '整合包 ${result.name} 已安装 ${result.fileCount} 个文件 → ${result.targetDir}（$srcLabel）',
       );
@@ -613,7 +617,8 @@ class _InstallPanelState extends State<InstallPanel> {
               const SizedBox(height: 6),
               Text(
                 '选择本地整合包（.mrpack / CurseForge .zip）安装到下方目录，'
-                '装完自动进入版本管理。默认在 MC 模组工坊安装路径下，可点「更改」自选。',
+                '装完自动进入版本管理。默认固定在软件安装目录的 \\installed 下，'
+                '每个整合包独立成子目录，方便版本管理与切换；可点「更改」自选其它位置。',
                 style: TextStyle(fontSize: 11, color: c.muted),
               ),
               const SizedBox(height: 8),
@@ -664,18 +669,20 @@ class _InstallPanelState extends State<InstallPanel> {
                     icon: const Icon(Icons.upload_file_outlined, size: 16),
                     label: const Text('选择整合包文件…'),
                   ),
-                  if (_selectedModpackPath.isNotEmpty) ...[
+                  if (_selectedModpackPath.isNotEmpty)
                     FilledButton.icon(
                       onPressed: _modpackBusy ? null : _installSelectedModpack,
                       icon: const Icon(Icons.install_desktop, size: 15),
                       label: Text(_modpackBusy ? '安装中…' : '安装整合包'),
                     ),
+                  // 安装完成后 _selectedModpackPath 已清空，但成功/失败文案仍在；
+                  // 让「清除」按钮独立于「待安装文件」显示，用户可手动收起残留提示。
+                  if (_selectedModpackPath.isNotEmpty || _modpackMsg.isNotEmpty)
                     OutlinedButton.icon(
                       onPressed: _modpackBusy ? null : _clearSelectedModpack,
                       icon: const Icon(Icons.clear_outlined, size: 15),
                       label: const Text('清除'),
                     ),
-                  ],
                   if (_modpackBusy)
                     TextButton(
                       onPressed: () => setState(() => _modpackCancel = true),

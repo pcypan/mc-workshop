@@ -304,6 +304,42 @@ Here is the skin recipe:
       expect(hex(46, 40), '#C8CCD4');
     });
 
+    test('body/arms lower 与 legs trunks/belt 按 UV 落位（超人不再纯色）', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"base":"#2B5FC8","dark":"#1D3F8A","accent":"#C4182C",
+                    "accent2":"#FFD700"},
+        "body": {"base":"base","chest":"none","side":"dark","inner":"none",
+                 "emblem":"none","lower":"dark"},
+        "arms": {"base":"base","shoulder":"none","side":"dark","wrist":"none",
+                 "lower":"dark"},
+        "legs": {"base":"base","center":"none","side":"dark","boot":"accent",
+                 "trunks":"accent","belt":"accent2"}
+      }
+      ''');
+      final png = await paintPixelSkin(r);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      String hex(int x, int y) {
+        final i = (y * 64 + x) * 4;
+        return '#${px[i].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 1].toRadixString(16).padLeft(2, '0').toUpperCase()}'
+            '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
+      }
+
+      // 身体下半段 (20,20) 起 row>=8 的中央区域应变成暗蓝，而不是纯蓝。
+      expect(hex(24, 29), '#1D3F8A');
+      // 手臂下半段同样使用 arms.lower。
+      expect(hex(46, 29), '#1D3F8A');
+      // 右腿正面：红短裤 (y20-21) → 黄腰带 (y22) → 蓝战衣 → 红靴。
+      expect(hex(5, 20), '#C4182C');
+      expect(hex(5, 22), '#FFD700');
+      expect(hex(5, 25), '#2B5FC8');
+      expect(hex(5, 30), '#C4182C');
+    });
+
     test('不同配方产生不同 PNG（模型配色确实生效）', () async {
       final red = await paintPixelSkin(parseRecipeResponse(
         '{"palette":{"base":"#FF0000"}}',

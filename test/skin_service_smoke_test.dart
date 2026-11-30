@@ -115,9 +115,14 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  test('buildApiRootMetadata 含签名公钥与域名白名单', () {
+  test('buildApiRootMetadata 含 PEM 签名公钥与域名白名单', () {
     final m = jsonDecode(buildApiRootMetadata()) as Map<String, dynamic>;
-    expect(m['signaturePublickey'], kSkinPublicKeyDerBase64);
+    // authlib-injector 要求 PEM（带 BEGIN/END 头尾），裸 Base64 会报
+    // "Bad signature public key" 导致游戏引导崩溃。
+    expect(m['signaturePublickey'], kSkinPublicKeyPem);
+    expect(m['signaturePublickey'], startsWith('-----BEGIN PUBLIC KEY-----'));
+    expect(m['signaturePublickey'], endsWith('-----END PUBLIC KEY-----'));
+    expect(m['signaturePublickey'], contains(kSkinPublicKeyDerBase64));
     expect(m['skinDomains'], contains('127.0.0.1'));
   });
 }

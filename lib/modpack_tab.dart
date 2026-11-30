@@ -364,6 +364,33 @@ class _ModpackTabState extends State<ModpackTab> {
     widget.onLog('已清除所选整合包，回到选择文件前的状态');
   }
 
+  /// 只清「一键汉化」完成态的进度卡 / 产物行 / 成功文案，保留已选整合包、
+  /// 解包目录与安装目录（玩家偏好），清完可立即再次汉化。
+  void _clearPipelineResult() {
+    setState(() {
+      _repackedPackPath = null;
+      _status = '';
+      _pipelinePhase = null;
+      _pipelineDetail = '';
+      _pipelineFailed = false;
+      _pipelineProgress = null;
+      _pipelineRunning = false;
+      _phaseProgress.clear();
+      _depProgress = null;
+      _depStage = '';
+      _modProgress = null;
+      _modStage = '';
+      _translateModProgress = null;
+      _translateModStage = '';
+      _translateManualProgress = null;
+      _translateManualStage = '';
+      _manualBookCount = 0;
+      _manualFtbFiles = 0;
+      _manualTextCount = 0;
+    });
+    widget.onLog('已清除汉化完成状态的界面显示');
+  }
+
   /// 刷新缺失资源分类。游戏目录用玩家在上方设置的整合包安装目录 [_mcDir]，
   /// 这样"必要依赖是否已装"的判断与实际安装目标一致。
   void _refreshResources() {
@@ -1754,8 +1781,16 @@ class _ModpackTabState extends State<ModpackTab> {
                   onPressed: () => setState(() => _cancelRequested = true),
                   child: const Text('取消'),
                 ),
-              if (_repackedPackPath != null && !_pipelineRunning)
+              if (_repackedPackPath != null && !_pipelineRunning) ...[
                 Icon(Icons.check_circle, size: 18, color: c.grass),
+                // 汉化完成后界面残留的进度卡与产物行可一键手动清除，
+                // 不清已选整合包与安装目录，清完可立即再次汉化。
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : _clearPipelineResult,
+                  icon: const Icon(Icons.clear_outlined, size: 15),
+                  label: const Text('清除'),
+                ),
+              ],
             ],
           ),
           if (_pipelineRunning ||

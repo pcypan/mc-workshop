@@ -25,12 +25,19 @@ import 'launch_plan.dart' show offlineUuid;
 
 /// 内置固定 RSA 密钥对（2048 位，DER Base64）。
 /// 生成方式：`openssl genrsa 2048` → `openssl rsa -outform DER -traditional | base64`。
-/// 公钥以 X.509 SubjectPublicKeyInfo DER 编码，直接作为 API root 的 signaturePublickey。
+/// 公钥本体是 X.509 SubjectPublicKeyInfo DER 的 Base64；下发 API root 时必须包成
+/// PEM（带 BEGIN/END PUBLIC KEY 头尾）——authlib-injector 的 KeyUtils.decodePEMPublicKey
+/// 要求 PEM 格式，直接给裸 Base64 会报 "Bad signature public key" 导致游戏崩溃。
 const String kSkinPrivateKeyDerBase64 =
     'MIIEowIBAAKCAQEAtnocZubsizXB26qdSdaQ4X4otYLGb68okxQgFAH09Nd0nECzYAvWknFWX1e2R0RNltrvW+zFEq0CzcHsvwEEGBYVtK25RXL8ZBa3SDC+a5DWFph4pdlNbOa0qsd2qLEUVwUpwrxFXZTLY3Y82CCqXxKZUzhDwPGmKTq6xcHCss7niBzYHxckzRj9JGpDRsx33HfIzDkdjLSgycrOi/Qg0S8XYxf4+vGZ58CbfiZBTKgippLQBZe6sdubeviCroJS7i790us45WRlLpDJ2ZvE8rhlEqA6+MHuIv3W/LT5jmcUdmM4xyX78JE3jKnSg4H8rvlmZilWqsLlVmpFoA4kAQIDAQABAoIBABWFCMTGlqkuMaAHGsiNR4XIRo3Cups2OXSVoC4r3ZMNtmCtAq/LhZu8m6vfy2J+jCCZI4xK5neMNB3xhkraQvzXhz9zvhCSKHC3UG3GOIFf/IIqq2PHtj6nEIcUFzV6uK7bMDBuhUcC2ApGnz36euJ+bjA8ckUWr9AB7z/eLhNpvywr+ZLvFwMBmet6W6tb4z2w0N5yGRQab0delcKZbq+IbvT0+r3YN8pIeWjj2jqONTorFdFXOxmg7rPBP7IWtZ1BosdwwJz6yeAr38u00wVj38yE7PxT7WeIWM9P8Ydgv/w2vjCppyVcxiB2T/tdCSEBDWPx0LLal/y4tFnSrW8CgYEA4HeUnLJndVVgtiYTUodHqY1QncKdqIfWUeBw88QgsaGTrQloSeaEoVX6R4UpMoTZKFOP39g4x5qKZ1Td2+qbX8rd34gnqpYJsFGfw40TQX59kBm3H2VtyruC4eRPwG0q/3s9gFNwhfjWfL+QFuj0AdfcUBXj9RBGn9rHbhy+BR8CgYEA0Bx0/DZ9+FLLmIiUQbnaV45dpyw+YabxZXgU0SnRkev7rQkYY6jfPAByDrNwTH2+ICS6ix3iaPwqoeOmh8Mh5sde9mM+/dDBy3LUgczE+LOMIBkhrPb+BzDFEbasy6uwgeDzZMrqRTGofvlFjO76c5UT1TYA34qe+m7YKVjkkt8CgYEAsSdPP7hBlMXUNQ2p1El2Eme4RzoQibDjQe1b19djYi2+SiORjjmDVX1wsL90ey2D4aLJewXAEjByqQi+rFDlXV3TbBaeD7CoZuKUr5YIq3j0CiVxdDLtysHgkv1Iv/qoo8eVC1FPDj0MspnRU3N5GHdPplkQdxnoU0MsgEfo5EsCgYApRyuxBwHvakS1yYlWjA2RxkwvJ2hsKBfDX5EJd7j4r4zo4l/zDIDSvufgoJjKozo91+skQtYwqquuFqBmVz73Ll5YkpDg+TInL2yVHk+HYN2PVEzIqOjz9ilwfQJDF5fX+w1r1Y+oD9Ry8vBnptMIb+5SIPcFX9Juq+O2N8qGkwKBgEiwL72c7OWMiOO3rJG+HIsi9QvO/oj+7GU6QvQVvLUnm4VFnLz2Chcl8m1vK3KhuOxq3EcNEOc4X28lIrZLcLUAwnjQJ7/raErcCCmNAy7svbjF77HeXjT+nUmZGm5bHGODxuWgTUeOYjG2Kd6Zf22DChy0LdUIy0IupG058piv';
 
 const String kSkinPublicKeyDerBase64 =
     'MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtnocZubsizXB26qdSdaQ4X4otYLGb68okxQgFAH09Nd0nECzYAvWknFWX1e2R0RNltrvW+zFEq0CzcHsvwEEGBYVtK25RXL8ZBa3SDC+a5DWFph4pdlNbOa0qsd2qLEUVwUpwrxFXZTLY3Y82CCqXxKZUzhDwPGmKTq6xcHCss7niBzYHxckzRj9JGpDRsx33HfIzDkdjLSgycrOi/Qg0S8XYxf4+vGZ58CbfiZBTKgippLQBZe6sdubeviCroJS7i790us45WRlLpDJ2ZvE8rhlEqA6+MHuIv3W/LT5jmcUdmM4xyX78JE3jKnSg4H8rvlmZilWqsLlVmpFoA4kAQIDAQAB';
+
+/// authlib-injector 要求的 PEM 公钥：BEGIN/END 头尾 + 裸 Base64 内容。
+/// 必须用它作为 API root 的 signaturePublickey（详见上方注释）。
+const String kSkinPublicKeyPem =
+    '-----BEGIN PUBLIC KEY-----\n$kSkinPublicKeyDerBase64\n-----END PUBLIC KEY-----';
 
 /// 皮肤模型（textures metadata.model）。
 enum SkinModel { classic, slim }
@@ -283,7 +290,7 @@ String buildApiRootMetadata() => jsonEncode({
         'feature': {'non_email_login': true},
       },
       'skinDomains': ['127.0.0.1', 'localhost'],
-      'signaturePublickey': kSkinPublicKeyDerBase64,
+      'signaturePublickey': kSkinPublicKeyPem,
     });
 
 /// 构造 profile 响应（properties 带签名）。

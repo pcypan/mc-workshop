@@ -54,10 +54,11 @@ void main() {
     expect(plan.jvmArgs.length, plan.jvmArgs.toSet().length); // 无重复
   });
 
-  test('jar 路径带空格时被双引号包裹且参数仍唯一', () {
+  test('jar 路径带空格时不内嵌双引号（交给 Process.start 处理，避免 JVM 崩溃）', () {
     final plan = build(jar: r'C:\my data\authlib.jar', api: 'http://127.0.0.1:1');
-    expect(plan.jvmArgs.first, contains('"C:\\my data\\authlib.jar"'));
-    expect(plan.jvmArgs.first, endsWith('=http://127.0.0.1:1'));
+    // 内嵌引号会被 JVM 当成路径字符 → "Error opening zip file or JAR manifest missing"
+    expect(plan.jvmArgs.first, '-javaagent:C:\\my data\\authlib.jar=http://127.0.0.1:1');
+    expect(plan.jvmArgs.first, isNot(contains('"')));
   });
 
   test('缺任一皮肤参数时不注入（避免半配置启动失败）', () {

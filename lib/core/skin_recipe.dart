@@ -26,6 +26,7 @@ const Map<String, String> kDefaultPalette = {
   'eye': '#F5D547', // 眼睛
   'glow': '#3EC6FF', // 发光/计时器
   'trim': '#141418', // 轮廓/深色
+  'skin': '#E8BD93', // 裸露面部（不戴面罩的角色）
 };
 
 /// 解析 #RRGGBB / #AARRGGBB / 颜色名 → Color；失败回退 [fallback]。
@@ -204,12 +205,20 @@ class RecipeLegs {
     this.center = 'accent',
     this.side = 'accent2',
     this.boot = 'dark',
+    this.trunks = 'none',
+    this.belt = 'none',
   });
 
   final String base;
   final String center; // 中央竖条
   final String side; // 外侧条
   final String boot; // 靴色
+
+  /// 短裤/内裤色（如超人红色短裤）；'none' 表示不画。
+  final String trunks;
+
+  /// 腰带色（如超人黄色腰带）；'none' 表示不画。
+  final String belt;
 
   factory RecipeLegs.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
@@ -221,6 +230,8 @@ class RecipeLegs {
       center: s('center', 'accent'),
       side: s('side', 'accent2'),
       boot: s('boot', 'dark'),
+      trunks: s('trunks', 'none'),
+      belt: s('belt', 'none'),
     );
   }
 
@@ -229,6 +240,8 @@ class RecipeLegs {
         'center': center,
         'side': side,
         'boot': boot,
+        'trunks': trunks,
+        'belt': belt,
       };
 }
 

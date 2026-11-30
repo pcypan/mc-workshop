@@ -363,12 +363,14 @@ LaunchPlan buildLaunchPlan(
   // 离线皮肤：authlib-injector 作为 -javaagent 必须在主类之前、且尽量靠前。
   // 用 insertAll 放在参数头之前；-javaagent 与 -D 参数都不在 kKeepAllArgs 的去重集合里，
   // 但它们的值互不相同，dedupArgs 按整条字符串比较不会误删。
+  //
+  // 关键：jar 路径「绝不能」在这里手动加双引号。Dart 的 Process.start 在 Windows
+  // 下会把每个含空格的参数整体加引号传给 CreateProcess；参数里再内嵌一层引号会被
+  // JVM 当成路径字符的一部分，报 "Error opening zip file or JAR manifest missing"
+  // （路径带引号）→ agent 加载失败 → VM 初始化失败 → 游戏崩溃。直接传原始路径即可。
   if (s.skinJarPath.isNotEmpty && s.skinApiRoot.isNotEmpty) {
-    final jar = s.skinJarPath.contains(' ')
-        ? '"${s.skinJarPath}"'
-        : s.skinJarPath;
     jvm.insertAll(0, [
-      '-javaagent:$jar=${s.skinApiRoot}',
+      '-javaagent:${s.skinJarPath}=${s.skinApiRoot}',
       '-Dauthlibinjector.side=client',
     ]);
   }
