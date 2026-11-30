@@ -20,6 +20,7 @@ import '../core/api_key_store.dart';
 import '../core/image_api.dart';
 import '../core/skin_prompt.dart';
 import '../launcher/skin_craft_service.dart';
+import '../launcher/skin_gen_skill.dart';
 import '../launcher/skin_service.dart';
 import 'skin_tutorial.dart';
 import 'theme.dart';
@@ -215,9 +216,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       return;
     }
 
-    final slim = _gender == CharacterGender.female;
-    final prompt =
-        buildSkinPrompt(_promptCtrl.text, slim: slim);
+    // 自动调用内置皮肤生成技能：提示词/负面词/体型/转换模式全由技能决定。
+    const skill = SkinGenSkill();
+    final plan = skill.plan(_promptCtrl.text, _gender);
+    final slim = plan.slim;
     setState(() {
       _busy = true;
       _status = '';
@@ -226,25 +228,25 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       _skinImage?.dispose();
       _skinImage = null;
     });
-    _beginProgress('正在提交生成请求…');
+    _beginProgress('内置技能 ${plan.skillName} 正在提交生成请求…');
     try {
       final client = ImageApiClient();
       _advanceProgress(0.2, '等待图像服务出图（通常 10–60 秒）…');
       final bytes = await client.textToImage(
         cfg,
-        prompt,
-        negativePrompt: kSkinNegativePrompt,
+        plan.prompt,
+        negativePrompt: plan.negativePrompt,
       );
-      _advanceProgress(0.75, '出图成功，正在转换为皮肤贴图…');
+      _advanceProgress(0.75, '出图成功，正在按内置技能转换为皮肤贴图…');
       setState(() => _aiImage = bytes);
-      await _craftFrom(bytes, manageBusy: false, mode: SkinCraftMode.figure);
+      await _craftFrom(bytes, manageBusy: false, mode: plan.mode);
       if (_skinPng == null) {
         // 转换失败已由 _craftFrom 提示，进度条清掉避免停在半途。
         _clearProgress();
         return;
       }
       _advanceProgress(1, '生成完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型');
-      widget.onLog('皮肤已生成（${_gender.label}性 / ${slim ? 'slim' : 'classic'}），可保存并启用。');
+      widget.onLog('${plan.skillName} 生成完成（${_gender.label}性 / ${slim ? 'slim' : 'classic'}），可保存并启用。');
     } on ImageApiException catch (e) {
       _clearProgress();
       widget.onWarn('AI 生成失败：${e.message}');
@@ -566,6 +568,38 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         const SizedBox(height: 10),
         _genderSelector(c),
         const SizedBox(height: 20),
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: c.card2,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: c.line2),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.auto_awesome_outlined, size: 16, color: c.grass),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '内置技能 · ${SkinGenSkill.name} ${SkinGenSkill.version}',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      SkinGenSkill.description,
+                      style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
         FilledButton.icon(
           key: const Key('skin_ai_generate'),
           onPressed: _busy ? null : _generateAi,

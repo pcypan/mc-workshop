@@ -42,6 +42,8 @@ void main() {
     expect(find.byKey(const Key('skin_ai_prompt')), findsOneWidget);
     expect(find.byKey(const Key('skin_ai_generate')), findsOneWidget);
     expect(find.text('生成皮肤'), findsOneWidget);
+    // 内置技能卡片可见，告知用户生成时自动调用。
+    expect(find.textContaining('内置技能 · 完整角色皮肤'), findsOneWidget);
     // 文生图 / 图生图双模式与参考图入口已删除。
     expect(find.text('文生图（输入描述出图）'), findsNothing);
     expect(find.text('图生图（参考图重绘）'), findsNothing);
