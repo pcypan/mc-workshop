@@ -1008,13 +1008,13 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               Text(
                 '主流程不调用生图模型：文本模型输出配色/零件配方后，本地画成硬边像素皮肤。'
                 '只有配方接口失败时才用下面的备用生图模型兜底。'
-                '下拉含各家主流模型（如 DeepSeek V4.1 Flash）；选其他家的模型时，'
-                '记得把上方的接口地址和 Key 换成对应服务商，否则会报模型不存在。',
+                '扩写模型下拉只收录当前在售、适合角色描述的文本模型，按参考价从低到高排序，'
+                '⭐ 为性价比首选。选其他家的模型时，记得把上方的接口地址和 Key 换成对应服务商。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
               const SizedBox(height: 12),
               Text(
-                '皮肤设计模型（文本模型 · 主力，决定角色还原度）',
+                '扩写提示词模型（文本 · 按价格低→高，⭐ 性价比首选）',
                 style: TextStyle(fontSize: 12, color: c.text2),
               ),
               const SizedBox(height: 6),
@@ -1126,8 +1126,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     );
   }
 
-  /// 扩写模型下拉列表：当前图像供应商推荐项在前，其余主流模型（含 DeepSeek
-  /// 官方 V4.1 Flash）也列出。注意跨供应商选模型时要把 Key/地址换成对应家。
+  /// 扩写提示词模型下拉：只收录适合扩写的在售文本模型，按参考价低→高排序，
+  /// ⭐ 标出两款性价比首选。跨供应商选模型时要把 Key/地址换成对应家。
   Widget _buildExpandModelSelector(McColors c) {
     final options = <ExpandModelOption>[...expandModelOptionsForUi(_provider)];
     // 用户填了列表外的模型名时，补一个临时项，避免下拉显示空白。
@@ -1163,11 +1163,36 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             DropdownMenuItem<String>(
               value: o.model,
               child: Tooltip(
-                message: o.note,
-                child: Text(
-                  o.label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: c.text),
+                message: o.valuePick
+                    ? '⭐ 性价比首选 · ${o.note}\n参考价 ${o.priceLabel} / 百万 token（输入/输出）'
+                    : '${o.note}\n参考价 ${o.priceLabel} / 百万 token（输入/输出）',
+                child: Row(
+                  children: [
+                    if (o.valuePick) ...[
+                      Icon(Icons.star_rounded, size: 14, color: c.gold),
+                      const SizedBox(width: 4),
+                    ],
+                    Expanded(
+                      child: Text(
+                        o.label,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: o.valuePick ? c.gold : c.text,
+                          fontWeight:
+                              o.valuePick ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                    ),
+                    if (o.priceLabel.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: Text(
+                          o.priceLabel,
+                          style: TextStyle(fontSize: 10, color: c.muted),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),

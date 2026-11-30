@@ -13,140 +13,144 @@ import 'package:http/http.dart' as http;
 import 'http_client.dart' show newHttpClient;
 import 'image_api.dart' show ImageApiConfig;
 
-/// 扩写模型选项（UI 下拉列表用）：模型 id + 展示名 + 说明。
+/// 扩写模型选项（UI 下拉列表用）：模型 id + 展示名 + 说明 + 参考价格。
 class ExpandModelOption {
-  const ExpandModelOption(this.model, this.label, this.note);
+  const ExpandModelOption(
+    this.model,
+    this.label,
+    this.note, {
+    this.priceScore = 999,
+    this.priceLabel = '',
+    this.valuePick = false,
+  });
 
   final String model;
   final String label;
   final String note;
+
+  /// 参考综合价（人民币元 / 百万 token，输入未命中 + 输出），仅用于排序。
+  final double priceScore;
+
+  /// 展示给用户的价格文字（输入 / 输出，每百万 token）。
+  final String priceLabel;
+
+  /// 是否为性价比首选（UI 打 ⭐ 标记）。
+  final bool valuePick;
 }
 
-/// 按服务商列出的扩写模型，第一个是默认推荐（知识量大、认得知名角色）。
-///
-/// 关键：扩写「迪迦奥特曼」这类中文 IP 名时，小模型（7B/flash/turbo）
-/// 不认识角色，会泛化成通用蓝色机甲；旗舰模型知识量大，能还原标志性配色。
+/// 皮肤提示词扩写推荐模型：只收录当前在售、适合角色描述扩写的文本模型。
+/// 已弃用 / 旧默认 / 能力不足的小模型一律不进下拉（老配置仍由 isWeakExpandModel 提示）。
+/// 每家第一个是默认推荐（能力优先）；UI 下拉按 priceScore 由低到高展示。
+/// 价格为民币口径每百万 token（输入未命中 / 输出），DeepSeek 取闲时价，2026-11 核实。
 const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
-  /// DeepSeek 官方 API：旧名 deepseek-chat / deepseek-reasoner 已于 2026-07 停用，
-  /// 现役只有 deepseek-flash（V4.1 Flash）与 deepseek-v4-pro。
   'deepseek': [
     ExpandModelOption(
       'deepseek-flash',
-      'DeepSeek V4.1 Flash（推荐）',
-      '现役主力，552B MoE、原生视觉理解，便宜且认得知名角色；闲时半价',
+      'DeepSeek V4.1 Flash',
+      '官方主力，能力接近旗舰、原生多模态，缓存命中仅 ¥0.02/百万；认得知名角色',
+      priceScore: 5,
+      priceLabel: '¥1 / ¥4',
+      valuePick: true,
     ),
     ExpandModelOption(
       'deepseek-v4-pro',
       'DeepSeek V4 Pro',
-      '旗舰推理模型，知识量大；成本高于 Flash',
+      '旗舰推理模型，最难的任务才用；成本约为 Flash 的 3 倍',
+      priceScore: 18,
+      priceLabel: '¥4.5 / ¥13.5',
     ),
   ],
   'siliconflow': [
     ExpandModelOption(
-      'Qwen/Qwen2.5-72B-Instruct',
-      'Qwen2.5-72B（推荐）',
-      '知识量大，认得迪迦奥特曼等知名角色，能保住银红紫配色；按量计费',
+      'zai-org/GLM-5.3',
+      'GLM-5.3（硅基）',
+      '智谱最新旗舰，1M 上下文，角色理解强',
+      priceScore: 36,
+      priceLabel: '¥8 / ¥28',
     ),
     ExpandModelOption(
       'deepseek-ai/DeepSeek-V4-Flash',
       'DeepSeek V4 Flash（硅基）',
-      '硅基流动上架版 V4 Flash，速度快；注意与官方 deepseek-flash 不是同一 ID',
-    ),
-    ExpandModelOption(
-      'zai-org/GLM-5.3',
-      'GLM-5.3（硅基）',
-      '智谱最新旗舰，1M 上下文，角色理解强',
+      '硅基上架版 V4 Flash，速度快；注意与官方 deepseek-flash 不是同一 ID',
+      priceScore: 12,
+      priceLabel: '¥3 / ¥9',
     ),
     ExpandModelOption(
       'Qwen/Qwen3.8-27B',
       'Qwen3.8-27B（硅基）',
-      '新一代通义，支持图片输入，性价比较好',
+      '新一代通义，支持图片输入，能力/价格均衡',
+      priceScore: 15,
+      priceLabel: '¥3 / ¥12',
     ),
     ExpandModelOption(
       'moonshotai/Kimi-K2.7-Code',
       'Kimi K2.7（硅基）',
       '月之暗面新一代，中文角色理解好',
-    ),
-    ExpandModelOption(
-      'deepseek-ai/DeepSeek-V3',
-      'DeepSeek-V3',
-      '中文理解强、价格低，知名角色识别较好',
-    ),
-    ExpandModelOption(
-      'Qwen/Qwen2.5-32B-Instruct',
-      'Qwen2.5-32B',
-      '知识/价格均衡',
-    ),
-    ExpandModelOption(
-      'Qwen/Qwen2.5-7B-Instruct',
-      'Qwen2.5-7B（旧默认）',
-      '快、便宜，但不认识冷门/中文角色名，容易泛化',
+      priceScore: 33.5,
+      priceLabel: '¥6.5 / ¥27',
     ),
   ],
   'zhipu': [
     ExpandModelOption(
       'glm-5.3',
-      'GLM-5.3（推荐）',
-      '智谱最新旗舰，1M 上下文，能识别知名角色；按量计费',
+      'GLM-5.3',
+      '智谱最新旗舰，1M 上下文，能识别知名角色',
+      priceScore: 36,
+      priceLabel: '¥8 / ¥28',
     ),
     ExpandModelOption(
       'glm-5.3-flash',
       'GLM-5.3-Flash',
-      '新版快模型，支持图片输入，价格低、速度较快',
-    ),
-    ExpandModelOption('glm-5.2', 'GLM-5.2', '上一代旗舰，能力/价格均衡'),
-    ExpandModelOption('glm-4.7', 'GLM-4.7', '上一代模型，知识量足够'),
-    ExpandModelOption(
-      'glm-4.7-flash',
-      'GLM-4.7-Flash',
-      '免费快速，可作为低成本备选',
-    ),
-    ExpandModelOption('glm-4-plus', 'GLM-4-Plus（旧）', '旧旗舰，可用但已过时'),
-    ExpandModelOption(
-      'glm-4-flash',
-      'GLM-4-Flash（旧默认）',
-      '免费快速，但不认识冷门/中文角色名',
+      '新一代快模型，支持图片输入、93 tok/s，价格低；性价比首选',
+      priceScore: 3.6,
+      priceLabel: '¥0.8 / ¥2.8',
+      valuePick: true,
     ),
   ],
   'dashscope': [
     ExpandModelOption(
       'qwen4-max',
-      'Qwen4-Max（推荐）',
-      '通义最新旗舰，中文角色理解最强；按量计费',
+      'Qwen4-Max',
+      '通义最新旗舰，中文角色理解最强',
+      priceScore: 48,
+      priceLabel: '¥12 / ¥36',
     ),
-    ExpandModelOption('qwen3.8-max', 'Qwen3.8-Max', '新一代旗舰，支持图片输入'),
-    ExpandModelOption('qwen3.7-plus', 'Qwen3.7-Plus', '能力/价格均衡'),
-    ExpandModelOption('qwen3.8-flash', 'Qwen3.8-Flash', '新一代快模型，价格低'),
     ExpandModelOption(
-      'qwen-max',
-      'Qwen-Max（旧）',
-      '旧旗舰，中文角色理解强但已过时',
+      'qwen3.7-plus',
+      'Qwen3.7-Plus',
+      '能力/价格均衡，支持图片输入',
+      priceScore: 10,
+      priceLabel: '¥2 / ¥8',
     ),
-    ExpandModelOption('qwen-plus', 'Qwen-Plus', '能力/价格均衡'),
     ExpandModelOption(
-      'qwen-turbo',
-      'Qwen-Turbo（旧默认）',
-      '快速便宜，但不认识冷门/中文角色名',
+      'qwen3.8-flash',
+      'Qwen3.8-Flash',
+      '新一代快模型，价格最低档，支持长上下文',
+      priceScore: 3.5,
+      priceLabel: '¥0.8 / ¥2.7',
     ),
   ],
   'openai': [
     ExpandModelOption(
       'gpt-6.1-sol',
-      'GPT-6.1 Sol（推荐）',
+      'GPT-6.1 Sol',
       'OpenAI 最新旗舰，知识量与指令遵循最好；成本较高',
-    ),
-    ExpandModelOption('gpt-5.6-luna', 'GPT-5.6 Luna', '低成本高速度，适合批量生成'),
-    ExpandModelOption('gpt-5.6-sol', 'GPT-5.6 Sol', '上一代旗舰，能力均衡'),
-    ExpandModelOption('gpt-4.1-mini', 'GPT-4.1-mini', '性价比高'),
-    ExpandModelOption(
-      'gpt-4o',
-      'GPT-4o（旧默认，已弃用）',
-      '官方已列入弃用，建议换用新模型',
+      priceScore: 84,
+      priceLabel: '\$2 / \$10',
     ),
     ExpandModelOption(
-      'gpt-4o-mini',
-      'GPT-4o-mini（旧）',
-      '快、便宜，但知名角色容易认错',
+      'gpt-5.6-luna',
+      'GPT-5.6 Luna',
+      '低成本高速度，适合批量生成',
+      priceScore: 9.8,
+      priceLabel: '\$0.2 / \$1.2',
+    ),
+    ExpandModelOption(
+      'gpt-4.1-mini',
+      'GPT-4.1-mini',
+      '性价比高，能力足够描述常见角色',
+      priceScore: 14,
+      priceLabel: '\$0.4 / \$1.6',
     ),
   ],
 };
@@ -164,31 +168,46 @@ const Map<String, String> kExpandProviderLabels = {
   'custom': '自定义',
 };
 
-/// UI 下拉用的完整模型列表：当前供应商推荐项排前面，其余服务商的主流模型
-/// 也一并列出（模型名带来源前缀），最后去重。
+/// UI 下拉用的完整模型列表：全部按参考价由低到高排序（性价比首选的两款打 ⭐）。
 ///
+/// 只收录适合「扩写角色提示词」的在售文本模型；旧默认/已弃用/小模型已移除。
 /// 皮肤页的供应商 chip 来自「图像」预设（不含 DeepSeek），但皮肤主流程是
 /// chat 文本模型，且 Key/地址可继承翻译配置，所以必须允许跨供应商选模型。
 List<ExpandModelOption> expandModelOptionsForUi(String provider) {
-  final preferred = kExpandModelOptions[provider] ?? const <ExpandModelOption>[];
-  final result = <ExpandModelOption>[...preferred];
-  final seen = <String>{for (final o in preferred) o.model};
+  final seen = <String>{};
+  final result = <ExpandModelOption>[];
   for (final entry in kExpandModelOptions.entries) {
-    if (entry.key == provider) continue;
     final label = kExpandProviderLabels[entry.key] ?? entry.key;
+    final isCurrent = entry.key == provider;
     for (final o in entry.value) {
       if (seen.add(o.model)) {
+        // 当前供应商不重复标来源；跨供应商加来源前缀并提示换 Key/地址。
         result.add(ExpandModelOption(
           o.model,
-          '$label · ${o.label}',
-          '${o.note}（需把接口地址/Key 换成对应服务商）',
+          isCurrent ? o.label : '$label · ${o.label}',
+          isCurrent
+              ? o.note
+              : '${o.note}（需把接口地址/Key 换成对应服务商）',
+          priceScore: o.priceScore,
+          priceLabel: o.priceLabel,
+          valuePick: o.valuePick,
         ));
       }
     }
   }
+  // 价格升序；同价时性价比首选优先。
+  result.sort((a, b) {
+    final c = a.priceScore.compareTo(b.priceScore);
+    if (c != 0) return c;
+    if (a.valuePick != b.valuePick) return a.valuePick ? -1 : 1;
+    return a.model.compareTo(b.model);
+  });
   if (result.isEmpty) result.addAll(kExpandModelCustomOptions);
   return result;
 }
+
+/// 下拉中打 ⭐ 的性价比首选模型 id（顺序即推荐顺序）。
+const List<String> kValuePickModels = ['deepseek-flash', 'glm-5.3-flash'];
 
 /// 自定义接口的兜底选项。
 const List<ExpandModelOption> kExpandModelCustomOptions = [

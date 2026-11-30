@@ -46,7 +46,7 @@ void main() {
     expect(find.byKey(const Key('skin_ai_auto_expand')), findsOneWidget);
     // API 设置区对应 v5 流程：文本模型为主力、生图模型降级为兜底。
     expect(
-      find.text('皮肤设计模型（文本模型 · 主力，决定角色还原度）'),
+      find.text('扩写提示词模型（文本 · 按价格低→高，⭐ 性价比首选）'),
       findsOneWidget,
     );
     expect(
@@ -55,7 +55,7 @@ void main() {
     );
     // 扩写模型下拉列表存在，默认是硅基流动推荐的知识强模型。
     expect(find.byKey(const Key('skin_ai_expand_model')), findsOneWidget);
-    expect(find.text('Qwen2.5-72B（推荐）'), findsOneWidget);
+    expect(find.text('GLM-5.3（硅基）'), findsOneWidget);
     expect(
       tester.widget<Checkbox>(find.byKey(const Key('skin_ai_auto_expand'))).value,
       isTrue,

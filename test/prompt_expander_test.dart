@@ -41,7 +41,7 @@ void main() {
       cfgFor('siliconflow', 'https://api.siliconflow.cn/v1'),
     );
     expect(sf.baseUrl, 'https://api.siliconflow.cn/v1');
-    expect(sf.model, 'Qwen/Qwen2.5-72B-Instruct');
+    expect(sf.model, 'zai-org/GLM-5.3');
 
     final dash = PromptExpandConfig.fromImageApi(
       cfgFor('dashscope', 'https://dashscope.aliyuncs.com/api/v1'),
@@ -56,20 +56,43 @@ void main() {
     expect(custom.model, 'my-model');
   });
 
-  test('扩写模型推荐列表：每家首个为知识强的默认项，旧小模型被标记为弱', () {
+  test('扩写模型推荐列表：只含在售适合扩写的模型，旧小模型被标记为弱', () {
     for (final provider in kExpandModelOptions.keys) {
       final opts = kExpandModelOptions[provider]!;
       expect(opts.isNotEmpty, isTrue);
       expect(defaultExpandModelFor(provider), opts.first.model);
       expect(opts.first.note, isNot(contains('不认识')));
+      // 下拉里的每个模型都必须有价格字段（参与排序）。
+      for (final o in opts) {
+        expect(o.priceLabel, isNotEmpty, reason: '$provider/${o.model} 缺价格');
+        expect(o.priceScore, lessThan(999));
+      }
     }
-    expect(defaultExpandModelFor('siliconflow'), 'Qwen/Qwen2.5-72B-Instruct');
+    expect(defaultExpandModelFor('siliconflow'), 'zai-org/GLM-5.3');
     expect(defaultExpandModelFor('zhipu'), 'glm-5.3');
     expect(defaultExpandModelFor('dashscope'), 'qwen4-max');
     expect(defaultExpandModelFor('openai'), 'gpt-6.1-sol');
     expect(defaultExpandModelFor('deepseek'), 'deepseek-flash');
     expect(defaultExpandModelFor('custom'), isNotEmpty);
 
+    // 旧默认/弃用模型不在下拉列表里。
+    final allModels = kExpandModelOptions.values
+        .expand((list) => list)
+        .map((o) => o.model)
+        .toSet();
+    for (final old in [
+      'Qwen/Qwen2.5-7B-Instruct',
+      'glm-4-flash',
+      'qwen-turbo',
+      'gpt-4o-mini',
+      'gpt-4o',
+      'deepseek-chat',
+      'deepseek-reasoner',
+    ]) {
+      expect(allModels.contains(old), isFalse, reason: '$old 不应出现在下拉');
+    }
+
+    // 老配置仍识别为弱模型并给出提示。
     expect(isWeakExpandModel('Qwen/Qwen2.5-7B-Instruct'), isTrue);
     expect(isWeakExpandModel('glm-4-flash'), isTrue);
     expect(isWeakExpandModel('qwen-turbo'), isTrue);
@@ -77,27 +100,39 @@ void main() {
     expect(isWeakExpandModel('gpt-4o'), isTrue);
     expect(isWeakExpandModel('deepseek-chat'), isTrue);
     expect(isWeakExpandModel('deepseek-reasoner'), isTrue);
-    expect(isWeakExpandModel('Qwen/Qwen2.5-72B-Instruct'), isFalse);
     expect(isWeakExpandModel('deepseek-flash'), isFalse);
   });
 
-  test('UI 模型下拉含 DeepSeek V4.1 Flash 且跨供应商去重、当前家优先', () {
+  test('UI 模型下拉按价格低→高排序，两款性价比首选打 ⭐', () {
     final opts = expandModelOptionsForUi('siliconflow');
-    expect(opts.length, greaterThan(10));
-    // 当前供应商的推荐项排最前。
-    expect(opts.first.model, 'Qwen/Qwen2.5-72B-Instruct');
+    expect(opts.length, greaterThan(8));
+    // 严格按价格升序。
+    for (var i = 1; i < opts.length; i++) {
+      expect(
+        opts[i - 1].priceScore,
+        lessThanOrEqualTo(opts[i].priceScore),
+        reason: '${opts[i - 1].model} 应排在 ${opts[i].model} 之前（价格更低）',
+      );
+    }
+    // 最便宜档是 qwen3.8-flash / glm-5.3-flash / deepseek-flash。
+    expect(opts.first.model, 'qwen3.8-flash');
+    // 两款性价比首选打标，且都在列表里。
+    final picks = opts.where((o) => o.valuePick).map((o) => o.model).toSet();
+    expect(picks, kValuePickModels.toSet());
+    for (final id in kValuePickModels) {
+      expect(opts.any((o) => o.model == id), isTrue, reason: '$id 必须可选用');
+    }
     // 用户点名的 DeepSeek V4.1 Flash 在列表里。
     expect(
       opts.any((o) => o.model == 'deepseek-flash'),
       isTrue,
       reason: '下拉必须能选到 DeepSeek 官方 V4.1 Flash',
     );
-    final flash = opts.firstWhere((o) => o.model == 'deepseek-flash');
-    expect(flash.label, contains('DeepSeek'));
     // 模型 ID 不重复。
     expect(opts.map((e) => e.model).toSet().length, opts.length);
-    // 选 DeepSeek 供应商时，官方 Flash 就是首选。
-    expect(expandModelOptionsForUi('deepseek').first.model, 'deepseek-flash');
+    // 跨供应商项带来源前缀，当前供应商项不带。
+    final deepseek = opts.firstWhere((o) => o.model == 'deepseek-flash');
+    expect(deepseek.label, contains('DeepSeek'));
   });
 
   test('知名角色识别规则写入系统提示词', () {
@@ -140,7 +175,7 @@ void main() {
     out.then((text) {
       expect(text, 'Sun Wukong, golden monkey king, red cape');
       final body = jsonDecode(capturedBody) as Map<String, dynamic>;
-      expect(body['model'], 'Qwen/Qwen2.5-72B-Instruct');
+      expect(body['model'], 'zai-org/GLM-5.3');
       final msgs = body['messages'] as List;
       expect((msgs.first as Map)['role'], 'system');
       expect((msgs.last as Map)['content'], contains('slim (Alex) model'));
