@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'core/app_config.dart';
 import 'core/http_client.dart' show newHttpClient;
 import 'launcher/builtin_skin_service.dart';
+import 'launcher/launcher_store.dart';
 import 'launcher/skin_service.dart';
 import 'ui/skin_craft_page.dart';
 import 'ui/skin_preview.dart';
@@ -62,6 +63,20 @@ class SkinTabState extends State<SkinTab> {
   List<BuiltinSkin> get _filteredBuiltin {
     if (_query.isEmpty) return _builtin;
     return _builtin.where((s) => skinNameMatches(s.name, _query)).toList();
+  }
+
+  /// 账号设置里的角色性别，决定「皮肤与角色是否一致」的判定基准。
+  CharacterGender get _gender => CharacterGenderX.fromWire(
+        LauncherStore.load(widget.cfg.dataDir).characterGender,
+      );
+
+  /// 选中的皮肤与角色性别不一致时给出明确提示：下次启动会回退默认皮肤。
+  void _warnIfMismatch(SkinEntry entry) {
+    if (entry.model == _gender.expectedModel) return;
+    widget.onWarn(
+      '选择的皮肤与角色不一致：皮肤是 ${entry.model.label}，角色是 ${_gender.label}，'
+      '下次启动将使用默认皮肤 ${_gender.defaultSkinName} 进入游戏。',
+    );
   }
 
   @override
@@ -186,6 +201,7 @@ class SkinTabState extends State<SkinTab> {
   Future<void> _install(SkinEntry entry) => _run('安装皮肤', () async {
         await _lib.setCurrent(entry.id);
         widget.onLog('已启用皮肤：${entry.name}（下次启动进游戏生效）');
+        _warnIfMismatch(entry);
         return refresh();
       });
 
@@ -228,6 +244,7 @@ class SkinTabState extends State<SkinTab> {
         final entry = await BuiltinSkinCatalog.importInto(_lib, skin);
         await _lib.setCurrent(entry.id);
         widget.onLog('已启用内置皮肤：${entry.name}');
+        _warnIfMismatch(entry);
         return refresh();
       });
 
@@ -462,6 +479,32 @@ class SkinTabState extends State<SkinTab> {
               ],
             ),
           ),
+          if (current != null && current.model != _gender.expectedModel) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              decoration: BoxDecoration(
+                color: c.card2.withValues(alpha: 0.7),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: c.line2),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.warning_amber_outlined, size: 16, color: c.red),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '选择的皮肤与角色不一致：皮肤是 ${current.model.label}，'
+                      '角色是 ${_gender.label}。下次启动将使用默认皮肤 '
+                      '${_gender.defaultSkinName} 进入游戏。',
+                      style: TextStyle(fontSize: 12, color: c.text, height: 1.5),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
 
           // 英文名搜索：同时过滤皮肤库和内置皮肤

@@ -20,6 +20,7 @@ import 'package:pointycastle/export.dart';
 import 'package:pointycastle/asn1.dart';
 
 import '../core/http_client.dart' show newHttpClient;
+import 'default_skin_assets.dart' show alexSkinBytes, steveSkinBytes;
 import 'launch_plan.dart' show offlineUuid;
 
 /// 内置固定 RSA 密钥对（2048 位，DER Base64）。
@@ -39,6 +40,84 @@ extension SkinModelX on SkinModel {
   String get label => this == SkinModel.slim ? 'Alex 模型' : 'Steve 模型';
   static SkinModel fromWire(String? v) =>
       v == 'slim' ? SkinModel.slim : SkinModel.classic;
+}
+
+/// 离线角色性别：男 → Steve（classic 模型），女 → Alex（slim 模型）。
+/// 这既是默认皮肤选择，也是「皮肤与角色是否一致」的判定基准。
+enum CharacterGender { male, female }
+
+extension CharacterGenderX on CharacterGender {
+  String get wire => this == CharacterGender.female ? 'female' : 'male';
+  String get label => this == CharacterGender.female ? '女' : '男';
+
+  /// 角色期望的皮肤模型：男 classic / 女 slim。
+  SkinModel get expectedModel =>
+      this == CharacterGender.female ? SkinModel.slim : SkinModel.classic;
+
+  String get defaultSkinName =>
+      this == CharacterGender.female ? 'Alex' : 'Steve';
+
+  static CharacterGender fromWire(String? v) =>
+      v == 'female' ? CharacterGender.female : CharacterGender.male;
+}
+
+/// 一次启动实际生效的皮肤来源。
+///
+/// - [entry]：皮肤库里选中的皮肤；为空表示用内置默认皮肤。
+/// - [bytes]/[model]：真正交给 Yggdrasil 返回的纹理与模型。
+/// - [mismatch]：玩家选了皮肤但与角色性别不一致，已回退到默认皮肤。
+class EffectiveSkin {
+  final SkinEntry? entry;
+  final List<int> bytes;
+  final SkinModel model;
+  final bool mismatch;
+
+  const EffectiveSkin({
+    this.entry,
+    required this.bytes,
+    required this.model,
+    this.mismatch = false,
+  });
+
+  bool get isDefault => entry == null;
+  String get displayName =>
+      entry?.name ?? (model == SkinModel.slim ? 'Alex（默认）' : 'Steve（默认）');
+}
+
+/// 按角色性别解析实际生效皮肤。
+///
+/// 规则：
+/// 1. 未选皮肤 → 男用 Steve、女用 Alex 内置默认皮肤；
+/// 2. 选中皮肤的模型与角色性别一致 → 用该皮肤；
+/// 3. 选中皮肤的模型与角色性别不一致 → 回退默认皮肤，并标记 [mismatch]。
+EffectiveSkin resolveEffectiveSkin(
+  CharacterGender gender,
+  SkinEntry? current, {
+  String currentPath = '',
+}) {
+  final expected = gender.expectedModel;
+  if (current == null) {
+    final bytes =
+        gender == CharacterGender.female ? alexSkinBytes() : steveSkinBytes();
+    return EffectiveSkin(bytes: bytes, model: expected);
+  }
+  final file = currentPath.isEmpty ? null : File(currentPath);
+  final readable = file != null && file.existsSync();
+  if (current.model == expected && readable) {
+    return EffectiveSkin(
+      entry: current,
+      bytes: file.readAsBytesSync(),
+      model: current.model,
+    );
+  }
+  // 不一致（或选中的文件已丢失）：回退到角色性别对应的默认皮肤。
+  final bytes =
+      gender == CharacterGender.female ? alexSkinBytes() : steveSkinBytes();
+  return EffectiveSkin(
+    bytes: bytes,
+    model: expected,
+    mismatch: current.model != expected,
+  );
 }
 
 /// PNG 校验结果。
@@ -337,10 +416,28 @@ class LocalYggdrasilServer {
   HttpServer? _server;
   final String username;
   final SkinLibrary library;
+  final CharacterGender gender;
+
+  /// 启动时预解析的生效皮肤；为空时按当前库状态实时解析。
+  final EffectiveSkin? _effectiveOverride;
+
   String get apiRoot => _server == null ? '' : 'http://127.0.0.1:${_server!.port}';
   bool get running => _server != null;
 
-  LocalYggdrasilServer({required this.username, required this.library});
+  LocalYggdrasilServer({
+    required this.username,
+    required this.library,
+    this.gender = CharacterGender.male,
+    EffectiveSkin? effectiveSkin,
+  }) : _effectiveOverride = effectiveSkin;
+
+  EffectiveSkin _effective() =>
+      _effectiveOverride ??
+      resolveEffectiveSkin(
+        gender,
+        library.current,
+        currentPath: library.currentPath(),
+      );
 
   Future<String> start() async {
     if (_server != null) return apiRoot;
@@ -388,19 +485,12 @@ class LocalYggdrasilServer {
         r'^/sessionserver/session/minecraft/profile/([0-9a-fA-F-]+)$',
       ).firstMatch(path);
       if (profileMatch != null) {
-        final e = library.current;
-        if (e == null) {
-          await _respond(req, jsonEncode({
-            'id': profileMatch.group(1),
-            'name': username,
-            'properties': [],
-          }));
-          return;
-        }
-        final bytes = File(library.currentPath()).readAsBytesSync();
-        final hash = skinHash(bytes);
+        // 始终返回纹理：无皮肤时按角色性别返回内置 Steve/Alex，
+        // 这样「选女用 Alex 皮肤」才生效（游戏内建默认是 Steve）。
+        final eff = _effective();
+        final hash = skinHash(eff.bytes);
         final value = base64.encode(utf8.encode(
-          buildTexturesJson(skinHash: hash, apiRoot: root, model: e.model),
+          buildTexturesJson(skinHash: hash, apiRoot: root, model: eff.model),
         ));
         await _respond(req, buildProfileJson(
           username: username,
@@ -412,22 +502,15 @@ class LocalYggdrasilServer {
       final texMatch = RegExp(r'^/textures/([0-9a-fA-F]{64})$').firstMatch(path);
       if (texMatch != null) {
         final hash = texMatch.group(1)!;
-        final e = library.current;
-        String? filePath;
-        if (e != null) {
-          final p = library.currentPath();
-          if (p.isNotEmpty && File(p).existsSync() && skinHash(File(p).readAsBytesSync()) == hash) {
-            filePath = p;
-          }
-        }
-        if (filePath == null) {
+        final eff = _effective();
+        if (skinHash(eff.bytes) != hash) {
           await _respond(req, '{}', status: HttpStatus.notFound);
           return;
         }
         req.response.statusCode = HttpStatus.ok;
         req.response.headers.contentType = ContentType.parse('image/png');
-        req.response.headers.add('Cache-Control', 'public, max-age=3600');
-        await req.response.addStream(File(filePath).openRead());
+        req.response.headers.add('Cache-Control', 'no-store');
+        req.response.add(eff.bytes);
         await req.response.close();
         return;
       }

@@ -123,6 +123,9 @@ class LauncherStore {
   String minecraftDir = '';
   String selectedVersion = '';
   String username = 'Steve';
+  /// 离线角色性别：male = Steve/classic 皮肤，female = Alex/slim 皮肤。
+  /// 默认男，与老配置兼容（老 launcher.json 没有此键）。
+  String characterGender = 'male';
   String javaPath = ''; // 全局 Java（留空 = 自动挑选）
   /// Java 指定作用域（三态 + 自动），默认自动。
   int javaScope = JavaScope.auto.index;
@@ -204,6 +207,8 @@ class LauncherStore {
         store.minecraftDir = (j['minecraftDir'] as String?) ?? '';
         store.selectedVersion = (j['selectedVersion'] as String?) ?? '';
         store.username = (j['username'] as String?) ?? 'Steve';
+        store.characterGender =
+            (j['characterGender'] as String?) ?? 'male';
         store.javaPath = (j['javaPath'] as String?) ?? '';
         store.javaScope =
             (j['javaScope'] as num?)?.toInt() ?? JavaScope.auto.index;
@@ -300,6 +305,7 @@ class LauncherStore {
           'minecraftDir': minecraftDir,
           'selectedVersion': selectedVersion,
           'username': username,
+          'characterGender': characterGender,
           'javaPath': javaPath,
           'javaScope': javaScope,
           'javaPriority': javaPriority,

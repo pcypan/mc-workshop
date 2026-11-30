@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import 'launcher/skin_service.dart' show CharacterGender, CharacterGenderX;
+
 import 'launcher/byte_token_bucket.dart' show DownloadLimiter;
 import 'launcher/instance.dart';
 import 'launcher/java_installer.dart';
@@ -507,6 +509,35 @@ class LaunchSettingsPanel extends StatelessWidget {
                     saveSettingsSoon(store, 'username');
                     onChanged();
                   },
+                ),
+              ),
+              const SizedBox(height: 4),
+              kvLine(
+                c,
+                '角色性别',
+                Row(
+                  children: [
+                    for (final g in CharacterGender.values) ...[
+                      ChoiceChip(
+                        label: Text(g.label),
+                        selected:
+                            CharacterGenderX.fromWire(store.characterGender) == g,
+                        onSelected: (_) {
+                          store.characterGender = g.wire;
+                          saveSettingsSoon(store, 'characterGender');
+                          onChanged();
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                    Expanded(
+                      child: Text(
+                        '男 = Steve 皮肤 · 女 = Alex 皮肤',
+                        style: TextStyle(fontSize: 11, color: c.muted),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(height: 4),

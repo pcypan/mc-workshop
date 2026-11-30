@@ -1429,25 +1429,52 @@ class LauncherTabState extends State<LauncherTab> {
       final isolation = _store.isolationFor(inst.id);
       final gameDir = gameDirectoryFor(_store.minecraftDir, inst, isolation);
 
-      // 离线皮肤准备：仅当库里设了当前皮肤时才注入 agent，否则启动行为与原来完全一致。
+      // 离线皮肤准备：按角色性别决定生效皮肤（男 Steve / 女 Alex）。
       String skinJarPath = '';
       String skinApiRoot = '';
       final skinLib = SkinLibrary.shared(widget.cfg.dataDir);
       await skinLib.load();
-      if (skinLib.current != null) {
+      final gender =
+          CharacterGenderX.fromWire(_store.characterGender);
+      final effectiveSkin = resolveEffectiveSkin(
+        gender,
+        skinLib.current,
+        currentPath: skinLib.currentPath(),
+      );
+      if (effectiveSkin.mismatch) {
+        widget.onWarn(
+          '选择的皮肤与角色不一致：当前皮肤是 ${skinLib.current?.model.label}，'
+          '角色为 ${gender.label}，将使用默认皮肤 ${gender.defaultSkinName} 进入游戏。',
+        );
+      }
+      // 男 + 未选皮肤：游戏内建就是 Steve，保持原行为不注入 agent；
+      // 女 或 选了皮肤：必须注入，才能把 Alex / 自定义皮肤交给游戏。
+      final needsSkinInjection =
+          gender == CharacterGender.female || skinLib.current != null;
+      if (needsSkinInjection) {
         try {
           setState(() => _prepMsg = '准备离线皮肤…');
           skinJarPath = await ensureAuthlibJar('${widget.cfg.dataDir}${Platform.pathSeparator}authlib');
-          _skinServer = LocalYggdrasilServer(username: _store.username, library: skinLib);
+          _skinServer = LocalYggdrasilServer(
+            username: _store.username,
+            library: skinLib,
+            gender: gender,
+            effectiveSkin: effectiveSkin,
+          );
           skinApiRoot = await _skinServer!.start();
-          widget.onLog('离线皮肤已就绪：${skinLib.current!.name}');
+          widget.onLog(effectiveSkin.isDefault
+              ? '离线皮肤已就绪：${effectiveSkin.displayName}（角色性别 ${gender.label}）'
+              : '离线皮肤已就绪：${effectiveSkin.displayName}');
         } catch (e) {
           // 皮肤准备失败不能拦住启动：降级为无皮肤启动并明确告知。
           skinJarPath = '';
           skinApiRoot = '';
           await _skinServer?.stop();
           _skinServer = null;
-          widget.onWarn('离线皮肤准备失败，本次按默认皮肤启动：$e');
+          widget.onWarn(
+            '离线皮肤准备失败，本次按游戏默认皮肤启动'
+            '（${gender == CharacterGender.female ? '将无法使用 Alex 皮肤' : '通常为 Steve'}）：$e',
+          );
         }
       }
       // 启动前体检：缺文件时弹窗提示，可尝试补全；补不全也允许启动
