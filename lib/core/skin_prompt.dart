@@ -25,7 +25,7 @@ const String kSkinPromptSuffix =
     'no gradients, no shading, no antialiasing, no smooth blending, '
     '16-bit sandbox voxel game pixel art style, '
     'top, trousers and shoes in distinct main colors, '
-    'one simple accent only, keep the face visible, '
+    'include every accessory the user described, keep the face visible, '
     'front and back of the outfit both fully designed, '
     'texture designed to wrap a 3D blocky Minecraft player model, '
     'NO skin texture atlas, NO UV layout, NO unwrapped texture sheet, '
@@ -40,8 +40,9 @@ const String kSkinPromptHint =
     '控制在 500 字符内。系统会自动补充「正面站姿、MC 像素风、硬边色块、'
     '无渐变光影、部位分明、不要展开图」等要求，出图后按皮肤制作方式贴到对应部位。';
 
-/// 用户提示词建议上限（ImagineGo 实测：500 字符内模型遵循度最好）。
-const int kSkinPromptMaxChars = 500;
+/// 用户提示词上限：v6 扩写后常见 600–900 字符，500 会砍掉尾部配件/背面描述，
+/// 放宽到 1200 并按词边界截断，保证扩写结果完整进入提示词。
+const int kSkinPromptMaxChars = 1200;
 
 /// 体型提示词：男 = classic（宽肩宽臂），女 = slim（细臂）。
 /// 和角色性别选择保持一致，避免出图体型与保存后的皮肤模型对不上。
@@ -57,9 +58,14 @@ const String kSkinPromptBodyFemale =
 /// [slim] 为 true 时按女性（Alex/slim 模型）描述体型，默认男性（Steve/classic）。
 String buildSkinPrompt(String userInput, {bool slim = false}) {
   var t = userInput.trim();
-  // ImagineGo 经验：超过 500 字符后模型对细节的遵循度明显下降，截断保主描述。
+  // v6：扩写结果常达 600–900 字符，按词边界截断以免砍半个单词、丢掉尾部配件。
   if (t.length > kSkinPromptMaxChars) {
-    t = t.substring(0, kSkinPromptMaxChars).trimRight();
+    final cut = t.substring(0, kSkinPromptMaxChars);
+    final lastSpace = cut.lastIndexOf(' ');
+    t = (lastSpace > kSkinPromptMaxChars * 0.8
+            ? cut.substring(0, lastSpace)
+            : cut)
+        .trimRight();
   }
   final body = slim ? kSkinPromptBodyFemale : kSkinPromptBodyMale;
   if (t.isEmpty) {

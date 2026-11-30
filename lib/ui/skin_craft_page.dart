@@ -282,14 +282,14 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       // 复刻豆包 make_tiga_skin.py：不调用生图模型，按 UV 坐标填色块，
       // 彻底避免「概念图拆到 64×64 上糊成一团」的问题。
       _beginProgress('内置技能 ${SkinGenSkill.name} ${SkinGenSkill.version} 正在设计像素皮肤…');
-      _advanceProgress(0.1, 'AI 正在规划角色配色与零件…');
+      _advanceProgress(0.1, '${SkinGenSkill.phases[1].label}：规划角色配色与零件…');
       // 主流程必须用扩写后的英文外观描述：原始短输入（如「红发女骑士」）
       // 信息量太少，模型会套用默认英雄配色，画出来跟提示词对不上。
       // 已有本地标准配方的角色（如「超人」）跳过扩写，保持标准造型且省一次调用。
       if (_autoExpand &&
           canonicalRecipeFor(input) == null &&
           shouldExpandPrompt(sourceText)) {
-        _advanceProgress(0.16, '正在扩写角色描述…');
+        _advanceProgress(0.16, '${SkinGenSkill.phases[0].label}…');
         try {
           final expanded = await PromptExpander().expand(
             PromptExpandConfig.fromImageApi(cfg, modelOverride: _expandModel),
@@ -310,7 +310,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         slim: slim,
       );
       if (!mounted) return;
-      _advanceProgress(0.55, '配方已生成，正在按 UV 精确绘制皮肤…');
+      _advanceProgress(0.55, '配方已生成，${SkinGenSkill.phases[2].label}…');
       widget.onLog('皮肤配方：${recipe.name}（${recipe.palette.length} 色调色板）');
       final png = await paintPixelSkin(recipe);
       if (!mounted) return;
@@ -773,34 +773,50 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         _genderSelector(c),
         const SizedBox(height: 20),
         Container(
-          padding: const EdgeInsets.all(10),
           decoration: BoxDecoration(
             color: c.card2,
             borderRadius: BorderRadius.circular(8),
             border: Border.all(color: c.line2),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(Icons.auto_awesome_outlined, size: 16, color: c.grass),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '内置技能 · ${SkinGenSkill.name} ${SkinGenSkill.version}',
-                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      SkinGenSkill.description,
-                      style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
-                    ),
-                  ],
-                ),
+          child: Material(
+            color: Colors.transparent,
+            child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+            childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            iconColor: c.grass,
+            collapsedIconColor: c.muted,
+            leading: Icon(Icons.auto_awesome_outlined, size: 16, color: c.grass),
+            title: Text(
+              '内置技能 · ${SkinGenSkill.name} ${SkinGenSkill.version}',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
+            ),
+            subtitle: Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                SkinGenSkill.description,
+                style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
+            ),
+            children: [
+              for (final section in SkinGenSkill.methodology) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 6, bottom: 2),
+                  child: Text(
+                    section.title,
+                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.grass),
+                  ),
+                ),
+                for (final point in section.points)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8, top: 2),
+                    child: Text(
+                      '· $point',
+                      style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+                    ),
+                  ),
+              ],
             ],
+          ),
           ),
         ),
         const SizedBox(height: 12),

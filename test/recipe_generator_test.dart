@@ -254,6 +254,16 @@ void main() {
     expect((v >> 16) & 0xFF, greaterThan(v & 0xFF));
   });
 
+  test('披风规则按用户描述启用，不再限定知名角色', () {
+    expect(
+      kRecipeGenSystem,
+      contains('mentions a cape, cloak, mantle or back garment'),
+    );
+    expect(kRecipeGenSystem, contains('ORIGINAL characters'));
+    expect(kRecipeGenSystem, isNot(contains('only for characters canonically')));
+    expect(kRecipeGenSystem, contains('BACK of the outfit MUST be designed'));
+  });
+
   test('系统提示词不写死角色色号，配色以用户描述为准', () {
     expect(
       kRecipeGenSystem,

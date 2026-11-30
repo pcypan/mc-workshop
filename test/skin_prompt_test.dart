@@ -16,7 +16,8 @@ void main() {
   test('v4 像素风：硬边色块/无渐变，3D 只指方块人物模型，禁展开图', () {
     final p = buildSkinPrompt('a forest ranger');
     expect(p, contains('top, trousers and shoes in distinct main colors'));
-    expect(p, contains('one simple accent only'));
+    expect(p, contains('include every accessory the user described'));
+    expect(p, isNot(contains('one simple accent only')));
     expect(p, contains('keep the face visible'));
     expect(p, contains('Minecraft pixel art character sprite'));
     expect(p, contains('flat solid colors only, hard crisp pixel edges'));
@@ -27,13 +28,22 @@ void main() {
     expect(p, contains('NO UV layout'));
   });
 
-  test('超长用户输入截断到 500 字符内', () {
+  test('超长用户输入按词边界截断到上限内', () {
     final long = "${'x' * kSkinPromptMaxChars}TAILMARK_beyond_limit";
     final p = buildSkinPrompt(long);
     // 超出上限的尾部被裁掉，前面的主描述与固定后缀都在。
     expect(p, isNot(contains('TAILMARK')));
     expect(p, contains('x' * 100));
     expect(p, contains(kSkinPromptSuffix));
+    expect(kSkinPromptMaxChars, 1200);
+  });
+
+  test('v6：扩写结果（600+ 字符）不被截断，配件与背面描述完整保留', () {
+    final expanded = '${'a' * 600} flowing crimson cape with gold trim. '
+        'Back of the armor bears a red sun emblem.';
+    final p = buildSkinPrompt(expanded);
+    expect(p, contains('flowing crimson cape with gold trim'));
+    expect(p, contains('red sun emblem'));
   });
 
   test('空输入回退到通用角色模板', () {
