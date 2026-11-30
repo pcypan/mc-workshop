@@ -222,7 +222,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   Future<void> _generateAi() async {
     final cfg = _aiConfig;
     if (!cfg.configured) {
-      widget.onWarn('请先填写图像 API Key 和接口地址（下方「API 设置」）。');
+      widget.onWarn('请先填写 API Key 和接口地址（下方「API 设置」）。');
       return;
     }
     final input = _promptCtrl.text.trim();
@@ -892,30 +892,24 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                   border: OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _t2iCtrl,
-                decoration: const InputDecoration(
-                  labelText: '生成模型（可留空用预设）',
-                  border: OutlineInputBorder(),
+              const SizedBox(height: 12),
+              Text(
+                '生成方式：文本模型设计皮肤 → 本地按 UV 精确绘制',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
                 ),
               ),
               const SizedBox(height: 6),
               Text(
-                '推荐生图模型（优先选指令遵循强、能画平涂色块的）',
-                style: TextStyle(fontSize: 12, color: c.text2),
-              ),
-              const SizedBox(height: 6),
-              _buildT2iModelSelector(c),
-              const SizedBox(height: 6),
-              Text(
-                'v5 主流程用「角色扩写模型」出 JSON 配方 + 本地按 UV 画皮肤，'
-                '硬边像素效果不再依赖生图模型；下面生图模型只在配方接口失败时兜底。',
+                '主流程不调用生图模型：文本模型输出配色/零件配方后，本地画成硬边像素皮肤。'
+                '只有配方接口失败时才用下面的备用生图模型兜底。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
               const SizedBox(height: 12),
               Text(
-                '角色扩写模型（输入角色名时先用它扩写形象）',
+                '皮肤设计模型（文本模型 · 主力，决定角色还原度）',
                 style: TextStyle(fontSize: 12, color: c.text2),
               ),
               const SizedBox(height: 6),
@@ -923,17 +917,35 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               const SizedBox(height: 6),
               Text(
                 isWeakExpandModel(_expandModel)
-                    ? '当前是旧版小模型：不认识「迪迦奥特曼」这类角色名，容易画成通用机甲。建议换推荐项。'
-                    : '强模型认得知名角色并保留标志性配色；按量计费，扩写只占很少额度。',
+                    ? '当前是旧版小模型：不认识「迪迦奥特曼」这类角色名，配色容易画错。建议换成推荐项。'
+                    : '强模型认得知名角色并保留标志性配色；一次生成只占很少文本额度。',
                 style: TextStyle(
                   fontSize: 11,
                   color: isWeakExpandModel(_expandModel) ? c.gold : c.muted,
                   height: 1.5,
                 ),
               ),
+              const SizedBox(height: 14),
+              Divider(color: c.line2, height: 1),
+              const SizedBox(height: 12),
+              Text(
+                '备用生图模型（仅配方失败时兜底，一般不用改）',
+                style: TextStyle(fontSize: 12, color: c.text2),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _t2iCtrl,
+                decoration: const InputDecoration(
+                  labelText: '生图模型（可留空用预设）',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 6),
+              _buildT2iModelSelector(c),
               const SizedBox(height: 10),
               Text(
-                'Key 存系统凭据管理器，不写 config.json；生成图片会消耗你账户的额度。',
+                'Key 存系统凭据管理器，不写 config.json；主流程消耗的是文本额度，'
+                '只有兜底生图才会消耗图像额度。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
               const SizedBox(height: 8),
@@ -950,7 +962,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     );
   }
 
-  /// 生图模型下拉列表：按当前供应商给推荐（平涂/像素角色友好），可自定义。
+  /// 备用生图模型下拉列表：只在文本配方接口失败时兜底，可自定义。
   Widget _buildT2iModelSelector(McColors c) {
     final options = <T2iModelOption>[
       ...(kT2iModelOptions[_provider] ?? const <T2iModelOption>[]),
