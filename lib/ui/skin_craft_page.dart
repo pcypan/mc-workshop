@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import '../core/app_config.dart';
 import '../core/api_key_store.dart';
 import '../core/image_api.dart';
+import '../core/prompt_expander.dart';
 import '../core/skin_prompt.dart';
 import '../launcher/skin_craft_service.dart';
 import '../launcher/skin_gen_skill.dart';
@@ -59,6 +60,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   final TextEditingController _promptCtrl = TextEditingController();
   bool _busy = false;
   String _status = '';
+
+  // AI 自动扩写：短输入/中文角色名先让文本模型补成完整英文角色形象。
+  bool _autoExpand = true;
+  String _expandedPrompt = ''; // 最近一次扩写结果（展示 + 让用户微调）
 
   // 生成进度：接口是同步请求，没有服务端进度回调，用阶段 + 缓动给可见反馈。
   Timer? _progressTimer;
@@ -218,20 +223,53 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
 
     // 自动调用内置皮肤生成技能：提示词/负面词/体型/转换模式全由技能决定。
     const skill = SkinGenSkill();
-    final plan = skill.plan(_promptCtrl.text, _gender);
-    final slim = plan.slim;
+    final slim = _gender == CharacterGender.female;
     setState(() {
       _busy = true;
       _status = '';
+      _expandedPrompt = '';
       _aiImage = null;
       _skinPng = null;
       _skinImage?.dispose();
       _skinImage = null;
     });
-    _beginProgress('内置技能 ${plan.skillName} 正在提交生成请求…');
+    _beginProgress('内置技能 ${SkinGenSkill.name} ${SkinGenSkill.version} 正在准备角色形象…');
+
+    // 第一步（可选）：短输入 / 中文角色名 → 文本模型扩写成完整英文外观描述。
+    // 扩写失败只警告、不中断，直接用原始输入继续出图。
+    var sourceText = _promptCtrl.text.trim();
+    final needExpand = _autoExpand && shouldExpandPrompt(sourceText);
+    if (needExpand) {
+      _advanceProgress(0.08, 'AI 正在扩写角色形象（$sourceText）…');
+      try {
+        final expander = PromptExpander();
+        final expanded = await expander.expand(
+          PromptExpandConfig.fromImageApi(cfg),
+          sourceText,
+          slim: slim,
+        );
+        sourceText = expanded;
+        if (mounted) setState(() => _expandedPrompt = expanded);
+        widget.onLog('角色描述已自动扩写：$expanded');
+        _advanceProgress(0.15, '角色形象已扩写，正在生成皮肤贴图…');
+      } on PromptExpandException catch (e) {
+        widget.onWarn('角色描述扩写失败，已用原提示词继续生成：$e');
+        _advanceProgress(0.15, '扩写失败，按原提示词生成…');
+      } catch (e) {
+        widget.onWarn('角色描述扩写失败，已用原提示词继续生成：$e');
+        _advanceProgress(0.15, '扩写失败，按原提示词生成…');
+      }
+    }
+
+    // 第二步：把（可能已扩写的）描述交给内置技能拼成稳定出图提示词。
+    final plan = skill.plan(sourceText, _gender);
     try {
       final client = ImageApiClient();
-      _advanceProgress(0.2, '等待图像服务出图（通常 10–60 秒）…');
+      if (!needExpand) {
+        _advanceProgress(0.2, '等待图像服务出图（通常 10–60 秒）…');
+      } else {
+        _advanceProgress(0.28, '等待图像服务出图（通常 10–60 秒）…');
+      }
       final bytes = await client.textToImage(
         cfg,
         plan.prompt,
@@ -557,12 +595,82 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           controller: _promptCtrl,
           maxLines: 4,
           decoration: InputDecoration(
-            hintText: '例如：blue and silver armored knight, red cape, glowing eyes',
+            hintText: '例如：孙悟空、红发女骑士、blue and silver armored knight',
             helperText: kSkinPromptHint,
             helperMaxLines: 3,
             border: const OutlineInputBorder(),
           ),
         ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: Checkbox(
+                key: const Key('skin_ai_auto_expand'),
+                value: _autoExpand,
+                onChanged: _busy
+                    ? null
+                    : (v) => setState(() => _autoExpand = v ?? true),
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                '输入角色名/短描述时，AI 自动扩写成完整角色形象（复用已填的 API Key）',
+                style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+              ),
+            ),
+          ],
+        ),
+        if (_expandedPrompt.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Container(
+            key: const Key('skin_ai_expanded'),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: c.card2,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: c.grass.withValues(alpha: 0.5)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.auto_awesome, size: 14, color: c.grass),
+                    const SizedBox(width: 6),
+                    Text(
+                      'AI 扩写的角色形象（可直接修改后再生成）',
+                      style: TextStyle(fontSize: 11, color: c.grass),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _expandedPrompt,
+                  style: TextStyle(fontSize: 11.5, color: c.text, height: 1.5),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    key: const Key('skin_ai_use_expanded'),
+                    onPressed: _busy
+                        ? null
+                        : () => setState(
+                            () => _promptCtrl.text = _expandedPrompt,
+                          ),
+                    icon: const Icon(Icons.edit_outlined, size: 14),
+                    label: const Text('填入提示词框微调'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 20),
         _sectionLabel(c, Icons.person_outline, '2 · 角色性别'),
         const SizedBox(height: 10),
