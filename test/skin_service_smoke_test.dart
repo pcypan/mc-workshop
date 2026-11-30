@@ -115,6 +115,89 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
+  test('buildTexturesJson 用协议值 default/slim，且带 profileId/profileName', () {
+    final decoded = jsonDecode(buildTexturesJson(
+      skinHash: 'a' * 64,
+      apiRoot: 'http://127.0.0.1:1234',
+      model: SkinModel.classic,
+      profileId: 'f' * 32,
+      profileName: 'Steve',
+    )) as Map<String, dynamic>;
+    final skin = (decoded['textures'] as Map)['SKIN'] as Map;
+    // 协议只认 default/slim；classic 是非协议值，客户端可能当未知模型。
+    expect((skin['metadata'] as Map)['model'], 'default');
+    expect(decoded['profileId'], 'f' * 32);
+    expect(decoded['profileName'], 'Steve');
+
+    final slim = jsonDecode(buildTexturesJson(
+      skinHash: 'a' * 64,
+      apiRoot: 'http://127.0.0.1:1234',
+      model: SkinModel.slim,
+    )) as Map<String, dynamic>;
+    expect(
+      (((slim['textures'] as Map)['SKIN'] as Map)['metadata'] as Map)['model'],
+      'slim',
+    );
+  });
+
+  test('buildSignedTexturesProperty 的签名能被内置公钥验过', () {
+    final eff = EffectiveSkin(
+      bytes: fakePng(),
+      model: SkinModel.classic,
+    );
+    final prop = buildSignedTexturesProperty(
+      effective: eff,
+      apiRoot: 'http://127.0.0.1:1234',
+      username: 'Steve',
+    );
+    final priv = parseSkinPrivateKey(kSkinPrivateKeyDerBase64);
+    final pub = RSAPublicKey(priv.modulus!, BigInt.from(65537));
+    final verifier = Signer('SHA-1/RSA')
+      ..init(false, PublicKeyParameter<RSAPublicKey>(pub));
+    expect(
+      verifier.verifySignature(
+        utf8.encode(prop.value),
+        RSASignature(base64.decode(prop.signature)),
+      ),
+      true,
+    );
+  });
+
+  test('hasJoined 端点返回带签名 textures 的完整 profile', () async {
+    final lib = SkinLibrary(Directory.systemTemp.createTempSync('hj_lib').path);
+    await lib.load();
+    final server = LocalYggdrasilServer(
+      username: 'Tester',
+      library: lib,
+      gender: CharacterGender.male,
+    );
+    final root = await server.start();
+    try {
+      final client = HttpClient();
+      try {
+        final req = await client.getUrl(Uri.parse(
+          '$root/sessionserver/session/minecraft/hasJoined?username=Tester&serverId=x',
+        ));
+        final resp = await req.close();
+        expect(resp.statusCode, 200);
+        final profile = jsonDecode(await resp.transform(utf8.decoder).join())
+            as Map<String, dynamic>;
+        final props = profile['properties'] as List;
+        expect(props.isNotEmpty, true);
+        expect(props.first['name'], 'textures');
+        expect((props.first as Map).containsKey('signature'), true);
+        final textures = jsonDecode(
+          utf8.decode(base64.decode(props.first['value'] as String)),
+        ) as Map<String, dynamic>;
+        expect((textures['textures'] as Map).containsKey('SKIN'), true);
+      } finally {
+        client.close();
+      }
+    } finally {
+      await server.stop();
+    }
+  });
+
   test('buildApiRootMetadata 含 PEM 签名公钥与域名白名单', () {
     final m = jsonDecode(buildApiRootMetadata()) as Map<String, dynamic>;
     // authlib-injector 要求 PEM（带 BEGIN/END 头尾），裸 Base64 会报

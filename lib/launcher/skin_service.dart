@@ -43,8 +43,15 @@ const String kSkinPublicKeyPem =
 enum SkinModel { classic, slim }
 
 extension SkinModelX on SkinModel {
+  /// 本地持久化值（library.json）：保持不变，兼容已落盘的旧库。
   String get wire => this == SkinModel.slim ? 'slim' : 'classic';
   String get label => this == SkinModel.slim ? 'Alex 模型' : 'Steve 模型';
+
+  /// Yggdrasil textures metadata.model 的协议值。
+  /// 规范只认 `slim`（Alex 细臂）与 `default`（Steve 宽臂）；`classic` 是
+  /// 非协议值，客户端可能当未知模型处理导致皮肤不生效。
+  String get textureModel => this == SkinModel.slim ? 'slim' : 'default';
+
   static SkinModel fromWire(String? v) =>
       v == 'slim' ? SkinModel.slim : SkinModel.classic;
 }
@@ -242,20 +249,30 @@ String buildTexturesJson({
   required String apiRoot,
   SkinModel model = SkinModel.classic,
   String? capeHash,
+  String? profileId,
+  String? profileName,
 }) {
   final texture = <String, dynamic>{
     'SKIN': {
       'url': '$apiRoot/textures/$skinHash',
-      'metadata': {'model': model.wire},
+      // 协议只认 default/slim，不能用本地持久化值 classic。
+      'metadata': {'model': model.textureModel},
     },
   };
   if (capeHash != null && capeHash.isNotEmpty) {
     texture['CAPE'] = {'url': '$apiRoot/textures/$capeHash'};
   }
-  return jsonEncode({
+  final payload = <String, dynamic>{
     'timestamp': DateTime.now().millisecondsSinceEpoch,
     'textures': texture,
-  });
+  };
+  // profileId / profileName 是 textures payload 的可选标准字段，部分客户端
+  // 与服务端会校验它与 profile 响应一致；带上可最大化兼容性。
+  if (profileId != null && profileId.isNotEmpty) payload['profileId'] = profileId;
+  if (profileName != null && profileName.isNotEmpty) {
+    payload['profileName'] = profileName;
+  }
+  return jsonEncode(payload);
 }
 
 /// 解析 PKCS#1 DER 私钥（openssl rsa -outform DER -traditional 产物）。
@@ -294,6 +311,9 @@ String buildApiRootMetadata() => jsonEncode({
     });
 
 /// 构造 profile 响应（properties 带签名）。
+/// 同时用于 `/sessionserver/session/minecraft/profile/{uuid}` 与
+/// `/sessionserver/session/minecraft/hasJoined`：两者都要求返回带签名
+/// textures 属性的完整 profile，否则联机时其他玩家看不到皮肤。
 String buildProfileJson({
   required String username,
   required String texturesValue,
@@ -306,6 +326,27 @@ String buildProfileJson({
         {'name': 'textures', 'value': texturesValue, 'signature': signature},
       ],
     });
+
+/// 由生效皮肤构造带签名的 textures property（value + signature）。
+/// profile 与 hasJoined 两个端点共用，确保下发的纹理与签名完全一致。
+({String value, String signature}) buildSignedTexturesProperty({
+  required EffectiveSkin effective,
+  required String apiRoot,
+  required String username,
+}) {
+  final profileId = offlineUuid(username).replaceAll('-', '');
+  final value = base64.encode(utf8.encode(buildTexturesJson(
+    skinHash: skinHash(effective.bytes),
+    apiRoot: apiRoot,
+    model: effective.model,
+    capeHash: effective.capeBytes != null && effective.capeBytes!.isNotEmpty
+        ? skinHash(effective.capeBytes!)
+        : null,
+    profileId: profileId,
+    profileName: username,
+  )));
+  return (value: value, signature: signTextures(value));
+}
 
 /// 构造 textures 文件的 sha256 文件名（用于 URL 去重与缓存）。
 String skinHash(List<int> bytes) => sha256.convert(bytes).toString();
@@ -539,11 +580,19 @@ class LocalYggdrasilServer {
       }
       if (path == '/sessionserver/session/minecraft/hasJoined') {
         // 离线账户不校验密码，按用户名匹配即通过。
-        await _respond(req, jsonEncode({
-          'id': offlineUuid(username).replaceAll('-', ''),
-          'name': username,
-          'properties': [],
-        }));
+        // 必须返回带签名 textures 属性的完整 profile：联机时服务端通过
+        // hasJoined 拿到的 profile 会被用来显示该玩家的皮肤，空 properties
+        // 会让其他玩家看到默认皮肤。
+        final prop = buildSignedTexturesProperty(
+          effective: _effective(),
+          apiRoot: root,
+          username: username,
+        );
+        await _respond(req, buildProfileJson(
+          username: username,
+          texturesValue: prop.value,
+          signature: prop.signature,
+        ));
         return;
       }
       final profileMatch = RegExp(
@@ -552,25 +601,17 @@ class LocalYggdrasilServer {
       if (profileMatch != null) {
         // 始终返回纹理：无皮肤时按角色性别返回内置 Steve/Alex，
         // 这样「选女用 Alex 皮肤」才生效（游戏内建默认是 Steve）。
-        final eff = _effective();
-        final hash = skinHash(eff.bytes);
-        // 有披风时按内容哈希生成 CAPE.url，与皮肤走同一个 /textures 路由。
-        final cape = eff.capeBytes;
-        final capeHashValue = cape != null && cape.isNotEmpty
-            ? skinHash(cape)
-            : null;
-        final value = base64.encode(utf8.encode(
-          buildTexturesJson(
-            skinHash: hash,
-            apiRoot: root,
-            model: eff.model,
-            capeHash: capeHashValue,
-          ),
-        ));
+        // 客户端通过 authlib-injector 主动请求此端点加载皮肤，签名必须用
+        // 内置私钥对 value 做 SHA1withRSA，与根元数据公钥配对。
+        final prop = buildSignedTexturesProperty(
+          effective: _effective(),
+          apiRoot: root,
+          username: username,
+        );
         await _respond(req, buildProfileJson(
           username: username,
-          texturesValue: value,
-          signature: signTextures(value),
+          texturesValue: prop.value,
+          signature: prop.signature,
         ));
         return;
       }

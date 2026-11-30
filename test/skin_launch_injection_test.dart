@@ -22,7 +22,12 @@ void main() {
         'mainClass': 'net.minecraft.client.main.Main',
         'arguments': {
           'jvm': ['-Dfoo=bar'],
-          'game': ['--username', '\${auth_player_name}'],
+          'game': [
+            '--username',
+            '\${auth_player_name}',
+            '--userType',
+            '\${user_type}',
+          ],
         },
       }),
     );
@@ -64,5 +69,22 @@ void main() {
   test('缺任一皮肤参数时不注入（避免半配置启动失败）', () {
     expect(build(jar: 'a.jar').jvmArgs.any((a) => a.contains('javaagent')), isFalse);
     expect(build(api: 'http://x').jvmArgs.any((a) => a.contains('javaagent')), isFalse);
+  });
+
+  test('启用皮肤时 userType=mojang（agent 会改写为 msa 走 Yggdrasil 加载纹理）', () {
+    final plan = build(jar: r'C:\data\authlib.jar', api: 'http://127.0.0.1:12345');
+    // authlib-injector 的 AccountTypeTransformer 只匹配 `--userType mojang`
+    // 并改写成 msa，客户端才会请求 profile/{uuid} 拿皮肤。传 legacy 时皮肤
+    // 永远不生效（agent 日志完全正常也不加载纹理）。
+    final i = plan.gameArgs.indexOf('--userType');
+    expect(i, greaterThanOrEqualTo(0));
+    expect(plan.gameArgs[i + 1], 'mojang');
+  });
+
+  test('未启用皮肤时 userType=legacy（纯离线不触发正版会话校验）', () {
+    final plan = build();
+    final i = plan.gameArgs.indexOf('--userType');
+    expect(i, greaterThanOrEqualTo(0));
+    expect(plan.gameArgs[i + 1], 'legacy');
   });
 }

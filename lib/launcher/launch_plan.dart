@@ -285,6 +285,14 @@ LaunchPlan buildLaunchPlan(
 
   // ---- 4) 占位符 ----
   final uuid = offlineUuid(s.username);
+  // 离线皮肤：是否注入了 authlib-injector 决定 user_type。
+  // - 注入时必须是 `mojang`：authlib-injector 的 AccountTypeTransformer 只匹配
+  //   `--userType mojang` 并改写成 `msa`，客户端才会走 YggdrasilMinecraftSessionService
+  //   主动请求 profile/{uuid} 拿 textures；传 `legacy` 会用离线 session service，
+  //   根本不请求纹理，皮肤永远是默认 Steve/Alex（agent 日志一切正常但仍不生效）。
+  // - 不注入时保持 `legacy`：纯离线账号不触发任何正版会话校验。
+  // 官方规范：https://yushijinhun.github.io/authlib-injector/zh/启动器技术规范.html
+  final skinInjected = s.skinJarPath.isNotEmpty && s.skinApiRoot.isNotEmpty;
   final vars = <String, String>{
     'auth_player_name': s.username,
     'auth_uuid': uuid,
@@ -292,7 +300,7 @@ LaunchPlan buildLaunchPlan(
     'auth_session': '-',
     'clientid': '',
     'auth_xuid': '',
-    'user_type': 'legacy',
+    'user_type': skinInjected ? 'mojang' : 'legacy',
     'user_properties': '{}',
     'version_name': meta.id.isEmpty ? s.versionId : meta.id,
     'version_type': meta.type,
