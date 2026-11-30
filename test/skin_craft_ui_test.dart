@@ -79,6 +79,16 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  test('生成预览与皮肤库共用同一套 SkinFigure 渲染', () {
+    // 生成器不再自绘小人：UV 分区、体型、缩放必须由 skin_preview.dart 统一提供。
+    final src = File('lib/ui/skin_craft_page.dart').readAsStringSync();
+    expect(src, contains("import 'skin_preview.dart';"));
+    expect('SkinFigure('.allMatches(src).length, greaterThanOrEqualTo(2));
+    expect(src, isNot(contains('class _FigurePainter')));
+    expect(src, contains("Key('skin_craft_figure_front')"));
+    expect(src, contains("Key('skin_craft_figure_back')"));
+  });
+
   testWidgets('图片制作页仍有选图入口、处理方式与性别选择', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('skin_craft_img');
     addTearDown(() {
