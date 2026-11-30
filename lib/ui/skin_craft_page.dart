@@ -94,9 +94,21 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     );
     _keyCtrl = TextEditingController(text: widget.cfg.imageApiKey);
     final savedExpand = widget.cfg.imageApiExpandModel.trim();
-    _expandModel = savedExpand.isEmpty
-        ? defaultExpandModelFor(_provider)
-        : savedExpand;
+    if (savedExpand.isEmpty) {
+      _expandModel = defaultExpandModelFor(_provider);
+    } else {
+      // 老配置可能存了跨供应商的模型 id（下拉混排时代的产物）。现在模型列表
+      // 按供应商过滤，必须把供应商与接口地址一起切到模型所属那家，否则会出现
+      // 「模型是 A 家、地址是 B 家」必然请求失败的错配。
+      final owner = providerForExpandModel(savedExpand);
+      if (owner != null && owner != _provider) {
+        _provider = owner;
+        final ownerPreset = imagePresetById(owner);
+        if (ownerPreset != null) _baseCtrl.text = ownerPreset.baseUrl;
+        _t2iCtrl.text = defaultT2iModelFor(owner);
+      }
+      _expandModel = savedExpand;
+    }
   }
 
   @override
@@ -884,6 +896,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                                 _provider = p.id;
                                 _baseCtrl.text = p.baseUrl;
                                 _t2iCtrl.text = defaultT2iModelFor(p.id);
+                                // 模型列表按供应商过滤，切供应商必须同步切到
+                                // 该家默认扩写模型，避免旧模型 id 留在别家列表里。
                                 _expandModel = defaultExpandModelFor(p.id);
                               });
                             },
@@ -1008,8 +1022,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               Text(
                 '主流程不调用生图模型：文本模型输出配色/零件配方后，本地画成硬边像素皮肤。'
                 '只有配方接口失败时才用下面的备用生图模型兜底。'
-                '扩写模型下拉只收录当前在售、适合角色描述的文本模型，按参考价从低到高排序，'
-                '⭐ 为性价比首选。选其他家的模型时，记得把上方的接口地址和 Key 换成对应服务商。',
+                '扩写模型列表只显示上方所选供应商自家的模型（按参考价从低到高，⭐ 为性价比首选），'
+                '切换供应商会自动换成本家的接口地址和默认模型，不会混进别家的模型。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
               const SizedBox(height: 12),
@@ -1126,8 +1140,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     );
   }
 
-  /// 扩写提示词模型下拉：只收录适合扩写的在售文本模型，按参考价低→高排序，
-  /// ⭐ 标出两款性价比首选。跨供应商选模型时要把 Key/地址换成对应家。
+  /// 扩写提示词模型下拉：只列当前供应商自家的在售文本模型，按参考价低→高排序，
+  /// ⭐ 标出该家性价比首选。不同家的模型不会混排，避免选到别家模型却用本家 Key。
   Widget _buildExpandModelSelector(McColors c) {
     final options = <ExpandModelOption>[...expandModelOptionsForUi(_provider)];
     // 用户填了列表外的模型名时，补一个临时项，避免下拉显示空白。

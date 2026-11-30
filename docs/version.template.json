@@ -2,6 +2,6 @@
   "version": "1.6.4",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.6.4：整理皮肤生成器「提示词扩写」模型列表。① 下拉只保留当前在售、适合扩写提示词的文本模型（DeepSeek / 硅基流动 / 智谱 / 通义 / OpenAI），移除已停用旧模型名与不适合扩写的条目，跨供应商模型加来源前缀。② 按参考价格从低到高排序，每项显示价格档位，说明文案同步更新。③ 两款性价比首选 DeepSeek Flash（deepseek-flash）与 GLM-5.3 Flash（glm-5.3-flash）加 ⭐ 特殊标记并配 Tooltip 说明；DeepSeek 预设默认模型切到 deepseek-flash。全量 1597/1597 测试通过。",
+  "notes": "v1.6.4：整理皮肤生成器「提示词扩写」模型列表。① 下拉只保留当前在售、适合扩写提示词的文本模型（DeepSeek / 硅基流动 / 智谱 / 通义 / OpenAI），移除已停用旧模型名与不适合扩写的条目。② 按参考价格从低到高排序，每项显示价格档位。③ 按供应商隔离：下拉只显示当前所选供应商自家的模型，不再把别家模型混排进来（此前选「硅基流动」还能看到 DeepSeek / 智谱 / OpenAI 模型，容易误导）；切换供应商自动换成本家接口地址与默认模型，老配置里跨供应商模型自动对齐到所属供应商，避免模型/地址错配。④ 供应商列表补 DeepSeek 官方（仅文本模型），保证性价比首选 deepseek-flash 仍可选。⑤ DeepSeek Flash（deepseek-flash）与 GLM-5.3 Flash（glm-5.3-flash）两款加 ⭐ 标记并配 Tooltip 说明。全量 1599/1599 测试通过。",
   "sha256": ""
 }

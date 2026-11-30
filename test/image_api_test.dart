@@ -233,8 +233,14 @@ void t2iModelOptionTests() {
         expect(defaultT2iModelFor(provider), opts.first.model);
       });
     }
-    test('默认推荐与供应商预设保持一致', () {
+    test('默认推荐与供应商预设保持一致（无生图能力的供应商除外）', () {
       for (final preset in kImageApiPresets) {
+        if (preset.t2iModel.isEmpty) {
+          // DeepSeek 只提供文本模型，生图回退到硅基 Kolors，不要求预设一致。
+          expect(preset.id, 'deepseek');
+          expect(defaultT2iModelFor(preset.id), isNotEmpty);
+          continue;
+        }
         expect(defaultT2iModelFor(preset.id), preset.t2iModel);
       }
     });

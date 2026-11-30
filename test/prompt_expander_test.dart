@@ -103,36 +103,71 @@ void main() {
     expect(isWeakExpandModel('deepseek-flash'), isFalse);
   });
 
-  test('UI 模型下拉按价格低→高排序，两款性价比首选打 ⭐', () {
-    final opts = expandModelOptionsForUi('siliconflow');
-    expect(opts.length, greaterThan(8));
-    // 严格按价格升序。
-    for (var i = 1; i < opts.length; i++) {
+  test('UI 模型下拉只列当前供应商自家模型，不混排别家', () {
+    // 每家的下拉都必须严格等于该家 kExpandModelOptions 的模型集合。
+    for (final provider in kExpandModelOptions.keys) {
+      final opts = expandModelOptionsForUi(provider);
+      final expected = kExpandModelOptions[provider]!.map((o) => o.model).toSet();
       expect(
-        opts[i - 1].priceScore,
-        lessThanOrEqualTo(opts[i].priceScore),
-        reason: '${opts[i - 1].model} 应排在 ${opts[i].model} 之前（价格更低）',
+        opts.map((o) => o.model).toSet(),
+        expected,
+        reason: '$provider 下拉混进了别家模型或缺了自家模型',
       );
+      // 严格按价格升序。
+      for (var i = 1; i < opts.length; i++) {
+        expect(
+          opts[i - 1].priceScore,
+          lessThanOrEqualTo(opts[i].priceScore),
+          reason: '${opts[i - 1].model} 应排在 ${opts[i].model} 之前（价格更低）',
+        );
+      }
+      // 模型 ID 不重复。
+      expect(opts.map((e) => e.model).toSet().length, opts.length);
     }
-    // 最便宜档是 qwen3.8-flash / glm-5.3-flash / deepseek-flash。
-    expect(opts.first.model, 'qwen3.8-flash');
-    // 两款性价比首选打标，且都在列表里。
-    final picks = opts.where((o) => o.valuePick).map((o) => o.model).toSet();
-    expect(picks, kValuePickModels.toSet());
-    for (final id in kValuePickModels) {
-      expect(opts.any((o) => o.model == id), isTrue, reason: '$id 必须可选用');
-    }
-    // 用户点名的 DeepSeek V4.1 Flash 在列表里。
-    expect(
-      opts.any((o) => o.model == 'deepseek-flash'),
-      isTrue,
-      reason: '下拉必须能选到 DeepSeek 官方 V4.1 Flash',
-    );
-    // 模型 ID 不重复。
-    expect(opts.map((e) => e.model).toSet().length, opts.length);
-    // 跨供应商项带来源前缀，当前供应商项不带。
-    final deepseek = opts.firstWhere((o) => o.model == 'deepseek-flash');
-    expect(deepseek.label, contains('DeepSeek'));
+
+    // 硅基流动：只有硅基自家 4 款，没有别家模型。
+    final sf = expandModelOptionsForUi('siliconflow').map((o) => o.model).toSet();
+    expect(sf, contains('zai-org/GLM-5.3'));
+    expect(sf, contains('deepseek-ai/DeepSeek-V4-Flash'));
+    expect(sf, isNot(contains('deepseek-flash')), reason: '官方 deepseek-flash 属于 DeepSeek 家，不该出现在硅基下拉');
+    expect(sf, isNot(contains('glm-5.3-flash')), reason: '官方 glm-5.3-flash 属于智谱家，不该出现在硅基下拉');
+    expect(sf, isNot(contains('qwen3.8-flash')));
+    expect(sf, isNot(contains('gpt-6.1-sol')));
+    // 硅基自家最便宜的是 DeepSeek V4 Flash（价 12）。
+    expect(expandModelOptionsForUi('siliconflow').first.model,
+        'deepseek-ai/DeepSeek-V4-Flash');
+
+    // DeepSeek 官方：两款自家模型，⭐ 首选在其中。
+    final ds = expandModelOptionsForUi('deepseek');
+    expect(ds.map((o) => o.model).toSet(), {'deepseek-flash', 'deepseek-v4-pro'});
+    expect(ds.first.model, 'deepseek-flash');
+    expect(ds.first.valuePick, isTrue);
+
+    // 智谱：⭐ 首选 glm-5.3-flash，按价格排在第一。
+    final zp = expandModelOptionsForUi('zhipu');
+    expect(zp.first.model, 'glm-5.3-flash');
+    expect(zp.first.valuePick, isTrue);
+    expect(zp.map((o) => o.model), isNot(contains('deepseek-flash')));
+
+    // 两款性价比首选分别落在各自的供应商下拉里。
+    expect(kValuePickModels.toSet(), {'deepseek-flash', 'glm-5.3-flash'});
+  });
+
+  test('老配置跨供应商模型能反查到所属供应商', () {
+    expect(providerForExpandModel('deepseek-flash'), 'deepseek');
+    expect(providerForExpandModel('glm-5.3-flash'), 'zhipu');
+    expect(providerForExpandModel('zai-org/GLM-5.3'), 'siliconflow');
+    expect(providerForExpandModel('my-custom-model'), isNull);
+    expect(providerForExpandModel('  '), isNull);
+  });
+
+  test('供应商预设含 DeepSeek 官方，且排在推荐硅基之后', () {
+    final ids = kImageApiPresets.map((p) => p.id).toList();
+    expect(ids, contains('deepseek'));
+    expect(ids.first, 'siliconflow', reason: '第一项仍是默认推荐硅基，保证生图默认模型不变');
+    final ds = imagePresetById('deepseek')!;
+    expect(ds.baseUrl, 'https://api.deepseek.com');
+    expect(ds.t2iModel, isEmpty, reason: 'DeepSeek 不提供生图模型');
   });
 
   test('知名角色识别规则写入系统提示词', () {

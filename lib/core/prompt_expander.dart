@@ -168,42 +168,35 @@ const Map<String, String> kExpandProviderLabels = {
   'custom': '自定义',
 };
 
-/// UI 下拉用的完整模型列表：全部按参考价由低到高排序（性价比首选的两款打 ⭐）。
+/// UI 下拉用的模型列表：**只返回当前供应商**的模型，不跨供应商混排。
 ///
-/// 只收录适合「扩写角色提示词」的在售文本模型；旧默认/已弃用/小模型已移除。
-/// 皮肤页的供应商 chip 来自「图像」预设（不含 DeepSeek），但皮肤主流程是
-/// chat 文本模型，且 Key/地址可继承翻译配置，所以必须允许跨供应商选模型。
+/// 供应商在皮肤页顶部的 chip 里选，选哪家就只列哪家的模型；这样列表里的
+/// 模型 id 一定能用当前接口地址/Key 调通，不会误导用户选到别家模型。
+/// 排序按参考价由低到高，同价时性价比首选（⭐）优先。
 List<ExpandModelOption> expandModelOptionsForUi(String provider) {
-  final seen = <String>{};
-  final result = <ExpandModelOption>[];
-  for (final entry in kExpandModelOptions.entries) {
-    final label = kExpandProviderLabels[entry.key] ?? entry.key;
-    final isCurrent = entry.key == provider;
-    for (final o in entry.value) {
-      if (seen.add(o.model)) {
-        // 当前供应商不重复标来源；跨供应商加来源前缀并提示换 Key/地址。
-        result.add(ExpandModelOption(
-          o.model,
-          isCurrent ? o.label : '$label · ${o.label}',
-          isCurrent
-              ? o.note
-              : '${o.note}（需把接口地址/Key 换成对应服务商）',
-          priceScore: o.priceScore,
-          priceLabel: o.priceLabel,
-          valuePick: o.valuePick,
-        ));
-      }
-    }
+  final source = kExpandModelOptions[provider];
+  if (source == null || source.isEmpty) {
+    return List<ExpandModelOption>.from(kExpandModelCustomOptions);
   }
-  // 价格升序；同价时性价比首选优先。
+  final result = List<ExpandModelOption>.from(source);
   result.sort((a, b) {
     final c = a.priceScore.compareTo(b.priceScore);
     if (c != 0) return c;
     if (a.valuePick != b.valuePick) return a.valuePick ? -1 : 1;
     return a.model.compareTo(b.model);
   });
-  if (result.isEmpty) result.addAll(kExpandModelCustomOptions);
   return result;
+}
+
+/// 反查某个模型 id 属于哪家供应商；老配置里的跨供应商模型据此自动对齐
+/// 供应商与接口地址，避免「模型是 A 家、地址是 B 家」的错配。
+String? providerForExpandModel(String model) {
+  final m = model.trim();
+  if (m.isEmpty) return null;
+  for (final entry in kExpandModelOptions.entries) {
+    if (entry.value.any((o) => o.model == m)) return entry.key;
+  }
+  return null;
 }
 
 /// 下拉中打 ⭐ 的性价比首选模型 id（顺序即推荐顺序）。

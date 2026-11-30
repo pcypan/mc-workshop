@@ -53,7 +53,8 @@ void main() {
       find.text('备用生图模型（仅配方失败时兜底，一般不用改）'),
       findsOneWidget,
     );
-    // 扩写模型下拉列表存在，默认是硅基流动推荐的知识强模型。
+    // 扩写模型下拉列表存在，默认硅基流动自家模型；下拉按供应商过滤，
+    // 不显示别家模型（如官方 deepseek-flash / glm-5.3-flash）。
     expect(find.byKey(const Key('skin_ai_expand_model')), findsOneWidget);
     expect(find.text('GLM-5.3（硅基）'), findsOneWidget);
     expect(

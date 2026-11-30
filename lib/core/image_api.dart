@@ -71,6 +71,14 @@ const List<ImageApiPreset> kImageApiPresets = [
     i2iModel: 'gpt-image-1',
     note: '需可访问 OpenAI；gpt-image-1 返回 base64，无需二次下载。',
   ),
+  ImageApiPreset(
+    id: 'deepseek',
+    label: 'DeepSeek（官方）',
+    baseUrl: 'https://api.deepseek.com',
+    t2iModel: '',
+    i2iModel: '',
+    note: 'DeepSeek 只提供文本模型（扩写性价比首选 deepseek-flash 在这家），不提供生图；备用生图请切到硅基流动等有图像接口的服务商。',
+  ),
 ];
 
 ImageApiPreset? imagePresetById(String id) {
