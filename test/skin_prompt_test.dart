@@ -13,6 +13,25 @@ void main() {
     expect(p, contains('no watermark'));
   });
 
+  test('社区规则：写明主色衣物/单点缀/脸可见 + 3D 预览禁展开图', () {
+    final p = buildSkinPrompt('a forest ranger');
+    expect(p, contains('clear top, trousers and shoes in distinct main colors'));
+    expect(p, contains('one simple accent only'));
+    expect(p, contains('keep the face visible'));
+    expect(p, contains('3D rendered character preview'));
+    expect(p, contains('NO skin texture atlas'));
+    expect(p, contains('NO UV layout'));
+  });
+
+  test('超长用户输入截断到 500 字符内', () {
+    final long = "${'x' * kSkinPromptMaxChars}TAILMARK_beyond_limit";
+    final p = buildSkinPrompt(long);
+    // 超出上限的尾部被裁掉，前面的主描述与固定后缀都在。
+    expect(p, isNot(contains('TAILMARK')));
+    expect(p, contains('x' * 100));
+    expect(p, contains(kSkinPromptSuffix));
+  });
+
   test('空输入回退到通用角色模板', () {
     final p = buildSkinPrompt('  ');
     expect(p, contains('Minecraft-style character'));

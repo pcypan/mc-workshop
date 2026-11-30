@@ -15,6 +15,9 @@ void main() {
     expect(plan.prompt, contains('each body part clearly separated'));
     expect(plan.negativePrompt, contains('watermark'));
     expect(plan.negativePrompt, contains('realistic photo'));
+    expect(plan.negativePrompt, contains('skin texture atlas'));
+    expect(plan.negativePrompt, contains('UV layout'));
+    expect(plan.prompt, contains('3D rendered character preview'));
     expect(plan.mode, SkinCraftMode.figure);
     expect(plan.slim, isFalse);
     expect(plan.skillName, contains(SkinGenSkill.name));

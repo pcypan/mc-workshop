@@ -4,11 +4,14 @@
 /// 皮肤生成器点「生成皮肤」时自动走这套技能，用户只描述游戏内最终效果即可，
 /// 不需要理解提示词怎么写、出图怎么拆成皮肤。
 ///
-/// 稳定性来自三点：
+/// 稳定性来自四点：
 /// 1. 提示词强制「皮肤拆件视角」（正面站姿、头/身/手/腿分明、平涂色块），
 ///    而不是让模型自由画一张写实立绘；
-/// 2. 出图统一走 skin_craft_service 的 figure 映射，按 UV 贴到对应部位；
-/// 3. 负面词固定排除照片/透视/水印/多人等会把拆件搞乱的元素。
+/// 2. v3 起并入网上验证过的规则：ImagineGo 的「主色上衣/裤子/鞋子 +
+///    单辨识点 + 写明背面 + 500 字符内」、BLOCK 论文的「要 3D 角色预览、
+///    禁止 skin texture atlas / UV layout / unwrapped sheet」；
+/// 3. 出图统一走 skin_craft_service 的 figure 映射，按 UV 贴到对应部位；
+/// 4. 负面词固定排除照片/透视/水印/多人/展开图等会把拆件搞乱的元素。
 library;
 
 import '../core/skin_prompt.dart';
@@ -44,13 +47,14 @@ class SkinGenPlan {
 /// 内置皮肤生成技能：唯一的生成入口。
 class SkinGenSkill {
   static const String name = '完整角色皮肤';
-  static const String version = 'v2';
+  static const String version = 'v3';
   static const String id = 'mc_skin_figure_$version';
 
   /// 技能说明（生成器界面展示）。
   static const String description =
-      '内置技能会自动把你的描述补全为「皮肤拆件」提示词，'
-      '出图后按头/身/手/腿贴到 64×64 皮肤对应部位，正面背面都有设计。';
+      '内置技能按社区验证过的规则补全提示词：写清上衣/裤子/鞋子主色、'
+      '只留一个辨识点、正背面都有设计，并要求出 3D 角色预览而非展开图；'
+      '出图后按头/身/手/腿贴到 64×64 皮肤对应部位。';
 
   const SkinGenSkill();
 
