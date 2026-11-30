@@ -247,6 +247,29 @@ void t2iModelOptionTests() {
     test('未知供应商回退到硅基 Kolors', () {
       expect(defaultT2iModelFor('custom'), 'Kwai-Kolors/Kolors');
     });
+    test('新增生图型号落在自家供应商且默认推荐不变', () {
+      final added = <String, List<String>>{
+        'siliconflow': [
+          'black-forest-labs/FLUX.1-dev',
+          'Kwai-Kolors/Kolors-Vdag',
+        ],
+        'zhipu': ['cogview-4-flash'],
+        'dashscope': ['wanx3.0-t2i-turbo'],
+        'openai': ['gpt-image-1-mini'],
+      };
+      for (final entry in added.entries) {
+        final ids = kT2iModelOptions[entry.key]!.map((o) => o.model).toList();
+        for (final id in entry.value) {
+          expect(ids, contains(id), reason: '$entry.key 下拉缺少 $id');
+        }
+        // 新增项追加在末尾，第一项仍是原来的默认推荐。
+        expect(ids.first, kT2iModelOptions[entry.key]!.first.model);
+      }
+      expect(defaultT2iModelFor('siliconflow'), 'Kwai-Kolors/Kolors');
+      expect(defaultT2iModelFor('zhipu'), 'cogview-3-flash');
+      expect(defaultT2iModelFor('dashscope'), 'wanx2.1-t2i-turbo');
+      expect(defaultT2iModelFor('openai'), 'gpt-image-1');
+    });
   });
 }
 

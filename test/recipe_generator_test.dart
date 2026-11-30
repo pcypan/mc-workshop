@@ -58,8 +58,8 @@ void main() {
     );
     expect(recipe.name, '迪迦奥特曼 复合型');
     expect(recipe.palette['base'], '#C8CCD4');
-    expect(recipe.head.crest, 'accent');
-    expect(recipe.body.emblem, 'glow');
+    expect(recipe.head.crest, 'accent'); // 显式给出，保留
+    expect(recipe.body.emblem, 'glow'); // 显式给出，保留
 
     final body = jsonDecode(captured!.body) as Map<String, dynamic>;
     expect(body['model'], 'Qwen/Qwen2.5-72B-Instruct');
@@ -245,6 +245,87 @@ void main() {
     expect(recipe.arms.lower, 'dark');
     expect(recipe.legs.center, 'accent');
     expect(recipe.legs.boot, 'dark');
+    // 纯色造型不再被硬塞品牌红/黄，而是同色系提亮/压暗。
+    final accentHex = recipe.palette['accent']!;
+    expect(accentHex, isNot('#C4182C'));
+    expect(accentHex, isNot('#3C6EC6'));
+    final v = int.parse(accentHex.substring(1), radix: 16);
+    expect((v >> 16) & 0xFF, greaterThan((v >> 8) & 0xFF));
+    expect((v >> 16) & 0xFF, greaterThan(v & 0xFF));
+  });
+
+  test('系统提示词不写死角色色号，配色以用户描述为准', () {
+    expect(
+      kRecipeGenSystem,
+      contains('ONLY if the user named a famous character'),
+    );
+    for (final hex in [
+      '#C8CCD4',
+      '#C4182C',
+      '#6A3D9A',
+      '#2B5FC8',
+      '#FFD700',
+      '#3EC6FF',
+    ]) {
+      expect(
+        kRecipeGenSystem,
+        isNot(contains(hex)),
+        reason: '$hex 不应写死在系统提示词里',
+      );
+    }
+  });
+
+  test('扩写后的长英文描述原样进入配方请求', () async {
+    final expanded = 'A lone all-white ghost knight in matte white plate armor, '
+        'pale grey trousers, white boots, one silver shoulder sigil, '
+        'back of the armor plain white.';
+    http.Request? captured;
+    final client = _MockClient((req) async {
+      captured = req as http.Request;
+      return jsonResponse({
+        'choices': [
+          {'message': {'content': jsonEncode(recipeJson)}}
+        ]
+      });
+    });
+    await generateRecipe(
+      cfgFor('siliconflow'),
+      expanded,
+      model: 'm',
+      client: client,
+    );
+    final body = jsonDecode(captured!.body) as Map<String, dynamic>;
+    final userContent = (body['messages'] as List)[1]['content'] as String;
+    expect(userContent, contains(expanded));
+  });
+
+  test('模型省略零件字段时不自动戴红头冠/蓝胸灯', () async {
+    final client = _MockClient((req) async {
+      return jsonResponse({
+        'choices': [
+          {
+            'message': {
+              'content': jsonEncode({
+                'name': 'Minimal',
+                'palette': {'base': '#123456'},
+              })
+            }
+          }
+        ]
+      });
+    });
+    final recipe = await generateRecipe(
+      cfgFor('siliconflow'),
+      '白色幽灵',
+      model: 'm',
+      client: client,
+    );
+    expect(recipe.head.crest, 'none');
+    expect(recipe.head.foreheadGem, 'none');
+    expect(recipe.body.emblem, 'none');
+    expect(recipe.body.chest, 'none');
+    expect(recipe.palette['accent'], isNot('#C4182C'));
+    expect(recipe.palette['accent2'], isNot('#E8B830'));
   });
 }
 

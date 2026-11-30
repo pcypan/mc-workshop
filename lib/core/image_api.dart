@@ -119,6 +119,16 @@ const Map<String, List<T2iModelOption>> kT2iModelOptions = {
       'FLUX.1-schnell',
       '出图快，细节好，但偏写实；需配合负面词压制渐变',
     ),
+    T2iModelOption(
+      'black-forest-labs/FLUX.1-dev',
+      'FLUX.1-dev',
+      'FLUX 高质量版，细节与构图更强；速度慢、偏写实，适合兜底精修',
+    ),
+    T2iModelOption(
+      'Kwai-Kolors/Kolors-Vdag',
+      'Kolors-Vdag',
+      '可图增强版，对平涂角色和文字指令遵循更好；国内直连',
+    ),
   ],
   'zhipu': [
     T2iModelOption(
@@ -131,6 +141,11 @@ const Map<String, List<T2iModelOption>> kT2iModelOptions = {
       'CogView-4',
       '智谱新一代，指令遵循更强；按量计费',
     ),
+    T2iModelOption(
+      'cogview-4-flash',
+      'CogView-4-Flash',
+      'CogView-4 快模型，卡通/平涂角色稳定、成本低',
+    ),
   ],
   'dashscope': [
     T2iModelOption(
@@ -142,6 +157,11 @@ const Map<String, List<T2iModelOption>> kT2iModelOptions = {
       'wanx2.1-t2i-plus',
       '万相 2.1 Plus',
       '画质更好，细节更丰富；按量计费',
+    ),
+    T2iModelOption(
+      'wanx3.0-t2i-turbo',
+      '万相 3.0 Turbo',
+      '新一代快模型，平涂/插画风更稳；异步任务制',
     ),
   ],
   'openai': [
@@ -159,6 +179,11 @@ const Map<String, List<T2iModelOption>> kT2iModelOptions = {
       'dall-e-3',
       'DALL·E 3',
       '构图理解好，但偏插画写实；需配合负面词',
+    ),
+    T2iModelOption(
+      'gpt-image-1-mini',
+      'gpt-image-1-mini',
+      'gpt-image-1 低成本版，适合批量试色；需可访问 OpenAI',
     ),
   ],
 };

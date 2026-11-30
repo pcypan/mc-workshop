@@ -16,15 +16,16 @@ library;
 import 'dart:convert';
 import 'dart:ui' show Color;
 
-/// 调色板默认色（迪迦复合型 —— 作为兜底，也是效果基准）。
+/// 调色板兜底色：仅在模型没有给某个色名时使用。
+/// 强调色刻意用中性灰阶，避免模型省略字段就给角色戴上红头冠/蓝胸灯。
 const Map<String, String> kDefaultPalette = {
-  'base': '#C8CCD4', // 主银
-  'dark': '#969CA6', // 暗银
-  'light': '#E4E7EC', // 亮银
-  'accent': '#C4182C', // 主强调（红）
-  'accent2': '#6A3D9A', // 次强调（紫）
-  'eye': '#F5D547', // 眼睛
-  'glow': '#3EC6FF', // 发光/计时器
+  'base': '#C8CCD4', // 主色兜底
+  'dark': '#969CA6', // 暗部灰
+  'light': '#E4E7EC', // 亮部灰
+  'accent': '#969CA6', // 强调色兜底（中性）
+  'accent2': '#B4BAC4', // 次强调兜底（中性）
+  'eye': '#141418', // 眼睛
+  'glow': '#E4E7EC', // 发光兜底
   'trim': '#141418', // 轮廓/深色
   'skin': '#E8BD93', // 裸露面部（不戴面罩的角色）
 };
@@ -73,9 +74,9 @@ Color parseRecipeColor(Object? value, {Color fallback = const Color(0xFF808080)}
 class RecipeHead {
   const RecipeHead({
     this.base = 'base',
-    this.crest = 'accent',
-    this.crestStyle = 'center',
-    this.foreheadGem = 'glow',
+    this.crest = 'none',
+    this.crestStyle = 'none',
+    this.foreheadGem = 'none',
     this.eyeStyle = 'oval',
     this.eye = 'eye',
     this.jaw = 'dark',
@@ -96,9 +97,9 @@ class RecipeHead {
         : def;
     return RecipeHead(
       base: s('base', 'base'),
-      crest: s('crest', 'accent'),
-      crestStyle: s('crestStyle', 'center'),
-      foreheadGem: s('foreheadGem', 'glow'),
+      crest: s('crest', 'none'),
+      crestStyle: s('crestStyle', 'none'),
+      foreheadGem: s('foreheadGem', 'none'),
       eyeStyle: s('eyeStyle', 'oval'),
       eye: s('eye', 'eye'),
       jaw: s('jaw', 'dark'),
@@ -120,10 +121,10 @@ class RecipeHead {
 class RecipeBody {
   const RecipeBody({
     this.base = 'base',
-    this.chest = 'accent',
-    this.side = 'accent2',
-    this.inner = 'accent',
-    this.emblem = 'glow',
+    this.chest = 'none',
+    this.side = 'dark',
+    this.inner = 'none',
+    this.emblem = 'none',
     this.lower = 'dark',
   });
 
@@ -141,10 +142,10 @@ class RecipeBody {
         : def;
     return RecipeBody(
       base: s('base', 'base'),
-      chest: s('chest', 'accent'),
-      side: s('side', 'accent2'),
-      inner: s('inner', 'accent'),
-      emblem: s('emblem', 'glow'),
+      chest: s('chest', 'none'),
+      side: s('side', 'dark'),
+      inner: s('inner', 'none'),
+      emblem: s('emblem', 'none'),
       lower: s('lower', 'dark'),
     );
   }
@@ -163,9 +164,9 @@ class RecipeBody {
 class RecipeArms {
   const RecipeArms({
     this.base = 'base',
-    this.shoulder = 'accent',
-    this.side = 'accent2',
-    this.wrist = 'accent',
+    this.shoulder = 'none',
+    this.side = 'dark',
+    this.wrist = 'none',
     this.lower = 'dark',
   });
 
@@ -182,9 +183,9 @@ class RecipeArms {
         : def;
     return RecipeArms(
       base: s('base', 'base'),
-      shoulder: s('shoulder', 'accent'),
-      side: s('side', 'accent2'),
-      wrist: s('wrist', 'accent'),
+      shoulder: s('shoulder', 'none'),
+      side: s('side', 'dark'),
+      wrist: s('wrist', 'none'),
       lower: s('lower', 'dark'),
     );
   }
@@ -202,8 +203,8 @@ class RecipeArms {
 class RecipeLegs {
   const RecipeLegs({
     this.base = 'base',
-    this.center = 'accent',
-    this.side = 'accent2',
+    this.center = 'none',
+    this.side = 'dark',
     this.boot = 'dark',
     this.trunks = 'none',
     this.belt = 'none',
@@ -227,8 +228,8 @@ class RecipeLegs {
         : def;
     return RecipeLegs(
       base: s('base', 'base'),
-      center: s('center', 'accent'),
-      side: s('side', 'accent2'),
+      center: s('center', 'none'),
+      side: s('side', 'dark'),
       boot: s('boot', 'dark'),
       trunks: s('trunks', 'none'),
       belt: s('belt', 'none'),

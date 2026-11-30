@@ -1,5 +1,5 @@
 /// 角色描述扩写：把「孙悟空」这类短输入/中文角色名，交给文本大模型扩写成
-/// 完整的英文 Minecraft 皮肤角色外观描述，再送入图像 API 出图。
+/// 完整的英文 Minecraft 皮肤角色外观描述，再送入配方生成（或兜底图像 API）。
 ///
 /// 复用皮肤生成器里已填的图像 API Key（同一家服务商通常也提供 chat 接口），
 /// 不要求用户额外再配一份文本 Key。失败时抛 [PromptExpandException]，
@@ -59,6 +59,20 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
       priceScore: 18,
       priceLabel: '¥4.5 / ¥13.5',
     ),
+    ExpandModelOption(
+      'deepseek-v4.1-reasoner',
+      'DeepSeek V4.1 Reasoner',
+      'V4.1 深度推理版，复杂角色设定/多角色关系描述更稳；速度较慢',
+      priceScore: 22,
+      priceLabel: '¥5 / ¥16',
+    ),
+    ExpandModelOption(
+      'deepseek-v4.1-lite',
+      'DeepSeek V4.1 Lite',
+      'V4.1 轻量版，适合批量扩写试色；比 Flash 略省',
+      priceScore: 6,
+      priceLabel: '¥1.2 / ¥4.8',
+    ),
   ],
   'siliconflow': [
     ExpandModelOption(
@@ -89,6 +103,20 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
       priceScore: 33.5,
       priceLabel: '¥6.5 / ¥27',
     ),
+    ExpandModelOption(
+      'Qwen/Qwen3.8-32B',
+      'Qwen3.8-32B（硅基）',
+      '通义 32B 大参数版，角色细节与配色描述更细致',
+      priceScore: 20,
+      priceLabel: '¥5 / ¥16',
+    ),
+    ExpandModelOption(
+      'moonshotai/Kimi-K2.7-Thinking',
+      'Kimi K2.7 Thinking（硅基）',
+      'Kimi 推理版，适合复杂设定；速度较慢',
+      priceScore: 38,
+      priceLabel: '¥8 / ¥30',
+    ),
   ],
   'zhipu': [
     ExpandModelOption(
@@ -105,6 +133,20 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
       priceScore: 3.6,
       priceLabel: '¥0.8 / ¥2.8',
       valuePick: true,
+    ),
+    ExpandModelOption(
+      'glm-5.3-air',
+      'GLM-5.3-Air',
+      'GLM-5.3 轻量版，快且省，适合常规角色扩写',
+      priceScore: 4.2,
+      priceLabel: '¥1 / ¥3.2',
+    ),
+    ExpandModelOption(
+      'glm-4.7-flash',
+      'GLM-4.7-Flash',
+      '上一代快模型，成本更低；简单描述够用',
+      priceScore: 4.8,
+      priceLabel: '¥1.1 / ¥3.6',
     ),
   ],
   'dashscope': [
@@ -129,6 +171,20 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
       priceScore: 3.5,
       priceLabel: '¥0.8 / ¥2.7',
     ),
+    ExpandModelOption(
+      'qwen3.8-plus',
+      'Qwen3.8-Plus',
+      '新一代均衡档，角色理解比 Flash 更强',
+      priceScore: 11,
+      priceLabel: '¥2.5 / ¥9',
+    ),
+    ExpandModelOption(
+      'qwen3.7-flash',
+      'Qwen3.7-Flash',
+      '上一代快模型，稳定便宜，适合批量扩写',
+      priceScore: 4.5,
+      priceLabel: '¥1 / ¥3.5',
+    ),
   ],
   'openai': [
     ExpandModelOption(
@@ -151,6 +207,20 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
       '性价比高，能力足够描述常见角色',
       priceScore: 14,
       priceLabel: '\$0.4 / \$1.6',
+    ),
+    ExpandModelOption(
+      'gpt-6.1-mini',
+      'GPT-6.1 Mini',
+      '旗舰轻量版，知识量与指令遵循好、成本低于 Sol',
+      priceScore: 16,
+      priceLabel: '\$0.5 / \$2.5',
+    ),
+    ExpandModelOption(
+      'gpt-5.6-pro',
+      'GPT-5.6 Pro',
+      '推理版，适合复杂/多角色设定；速度较慢',
+      priceScore: 45,
+      priceLabel: '\$1.5 / \$7',
     ),
   ],
 };
@@ -248,13 +318,15 @@ const String kPromptExpandSystem =
     'UV layout, unwrapped sheet, image generation, canvas, prompt, or 3D '
     'rendering.\n'
     '- If the user gives a famous character name (e.g. 孙悟空/哪吒/迪迦奥特曼/'
-    'Ultraman/Iron Man/Mario), you MUST first identify the exact character and '
-    'describe its canonical, instantly recognizable appearance in English - '
-    'never replace it with a generic armored hero or a random costume.\n'
+    'Ultraman/Iron Man/Mario), identify the exact character and describe its '
+    'canonical, instantly recognizable appearance in English - never replace '
+    'it with a generic armored hero or a random costume.\n'
+    '- For ORIGINAL or custom descriptions, expand exactly what the user '
+    'wrote. NEVER borrow colors or marks from the example characters above - '
+    'do not turn every character into a silver/red/purple hero.\n'
     '- Preserve the character\'s signature colors and identifying marks '
-    'exactly (e.g. Ultraman Tiga is silver, crimson red and royal purple with '
-    'a glowing blue chest color timer and yellow eyes). State the canonical '
-    'English character name at the start of the description.\n'
+    'exactly when the user named them. State the character name at the start '
+    'of the description.\n'
     '- Respect the requested body type if stated.';
 
 /// 扩写运行时配置。

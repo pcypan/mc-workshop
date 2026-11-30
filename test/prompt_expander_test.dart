@@ -137,9 +137,17 @@ void main() {
     expect(expandModelOptionsForUi('siliconflow').first.model,
         'deepseek-ai/DeepSeek-V4-Flash');
 
-    // DeepSeek 官方：两款自家模型，⭐ 首选在其中。
+    // DeepSeek 官方：四款自家模型，⭐ 首选在其中。
     final ds = expandModelOptionsForUi('deepseek');
-    expect(ds.map((o) => o.model).toSet(), {'deepseek-flash', 'deepseek-v4-pro'});
+    expect(
+      ds.map((o) => o.model).toSet(),
+      {
+        'deepseek-flash',
+        'deepseek-v4-pro',
+        'deepseek-v4.1-reasoner',
+        'deepseek-v4.1-lite',
+      },
+    );
     expect(ds.first.model, 'deepseek-flash');
     expect(ds.first.valuePick, isTrue);
 
@@ -151,6 +159,33 @@ void main() {
 
     // 两款性价比首选分别落在各自的供应商下拉里。
     expect(kValuePickModels.toSet(), {'deepseek-flash', 'glm-5.3-flash'});
+
+    // 本轮新增的模型都归属正确供应商，且没有改变各家默认推荐/排序第一项。
+    final added = <String, String>{
+      'deepseek-v4.1-reasoner': 'deepseek',
+      'deepseek-v4.1-lite': 'deepseek',
+      'Qwen/Qwen3.8-32B': 'siliconflow',
+      'moonshotai/Kimi-K2.7-Thinking': 'siliconflow',
+      'glm-5.3-air': 'zhipu',
+      'glm-4.7-flash': 'zhipu',
+      'qwen3.8-plus': 'dashscope',
+      'qwen3.7-flash': 'dashscope',
+      'gpt-6.1-mini': 'openai',
+      'gpt-5.6-pro': 'openai',
+    };
+    for (final entry in added.entries) {
+      expect(providerForExpandModel(entry.key), entry.value,
+          reason: '${entry.key} 应归属 ${entry.value}');
+      expect(
+        expandModelOptionsForUi(entry.value).map((o) => o.model),
+        contains(entry.key),
+      );
+    }
+    expect(defaultExpandModelFor('siliconflow'), 'zai-org/GLM-5.3');
+    expect(expandModelOptionsForUi('siliconflow').first.model,
+        'deepseek-ai/DeepSeek-V4-Flash');
+    expect(expandModelOptionsForUi('deepseek').first.model, 'deepseek-flash');
+    expect(expandModelOptionsForUi('zhipu').first.model, 'glm-5.3-flash');
   });
 
   test('老配置跨供应商模型能反查到所属供应商', () {
@@ -183,6 +218,19 @@ void main() {
       kPromptExpandSystem,
       contains('never replace it with a generic armored hero'),
     );
+    // 知名角色只作识别示例，不能把写死色号套到原创角色上。
+    expect(kPromptExpandSystem, contains('NEVER borrow colors or marks'));
+    for (final baked in const [
+      'silver, crimson red and royal purple',
+      '#C4182C',
+      '#C8CCD4',
+    ]) {
+      expect(
+        kPromptExpandSystem,
+        isNot(contains(baked)),
+        reason: '$baked 不应写死在扩写提示词里',
+      );
+    }
   });
 
   test('成功扩写：解析 choices[0].message.content 并去引号', () {

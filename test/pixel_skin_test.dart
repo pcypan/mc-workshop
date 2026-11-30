@@ -50,8 +50,8 @@ Here is the skin recipe:
       final r = parseRecipeResponse('{"name":"minimal"}');
       expect(r.palette, equals(kDefaultPalette));
       expect(r.head.eyeStyle, 'oval');
-      expect(r.body.emblem, 'glow');
-      expect(r.legs.center, 'accent');
+      expect(r.body.emblem, 'none');
+      expect(r.legs.center, 'none');
     });
 
     test('外层配件缺字段时默认全 none（旧配方兼容）', () {
@@ -165,6 +165,8 @@ Here is the skin recipe:
     test('眼睛/头冠/胸灯按开关精确落位', () async {
       final r = parseRecipeResponse('''
       {
+        "palette": {"base":"#C8CCD4","dark":"#969CA6","accent":"#C4182C",
+                    "glow":"#3EC6FF","eye":"#F5D547"},
         "head": {"base":"base","crest":"accent","crestStyle":"center",
                  "foreheadGem":"glow","eyeStyle":"oval","eye":"eye","jaw":"dark"},
         "body": {"base":"base","chest":"none","side":"accent2","inner":"none",

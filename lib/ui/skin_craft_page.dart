@@ -274,15 +274,38 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       _skinCacheKey = null;
     });
 
+    // 配方实际消费的文本：先扩写再出配方，降级时也复用，避免二次扩写/收费。
+    var sourceText = input;
+
     try {
       // === 主流程：文本模型出 JSON 配方 → 本地按 UV 精确画皮肤 ===
       // 复刻豆包 make_tiga_skin.py：不调用生图模型，按 UV 坐标填色块，
       // 彻底避免「概念图拆到 64×64 上糊成一团」的问题。
       _beginProgress('内置技能 ${SkinGenSkill.name} ${SkinGenSkill.version} 正在设计像素皮肤…');
       _advanceProgress(0.1, 'AI 正在规划角色配色与零件…');
+      // 主流程必须用扩写后的英文外观描述：原始短输入（如「红发女骑士」）
+      // 信息量太少，模型会套用默认英雄配色，画出来跟提示词对不上。
+      // 已有本地标准配方的角色（如「超人」）跳过扩写，保持标准造型且省一次调用。
+      if (_autoExpand &&
+          canonicalRecipeFor(input) == null &&
+          shouldExpandPrompt(sourceText)) {
+        _advanceProgress(0.16, '正在扩写角色描述…');
+        try {
+          final expanded = await PromptExpander().expand(
+            PromptExpandConfig.fromImageApi(cfg, modelOverride: _expandModel),
+            sourceText,
+            slim: slim,
+          );
+          sourceText = expanded;
+          if (mounted) setState(() => _expandedPrompt = expanded);
+          widget.onLog('角色描述已扩写：$expanded');
+        } catch (e) {
+          widget.onWarn('扩写失败，已用原提示词继续生成：$e');
+        }
+      }
       final recipe = await generateRecipe(
         cfg,
-        input,
+        sourceText,
         model: _expandModel,
         slim: slim,
       );
@@ -309,7 +332,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       // 配方失败：降级回旧文生图流程，不让用户卡住。
       widget.onWarn('配方生成失败（${e.message}），已改用图像模型出图。');
       _advanceProgress(0.12, '配方失败，改用图像模型…');
-      await _generateFallbackImage(cfg, input, slim, needExpand: _autoExpand);
+      await _generateFallbackImage(cfg, sourceText, slim, needExpand: false);
     } catch (e) {
       _clearProgress();
       widget.onWarn('皮肤生成失败：$e');

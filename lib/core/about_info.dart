@@ -40,6 +40,15 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.6.5',
+    date: '2026-11-30',
+    notes:
+        '修复皮肤生成「跟提示词没关系」的问题：主流程真正接入提示词扩写，'
+        '先扩写成完整英文外观描述再生成配方；扩写器和配方器去掉写死的'
+        '奥特曼/超人色号，原创角色只按用户描述取色；单色配方不再被硬塞'
+        '红/黄。扩写与生图模型下拉各补多条在售型号。',
+  ),
+  ChangeEntry(
     version: '1.6.4',
     date: '2026-11-30',
     notes:

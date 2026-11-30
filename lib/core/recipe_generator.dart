@@ -19,8 +19,8 @@ import 'skin_recipe.dart';
 
 /// 配方系统提示词：把 UV 零件规则讲清楚，要求输出严格 JSON。
 ///
-/// 关键：强制模型认真实角色（迪迦）的标准配色，禁止泛化；每个部位只给色名
-/// 引用 palette，避免同一个颜色被写成多个近似 hex 导致配色不统一。
+/// 关键：配色必须来自用户描述；知名角色只在用户点名时用其标准配色。
+/// 每个部位只给色名引用 palette，避免同一个颜色被写成多个近似 hex。
 const String kRecipeGenSystem =
     'You are a Minecraft pixel skin designer. Output ONLY ONE JSON object '
     '(no markdown fence, no explanation) describing a 64x64 Steve skin '
@@ -52,34 +52,29 @@ const String kRecipeGenSystem =
     '- Base/dark/light are the main suit color and its shading; '
     'accent is the main trim color; accent2 is the secondary side color. '
     'skin is the exposed face color when the hero does not wear a mask.\n'
-    '- INNER LAYER MUST HAVE CONTRAST: torso, arms and legs must NEVER be a '
-    'single flat color. Fill at least body.side/inner/lower, '
-    'arms.shoulder/side/lower and legs.center/side/boot with DIFFERENT palette '
-    'keys (usually base + dark + accent). Do not set all of them to "none" '
-    'or to the same key. A red-caped hero is still blue/dark-blue in the '
-    'body; red goes to cape, trunks, boots and emblem.\n'
+    '- INNER LAYER NEEDS SHAPING, NOT NEW COLORS: torso, arms and legs must '
+    'not be a single flat color. Use DARK/LIGHT SHADES OF THE USER-SPECIFIED '
+    'BASE COLOR for body.side/lower, arms.side/lower and legs.side/boot. '
+    'Use accent/accent2 only when the user described an accent color or a '
+    'signature mark. NEVER inject red, purple or gold into a character the '
+    'user described as a single color.\n'
     '- Keep it FLAT and BLOCKY: few bold colors, no gradients, no textures. '
     'Think 16-bit pixel art, not realistic.\n'
-    '- Famous character names MUST use canonical colors and marks. '
-    'Ultraman Tiga Multi Type = silver base (#C8CCD4), dark silver (#969CA6), '
-    'crimson red accent (#C4182C), royal purple accent2 (#6A3D9A), '
-    'yellow eyes (#F5D547), blue chest color timer (#3EC6FF), '
-    'red head crest, small blue forehead crystal.\n'
+    '- If and ONLY if the user named a famous character, use the canonical '
+    'recognizable colors and signature marks of THAT character. Never borrow '
+    'colors from a different famous character. For original characters, '
+    'derive EVERY color from the description given by the user.\n'
     '- Use "none" to omit a part (e.g. a character with no chest emblem).\n'
-    '- IMPORTANT: ANALYZE THE CHARACTER and add the accessories they actually '
-    'wear. Do not blindly leave everything "none". Famous examples:\n'
-    '  * Superman: canonical BLUE suit base (#2B5FC8), dark blue shadows, '
-    'RED trunks/boots/cape (#C4182C), YELLOW belt/S emblem (#FFD700), '
-    'skin-tone face with black hair outer layer, no glasses. NEVER make the '
-    'whole body solid red.\n'
-    '  * Spider-Man / Batman: cape ENABLED Batman (black/dark base); '
-    'Spider-Man NO cape but full-head mask -> hat="accent" style="helmet".\n'
-    '  * Harry Potter: hat="dark" style="hair" (dark hair), '
-    'glasses="trim" style="round", cape ENABLED with dark base.\n'
-    '  * A knight: hat="accent" style="helmet"; a wizard: cape ENABLED; '
-    'a casual girl with long hair: hat="dark" style="hair".\n'
-    '  * Never invent a cape/hat/glasses for a character known not to have '
-    'them (e.g. Ultraman Tiga has none) — but DO add them when canonical.\n'
+    '- IMPORTANT: ANALYZE THE CHARACTER and add only the accessories the user '
+    'actually described. Do not blindly leave everything "none", and do not '
+    'invent accessories either. Quick reference (apply ONLY when the user '
+    'named that character):\n'
+    '  * Superman: blue suit, red trunks/boots/cape, yellow belt and chest '
+    'emblem, skin-tone face with black hair, no glasses.\n'
+    '  * Spider-Man: red/blue full-head mask (hat="accent", style="helmet"), '
+    'NO cape. Batman: black cape ENABLED.\n'
+    '  * Harry Potter: dark hair (hatStyle="hair"), round glasses, dark cape.\n'
+    '  * A knight: helmet; a wizard: cape; long hair: hatStyle="hair".\n'
     '- OUTER LAYER (the second, slightly larger skin layer) = hats, hair, '
     'jackets, sleeves, pants, glasses, cuffs. Drawn on top of the base layer; '
     'transparent parts reveal the base:\n'
@@ -230,19 +225,18 @@ SkinRecipe ensureInnerDetail(SkinRecipe r) {
   if (argb('dark') == null || argb('dark') == base) {
     palette['dark'] = _shadeHex(base, 0.62);
   }
+  // 模型把强调色写成主色（用户想要纯色造型）时，不再硬塞红/黄；
+  // 改为主色的同色系提亮/压暗，保证层次又不篡改用户配色。
   final accentNow = parseRecipeColor(palette['accent'] ?? '').toARGB32();
   if (argb('accent') == null || accentNow == base) {
-    final isRed = ((base >> 16) & 0xFF) > 150 &&
-        ((base >> 8) & 0xFF) < 110 &&
-        (base & 0xFF) < 110;
-    palette['accent'] = isRed ? '#3C6EC6' : '#C4182C';
+    palette['accent'] = _liftHex(base);
   }
   final accent2Now = parseRecipeColor(palette['accent2'] ?? '').toARGB32();
   final accentAfter = parseRecipeColor(palette['accent'] ?? '').toARGB32();
   if (argb('accent2') == null ||
       accent2Now == base ||
       accent2Now == accentAfter) {
-    palette['accent2'] = '#E8B830';
+    palette['accent2'] = _shadeHex(base, 0.78);
   }
   json['palette'] = palette;
 
@@ -273,6 +267,14 @@ String _shadeHex(int argb, double factor) {
   final b = (argb & 0xFF) * factor;
   String h(num v) => v.round().clamp(0, 255).toInt().toRadixString(16).padLeft(2, '0');
   return '#${h(r)}${h(g)}${h(b)}'.toUpperCase();
+}
+
+String _hexOf(int argb) => '#${((argb >> 16) & 0xFF).toRadixString(16).padLeft(2, '0')}${((argb >> 8) & 0xFF).toRadixString(16).padLeft(2, '0')}${(argb & 0xFF).toRadixString(16).padLeft(2, '0')}'.toUpperCase();
+
+/// 提亮主色；纯白等无法再亮时退回压暗版本，保证仍有层次。
+String _liftHex(int argb) {
+  final lifted = _shadeHex(argb, 1.22);
+  return lifted == _hexOf(argb) ? _shadeHex(argb, 0.78) : lifted;
 }
 
 /// 从图像 API 配置构造 chat 配置（复用扩写器推导逻辑）。
