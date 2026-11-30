@@ -75,6 +75,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   late TextEditingController _baseCtrl;
   late TextEditingController _t2iCtrl;
   late TextEditingController _keyCtrl;
+  late String _expandModel;
   bool _showKey = false;
 
   @override
@@ -86,6 +87,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     _baseCtrl = TextEditingController(text: widget.cfg.imageApiBaseUrl);
     _t2iCtrl = TextEditingController(text: widget.cfg.imageApiT2iModel);
     _keyCtrl = TextEditingController(text: widget.cfg.imageApiKey);
+    final savedExpand = widget.cfg.imageApiExpandModel.trim();
+    _expandModel = savedExpand.isEmpty
+        ? defaultExpandModelFor(_provider)
+        : savedExpand;
   }
 
   @override
@@ -242,7 +247,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       try {
         final expander = PromptExpander();
         final expanded = await expander.expand(
-          PromptExpandConfig.fromImageApi(cfg),
+          PromptExpandConfig.fromImageApi(cfg, modelOverride: _expandModel),
           sourceText,
           slim: slim,
         );
@@ -301,7 +306,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       ..imageApiProvider = _provider
       ..imageApiBaseUrl = _baseCtrl.text.trim()
       ..imageApiT2iModel = _t2iCtrl.text.trim()
-      ..imageApiKey = _keyCtrl.text.trim();
+      ..imageApiKey = _keyCtrl.text.trim()
+      ..imageApiExpandModel = _expandModel.trim();
     final ok = await saveApiKeys(widget.cfg);
     if (!ok) {
       widget.onWarn('API Key 未能安全保存，请重试；配置未写入。');
@@ -818,6 +824,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                                 _provider = p.id;
                                 _baseCtrl.text = p.baseUrl;
                                 _t2iCtrl.text = p.t2iModel;
+                                _expandModel = defaultExpandModelFor(p.id);
                               });
                             },
                     ),
@@ -863,6 +870,24 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                   border: OutlineInputBorder(),
                 ),
               ),
+              const SizedBox(height: 12),
+              Text(
+                '角色扩写模型（输入角色名时先用它扩写形象）',
+                style: TextStyle(fontSize: 12, color: c.text2),
+              ),
+              const SizedBox(height: 6),
+              _buildExpandModelSelector(c),
+              const SizedBox(height: 6),
+              Text(
+                isWeakExpandModel(_expandModel)
+                    ? '当前是旧版小模型：不认识「迪迦奥特曼」这类角色名，容易画成通用机甲。建议换推荐项。'
+                    : '强模型认得知名角色并保留标志性配色；按量计费，扩写只占很少额度。',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: isWeakExpandModel(_expandModel) ? c.gold : c.muted,
+                  height: 1.5,
+                ),
+              ),
               const SizedBox(height: 10),
               Text(
                 'Key 存系统凭据管理器，不写 config.json；生成图片会消耗你账户的额度。',
@@ -879,6 +904,63 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 扩写模型下拉列表：按当前供应商给推荐模型，允许自定义（填模型名）。
+  Widget _buildExpandModelSelector(McColors c) {
+    final options = <ExpandModelOption>[
+      ...(kExpandModelOptions[_provider] ?? kExpandModelCustomOptions),
+    ];
+    // 用户填了列表外的模型名时，补一个临时项，避免下拉显示空白。
+    if (_expandModel.trim().isNotEmpty &&
+        !options.any((o) => o.model == _expandModel.trim())) {
+      options.add(
+        ExpandModelOption(
+          _expandModel.trim(),
+          '自定义：${_expandModel.trim()}',
+          '使用上面填写的兼容 chat 接口模型名',
+        ),
+      );
+    }
+    final selected = options.any((o) => o.model == _expandModel)
+        ? _expandModel
+        : options.first.model;
+    return Container(
+      key: const Key('skin_ai_expand_model'),
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        border: Border.all(color: c.line2),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: DropdownButton<String>(
+        key: ValueKey(selected),
+        value: selected,
+        isExpanded: true,
+        underline: const SizedBox.shrink(),
+        style: TextStyle(fontSize: 12, color: c.text),
+        dropdownColor: c.card,
+        items: [
+          for (final o in options)
+            DropdownMenuItem<String>(
+              value: o.model,
+              child: Tooltip(
+                message: o.note,
+                child: Text(
+                  o.label,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: c.text),
+                ),
+              ),
+            ),
+        ],
+        onChanged: _busy
+            ? null
+            : (v) {
+                if (v == null) return;
+                setState(() => _expandModel = v);
+              },
+      ),
     );
   }
 

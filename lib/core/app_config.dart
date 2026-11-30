@@ -163,6 +163,10 @@ class AppConfig {
   String imageApiT2iModel = '';
   String imageApiI2iModel = '';
 
+  /// 角色名扩写用的文本模型；留空时按服务商用推荐强模型。
+  /// 强模型知识量大，能认出「迪迦奥特曼」这类中文 IP 名并保留标志性配色。
+  String imageApiExpandModel = '';
+
   /// 图像 API Key 只在内存态，真实值存系统凭据库（kPrefImageApi），
   /// config.json 永久只写占位符，不落明文。
   String imageApiKey = '';
@@ -600,6 +604,7 @@ class AppConfig {
         cfg.imageApiBaseUrl = _str(data, 'imageApiBaseUrl');
         cfg.imageApiT2iModel = _str(data, 'imageApiT2iModel');
         cfg.imageApiI2iModel = _str(data, 'imageApiI2iModel');
+        cfg.imageApiExpandModel = _str(data, 'imageApiExpandModel');
         final rawImageKey = _str(data, 'imageApiKey');
         cfg.imageApiKey = rawImageKey == kKeyPlaceholder ? '' : rawImageKey;
         cfg.workshopFilter = _str(data, 'workshopFilter', 'all');
@@ -711,6 +716,7 @@ class AppConfig {
         'imageApiBaseUrl': imageApiBaseUrl,
         'imageApiT2iModel': imageApiT2iModel,
         'imageApiI2iModel': imageApiI2iModel,
+        'imageApiExpandModel': imageApiExpandModel,
         // 图像 Key 真实值在凭据库，config.json 只写占位符。
         'imageApiKey': imageApiKey.isEmpty ? '' : kKeyPlaceholder,
         'workshopFilter': workshopFilter,

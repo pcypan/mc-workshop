@@ -44,6 +44,9 @@ void main() {
     expect(find.text('生成皮肤'), findsOneWidget);
     // 自动扩写开关默认开；未生成时无扩写结果卡。
     expect(find.byKey(const Key('skin_ai_auto_expand')), findsOneWidget);
+    // 扩写模型下拉列表存在，默认是硅基流动推荐的知识强模型。
+    expect(find.byKey(const Key('skin_ai_expand_model')), findsOneWidget);
+    expect(find.text('Qwen2.5-72B（推荐）'), findsOneWidget);
     expect(
       tester.widget<Checkbox>(find.byKey(const Key('skin_ai_auto_expand'))).value,
       isTrue,

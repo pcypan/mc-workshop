@@ -13,16 +13,106 @@ import 'package:http/http.dart' as http;
 import 'http_client.dart' show newHttpClient;
 import 'image_api.dart' show ImageApiConfig;
 
-/// 扩写用的文本模型（按图像服务商映射，优先免费/便宜款）。
-const Map<String, String> kExpandModels = {
-  'siliconflow': 'Qwen/Qwen2.5-7B-Instruct',
-  'zhipu': 'glm-4-flash',
-  'dashscope': 'qwen-turbo',
-  'openai': 'gpt-4o-mini',
+/// 扩写模型选项（UI 下拉列表用）：模型 id + 展示名 + 说明。
+class ExpandModelOption {
+  const ExpandModelOption(this.model, this.label, this.note);
+
+  final String model;
+  final String label;
+  final String note;
+}
+
+/// 按服务商列出的扩写模型，第一个是默认推荐（知识量大、认得知名角色）。
+///
+/// 关键：扩写「迪迦奥特曼」这类中文 IP 名时，小模型（7B/flash/turbo）
+/// 不认识角色，会泛化成通用蓝色机甲；旗舰模型知识量大，能还原标志性配色。
+const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
+  'siliconflow': [
+    ExpandModelOption(
+      'Qwen/Qwen2.5-72B-Instruct',
+      'Qwen2.5-72B（推荐）',
+      '知识量大，认得迪迦奥特曼等知名角色，能保住银红紫配色；按量计费',
+    ),
+    ExpandModelOption(
+      'deepseek-ai/DeepSeek-V3',
+      'DeepSeek-V3',
+      '中文理解强、价格低，知名角色识别较好',
+    ),
+    ExpandModelOption(
+      'Qwen/Qwen2.5-32B-Instruct',
+      'Qwen2.5-32B',
+      '知识/价格均衡',
+    ),
+    ExpandModelOption(
+      'Qwen/Qwen2.5-7B-Instruct',
+      'Qwen2.5-7B（旧默认）',
+      '快、便宜，但不认识冷门/中文角色名，容易泛化',
+    ),
+  ],
+  'zhipu': [
+    ExpandModelOption(
+      'glm-4-plus',
+      'GLM-4-Plus（推荐）',
+      '智谱旗舰，知识量大，能识别知名角色；按量计费',
+    ),
+    ExpandModelOption('glm-4-air', 'GLM-4-Air', '能力/价格均衡'),
+    ExpandModelOption(
+      'glm-4-flash',
+      'GLM-4-Flash（旧默认）',
+      '免费快速，但不认识冷门/中文角色名',
+    ),
+  ],
+  'dashscope': [
+    ExpandModelOption(
+      'qwen-max',
+      'Qwen-Max（推荐）',
+      '通义旗舰，中文角色理解强；按量计费',
+    ),
+    ExpandModelOption('qwen-plus', 'Qwen-Plus', '能力/价格均衡'),
+    ExpandModelOption(
+      'qwen-turbo',
+      'Qwen-Turbo（旧默认）',
+      '快速便宜，但不认识冷门/中文角色名',
+    ),
+  ],
+  'openai': [
+    ExpandModelOption(
+      'gpt-4o',
+      'GPT-4o（推荐）',
+      '旗舰多模态模型，知识量大、指令遵循好',
+    ),
+    ExpandModelOption('gpt-4.1-mini', 'GPT-4.1-mini', '性价比高'),
+    ExpandModelOption(
+      'gpt-4o-mini',
+      'GPT-4o-mini（旧默认）',
+      '快、便宜，但知名角色容易认错',
+    ),
+  ],
 };
 
-/// 自定义接口的兜底文本模型。
-const String kExpandModelFallback = 'gpt-4o-mini';
+/// 自定义接口的兜底选项。
+const List<ExpandModelOption> kExpandModelCustomOptions = [
+  ExpandModelOption(
+    'gpt-4o-mini',
+    '自定义（按下面填的模型名）',
+    '自定义服务商请直接填兼容 chat 接口的模型名',
+  ),
+];
+
+/// 某服务商的默认扩写模型（推荐项第一个）。
+String defaultExpandModelFor(String provider) {
+  final opts = kExpandModelOptions[provider];
+  if (opts != null && opts.isNotEmpty) return opts.first.model;
+  return kExpandModelCustomOptions.first.model;
+}
+
+/// 该模型是否为旧默认的小模型（界面上给「容易认错角色」提示）。
+bool isWeakExpandModel(String model) => const {
+      'Qwen/Qwen2.5-7B-Instruct',
+      'glm-4-flash',
+      'qwen-turbo',
+      'gpt-4o-mini',
+    }.contains(model.trim());
 
 /// 扩写系统提示词：明确只要英文外观描述，禁止展开图/UV 等术语。
 const String kPromptExpandSystem =
@@ -39,8 +129,14 @@ const String kPromptExpandSystem =
     '- Describe only how the character LOOKS. NEVER mention texture atlas, '
     'UV layout, unwrapped sheet, image generation, canvas, prompt, or 3D '
     'rendering.\n'
-    '- If the user gives a Chinese character name (e.g. 孙悟空/哪吒), identify '
-    'the character and describe its iconic original appearance in English.\n'
+    '- If the user gives a famous character name (e.g. 孙悟空/哪吒/迪迦奥特曼/'
+    'Ultraman/Iron Man/Mario), you MUST first identify the exact character and '
+    'describe its canonical, instantly recognizable appearance in English - '
+    'never replace it with a generic armored hero or a random costume.\n'
+    '- Preserve the character\'s signature colors and identifying marks '
+    'exactly (e.g. Ultraman Tiga is silver, crimson red and royal purple with '
+    'a glowing blue chest color timer and yellow eyes). State the canonical '
+    'English character name at the start of the description.\n'
     '- Respect the requested body type if stated.';
 
 /// 扩写运行时配置。
@@ -68,7 +164,7 @@ class PromptExpandConfig {
     }
     final model = (modelOverride != null && modelOverride.trim().isNotEmpty)
         ? modelOverride.trim()
-        : (kExpandModels[cfg.provider] ?? kExpandModelFallback);
+        : defaultExpandModelFor(cfg.provider);
     return PromptExpandConfig(
       apiKey: cfg.apiKey.trim(),
       baseUrl: base,

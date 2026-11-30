@@ -41,19 +41,55 @@ void main() {
       cfgFor('siliconflow', 'https://api.siliconflow.cn/v1'),
     );
     expect(sf.baseUrl, 'https://api.siliconflow.cn/v1');
-    expect(sf.model, 'Qwen/Qwen2.5-7B-Instruct');
+    expect(sf.model, 'Qwen/Qwen2.5-72B-Instruct');
 
     final dash = PromptExpandConfig.fromImageApi(
       cfgFor('dashscope', 'https://dashscope.aliyuncs.com/api/v1'),
     );
     expect(dash.baseUrl, 'https://dashscope.aliyuncs.com/compatible-mode/v1');
-    expect(dash.model, 'qwen-turbo');
+    expect(dash.model, 'qwen-max');
 
     final custom = PromptExpandConfig.fromImageApi(
       cfgFor('custom', 'https://my.api/v1'),
       modelOverride: 'my-model',
     );
     expect(custom.model, 'my-model');
+  });
+
+  test('扩写模型推荐列表：每家首个为知识强的默认项，旧小模型被标记为弱', () {
+    for (final provider in kExpandModelOptions.keys) {
+      final opts = kExpandModelOptions[provider]!;
+      expect(opts.isNotEmpty, isTrue);
+      expect(defaultExpandModelFor(provider), opts.first.model);
+      expect(opts.first.note, isNot(contains('不认识')));
+    }
+    expect(defaultExpandModelFor('siliconflow'), 'Qwen/Qwen2.5-72B-Instruct');
+    expect(defaultExpandModelFor('zhipu'), 'glm-4-plus');
+    expect(defaultExpandModelFor('dashscope'), 'qwen-max');
+    expect(defaultExpandModelFor('openai'), 'gpt-4o');
+    expect(defaultExpandModelFor('custom'), isNotEmpty);
+
+    expect(isWeakExpandModel('Qwen/Qwen2.5-7B-Instruct'), isTrue);
+    expect(isWeakExpandModel('glm-4-flash'), isTrue);
+    expect(isWeakExpandModel('qwen-turbo'), isTrue);
+    expect(isWeakExpandModel('gpt-4o-mini'), isTrue);
+    expect(isWeakExpandModel('Qwen/Qwen2.5-72B-Instruct'), isFalse);
+    expect(isWeakExpandModel('gpt-4o'), isFalse);
+  });
+
+  test('知名角色识别规则写入系统提示词', () {
+    expect(
+      kPromptExpandSystem,
+      contains('迪迦奥特曼'),
+    );
+    expect(
+      kPromptExpandSystem,
+      contains('signature colors'),
+    );
+    expect(
+      kPromptExpandSystem,
+      contains('never replace it with a generic armored hero'),
+    );
   });
 
   test('成功扩写：解析 choices[0].message.content 并去引号', () {
@@ -81,7 +117,7 @@ void main() {
     out.then((text) {
       expect(text, 'Sun Wukong, golden monkey king, red cape');
       final body = jsonDecode(capturedBody) as Map<String, dynamic>;
-      expect(body['model'], 'Qwen/Qwen2.5-7B-Instruct');
+      expect(body['model'], 'Qwen/Qwen2.5-72B-Instruct');
       final msgs = body['messages'] as List;
       expect((msgs.first as Map)['role'], 'system');
       expect((msgs.last as Map)['content'], contains('slim (Alex) model'));
