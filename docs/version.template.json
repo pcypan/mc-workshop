@@ -2,6 +2,6 @@
   "version": "1.6.3",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.6.3：修复离线皮肤全链路、补齐配件生成并统一 API 管理。① 修复离线皮肤游戏内仍不生效的根因：userType 改为 mojang，authlib-injector 才会改写为 msa 触发客户端请求纹理（此前传 legacy 走离线会话服务、根本不读皮肤）；同时补齐 textures 协议（model 用 default/slim、hasJoined 返回带签名纹理）。② 修复 jar 跨盘 rename 失败：同盘落盘并把 authlib-injector 内置进安装包，纯离线首次也能用。③ 修复启用皮肤后启动崩溃：-javaagent 含空格路径不再内嵌双引号，签名公钥改为 PEM 格式。④ 皮肤生成器支持帽子/头发/眼镜/外套/袖口/披风，输入角色名自动判断配件并绘制外层与披风；修复内层纯色块。⑤ 整合包汉化/安装完成态新增手动「清除」按钮，UI 不再残留；安装目录固定在软件目录 \\installed、每包独立子目录、可自行更改。⑥ 皮肤管理右上角新增「本地皮肤目录」入口。⑦ 翻译与皮肤生成 API 统一：在汉化工坊填一次 Key/地址，皮肤留空即自动共用；三个模型（翻译/皮肤设计/生图）各自独立，皮肤也可单独覆盖。⑧ 适配整合包自带 CustomSkinLoader：启动前自动把当前皮肤/披风同步到实例 LocalSkin 目录并设为优先加载，解决 CSL 劫持皮肤导致游戏里一直是默认 Steve 的问题。",
+  "notes": "v1.6.3：修复离线皮肤全链路、补齐配件生成并统一 API 管理。① 修复离线皮肤游戏内仍不生效的根因：userType 改为 mojang，authlib-injector 才会改写为 msa 触发客户端请求纹理（此前传 legacy 走离线会话服务、根本不读皮肤）；同时补齐 textures 协议（model 用 default/slim、hasJoined 返回带签名纹理）。② 修复 jar 跨盘 rename 失败：同盘落盘并把 authlib-injector 内置进安装包，纯离线首次也能用。③ 修复启用皮肤后启动崩溃：-javaagent 含空格路径不再内嵌双引号，签名公钥改为 PEM 格式。④ 皮肤生成器支持帽子/头发/眼镜/外套/袖口/披风，输入角色名自动判断配件并绘制外层与披风；修复内层纯色块。⑤ 整合包汉化/安装完成态新增手动「清除」按钮，UI 不再残留；安装目录固定在软件目录 \\installed、每包独立子目录、可自行更改。⑥ 皮肤管理右上角新增「本地皮肤目录」入口。⑦ 翻译与皮肤生成 API 统一：在汉化工坊填一次 Key/地址，皮肤留空即自动共用；三个模型（翻译/皮肤设计/生图）各自独立，皮肤也可单独覆盖。⑧ 适配整合包自带 CustomSkinLoader：启动前自动把当前皮肤/披风同步到实例 LocalSkin 目录并设为优先加载，解决 CSL 劫持皮肤导致游戏里一直是默认 Steve 的问题。⑨ 皮肤生成模型下拉大幅扩充：新增 DeepSeek 官方 V4.1 Flash（deepseek-flash）等现役主流模型，各家列表更新到当前在售 ID，跨供应商模型全部可选（含 DeepSeek/硅基/智谱/通义/OpenAI），并修复已停用的旧模型名。",
   "sha256": ""
 }
