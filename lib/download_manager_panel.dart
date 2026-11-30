@@ -151,9 +151,12 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
         ),
       );
 
-  /// 阶段型会话的进度是步骤数，不是字节；避免显示成 `0 B/1 B · 0 B/s`。
+  /// 仅「安装型阶段会话」按步骤数显示：各阶段 total 都是 1（占位），
+  /// 真实下载会话 total 是字节/文件数，应保留速度显示。
   bool _isStaged(DownloadSession s) =>
-      s.items.isNotEmpty && s.items.every((e) => e.id.startsWith('stage:'));
+      s.items.isNotEmpty &&
+      s.items.every((e) => e.id.startsWith('stage:')) &&
+      s.bytesTotal <= s.items.length;
 
   Widget _sessionCard(McColors c, DownloadSession s) {
     final ratio = s.ratio;

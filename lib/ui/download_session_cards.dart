@@ -92,10 +92,12 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
       s.status == DownloadSessionStatus.running ||
       s.status == DownloadSessionStatus.paused;
 
-  /// 阶段型会话（整合包安装等）的 done/total 是「步骤数」而非字节，
-  /// 显示成 `0 B/1 B · 0 B/s` 会被误读为正在下载。
+  /// 仅「安装型阶段会话」按步骤数显示：各阶段 total 都是 1（占位），
+  /// 真实下载会话（如汉化的依赖补下）total 是字节/文件数，应保留速度显示。
   bool _isStaged(DownloadSession s) =>
-      s.items.isNotEmpty && s.items.every((e) => e.id.startsWith('stage:'));
+      s.items.isNotEmpty &&
+      s.items.every((e) => e.id.startsWith('stage:')) &&
+      s.bytesTotal <= s.items.length;
 
   Widget _card(McColors c, DownloadSession s) {
     final ratio = s.ratio;
