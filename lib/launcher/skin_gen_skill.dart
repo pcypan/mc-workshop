@@ -49,15 +49,15 @@ class SkinGenPlan {
 /// 内置皮肤生成技能：唯一的生成入口。
 class SkinGenSkill {
   static const String name = '完整角色皮肤';
-  static const String version = 'v4';
+  static const String version = 'v5';
   static const String id = 'mc_skin_figure_$version';
 
   /// 技能说明（生成器界面展示）。
   static const String description =
-      '内置技能按社区验证过的规则补全提示词：写清上衣/裤子/鞋子主色、'
-      '只留一个辨识点、正背面都有设计，并要求出 Minecraft 像素 sprite '
-      '（硬边色块、无渐变光影）而非写实渲染图或展开图；'
-      '出图后先硬边像素化，再按头/身/手/腿贴到 64×64 皮肤对应部位。';
+      '内置技能复刻豆包手绘流程：文本模型先输出「调色板 + 各部位零件」JSON 配方，'
+      '本地按 Minecraft UV 坐标逐像素画出 64×64 皮肤（硬边色块、配色统一、'
+      '背面镜像对称），不经过生图模型，彻底避免概念图拆件糊成一团；'
+      '配方接口不可用时自动降级回图像模型出图。';
 
   const SkinGenSkill();
 

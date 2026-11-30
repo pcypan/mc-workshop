@@ -1,0 +1,289 @@
+/// 按 Minecraft 64×64 UV 坐标精确绘制皮肤（豆包 make_tiga_skin.py 的 Dart 版）。
+///
+/// 与「文生图拆件」的本质区别：这里是按 UV 坐标一个像素一个像素填色块，
+/// 头(8,8) / 身(20,20) / 右臂(44,20) / 左臂(36,52) / 右腿(4,20) / 左腿(20,52)
+/// 六面齐全，边缘硬朗、配色统一、背面镜像对称——效果等同手绘像素皮肤。
+///
+/// 全程离线，只依赖 dart:ui 的像素缓冲与 PNG 编码，不联网、不调用任何模型。
+library;
+
+import 'dart:async';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import '../core/skin_recipe.dart';
+
+/// 64×64 RGBA 像素缓冲，支持硬边填色（无抗锯齿）。
+class PixelBuffer {
+  PixelBuffer([this.size = 64])
+      : _data = Uint8List(size * size * 4);
+
+  final int size;
+  final Uint8List _data;
+
+  /// 写一个像素（越界忽略）。
+  void set(int x, int y, ui.Color color) {
+    if (x < 0 || y < 0 || x >= size || y >= size) return;
+    final i = (y * size + x) * 4;
+    final v = color.toARGB32();
+    _data[i] = (v >> 16) & 0xFF;
+    _data[i + 1] = (v >> 8) & 0xFF;
+    _data[i + 2] = v & 0xFF;
+    _data[i + 3] = (v >> 24) & 0xFF;
+  }
+
+  /// 填一个矩形色块（硬边）。
+  void fill(int x, int y, int w, int h, ui.Color color) {
+    for (var row = y; row < y + h; row++) {
+      for (var col = x; col < x + w; col++) {
+        set(col, row, color);
+      }
+    }
+  }
+
+  /// 颜色变暗（用于腿中央条纹的暗部，豆包脚本的 RED_DK）。
+  static ui.Color darken(ui.Color c, [double factor = 0.72]) {
+    final v = c.toARGB32();
+    final a = (v >> 24) & 0xFF;
+    final r = ((v >> 16) & 0xFF) * factor;
+    final g = ((v >> 8) & 0xFF) * factor;
+    final bl = (v & 0xFF) * factor;
+    return ui.Color(
+      (a << 24) |
+          (r.round().clamp(0, 255) << 16) |
+          (g.round().clamp(0, 255) << 8) |
+          bl.round().clamp(0, 255),
+    );
+  }
+
+  /// 编码为 PNG 字节。
+  Future<Uint8List> toPng() async {
+    final completer = Completer<ui.Image>();
+    ui.decodeImageFromPixels(
+      _data,
+      size,
+      size,
+      ui.PixelFormat.rgba8888,
+      completer.complete,
+    );
+    final image = await completer.future;
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    if (data == null) throw StateError('PNG 编码失败');
+    return Uint8List.sublistView(data);
+  }
+}
+
+/// 按配方绘制一张 64×64 皮肤 PNG。
+Future<Uint8List> paintPixelSkin(SkinRecipe r) async {
+  final b = PixelBuffer();
+  final base = r.color(r.head.base) ?? const ui.Color(0xFFC8CCD4);
+  final dark = r.color('dark') ?? const ui.Color(0xFF969CA6);
+  final light = r.color('light') ?? const ui.Color(0xFFE4E7EC);
+  final trim = r.color('trim') ?? const ui.Color(0xFF141418);
+
+  _drawHead(b, r, base, dark, light, trim);
+  _drawBody(b, r, base, dark, light);
+  _drawArms(b, r, base, dark, light);
+  _drawLegs(b, r, base, dark, light);
+
+  return b.toPng();
+}
+
+/// 头部 8×8×8：top(8,0) bottom(16,0) right(0,8) front(8,8) left(16,8) back(24,8)
+void _drawHead(
+  PixelBuffer b,
+  SkinRecipe r,
+  ui.Color base,
+  ui.Color dark,
+  ui.Color light,
+  ui.Color trim,
+) {
+  final crest = r.color(r.head.crest);
+  final gem = r.color(r.head.foreheadGem);
+  final eye = r.color(r.head.eye) ?? const ui.Color(0xFFF5D547);
+  final jaw = r.color(r.head.jaw) ?? dark;
+
+  // —— 正面 (8,8) ——
+  b.fill(8, 8, 8, 8, base);
+  if (crest != null) {
+    if (r.head.crestStyle == 'horns') {
+      b.fill(9, 8, 1, 5, crest);
+      b.fill(14, 8, 1, 5, crest);
+    } else if (r.head.crestStyle == 'stripe') {
+      b.fill(8, 9, 8, 1, crest);
+    } else {
+      // center：中轴红冠（下段右移 1px，复刻迪迦）。
+      for (var j = 0; j < 8; j++) {
+        b.set(11 + (j >= 5 ? 1 : 0), 8 + j, crest);
+      }
+    }
+  }
+  if (gem != null && r.head.foreheadGem != 'none') {
+    b.set(11, 9, gem);
+    b.set(12, 9, gem);
+  }
+  _drawEyes(b, r.head.eyeStyle, eye, trim);
+  b.fill(8, 14, 8, 2, jaw);
+
+  // —— 背面 (24,8) ——
+  b.fill(24, 8, 8, 8, base);
+  if (crest != null) {
+    for (var j = 0; j < 8; j++) {
+      b.set(27, 8 + j, crest);
+      b.set(28, 8 + j, crest);
+    }
+  }
+  b.fill(24, 14, 8, 2, jaw);
+
+  // —— 左右侧 (0,8) (16,8) ——
+  for (final sx in [0, 16]) {
+    b.fill(sx, 8, 8, 8, base);
+    if (crest != null) {
+      for (var j = 0; j < 8; j++) {
+        b.set(sx + 1, 8 + j, crest);
+      }
+    }
+    b.fill(sx, 14, 8, 2, jaw);
+  }
+
+  // —— 顶(8,0) / 底(16,0) ——
+  b.fill(8, 0, 8, 8, light);
+  if (crest != null) {
+    for (var i = 0; i < 8; i++) {
+      b.set(8 + i, 3, crest);
+      b.set(8 + i, 4, crest);
+    }
+  }
+  b.fill(16, 0, 8, 8, dark);
+}
+
+void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim) {
+  if (style == 'none') return;
+  if (style == 'visor') {
+    b.fill(9, 11, 6, 2, eye);
+    b.fill(9, 10, 6, 1, trim);
+    return;
+  }
+  if (style == 'narrow') {
+    for (final ex0 in [1, 5]) {
+      b.fill(8 + ex0, 11, 2, 1, eye);
+      b.fill(8 + ex0, 10, 2, 1, trim);
+    }
+    return;
+  }
+  // oval：迪迦式黄色椭圆眼 + 深色上轮廓（cols 1-2 / 5-6, rows 3-4）。
+  for (final ex0 in [1, 5]) {
+    b.fill(8 + ex0, 11, 2, 2, eye);
+    b.set(8 + ex0, 10, trim);
+    b.set(8 + ex0 + 1, 10, trim);
+  }
+}
+
+/// 身体 8×12×4：front(20,20) back(32,20) right(16,20) left(28,20) top(20,16) bottom(28,16)
+void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Color light) {
+  final chest = r.color(r.body.chest);
+  final side = r.color(r.body.side) ?? base;
+  final inner = r.color(r.body.inner);
+  final emblem = r.color(r.body.emblem);
+
+  void face(int x, int y, bool mirror, bool drawEmblem) {
+    b.fill(x, y, 8, 12, base);
+    for (var row = 0; row < 12; row++) {
+      for (var col = 0; col < 8; col++) {
+        final cx = mirror ? 7 - col : col;
+        if (cx == 0 || cx == 7) {
+          b.set(x + col, y + row, side);
+        } else if (cx == 1 || cx == 6) {
+          b.set(x + col, y + row, inner != null && row < 5 ? inner : dark);
+        } else {
+          b.set(x + col, y + row, row < 8 ? base : dark);
+        }
+      }
+    }
+    // 上胸板（2 行），两端保留侧条色。
+    if (chest != null) {
+      b.fill(x, y, 8, 2, chest);
+      b.fill(x, y, 1, 2, side);
+      b.fill(x + 7, y, 1, 2, side);
+    }
+    // 胸口中央装饰（计时器）：2×2 + 上方 1px 亮色。
+    if (drawEmblem && emblem != null) {
+      b.fill(x + 3, y + 3, 2, 2, emblem);
+      b.set(x + 3, y + 2, light);
+    }
+  }
+
+  face(20, 20, false, true); // 正面
+  face(32, 20, true, false); // 背面镜像
+
+  // 侧面
+  for (final sx in [16, 28]) {
+    b.fill(sx, 20, 4, 12, side);
+    if (inner != null) b.fill(sx + 1, 20, 2, 5, inner);
+    b.fill(sx, 25, 4, 7, dark);
+  }
+  b.fill(20, 16, 8, 4, light);
+  b.fill(28, 16, 8, 4, dark);
+}
+
+/// 手臂：右 front(44,20)/back(52,20)/side(40,20)(48,20)，左 front(36,52)/back(44,52)…
+void _drawArms(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Color light) {
+  final shoulder = r.color(r.arms.shoulder);
+  final side = r.color(r.arms.side);
+  final wrist = r.color(r.arms.wrist);
+
+  void face(int x, int y, bool isSide) {
+    b.fill(x, y, 4, 12, base);
+    if (shoulder != null) b.fill(x, y, 4, 3, shoulder);
+    if (isSide && side != null) b.fill(x, y, 1, 12, side);
+    b.fill(x, y + 8, 4, 4, dark);
+    if (wrist != null) b.fill(x + 1, y + 8, 2, 2, wrist);
+  }
+
+  // 右臂
+  face(44, 20, false);
+  face(52, 20, true);
+  face(40, 20, true);
+  face(48, 20, false);
+  b.fill(44, 16, 4, 4, light);
+  b.fill(48, 16, 4, 4, dark);
+  // 左臂
+  face(36, 52, false);
+  face(44, 52, true);
+  face(32, 52, true);
+  face(40, 52, false);
+  b.fill(36, 48, 4, 4, light);
+  b.fill(40, 48, 4, 4, dark);
+}
+
+/// 腿：右 front(4,20)/back(12,20)/side(0,20)(8,20)，左 front(20,52)/back(28,52)…
+void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Color light) {
+  final center = r.color(r.legs.center);
+  final side = r.color(r.legs.side);
+  final boot = r.color(r.legs.boot) ?? dark;
+
+  void face(int x, int y, bool isSide) {
+    b.fill(x, y, 4, 12, base);
+    if (center != null) {
+      b.fill(x + 1, y, 2, 12, center);
+      b.fill(x + 1, y, 2, 4, PixelBuffer.darken(center));
+    }
+    if (isSide && side != null) b.fill(x, y, 1, 12, side);
+    b.fill(x, y + 10, 4, 2, boot);
+  }
+
+  // 右腿
+  face(4, 20, false);
+  face(12, 20, true);
+  face(0, 20, true);
+  face(8, 20, false);
+  b.fill(4, 16, 4, 4, light);
+  b.fill(8, 16, 4, 4, dark);
+  // 左腿
+  face(20, 52, false);
+  face(28, 52, true);
+  face(16, 52, true);
+  face(24, 52, false);
+  b.fill(20, 48, 4, 4, light);
+  b.fill(24, 48, 4, 4, dark);
+}

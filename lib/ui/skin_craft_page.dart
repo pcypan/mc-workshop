@@ -18,7 +18,9 @@ import '../core/app_config.dart';
 import '../core/api_key_store.dart';
 import '../core/image_api.dart';
 import '../core/prompt_expander.dart';
+import '../core/recipe_generator.dart';
 import '../core/skin_prompt.dart';
+import '../launcher/pixel_skin_painter.dart';
 import '../launcher/skin_craft_service.dart';
 import '../launcher/skin_gen_skill.dart';
 import '../launcher/skin_service.dart';
@@ -223,13 +225,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       widget.onWarn('请先填写图像 API Key 和接口地址（下方「API 设置」）。');
       return;
     }
-    if (_promptCtrl.text.trim().isEmpty) {
-      widget.onWarn('请先输入提示词，例如：blue and silver armored knight。');
+    final input = _promptCtrl.text.trim();
+    if (input.isEmpty) {
+      widget.onWarn('请先输入角色名或提示词，例如：迪迦奥特曼。');
       return;
     }
 
-    // 自动调用内置皮肤生成技能：提示词/负面词/体型/转换模式全由技能决定。
-    const skill = SkinGenSkill();
     final slim = _gender == CharacterGender.female;
     setState(() {
       _busy = true;
@@ -239,68 +240,94 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       _skinPng = null;
       _skinCacheKey = null;
     });
-    _beginProgress('内置技能 ${SkinGenSkill.name} ${SkinGenSkill.version} 正在准备角色形象…');
 
-    // 第一步（可选）：短输入 / 中文角色名 → 文本模型扩写成完整英文外观描述。
-    // 扩写失败只警告、不中断，直接用原始输入继续出图。
-    var sourceText = _promptCtrl.text.trim();
-    final needExpand = _autoExpand && shouldExpandPrompt(sourceText);
-    if (needExpand) {
-      _advanceProgress(0.08, 'AI 正在扩写角色形象（$sourceText）…');
+    try {
+      // === 主流程：文本模型出 JSON 配方 → 本地按 UV 精确画皮肤 ===
+      // 复刻豆包 make_tiga_skin.py：不调用生图模型，按 UV 坐标填色块，
+      // 彻底避免「概念图拆到 64×64 上糊成一团」的问题。
+      _beginProgress('内置技能 ${SkinGenSkill.name} ${SkinGenSkill.version} 正在设计像素皮肤…');
+      _advanceProgress(0.1, 'AI 正在规划角色配色与零件…');
+      final recipe = await generateRecipe(
+        cfg,
+        input,
+        model: _expandModel,
+        slim: slim,
+      );
+      if (!mounted) return;
+      _advanceProgress(0.55, '配方已生成，正在按 UV 精确绘制 64×64 皮肤…');
+      widget.onLog('皮肤配方：${recipe.name}（${recipe.palette.length} 色调色板）');
+      final png = await paintPixelSkin(recipe);
+      if (!mounted) return;
+      await _applySkinPng(png);
+      if (_skinPng == null) {
+        _clearProgress();
+        return;
+      }
+      _advanceProgress(1, '生成完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型');
+      widget.onLog('${recipe.name} 按 UV 精确绘制完成，硬边色块可直接进游戏。');
+    } on RecipeGenException catch (e) {
+      // 配方失败：降级回旧文生图流程，不让用户卡住。
+      widget.onWarn('配方生成失败（${e.message}），已改用图像模型出图。');
+      _advanceProgress(0.12, '配方失败，改用图像模型…');
+      await _generateFallbackImage(cfg, input, slim, needExpand: _autoExpand);
+    } catch (e) {
+      _clearProgress();
+      widget.onWarn('皮肤生成失败：$e');
+      setState(() => _status = '生成失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 兜底：旧文生图 + figure 拆件流程（配方接口不可用时使用）。
+  Future<void> _generateFallbackImage(
+    ImageApiConfig cfg,
+    String input,
+    bool slim, {
+    required bool needExpand,
+  }) async {
+    const skill = SkinGenSkill();
+    var sourceText = input;
+    if (needExpand && shouldExpandPrompt(sourceText)) {
       try {
-        final expander = PromptExpander();
-        final expanded = await expander.expand(
+        final expanded = await PromptExpander().expand(
           PromptExpandConfig.fromImageApi(cfg, modelOverride: _expandModel),
           sourceText,
           slim: slim,
         );
         sourceText = expanded;
         if (mounted) setState(() => _expandedPrompt = expanded);
-        widget.onLog('角色描述已自动扩写：$expanded');
-        _advanceProgress(0.15, '角色形象已扩写，正在生成皮肤贴图…');
-      } on PromptExpandException catch (e) {
-        widget.onWarn('角色描述扩写失败，已用原提示词继续生成：$e');
-        _advanceProgress(0.15, '扩写失败，按原提示词生成…');
+        widget.onLog('角色描述已扩写：$expanded');
       } catch (e) {
-        widget.onWarn('角色描述扩写失败，已用原提示词继续生成：$e');
-        _advanceProgress(0.15, '扩写失败，按原提示词生成…');
+        widget.onWarn('扩写失败，已用原提示词继续生成：$e');
       }
     }
-
-    // 第二步：把（可能已扩写的）描述交给内置技能拼成稳定出图提示词。
     final plan = skill.plan(sourceText, _gender);
     try {
-      final client = ImageApiClient();
-      if (!needExpand) {
-        _advanceProgress(0.2, '等待图像服务出图（通常 10–60 秒）…');
-      } else {
-        _advanceProgress(0.28, '等待图像服务出图（通常 10–60 秒）…');
-      }
-      final bytes = await client.textToImage(
+      _advanceProgress(0.3, '等待图像服务出图（通常 10–60 秒）…');
+      final bytes = await ImageApiClient().textToImage(
         cfg,
         plan.prompt,
         negativePrompt: plan.negativePrompt,
       );
-      _advanceProgress(0.75, '出图成功，正在按内置技能转换为皮肤贴图…');
+      _advanceProgress(0.75, '出图成功，正在转换为皮肤贴图…');
+      if (!mounted) return;
       setState(() => _aiImage = bytes);
       await _craftFrom(bytes, manageBusy: false, mode: plan.mode);
       if (_skinPng == null) {
-        // 转换失败已由 _craftFrom 提示，进度条清掉避免停在半途。
         _clearProgress();
         return;
       }
       _advanceProgress(1, '生成完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型');
-      widget.onLog('${plan.skillName} 生成完成（${_gender.label}性 / ${slim ? 'slim' : 'classic'}），可保存并启用。');
+      widget.onLog('图像模型兜底生成完成。');
     } on ImageApiException catch (e) {
       _clearProgress();
       widget.onWarn('AI 生成失败：${e.message}');
-      setState(() => _status = '生成失败：${e.message}');
+      if (mounted) setState(() => _status = '生成失败：${e.message}');
     } catch (e) {
       _clearProgress();
       widget.onWarn('AI 生成失败：$e');
-      setState(() => _status = '生成失败：$e');
-    } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _status = '生成失败：$e');
     }
   }
 
@@ -599,7 +626,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           controller: _promptCtrl,
           maxLines: 4,
           decoration: InputDecoration(
-            hintText: '例如：孙悟空、红发女骑士、blue and silver armored knight',
+            hintText: '例如：迪迦奥特曼、孙悟空、红发女骑士',
             helperText: kSkinPromptHint,
             helperMaxLines: 3,
             border: const OutlineInputBorder(),
@@ -882,8 +909,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               _buildT2iModelSelector(c),
               const SizedBox(height: 6),
               Text(
-                '像素皮肤效果主要由内置技能 v4 的提示词 + 本地像素化保证，'
-                '换模型只影响角色辨识度和色块干净程度，不必迷信某个模型。',
+                'v5 主流程用「角色扩写模型」出 JSON 配方 + 本地按 UV 画皮肤，'
+                '硬边像素效果不再依赖生图模型；下面生图模型只在配方接口失败时兜底。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
               const SizedBox(height: 12),
