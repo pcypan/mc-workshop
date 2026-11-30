@@ -200,8 +200,8 @@ void main() {
     expect(find.textContaining('安装目录：'), findsOneWidget);
     expect(find.text('更改'), findsOneWidget);
     expect(find.text('选择整合包文件…'), findsOneWidget);
-    // 从整合包汉化带入的产物多一个「安装汉化产物」按钮。
-    expect(find.text('安装汉化产物'), findsOneWidget);
+    // 从整合包汉化带入的产物由常驻「安装整合包」按钮直接安装。
+    expect(find.text('安装整合包'), findsOneWidget);
     expect(find.textContaining('demo.mrpack'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
@@ -245,7 +245,7 @@ void main() {
     expect(find.text('整合包安装'), findsOneWidget);
     expect(find.text('选择整合包文件…'), findsOneWidget);
     expect(find.text('更改'), findsOneWidget);
-    expect(find.text('安装汉化产物'), findsNothing);
+    expect(find.text('安装整合包'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

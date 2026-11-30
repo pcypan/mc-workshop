@@ -92,10 +92,16 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
       s.status == DownloadSessionStatus.running ||
       s.status == DownloadSessionStatus.paused;
 
+  /// 阶段型会话（整合包安装等）的 done/total 是「步骤数」而非字节，
+  /// 显示成 `0 B/1 B · 0 B/s` 会被误读为正在下载。
+  bool _isStaged(DownloadSession s) =>
+      s.items.isNotEmpty && s.items.every((e) => e.id.startsWith('stage:'));
+
   Widget _card(McColors c, DownloadSession s) {
     final ratio = s.ratio;
+    final staged = _isStaged(s);
     final (statusLabel, statusColor) = switch (s.status) {
-      DownloadSessionStatus.running => ('下载中', c.grass),
+      DownloadSessionStatus.running => (staged ? '安装中' : '下载中', c.grass),
       DownloadSessionStatus.paused => ('已暂停', c.gold),
       DownloadSessionStatus.done => ('已完成', c.diamond),
       DownloadSessionStatus.failed => ('部分失败', c.red),
@@ -161,10 +167,13 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
           Row(
             children: [
               Text(
-                '${s.doneFiles}/${s.totalFiles} 文件'
-                '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
-                ' · ${_fmtBytes(s.bytesDone)}/${_fmtBytes(s.bytesTotal)}'
-                ' · ${_fmtSpeed(s.speedBps)}',
+                staged
+                    ? '${s.doneFiles}/${s.totalFiles} 阶段'
+                        '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
+                    : '${s.doneFiles}/${s.totalFiles} 文件'
+                        '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
+                        ' · ${_fmtBytes(s.bytesDone)}/${_fmtBytes(s.bytesTotal)}'
+                        ' · ${_fmtSpeed(s.speedBps)}',
                 style: TextStyle(fontSize: 9.5, color: c.muted),
               ),
               const Spacer(),

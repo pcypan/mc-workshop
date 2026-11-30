@@ -154,24 +154,37 @@ PackRequirement readPackRequirement(String archivePath) {
   if (rec == null || kind == null) {
     // PCL/HMCL 完整包没有清单：从 .minecraft/versions 的版本 json 里
     // 解析 MC 与加载器版本（这类 json 常没有 inheritsFrom）。
+    // 只认严格的 `versions/<id>/<id>.json`：实测懒人包里还有
+    // `versions/<id>/config/*.json` 这类 mod 配置，内容可能恰好含 `1.20.1`，
+    // 旧逻辑会把它们先当成版本 JSON，解析出空 loader，进而误走下载分支。
+    final versionJsons = <ArchiveFile>[];
     for (final e in zip.files) {
       final n = e.name.replaceAll('\\', '/').toLowerCase();
       final seg = n.split('/');
       final vi = seg.indexOf('versions');
-      if (vi < 0 || seg.length < vi + 3 || !seg.last.endsWith('.json')) {
+      if (vi < 0 || seg.length != vi + 3) continue;
+      if (!seg.last.endsWith('.json') || seg.last != '${seg[vi + 1]}.json') {
         continue;
       }
+      versionJsons.add(e);
+    }
+    // 多个版本共存时：取第一个有效 MC 版本 + 第一个能识别的加载器，
+    // 避免先命中原版 json 而漏掉带 forge 的版本。
+    for (final e in versionJsons) {
       try {
         final meta =
             parseFullPackVersionText(utf8.decode(e.content, allowMalformed: true));
         if (meta == null) continue;
-        mcVersion = meta.mcVersion;
-        loader = _normalizeLoader(meta.loader);
-        loaderVersion = extractLoaderVersion(meta.loader);
+        if (mcVersion.isEmpty) mcVersion = meta.mcVersion;
+        if (loader.isEmpty) {
+          loader = _normalizeLoader(meta.loader);
+          loaderVersion = extractLoaderVersion(meta.loader);
+        }
         fullPack = true;
-        name = _baseName(archivePath).replaceFirst(RegExp(r'\.[^.]+$'), '');
-        break;
       } catch (_) {}
+    }
+    if (fullPack) {
+      name = _baseName(archivePath).replaceFirst(RegExp(r'\.[^.]+$'), '');
     }
     if (!fullPack) {
       throw Exception(
@@ -627,7 +640,12 @@ Future<SelfContainedResult> installSelfContainedModpack(
       onRetry: (a, e) => report('游戏本体', 0, 1, '解压被占用，第 $a 次重试…'),
     );
     ready = scanInstances(target).any((e) => e.launchable);
-    if (ready) gameSource = GameRootSource.bundled;
+    if (ready) {
+      gameSource = GameRootSource.bundled;
+      report('游戏本体', 1, 1, '整合包自带游戏版本已就绪');
+      // 自带版本已含加载器，无需再走下载分支；显式标完成避免进度条挂 0%。
+      report('加载器', 1, 1, '整合包自带加载器');
+    }
   }
 
   // ② 本地已有完全相同的版本 + 加载器 —— 整棵复制（快、省流量、不串包）。
@@ -642,7 +660,11 @@ Future<SelfContainedResult> installSelfContainedModpack(
       );
       ready = scanInstances(target).any((e) => e.launchable) ||
           scanInstances(target).isNotEmpty;
-      if (ready) gameSource = GameRootSource.copied;
+      if (ready) {
+        gameSource = GameRootSource.copied;
+        report('游戏本体', 1, 1, '已复制本地同版本 ${exact.id}');
+        report('加载器', 1, 1, '本地版本已含加载器');
+      }
     }
   }
 
@@ -652,6 +674,8 @@ Future<SelfContainedResult> installSelfContainedModpack(
     if (existing.isNotEmpty) {
       ready = true;
       gameSource = GameRootSource.reused;
+      report('游戏本体', 1, 1, '复用目标目录版本');
+      report('加载器', 1, 1, '复用目标目录加载器');
     }
   }
 
@@ -698,6 +722,9 @@ Future<SelfContainedResult> installSelfContainedModpack(
         cancel: cancel,
       );
     }
+    if (loader == 'vanilla') {
+      report('加载器', 1, 1, '原版无需加载器');
+    }
     gameSource = GameRootSource.downloaded;
   }
 
@@ -722,6 +749,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
           onMissing: onMissing,
           onOptionalMods: onOptionalMods,
         );
+  report('整合包文件', 1, 1, '已安装 $count 个文件');
   report('完成', 1, 1, '已安装 $name → ${_baseName(target)}');
   return SelfContainedResult(
     fileCount: count,

@@ -192,6 +192,32 @@ void main() {
       expect(req.name, '沉浸战斗v4.1完整包');
     });
 
+    test('版本识别不被 versions/<id>/config/*.json 干扰', () {
+      // 实测懒人包 3125 个版本目录下的 json 里，mod 配置文件先于真正版本
+      // json 入包，且内容含 `1.20.1` 却无 forge 版本串。旧逻辑先命中它，
+      // 解析出空 loader，导致安装误判为需要重新准备游戏环境。
+      final p = '${tmp.path}${sep}fullpack-config-noise.zip';
+      final top = '沉浸战斗v4.1完整包/.minecraft';
+      final ver = '$top/versions/Immersive Fight 4.1';
+      _writeZip(p, {
+        '$ver/config/immersive_optimization.json': utf8.encode(
+          '{"options":{"gameVersion":"1.20.1"}}',
+        ),
+        '$ver/Immersive Fight 4.1.json': utf8.encode(jsonEncode({
+          'id': 'Immersive Fight 4.1',
+          'type': 'release',
+          'libraries': [
+            {'name': 'net.minecraftforge:forge:1.20.1-47.4.6'},
+          ],
+        })),
+      });
+      final req = readPackRequirement(p);
+      expect(req.mcVersion, '1.20.1');
+      expect(req.loader, 'forge');
+      expect(req.loaderVersion, '47.4.6');
+      expect(req.fullPack, isTrue);
+    });
+
     test('识别 HMCL modpack.json 并从版本 id 提取 Forge', () {
       final p = '${tmp.path}${sep}hmcl.zip';
       _writeZip(p, {

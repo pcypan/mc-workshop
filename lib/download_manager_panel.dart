@@ -151,10 +151,15 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
         ),
       );
 
+  /// 阶段型会话的进度是步骤数，不是字节；避免显示成 `0 B/1 B · 0 B/s`。
+  bool _isStaged(DownloadSession s) =>
+      s.items.isNotEmpty && s.items.every((e) => e.id.startsWith('stage:'));
+
   Widget _sessionCard(McColors c, DownloadSession s) {
     final ratio = s.ratio;
+    final staged = _isStaged(s);
     final statusLabel = switch (s.status) {
-      DownloadSessionStatus.running => '下载中',
+      DownloadSessionStatus.running => (staged ? '安装中' : '下载中'),
       DownloadSessionStatus.paused => '已暂停',
       DownloadSessionStatus.done => '已完成',
       DownloadSessionStatus.failed => '部分失败',
@@ -226,10 +231,13 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
           Row(
             children: [
               Text(
-                '${s.doneFiles}/${s.totalFiles} 文件'
-                '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
-                ' · ${_fmtBytes(s.bytesDone)} / ${_fmtBytes(s.bytesTotal)}'
-                ' · ${_fmtSpeed(s.speedBps)}',
+                staged
+                    ? '${s.doneFiles}/${s.totalFiles} 阶段'
+                        '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
+                    : '${s.doneFiles}/${s.totalFiles} 文件'
+                        '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
+                        ' · ${_fmtBytes(s.bytesDone)} / ${_fmtBytes(s.bytesTotal)}'
+                        ' · ${_fmtSpeed(s.speedBps)}',
                 style: TextStyle(fontSize: 10.5, color: c.muted),
               ),
               const Spacer(),
