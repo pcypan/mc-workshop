@@ -11,7 +11,10 @@
 /// - CSL 用 `{USERNAME}` 占位符时按**小写**用户名查文件，因此同时写小写和
 ///   原大小写两份 PNG，避免因角色名含大写而皮肤生效、披风找不到；
 /// - 版本隔离时 CSL 配置可能仍在 `.minecraft` 根目录，而非 `versions/<id>`，
-///   因此会在 gameDir 及其两级父目录内查找配置。
+///   因此会在 gameDir 及其两级父目录内查找配置；
+/// - 带披风皮肤启动前，确保 `<gameDir>/options.txt` 的 `modelPart_cape` 为
+///   `true`——CSL 日志显示披风已加载但游戏里完全看不到时，多半是这个显示
+///   开关被关掉了，贴图再正确也没用。
 ///
 /// 纯磁盘操作、无网络；不改 mod 本体，只改它的数据目录与 JSON 配置，
 /// 不装 CSL 的实例调用后直接返回 null，零副作用。单测用临时目录覆盖。
@@ -87,6 +90,63 @@ CslSkinSyncResult syncSkinToCsl({
   );
 }
 
+/// 确保游戏实例的“显示披风”开关打开。
+///
+/// Minecraft 1.20.5+ 把皮肤各部件做成独立开关，写在 `options.txt` 的
+/// `modelPart_cape` 行；为 `false` 时 CSL 仍会加载披风贴图，但第三人称
+/// 完全不渲染。版本隔离实例通常在 `versions/<id>/options.txt`，因此同样
+/// 向上查找两级。找到并写成功返回 true；没有 options.txt 或写失败返回 false。
+bool ensureCapeModelPartEnabled(String gameDir) {
+  if (gameDir.isEmpty) return false;
+  var dir = Directory(gameDir);
+  for (var i = 0; i < 3; i++) {
+    if (!dir.existsSync()) return false;
+    final options = File('${dir.path}${Platform.pathSeparator}options.txt');
+    if (options.existsSync()) {
+      return _setOptionsBool(options, 'modelPart_cape', 'true');
+    }
+    final parent = dir.parent;
+    if (parent.path == dir.path) return false;
+    dir = parent;
+  }
+  return false;
+}
+
+/// 关闭 Epic Fight 的化妆品披风系统，让 CSL 下发的原版披风能被渲染。
+///
+/// Epic Fight 的 `PatchedCapeLayer` 在 `enable_cosmetics = true` 时走自己的
+/// 布料模拟披风（只显示它化妆品界面里选的披风），完全跳过原版 `CapeLayer`；
+/// CSL/离线皮肤服务下发的 CAPE 走的正是原版路径，因此被整层吞掉。设为
+/// `false` 后才回落到原版披风渲染。配置在 `<gameDir>/config/epicfight-client.toml`。
+/// 没装 Epic Fight / 找不到配置 / 已经是 false 都返回 false（无需处理）。
+bool disableEpicFightCosmetics(String gameDir) {
+  if (gameDir.isEmpty) return false;
+  final sep = Platform.pathSeparator;
+  final config = File('$gameDir${sep}config${sep}epicfight-client.toml');
+  if (!config.existsSync()) return false;
+  String original;
+  try {
+    original = config.readAsStringSync();
+  } catch (_) {
+    return false;
+  }
+  // TOML 里是 `enable_cosmetics = true`（等号带空格），大小写固定。
+  if (!original.contains('enable_cosmetics = true')) return false;
+  final updated = original.replaceAll('enable_cosmetics = true', 'enable_cosmetics = false');
+  final backup = File('${config.path}.mcworkshop.capebak');
+  if (!backup.existsSync()) {
+    try {
+      backup.writeAsStringSync(original, flush: true);
+    } catch (_) {}
+  }
+  try {
+    config.writeAsStringSync(updated, flush: true);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// 在 [gameDir] 及其两级父目录内找 CustomSkinLoader.json。
 /// 版本隔离时 mod 的配置可能仍在 `.minecraft` 根目录，只查 gameDir 会漏掉。
 File? _findCslConfig(String gameDir) {
@@ -126,6 +186,55 @@ void _writeIfChanged(String path, List<int> bytes) {
     }
   }
   file.writeAsBytesSync(bytes, flush: true);
+}
+
+/// 把 options.txt 里的布尔项设为 [value]，缺行则补一行。
+/// 首次改动前留 `.mcworkshop.capebak`，不覆盖用户其它设置。
+bool _setOptionsBool(File file, String key, String value) {
+  String original;
+  try {
+    original = file.readAsStringSync();
+  } catch (_) {
+    return false;
+  }
+  final eol = original.contains('\r\n') ? '\r\n' : '\n';
+  final lines = original.split(eol);
+  final target = '$key:$value';
+  var found = false;
+  var changed = false;
+  for (var i = 0; i < lines.length; i++) {
+    if (lines[i].trimLeft().startsWith('$key:')) {
+      found = true;
+      if (lines[i] != target) {
+        lines[i] = target;
+        changed = true;
+      }
+    }
+  }
+  if (!found) {
+    if (lines.isNotEmpty && lines.last.isEmpty) {
+      lines.insert(lines.length - 1, target);
+    } else {
+      lines.add(target);
+    }
+    changed = true;
+  }
+  if (!changed) return true;
+
+  final backup = File('${file.path}.mcworkshop.capebak');
+  if (!backup.existsSync()) {
+    try {
+      backup.writeAsStringSync(original, flush: true);
+    } catch (_) {}
+  }
+  var updated = lines.join(eol);
+  if (original.endsWith(eol)) updated += eol;
+  try {
+    file.writeAsStringSync(updated, flush: true);
+    return true;
+  } catch (_) {
+    return false;
+  }
 }
 
 /// 读取并回写 CSL 配置，把 LocalSkin loader 放到 loadlist 第一位。

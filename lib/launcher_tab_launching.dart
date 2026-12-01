@@ -186,9 +186,10 @@ extension _LauncherLaunching on LauncherTabState {
       // 男 + 未选皮肤 + 无披风：游戏内建就是 Steve，保持原行为不注入 agent；
       // 女 / 选了皮肤 / 生效皮肤带披风：必须注入，才能把 Alex / 自定义皮肤
       // 或 CAPE.url 交给游戏。
+      final hasCape = effectiveSkin.capeBytes?.isNotEmpty ?? false;
       final needsSkinInjection = gender == CharacterGender.female ||
           skinLib.current != null ||
-          (effectiveSkin.capeBytes?.isNotEmpty ?? false);
+          hasCape;
       if (needsSkinInjection) {
         try {
           setState(() => _prepMsg = '准备离线皮肤…');
@@ -206,6 +207,27 @@ extension _LauncherLaunching on LauncherTabState {
           } catch (e) {
             widget.onWarn('同步皮肤到 CustomSkinLoader 失败（不影响启动）：$e');
           }
+          // CSL 加载了披风但游戏里看不见，最常见原因是 1.20.5+ 的皮肤部件
+          // 开关把它关了（options.txt modelPart_cape:false）。带披风时强制打开。
+          if (hasCape) {
+            try {
+              final shown = ensureCapeModelPartEnabled(gameDir);
+              widget.onLog(shown
+                  ? '已确保游戏内披风显示开启（options.txt modelPart_cape=true）'
+                  : '未能自动开启游戏内披风显示，请在游戏内“选项 → 皮肤自定义”打开披风');
+            } catch (e) {
+              widget.onWarn('自动开启游戏内披风显示失败（不影响启动）：$e');
+            }
+            // Epic Fight 开启化妆品时会用自己的布料披风图层，整层跳过原版
+            // CapeLayer，导致 CSL 下发的披风完全不渲染。带披风时自动关掉。
+            try {
+              if (disableEpicFightCosmetics(gameDir)) {
+                widget.onLog('已关闭 Epic Fight 化妆品披风（让 CSL 披风正常显示）');
+              }
+            } catch (e) {
+              widget.onWarn('关闭 Epic Fight 化妆品披风失败（不影响启动）：$e');
+            }
+          }
           skinJarPath = await ensureAuthlibJar('${widget.cfg.dataDir}${Platform.pathSeparator}authlib');
           _skinServer = LocalYggdrasilServer(
             username: _store.username,
@@ -214,7 +236,7 @@ extension _LauncherLaunching on LauncherTabState {
             effectiveSkin: effectiveSkin,
           );
           skinApiRoot = await _skinServer!.start();
-          final capeNote = (effectiveSkin.capeBytes?.isNotEmpty ?? false)
+          final capeNote = hasCape
               ? '，披风已随皮肤下发（64×32）'
               : '，该皮肤无披风';
           widget.onLog(effectiveSkin.isDefault

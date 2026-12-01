@@ -121,4 +121,60 @@ void main() {
     final skinFile = File('${cslDir()}${Platform.pathSeparator}LocalSkin${Platform.pathSeparator}skins${Platform.pathSeparator}Steve.png');
     expect(skinFile.existsSync(), isTrue);
   });
+
+  test('带披风时把 options.txt 的 modelPart_cape 改成 true 并保留其它设置', () {
+    final options = File('${tmp.path}${Platform.pathSeparator}options.txt');
+    options.writeAsStringSync('modelPart_cape:false\r\nmodelPart_jacket:true\r\n');
+    expect(ensureCapeModelPartEnabled(tmp.path), isTrue);
+    final text = options.readAsStringSync();
+    expect(text, contains('modelPart_cape:true'));
+    expect(text, contains('modelPart_jacket:true'));
+    expect(text, contains('\r\n'));
+    final bak = File('${options.path}.mcworkshop.capebak');
+    expect(bak.existsSync(), isTrue);
+    expect(bak.readAsStringSync(), contains('modelPart_cape:false'));
+  });
+
+  test('modelPart_cape 已是 true 或缺失时都能确保开启', () {
+    final options = File('${tmp.path}${Platform.pathSeparator}options.txt');
+    options.writeAsStringSync('modelPart_cape:true\nmodelPart_hat:true\n');
+    expect(ensureCapeModelPartEnabled(tmp.path), isTrue);
+    expect(options.readAsStringSync(), contains('modelPart_cape:true'));
+
+    options.writeAsStringSync('modelPart_hat:true\n');
+    expect(ensureCapeModelPartEnabled(tmp.path), isTrue);
+    expect(options.readAsStringSync(), contains('modelPart_cape:true'));
+    expect(options.readAsStringSync(), contains('modelPart_hat:true'));
+  });
+
+  test('找不到 options.txt 时返回 false，不抛异常', () {
+    expect(ensureCapeModelPartEnabled(tmp.path), isFalse);
+  });
+
+  test('关闭 Epic Fight 化妆品披风，保留其它配置并留备份', () {
+    final configDir = Directory('${tmp.path}${Platform.pathSeparator}config');
+    configDir.createSync(recursive: true);
+    final config = File('${configDir.path}${Platform.pathSeparator}epicfight-client.toml');
+    config.writeAsStringSync(
+      '\tenable_cosmetics = true\n\tenable_pov_action = false\n',
+    );
+    expect(disableEpicFightCosmetics(tmp.path), isTrue);
+    final text = config.readAsStringSync();
+    expect(text, contains('enable_cosmetics = false'));
+    expect(text, isNot(contains('enable_cosmetics = true')));
+    expect(text, contains('enable_pov_action = false'));
+    final bak = File('${config.path}.mcworkshop.capebak');
+    expect(bak.existsSync(), isTrue);
+    expect(bak.readAsStringSync(), contains('enable_cosmetics = true'));
+  });
+
+  test('Epic Fight 配置缺失或已是 false 时不改动', () {
+    expect(disableEpicFightCosmetics(tmp.path), isFalse);
+    final configDir = Directory('${tmp.path}${Platform.pathSeparator}config');
+    configDir.createSync(recursive: true);
+    final config = File('${configDir.path}${Platform.pathSeparator}epicfight-client.toml');
+    config.writeAsStringSync('enable_cosmetics = false\n');
+    expect(disableEpicFightCosmetics(tmp.path), isFalse);
+    expect(config.readAsStringSync(), 'enable_cosmetics = false\n');
+  });
 }
