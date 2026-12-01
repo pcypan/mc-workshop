@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:mc_localizer_flutter/core/image_api.dart';
+import 'package:mc_localizer_flutter/core/prompt_expander.dart'
+    show kPromptExpandSystem;
 import 'package:mc_localizer_flutter/core/recipe_generator.dart';
 import 'package:mc_localizer_flutter/core/skin_recipe.dart' show parseRecipeResponse;
 import 'package:test/test.dart';
@@ -265,6 +267,23 @@ void main() {
     expect(kRecipeGenSystem, contains('BACK of the outfit MUST be designed'));
   });
 
+  test('v7 提示词覆盖面部细节、纹样与可扩展调色板', () {
+    for (final p in [kRecipeGenSystem, kRecipeGenSystemLite]) {
+      expect(p, contains('"pattern"'), reason: '两版提示词都要教纹样');
+      expect(p, contains('"patternColor"'));
+      expect(p, contains('"mouthStyle"'));
+      expect(p, contains('"brow"'));
+      expect(p, contains('plaid'));
+    }
+    // 强模型才给的额外说明：材质色名扩写、伤疤、胡须。
+    expect(kRecipeGenSystem, contains('PALETTE MAY GROW'));
+    expect(kRecipeGenSystem, contains('"scar"'));
+    expect(kRecipeGenSystem, contains('"beard"'));
+    // 纹样必须声明为「读色名 or none」，否则模型会写字面颜色描述。
+    expect(kRecipeGenSystem, contains('diamond'));
+    expect(kRecipeGenSystem, contains('hem'));
+  });
+
   test('系统提示词不写死角色色号，配色以用户描述为准', () {
     expect(
       kRecipeGenSystem,
@@ -409,6 +428,53 @@ void main() {
       expect(recipe.cape.enabled, isTrue);
       expect(recipe.color(recipe.cape.base)?.toARGB32(), 0xFFE4E7EC);
     });
+  });
+
+  test('弱模型走精简配方提示词，强模型用完整提示词', () async {
+    Future<String> systemFor(String model) async {
+      http.Request? captured;
+      final client = _MockClient((req) async {
+        captured = req as http.Request;
+        return jsonResponse({
+          'choices': [
+            {
+              'message': {'content': jsonEncode(recipeJson)}
+            }
+          ]
+        });
+      });
+      await generateRecipe(
+        cfgFor('siliconflow'),
+        'a blue knight',
+        model: model,
+        client: client,
+      );
+      final body = jsonDecode(captured!.body) as Map<String, dynamic>;
+      return (body['messages'] as List).first['content'] as String;
+    }
+
+    // gpt-4o-mini 在弱模型黑名单里 → 精简提示词。
+    expect(await systemFor('gpt-4o-mini'), kRecipeGenSystemLite);
+    // 旗舰模型 → 完整提示词。
+    expect(await systemFor('zai-org/GLM-5.3'), kRecipeGenSystem);
+    // 精简版确实更短，且保留 schema 与披风规则。
+    expect(kRecipeGenSystemLite.length, lessThan(kRecipeGenSystem.length));
+    expect(kRecipeGenSystemLite, contains('"cape"'));
+    expect(kRecipeGenSystemLite, contains('cape.enabled true'));
+    expect(kRecipeGenSystemLite, isNot(contains('Superman')));
+  });
+
+  test('提示词要求原样保留用户点名的具体配件', () {
+    expect(
+      kRecipeGenSystem,
+      contains('mechanical'),
+      reason: '配方提示词应要求机械臂等具体特征原样保留',
+    );
+    expect(
+      kPromptExpandSystem,
+      contains('word-for-word'),
+      reason: '扩写提示词应要求点名配件逐字保留',
+    );
   });
 }
 

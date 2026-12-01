@@ -327,6 +327,9 @@ const String kPromptExpandSystem =
     '- Preserve the character\'s signature colors and identifying marks '
     'exactly when the user named them. State the character name at the start '
     'of the description.\n'
+    '- Keep EVERY specific accessory, marking, pattern or color the user named '
+    '(e.g. a mechanical arm, a single eye, a scar, a particular emblem) '
+    'word-for-word; never generalize them into generic costume words.\n'
     '- Respect the requested body type if stated.';
 
 /// 扩写运行时配置。

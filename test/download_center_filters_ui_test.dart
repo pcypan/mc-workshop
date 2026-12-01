@@ -201,4 +201,19 @@ void main() {
     expect(find.text('更改'), findsNWidgets(2));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('分类栏含「更多」按钮，点击弹出整合包链接页', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(_buildPanel());
+    await tester.pumpAndSettle();
+
+    expect(find.text('更多'), findsOneWidget);
+    await tester.tap(find.text('更多'));
+    await tester.pump();
+    // 弹窗出现（内部会真实爬取，这里只验证入口，不等待网络）。
+    expect(find.text('更多整合包'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

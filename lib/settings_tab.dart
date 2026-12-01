@@ -1101,6 +1101,28 @@ class _SettingsTabState extends State<SettingsTab> {
                   ],
                 ),
                 const SizedBox(height: 8),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Icon(Icons.feedback_outlined,
+                        size: 14, color: McColors.of(context).muted),
+                    const SizedBox(width: 5),
+                    Text(
+                      '意见反馈 QQ：',
+                      style: TextStyle(
+                          fontSize: 10.5, color: McColors.of(context).muted),
+                    ),
+                    SelectableText(
+                      '1329915479',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: McColors.of(context).text2,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 Text(
                   kCommunityCredits,
                   style: TextStyle(fontSize: 10.5, color: McColors.of(context).muted),

@@ -379,6 +379,9 @@ Future<List<CenterItem>> searchCenter(
   String category = '',
   CenterSort sort = CenterSort.relevance,
   int limit = 20,
+
+  /// 1-based 页码；0 = 旧行为（取第一页）。供「更多整合包」分页浏览使用。
+  int page = 0,
 }) async {
   // 统一 key → 平台各自的值；无效 key 视为不筛选。
   final cat = centerCategoryByKey(kind, category);
@@ -395,6 +398,7 @@ Future<List<CenterItem>> searchCenter(
           mrCategory: cat?.mrSlug ?? '',
           sort: sort,
           limit: limit,
+          page: page,
         ),
       );
     } catch (e) {
@@ -412,6 +416,7 @@ Future<List<CenterItem>> searchCenter(
           cfCategory: cat?.cfId,
           sort: sort,
           limit: limit,
+          page: page,
         ),
       );
     } catch (e) {
@@ -430,6 +435,7 @@ Future<List<CenterItem>> _mrSearch(
   required String mrCategory,
   required CenterSort sort,
   required int limit,
+  int page = 0,
 }) async {
   final facets = <List<String>>[
     ['project_type:${_mrType(kind)}'],
@@ -445,6 +451,7 @@ Future<List<CenterItem>> _mrSearch(
     ('limit', '$limit'),
     ('index', sort.mrIndex),
     ('facets', jsonEncode(facets)),
+    if (page > 0) ('offset', '${(page - 1) * limit}'),
   ];
   final url = '$_mrApi/search?${qs.map((p) => '${p.$1}=${Uri.encodeQueryComponent(p.$2)}').join('&')}';
   final data = await _getJson(url);
@@ -487,6 +494,7 @@ Future<List<CenterItem>> _cfSearch(
   required int? cfCategory,
   required CenterSort sort,
   required int limit,
+  int page = 0,
 }) async {
   final params = <(String, String)>[
     ('gameId', '$_cfGameId'),
@@ -494,6 +502,7 @@ Future<List<CenterItem>> _cfSearch(
     ('pageSize', '$limit'),
     ('sortField', '${sort.cfSortField}'),
     ('sortOrder', 'desc'),
+    if (page > 0) ('pageIndex', '${page - 1}'),
   ];
   if (query.trim().isNotEmpty) params.add(('searchFilter', query.trim()));
   if (gameVersion.isNotEmpty) params.add(('gameVersion', gameVersion));

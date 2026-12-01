@@ -30,6 +30,7 @@ import 'launcher/selfcontained_modpack.dart';
 import 'ui/download_dependencies_panel.dart';
 import 'ui/download_mcmod_panel.dart';
 import 'ui/download_session_cards.dart' show DownloadSessionCards;
+import 'ui/modpack_more_dialog.dart' show showModpackMoreDialog;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
@@ -1399,6 +1400,13 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                                   _persistViewPrefs();
                                 },
                         ),
+                      // 「更多」：爬取的公开整合包链接 + 网盘分享，点击跳浏览器。
+                      McChip(
+                        label: '更多',
+                        icon: Icons.more_horiz,
+                        selected: false,
+                        onTap: () => showModpackMoreDialog(context),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 10),

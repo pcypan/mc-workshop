@@ -182,17 +182,21 @@ Future<List<CenterItem>> searchMcmod(
   String query, {
   CenterKind kind = CenterKind.mod,
   int limit = 20,
+
+  /// 1-based 页码；0 = 旧行为（从第一页累计到 [limit]）。供「更多整合包」分页浏览使用。
+  int page = 0,
 }) async {
   final q = query.trim();
   if (q.isEmpty) return const [];
-  final pages = limit > 30 ? 2 : 1;
+  final startPage = page > 0 ? page : 1;
+  final endPage = page > 0 ? page : (limit > 30 ? 2 : 1);
   final out = <CenterItem>[];
-  for (var page = 1; page <= pages; page++) {
+  for (var p = startPage; p <= endPage; p++) {
     final uri = Uri.parse(
       '$_searchApi?${Uri(queryParameters: {
             'key': q,
             'filter': '0',
-            'page': '$page',
+            'page': '$p',
           }).query}',
     );
     // MC百科对高频请求返回 HTTP 200 的「搜索太频繁」页（无 result-item）。

@@ -70,7 +70,21 @@ Color parseRecipeColor(Object? value, {Color fallback = const Color(0xFF808080)}
   return s.length == 6 ? Color(0xFF000000 | v) : Color(v);
 }
 
+/// 宽松取整数：模型常把数值写成 `"2"` / `2.0` / 缺失，统一收敛到 int。
+int looseInt(Map<String, dynamic>? d, String key, int fallback) {
+  final v = d?[key];
+  if (v is int) return v;
+  if (v is num) return v.toInt();
+  if (v is String) return int.tryParse(v.trim()) ?? fallback;
+  return fallback;
+}
+
 /// 头部零件配置。
+///
+/// 8×8 的正面脸只有 64 个像素，却是整张皮肤辨识度的全部来源。只画眼睛时，
+/// 「微笑」「皱眉」「刀疤」「胡须」这些描述全部漂失，出图必然千人一脸；
+/// 所以眉毛 / 嘴 / 腮红 / 鼻影 / 伤疤 / 胡须都做成独立开关，
+/// 颜色默认 'none'（不画），保证不写这些字段的旧配方像素输出完全不变。
 class RecipeHead {
   const RecipeHead({
     this.base = 'base',
@@ -80,6 +94,13 @@ class RecipeHead {
     this.eyeStyle = 'oval',
     this.eye = 'eye',
     this.jaw = 'dark',
+    this.brow = 'none',
+    this.mouth = 'none',
+    this.mouthStyle = 'line',
+    this.blush = 'none',
+    this.nose = 'none',
+    this.scar = 'none',
+    this.beard = 'none',
   });
 
   final String base;
@@ -89,6 +110,27 @@ class RecipeHead {
   final String eyeStyle; // oval / narrow / visor / none
   final String eye;
   final String jaw;
+
+  /// 眉毛颜色；'none' 无。
+  final String brow;
+
+  /// 嘴的颜色；'none' 无。
+  final String mouth;
+
+  /// 嘴型：line（平直）/ smile（微笑）/ grim（紧咬）/ grin（露齿）/ fang（獠牙）。
+  final String mouthStyle;
+
+  /// 腮红颜色；'none' 无。露脸角色加两颊血色，避免惨白。
+  final String blush;
+
+  /// 鼻影颜色；'none' 无。
+  final String nose;
+
+  /// 伤疤颜色；'none' 无。左脸颊一条斜痕，跨过眼睛下缘。
+  final String scar;
+
+  /// 胡须颜色；'none' 无。盖住下半张脸。
+  final String beard;
 
   factory RecipeHead.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
@@ -103,6 +145,13 @@ class RecipeHead {
       eyeStyle: s('eyeStyle', 'oval'),
       eye: s('eye', 'eye'),
       jaw: s('jaw', 'dark'),
+      brow: s('brow', 'none'),
+      mouth: s('mouth', 'none'),
+      mouthStyle: s('mouthStyle', 'line'),
+      blush: s('blush', 'none'),
+      nose: s('nose', 'none'),
+      scar: s('scar', 'none'),
+      beard: s('beard', 'none'),
     );
   }
 
@@ -114,10 +163,21 @@ class RecipeHead {
         'eyeStyle': eyeStyle,
         'eye': eye,
         'jaw': jaw,
+        'brow': brow,
+        'mouth': mouth,
+        'mouthStyle': mouthStyle,
+        'blush': blush,
+        'nose': nose,
+        'scar': scar,
+        'beard': beard,
       };
 }
 
 /// 身体零件配置。
+///
+/// pattern 是这个类最重要的表达力补充：真实角色的辨识度大多来自花纹
+/// （格纹衬衫、条纹 T 恤、菱形鳞甲、波点连衣裙），只靠纯色分区永远差一截。
+/// 纹样只用一种强调色叠加在同色系底色上，仍然保持像素风的「少色硬边」。
 class RecipeBody {
   const RecipeBody({
     this.base = 'base',
@@ -126,6 +186,9 @@ class RecipeBody {
     this.inner = 'none',
     this.emblem = 'none',
     this.lower = 'dark',
+    this.pattern = 'none',
+    this.patternColor = 'accent',
+    this.patternScale = 2,
   });
 
   final String base;
@@ -134,6 +197,15 @@ class RecipeBody {
   final String inner; // 次外侧条纹色
   final String emblem; // 胸口中央装饰（计时器）；'none' 无
   final String lower; // 下半身色
+
+  /// 纹样：none / stripeH / stripeV / checker / plaid / dots / diamond / hem。
+  final String pattern;
+
+  /// 纹样颜色（色名或 #RRGGBB）。
+  final String patternColor;
+
+  /// 纹样周期（1–6 像素），越大花纹越粗。
+  final int patternScale;
 
   factory RecipeBody.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
@@ -147,6 +219,9 @@ class RecipeBody {
       inner: s('inner', 'none'),
       emblem: s('emblem', 'none'),
       lower: s('lower', 'dark'),
+      pattern: s('pattern', 'none'),
+      patternColor: s('patternColor', 'accent'),
+      patternScale: looseInt(d, 'patternScale', 2),
     );
   }
 
@@ -157,6 +232,9 @@ class RecipeBody {
         'inner': inner,
         'emblem': emblem,
         'lower': lower,
+        'pattern': pattern,
+        'patternColor': patternColor,
+        'patternScale': patternScale,
       };
 }
 
@@ -168,6 +246,9 @@ class RecipeArms {
     this.side = 'dark',
     this.wrist = 'none',
     this.lower = 'dark',
+    this.pattern = 'none',
+    this.patternColor = 'accent',
+    this.patternScale = 2,
   });
 
   final String base;
@@ -175,6 +256,11 @@ class RecipeArms {
   final String side;
   final String wrist;
   final String lower;
+
+  /// 纹样：与 [RecipeBody.pattern] 同一套取值，作用在双臂四面。
+  final String pattern;
+  final String patternColor;
+  final int patternScale;
 
   factory RecipeArms.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
@@ -187,6 +273,9 @@ class RecipeArms {
       side: s('side', 'dark'),
       wrist: s('wrist', 'none'),
       lower: s('lower', 'dark'),
+      pattern: s('pattern', 'none'),
+      patternColor: s('patternColor', 'accent'),
+      patternScale: looseInt(d, 'patternScale', 2),
     );
   }
 
@@ -196,6 +285,9 @@ class RecipeArms {
         'side': side,
         'wrist': wrist,
         'lower': lower,
+        'pattern': pattern,
+        'patternColor': patternColor,
+        'patternScale': patternScale,
       };
 }
 
@@ -208,6 +300,9 @@ class RecipeLegs {
     this.boot = 'dark',
     this.trunks = 'none',
     this.belt = 'none',
+    this.pattern = 'none',
+    this.patternColor = 'accent',
+    this.patternScale = 2,
   });
 
   final String base;
@@ -221,6 +316,11 @@ class RecipeLegs {
   /// 腰带色（如超人黄色腰带）；'none' 表示不画。
   final String belt;
 
+  /// 纹样：与 [RecipeBody.pattern] 同一套取值，作用在双腿四面。
+  final String pattern;
+  final String patternColor;
+  final int patternScale;
+
   factory RecipeLegs.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
@@ -233,6 +333,9 @@ class RecipeLegs {
       boot: s('boot', 'dark'),
       trunks: s('trunks', 'none'),
       belt: s('belt', 'none'),
+      pattern: s('pattern', 'none'),
+      patternColor: s('patternColor', 'accent'),
+      patternScale: looseInt(d, 'patternScale', 2),
     );
   }
 
@@ -243,6 +346,9 @@ class RecipeLegs {
         'boot': boot,
         'trunks': trunks,
         'belt': belt,
+        'pattern': pattern,
+        'patternColor': patternColor,
+        'patternScale': patternScale,
       };
 }
 
@@ -424,6 +530,25 @@ class SkinRecipe {
       for (final k in kDefaultPalette.keys) {
         final v = rawPalette[k];
         if (v is String && v.trim().isNotEmpty) palette[k] = v.trim();
+      }
+      // 自定义色名：模型会按角色材质自己起名（hair / steel / leather / leatherDk…）。
+      // 此前只收 kDefaultPalette 的 9 个键，这些色名在解析时被静默丢掉，
+      // 模型精心分的层次全变成灰色兜底——这是配色「千人一面」的直接原因。
+      // 只接受 #RRGGBB / #RRGGBBAA 形式（不收色名，避免与 palette 键循环引用），
+      // 键名限字母开头、24 字符内，最多 24 个，防止脏数据把配方撑爆。
+      final extraKey = RegExp(r'^[A-Za-z][A-Za-z0-9_]{0,23}$');
+      final hexValue = RegExp(r'^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$');
+      var extra = 0;
+      for (final entry in rawPalette.entries) {
+        if (extra >= 24) break;
+        final k = entry.key;
+        final v = entry.value;
+        if (k is! String || v is! String) continue;
+        if (palette.containsKey(k) || !extraKey.hasMatch(k)) continue;
+        final hex = v.trim();
+        if (!hexValue.hasMatch(hex)) continue;
+        palette[k] = hex;
+        extra++;
       }
     }
     Map<String, dynamic>? section(String k) =>

@@ -147,14 +147,18 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
     final style = o.hatStyle;
 
     if (style == 'hair') {
-      // 头发：顶/底/背全铺，两侧各 2 列，正面只留额头 3 行刘海（露出眼睛）。
+      // 头发：顶/底/背全铺，两侧各 2 列，正面只留 1 行发际线。
+      //
+      // 刘海行数是被眉毛位置倒逼出来的：外层贴图在预览与游戏里都比内层大一圈
+      // （预览按 6:5 放大，实际模型约 3%），所以外层 2 行会吃掉内层 2.4 行——
+      // 正好把第 10 行的眉毛削掉一半，脸又变成两个眼点。1 行只盖到内层 1.2 行，
+      // 眉毛完整露出，脸才立得住。
       b.fill(f.topX, f.y, f.w, f.d, hat);
       b.fill(f.topX + f.w, f.y, f.w, f.d, hat);
       b.fill(f.backX, f.sideY, f.w, f.h, hat);
       b.fill(f.x, f.sideY, 2, f.h, hat);
       b.fill(f.leftX + f.d - 2, f.sideY, 2, f.h, hat);
-      b.fill(f.frontX, f.sideY, f.w, 3, hat);
-      if (trim != null) b.fill(f.frontX, f.sideY + 3, f.w, 1, trim);
+      b.fill(f.frontX, f.sideY, f.w, 1, hat);
     } else if (style == 'cap') {
       // 鸭舌帽：顶面 + 两侧/背面各上 4 行 + 正面上 2 行 + 帽檐。
       b.fill(f.topX, f.y, f.w, f.d, hat);
@@ -277,6 +281,65 @@ Future<Uint8List> paintCape(SkinRecipe r) async {
   return b.toPng();
 }
 
+/// 在矩形区域 [x,y,w,h] 内叠加像素纹样。
+///
+/// 纹样是配方表达力里缺得最狠的一块：纯色分区画不出格纹衬衫、条纹 T 恤、
+/// 菱形鳞甲、波点裙，而这些恰恰是角色辨识度的主要来源。实现上只叠加一种
+/// 颜色，周期 [scale] 以像素为单位，[mirror] 为真时按区域宽度镜像横坐标，
+/// 保证正面/背面花纹左右对称——不对称的花纹一眼就能看出是机器乱填的。
+///
+/// 取值：none / stripeH（横条）/ stripeV（竖条）/ checker（棋盘）/
+/// plaid（格纹，交叉处压暗）/ dots（波点）/ diamond（菱形）/ hem（下摆一圈）。
+void applyPattern(
+  PixelBuffer b,
+  int x,
+  int y,
+  int w,
+  int h,
+  String kind,
+  ui.Color color,
+  int scale, {
+  bool mirror = false,
+}) {
+  if (kind.isEmpty || kind == 'none' || w <= 0 || h <= 0) return;
+  final s = scale < 1 ? 1 : (scale > 6 ? 6 : scale);
+  final plaid = kind == 'plaid';
+  final shadow = PixelBuffer.darken(color, 0.72);
+  for (var row = 0; row < h; row++) {
+    for (var col = 0; col < w; col++) {
+      final cx = mirror ? w - 1 - col : col;
+      final bandRow = (row ~/ s) % 2 == 1;
+      final bandCol = (cx ~/ s) % 2 == 1;
+      var hit = false;
+      var dark = false;
+      if (kind == 'stripeH') {
+        hit = bandRow;
+      } else if (kind == 'stripeV') {
+        hit = bandCol;
+      } else if (kind == 'checker') {
+        hit = ((cx ~/ s) + (row ~/ s)) % 2 == 1;
+      } else if (plaid) {
+        hit = bandRow || bandCol;
+        dark = bandRow && bandCol;
+      } else if (kind == 'dots') {
+        // 每 (s+1) 像素落一个点，留出底色间隙。
+        hit = cx % (s + 1) == 1 && row % (s + 1) == 1;
+      } else if (kind == 'diamond') {
+        // 错位菱形鳞甲：上下排菱形左右错开一半，读起来像鳞片叠压，
+        // 而不是整齐的铆钉格。2px 尺度上画不出尖角，胜在密排后像锁甲。
+        final period = 2 * s;
+        final shift = (row ~/ period) % 2 == 0 ? 0 : s;
+        final mx = (cx + shift) % period;
+        final my = row % period;
+        hit = (mx - s).abs() + (my - s).abs() <= s - 1;
+      } else if (kind == 'hem') {
+        hit = row >= h - s;
+      }
+      if (hit) b.set(x + col, y + row, dark ? shadow : color);
+    }
+  }
+}
+
 /// 把一块矩形擦成全透明（用于头盔挖眼睛窗口）。
 void _clearRect(PixelBuffer b, int x, int y, int w, int h) {
   for (var row = y; row < y + h; row++) {
@@ -321,6 +384,9 @@ void _drawHead(
   }
   _drawEyes(b, r.head.eyeStyle, eye, trim);
   b.fill(8, 14, 8, 2, jaw);
+  // 面部细节必须画在 jaw 之后：嘴在 14 行、胡须盖 13–15 行，
+  // 先画会被下巴底色抹掉。默认全部 'none'，旧配方像素输出不变。
+  _drawFaceDetails(b, r, light);
 
   // —— 背面 (24,8) ——
   b.fill(24, 8, 8, 8, base);
@@ -354,8 +420,77 @@ void _drawHead(
   b.fill(16, 0, 8, 8, dark);
 }
 
-void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim) {
-  if (style == 'none') return;
+/// 面部细节：眉 (row 10) / 眼 (row 11–12) / 腮红 (row 12) / 鼻 (row 13) /
+/// 胡须 (row 14–15) / 伤疤 (col 9–10) / 嘴 (row 14–15)。
+///
+/// 正面脸只有 8×8 = 64 像素，脸部的每一行都有固定语义，所以坐标不能交给
+/// 模型，只能在这里写死。每个字段都是独立开关，值为 'none' 时一个像素都不写。
+///
+/// 眉毛刻意压在眼睛上沿那一行（第 10 行）而不是再往上一行：戴头发/兜帽的角色
+/// 外层刘海会盖住第 8–9 行，眉毛放第 9 行等于永远看不见。放在第 10 行后画，
+/// 正好盖掉眼睛的深色上轮廓，读作「浓眉压眼」，是像素皮肤里最省格子的画法。
+void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light) {
+  final h = r.head;
+
+  // 眉毛：压在眼睛上沿，各 2px，中间留出鼻梁。
+  final brow = r.color(h.brow);
+  if (brow != null) {
+    b.fill(9, 10, 2, 1, brow);
+    b.fill(13, 10, 2, 1, brow);
+  }
+
+  // 腮红：两颊最外侧各 1px，压在眼睛下缘。
+  final blush = r.color(h.blush);
+  if (blush != null) {
+    b.set(8, 12, blush);
+    b.set(15, 12, blush);
+  }
+
+  // 鼻影：脸中轴下方 2px，位置略低于双眼。
+  final nose = r.color(h.nose);
+  if (nose != null) b.fill(11, 13, 2, 1, nose);
+
+  // 伤疤：左脸颊一条斜痕（col 10 → 9 → 10），跨过眼睛下缘。
+  final scar = r.color(h.scar);
+  if (scar != null) {
+    b.set(10, 12, scar);
+    b.set(9, 13, scar);
+    b.set(10, 14, scar);
+  }
+
+  // 胡须：下半张脸铺色（只占 2 行，留出第 13 行给鼻子），嘴稍后重画。
+  final beard = r.color(h.beard);
+  if (beard != null) b.fill(8, 14, 8, 2, beard);
+
+  // 嘴：最后画，任何样式都不会被下巴/胡须盖住。
+  final mouth = r.color(h.mouth);
+  if (mouth == null) return;
+  if (h.mouthStyle == 'smile') {
+    // 嘴角上扬：两角在第 14 行，中间落到第 15 行形成向下的弧。
+    b.set(10, 14, mouth);
+    b.set(13, 14, mouth);
+    b.set(11, 15, mouth);
+    b.set(12, 15, mouth);
+  } else if (h.mouthStyle == 'grim') {
+    // 紧咬牙关：一条直线 + 两端下压。
+    b.fill(10, 14, 4, 1, mouth);
+    b.set(10, 15, mouth);
+    b.set(13, 15, mouth);
+  } else if (h.mouthStyle == 'grin') {
+    // 露齿笑：上唇线 + 下排牙齿用亮色。
+    b.fill(10, 14, 4, 1, mouth);
+    b.fill(11, 15, 2, 1, light);
+  } else if (h.mouthStyle == 'fang') {
+    // 咧嘴 + 单颗獠牙。
+    b.fill(10, 14, 4, 1, mouth);
+    b.set(11, 15, light);
+  } else {
+    // line：平直一条。
+    b.fill(10, 14, 4, 1, mouth);
+  }
+}
+
+void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim) {  if (style == 'none') return;
   if (style == 'visor') {
     b.fill(9, 11, 6, 2, eye);
     b.fill(9, 10, 6, 1, trim);
@@ -400,6 +535,12 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
         }
       }
     }
+    // 纹样铺在底色之上、胸板与徽记之下：胸板是外形轮廓，徽记是最高层。
+    final patColor = r.color(r.body.patternColor);
+    if (patColor != null) {
+      applyPattern(b, x, y, 8, 12, r.body.pattern, patColor, r.body.patternScale,
+          mirror: mirror);
+    }
     // 上胸板（2 行），两端保留侧条色。
     if (chest != null) {
       b.fill(x, y, 8, 2, chest);
@@ -435,6 +576,12 @@ void _drawArms(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
 
   void face(int x, int y, bool isSide) {
     b.fill(x, y, 4, 12, base);
+    // 纹样贴底铺满整条手臂，肩章 / 袖侧 / 袖口再依次盖上去，
+    // 这样「格纹长袖 + 纯色袖口」这类组合能同时表达出来。
+    final patColor = r.color(r.arms.patternColor);
+    if (patColor != null) {
+      applyPattern(b, x, y, 4, 12, r.arms.pattern, patColor, r.arms.patternScale);
+    }
     if (shoulder != null) b.fill(x, y, 4, 3, shoulder);
     if (isSide && side != null) b.fill(x, y, 1, 12, side);
     b.fill(x, y + 8, 4, 4, lower);
@@ -467,6 +614,11 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
 
   void face(int x, int y, bool isSide) {
     b.fill(x, y, 4, 12, base);
+    // 与手臂同理：纹样在下，中央竖条 / 侧条 / 短裤 / 腰带 / 靴子依次覆盖。
+    final patColor = r.color(r.legs.patternColor);
+    if (patColor != null) {
+      applyPattern(b, x, y, 4, 12, r.legs.pattern, patColor, r.legs.patternScale);
+    }
     if (center != null) {
       b.fill(x + 1, y, 2, 12, center);
       b.fill(x + 1, y, 2, 4, PixelBuffer.darken(center));

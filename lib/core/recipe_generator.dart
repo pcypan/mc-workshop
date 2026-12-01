@@ -14,7 +14,7 @@ import 'package:http/http.dart' as http;
 
 import 'http_client.dart' show newHttpClient;
 import 'image_api.dart' show ImageApiConfig;
-import 'prompt_expander.dart' show PromptExpandConfig;
+import 'prompt_expander.dart' show PromptExpandConfig, isWeakExpandModel;
 import 'skin_recipe.dart';
 
 /// 配方系统提示词：把 UV 零件规则讲清楚，要求输出严格 JSON。
@@ -33,13 +33,22 @@ const String kRecipeGenSystem =
     '"glow":"#RRGGBB","trim":"#RRGGBB","skin":"#RRGGBB"},\n'
     '  "head": {"base":"base","crest":"accent|none",'
     '"crestStyle":"center|horns|stripe|none","foreheadGem":"glow|none",'
-    '"eyeStyle":"oval|narrow|visor|none","eye":"eye","jaw":"dark"},\n'
+    '"eyeStyle":"oval|narrow|visor|none","eye":"eye","jaw":"dark",'
+    '"brow":"dark|none","mouth":"dark|none",'
+    '"mouthStyle":"line|smile|grim|grin|fang","blush":"none",'
+    '"nose":"dark|none","scar":"none","beard":"none"},\n'
     '  "body": {"base":"base","chest":"accent|none","side":"accent2",'
-    '"inner":"accent|none","emblem":"glow|none","lower":"dark"},\n'
+    '"inner":"accent|none","emblem":"glow|none","lower":"dark",'
+    '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
+    '"patternColor":"accent2","patternScale":2},\n'
     '  "arms": {"base":"base","shoulder":"accent|none","side":"accent2|none",'
-    '"wrist":"accent|none","lower":"dark"},\n'
+    '"wrist":"accent|none","lower":"dark",'
+    '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
+    '"patternColor":"accent2","patternScale":2},\n'
     '  "legs": {"base":"base","center":"accent|none","side":"accent2|none",'
-    '"boot":"dark","trunks":"accent|none","belt":"accent2|none"},\n'
+    '"boot":"dark","trunks":"accent|none","belt":"accent2|none",'
+    '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
+    '"patternColor":"accent2","patternScale":2},\n'
     '  "outer": {"hat":"base|accent|dark|none",'
     '"hatStyle":"helmet|hair|cap","hatTrim":"accent|none",'
     '"jacket":"base|accent|none","sleeves":"base|accent|none",'
@@ -65,6 +74,9 @@ const String kRecipeGenSystem =
     'colors from a different famous character. For original characters, '
     'derive EVERY color from the description given by the user.\n'
     '- Use "none" to omit a part (e.g. a character with no chest emblem).\n'
+    '- Preserve named specifics by exact type: if the user says "one mechanical '
+    'arm", "a single glowing eye" or "a scar over one eye", build that specific '
+    'feature; never generalize it into a plain armored hero.\n'
     '- IMPORTANT: ANALYZE THE CHARACTER and add only the accessories the user '
     'actually described. Do not blindly leave everything "none", and do not '
     'invent accessories either. Quick reference (apply ONLY when the user '
@@ -75,6 +87,25 @@ const String kRecipeGenSystem =
     'NO cape. Batman: black cape ENABLED.\n'
     '  * Harry Potter: dark hair (hatStyle="hair"), round glasses, dark cape.\n'
     '  * A knight: helmet; a wizard: cape; long hair: hatStyle="hair".\n'
+    '- FACE is 8x8 = 64 pixels and it is the ONLY thing that makes a skin '
+    'recognizable. A face with eyes only reads as a blank doll, so always '
+    'fill brow and mouth for any visible face. mouthStyle: line (neutral), '
+    'smile (friendly), grim (determined), grin (shows teeth), fang (monster). '
+    'Add blush on warm living faces, nose on characters with a prominent '
+    'nose, scar on battle-worn characters, beard on bearded ones. Keep them '
+    '"none" behind a full-face mask / helmet (eyeStyle="visor" or '
+    'outer.hat="helmet"), where they would be hidden anyway.\n'
+    '- PATTERN is how two characters sharing a color scheme stay distinct: '
+    'plaid = lumberjack / kilt, stripeH = sailor shirt / tee, stripeV = '
+    'pinstripe suit, checker = harlequin, dots = polka dress, diamond = '
+    'quilted armor / scales, hem = contrasting bottom band. Set patternColor '
+    'to a shade readable against base, patternScale 2 by default (1 = fine, '
+    '4 = bold). Use "none" for smooth suits and plain metal armor.\n'
+    '- PALETTE MAY GROW: beyond the 9 named keys you may add material colors '
+    'as "#RRGGBB" (e.g. "hair":"#3A2A1C", "steel":"#8A929E", '
+    '"leather":"#6B4A2F"), up to 24 extra keys, lowercase names. Reference '
+    'them exactly like the built-in keys — this is how you get more than 9 '
+    'shades without repeating hex codes in every field.\n'
     '- OUTER LAYER (the second, slightly larger skin layer) = hats, hair, '
     'jackets, sleeves, pants, glasses, cuffs. Drawn on top of the base layer; '
     'transparent parts reveal the base:\n'
@@ -102,6 +133,55 @@ const String kRecipeGenSystem =
     'and belt, outer hat/jacket/sleeves/cuffs, and a separate cape texture. '
     'Design for that.\n'
     '- Respect body type if stated (slim = narrower, but the JSON is the same).';
+
+/// 弱模型精简版配方提示词：保留完整 schema 与核心规则，砍掉冗长示例。
+///
+/// 小模型（旧版 qwen / glm-4 / gpt-4o 等）上下文与指令遵循能力较弱，长提示词
+/// 反而更容易让它输出非法 JSON 或漏字段；精简后只讲必守规则，稳定性优先，
+/// 层次细节交给本地的同色系兜底逻辑补足。
+const String kRecipeGenSystemLite =
+    'You are a Minecraft pixel skin designer. Output ONLY ONE JSON object '
+    '(no markdown fence, no extra text) for a 64x64 skin.\n'
+    'Schema (color = palette key, "#RRGGBB", or "none"):\n'
+    '{"name":"","palette":{"base":"#RRGGBB","dark":"","light":"","accent":"",'
+    '"accent2":"","eye":"","glow":"","trim":"","skin":""},'
+    '"head":{"base":"base","crest":"accent|none",'
+    '"crestStyle":"center|horns|stripe|none","foreheadGem":"glow|none",'
+    '"eyeStyle":"oval|narrow|visor|none","eye":"eye","jaw":"dark",'
+    '"brow":"dark|none","mouth":"dark|none",'
+    '"mouthStyle":"line|smile|grim|grin|fang","blush":"none",'
+    '"nose":"dark|none","scar":"none","beard":"none"},'
+    '"body":{"base":"base","chest":"accent|none","side":"accent2",'
+    '"inner":"accent|none","emblem":"glow|none","lower":"dark",'
+    '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
+    '"patternColor":"accent2","patternScale":2},'
+    '"arms":{"base":"base","shoulder":"accent|none","side":"accent2|none",'
+    '"wrist":"accent|none","lower":"dark",'
+    '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
+    '"patternColor":"accent2","patternScale":2},'
+    '"legs":{"base":"base","center":"accent|none","side":"accent2|none",'
+    '"boot":"dark","trunks":"accent|none","belt":"accent2|none",'
+    '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
+    '"patternColor":"accent2","patternScale":2},'
+    '"outer":{"hat":"base|accent|dark|none","hatStyle":"helmet|hair|cap",'
+    '"hatTrim":"accent|none","jacket":"base|accent|none",'
+    '"sleeves":"base|accent|none","pants":"base|accent|none",'
+    '"glasses":"trim|none","glassesStyle":"round|square|visor",'
+    '"cuffs":"accent|none"},'
+    '"cape":{"enabled":true|false,"base":"accent|none","trim":"trim|none",'
+    '"emblem":"glow|none","style":"plain|border|emblem"}}\n'
+    'Rules:\n'
+    '- Give every visible face a brow and a mouth (a face with eyes only looks '
+    'blank). Use pattern (plaid/stripeH/checker/dots/diamond) when the outfit '
+    'has a fabric print.\n'
+    '- Every color MUST come from the user description. A single-color character '
+    'uses DARK/LIGHT shades of that color for side/lower parts; never add red, '
+    'purple or gold unless described.\n'
+    '- Include the accessories the user named (cape/hat/glasses/emblem); use '
+    '"none" for the rest. Keep it flat and blocky.\n'
+    '- Set cape.enabled true whenever a cape, cloak or mantle is described.\n'
+    '- Named characters use their canonical colors; original characters use only '
+    'the described colors.';
 
 /// 配方生成异常。
 class RecipeGenException implements Exception {
@@ -406,10 +486,13 @@ Future<SkinRecipe> generateRecipe(
   final preset = canonicalRecipeFor(t);
   if (preset != null) return ensureCapeFromDescription(preset, t);
 
+  // 弱模型走精简提示词：长指令对小模型反而是干扰，容易输出非法 JSON。
+  final systemPrompt =
+      isWeakExpandModel(chatCfg.model) ? kRecipeGenSystemLite : kRecipeGenSystem;
   final body = jsonEncode({
     'model': chatCfg.model,
     'messages': [
-      {'role': 'system', 'content': kRecipeGenSystem},
+      {'role': 'system', 'content': systemPrompt},
       {
         'role': 'user',
         'content': 'Character to design as a Minecraft pixel skin: $t'

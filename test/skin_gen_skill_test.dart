@@ -41,16 +41,19 @@ void main() {
     expect(plan.mode, SkinCraftMode.figure);
   });
 
-  test('v6 技能标识与四块方法论汇总', () {
-    expect(SkinGenSkill.version, 'v6');
-    expect(SkinGenSkill.id, 'mc_skin_figure_v6');
-    expect(SkinGenSkill.description, contains('v6'));
+  test('v7 技能标识与七块方法论汇总', () {
+    expect(SkinGenSkill.version, 'v7');
+    expect(SkinGenSkill.id, 'mc_skin_figure_v7');
+    expect(SkinGenSkill.description, contains('v7'));
     expect(SkinGenSkill.description, contains('披风按描述启用'));
     expect(SkinGenSkill.methodology.map((s) => s.title).toList(), [
       '生成链路',
       '皮肤生效',
       '设计规则',
-      '模型与 API',
+      '面部与纹样',
+      '生成自检',
+      '模型选择',
+      '增量修改',
     ]);
     final allPoints = SkinGenSkill.methodology
         .expand((s) => s.points)
@@ -59,6 +62,19 @@ void main() {
     expect(allPoints, contains('CustomSkinLoader'));
     expect(allPoints, contains('披风'));
     expect(allPoints, contains('按供应商隔离'));
+    // 新增板块：标题含自检 / 模型选择 / 增量修改，正文含弱模型与逐项核对。
+    final allTitles =
+        SkinGenSkill.methodology.map((s) => s.title).join(' ');
+    expect(allTitles, contains('自检'));
+    expect(allTitles, contains('模型选择'));
+    expect(allTitles, contains('增量修改'));
+    expect(allPoints, contains('弱模型'));
+    expect(allPoints, contains('逐项对照'));
+    // v7 表达力：嘴型 5 种、纹样 7 种、调色板可自定义材质色名。
+    expect(allPoints, contains('嘴型分 5 种'));
+    expect(allPoints, contains('格纹'));
+    expect(allPoints, contains('镜像对称'));
+    expect(allPoints, contains('材质色名'));
     expect(SkinGenSkill.phases.map((p) => p.label).toList(), [
       '扩写角色描述',
       '生成皮肤配方',

@@ -40,6 +40,14 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.6.7',
+    date: '2026-12-01',
+    notes:
+        '资源获取新增「更多」整合包入口：按分类抓取 Modrinth / CurseForge / MC 百科 / '
+        'B 站 up 主分享的公开链接，支持刷新与翻页；皮肤生成升 v7，补眉毛、嘴型、'
+        '伤疤、胡须等面部细节与七种纹样，并放行自定义色名；设置页新增意见反馈 QQ。',
+  ),
+  ChangeEntry(
     version: '1.6.6',
     date: '2026-11-30',
     notes:
