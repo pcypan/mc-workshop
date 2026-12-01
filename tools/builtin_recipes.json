@@ -79,7 +79,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -166,7 +166,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -253,7 +253,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -340,7 +340,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -427,7 +427,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -514,7 +514,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -601,7 +601,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -688,7 +688,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -775,7 +775,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -862,7 +862,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -949,7 +949,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1036,7 +1036,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1123,7 +1123,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1210,7 +1210,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1297,7 +1297,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1384,7 +1384,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1471,7 +1471,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1558,7 +1558,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1645,7 +1645,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1732,7 +1732,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1819,7 +1819,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -1906,7 +1906,7 @@
       },
       "cape": {
         "enabled": true,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "glow",
         "style": "border"
@@ -1993,7 +1993,7 @@
       },
       "cape": {
         "enabled": true,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "border"
@@ -2080,7 +2080,7 @@
       },
       "cape": {
         "enabled": true,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "glow",
         "style": "emblem"
@@ -2167,9 +2167,9 @@
       },
       "cape": {
         "enabled": true,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
-        "emblem": "acc",
+        "emblem": "accent",
         "style": "emblem"
       }
     }
@@ -2254,7 +2254,7 @@
       },
       "cape": {
         "enabled": true,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "border"
@@ -2341,7 +2341,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -2428,7 +2428,7 @@
       },
       "cape": {
         "enabled": true,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "border"
@@ -2515,7 +2515,7 @@
       },
       "cape": {
         "enabled": true,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "glow",
         "style": "emblem"
@@ -2592,7 +2592,7 @@
       "outer": {
         "hat": "#3A3A42",
         "hatStyle": "helmet",
-        "hatTrim": "acc2",
+        "hatTrim": "accent2",
         "jacket": "none",
         "sleeves": "none",
         "pants": "none",
@@ -2602,9 +2602,9 @@
       },
       "cape": {
         "enabled": true,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
-        "emblem": "acc2",
+        "emblem": "accent2",
         "style": "emblem"
       }
     }
@@ -2689,7 +2689,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -2776,7 +2776,7 @@
       },
       "cape": {
         "enabled": true,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "border"
@@ -2863,7 +2863,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -2950,7 +2950,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -3037,7 +3037,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -3124,7 +3124,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -3211,7 +3211,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -3298,7 +3298,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -3385,7 +3385,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -3472,7 +3472,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -3559,7 +3559,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
@@ -3646,7 +3646,7 @@
       },
       "cape": {
         "enabled": false,
-        "base": "acc",
+        "base": "accent",
         "trim": "dark",
         "emblem": "none",
         "style": "plain"
