@@ -70,7 +70,7 @@
 ```bash
 flutter pub get
 flutter analyze
-flutter test          # 1700 项测试（2026-12-01，全部通过）
+flutter test          # 1702 项测试（2026-12-01，全部通过）
 flutter build windows --release
 ```
 

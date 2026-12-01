@@ -22,6 +22,14 @@ const _ua = {
       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
 };
 
+/// 响应体"停滞"超时：两次数据到达之间超过这个时长就认定这个源卡死。
+///
+/// `client.send(req).timeout(60s)` 只覆盖连接 + 响应头，不覆盖 body 流。
+/// 服务器返回 200 后以 1B/s 滴数据或干脆挂住时，`await for` 会永远等下去，
+/// 既不超时也不切源——用户看到的就是"网速卡在 1B/s、.part 一直 0 字节"。
+/// `Stream.timeout` 按事件间隔计时，正好覆盖这种场景。
+const Duration streamStallTimeout = Duration(seconds: 30);
+
 /// 单个下载源的状态（PCL 的 NetSource.IsFailed）。
 class NetSource {
   final String url;
@@ -143,6 +151,9 @@ class NetFile {
     Future<void> Function()? gate,
     /// 限速钩子：写入每个 chunk 前按字节数 await，全局限速由共享令牌桶实现。
     Future<void> Function(int bytes)? throttle,
+    /// 响应体停滞超时：两次数据到达间隔超过它即认定这个源卡死并切换。
+    /// 生产用默认值；测试可传短值快速覆盖卡源场景。
+    Duration stallTimeout = streamStallTimeout,
   }) async {
     // 最近一次分块明细：有分块下载时报告，供 NetProgress 携带给上层。
     List<int>? lastPieces;
@@ -198,6 +209,7 @@ class NetFile {
           cancel: cancel,
           gate: gate,
           throttle: throttle,
+          stallTimeout: stallTimeout,
         );
         final bad = checker.verify(localPath);
         if (bad != null) throw Exception('校验失败：$bad');
@@ -239,6 +251,7 @@ class NetFile {
     Future<void> Function()? gate,
     Future<void> Function(int bytes)? throttle,
     bool allowResume = true,
+    Duration stallTimeout = streamStallTimeout,
   }) async {
     final client = newHttpClient();
     try {
@@ -268,6 +281,7 @@ class NetFile {
           cancel: cancel,
           gate: gate,
           throttle: throttle,
+          stallTimeout: stallTimeout,
         );
       } else {
         await _singleDownload(
@@ -280,6 +294,7 @@ class NetFile {
           throttle: throttle,
           canResume: rangeOk,
           onProgress: onProgress,
+          stallTimeout: stallTimeout,
         );
       }
     } finally {
@@ -312,6 +327,7 @@ class NetFile {
     Future<void> Function()? gate,
     Future<void> Function(int bytes)? throttle,
     bool canResume = true,
+    Duration stallTimeout = streamStallTimeout,
   }) async {
     final partPath = '$outPath.part';
     var start = 0;
@@ -324,7 +340,7 @@ class NetFile {
     if (start > 0) req.headers['Range'] = 'bytes=$start-';
     final resp = await client.send(req).timeout(const Duration(seconds: 60));
     if (resp.statusCode != 200 && resp.statusCode != 206) {
-      await resp.stream.drain<void>();
+      await resp.stream.drain<void>().timeout(stallTimeout);
       throw Exception('HTTP ${resp.statusCode}');
     }
     // 请求了 Range 但服务器返回 200：说明 Range 被忽略，必须从零覆盖，
@@ -338,7 +354,7 @@ class NetFile {
     );
     var done = start;
     try {
-      await for (final chunk in resp.stream) {
+      await for (final chunk in resp.stream.timeout(stallTimeout)) {
         if (cancel?.call() == true) throw const NetCancelled();
         if (gate != null) await gate();
         if (throttle != null) await throttle(chunk.length);
@@ -370,6 +386,7 @@ class NetFile {
     bool Function()? cancel,
     Future<void> Function()? gate,
     Future<void> Function(int bytes)? throttle,
+    Duration stallTimeout = streamStallTimeout,
   }) async {
     // 超过 256 KB 才分块；按 64 KB 粒度决定块数，最多 [pieces] 块。
     final n = size < pieceLimit
@@ -404,7 +421,7 @@ class NetFile {
       req.headers['Range'] = 'bytes=$start-$to';
       final resp = await client.send(req).timeout(const Duration(seconds: 60));
       if (resp.statusCode != 206) {
-        await resp.stream.drain<void>();
+        await resp.stream.drain<void>().timeout(stallTimeout);
         throw Exception(
           resp.statusCode == 200
               ? '分块 $idx：服务器未响应 Range（HTTP 200）'
@@ -415,7 +432,7 @@ class NetFile {
         mode: pf.existsSync() ? FileMode.writeOnlyAppend : FileMode.write,
       );
       try {
-        await for (final chunk in resp.stream) {
+        await for (final chunk in resp.stream.timeout(stallTimeout)) {
           if (cancel?.call() == true) throw const NetCancelled();
           if (gate != null) await gate();
           if (throttle != null) await throttle(chunk.length);
