@@ -66,35 +66,44 @@ def main() -> None:
     default_download = "https://pan.quark.cn/s/4fd6c99d415d"
     download = argv[1].strip() if len(argv) > 1 else default_download
 
-    # notes 优先取第 5 个参数；否则读 docs/version.template.json；
-    # 都不给才用兜底文案。避免把旧版本说明硬编码在脚本里导致发新版时 notes 不更新。
-    if len(argv) > 4 and argv[4].strip():
-        notes = argv[4].strip()
-    else:
-        notes = ""
-        template = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-            "docs",
-            "version.template.json",
-        )
-        try:
-            with open(template, encoding="utf-8") as fh:
-                notes = str(json.load(fh).get("notes") or "")
-        except (OSError, ValueError):
-            pass
-        if not notes:
-            notes = f"v{version}：功能与稳定性更新，详见 CHANGELOG。"
+    # notes / directUrl 优先取命令行参数；否则读 docs/version.template.json。
+    # 模板是唯一真源，避免脚本里硬编码旧版本说明或旧直链。
+    template = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "docs",
+        "version.template.json",
+    )
+    tpl = {}
+    try:
+        with open(template, encoding="utf-8") as fh:
+            loaded = json.load(fh)
+            if isinstance(loaded, dict):
+                tpl = loaded
+    except (OSError, ValueError):
+        pass
+    notes = argv[4].strip() if len(argv) > 4 and argv[4].strip() else str(tpl.get("notes") or "")
+    if not notes:
+        notes = f"v{version}：功能与稳定性更新，详见 CHANGELOG。"
     # 第三个可选参数：当前 version 对应安装包的 SHA256（用于设置页「校验安装包」）。
     # 发新版时务必传入该版本安装包算出的真实哈希，否则校验会失败。
     # 默认值留空：避免忘记传参时写入旧版本的哈希导致用户校验失败。
     sha256 = argv[2].strip() if len(argv) > 2 else ""
     # 第四个可选参数：便携版下载地址；不传则不写该字段，UI 自动回退内置常量。
     portable_url = argv[3].strip() if len(argv) > 3 else ""
+    # 第六/七个可选参数：安装包主直链与备用直链（自动更新用）；不传则从模板读。
+    # 分享页（夸克等）返回 HTML，无法直接下载，自动更新必须靠直链。
+    # 主源用国内可达的镜像，备用源用 GitHub 官方，任一可用即可完成更新。
+    direct_url = argv[5].strip() if len(argv) > 5 else str(tpl.get("directUrl") or "").strip()
+    fallback_url = argv[6].strip() if len(argv) > 6 else str(tpl.get("directUrlFallback") or "").strip()
     content_obj = {"version": version, "url": download, "notes": notes}
     if sha256:
         content_obj["sha256"] = sha256
     if portable_url:
         content_obj["portableUrl"] = portable_url
+    if direct_url:
+        content_obj["directUrl"] = direct_url
+    if fallback_url:
+        content_obj["directUrlFallback"] = fallback_url
     content = json.dumps(content_obj, ensure_ascii=False, indent=2) + "\n"
 
     # 1) 仓库存在则复用，否则创建公开仓库。

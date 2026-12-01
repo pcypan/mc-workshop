@@ -24,7 +24,18 @@ import 'package:crypto/crypto.dart';
 /// 每次发新版只需更新仓库里的 version.json，无需重新打包软件。
 /// 用户在设置页可随时覆盖为自定义地址。
 const String kDefaultUpdateUrl =
-    'https://raw.githubusercontent.com/pcypan/mc-workshop-update/main/version.json';
+    'https://gh-proxy.com/https://raw.githubusercontent.com/'
+    'pcypan/mc-workshop-update/main/version.json';
+
+/// 备用更新地址：主源不可达时依次尝试。
+///
+/// 实测国内直连 raw.githubusercontent.com 会超时，故默认主源走镜像；
+/// jsdelivr 有几分钟 CDN 缓存，但作为第二备源足够可靠；
+/// 官方 raw 留给海外网络环境。
+const List<String> kFallbackUpdateUrls = [
+  'https://cdn.jsdelivr.net/gh/pcypan/mc-workshop-update@main/version.json',
+  'https://raw.githubusercontent.com/pcypan/mc-workshop-update/main/version.json',
+];
 
 /// 内置下载页（夸克分享链接）：检查到新版本时作为兜底下载入口展示。
 /// 设置页「打开下载页」默认使用此地址，用户可随时覆盖。
@@ -47,12 +58,21 @@ class UpdateInfo {
   final String sha256; // 安装包官方 SHA256（可选，用于校验下载完整性）
   final String portableUrl; // 便携版下载页（可选，缺省回退内置常量）
 
+  /// 安装包直链（可选）。检查更新发现新版时，自动更新会优先用它下载，
+  /// 因为 [url] 通常是夸克分享页这类 HTML 页面，无法直接下载。
+  final String directUrl;
+
+  /// 备用直链。主源（通常是国内可达的镜像）失败时自动回退。
+  final String directUrlFallback;
+
   const UpdateInfo({
     required this.version,
     this.url = '',
     this.notes = '',
     this.sha256 = '',
     this.portableUrl = '',
+    this.directUrl = '',
+    this.directUrlFallback = '',
   });
 
   factory UpdateInfo.fromJson(Map<String, dynamic> json) {
@@ -66,7 +86,59 @@ class UpdateInfo {
       portableUrl: (json['portableUrl'] ?? json['portable'] ?? '')
           .toString()
           .trim(),
+      directUrl: (json['directUrl'] ?? json['installerUrl'] ?? json['exeUrl'] ?? '')
+          .toString()
+          .trim(),
+      directUrlFallback:
+          (json['directUrlFallback'] ?? json['fallbackUrl'] ?? '')
+              .toString()
+              .trim(),
     );
+  }
+
+  /// 可用于自动下载的安装包直链。
+  ///
+  /// 优先级：显式 directUrl > url 本身是 .exe 直链 >
+  /// url 指向 GitHub Release 标签页时按本机附件命名规则构造 >
+  /// 空串（只能手动打开下载页）。
+  String get installerDownloadUrl {
+    final direct = directUrl.trim();
+    if (direct.isNotEmpty && _isHttpUrl(direct)) return direct;
+
+    final page = url.trim();
+    if (page.isEmpty || !_isHttpUrl(page)) return '';
+    if (page.toLowerCase().split(RegExp(r'[?#]')).first.endsWith('.exe')) {
+      return page;
+    }
+
+    // https://github.com/<owner>/<repo>/releases/tag/vX.Y.Z
+    final m = RegExp(
+      r'^https?://github\.com/([^/]+)/([^/]+)/releases/tag/v?(\d+\.\d+\.\d+)',
+      caseSensitive: false,
+    ).firstMatch(page);
+    if (m != null) {
+      final v = m.group(3)!;
+      return 'https://github.com/${m.group(1)}/${m.group(2)}/releases/'
+          'download/v$v/MCWorkshop_Setup_v$v.exe';
+    }
+    return '';
+  }
+
+  /// 自动更新依次尝试的下载地址：主直链优先，备用直链次之。
+  List<String> get installerDownloadUrls {
+    final primary = installerDownloadUrl;
+    if (primary.isEmpty) return const <String>[];
+    final urls = <String>[primary];
+    final fallback = directUrlFallback.trim();
+    if (fallback.isNotEmpty && _isHttpUrl(fallback) && fallback != primary) {
+      urls.add(fallback);
+    }
+    return urls;
+  }
+
+  static bool _isHttpUrl(String s) {
+    final u = Uri.tryParse(s);
+    return u != null && (u.scheme == 'http' || u.scheme == 'https') && u.host.isNotEmpty;
   }
 
   /// 解析失败返回 null（不抛异常，交给调用方给友好提示）。
@@ -148,6 +220,36 @@ Future<UpdateInfo?> checkForUpdate(
   final info = UpdateInfo.tryParse(body);
   if (info == null) throw const FormatException('version.json 格式不对（缺 version 字段）');
   return isNewer(currentVersion, info.version) ? info : null;
+}
+
+/// 多源检查：主地址失败时依次尝试[kFallbackUpdateUrls]，任一成功即返回。
+///
+/// [fetch] 可注入以便单测覆盖「主源失败、备源成功」；默认走 fetchVersionJson。
+/// 全部失败时抛出汇总异常，调用方按原样展示即可。
+Future<UpdateInfo?> checkForUpdateWithFallback(
+  String primaryUrl,
+  String currentVersion, {
+  List<String> fallbacks = kFallbackUpdateUrls,
+  Duration timeout = const Duration(seconds: 20),
+  Future<String> Function(String url, Duration timeout)? fetch,
+}) async {
+  final getter = fetch ?? fetchVersionJson;
+  final urls = <String>[primaryUrl, ...fallbacks];
+  final errors = <String>[];
+  for (final url in urls) {
+    if (url.trim().isEmpty) continue;
+    try {
+      final body = await getter(url, timeout);
+      final info = UpdateInfo.tryParse(body);
+      if (info == null) {
+        throw const FormatException('version.json 格式不对（缺 version 字段）');
+      }
+      return isNewer(currentVersion, info.version) ? info : null;
+    } catch (e) {
+      errors.add('$url → $e');
+    }
+  }
+  throw Exception('所有更新地址均不可用：${errors.join('；')}');
 }
 
 /// 收集 chunked 转换最终产出的 Digest（crypto 未公开导出 DigestSink）。

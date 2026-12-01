@@ -40,6 +40,14 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.6.8',
+    date: '2026-12-01',
+    notes:
+        '检查更新发现新版本后自动下载安装包、校验 SHA256 并启动安装，'
+        '无需手动打开网盘。更新检查与下载均改为多源主备自动回退，'
+        '修复国内直连 raw.githubusercontent.com 超时导致检查更新失败的问题。',
+  ),
+  ChangeEntry(
     version: '1.6.7',
     date: '2026-12-01',
     notes:

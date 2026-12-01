@@ -97,6 +97,179 @@ void main() {
       expect(UpdateInfo.tryParse('not json'), isNull);
       expect(UpdateInfo.tryParse('[]'), isNull);
     });
+    test('解析 directUrl 字段与 installerUrl / exeUrl 别名', () {
+      final info = UpdateInfo.tryParse(
+        '{"version":"1.0.0","directUrl":"https://x/setup.exe"}',
+      );
+      expect(info!.directUrl, 'https://x/setup.exe');
+      expect(
+        UpdateInfo.tryParse(
+          '{"version":"1.0.0","installerUrl":"https://x/a.exe"}',
+        )!.directUrl,
+        'https://x/a.exe',
+      );
+      expect(
+        UpdateInfo.tryParse(
+          '{"version":"1.0.0","exeUrl":"https://x/b.exe"}',
+        )!.directUrl,
+        'https://x/b.exe',
+      );
+      expect(UpdateInfo.tryParse('{"version":"1.0.0"}')!.directUrl, isEmpty);
+    });
+  });
+
+  group('installerDownloadUrl 自动更新直链推导', () {
+    test('directUrl 优先，且忽略非 http(s) 的非法值', () {
+      final info = UpdateInfo(
+        version: '1.0.0',
+        url: 'https://pan.quark.cn/s/abc',
+        directUrl: 'https://github.com/pcypan/mc-workshop/releases/download/v1.0.0/a.exe',
+      );
+      expect(info.installerDownloadUrl, info.directUrl);
+
+      final bad = UpdateInfo(
+        version: '1.0.0',
+        directUrl: 'file:///C:/evil.exe',
+        url: 'https://x/setup.exe',
+      );
+      expect(bad.installerDownloadUrl, 'https://x/setup.exe');
+    });
+
+    test('url 本身是 exe 直链时直接用', () {
+      final info = UpdateInfo(
+        version: '1.0.0',
+        url: 'https://cdn.example.com/MC模组工坊_Setup_v1.0.0.exe?sign=1#frag',
+      );
+      expect(info.installerDownloadUrl, startsWith('https://cdn.example.com/'));
+      expect(info.installerDownloadUrl, contains('.exe'));
+      // 带签名参数的直链必须原样保留，否则下载会被拒。
+      expect(info.installerDownloadUrl, contains('sign=1'));
+    });
+
+    test('GitHub Release 标签页自动构造本机附件直链', () {
+      final info = UpdateInfo(
+        version: '1.6.7',
+        url: 'https://github.com/pcypan/mc-workshop/releases/tag/v1.6.7',
+      );
+      expect(
+        info.installerDownloadUrl,
+        'https://github.com/pcypan/mc-workshop/releases/download/'
+        'v1.6.7/MCWorkshop_Setup_v1.6.7.exe',
+      );
+      // 标签页带 v 前缀或查询串也能推导，版本号取标签里的数字。
+      final v = UpdateInfo(
+        version: '2.0.0',
+        url: 'https://github.com/owner/repo/releases/tag/v2.0.0?x=1',
+      );
+      expect(
+        v.installerDownloadUrl,
+        'https://github.com/owner/repo/releases/download/'
+        'v2.0.0/MCWorkshop_Setup_v2.0.0.exe',
+      );
+    });
+
+    test('解析 directUrlFallback 与 fallbackUrl 别名', () {
+      final info = UpdateInfo.tryParse(
+        '{"version":"1.0.0","directUrlFallback":"https://x/b.exe"}',
+      );
+      expect(info!.directUrlFallback, 'https://x/b.exe');
+      final alias = UpdateInfo.tryParse(
+        '{"version":"1.0.0","fallbackUrl":"https://y/c.exe"}',
+      );
+      expect(alias!.directUrlFallback, 'https://y/c.exe');
+      expect(
+        UpdateInfo.tryParse('{"version":"1.0.0"}')!.directUrlFallback,
+        isEmpty,
+      );
+    });
+
+    test('installerDownloadUrls 主源优先，跳过非法与重复的备用源', () {
+      final info = UpdateInfo(
+        version: '1.0.0',
+        directUrl: 'https://x/setup.exe',
+        directUrlFallback: 'file:///C:/evil.exe',
+      );
+      expect(info.installerDownloadUrls, ['https://x/setup.exe']);
+
+      final two = UpdateInfo(
+        version: '1.0.0',
+        directUrl: 'https://x/setup.exe',
+        directUrlFallback: 'https://y/setup.exe',
+      );
+      expect(two.installerDownloadUrls, [
+        'https://x/setup.exe',
+        'https://y/setup.exe',
+      ]);
+
+      final dup = UpdateInfo(
+        version: '1.0.0',
+        directUrl: 'https://x/setup.exe',
+        directUrlFallback: 'https://x/setup.exe',
+      );
+      expect(dup.installerDownloadUrls, ['https://x/setup.exe']);
+    });
+
+    test('夸克分享页等非直链返回空串（交给手动下载）', () {
+      final info = UpdateInfo(
+        version: '1.0.0',
+        url: 'https://pan.quark.cn/s/4fd6c99d415d',
+      );
+      expect(info.installerDownloadUrl, isEmpty);
+      expect(UpdateInfo(version: '1.0.0').installerDownloadUrl, isEmpty);
+    });
+  });
+
+  group('checkForUpdateWithFallback 多源检查', () {
+    test('主源失败时回退到备源', () async {
+      final called = <String>[];
+      final info = await checkForUpdateWithFallback(
+        'https://primary/version.json',
+        '1.0.0',
+        fallbacks: const ['https://backup/version.json'],
+        fetch: (url, timeout) async {
+          called.add(url);
+          if (url.contains('primary')) throw StateError('primary down');
+          return '{"version":"1.1.0"}';
+        },
+      );
+      expect(info, isNotNull);
+      expect(info!.version, '1.1.0');
+      expect(called, [
+        'https://primary/version.json',
+        'https://backup/version.json',
+      ]);
+    });
+
+    test('主源返回「已是最新」时不继续尝试备源', () async {
+      final called = <String>[];
+      final info = await checkForUpdateWithFallback(
+        'https://primary/version.json',
+        '1.0.0',
+        fallbacks: const ['https://backup/version.json'],
+        fetch: (url, timeout) async {
+          called.add(url);
+          return '{"version":"1.0.0"}';
+        },
+      );
+      expect(info, isNull);
+      expect(called, ['https://primary/version.json']);
+    });
+
+    test('所有地址失败时抛出汇总异常', () async {
+      try {
+        await checkForUpdateWithFallback(
+          'https://a/version.json',
+          '1.0.0',
+          fallbacks: const ['https://b/version.json'],
+          fetch: (url, timeout) async => throw StateError('down'),
+        );
+        fail('应当抛出异常');
+      } catch (e) {
+        expect(e.toString(), contains('所有更新地址均不可用'));
+        expect(e.toString(), contains('https://a/version.json'));
+        expect(e.toString(), contains('https://b/version.json'));
+      }
+    });
   });
 
   group('sha256File / verifyInstallerSha256', () {

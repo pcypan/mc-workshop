@@ -1,7 +1,9 @@
 {
-  "version": "1.6.7",
+  "version": "1.6.8",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.6.7：新增「更多整合包」发现入口——下载中心资源分类栏多一个「更多」按钮，打开独立页面，点分类（全部/Modrinth/CurseForge/MC百科/网盘）后才按需抓取，每页 20 条，支持刷新与翻页，四路数据源互相隔离。网盘分类走 B 站公开接口，从 up 主视频与专栏简介里提取夸克/百度/阿里/123/天翼/迅雷/微云/蓝奏/小木等白名单链接，并自动把提取码从 URL 尾部拆到说明里。皮肤生成升 v7：配方新增眉毛、5 种嘴型、腮红、鼻影、伤疤、胡须与七种纹样（横条/竖条/格纹/斜格/波点/鳞甲/下摆），默认全关保证旧配方像素零变化；调色板放开自定义色名（#RRGGBB，上限 24 个），修复模型自起色名被丢弃导致配色塌灰的问题；同时修掉头发刘海吃掉眉毛、菱形纹样退化成十字两处渲染问题；弱模型自动走精简配方提示词。设置页新增意见反馈 QQ:1329915479（可复制）。全量 1658/1658 测试通过。",
-  "sha256": "ac5ba2938e3486c61b399383d85633a0e731c7d3d55c6ff179992e2d62c0945a"
+  "notes": "v1.6.8：检查更新发现新版本后自动下载安装包、按官方 SHA256 校验完整性并启动静默安装，界面实时显示下载进度，不再只提示「请手动打开下载页」。安装包直链新增主备双源：主源走国内可达的镜像，失败自动回退 GitHub 官方直链（实测官方直链国内下载 16MB 超时，镜像下载哈希与官方一致）；哈希不符立即删除文件且不安装。同时修复检查更新一直转圈：内置更新地址原为 raw.githubusercontent.com，国内直连 25 秒超时，现改走镜像并追加 jsdelivr 与官方 raw 两级备用。全量 1677/1677 测试通过。",
+  "sha256": "859adc3c0cad84a65e10fb79f2bb7718ccdc2e9cae8b309fd25acb4c8653b7e4",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.6.8/MCWorkshop_Setup_v1.6.8.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.6.8/MCWorkshop_Setup_v1.6.8.exe"
 }

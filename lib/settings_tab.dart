@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../core/about_info.dart';
 import '../core/api_key_store.dart';
+import '../core/auto_updater.dart';
 import '../core/api_presets.dart';
 import '../core/backend_factory.dart';
 import '../core/cancel_tasks.dart';
@@ -124,6 +125,9 @@ class _SettingsTabState extends State<SettingsTab> {
   late final TextEditingController _modpackInstallDirCtl;
   bool _checkingUpdate = false;
   bool _verifyingInstaller = false;
+  bool _autoUpdating = false;
+  String _autoUpdateStatus = '';
+  double _autoUpdateProgress = 0;
   String _updateResult = '';
   String _officialSha256 = ''; // 检查更新时从 version.json 读取的官方安装包哈希
   Sha256CheckResult? _lastShaCheck; // 最近一次校验结果，决定失败时展示哪个降级入口
@@ -934,7 +938,7 @@ class _SettingsTabState extends State<SettingsTab> {
       _updateResult = '正在检查更新…';
     });
     try {
-      final info = await checkForUpdate(url, kAppVersionShort);
+      final info = await checkForUpdateWithFallback(url, kAppVersionShort);
       if (!mounted) return;
       setState(() {
         _officialSha256 = info?.sha256 ?? '';
@@ -958,6 +962,9 @@ class _SettingsTabState extends State<SettingsTab> {
         }
       });
       widget.onLog(info == null ? '检查更新：已是最新' : '检查更新：发现 v${info.version}');
+      // 发现新版且有直链时直接下载安装，不再只停在「提示 + 手动打开下载页」。
+      // 不 await：让「检查中」状态立刻结束，后续进度由 _autoUpdateStatus 接管。
+      if (info != null) _autoUpdate(info);
     } catch (e) {
       if (!mounted) return;
       final msg = e.toString();
@@ -966,6 +973,64 @@ class _SettingsTabState extends State<SettingsTab> {
     } finally {
       if (mounted) setState(() => _checkingUpdate = false);
     }
+  }
+
+  /// 发现新版后自动下载安装包、校验官方哈希并启动安装程序。
+  ///
+  /// 没有直链（例如自建更新源只给了分享页）时只写状态，不打断手动下载入口。
+  Future<void> _autoUpdate(UpdateInfo info) async {
+    if (info.installerDownloadUrl.isEmpty) {
+      if (!mounted) return;
+      setState(() => _autoUpdateStatus =
+          '新版本未提供安装包直链，请点「打开下载页」手动安装。');
+      widget.onLog('自动更新：无安装包直链，转手动下载');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _autoUpdating = true;
+      _autoUpdateProgress = 0;
+      _autoUpdateStatus = '正在准备下载 v${info.version}…';
+    });
+
+    final saveDir = '${widget.cfg.dataDir}${Platform.pathSeparator}updates';
+    const updater = AutoUpdater();
+    final result = await updater.run(
+      info: info,
+      saveDir: saveDir,
+      onProgress: (step, downloaded, total) {
+        if (!mounted) return;
+        setState(() {
+          switch (step) {
+            case AutoUpdateStep.preparing:
+              _autoUpdateStatus = '正在准备下载 v${info.version}…';
+            case AutoUpdateStep.downloading:
+              _autoUpdateProgress = total > 0
+                  ? (downloaded / total).clamp(0.0, 1.0).toDouble()
+                  : 0;
+              _autoUpdateStatus = total > 0
+                  ? '正在下载 v${info.version}：'
+                      '${(_autoUpdateProgress * 100).toStringAsFixed(0)}%'
+                  : '正在下载 v${info.version}：'
+                      '${(downloaded / 1024 / 1024).toStringAsFixed(1)} MB';
+            case AutoUpdateStep.verifying:
+              _autoUpdateStatus = '正在校验安装包…';
+            case AutoUpdateStep.launching:
+              _autoUpdateStatus = '正在启动安装程序…';
+            case AutoUpdateStep.done:
+            case AutoUpdateStep.failed:
+              break;
+          }
+        });
+      },
+    );
+    if (!mounted) return;
+    setState(() {
+      _autoUpdating = false;
+      _autoUpdateStatus = result.message;
+      if (result.ok) _autoUpdateProgress = 1;
+    });
+    widget.onLog('自动更新：${result.step.name} · ${result.message}');
   }
 
   /// 选择本地安装包并与 version.json 提供的官方 SHA256 比对。
@@ -1371,8 +1436,9 @@ class _SettingsTabState extends State<SettingsTab> {
         // version.json 地址不再暴露给用户：内置官方地址开箱即用，
         // 检查更新 / 打开下载页两个主按钮等宽对齐，避免一行一个按钮参差。
         Text(
-          '已内置官方更新地址，直接检查即可；下载链接为官方地址，已锁定不可修改但可选中复制。\n'
-          '「校验安装包」可核对下载文件的 SHA256。',
+          '已内置官方更新地址，直接检查即可；发现新版本会自动下载安装包、校验 SHA256 并启动安装'
+          '（可能弹出系统授权，装完重新打开软件即可）。\n'
+          '下载链接为官方地址，已锁定不可修改但可选中复制。',
           style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
@@ -1486,7 +1552,7 @@ class _SettingsTabState extends State<SettingsTab> {
             label: Text(_verifyingInstaller ? '校验中…' : '校验安装包'),
           ),
         ),
-        if (_updateResult.isNotEmpty) ...[
+        if (_updateResult.isNotEmpty || _autoUpdateStatus.isNotEmpty) ...[
           const SizedBox(height: 8),
           Container(
             width: double.infinity,
@@ -1503,6 +1569,26 @@ class _SettingsTabState extends State<SettingsTab> {
                   _updateResult,
                   style: TextStyle(fontSize: 12, color: c.text2),
                 ),
+                if (_autoUpdateStatus.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    _autoUpdateStatus,
+                    key: const Key('settings_auto_update_status'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: _autoUpdating ? c.gold : c.text2,
+                      fontWeight: _autoUpdating ? FontWeight.w600 : null,
+                    ),
+                  ),
+                ],
+                if (_autoUpdating) ...[
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(
+                    key: const Key('settings_auto_update_progress'),
+                    value: _autoUpdateProgress > 0 ? _autoUpdateProgress : null,
+                    minHeight: 4,
+                  ),
+                ],
                 if (_lastShaCheck == Sha256CheckResult.mismatch ||
                     _lastShaCheck == Sha256CheckResult.noBaseline) ...[
                   const SizedBox(height: 8),
