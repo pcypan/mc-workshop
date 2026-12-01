@@ -772,6 +772,37 @@ class SkinTabState extends State<SkinTab> {
     return widgets;
   }
 
+  /// 披风标识徽章：叠在卡片预览左上角，和右上角的预览按钮不冲突。
+  /// 内置皮肤看 `cape` 字段，本地皮肤看 `capeFileName`。
+  static bool hasCapeBadge(String? capeName) =>
+      capeName != null && capeName.isNotEmpty;
+
+  Widget _capeBadge(McColors c) => Tooltip(
+        message: '该皮肤附带披风（进游戏单独加载 64×32 披风贴图）',
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+          decoration: BoxDecoration(
+            color: c.gold,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.front_hand_outlined, size: 11, color: Colors.black87),
+              SizedBox(width: 2),
+              Text(
+                '披风',
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.black87,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
   Widget _builtinCard(BuiltinSkin skin, McColors c) => Container(
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
@@ -791,6 +822,8 @@ class SkinTabState extends State<SkinTab> {
                     width: 48,
                     height: 96,
                   ),
+                  if (hasCapeBadge(skin.cape))
+                    Positioned(top: 0, left: 0, child: _capeBadge(c)),
                   Positioned(
                     top: 0,
                     right: 0,
@@ -870,6 +903,8 @@ class SkinTabState extends State<SkinTab> {
                   width: 64,
                   height: 128,
                 ),
+                if (hasCapeBadge(e.capeFileName))
+                  Positioned(top: 0, left: 0, child: _capeBadge(c)),
                 Positioned(
                   top: 0,
                   right: 0,
