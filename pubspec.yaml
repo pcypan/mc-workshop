@@ -74,6 +74,8 @@ flutter:
   # To add assets to your application, add an assets section, like this:
   assets:
     - assets/brand.png
+    # CFPA 标准译名词库（99,664 条紧凑 JSON，运行时同步加载，不再编译进 Dart 源码）。
+    - assets/cfpa_builtin_glossary.json
     - assets/builtin_skins/
     # 离线皮肤：内置 authlib-injector jar，纯离线首次启动也能生效，无需联网下载。
     - assets/authlib-injector-1.2.8.jar

@@ -12,6 +12,7 @@ GitHub 源包 zip 的中央目录在尾部；若网络中断导致尾部缺失�
 生成结果写 lib/core/cfpa_builtin_glossary.dart，与 gen_cfpa_builtin.py 格式一致。
 """
 
+import json
 import os
 import re
 import struct
@@ -138,7 +139,7 @@ def main():
         print("usage: gen_cfpa_from_partial_zip.py <partial.zip> [output.dart]")
         sys.exit(2)
     zip_path = sys.argv[1]
-    out = sys.argv[2] if len(sys.argv) > 2 else "lib/core/cfpa_builtin_glossary.dart"
+    out = sys.argv[2] if len(sys.argv) > 2 else "assets/cfpa_builtin_glossary.json"
 
     data = open(zip_path, "rb").read()
     files, count = scan_zip(data)
@@ -170,33 +171,15 @@ def main():
             counter.items(), key=lambda kv: (-kv[1], len(kv[0]), kv[0])
         )[0][0]
 
-    lines = [
-        "/// CFPA 社区标准译名内置词库（随软件分发，开箱即用）。",
-        "///",
-        "/// 数据来源与合规（务必阅读）：",
-        "/// - 来源：CFPAOrg/Minecraft-Mod-Language-Package",
-        f"/// - 来源 commit：{SOURCE_COMMIT}（{SOURCE_DATE}）",
-        "/// - 协议：CC BY-NC-SA 4.0",
-        "///   https://creativecommons.org/licenses/by-nc-sa/4.0/",
-        "/// - 本文件为上述数据的派生作品，按相同协议（CC BY-NC-SA 4.0）共享；",
-        "///   本软件为免费非商业工具，未对数据收取任何费用。",
-        "/// - 若本软件改为商业用途，必须移除本文件或另行取得 CFPA 授权。",
-        "/// - 鸣谢：CFPA 项目全体译者与贡献者。",
-        f"/// - 词条数：{len(glossary)}（由 scripts/gen_cfpa_from_partial_zip.py 从 {pairs} 组语言文件生成）",
-        "///",
-        "/// 合并优先级：基础内置词库 → 本表 → 用户词库（用户词库最高）。",
-        "library;",
-        "",
-        "const Map<String, String> cfpaBuiltinGlossary = {",
-    ]
-    for en in sorted(glossary.keys(), key=lambda s: (s.lower(), s)):
-        lines.append(f"  '{dart_escape(en)}': '{dart_escape(glossary[en])}',")
-    lines.append("};")
-    lines.append("")
-
+    # 数据写成紧凑 JSON asset；lib/core/cfpa_builtin_glossary.dart 只保留薄封装。
+    # 合规署名保留在瘦封装头注释与 THIRD_PARTY_DATA.md，JSON 本体按相同协议共享。
+    ordered = {en: glossary[en] for en in sorted(glossary.keys(), key=lambda s: (s.lower(), s))}
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+        json.dump(ordered, f, ensure_ascii=False, separators=(",", ":"))
+    print(f"lang file pairs: {pairs}")
+    print(f"final glossary entries: {len(ordered)}")
+    print(f"output: {out} ({os.path.getsize(out) / 1024:.1f} KB)")
 
     print(f"en/zh lang pairs: {pairs}")
     print(f"final glossary entries: {len(glossary)}")

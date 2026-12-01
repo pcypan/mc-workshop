@@ -1,0 +1,756 @@
+// ignore_for_file: invalid_use_of_protected_member
+// part of 同一 library：可直接访问 LauncherTabState 的私有成员，
+// 调用点写法不变；仅为按职责拆文件，无行为改动。
+part of 'launcher_tab.dart';
+
+extension _LauncherLaunching on LauncherTabState {
+  Future<void> quickLaunch() async {
+    if (_running) {
+      await _stopGame();
+      return;
+    }
+    await _launch();
+  }
+
+  /// 联机页「一键加入」：把地址注入一次性启动参数，再走正常启动流程。
+  Future<void> joinServer(String address) async {
+    if (_running) {
+      widget.onWarn('游戏正在运行，先停止再加入服务器');
+      return;
+    }
+    _store.pendingJoinAddress = address;
+    try {
+      await _launch();
+    } finally {
+      // 一次性参数：无论启动成功与否都清空，避免下次普通启动误联机。
+      _store.pendingJoinAddress = '';
+    }
+  }
+
+  /// 从「整合包汉化 → 去游戏中心安装」跳来：切到「安装」子页并带上产物路径。
+  void acceptModpackForInstall(String path) {
+    if (path.trim().isEmpty || !File(path).existsSync()) {
+      widget.onWarn('整合包文件不存在：$path');
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _pendingModpackPath = path;
+      _sub = 3;
+    });
+    widget.onLog('已带入待安装整合包：${path.split(Platform.pathSeparator).last}');
+  }
+
+  Future<void> _launch() async {
+    final inst = _instance;
+    if (inst == null) {
+      widget.onWarn('还没有可启动的实例，先在「安装」里装一个版本');
+      setState(() => _sub = 3);
+      return;
+    }
+    if (_preparing) return;
+    var restartLaunch = false;
+    setState(() {
+      _preparing = true;
+      _diag = null;
+      _prepMsg = '检查 Java 与依赖…';
+    });
+    try {
+      var java = await _resolveJava(inst);
+      if (java == null) {
+        final ok = await _confirm(
+          '缺少 Java $_requiredJava',
+          '这个实例需要 Java $_requiredJava，本机没有找到合适的运行时。\n\n'
+              '是否现在自动下载 Temurin JDK $_requiredJava（约 180–300 MB）？',
+        );
+        if (!ok) return;
+        setState(() => _prepMsg = '下载 Java $_requiredJava…');
+        final tracker = DownloadManager.instance.startStaged(
+          '下载 Java $_requiredJava',
+          stages: const ['查询', '下载', '解压', '完成'],
+        );
+        late final JavaDownloadResult r;
+        try {
+          r = await downloadJava(
+            _requiredJava,
+            '${widget.cfg.dataDir}${Platform.pathSeparator}java',
+            flavor: _store.javaFlavor,
+            onProgress: (p) {
+              tracker.report(p);
+              setState(() => _prepMsg = '${p.stage}：${p.message}');
+            },
+            cancel: () => tracker.cancelled,
+          );
+          tracker.finish();
+        } catch (e) {
+          tracker.fail(e);
+          rethrow;
+        }
+        await _probeJava();
+        final found = _javas.where((j) => j.path == r.javaExe).toList();
+        if (found.isEmpty) {
+          widget.onWarn('Java 下载完成但没探测到，请手动选择：${r.javaExe}');
+          return;
+        }
+        java = found.first;
+      }
+
+      // PCL 同款 Java 兼容性预检：32 位 JVM 无法用满大内存、Java 版本
+      // 明显高于游戏要求时容易出 NoSuchMethodError，只提示不阻断。
+      final memMb = _store.overrides[inst.id]?.maxMemoryMb ?? _store.maxMemoryMb;
+      if (java.arch.toLowerCase() == 'x86' && memMb > 1024) {
+        widget.onWarn(
+          '当前选中的是 32 位 Java（${java.label}），却分配了 $memMb MB 内存。'
+          '32 位 JVM 通常最多只能用到约 1.2GB，建议换 64 位 Java 或把内存调到 1024MB 以下。',
+        );
+      }
+      final wantJava =
+          inst.javaMajor > 0 ? inst.javaMajor : recommendedJavaMajor(inst.mcVersion);
+      if (java.major > wantJava + 1) {
+        widget.onWarn(
+          'Java ${java.major} 明显高于 Minecraft ${inst.mcVersion} 需要的 Java $wantJava，'
+          '可能出现类缺失或模组兼容问题；可在设置里为这个版本单独指定 Java。',
+        );
+      }
+
+      // PCL 同款「启动前执行命令」：可全局配置，也可按实例覆盖。
+      final preCommand = _store.preLaunchCommandFor(inst.id);
+      if (preCommand.trim().isNotEmpty) {
+        final wait = _store.preLaunchWaitFor(inst.id);
+        setState(() => _prepMsg = '执行启动前命令…');
+        final run = Process.run('cmd', ['/c', preCommand],
+            workingDirectory: _store.minecraftDir);
+        if (wait) {
+          final r = await run;
+          if (r.exitCode != 0) {
+            widget.onWarn('启动前命令失败（退出码 ${r.exitCode}）：${r.stderr}');
+            return;
+          }
+          widget.onLog('启动前命令完成');
+        } else {
+          unawaited(run.then((r) {
+            if (r.exitCode != 0) {
+              widget.onWarn('启动前命令失败（未等待）：${r.stderr}');
+            }
+          }).catchError((e) => widget.onWarn('启动前命令失败：$e')));
+        }
+      }
+
+      // 启动前体检：有 mod 但版本是原版/OptiFine → mod 不会生效，先问用户。
+      final missing = detectLoaderMissing(inst);
+      if (missing != null) {
+        setState(() => _prepMsg = '分析 mod 所需的加载器…');
+        final hints = await _loaderHintsFor(inst);
+        final suggestions = suggestLoaders(hints);
+        final result = await _confirmLoaderMissing(missing, suggestions);
+        if (result.choice == _LoaderMissingChoice.cancel) return;
+        if (result.choice == _LoaderMissingChoice.goInstall) {
+          widget.onLog('已取消启动，请为 Minecraft ${inst.mcVersion} 安装加载器后再启动');
+          if (mounted) setState(() => _sub = 3);
+          return;
+        }
+        if (result.choice == _LoaderMissingChoice.install &&
+            result.suggestion != null) {
+          final ok = await _installSuggestedLoader(inst, java, result.suggestion!);
+          if (!ok) return;
+          // 装完已自动切换到新版本；等 finally 清掉 _preparing 后重新走启动。
+          restartLaunch = true;
+          return;
+        }
+        widget.onWarn('已忽略加载器缺失提示，本次启动 mod 可能不生效');
+      }
+
+      setState(() => _prepMsg = '构建启动命令…');
+      // 版本隔离决定 game_directory：隔离时游戏读写版本目录（PCL 同款）。
+      final isolation = _store.isolationFor(inst.id);
+      final gameDir = gameDirectoryFor(_store.minecraftDir, inst, isolation);
+
+      // 离线皮肤准备：按角色性别决定生效皮肤（男 Steve / 女 Alex）。
+      String skinJarPath = '';
+      String skinApiRoot = '';
+      final skinLib = SkinLibrary.shared(widget.cfg.dataDir);
+      await skinLib.load();
+      final gender =
+          CharacterGenderX.fromWire(_store.characterGender);
+      final effectiveSkin = resolveEffectiveSkin(
+        gender,
+        skinLib.current,
+        currentPath: skinLib.currentPath(),
+      );
+      if (effectiveSkin.mismatch) {
+        widget.onWarn(
+          '选择的皮肤与角色不一致：当前皮肤是 ${skinLib.current?.model.label}，'
+          '角色为 ${gender.label}，将使用默认皮肤 ${gender.defaultSkinName} 进入游戏。',
+        );
+      }
+      // 男 + 未选皮肤 + 无披风：游戏内建就是 Steve，保持原行为不注入 agent；
+      // 女 / 选了皮肤 / 生效皮肤带披风：必须注入，才能把 Alex / 自定义皮肤
+      // 或 CAPE.url 交给游戏。
+      final needsSkinInjection = gender == CharacterGender.female ||
+          skinLib.current != null ||
+          (effectiveSkin.capeBytes?.isNotEmpty ?? false);
+      if (needsSkinInjection) {
+        try {
+          setState(() => _prepMsg = '准备离线皮肤…');
+          // 整合包自带 CustomSkinLoader 时会劫持皮肤加载、绕过 authlib-injector；
+          // 把当前皮肤/披风同步到它的 LocalSkin 目录并设为优先，才能真正生效。
+          // 这一步是增强项，失败只告警，绝不影响正常的 agent 注入流程。
+          try {
+            final csl = syncSkinToCsl(
+              gameDir: gameDir,
+              username: _store.username,
+              skinBytes: effectiveSkin.bytes,
+              capeBytes: effectiveSkin.capeBytes,
+            );
+            if (csl.applied) widget.onLog(csl.message);
+          } catch (e) {
+            widget.onWarn('同步皮肤到 CustomSkinLoader 失败（不影响启动）：$e');
+          }
+          skinJarPath = await ensureAuthlibJar('${widget.cfg.dataDir}${Platform.pathSeparator}authlib');
+          _skinServer = LocalYggdrasilServer(
+            username: _store.username,
+            library: skinLib,
+            gender: gender,
+            effectiveSkin: effectiveSkin,
+          );
+          skinApiRoot = await _skinServer!.start();
+          widget.onLog(effectiveSkin.isDefault
+              ? '离线皮肤已就绪：${effectiveSkin.displayName}（角色性别 ${gender.label}）'
+              : '离线皮肤已就绪：${effectiveSkin.displayName}');
+        } catch (e) {
+          // 皮肤准备失败不能拦住启动：降级为无皮肤启动并明确告知。
+          skinJarPath = '';
+          skinApiRoot = '';
+          await _skinServer?.stop();
+          _skinServer = null;
+          widget.onWarn(
+            '离线皮肤准备失败，本次按游戏默认皮肤启动'
+            '（${gender == CharacterGender.female ? '将无法使用 Alex 皮肤' : '通常为 Steve'}）：$e',
+          );
+        }
+      }
+      // 启动前体检：缺文件时弹窗提示，可尝试补全；补不全也允许启动
+      // （保留 PCL 的「不硬拦」哲学，真缺文件交给 JVM 报错 + 崩溃分析）。
+      // 注意：根因「游戏目录选错导致补到空壳目录」已在 _bootstrap 修复，
+      // 正常不会误报；这里只是兜底提示。
+      var plan = buildLaunchPlan(
+        _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
+            skinJarPath: skinJarPath, skinApiRoot: skinApiRoot),
+      );
+      if (plan.missingFiles.isNotEmpty) {
+        final choice = await _confirmFilesMissing(
+          plan.missingFiles,
+          _store.minecraftDir,
+        );
+        if (choice == _FilesMissingChoice.cancel) return;
+        if (choice == _FilesMissingChoice.download) {
+          setState(() => _prepMsg = '补全缺失文件…');
+          final session = await DownloadManager.instance.repair(
+            mcDir: _store.minecraftDir,
+            versionId: inst.id,
+            files: collectMissingLaunchFiles(_store.minecraftDir, inst.id),
+            source: DownloadSource(
+              useMirror: _store.downloadMirror == 'bmclapi',
+            ),
+            onProgress: (p) =>
+                setState(() => _prepMsg = '${p.stage}：${p.message}'),
+          );
+          final fixed = session.doneFiles;
+          final errors = session.items
+              .where((e) => e.status == DownloadItemStatus.failed)
+              .map((e) => '${e.label}: ${e.error}')
+              .toList();
+          plan = buildLaunchPlan(
+            _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
+                skinJarPath: skinJarPath, skinApiRoot: skinApiRoot),
+          );
+          if (plan.missingFiles.isNotEmpty) {
+            // 补不全也照常启动，只把真实原因作为警告记录，绝不阻断。
+            final names = plan.missingFiles
+                .take(5)
+                .map((p) => '· ${p.split(Platform.pathSeparator).last}')
+                .join('\n');
+            final more = plan.missingFiles.length > 5 ? '\n· …' : '';
+            final reasons = errors.isEmpty
+                ? ''
+                : '\n补全失败：${errors.take(3).join('；')}';
+            widget.onWarn(
+              '补全 $fixed 个后仍提示缺 ${plan.missingFiles.length} 个文件'
+              '（已尝试启动，若真的缺文件游戏会报错）：\n'
+              '$names$more$reasons',
+            );
+          }
+        }
+      }
+
+      setState(() {
+        _prepMsg = '';
+        _sub = 2;
+        _logLines = [];
+      });
+      if (_store.minimizeOnLaunch) {
+        try {
+          await windowManager.minimize();
+        } catch (_) {}
+      }
+      widget.onLog(
+        '启动 ${inst.id}（Java ${java.major}，${_store.maxMemoryMb} MB）',
+      );
+      final result = await _runner.launch(plan);
+      // 游戏进程已退出，本地皮肤服务立即关闭，不留后台端口。
+      await _skinServer?.stop();
+      _skinServer = null;
+      _lastCrashReport = result.crashReportPath;
+      final diag = analyzeCrash(
+        reportPath: result.crashReportPath,
+        logTail: result.tail,
+        exitCode: result.exitCode,
+        userStopped: result.stoppedByUser,
+      );
+      if (!mounted) return;
+      setState(() {
+        _diag = diag;
+        if (diag.crashed) _sub = 5;
+        _instances = scanInstances(_store.minecraftDir);
+      });
+      if (diag.crashed) {
+        widget.onWarn('游戏异常退出：${diag.headline}');
+      } else {
+        widget.onLog('游戏正常退出（${result.duration.inSeconds} 秒）');
+      }
+    } catch (e) {
+      widget.onWarn('启动失败：$e');
+    } finally {
+      // 兜底：任何路径退出都关掉本地皮肤服务（正常退出路径已在上面关过，这里幂等）。
+      await _skinServer?.stop();
+      _skinServer = null;
+      if (mounted) setState(() => _preparing = false);
+      if (restartLaunch) unawaited(_launch());
+    }
+  }
+
+  /// 多开：启动一个额外游戏会话，不影响当前主 runner 的日志与状态。
+  ///
+  /// 复用 Java 解析与启动计划构建，但跳过「缺文件弹窗」这类交互式体检
+  /// （多开通常是同一实例再开一窗，依赖已就绪）；natives 目录按会话 tag 隔离。
+  Future<void> _launchAnother() async {
+    final inst = _instance;
+    if (inst == null) {
+      widget.onWarn('还没有可启动的实例');
+      return;
+    }
+    if (_preparing) return;
+    setState(() => _preparing = true);
+    try {
+      final java = await _resolveJava(inst);
+      if (java == null) {
+        widget.onWarn('没有可用的 Java $_requiredJava，无法多开');
+        return;
+      }
+      final isolation = _store.isolationFor(inst.id);
+      final gameDir = gameDirectoryFor(_store.minecraftDir, inst, isolation);
+      final sessionId = _sessions.nextId(inst.id);
+      final tag = sessionId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      var plan = buildLaunchPlan(
+        _store.toSettings(
+          inst.id,
+          java.path,
+          gameDirectory: gameDir,
+          javaMajor: java.major,
+          nativesTag: tag,
+        ),
+      );
+      if (plan.missingFiles.isNotEmpty) {
+        widget.onWarn('该实例有 ${plan.missingFiles.length} 个文件缺失，多开可能失败；'
+            '建议先用主启动流程补全依赖');
+      }
+      _sessions.launch(
+        inst.id,
+        plan,
+        onLog: (line) => widget.onLog('[$sessionId] $line'),
+        onPhase: (_) {
+          if (mounted) {
+            setState(() => _sessionViews = _sessions.snapshot());
+          }
+        },
+      );
+      setState(() => _sessionViews = _sessions.snapshot());
+      widget.onLog('已多开会话 $sessionId（Java ${java.major}）');
+    } catch (e) {
+      widget.onWarn('多开失败：$e');
+    } finally {
+      if (mounted) setState(() => _preparing = false);
+    }
+  }
+
+  /// 停止一个多开会话。
+  Future<void> _stopSession(String id) async {
+    await _sessions.stop(id);
+    if (mounted) setState(() => _sessionViews = _sessions.snapshot());
+    widget.onLog('已结束会话 $id');
+  }
+
+  /// 关闭全部多开会话。
+  Future<void> _stopAllSessions() async {
+    if (_sessions.isEmpty) return;
+    final ok = await _confirm('关闭全部会话', '确定要结束所有多开的游戏吗？未保存的进度会丢失。');
+    if (!ok) return;
+    await _sessions.stopAll();
+    if (mounted) setState(() => _sessionViews = _sessions.snapshot());
+    widget.onLog('已关闭全部多开会话');
+  }
+
+  /// 从本机选择 .jar 安装到当前实例的 mods 目录。
+  /// 文件名原样保留（包括 .jar.disabled 这类禁用后缀，绝不剥离）。
+  Future<void> _installModFiles() async {
+    final inst = _instance;
+    if (inst == null || _store.minecraftDir.isEmpty) {
+      widget.onWarn('请先选择游戏版本');
+      return;
+    }
+    final dir = modsDirFor(
+      _store.minecraftDir,
+      inst,
+      isolation: _store.isolationFor(inst.id),
+    );
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['jar', 'zip', 'disabled'],
+        allowMultiple: true,
+        dialogTitle: '选择要安装的 Mod 文件',
+      );
+      if (result == null || result.files.isEmpty) return;
+      Directory(dir).createSync(recursive: true);
+      var installed = 0;
+      var skipped = 0;
+      for (final f in result.files) {
+        final src = f.path;
+        if (src == null) continue;
+        final dest = File('$dir${Platform.pathSeparator}${f.name}');
+        if (dest.existsSync()) {
+          skipped++;
+          continue;
+        }
+        await File(src).copy(dest.path);
+        installed++;
+      }
+      await _loadMods();
+      widget.onLog(
+        '已安装 $installed 个 Mod 到 $dir'
+        '${skipped > 0 ? '，跳过 $skipped 个同名文件' : ''}',
+      );
+    } catch (err) {
+      widget.onWarn('安装 Mod 失败：$err');
+    }
+  }
+
+  /// 扫描当前实例的 mods 目录，收集每个已启用 mod 的加载器线索。
+  Future<List<ModLoaderHint>> _loaderHintsFor(InstanceInfo inst) async {
+    final dir = modsDirFor(
+        _store.minecraftDir, inst,
+        isolation: _store.isolationFor(inst.id),
+      );
+    if (!Directory(dir).existsSync()) return const [];
+    try {
+      final mods = await loadModsInIsolate(dir);
+      return [
+        for (final m in mods)
+          if (m.enabled) ModLoaderHint(m.loaderKind, m.displayName),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 切换当前选中的游戏版本并落盘。
+  ///
+  /// 安装加载器后立即调用：新版本才是带加载器的那个实例，
+  /// 按推断出的加载器类型直接下载安装，并切换到新版本。
+  Future<bool> _installSuggestedLoader(
+    InstanceInfo inst,
+    JavaInfo java,
+    LoaderSuggestion suggestion,
+  ) async {
+    final tracker = DownloadManager.instance.startStaged(
+      '安装 ${suggestion.label} 加载器',
+      stages: const ['加载器', '加载器库', '安装包', '安装'],
+    );
+    try {
+      final source = DownloadSource(
+        useMirror: _store.downloadMirror == 'bmclapi',
+      );
+      void progress(DownloadTaskProgress p) {
+        tracker.report(p);
+        if (mounted) setState(() => _prepMsg = '${p.stage}：${p.message}');
+      }
+
+      setState(() => _prepMsg = '下载 ${suggestion.label} 加载器…');
+      late final String newId;
+      if (suggestion.kind == ModLoaderKind.fabric ||
+          suggestion.kind == ModLoaderKind.quilt) {
+        newId = await installFabricLike(
+          _store.minecraftDir,
+          mcVersion: inst.mcVersion,
+          quilt: suggestion.kind == ModLoaderKind.quilt,
+          source: source,
+          onProgress: progress,
+        );
+      } else {
+        final version = await resolveLoaderVersion(
+          suggestion.kind,
+          inst.mcVersion,
+        );
+        if (version == null) {
+          tracker.fail('未找到适配 Minecraft ${inst.mcVersion} 的版本');
+          widget.onWarn(
+            '没能自动找到适配 Minecraft ${inst.mcVersion} 的 ${suggestion.label} 版本，'
+            '请在安装页手动选择',
+          );
+          if (mounted) setState(() => _sub = 3);
+          return false;
+        }
+        newId = await installForgeLike(
+          _store.minecraftDir,
+          mcVersion: inst.mcVersion,
+          loaderVersion: version,
+          javaPath: java.path,
+          neoForge: suggestion.kind == ModLoaderKind.neoForge,
+          source: source,
+          onProgress: progress,
+        );
+      }
+
+      tracker.finish();
+      await selectVersion(newId);
+      widget.onLog('已安装 ${suggestion.label} 加载器：$newId，并切换到该版本');
+      final oldModsDir = modsDirFor(
+        _store.minecraftDir, inst,
+        isolation: _store.isolationFor(inst.id),
+      );
+      final newInst = _instances.where((e) => e.id == newId).firstOrNull;
+      final newModsDir = newInst == null
+          ? ''
+          : modsDirFor(
+              _store.minecraftDir, newInst,
+              isolation: _store.isolationFor(newId),
+            );
+      if (newModsDir.isNotEmpty && newModsDir != oldModsDir) {
+        widget.onWarn(
+          'mod 原来放在版本专用目录（$oldModsDir），新加载器版本不会读取。'
+          '请把 mods 移到 .minecraft/mods 后再启动。',
+        );
+      }
+      return true;
+    } catch (e) {
+      tracker.fail(e);
+      widget.onWarn('安装 ${suggestion.label} 失败：$e');
+      return false;
+    }
+  }
+
+  Future<void> _stopGame() async {
+    final ok = await _confirm('结束游戏', '确定要结束正在运行的 Minecraft 吗？未保存的进度会丢失。');
+    if (!ok) return;
+    await _runner.stop();
+    widget.onLog('已请求结束游戏进程');
+  }
+
+  /// 加载器缺失弹窗：按 mod 类型给出一键安装入口，仍可取消/忽略/手动安装。
+  Future<_LoaderMissingResult> _confirmLoaderMissing(
+    LoaderMissingIssue issue,
+    List<LoaderSuggestion> suggestions,
+  ) async {
+    final r = await showDialog<_LoaderMissingResult>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('启动前体检：mod 不会生效',
+            style: TextStyle(fontSize: 15)),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${issue.reason}\n\n${issue.advice}',
+                  style: const TextStyle(fontSize: 12.5, height: 1.7),
+                ),
+                if (suggestions.isNotEmpty) ...[
+                  const SizedBox(height: 14),
+                  const Text(
+                    '检测到 mod 需要的加载器：',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final s in suggestions.take(3)) ...[
+                    Text(
+                      '${s.label} × ${s.count}${s.examples.isEmpty ? '' : "（${s.examples.join('、')}）"}',
+                      style: const TextStyle(fontSize: 11.5, height: 1.5),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: () => Navigator.pop(
+                          ctx,
+                          _LoaderMissingResult(
+                            _LoaderMissingChoice.install,
+                            s,
+                          ),
+                        ),
+                        icon: const Icon(Icons.download_outlined, size: 15),
+                        label: Text('一键安装 ${s.label}'),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                ],
+                const Text(
+                  '安装后会自动切换到新版本并继续启动；也可取消后手动选择。',
+                  style: TextStyle(fontSize: 11, height: 1.5),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(ctx, const _LoaderMissingResult(_LoaderMissingChoice.cancel)),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(
+              ctx,
+              const _LoaderMissingResult(_LoaderMissingChoice.launchAnyway),
+            ),
+            child: const Text('仍然启动'),
+          ),
+          if (suggestions.isEmpty)
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                ctx,
+                const _LoaderMissingResult(_LoaderMissingChoice.goInstall),
+              ),
+              child: const Text('去装加载器'),
+            ),
+        ],
+      ),
+    );
+    return r ?? const _LoaderMissingResult(_LoaderMissingChoice.cancel);
+  }
+
+  /// 文件体检缺失对话框：显示真实检查目录，永远给「仍然启动」出路。
+  Future<_FilesMissingChoice> _confirmFilesMissing(
+    List<String> missing,
+    String minecraftDir,
+  ) async {
+    final r = await showDialog<_FilesMissingChoice>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('启动前体检：部分文件未找到',
+            style: TextStyle(fontSize: 15)),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '体检提示下列文件不在预期位置（可能只是精简包/改名，未必真的缺）：',
+                  style: TextStyle(fontSize: 12.5, height: 1.7),
+                ),
+                const SizedBox(height: 8),
+                for (final p in missing.take(8))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '· ${p.split(Platform.pathSeparator).last}',
+                          style: const TextStyle(fontSize: 11.5, height: 1.4),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(left: 10),
+                          child: Text(
+                            shortPath(p, keep: 4),
+                            style: McColors.mono.copyWith(
+                              fontSize: 10,
+                              color: McColors.of(ctx).muted,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (missing.length > 8)
+                  Text('· …另有 ${missing.length - 8} 个',
+                      style: const TextStyle(fontSize: 11.5)),
+                const SizedBox(height: 12),
+                Text(
+                  '检查目录：$minecraftDir',
+                  style: const TextStyle(fontSize: 11, height: 1.5),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  '如果这不是你平时用的游戏目录，请到「设置 → 游戏目录」改正后再启动。'
+                  '也可以直接启动，真缺文件时游戏会给出具体报错。',
+                  style: TextStyle(fontSize: 11, height: 1.5),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(ctx, _FilesMissingChoice.cancel),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(ctx, _FilesMissingChoice.launchAnyway),
+            child: const Text('仍然启动'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, _FilesMissingChoice.download),
+            child: const Text('尝试补全'),
+          ),
+        ],
+      ),
+    );
+    return r ?? _FilesMissingChoice.cancel;
+  }
+
+  Future<bool> _confirm(String title, String content) async {
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title, style: const TextStyle(fontSize: 15)),
+        content: Text(
+          content,
+          style: const TextStyle(fontSize: 12.5, height: 1.7),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    return r ?? false;
+  }
+
+
+}

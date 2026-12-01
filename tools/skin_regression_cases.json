@@ -1,0 +1,122 @@
+[
+  {
+    "id": "frost-knight",
+    "input": "银白色长发的冰霜女骑士，穿冰蓝色铠甲，额头有冰晶宝石，胸口发光符文，白色披风",
+    "expectCape": true,
+    "expectPattern": false
+  },
+  {
+    "id": "cyber-mechanic",
+    "input": "赛博机械师，戴橙色护目镜，左臂是机械臂，腰间工具带，深灰工装",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "forest-ranger",
+    "input": "森林游侠，红棕色长发，绿色连帽斗篷，棕色皮甲，背箭袋",
+    "expectCape": true,
+    "expectPattern": false
+  },
+  {
+    "id": "dragon-knight",
+    "input": "暗红色龙鳞甲骑士，金色龙角头冠，左脸有伤疤，红金披风",
+    "expectCape": true,
+    "expectPattern": true
+  },
+  {
+    "id": "astronaut",
+    "input": "宇航员，白色宇航服，全覆头盔，蓝色反光面罩，胸前控制面板",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "plaid-barista",
+    "input": "穿粉白格纹围裙的咖啡师，深色短发，围裙口袋别着小勺子",
+    "expectCape": false,
+    "expectPattern": true
+  },
+  {
+    "id": "pirate-captain",
+    "input": "海盗船长，黑色三角帽，左眼眼罩，红色外套，金色纽扣，络腮胡",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "mecha-pilot",
+    "input": "未来机甲战士，银灰装甲，蓝色能量核心，发光肩甲，黑色内衬",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "old-wizard",
+    "input": "紫袍老巫师，白色长胡子，尖顶帽，手持法杖，星空图案袍角",
+    "expectCape": true,
+    "expectPattern": true
+  },
+  {
+    "id": "ninja",
+    "input": "忍者，黑色面罩只露出眼睛，深蓝紧身衣，背后交叉双刀",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "sailor-girl",
+    "input": "穿蓝白条纹水手服的少女，栗子色短发，红色领结",
+    "expectCape": false,
+    "expectPattern": true
+  },
+  {
+    "id": "holy-paladin",
+    "input": "金色圣骑士，全身板甲，白金色披风，胸口圣光徽记，头顶光环",
+    "expectCape": true,
+    "expectPattern": false
+  },
+  {
+    "id": "desert-scout",
+    "input": "沙漠探险家，米色头巾，护目镜，卡其色探险服，水壶",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "zombie",
+    "input": "僵尸，灰绿色皮肤，破烂的深色衣服，眼神呆滞，衣襟有污渍",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "steampunk-inventor",
+    "input": "蒸汽朋克发明家，铜色护目镜推在额头上，棕色皮质围裙，卷翘胡子",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "astral-priest",
+    "input": "星辉祭司，深紫色长袍，银紫色长发，袍子上有星星装饰，金色项链",
+    "expectCape": true,
+    "expectPattern": true
+  },
+  {
+    "id": "winter-boy",
+    "input": "穿蓝色羽绒服的少年，黑色短发，红色围巾，厚手套",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "cyber-hacker",
+    "input": "赛博朋克黑客，霓虹粉色短发，发光眼镜，黑色机能夹克，耳朵植入体",
+    "expectCape": false,
+    "expectPattern": false
+  },
+  {
+    "id": "flame-warrior",
+    "input": "火焰战士，暗红色铠甲，熔岩纹路，金色角盔，不要披风",
+    "expectCape": false,
+    "expectPattern": true
+  },
+  {
+    "id": "polka-dress",
+    "input": "穿红色波点连衣裙的女孩，黑色长发，红色蝴蝶结发饰，白色短靴",
+    "expectCape": false,
+    "expectPattern": true
+  }
+]

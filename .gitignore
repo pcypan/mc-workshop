@@ -64,5 +64,10 @@ glossary.snap.*.json
 /mcmod_names_import.json
 /.ui_captures/
 
-# 注意：lib/core/cfpa_builtin_glossary.dart（内置词库源码）与
-# glossary.snap.*（词库快照）属于源码/测试资产，照常提交，勿加入忽略规则。
+# 词库滚动快照：运行时生成的用户备份（snapshot_manager 每次编辑词库存一份），
+# 既非源码也非测试资产（测试在临时目录自行构造），本地保留即可、不入库。
+/glossary.snap.*.json
+*.dart.bak
+
+# 内置词库数据本体是 assets/cfpa_builtin_glossary.json，需随源码提交；
+# lib/core/cfpa_builtin_glossary.dart 只是运行时加载的薄封装，同样正常提交。

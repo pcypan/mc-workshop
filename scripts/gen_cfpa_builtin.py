@@ -1,23 +1,26 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""从 CFPA 仓库源码生成「内置标准词库」Dart 文件（可复现）。
+"""从 CFPA 仓库源码生成「内置标准词库」JSON asset（可复现）。
 
 数据来源：CFPAOrg/Minecraft-Mod-Language-Package
 协议：CC BY-NC-SA 4.0（https://creativecommons.org/licenses/by-nc-sa/4.0/）
-唯一来源 commit：见 SOURCE_COMMIT。生成时把该值写进 Dart 文件头便于溯源。
+唯一来源 commit：见 SOURCE_COMMIT。溯源署名写在
+lib/core/cfpa_builtin_glossary.dart 头注释与 THIRD_PARTY_DATA.md。
 
 用法：
-  python scripts/gen_cfpa_builtin.py <解压后的 CFPA 仓库根目录> [输出 dart 路径]
+  python scripts/gen_cfpa_builtin.py <解压后的 CFPA 仓库根目录> [输出 JSON 路径]
+  默认输出 assets/cfpa_builtin_glossary.json。
 
 处理逻辑：
   遍历 projects/assets/**/lang/{en_us,zh_cn}.lang，按 key 配对「英文原文→中文」。
   精炼：去掉注释/格式符/占位符，丢弃过长句（不适合做词库）、无中文、英中相同的条目。
   去重：同一英文原文多个译名时，取出现次数最多者（标准译名通常是共识）；平局取最短。
-  输出：const Map<String, String> cfpaBuiltinGlossary = {...}。
+  输出：紧凑 JSON 对象 {英文: 中文}，由运行时薄封装同步加载。
 
 注意：本脚本只做数据转换，词条版权归 CFPA 社区，使用时必须遵守署名/非商业/相同方式共享。
 """
 
+import json
 import os
 import re
 import sys
@@ -123,7 +126,7 @@ def main():
         print("usage: gen_cfpa_builtin.py <cfpa-repo-root> [output.dart]")
         sys.exit(2)
     root = sys.argv[1]
-    out = sys.argv[2] if len(sys.argv) > 2 else "lib/core/cfpa_builtin_glossary.dart"
+    out = sys.argv[2] if len(sys.argv) > 2 else "assets/cfpa_builtin_glossary.json"
 
     votes, files, paired = collect(root)
     # 同一英文取票数最高；平局取最短（更可能是标准短译名）
@@ -132,37 +135,16 @@ def main():
         best = sorted(counter.items(), key=lambda kv: (-kv[1], len(kv[0]), kv[0]))[0][0]
         glossary[en] = best
 
-    lines = []
-    lines.append("/// CFPA 社区标准译名内置词库（随软件分发，开箱即用）。")
-    lines.append("///")
-    lines.append("/// 数据来源与合规（务必阅读）：")
-    lines.append("/// - 来源：CFPAOrg/Minecraft-Mod-Language-Package")
-    lines.append(f"/// - 来源 commit：{SOURCE_COMMIT}（{SOURCE_DATE}）")
-    lines.append("/// - 协议：CC BY-NC-SA 4.0")
-    lines.append("///   https://creativecommons.org/licenses/by-nc-sa/4.0/")
-    lines.append("/// - 本文件为上述数据的派生作品，按相同协议（CC BY-NC-SA 4.0）共享；")
-    lines.append("///   本软件为免费非商业工具，未对数据收取任何费用。")
-    lines.append("/// - 若本软件改为商业用途，必须移除本文件或另行取得 CFPA 授权。")
-    lines.append("/// - 鸣谢：CFPA 项目全体译者与贡献者。")
-    lines.append(f"/// - 词条数：{len(glossary)}（由 scripts/gen_cfpa_builtin.py 从 {files} 组语言文件生成）")
-    lines.append("///")
-    lines.append("/// 合并优先级：基础内置词库 → 本表 → 用户词库（用户词库最高）。")
-    lines.append("library;")
-    lines.append("")
-    lines.append("const Map<String, String> cfpaBuiltinGlossary = {")
-    for en in sorted(glossary.keys(), key=lambda s: (s.lower(), s)):
-        lines.append(f"  '{dart_escape(en)}': '{dart_escape(glossary[en])}',")
-    lines.append("};")
-    lines.append("")
-
+    # 紧凑 JSON asset；瘦封装 lib/core/cfpa_builtin_glossary.dart 运行时加载。
+    ordered = {en: glossary[en] for en in sorted(glossary.keys(), key=lambda s: (s.lower(), s))}
     os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
     with open(out, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines))
+        json.dump(ordered, f, ensure_ascii=False, separators=(",", ":"))
 
     size_kb = os.path.getsize(out) / 1024
     print(f"lang file pairs: {files}")
     print(f"en/zh key pairs: {paired}")
-    print(f"final glossary entries: {len(glossary)}")
+    print(f"final glossary entries: {len(ordered)}")
     print(f"output: {out} ({size_kb:.1f} KB)")
 
 
