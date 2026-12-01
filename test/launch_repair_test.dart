@@ -268,4 +268,58 @@ void main() {
       expect(official, startsWith('https://maven.minecraftforge.net'));
     });
   });
+
+  group('Forge installer launcher profile 与失败诊断', () {
+    test('补出 installer 可识别的 launcher_profiles.json 且不覆盖已有文件', () {
+      final dir = _mcDir();
+      addTearDown(() => dir.deleteSync(recursive: true));
+
+      ensureLauncherProfile(dir.path, '1.20.1');
+      final f = File('${dir.path}${Platform.pathSeparator}launcher_profiles.json');
+      expect(f.existsSync(), isTrue);
+      final json = jsonDecode(f.readAsStringSync()) as Map;
+      expect(json['profiles'], isA<Map>());
+      expect((json['profiles'] as Map)['1.20.1'], isNotNull);
+      expect(json['lastVersionId'], '1.20.1');
+
+      // 用户已有官方 profile 时不覆盖。
+      f.writeAsStringSync('{"profiles":{"custom":{}}}');
+      ensureLauncherProfile(dir.path, '1.20.1');
+      expect(f.readAsStringSync(), '{"profiles":{"custom":{}}}');
+    });
+
+    test('失败诊断取真正的错误行而非 Host 诊断头', () {
+      // 真实复现：前 7 行 Host 诊断，真正原因在最后。
+      final log = [
+        'JVM info: Oracle Corporation - 21.0.12',
+        'java.net.preferIPv4Stack=true',
+        'Current Time: 01/12/2026, 20:38:53',
+        'Host: files.minecraftforge.net [172.67.161.211]',
+        'Host: libraries.minecraft.net [150.171.110.138]',
+        'Host: launcher.meta.mojang.com [150.171.110.137]',
+        'Host: piston-data.mojang.com [150.171.110.138]',
+        'Target Directory: D:\\mc',
+        'Data kindly mirrored by CreeperHost',
+        'There is no minecraft launcher profile in "D:\\mc", '
+            'you need to run the launcher first!',
+        'There was an error during installation',
+      ].join('\n');
+      final msg = forgeInstallerFailure(log, 1);
+      expect(msg, contains('安装器退出码 1'));
+      expect(msg, contains('you need to run the launcher first'));
+      expect(msg, contains('自动补齐'));
+      // 不能再只贴 Host 头。
+      expect(msg.contains('172.67.161.211'), isFalse);
+    });
+
+    test('网络类错误给出可操作提示', () {
+      final msg = forgeInstallerFailure(
+        'JVM info: x\nHost: a [1.2.3.4]\n'
+        'java.net.SocketTimeoutException: Connect timed out',
+        1,
+      );
+      expect(msg, contains('SocketTimeoutException'));
+      expect(msg, contains('网络不通'));
+    });
+  });
 }

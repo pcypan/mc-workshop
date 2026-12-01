@@ -586,6 +586,100 @@ Future<String> installFabricLike(
   );
 }
 
+/// Forge 官方 installer 硬性要求目标目录有 `launcher_profiles.json`
+/// （或 `launcher_profiles_microsoft_store.json`），否则直接报
+/// "There is no minecraft launcher profile in ... you need to run the launcher first!"
+/// 并以退出码 1 失败。我们自己的启动器管理的游戏根没有这个文件，
+/// 所以整合包安装到全新目录时必现。这里补一份最小兼容 profile，
+/// 让 installer 能继续生成合并后的 version json。
+///
+/// 幂等：已有文件绝不覆盖（用户的官方 profile 内容更完整）。
+/// 只写 profiles/settings/version 三个 installer 需要的键。
+void ensureLauncherProfile(String mcDir, String mcVersion) {
+  final file = File('$mcDir${Platform.pathSeparator}launcher_profiles.json');
+  if (file.existsSync()) return;
+  final profile = <String, dynamic>{
+    'profiles': <String, dynamic>{
+      mcVersion: <String, dynamic>{
+        'name': mcVersion,
+        'lastVersionId': mcVersion,
+        'type': 'release',
+        'created': '2024-01-01T00:00:00.000Z',
+        'lastUsed': '2024-01-01T00:00:00.000Z',
+      },
+    },
+    'settings': <String, dynamic>{},
+    'version': 3,
+    'lastVersionId': mcVersion,
+  };
+  file.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(profile));
+}
+
+/// 把 installer 日志提炼成可操作的一句话。
+///
+/// Forge installer 启动时会先打印 7 行 Host 诊断，真正的失败原因在后面。
+/// 旧代码取前 8 行，导致用户只看到 Host 列表、看不到原因（例如
+/// "There is no minecraft launcher profile ... you need to run the launcher first"）。
+/// 这里倒序找第一条真正的错误行，并附可操作提示。
+String forgeInstallerFailure(String log, int exitCode) {
+  final lines = log
+      .split('\n')
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+
+  // 从后往前找第一行"具体错误"语句，跳过 Host/JVM 诊断头与笼统收尾行。
+  // Forge 日志末尾常有 "There was an error during installation" 这种无信息量的
+  // 总结行，真正原因在它上面一行，不能拿总结行当原因。
+  String? cause;
+  for (var i = lines.length - 1; i >= 0; i--) {
+    final l = lines[i];
+    if (l.startsWith('Host:') ||
+        l.startsWith('JVM info:') ||
+        l.startsWith('Current Time:') ||
+        l == 'java.net.preferIPv4Stack=true' ||
+        l == 'There was an error during installation' ||
+        l.startsWith('Target Directory:') ||
+        l.startsWith('Data kindly mirrored')) {
+      continue;
+    }
+    final lower = l.toLowerCase();
+    if (lower.contains('exception') ||
+        lower.contains('error') ||
+        lower.contains('failed') ||
+        lower.contains('unknown') ||
+        lower.contains('need to') ||
+        lower.contains('cannot') ||
+        lower.contains('missing')) {
+      cause = l;
+      break;
+    }
+  }
+  cause ??= lines.isEmpty ? '无输出' : lines.last;
+
+  String hint = '';
+  final lower = log.toLowerCase();
+  if (lower.contains('you need to run the launcher first') ||
+      lower.contains('no minecraft launcher profile')) {
+    hint = '（游戏目录缺少官方启动器配置，请重试，工坊会自动补齐）';
+  } else if (lower.contains('unrecognized option') ||
+      lower.contains('could not find main class') ||
+      lower.contains('unsupported class version')) {
+    hint = '（Java 版本不兼容，试试 Java 17）';
+  } else if (lower.contains('outofmemory') ||
+      lower.contains('java heap space')) {
+    hint = '（内存不足，重启工坊后重试）';
+  } else if (lower.contains('accessdenied') ||
+      lower.contains('permission denied')) {
+    hint = '（文件被占用，关闭游戏与资源管理器后重试）';
+  } else if (lower.contains('unknownhost') ||
+      lower.contains('timeout') ||
+      lower.contains('connect')) {
+    hint = '（网络不通，Forge 安装器需要联网下载依赖，请检查代理或换网络）';
+  }
+  return '安装器退出码 $exitCode$hint：$cause';
+}
+
 /// Forge / NeoForge 安装：下载官方 installer 并用 Java 跑 `--installClient`。
 ///
 /// 这是最稳的做法 —— 安装器会自己生成合并好的 version json 与依赖，
@@ -643,6 +737,9 @@ Future<String> installForgeLike(
   if (javaPath.isEmpty) {
     throw Exception('安装${neoForge ? ' NeoForge' : ' Forge'} 需要 Java，请先在设置里选择');
   }
+  // installer 硬性要求 launcher_profiles.json，缺了就退出码 1。
+  // 我们自己的启动器目录没有这个文件，补一份最小兼容配置再运行。
+  ensureLauncherProfile(mcDir, mcVersion);
   onProgress?.call(
     const DownloadTaskProgress('安装', 0, 1, '运行安装器（可能需要 1–3 分钟）'),
   );
@@ -652,22 +749,14 @@ Future<String> installForgeLike(
     workingDirectory: mcDir,
   );
   final log = '${r.stdout}\n${r.stderr}';
+  // 完整日志落盘：失败时供用户/反馈排查，避免只留 8 行丢掉真正原因。
+  try {
+    File('$cacheDir$sep${info.fileId}-installer.log').writeAsStringSync(log);
+  } catch (_) {
+    // 日志落盘失败不应影响安装主流程。
+  }
   if (r.exitCode != 0) {
-    // PCL 式可操作提示：把最常见的失败原因翻成人话，而不是只贴退出码。
-    String hint = '';
-    if (log.contains('Unrecognized option') ||
-        log.contains('could not find main class')) {
-      hint = '（Java 版本不兼容，试试 Java 8 或 17）';
-    } else if (log.contains('OutOfMemory') ||
-        log.contains('Java heap space')) {
-      hint = '（内存不足，重启工坊后重试）';
-    } else if (log.contains('AccessDenied') ||
-        log.contains('Permission denied')) {
-      hint = '（文件被占用，关闭游戏与资源管理器后重试）';
-    }
-    throw Exception(
-      '安装器退出码 ${r.exitCode}$hint：${log.split('\n').take(8).join(' ')}',
-    );
+    throw Exception(forgeInstallerFailure(log, r.exitCode));
   }
   onProgress?.call(const DownloadTaskProgress('安装', 1, 1, '安装器执行完成'));
 
