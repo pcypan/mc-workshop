@@ -1908,8 +1908,8 @@
         "enabled": true,
         "base": "accent",
         "trim": "dark",
-        "emblem": "glow",
-        "style": "border"
+        "emblem": "accent2",
+        "style": "emblem"
       }
     }
   },
@@ -1995,8 +1995,8 @@
         "enabled": true,
         "base": "accent",
         "trim": "dark",
-        "emblem": "none",
-        "style": "border"
+        "emblem": "accent2",
+        "style": "emblem"
       }
     }
   },
@@ -2256,8 +2256,8 @@
         "enabled": true,
         "base": "accent",
         "trim": "dark",
-        "emblem": "none",
-        "style": "border"
+        "emblem": "accent2",
+        "style": "emblem"
       }
     }
   },
@@ -2430,8 +2430,8 @@
         "enabled": true,
         "base": "accent",
         "trim": "dark",
-        "emblem": "none",
-        "style": "border"
+        "emblem": "accent2",
+        "style": "emblem"
       }
     }
   },
@@ -2778,8 +2778,8 @@
         "enabled": true,
         "base": "accent",
         "trim": "dark",
-        "emblem": "none",
-        "style": "border"
+        "emblem": "accent2",
+        "style": "emblem"
       }
     }
   },

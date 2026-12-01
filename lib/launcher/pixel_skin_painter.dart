@@ -299,11 +299,15 @@ Future<Uint8List> paintCape(SkinRecipe r) async {
     }
   }
   if (c.style == 'emblem' && emblem != null) {
-    // 居中 5 行菱形徽记：outside 面 x=1..10 的中心列是 5。
-    for (var row = 0; row < 5; row++) {
-      final half = row == 0 || row == 4 ? 0 : (row == 1 || row == 3 ? 1 : 2);
+    // 居中 7 行菱形徽记：outside 面 x=1..10 的中心列是 5。
+    // 早期只有 5 行，在 10×16 的披风面上偏小，游戏里几乎看不出图案；
+    // 放大到 7 行（宽 7 像素、高 7 行）后辨识度明显提升，且仍完整落在
+    // outside 面内（x=2..8 / y=5..11），不会越界到 inside。
+    const halfWidths = [0, 1, 2, 3, 2, 1, 0];
+    for (var row = 0; row < halfWidths.length; row++) {
+      final half = halfWidths[row];
       for (var col = -half; col <= half; col++) {
-        b.set(5 + col, 6 + row, emblem);
+        b.set(5 + col, 5 + row, emblem);
       }
     }
   }

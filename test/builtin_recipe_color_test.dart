@@ -50,4 +50,37 @@ void main() {
       reason: '发现无效色键（会回退成灰色）：${problems.take(10).join(', ')}',
     );
   });
+
+  test('启用披风的配方必须有可辨识徽记（不能是无图案素披风）', () {
+    final plain = <String>[];
+    for (final path in [
+      'tools/builtin_recipes.json',
+      'tools/demo_recipes.json',
+    ]) {
+      final list = jsonDecode(File(path).readAsStringSync()) as List;
+      for (final item in list) {
+        final m = item as Map;
+        final recipe = m['recipe'] as Map?;
+        if (recipe == null) continue;
+        final cape = recipe['cape'] as Map?;
+        if (cape == null || cape['enabled'] != true) continue;
+        final style = cape['style'];
+        final emblem = cape['emblem'];
+        // border 样式只画边条、无中央图案，游戏里像没加载；emblem 样式
+        // 才会在 outside 面画徽记。emblem 色也不能是 none/空。
+        if (style != 'emblem' ||
+            emblem == null ||
+            emblem is! String ||
+            emblem.isEmpty ||
+            emblem == 'none') {
+          plain.add('${m['file']}: style=$style emblem=$emblem');
+        }
+      }
+    }
+    expect(
+      plain,
+      isEmpty,
+      reason: '发现无徽记的素披风（进游戏像没加载）：${plain.join(', ')}',
+    );
+  });
 }
