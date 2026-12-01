@@ -15,7 +15,9 @@
 - **CSL 披风同步健壮性**：用户名同时写小写 + 原大小写（CSL 按小写查 `{USERNAME}`），向上两级查找版本隔离下的配置，loadlist / loadList 字段缺失自动补；旧库同 SHA 去重时会补挂 / 刷新披风文件。
 - **修复整合包安装失败**：Forge installer 真正报错是缺 `launcher_profiles.json`（"you need to run the launcher first"），旧代码只截日志前 8 行把 Host 诊断头当成原因。现运行 installer 前幂等补最小 profile，完整日志落盘，错误提示倒序提取真实原因 + 6 类可操作建议。
 - **修复下载卡 1B/s**：下载器超时只覆盖连接 + 响应头，body 流挂起时永远等待不切源。现给 4 处响应流加 30 秒停滞超时（按事件间隔计时），卡死源自动失败并切换下一镜像。
-- 全量 **1704 / 1704** 测试通过，静态分析 0 error。
+- **披风进游戏仍不显示的两处渲染层拦截**：① Minecraft 1.20.5+ 的皮肤部件开关 `options.txt modelPart_cape:false` 时，CSL 加载了贴图但第三人称完全不渲染——带披风启动前自动设为 true；② 沉浸战斗等整合包的 Epic Fight 开启 `enable_cosmetics` 时，其 `PatchedCapeLayer` 会整层跳过原版 `CapeLayer`，CSL 下发的披风被吞掉——带披风启动前自动关闭该开关。两处都幂等写入、首次改动留 `.mcworkshop.capebak`。
+- **披风辨识度**：5 张素披风补金色徽记，徽记从 5 行放大到 7 行；皮肤卡片加「🪄 披风」标识。
+- 全量 **1710 / 1710** 测试通过，静态分析 0 error。
 
 ## v1.6.9（2026-12-01）
 
