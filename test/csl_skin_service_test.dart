@@ -177,4 +177,31 @@ void main() {
     expect(disableEpicFightCosmetics(tmp.path), isFalse);
     expect(config.readAsStringSync(), 'enable_cosmetics = false\n');
   });
+
+  test('Epic Fight 无空格写法也能关闭，注释行不动', () {
+    final configDir = Directory('${tmp.path}${Platform.pathSeparator}config');
+    configDir.createSync(recursive: true);
+    final config = File('${configDir.path}${Platform.pathSeparator}epicfight-client.toml');
+    config.writeAsStringSync(
+      '# enable_cosmetics = true\r\n\tenable_cosmetics=true\r\n\tenable_pov_action=false\r\n',
+    );
+    expect(disableEpicFightCosmetics(tmp.path), isTrue);
+    final text = config.readAsStringSync();
+    expect(text, contains('# enable_cosmetics = true'));
+    expect(text, contains('enable_cosmetics=false'));
+    expect(text, isNot(contains('\tenable_cosmetics=true')));
+    expect(text, contains('enable_pov_action=false'));
+    expect(text, contains('\r\n'));
+  });
+
+  test('Epic Fight 配置在版本隔离的上一级目录也能命中', () {
+    final gameDir = Directory('${tmp.path}${Platform.pathSeparator}versions${Platform.pathSeparator}Immersive Fight 4.1');
+    gameDir.createSync(recursive: true);
+    final configDir = Directory('${tmp.path}${Platform.pathSeparator}config');
+    configDir.createSync(recursive: true);
+    final config = File('${configDir.path}${Platform.pathSeparator}epicfight-client.toml');
+    config.writeAsStringSync('enable_cosmetics = true\n');
+    expect(disableEpicFightCosmetics(gameDir.path), isTrue);
+    expect(config.readAsStringSync(), contains('enable_cosmetics = false'));
+  });
 }

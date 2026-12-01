@@ -117,34 +117,57 @@ bool ensureCapeModelPartEnabled(String gameDir) {
 /// Epic Fight 的 `PatchedCapeLayer` 在 `enable_cosmetics = true` 时走自己的
 /// 布料模拟披风（只显示它化妆品界面里选的披风），完全跳过原版 `CapeLayer`；
 /// CSL/离线皮肤服务下发的 CAPE 走的正是原版路径，因此被整层吞掉。设为
-/// `false` 后才回落到原版披风渲染。配置在 `<gameDir>/config/epicfight-client.toml`。
-/// 没装 Epic Fight / 找不到配置 / 已经是 false 都返回 false（无需处理）。
+/// `false` 后才回落到原版披风渲染。配置通常在 `<gameDir>/config/epicfight-client.toml`，
+/// 版本隔离时也可能在整合包根目录，因此向上找两级。兼容 `= true` / `=true` 等
+/// TOML 写法，跳过注释行。没装 Epic Fight / 找不到配置 / 已是 false 都返回 false。
 bool disableEpicFightCosmetics(String gameDir) {
   if (gameDir.isEmpty) return false;
   final sep = Platform.pathSeparator;
-  final config = File('$gameDir${sep}config${sep}epicfight-client.toml');
-  if (!config.existsSync()) return false;
-  String original;
-  try {
-    original = config.readAsStringSync();
-  } catch (_) {
-    return false;
-  }
-  // TOML 里是 `enable_cosmetics = true`（等号带空格），大小写固定。
-  if (!original.contains('enable_cosmetics = true')) return false;
-  final updated = original.replaceAll('enable_cosmetics = true', 'enable_cosmetics = false');
-  final backup = File('${config.path}.mcworkshop.capebak');
-  if (!backup.existsSync()) {
+  final regex = RegExp(r'^(\s*enable_cosmetics\s*=\s*)true(\s*(?:#.*)?)$');
+  var dir = Directory(gameDir);
+  for (var i = 0; i < 3; i++) {
+    if (!dir.existsSync()) return false;
+    final config = File('${dir.path}${sep}config${sep}epicfight-client.toml');
+    if (!config.existsSync()) {
+      final parent = dir.parent;
+      if (parent.path == dir.path) return false;
+      dir = parent;
+      continue;
+    }
+    String original;
     try {
-      backup.writeAsStringSync(original, flush: true);
-    } catch (_) {}
+      original = config.readAsStringSync();
+    } catch (_) {
+      return false;
+    }
+    final eol = original.contains('\r\n') ? '\r\n' : '\n';
+    final lines = original.split(eol);
+    var changed = false;
+    for (var j = 0; j < lines.length; j++) {
+      if (lines[j].trimLeft().startsWith('#')) continue;
+      final match = regex.firstMatch(lines[j]);
+      if (match == null) continue;
+      lines[j] = '${match.group(1)}false${match.group(2) ?? ''}';
+      changed = true;
+    }
+    if (!changed) return false;
+
+    final backup = File('${config.path}.mcworkshop.capebak');
+    if (!backup.existsSync()) {
+      try {
+        backup.writeAsStringSync(original, flush: true);
+      } catch (_) {}
+    }
+    var updated = lines.join(eol);
+    if (original.endsWith(eol)) updated += eol;
+    try {
+      config.writeAsStringSync(updated, flush: true);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
-  try {
-    config.writeAsStringSync(updated, flush: true);
-    return true;
-  } catch (_) {
-    return false;
-  }
+  return false;
 }
 
 /// 在 [gameDir] 及其两级父目录内找 CustomSkinLoader.json。
