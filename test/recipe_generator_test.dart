@@ -260,7 +260,7 @@ void main() {
   test('披风规则按用户描述启用，不再限定知名角色', () {
     expect(
       kRecipeGenSystem,
-      contains('mentions a cape, cloak, mantle or back garment'),
+      contains('explicitly names a cape, cloak, mantle or back garment'),
     );
     expect(kRecipeGenSystem, contains('ORIGINAL characters'));
     expect(kRecipeGenSystem, isNot(contains('only for characters canonically')));
@@ -477,6 +477,61 @@ void main() {
       );
     });
 
+    test('模型已启用但描述明说不要披风时强制关闭（否定优先于肯定词）', () {
+      final r = parseRecipeResponse('''{
+        "palette": {"accent": "#C4182C"},
+        "cape": {"enabled": true, "base": "accent", "style": "emblem"}
+      }''');
+      // 中文「不要披风」字面含「披风」，否定必须先判，否则会被当成肯定词。
+      final cn = ensureCapeFromDescription(r, '火焰战士，暗红色铠甲，不要披风');
+      expect(cn.cape.enabled, isFalse);
+      final en = ensureCapeFromDescription(r, 'flame warrior, NO cape, no cloak');
+      expect(en.cape.enabled, isFalse);
+      expect(r.cape.enabled, isTrue); // 不改原对象
+    });
+
+    test('紫袍 / 长袍 / robe 等袍类描述也强制补披风', () {
+      final r = parseRecipeResponse('{"palette": {"accent": "#6A3D9A"}}');
+      expect(
+        ensureCapeFromDescription(r, '紫袍老巫师，尖顶帽，星空图案袍角').cape.enabled,
+        isTrue,
+      );
+      expect(
+        ensureCapeFromDescription(r, '星辉祭司，深紫色长袍，银紫色长发').cape.enabled,
+        isTrue,
+      );
+      expect(
+        ensureCapeFromDescription(r, 'an old wizard in a purple robe').cape.enabled,
+        isTrue,
+      );
+    });
+
+    test('未点名花纹时清空模型自行脑补的图案', () {
+      final r = parseRecipeResponse('''{
+        "palette": {"base": "#8FA88B"},
+        "body": {"base": "base", "pattern": "dots", "patternColor": "dark"}
+      }''');
+      final out = ensurePatternFromDescription(
+        r,
+        '僵尸，灰绿色皮肤，破烂的深色衣服，衣襟有污渍',
+      );
+      expect(out.body.pattern, 'none');
+      expect(out.body.patternColor, 'none');
+      // 点名了花纹或近似词时保留，不误伤「龙鳞甲」「熔岩纹路」。
+      final named = parseRecipeResponse('''{
+        "palette": {"base": "#8B2E2E"},
+        "body": {"base": "base", "pattern": "diamond", "patternColor": "dark"}
+      }''');
+      expect(
+        ensurePatternFromDescription(named, '龙骑士，暗红龙鳞甲').body.pattern,
+        'diamond',
+      );
+      expect(
+        ensurePatternFromDescription(named, '火焰战士，熔岩纹路').body.pattern,
+        'diamond',
+      );
+    });
+
     test('模型已启用披风时原样保留，不覆盖配色', () {
       final r = parseRecipeResponse('''{
         "palette": {"accent": "#2B5FC8"},
@@ -545,7 +600,8 @@ void main() {
     // 精简版确实更短，且保留 schema 与披风规则。
     expect(kRecipeGenSystemLite.length, lessThan(kRecipeGenSystem.length));
     expect(kRecipeGenSystemLite, contains('"cape"'));
-    expect(kRecipeGenSystemLite, contains('cape.enabled true'));
+    expect(kRecipeGenSystemLite, contains('cape.enabled = true ONLY'));
+    expect(kRecipeGenSystemLite, contains('forces false'));
     expect(kRecipeGenSystemLite, isNot(contains('Superman')));
   });
 

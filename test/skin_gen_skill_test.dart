@@ -41,11 +41,11 @@ void main() {
     expect(plan.mode, SkinCraftMode.figure);
   });
 
-  test('v9 技能标识与十块方法论汇总', () {
-    expect(SkinGenSkill.version, 'v9');
-    expect(SkinGenSkill.id, 'mc_skin_figure_v9');
-    expect(SkinGenSkill.description, contains('v9'));
-    expect(SkinGenSkill.description, contains('披风按描述启用'));
+  test('v9.1 技能标识与十块方法论汇总', () {
+    expect(SkinGenSkill.version, 'v9.1');
+    expect(SkinGenSkill.id, 'mc_skin_figure_v9.1');
+    expect(SkinGenSkill.description, contains('v9.1'));
+    expect(SkinGenSkill.description, contains('披风按描述双向判定'));
     expect(SkinGenSkill.methodology.map((s) => s.title).toList(), [
       '生成链路',
       '皮肤生效',
@@ -93,7 +93,9 @@ void main() {
     expect(allPoints, contains('skinShade'));
     expect(allPoints, contains('jaw=skinShade'));
     expect(allPoints, contains('八项接缝至少填六项'));
-    expect(allPoints, contains('输出前七项自检'));
+    expect(allPoints, contains('输出前八项自检'));
+    expect(allPoints, contains('披风双向判定'));
+    expect(allPoints, contains('未点名花纹→本地兜底清空图案'));
     expect(SkinGenSkill.description, contains('点名奥特曼'));
     expect(SkinGenSkill.phases.map((p) => p.label).toList(), [
       '扩写角色描述',

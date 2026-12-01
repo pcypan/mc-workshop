@@ -330,6 +330,12 @@ const String kPromptExpandSystem =
     '- Keep EVERY specific accessory, marking, pattern or color the user named '
     '(e.g. a mechanical arm, a single eye, a scar, a particular emblem) '
     'word-for-word; never generalize them into generic costume words.\n'
+    '- Preserve EVERY explicit NEGATIVE the user stated. If the user says '
+    '"no cape", "without a cape", "不要披风", "没有披风" or similar, write '
+    'that prohibition into the expanded English description verbatim as '
+    '"NO cape — explicitly no cape or cloak". Negations are never upgraded '
+    'into a positive accessory, even if the character archetype usually has '
+    'one. Conversely, do NOT invent a cape the user never mentioned.\n'
     '- Respect the requested body type if stated.';
 
 /// 扩写运行时配置。

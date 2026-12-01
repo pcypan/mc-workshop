@@ -19,6 +19,7 @@ import '../core/api_key_store.dart';
 import '../core/image_api.dart';
 import '../core/prompt_expander.dart';
 import '../core/recipe_generator.dart';
+import '../core/skin_recipe.dart';
 import '../core/skin_prompt.dart';
 import '../launcher/pixel_skin_painter.dart';
 import '../launcher/skin_craft_service.dart';
@@ -29,6 +30,28 @@ import 'skin_tutorial.dart';
 import 'theme.dart';
 
 enum _Source { image, ai }
+
+/// 一次生成结果。历史、重试、微调共用同一份数据，切换时按配方重绘即可。
+class _CraftResult {
+  _CraftResult({
+    required this.recipe,
+    required this.png,
+    required this.capePng,
+    required this.prompt,
+    required this.gender,
+    this.label = '生成',
+  });
+
+  final SkinRecipe recipe;
+  final Uint8List png;
+  final Uint8List? capePng;
+  final String prompt; // 实际送给配方模型的文本（扩写后或原输入）
+  final CharacterGender gender;
+  final String label; // '生成' / '重试' / '微调'
+
+  DateTime get at => _at;
+  final DateTime _at = DateTime.now();
+}
 
 class SkinCraftPage extends StatefulWidget {
   const SkinCraftPage({
@@ -63,6 +86,11 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   final TextEditingController _promptCtrl = TextEditingController();
   bool _busy = false;
   String _status = '';
+
+  // 生成历史：每次成功生成/重试/微调都留一份，可回溯、可切换、可再次微调。
+  final List<_CraftResult> _history = <_CraftResult>[];
+  int _historyIndex = -1;
+  String _lastPrompt = ''; // 最近一次实际送模型的文本，重试时复用（不再扩写扣费）
 
   // AI 自动扩写：短输入/中文角色名先让文本模型补成完整英文角色形象。
   bool _autoExpand = true;
@@ -300,9 +328,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           if (mounted) setState(() => _expandedPrompt = expanded);
           widget.onLog('角色描述已扩写：$expanded');
         } catch (e) {
-          widget.onWarn('扩写失败，已用原提示词继续生成：$e');
+          // 扩写失败不再直接降级文生图：原输入往往足以让配方模型工作。
+          widget.onWarn('扩写失败，改用原提示词直接生成配方：$e');
+          sourceText = input;
         }
       }
+      _lastPrompt = sourceText;
       final recipe = await generateRecipe(
         cfg,
         sourceText,
@@ -310,27 +341,30 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         slim: slim,
       );
       if (!mounted) return;
-      _advanceProgress(0.55, '配方已生成，${SkinGenSkill.phases[2].label}…');
-      widget.onLog('皮肤配方：${recipe.name}（${recipe.palette.length} 色调色板）');
-      final png = await paintPixelSkin(recipe);
-      if (!mounted) return;
-      await _applySkinPng(png);
-      if (_skinPng == null) {
-        _clearProgress();
-        return;
-      }
-      // 角色带披风时按配方画 64×32 披风贴图，随皮肤一起保存、下发。
-      if (recipe.cape.enabled) {
-        _advanceProgress(0.75, '角色带披风，正在绘制 64×32 披风贴图…');
-        final capePng = await paintCape(recipe);
-        if (mounted) setState(() => _capePng = capePng);
-        widget.onLog('已为该角色生成披风（${recipe.cape.style}），进游戏自动穿戴。');
-      }
-      _advanceProgress(1, '生成完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型');
-      widget.onLog('${recipe.name} 按 UV 精确绘制完成，硬边色块可直接进游戏。');
+      await _finishRecipe(recipe, slim, label: '生成');
     } on RecipeGenException catch (e) {
-      // 配方失败：降级回旧文生图流程，不让用户卡住。
-      widget.onWarn('配方生成失败（${e.message}），已改用图像模型出图。');
+      // 配方失败先用原输入重试一次：扩写后的文本可能丢了否定词或过于冗长。
+      // 仍失败才降级回旧文生图流程，不让用户卡住。
+      if (_lastPrompt.isNotEmpty && _lastPrompt != _promptCtrl.text.trim()) {
+        widget.onWarn('配方生成失败（${e.message}），用原输入重试一次…');
+        _advanceProgress(0.12, '配方失败，原输入重试…');
+        try {
+          final retried = await generateRecipe(
+            cfg,
+            _promptCtrl.text.trim(),
+            model: _expandModel,
+            slim: _gender == CharacterGender.female,
+          );
+          if (!mounted) return;
+          _lastPrompt = _promptCtrl.text.trim();
+          await _finishRecipe(retried, _gender == CharacterGender.female, label: '生成');
+          return;
+        } catch (e2) {
+          widget.onWarn('原输入重试仍失败（$e2），改用图像模型出图。');
+        }
+      } else {
+        widget.onWarn('配方生成失败（${e.message}），已改用图像模型出图。');
+      }
       _advanceProgress(0.12, '配方失败，改用图像模型…');
       await _generateFallbackImage(cfg, sourceText, slim, needExpand: false);
     } catch (e) {
@@ -414,6 +448,134 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   String get provider => _preset?.label ?? _provider;
 
   // ===== 共用：应用贴图 / 保存 =====
+
+  /// 配方 → 皮肤/披风 PNG → 写入历史并展示。生成、重试、微调共用这条出口。
+  Future<_CraftResult> _finishRecipe(
+    SkinRecipe recipe,
+    bool slim, {
+    required String label,
+  }) async {
+    _advanceProgress(0.55, '配方已生成，${SkinGenSkill.phases[2].label}…');
+    widget.onLog('皮肤配方：${recipe.name}（${recipe.palette.length} 色调色板）');
+    final png = await paintPixelSkin(recipe);
+    Uint8List? capePng;
+    if (recipe.cape.enabled) {
+      _advanceProgress(0.75, '角色带披风，正在绘制 64×32 披风贴图…');
+      capePng = await paintCape(recipe);
+      widget.onLog('已为该角色生成披风（${recipe.cape.style}），进游戏自动穿戴。');
+    }
+    if (!mounted) {
+      return _CraftResult(
+        recipe: recipe,
+        png: png,
+        capePng: capePng,
+        prompt: _lastPrompt,
+        gender: _gender,
+        label: label,
+      );
+    }
+    final result = _CraftResult(
+      recipe: recipe,
+      png: png,
+      capePng: capePng,
+      prompt: _lastPrompt,
+      gender: _gender,
+      label: label,
+    );
+    setState(() {
+      _history.add(result);
+      _historyIndex = _history.length - 1;
+      _skinPng = png;
+      _capePng = capePng;
+      _skinCacheKey = 'skin_craft_${DateTime.now().microsecondsSinceEpoch}';
+      _aiImage = null; // 切回配方路线，避免误走图片预览文案
+      _status = '${result.label}完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型';
+    });
+    _advanceProgress(1, '生成完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型');
+    widget.onLog('${recipe.name} 按 UV 精确绘制完成，硬边色块可直接进游戏。');
+    return result;
+  }
+
+  /// 换一批：复用已扩写的提示词重新出配方，不再重复扩写扣费。
+  Future<void> _regenerate() async {
+    final cfg = _aiConfig;
+    if (!cfg.configured) {
+      widget.onWarn('请先填写 API Key 和接口地址（下方「API 设置」）。');
+      return;
+    }
+    final prompt = _lastPrompt.isNotEmpty
+        ? _lastPrompt
+        : _promptCtrl.text.trim();
+    if (prompt.isEmpty) {
+      widget.onWarn('请先输入角色名或提示词。');
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _expandedPrompt = '';
+    });
+    _beginProgress('内置技能 ${SkinGenSkill.name} ${SkinGenSkill.version} 重新设计…');
+    try {
+      final slim = _gender == CharacterGender.female;
+      // 重试直接用上次送模型的文本（含扩写结果），省一次扩写调用。
+      final recipe = await generateRecipe(
+        cfg,
+        prompt,
+        model: _expandModel,
+        slim: slim,
+      );
+      if (!mounted) return;
+      await _finishRecipe(recipe, slim, label: '重试');
+    } catch (e) {
+      _clearProgress();
+      widget.onWarn('重试失败：$e（上次结果已保留）');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 切换到历史中的某一次结果：按配方重绘保证 PNG 与配方一致。
+  Future<void> _applyResult(int index) async {
+    if (index < 0 || index >= _history.length || _busy) return;
+    final r = _history[index];
+    setState(() {
+      _historyIndex = index;
+      _busy = true;
+    });
+    try {
+      final png = r.png; // 历史里已存原图，避免每次切换重绘开销
+      if (!mounted) return;
+      setState(() {
+        _skinPng = png;
+        _capePng = r.capePng;
+        _skinCacheKey = 'skin_craft_${DateTime.now().microsecondsSinceEpoch}';
+        _aiImage = null;
+        _status = '已回溯第 ${index + 1} 次结果（${r.label}）';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 配方微调：修改调色板色键后本地重绘，不调用模型、不产生费用。
+  Future<void> _tunePalette(Map<String, String> overrides) async {
+    if (_historyIndex < 0 || _historyIndex >= _history.length) return;
+    setState(() => _busy = true);
+    try {
+      final current = _history[_historyIndex];
+      final json = current.recipe.toJson();
+      final palette = Map<String, String>.from(json['palette'] as Map);
+      palette.addAll(overrides);
+      json['palette'] = palette;
+      final tuned = SkinRecipe.fromJson(json);
+      final slim = current.gender == CharacterGender.female;
+      await _finishRecipe(tuned, slim, label: '微调');
+    } catch (e) {
+      widget.onWarn('微调失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _applySkinPng(Uint8List png) async {
     if (!mounted) return;
@@ -829,11 +991,22 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             minimumSize: const Size(double.infinity, 44),
           ),
         ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          key: const Key('skin_ai_regenerate'),
+          onPressed: _busy || _lastPrompt.isEmpty ? null : _regenerate,
+          icon: const Icon(Icons.refresh, size: 16),
+          label: const Text('换一批（复用提示词，不再扩写扣费）'),
+          style: OutlinedButton.styleFrom(
+            minimumSize: const Size(double.infinity, 40),
+          ),
+        ),
         if (_genStage.isNotEmpty) _buildProgress(c),
         if (_aiImage != null || _skinPng != null) ...[
           const SizedBox(height: 20),
           _sectionLabel(c, Icons.visibility_outlined, '生成预览'),
           const SizedBox(height: 10),
+          if (_history.isNotEmpty) _buildHistory(c),
           _buildPreview(c),
           if (_aiImage != null)
             Padding(
@@ -1258,6 +1431,156 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               },
       ),
     );
+  }
+
+  /// 生成历史：横向缩略图，点选即回溯；「微调配色」走本地重绘不扣费。
+  Widget _buildHistory(McColors c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.history, size: 14, color: c.muted),
+            const SizedBox(width: 6),
+            Text(
+              '生成历史（${_history.length} 次）',
+              style: TextStyle(fontSize: 11, color: c.muted),
+            ),
+            const Spacer(),
+            TextButton.icon(
+              key: const Key('skin_ai_tune'),
+              onPressed: _busy || _historyIndex < 0
+                  ? null
+                  : () => _showTuneDialog(c),
+              icon: const Icon(Icons.palette_outlined, size: 14),
+              label: const Text('微调配色'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 72,
+          child: ListView.builder(
+            key: const Key('skin_ai_history'),
+            scrollDirection: Axis.horizontal,
+            itemCount: _history.length,
+            itemBuilder: (context, i) {
+              final r = _history[i];
+              final selected = i == _historyIndex;
+              return GestureDetector(
+                key: Key('skin_ai_history_$i'),
+                onTap: _busy ? null : () => _applyResult(i),
+                child: Container(
+                  width: 64,
+                  margin: const EdgeInsets.only(right: 8),
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    color: c.card2,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: selected ? c.grass : c.line2,
+                      width: selected ? 2 : 1,
+                    ),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: Image.memory(
+                      r.png,
+                      fit: BoxFit.contain,
+                      filterQuality: FilterQuality.none,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '点缩略图可回溯任意一次结果；换一批与微调都会追加新记录，不覆盖旧图。',
+          style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+        ),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
+
+  /// 配色微调弹窗：列出当前配方全部色键，改 hex 后本地重绘。
+  Future<void> _showTuneDialog(McColors c) async {
+    final result = _history[_historyIndex];
+    final palette = Map<String, String>.from(result.recipe.palette);
+    final controllers = <String, TextEditingController>{
+      for (final entry in palette.entries)
+        entry.key: TextEditingController(text: entry.value),
+    };
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('微调配色（本地重绘，不扣费）'),
+        content: SizedBox(
+          width: 420,
+          height: 420,
+          child: ListView(
+            children: [
+              Text(
+                '当前配方：${result.recipe.name}。改颜色后点保存立即重绘，'
+                '原结果保留在历史里。',
+                style: TextStyle(fontSize: 12, color: c.muted, height: 1.4),
+              ),
+              const SizedBox(height: 10),
+              for (final entry in palette.entries)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 110,
+                        child: Text(
+                          entry.key,
+                          style: TextStyle(fontSize: 12, color: c.text),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: controllers[entry.key],
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const Key('skin_ai_tune_save'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('保存并重绘'),
+          ),
+        ],
+      ),
+    );
+    for (final ctrl in controllers.values) {
+      ctrl.dispose();
+    }
+    if (ok != true || !mounted) return;
+    final overrides = <String, String>{};
+    for (final entry in controllers.entries) {
+      final v = entry.value.text.trim();
+      if (v.isNotEmpty && v != palette[entry.key]) overrides[entry.key] = v;
+    }
+    if (overrides.isEmpty) return;
+    await _tunePalette(overrides);
   }
 
   /// 与皮肤库大图预览（showSkinPreviewDialog）共用同一套 SkinFigure 渲染，

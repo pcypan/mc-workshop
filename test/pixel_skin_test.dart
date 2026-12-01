@@ -255,6 +255,32 @@ Here is the skin recipe:
       expect(hex(24, 25), '#C8CCD4');
     });
 
+    test('外层衣物有侧片与下摆明暗，不再是死板纯色块', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"base":"#C8CCD4"},
+        "outer": {"hat":"none","jacket":"base"}
+      }
+      ''');
+      final png = await paintPixelSkin(r);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      int lum(int x, int y) {
+        final i = (y * 64 + x) * 4;
+        return (px[i] + px[i + 1] + px[i + 2]) ~/ 3;
+      }
+
+      // 身外层：正面中部最亮，左右侧面压暗一阶，正背下摆再暗一阶。
+      final front = lum(24, 40); // 正面 y=36..47 的中部
+      final side = lum(17, 40); // 右侧面 x=16..19
+      final hem = lum(24, 46); // 正面最后两行
+      expect(front, greaterThan(200)); // #C8CCD4 的 RGB 均值≈205
+      expect(side, lessThan(front));
+      expect(hem, lessThan(side));
+    });
+
     test('眼镜按外层头 UV 落位，镜片中心透明露出眼睛', () async {
       final r = parseRecipeResponse('''
       {

@@ -167,13 +167,19 @@ const String kRecipeGenSystem =
     'eyes show through.\n'
     '  * cuffs: color for a distinct wrist band/sleeve cuff; otherwise "none".\n'
     '- CAPE is a SEPARATE 64x32 texture, not part of the skin UV. Set '
-    '"cape.enabled": true whenever the user description mentions a cape, '
+    '"cape.enabled": true ONLY when the description explicitly names a cape, '
     'cloak, mantle or back garment — this applies to ORIGINAL characters '
-    'too, not only famous ones. Set it false ONLY when the user did not '
-    'describe any cape. Examples of described capes: "red cape", "flowing '
-    'crimson cape from the shoulders", "wizard cloak". The cape is rendered '
-    'behind the player; "base" is the main color, "trim" the edge, "emblem" '
-    'a centered back symbol, "style" plain/border/emblem.\n'
+    'too, not only famous ones. Examples: "red cape", "flowing crimson cape '
+    'from the shoulders", "wizard cloak". NEVER infer a cape from the '
+    'character name or archetype: ninja, knight, wizard, pirate and samurai '
+    'do NOT get a cape unless a cape is actually written in the description.\n'
+    '- CAPE NEGATION IS ABSOLUTE: if the description says "no cape", '
+    '"without a cape", "no cloak", "不要披风", "别加披风" or any equivalent, '
+    '"cape.enabled" MUST be false — even when the archetype usually wears '
+    'one, and even when an expanded description added cape words. When no '
+    'cape is mentioned at all, also use false. The cape is rendered behind '
+    'the player; "base" is the main color, "trim" the edge, "emblem" a '
+    'centered back symbol, "style" plain/border/emblem.\n'
     '- BACK of the outfit MUST be designed: if the user described back '
     'details (cape, emblem, hood, long hair, backpack), put them into the '
     'outer layer or cape fields instead of dropping them.\n'
@@ -188,8 +194,10 @@ const String kRecipeGenSystem =
     'filled; (4) hair/hood/helmet characters have outer.hat set with the '
     'right hatStyle; (5) visible faces have brow+mouth, masked faces use '
     'visor; (6) all patterns "none" unless the user explicitly named a '
-    'print; (7) every color field references a key that exists in palette. '
-    'If any check fails, fix the JSON before output.\n'
+    'print; (7) every color field references a key that exists in palette; '
+    '(8) cape.enabled matches the text: explicit negation = false, no '
+    'mention = false, only a written cape/cloak = true, never inferred from '
+    'the character type. If any check fails, fix the JSON before output.\n'
     '- Respect body type if stated (slim = narrower, but the JSON is the same).';
 
 /// 弱模型精简版配方提示词：保留完整 schema 与核心规则，砍掉冗长示例。
@@ -247,12 +255,15 @@ const String kRecipeGenSystemLite =
     'purple or gold unless described.\n'
     '- Include the accessories the user named (cape/hat/glasses/emblem); use '
     '"none" only for parts truly not worn. Keep it flat and blocky.\n'
-    '- Set cape.enabled true whenever a cape, cloak or mantle is described.\n'
+    '- cape.enabled = true ONLY when a cape/cloak/mantle is explicitly '
+    'described; "no cape"/"不要披风"/"without a cape" forces false; no '
+    'mention = false. Never infer a cape from the character type.\n'
     '- Named characters use their canonical colors; original characters use only '
     'the described colors.\n'
     '- SELF-CHECK silently before output: clothing bases set, 4-step grayscale '
     'ladder, 6+ seams filled, outer.hat for hair/helmet, brow+mouth for visible '
-    'faces, patterns none unless named, every color key defined.';
+    'faces, patterns none unless named, every color key defined, cape matches '
+    'text (negation and silence both mean false).';
 
 /// 配方生成异常。
 class RecipeGenException implements Exception {
@@ -608,10 +619,34 @@ const List<String> _capeKeywords = [
   'cloak',
   'mantle',
   'shawl',
+  'robe',
+  'gown',
   '披风',
   '斗篷',
   '披肩',
   '风衣',
+  '长袍',
+  '袍角',
+  '袍子',
+];
+
+/// 明确拒绝披风的说法（中英文）。命中即强制关闭，优先于任何肯定关键词。
+/// 注意「不要披风」里也含「披风」，所以否定判定必须先于肯定判定。
+const List<String> _capeNegationKeywords = [
+  'no cape',
+  'without a cape',
+  'without cape',
+  'no cloak',
+  'without a cloak',
+  'not wearing a cape',
+  '不要披风',
+  '别加披风',
+  '不带披风',
+  '没有披风',
+  '无披风',
+  '不要斗篷',
+  '不带斗篷',
+  '没有斗篷',
 ];
 
 /// 披风颜色词 → #RRGGBB。用于模型漏写 cape 时按描述补一个合理主色，
@@ -635,25 +670,31 @@ const Map<String, String> _capeColorWords = {
   'emerald': '#2E8B57',
 };
 
-/// 用角色描述兜底判定披风。
+/// 用角色描述双向兜底判定披风。
 ///
-/// 根因：cape 是配方 JSON 的最后一个字段，模型经常漏写、写成 false、或
-/// 在 max_tokens 处被截断。此前代码 100% 信任模型的 cape.enabled，一旦
-/// 漏写就静默丢掉披风——扩写里明明写了 crimson cape，游戏里却没有。
-/// 这里改成：描述里出现披风关键词而模型没启用时，强制补上披风，并按
-/// 描述里的颜色词给它一个可辨识的主色。已经启用的配方原样保留。
+/// 根因一：cape 是配方 JSON 的最后一个字段，模型经常漏写、写成 false、或
+/// 在 max_tokens 处被截断——扩写里明明写了 crimson cape，游戏里却没有。
+/// 根因二：反过来模型也会凭角色原型脑补披风（忍者/火焰战士），用户明写
+/// 「不要披风」照样输出 true。纯提示词约束实测 20 条仍有 3 条偏差，所以
+/// 在解析层做确定性兜底：
+///   1. 描述含明确否定 → 强制关闭（优先于一切肯定词）；
+///   2. 描述含披风/袍类关键词 → 强制开启并按颜色词补主色；
+///   3. 其余情况信任模型输出。
 SkinRecipe ensureCapeFromDescription(SkinRecipe r, String description) {
-  if (r.cape.enabled) return r;
   final text = description.toLowerCase();
+
+  // 否定优先：含「不要披风」也含「披风」，必须先判否定再判肯定。
+  if (_capeNegationKeywords.any(text.contains)) {
+    if (!r.cape.enabled) return r;
+    final json = r.toJson();
+    final cape = Map<String, dynamic>.from(json['cape'] as Map)
+      ..['enabled'] = false;
+    json['cape'] = cape;
+    return SkinRecipe.fromJson(json);
+  }
+
+  if (r.cape.enabled) return r;
   if (!_capeKeywords.any(text.contains)) return r;
-  // 明确说「没有披风」时不兜底，尊重描述。
-  final hasNegation = text.contains('no cape') ||
-      text.contains('without a cape') ||
-      text.contains('without cape') ||
-      text.contains('没有披风') ||
-      text.contains('不带披风') ||
-      text.contains('无披风');
-  if (hasNegation) return r;
 
   final json = r.toJson();
   final palette = Map<String, String>.from(json['palette'] as Map);
@@ -697,6 +738,59 @@ SkinRecipe ensureCapeFromDescription(SkinRecipe r, String description) {
 
   json['palette'] = palette;
   json['cape'] = cape;
+  return SkinRecipe.fromJson(json);
+}
+
+/// 花纹关键词：用户点名这些词时才允许 body/arms/legs 带图案。
+/// v9 铁律是「纹样默认全关，只有点名花纹才叠」，但模型偶尔会凭职业脑补
+/// （僵尸给波点、战士给格纹），这里在解析层做确定性兜底。
+const List<String> _patternKeywords = [
+  'plaid',
+  'checker',
+  'checkered',
+  'stripe',
+  'striped',
+  'dots',
+  'polka',
+  'diamond',
+  'scale',
+  'scales',
+  'pattern',
+  'ornament',
+  '格纹',
+  '格子',
+  '条纹',
+  '棋盘',
+  '波点',
+  '圆点',
+  '鳞片',
+  '鳞纹',
+  '鳞甲',
+  '龙鳞',
+  '菱形',
+  '花纹',
+  '图案',
+  '纹路',
+  '带星星',
+  '星星装饰',
+  '印花',
+];
+
+/// 描述没点名任何花纹时，强制清空模型自行脑补的图案。
+/// 只在完全没有花纹关键词时动手，避免误伤「龙鳞甲」「熔岩纹路」这类点名。
+SkinRecipe ensurePatternFromDescription(SkinRecipe r, String description) {
+  final text = description.toLowerCase();
+  if (_patternKeywords.any(text.contains)) return r;
+  final hasPattern = r.body.pattern != 'none' ||
+      r.arms.pattern != 'none' ||
+      r.legs.pattern != 'none';
+  if (!hasPattern) return r;
+  final json = r.toJson();
+  for (final part in ['body', 'arms', 'legs']) {
+    final map = json[part] as Map<String, dynamic>;
+    map['pattern'] = 'none';
+    map['patternColor'] = 'none';
+  }
   return SkinRecipe.fromJson(json);
 }
 
@@ -809,8 +903,11 @@ Future<SkinRecipe> generateRecipe(
   }
   try {
     final recipe = ensureInnerDetail(parseRecipeResponse(content));
-    // 模型常漏写 cape（JSON 末字段被截断/省略）；用描述兜底，避免披风静默丢失。
-    return ensureCapeFromDescription(recipe, t);
+    // 确定性兜底：披风按描述双向判定，纹样未点名则清空（防模型脑补格纹）。
+    return ensureCapeFromDescription(
+      ensurePatternFromDescription(recipe, t),
+      t,
+    );
   } on FormatException catch (e) {
     throw RecipeGenException('模型返回的配方不是合法 JSON：$e');
   }

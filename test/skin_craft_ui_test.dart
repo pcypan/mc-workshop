@@ -42,6 +42,15 @@ void main() {
     expect(find.byKey(const Key('skin_ai_prompt')), findsOneWidget);
     expect(find.byKey(const Key('skin_ai_generate')), findsOneWidget);
     expect(find.text('生成皮肤'), findsOneWidget);
+    // 重试入口常驻，未生成前禁用（_lastPrompt 为空）。
+    expect(find.byKey(const Key('skin_ai_regenerate')), findsOneWidget);
+    final regen = tester.widget<OutlinedButton>(
+      find.byKey(const Key('skin_ai_regenerate')),
+    );
+    expect(regen.onPressed, isNull);
+    // 历史与微调配色只在有生成结果后出现。
+    expect(find.byKey(const Key('skin_ai_history')), findsNothing);
+    expect(find.byKey(const Key('skin_ai_tune')), findsNothing);
     // 自动扩写开关默认开；未生成时无扩写结果卡。
     expect(find.byKey(const Key('skin_ai_auto_expand')), findsOneWidget);
     // API 设置区对应 v5 流程：文本模型为主力、生图模型降级为兜底。

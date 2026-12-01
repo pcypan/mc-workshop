@@ -143,6 +143,24 @@ _OuterFaces _faces(String part) {
   return _OuterFaces(v[0], v[1], v[2], v[3], v[4]);
 }
 
+/// 画一件外层衣物：整块铺主色，左右侧面压暗一阶，正背下摆再压暗一阶。
+///
+/// 原来的 fillAll 把外层涂成一块死板纯色，远景看不出体积；模型因此也几乎
+/// 不用 jacket/sleeves/pants 三个字段（20 条基线里使用率 1/1/0）。
+/// 这里只在外层 UV 上加两阶明暗，不动落位，内层接缝仍由透明区透出来。
+void _fillGarment(PixelBuffer b, String part, ui.Color color) {
+  final f = _faces(part);
+  f.fillAll(b, color);
+  final side = PixelBuffer.darken(color, 0.78);
+  final hem = PixelBuffer.darken(color, 0.68);
+  // 左右侧面压暗一阶：和正背拉开明度，形成圆柱体积感。
+  b.fill(f.x, f.sideY, f.d, f.h, side);
+  b.fill(f.leftX, f.sideY, f.d, f.h, side);
+  // 正背下摆再压暗一阶：衣摆 / 袖口 / 裤脚的位置。
+  b.fill(f.frontX, f.sideY + f.h - 2, f.w, 2, hem);
+  b.fill(f.backX, f.sideY + f.h - 2, f.w, 2, hem);
+}
+
 /// 画外层配件。没有配件时一个像素都不写，外层保持全透明（露出内层）。
 void _drawOuter(PixelBuffer b, SkinRecipe r) {
   final o = r.outer;
@@ -187,19 +205,19 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
   // —— 夹克（身体外层）——
   final jacket = r.color(o.jacket);
   if (jacket != null && o.jacket != 'none') {
-    _faces('body').fillAll(b, jacket);
+    _fillGarment(b, 'body', jacket);
   }
 
   // —— 袖子（双臂外层）与裤腿（双腿外层）——
   final sleeves = r.color(o.sleeves);
   if (sleeves != null && o.sleeves != 'none') {
-    _faces('rightArm').fillAll(b, sleeves);
-    _faces('leftArm').fillAll(b, sleeves);
+    _fillGarment(b, 'rightArm', sleeves);
+    _fillGarment(b, 'leftArm', sleeves);
   }
   final pants = r.color(o.pants);
   if (pants != null && o.pants != 'none') {
-    _faces('rightLeg').fillAll(b, pants);
-    _faces('leftLeg').fillAll(b, pants);
+    _fillGarment(b, 'rightLeg', pants);
+    _fillGarment(b, 'leftLeg', pants);
   }
 
   // —— 眼镜（头部外层，只画镜框，镜片留空露出内层眼睛）——
