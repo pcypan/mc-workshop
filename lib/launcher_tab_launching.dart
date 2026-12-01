@@ -214,9 +214,12 @@ extension _LauncherLaunching on LauncherTabState {
             effectiveSkin: effectiveSkin,
           );
           skinApiRoot = await _skinServer!.start();
+          final capeNote = (effectiveSkin.capeBytes?.isNotEmpty ?? false)
+              ? '，披风已随皮肤下发（64×32）'
+              : '，该皮肤无披风';
           widget.onLog(effectiveSkin.isDefault
-              ? '离线皮肤已就绪：${effectiveSkin.displayName}（角色性别 ${gender.label}）'
-              : '离线皮肤已就绪：${effectiveSkin.displayName}');
+              ? '离线皮肤已就绪：${effectiveSkin.displayName}（角色性别 ${gender.label}）$capeNote'
+              : '离线皮肤已就绪：${effectiveSkin.displayName}$capeNote');
         } catch (e) {
           // 皮肤准备失败不能拦住启动：降级为无皮肤启动并明确告知。
           skinJarPath = '';

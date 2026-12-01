@@ -268,9 +268,12 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
 /// 按配方绘制一张 64×32 披风 PNG（Java 版披风纹理）。
 ///
 /// 披风模型 10×16×1，纹理只用到左上角 22×17 区域：
-/// outside (12,1) 10×16（别人看到的面）、inside (1,1) 10×16、
+/// outside (1,1) 10×16（别人从背后看到的外面）、inside (12,1) 10×16、
 /// top (1,0) 10×1、bottom (11,0) 10×1、左右各 1×16 边条。
 /// 其余像素保持全透明——这是原版披风模板的实际布局。
+///
+/// 注意：outside 是 x=1..10，不是 x=12..21。早期版本把徽记画到了 inside
+/// 面，导致别人看到的披风只有一片纯色，看起来像「披风没生效」。
 Future<Uint8List> paintCape(SkinRecipe r) async {
   final c = r.cape;
   final b = PixelBuffer(64, 32);
@@ -278,29 +281,29 @@ Future<Uint8List> paintCape(SkinRecipe r) async {
   final trim = r.color(c.trim) ?? const ui.Color(0xFF141418);
   final emblem = r.color(c.emblem);
 
-  // 两个大面（外面 + 内面）。
+  // 两个大面（outside 外面 + inside 内面）都填主色。
   for (final x0 in [1, 12]) {
     b.fill(x0, 1, 10, 16, base);
   }
-  // 四条边条。
+  // 四条边条：top(1,0) / bottom(11,0) / left(0,1) / right(11,1)。
   b.fill(1, 0, 10, 1, trim);
   b.fill(11, 0, 10, 1, trim);
   b.fill(0, 1, 1, 16, trim);
   b.fill(11, 1, 1, 16, trim);
 
-  // 图案：只画在 outside 面（x 12..21），因为只有这面别人看得见。
+  // 图案只画在 outside 面（x 1..10），这面才是别人看到的。
   if (c.style == 'border' || c.style == 'emblem') {
     for (var i = 0; i < 10; i++) {
-      b.set(12 + i, 1, trim);
-      b.set(12 + i, 16, trim);
+      b.set(1 + i, 1, trim);
+      b.set(1 + i, 16, trim);
     }
   }
   if (c.style == 'emblem' && emblem != null) {
-    // 中央 4×5 菱形徽记（超人 S 那种居中标识的抽象版）。
+    // 居中 5 行菱形徽记：outside 面 x=1..10 的中心列是 5。
     for (var row = 0; row < 5; row++) {
       final half = row == 0 || row == 4 ? 0 : (row == 1 || row == 3 ? 1 : 2);
-      for (var col = 2 - half; col <= 2 + half; col++) {
-        b.set(12 + col, 6 + row, emblem);
+      for (var col = -half; col <= half; col++) {
+        b.set(5 + col, 6 + row, emblem);
       }
     }
   }

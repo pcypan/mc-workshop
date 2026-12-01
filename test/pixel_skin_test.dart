@@ -380,7 +380,7 @@ Here is the skin recipe:
   });
 
   group('paintCape', () {
-    test('输出合法 64×32 PNG，outside 面在 (12,1)', () async {
+    test('输出合法 64×32 PNG，outside 面在 (1,1)', () async {
       final r = parseRecipeResponse('''
       {
         "palette": {"accent":"#C4182C","trim":"#141418","glow":"#3EC6FF"},
@@ -403,10 +403,10 @@ Here is the skin recipe:
             '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
       }
       int alpha(int x, int y) => px[(y * 64 + x) * 4 + 3];
-      // outside 面 (12,1) 10×16 主色。
-      expect(hex(15, 5), '#C4182C');
-      // inside 面 (1,1) 同样主色。
+      // outside 面 (1,1) 10×16 主色（别人看到的面）。
       expect(hex(5, 5), '#C4182C');
+      // inside 面 (12,1) 同样主色。
+      expect(hex(15, 5), '#C4182C');
       // 顶部边条 (1,0) 描边色。
       expect(hex(5, 0), '#141418');
       // 底部边条 (11,0) 描边色。
@@ -415,7 +415,7 @@ Here is the skin recipe:
       expect(alpha(63, 31), 0);
     });
 
-    test('emblem 样式在 outside 背面画中央徽记', () async {
+    test('emblem 样式在 outside 正面 (1..10) 画中央徽记', () async {
       final r = parseRecipeResponse('''
       {
         "palette": {"accent":"#3C6EC6","trim":"#C4182C","glow":"#FFD700"},
@@ -434,10 +434,12 @@ Here is the skin recipe:
             '${px[i + 1].toRadixString(16).padLeft(2, '0').toUpperCase()}'
             '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
       }
-      // outside 中央 (12+2,8) 附近应有金色徽记。
-      expect(hex(14, 8), '#FFD700');
-      // 徽记外 (20,12) 仍是蓝色主色（在 outside 面 12..21 / 1..16 内）。
-      expect(hex(20, 12), '#3C6EC6');
+      // outside 面 x=1..10 中心列是 5，徽记中心 (5,8) 应是金色。
+      expect(hex(5, 8), '#FFD700');
+      // 徽记外 (10,12) 仍是蓝色主色（在 outside 面 1..10 / 1..16 内）。
+      expect(hex(10, 12), '#3C6EC6');
+      // inside 面 (12..21) 不画徽记，保持纯主色。
+      expect(hex(15, 8), '#3C6EC6');
     });
   });
 }

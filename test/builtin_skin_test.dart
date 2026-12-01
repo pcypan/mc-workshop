@@ -92,6 +92,38 @@ void main() {
         .existsSync(), isTrue);
   });
 
+  test('旧库已按同 SHA 导入但缺披风时，补挂披风而不是跳过', () async {
+    final dir = await Directory.systemTemp.createTemp('builtin_cape_backfill_');
+    addTearDown(() => dir.delete(recursive: true));
+
+    final lib = SkinLibrary('${dir.path}${Platform.pathSeparator}skins');
+    await lib.load();
+    final list = await BuiltinSkinCatalog.load();
+    final lancer = list.firstWhere((s) => s.file == 'crimson-lancer.png');
+
+    // 模拟旧版本：同一张皮肤已入库，但当时清单没有 cape 字段。
+    final old = await lib.importBytes(
+      await BuiltinSkinCatalog.readPng(lancer),
+      name: lancer.name,
+      model: lancer.skinModel,
+      source: 'builtin',
+    );
+    expect(old.capeFileName, isEmpty);
+
+    final updated = await BuiltinSkinCatalog.importInto(lib, lancer);
+    expect(updated.id, old.id);
+    expect(updated.capeFileName, 'Crimson Lancer_cape.png');
+    expect(
+      File('${lib.rootDir}${Platform.pathSeparator}${updated.capeFileName}')
+          .existsSync(),
+      isTrue,
+    );
+    // 再导入一次不重复写文件、不产生副本。
+    final again = await BuiltinSkinCatalog.importInto(lib, lancer);
+    expect(again.capeFileName, updated.capeFileName);
+    expect(lib.entries.length, 1);
+  });
+
   test('内置皮肤可导入皮肤库且重复导入不产生副本', () async {
     final dir = await Directory.systemTemp.createTemp('builtin_skin_test_');
     addTearDown(() => dir.delete(recursive: true));

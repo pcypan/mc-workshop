@@ -484,6 +484,24 @@ class SkinLibrary {
     }
   }
 
+  /// 给已有条目补挂披风（升级后内置清单新增披风时用）。
+  ///
+  /// 老版本可能已把同一张皮肤导入过库，当时清单没有 cape 字段；直接按 SHA
+  /// 去重返回旧条目会永远没有披风。这里只补元数据和文件，不改皮肤本体。
+  Future<void> attachCape(String id, String capeFileName) async {
+    final e = _entries[id];
+    if (e == null || capeFileName.isEmpty) return;
+    _entries[id] = SkinEntry(
+      id: e.id,
+      name: e.name,
+      fileName: e.fileName,
+      model: e.model,
+      source: e.source,
+      capeFileName: capeFileName,
+    );
+    await _save();
+  }
+
   /// 设为当前使用；[id] 为空表示还原默认（Steve/Alex）。
   Future<void> setCurrent(String id) async {
     if (id.isNotEmpty && !_entries.containsKey(id)) {

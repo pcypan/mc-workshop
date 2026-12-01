@@ -5,6 +5,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show rootBundle;
@@ -99,7 +100,30 @@ class BuiltinSkinCatalog {
     final bytes = await readPng(skin);
     final id = skinHash(bytes);
     for (final e in lib.entries) {
-      if (e.id == id) return e;
+      if (e.id != id) continue;
+      // 老库可能已按同 SHA 导入过这张皮肤，但当时清单没有 cape 字段。
+      // 直接 return 会永远缺披风；这里补挂披风文件与元数据。
+      final capeBytes = skin.cape.isEmpty ? null : await readCape(skin);
+      if (capeBytes != null) {
+        if (e.capeFileName.isEmpty) {
+          // 老库已导入但当时清单没有 cape 字段：补挂披风。
+          final capeFileName =
+              '${e.fileName.replaceAll('.png', '')}_cape.png';
+          final capeFile =
+              File('${lib.rootDir}${Platform.pathSeparator}$capeFileName');
+          if (!capeFile.existsSync()) await capeFile.writeAsBytes(capeBytes);
+          await lib.attachCape(id, capeFileName);
+          return lib.entries.firstWhere((x) => x.id == id);
+        }
+        // 清单里的披风贴图重绘过（例如修正 UV 面）时同步更新已落盘的副本。
+        final capeFile =
+            File('${lib.rootDir}${Platform.pathSeparator}${e.capeFileName}');
+        if (!capeFile.existsSync() ||
+            !_sameBytes(await capeFile.readAsBytes(), capeBytes)) {
+          await capeFile.writeAsBytes(capeBytes);
+        }
+      }
+      return e;
     }
     final capeBytes = await readCape(skin);
     return lib.importBytes(
@@ -109,5 +133,13 @@ class BuiltinSkinCatalog {
       source: 'builtin',
       capeBytes: capeBytes,
     );
+  }
+
+  static bool _sameBytes(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 }

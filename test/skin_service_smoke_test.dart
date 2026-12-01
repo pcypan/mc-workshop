@@ -198,6 +198,69 @@ void main() {
     }
   });
 
+  test('带披风的皮肤端到端：profile 下发 CAPE.url 且纹理端点能取回披风', () async {
+    final dir = Directory.systemTemp.createTempSync('cape_e2e_');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final lib = SkinLibrary(dir.path);
+    await lib.load();
+    final skin = fakePng();
+    final cape = fakePng(w: 64, h: 32);
+    final entry = await lib.importBytes(
+      skin,
+      name: 'cape-hero',
+      capeBytes: cape,
+    );
+    await lib.setCurrent(entry.id);
+
+    final effective = resolveEffectiveSkin(
+      CharacterGender.male,
+      lib.current,
+      currentPath: lib.currentPath(),
+    );
+    expect(effective.capeBytes, isNotNull);
+    expect(effective.capeBytes, equals(cape));
+
+    final server = LocalYggdrasilServer(
+      username: 'Tester',
+      library: lib,
+      gender: CharacterGender.male,
+      effectiveSkin: effective,
+    );
+    final root = await server.start();
+    try {
+      final client = HttpClient();
+      try {
+        final req = await client.getUrl(Uri.parse(
+          '$root/sessionserver/session/minecraft/profile/${'a' * 32}',
+        ));
+        final resp = await req.close();
+        expect(resp.statusCode, 200);
+        final profile = jsonDecode(await resp.transform(utf8.decoder).join())
+            as Map<String, dynamic>;
+        final prop =
+            (profile['properties'] as List).first as Map<String, dynamic>;
+        final textures = jsonDecode(
+          utf8.decode(base64.decode(prop['value'] as String)),
+        ) as Map<String, dynamic>;
+        final capeUrl =
+            (textures['textures'] as Map)['CAPE']['url'] as String;
+        expect(capeUrl, '$root/textures/${skinHash(cape)}');
+
+        final texReq = await client.getUrl(Uri.parse(capeUrl));
+        final texResp = await texReq.close();
+        expect(texResp.statusCode, 200);
+        expect(texResp.headers.contentType?.mimeType, 'image/png');
+        final body = <int>[];
+        await texResp.forEach(body.addAll);
+        expect(body, equals(cape));
+      } finally {
+        client.close();
+      }
+    } finally {
+      await server.stop();
+    }
+  });
+
   test('buildApiRootMetadata 含 PEM 签名公钥与域名白名单', () {
     final m = jsonDecode(buildApiRootMetadata()) as Map<String, dynamic>;
     // authlib-injector 要求 PEM（带 BEGIN/END 头尾），裸 Base64 会报
