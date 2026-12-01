@@ -64,6 +64,8 @@ void main() {
     expect(allPoints, contains('user_type=mojang'));
     expect(allPoints, contains('CustomSkinLoader'));
     expect(allPoints, contains('披风'));
+    expect(allPoints, contains('outside'));
+    expect(allPoints, contains('inside'));
     expect(allPoints, contains('按供应商隔离'));
     // 新增板块：标题含自检 / 模型选择 / 增量修改，正文含弱模型与逐项核对。
     final allTitles =
