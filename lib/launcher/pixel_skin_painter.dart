@@ -84,10 +84,18 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r) async {
   final light = r.color('light') ?? const ui.Color(0xFFE4E7EC);
   final trim = r.color('trim') ?? const ui.Color(0xFF141418);
 
+  // 头 / 躯干 / 四肢必须有各自的底色：head.base 通常是肤色，body.base 才是衣服色。
+  // 曾经把 head.base 当全图兜底色传给四个绘制函数，导致配方里的 body/arms/legs
+  // .base 完全失效——角色无论穿什么都是肤色底，看起来像没穿衣服。
+  // 旧配方没写这三个字段时仍回落到 head.base，像素输出与旧版一致。
+  final bodyBase = r.color(r.body.base) ?? base;
+  final armsBase = r.color(r.arms.base) ?? base;
+  final legsBase = r.color(r.legs.base) ?? base;
+
   _drawHead(b, r, base, dark, light, trim);
-  _drawBody(b, r, base, dark, light);
-  _drawArms(b, r, base, dark, light);
-  _drawLegs(b, r, base, dark, light);
+  _drawBody(b, r, bodyBase, dark, light);
+  _drawArms(b, r, armsBase, dark, light);
+  _drawLegs(b, r, legsBase, dark, light);
   _drawOuter(b, r);
 
   return b.toPng();

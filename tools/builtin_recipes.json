@@ -1,0 +1,3656 @@
+[
+  {
+    "file": "honey-cardigan.png",
+    "name": "Honey Cardigan",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Honey Cardigan",
+      "palette": {
+        "base": "#D9A44C",
+        "dark": "#7A4C22",
+        "light": "#ECE8E0",
+        "accent": "#F3D987",
+        "accent2": "#6C8FC7",
+        "eye": "#241C18",
+        "glow": "#6C8FC7",
+        "trim": "#141418",
+        "skin": "#EFC49B",
+        "hair": "#9A642E",
+        "cloth": "#D9A44C"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "#D98B7A",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#F3D987",
+        "side": "#7A4C22",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#7A4C22",
+        "pattern": "plaid",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#7A4C22",
+        "wrist": "#6C8FC7",
+        "lower": "#7A4C22",
+        "pattern": "plaid",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#7A4C22",
+        "boot": "#7A4C22",
+        "trunks": "none",
+        "belt": "#7A4C22",
+        "pattern": "plaid",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "#7A4C22",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#F3D987"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "lavender-beanie.png",
+    "name": "Lavender Beanie",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Lavender Beanie",
+      "palette": {
+        "base": "#9A86C4",
+        "dark": "#57496F",
+        "light": "#ECE8E0",
+        "accent": "#D9C8F0",
+        "accent2": "#E8A9B8",
+        "eye": "#241C18",
+        "glow": "#E8A9B8",
+        "trim": "#141418",
+        "skin": "#F0C9A8",
+        "hair": "#6E5A8A",
+        "cloth": "#9A86C4"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "#E3A0A8",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#D9C8F0",
+        "side": "#57496F",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#57496F",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#57496F",
+        "wrist": "#E8A9B8",
+        "lower": "#57496F",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#57496F",
+        "boot": "#57496F",
+        "trunks": "none",
+        "belt": "#57496F",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#7B65A0",
+        "hatStyle": "cap",
+        "hatTrim": "#D9C8F0",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#D9C8F0"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "mint-apron.png",
+    "name": "Mint Apron",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Mint Apron",
+      "palette": {
+        "base": "#8FC2A8",
+        "dark": "#3F6655",
+        "light": "#ECE8E0",
+        "accent": "#DCEFE2",
+        "accent2": "#D98B6A",
+        "eye": "#241C18",
+        "glow": "#D98B6A",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#4A5B4F",
+        "cloth": "#8FC2A8"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "none",
+        "nose": "dark",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#DCEFE2",
+        "side": "#3F6655",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#3F6655",
+        "pattern": "hem",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#3F6655",
+        "wrist": "#D98B6A",
+        "lower": "#3F6655",
+        "pattern": "hem",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#3F6655",
+        "boot": "#3F6655",
+        "trunks": "none",
+        "belt": "#3F6655",
+        "pattern": "hem",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "#3F6655",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#DCEFE2"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "peach-pajamas.png",
+    "name": "Peach Pajamas",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Peach Pajamas",
+      "palette": {
+        "base": "#F0A9A0",
+        "dark": "#B56A66",
+        "light": "#ECE8E0",
+        "accent": "#FFE0CE",
+        "accent2": "#9CC6E8",
+        "eye": "#241C18",
+        "glow": "#9CC6E8",
+        "trim": "#141418",
+        "skin": "#F2C9A4",
+        "hair": "#A05C48",
+        "cloth": "#F0A9A0"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "#E89696",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#FFE0CE",
+        "side": "#B56A66",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#B56A66",
+        "pattern": "stripeV",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#B56A66",
+        "wrist": "#9CC6E8",
+        "lower": "#B56A66",
+        "pattern": "stripeV",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#B56A66",
+        "boot": "#B56A66",
+        "trunks": "none",
+        "belt": "#B56A66",
+        "pattern": "stripeV",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#A05C48",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#FFE0CE"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "cocoa-barista.png",
+    "name": "Cocoa Barista",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Cocoa Barista",
+      "palette": {
+        "base": "#8A6244",
+        "dark": "#4A3324",
+        "light": "#ECE8E0",
+        "accent": "#D8B48C",
+        "accent2": "#7FA88A",
+        "eye": "#241C18",
+        "glow": "#7FA88A",
+        "trim": "#141418",
+        "skin": "#D9A877",
+        "hair": "#3E2A1E",
+        "cloth": "#8A6244"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#D8B48C",
+        "side": "#4A3324",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#4A3324",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#4A3324",
+        "wrist": "#7FA88A",
+        "lower": "#4A3324",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#4A3324",
+        "boot": "#4A3324",
+        "trunks": "none",
+        "belt": "#4A3324",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#4A3324",
+        "hatStyle": "cap",
+        "hatTrim": "#D8B48C",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#D8B48C"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "sage-gardener.png",
+    "name": "Sage Gardener",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Sage Gardener",
+      "palette": {
+        "base": "#8FA37A",
+        "dark": "#4F6040",
+        "light": "#ECE8E0",
+        "accent": "#D4E3B8",
+        "accent2": "#D99A6A",
+        "eye": "#241C18",
+        "glow": "#D99A6A",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#6B7A4A",
+        "cloth": "#8FA37A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "#D99A8A",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#D4E3B8",
+        "side": "#4F6040",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#4F6040",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#4F6040",
+        "wrist": "#D99A6A",
+        "lower": "#4F6040",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#4F6040",
+        "boot": "#4F6040",
+        "trunks": "none",
+        "belt": "#4F6040",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#D4E3B8"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "rose-bookworm.png",
+    "name": "Rose Bookworm",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Rose Bookworm",
+      "palette": {
+        "base": "#B65C6A",
+        "dark": "#6E3040",
+        "light": "#ECE8E0",
+        "accent": "#F0B8C0",
+        "accent2": "#7C8FA8",
+        "eye": "#241C18",
+        "glow": "#7C8FA8",
+        "trim": "#141418",
+        "skin": "#F0C8A8",
+        "hair": "#7A3B3B",
+        "cloth": "#B65C6A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "#E8A0A8",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#F0B8C0",
+        "side": "#6E3040",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#6E3040",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#6E3040",
+        "wrist": "#7C8FA8",
+        "lower": "#6E3040",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#6E3040",
+        "boot": "#6E3040",
+        "trunks": "none",
+        "belt": "#6E3040",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#7A3B3B",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#3E2A1E",
+        "glassesStyle": "round",
+        "cuffs": "#F0B8C0"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "hazel-hoodie.png",
+    "name": "Hazel Hoodie",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Hazel Hoodie",
+      "palette": {
+        "base": "#B08457",
+        "dark": "#5E4028",
+        "light": "#ECE8E0",
+        "accent": "#E0C9A0",
+        "accent2": "#7A9BB8",
+        "eye": "#241C18",
+        "glow": "#7A9BB8",
+        "trim": "#141418",
+        "skin": "#E5B98F",
+        "hair": "#7A5230",
+        "cloth": "#B08457"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#E0C9A0",
+        "side": "#5E4028",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#5E4028",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#5E4028",
+        "wrist": "#7A9BB8",
+        "lower": "#5E4028",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#5E4028",
+        "boot": "#5E4028",
+        "trunks": "none",
+        "belt": "#5E4028",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#7A5230",
+        "hatStyle": "cap",
+        "hatTrim": "#E0C9A0",
+        "jacket": "#5E4028",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#E0C9A0"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "berry-knitter.png",
+    "name": "Berry Knitter",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Berry Knitter",
+      "palette": {
+        "base": "#A94F6E",
+        "dark": "#632F45",
+        "light": "#ECE8E0",
+        "accent": "#E8A8BE",
+        "accent2": "#8FA8D0",
+        "eye": "#241C18",
+        "glow": "#8FA8D0",
+        "trim": "#141418",
+        "skin": "#F0C9A8",
+        "hair": "#8A3F5A",
+        "cloth": "#A94F6E"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "#E5A0A8",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#E8A8BE",
+        "side": "#632F45",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#632F45",
+        "pattern": "checker",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#632F45",
+        "wrist": "#8FA8D0",
+        "lower": "#632F45",
+        "pattern": "checker",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#632F45",
+        "boot": "#632F45",
+        "trunks": "none",
+        "belt": "#632F45",
+        "pattern": "checker",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#E8A8BE"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "cream-baker.png",
+    "name": "Cream Baker",
+    "model": "slim",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Cream Baker",
+      "palette": {
+        "base": "#F0E0C0",
+        "dark": "#B09A70",
+        "light": "#ECE8E0",
+        "accent": "#FFFAE8",
+        "accent2": "#D9A06A",
+        "eye": "#241C18",
+        "glow": "#D9A06A",
+        "trim": "#141418",
+        "skin": "#F2CBA6",
+        "hair": "#C49A5A",
+        "cloth": "#F0E0C0"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#FFFAE8",
+        "side": "#B09A70",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#B09A70",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#B09A70",
+        "wrist": "#D9A06A",
+        "lower": "#B09A70",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#B09A70",
+        "boot": "#B09A70",
+        "trunks": "none",
+        "belt": "#B09A70",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#FFFFFF",
+        "hatStyle": "cap",
+        "hatTrim": "#D9A06A",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#FFFAE8"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "slate-reader.png",
+    "name": "Slate Reader",
+    "model": "classic",
+    "category": "casual-and-cozy",
+    "recipe": {
+      "name": "Slate Reader",
+      "palette": {
+        "base": "#6E7A8C",
+        "dark": "#3E4652",
+        "light": "#ECE8E0",
+        "accent": "#B8C4D2",
+        "accent2": "#C49A6A",
+        "eye": "#241C18",
+        "glow": "#C49A6A",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#4A4A52",
+        "cloth": "#6E7A8C"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#B8C4D2",
+        "side": "#3E4652",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#3E4652",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "none",
+        "side": "#3E4652",
+        "wrist": "#C49A6A",
+        "lower": "#3E4652",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#3E4652",
+        "boot": "#3E4652",
+        "trunks": "none",
+        "belt": "#3E4652",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#4A4A52",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#2E3038",
+        "glassesStyle": "square",
+        "cuffs": "#B8C4D2"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "canyon-ranger.png",
+    "name": "Canyon Ranger",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Canyon Ranger",
+      "palette": {
+        "base": "#B86A3E",
+        "dark": "#6E3822",
+        "light": "#ECE8E0",
+        "accent": "#E8A96A",
+        "accent2": "#7A8C6A",
+        "eye": "#241C18",
+        "glow": "#7A8C6A",
+        "trim": "#141418",
+        "skin": "#D9A878",
+        "hair": "#5A3A28",
+        "cloth": "#B86A3E"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "#9A6A4A",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#E8A96A",
+        "side": "#6E3822",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#6E3822",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#E8A96A",
+        "side": "#6E3822",
+        "wrist": "#6E3822",
+        "lower": "#6E3822",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#6E3822",
+        "boot": "#6E3822",
+        "trunks": "none",
+        "belt": "#7A8C6A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#8A5638",
+        "hatStyle": "cap",
+        "hatTrim": "#E8A96A",
+        "jacket": "#B86A3E",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#6E3822"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "tidal-navigator.png",
+    "name": "Tidal Navigator",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Tidal Navigator",
+      "palette": {
+        "base": "#3E7A9C",
+        "dark": "#234A63",
+        "light": "#ECE8E0",
+        "accent": "#8FD0E8",
+        "accent2": "#E8C27A",
+        "eye": "#241C18",
+        "glow": "#E8C27A",
+        "trim": "#141418",
+        "skin": "#E0B898",
+        "hair": "#3A5A6E",
+        "cloth": "#3E7A9C"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#8FD0E8",
+        "side": "#234A63",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#234A63",
+        "pattern": "stripeH",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#8FD0E8",
+        "side": "#234A63",
+        "wrist": "#234A63",
+        "lower": "#234A63",
+        "pattern": "stripeH",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#234A63",
+        "boot": "#234A63",
+        "trunks": "none",
+        "belt": "#E8C27A",
+        "pattern": "stripeH",
+        "patternColor": "accent2",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#3A5A6E",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#8FD0E8",
+        "glassesStyle": "visor",
+        "cuffs": "#234A63"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "pine-tracker.png",
+    "name": "Pine Tracker",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Pine Tracker",
+      "palette": {
+        "base": "#5E7A52",
+        "dark": "#344A32",
+        "light": "#ECE8E0",
+        "accent": "#A8C48C",
+        "accent2": "#C48A5A",
+        "eye": "#241C18",
+        "glow": "#C48A5A",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#4A3B2A",
+        "cloth": "#5E7A52"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "none",
+        "mouthStyle": "smile",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "#4A3B2A"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#A8C48C",
+        "side": "#344A32",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#344A32",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#A8C48C",
+        "side": "#344A32",
+        "wrist": "#344A32",
+        "lower": "#344A32",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#344A32",
+        "boot": "#344A32",
+        "trunks": "none",
+        "belt": "#C48A5A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "#5E7A52",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#344A32"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "dune-scout.png",
+    "name": "Dune Scout",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Dune Scout",
+      "palette": {
+        "base": "#C9A96A",
+        "dark": "#8A6B3E",
+        "light": "#ECE8E0",
+        "accent": "#F0D79A",
+        "accent2": "#7A9AA8",
+        "eye": "#241C18",
+        "glow": "#7A9AA8",
+        "trim": "#141418",
+        "skin": "#D8A87A",
+        "hair": "#6A4A2E",
+        "cloth": "#C9A96A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#F0D79A",
+        "side": "#8A6B3E",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#8A6B3E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#F0D79A",
+        "side": "#8A6B3E",
+        "wrist": "#8A6B3E",
+        "lower": "#8A6B3E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#8A6B3E",
+        "boot": "#8A6B3E",
+        "trunks": "none",
+        "belt": "#7A9AA8",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#B08F5A",
+        "hatStyle": "cap",
+        "hatTrim": "#F0D79A",
+        "jacket": "#C9A96A",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#8A6B3E"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "glacier-climber.png",
+    "name": "Glacier Climber",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Glacier Climber",
+      "palette": {
+        "base": "#A8C8D8",
+        "dark": "#5E7E90",
+        "light": "#ECE8E0",
+        "accent": "#F2FBFF",
+        "accent2": "#E8A66A",
+        "eye": "#241C18",
+        "glow": "#E8A66A",
+        "trim": "#141418",
+        "skin": "#F0CDB0",
+        "hair": "#8AA8B8",
+        "cloth": "#A8C8D8"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#F2FBFF",
+        "side": "#5E7E90",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#5E7E90",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#F2FBFF",
+        "side": "#5E7E90",
+        "wrist": "#5E7E90",
+        "lower": "#5E7E90",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#5E7E90",
+        "boot": "#5E7E90",
+        "trunks": "none",
+        "belt": "#E8A66A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#8AA8B8",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#A8E8FF",
+        "glassesStyle": "visor",
+        "cuffs": "#5E7E90"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "mangrove-guide.png",
+    "name": "Mangrove Guide",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Mangrove Guide",
+      "palette": {
+        "base": "#6E8452",
+        "dark": "#3E5238",
+        "light": "#ECE8E0",
+        "accent": "#B8CE8A",
+        "accent2": "#C88A5A",
+        "eye": "#241C18",
+        "glow": "#C88A5A",
+        "trim": "#141418",
+        "skin": "#D2A078",
+        "hair": "#3E4A32",
+        "cloth": "#6E8452"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "none",
+        "nose": "none",
+        "scar": "#A07050",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#B8CE8A",
+        "side": "#3E5238",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#3E5238",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#B8CE8A",
+        "side": "#3E5238",
+        "wrist": "#3E5238",
+        "lower": "#3E5238",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#3E5238",
+        "boot": "#3E5238",
+        "trunks": "none",
+        "belt": "#C88A5A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "#6E8452",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#3E5238"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "summit-herald.png",
+    "name": "Summit Herald",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Summit Herald",
+      "palette": {
+        "base": "#DCE8F0",
+        "dark": "#8A9AA8",
+        "light": "#ECE8E0",
+        "accent": "#FFFFFF",
+        "accent2": "#E8A0A0",
+        "eye": "#241C18",
+        "glow": "#E8A0A0",
+        "trim": "#141418",
+        "skin": "#F0CAA8",
+        "hair": "#7A6A5A",
+        "cloth": "#DCE8F0"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "#E8A8A8",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#FFFFFF",
+        "side": "#8A9AA8",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#8A9AA8",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#FFFFFF",
+        "side": "#8A9AA8",
+        "wrist": "#8A9AA8",
+        "lower": "#8A9AA8",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#8A9AA8",
+        "boot": "#8A9AA8",
+        "trunks": "none",
+        "belt": "#E8A0A0",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#E8F0F8",
+        "hatStyle": "cap",
+        "hatTrim": "#E8A0A0",
+        "jacket": "#DCE8F0",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#8A9AA8"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "jungle-pathfinder.png",
+    "name": "Jungle Pathfinder",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Jungle Pathfinder",
+      "palette": {
+        "base": "#4E8A5A",
+        "dark": "#2E5A38",
+        "light": "#ECE8E0",
+        "accent": "#A8D88C",
+        "accent2": "#D8A85A",
+        "eye": "#241C18",
+        "glow": "#D8A85A",
+        "trim": "#141418",
+        "skin": "#D9A878",
+        "hair": "#3A4A2E",
+        "cloth": "#4E8A5A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#A8D88C",
+        "side": "#2E5A38",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#2E5A38",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#A8D88C",
+        "side": "#2E5A38",
+        "wrist": "#2E5A38",
+        "lower": "#2E5A38",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#2E5A38",
+        "boot": "#2E5A38",
+        "trunks": "none",
+        "belt": "#D8A85A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "#4E8A5A",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#2E5A38"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "tundra-trapper.png",
+    "name": "Tundra Trapper",
+    "model": "classic",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Tundra Trapper",
+      "palette": {
+        "base": "#7E9AA8",
+        "dark": "#4E6472",
+        "light": "#ECE8E0",
+        "accent": "#D8E8EE",
+        "accent2": "#C88E6A",
+        "eye": "#241C18",
+        "glow": "#C88E6A",
+        "trim": "#141418",
+        "skin": "#E8C5A8",
+        "hair": "#8A8A78",
+        "cloth": "#7E9AA8"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "none",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "#8A8A78"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#D8E8EE",
+        "side": "#4E6472",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#4E6472",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#D8E8EE",
+        "side": "#4E6472",
+        "wrist": "#4E6472",
+        "lower": "#4E6472",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#4E6472",
+        "boot": "#4E6472",
+        "trunks": "none",
+        "belt": "#C88E6A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#8A8A78",
+        "hatStyle": "cap",
+        "hatTrim": "#D8E8EE",
+        "jacket": "#7E9AA8",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#4E6472"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "ember-caver.png",
+    "name": "Ember Caver",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "recipe": {
+      "name": "Ember Caver",
+      "palette": {
+        "base": "#9A4E3A",
+        "dark": "#5A2E24",
+        "light": "#ECE8E0",
+        "accent": "#E8875A",
+        "accent2": "#7A8CA8",
+        "eye": "#241C18",
+        "glow": "#7A8CA8",
+        "trim": "#141418",
+        "skin": "#D2A078",
+        "hair": "#5A3A2E",
+        "cloth": "#9A4E3A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "#7A4A3A",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#E8875A",
+        "side": "#5A2E24",
+        "inner": "none",
+        "emblem": "none",
+        "lower": "#5A2E24",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#E8875A",
+        "side": "#5A2E24",
+        "wrist": "#5A2E24",
+        "lower": "#5A2E24",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#5A2E24",
+        "boot": "#5A2E24",
+        "trunks": "none",
+        "belt": "#7A8CA8",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#5A3A2E",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#E8875A",
+        "glassesStyle": "round",
+        "cuffs": "#5A2E24"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "crimson-lancer.png",
+    "name": "Crimson Lancer",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Crimson Lancer",
+      "palette": {
+        "base": "#9A2E38",
+        "dark": "#5A1E26",
+        "light": "#ECE8E0",
+        "accent": "#E04A52",
+        "accent2": "#E8C87A",
+        "eye": "#241C18",
+        "glow": "#E8C87A",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#4A2A2A",
+        "cloth": "#9A2E38"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "#A05A5A",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#E04A52",
+        "side": "#5A1E26",
+        "inner": "none",
+        "emblem": "#E04A52",
+        "lower": "#5A1E26",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#E04A52",
+        "side": "#5A1E26",
+        "wrist": "#E8C87A",
+        "lower": "#5A1E26",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#5A1E26",
+        "boot": "#5A1E26",
+        "trunks": "#E8C87A",
+        "belt": "#E8C87A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#4A2A2A",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#E04A52"
+      },
+      "cape": {
+        "enabled": true,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "glow",
+        "style": "border"
+      }
+    }
+  },
+  {
+    "file": "iron-vanguard.png",
+    "name": "Iron Vanguard",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Iron Vanguard",
+      "palette": {
+        "base": "#7E8894",
+        "dark": "#4A5058",
+        "light": "#ECE8E0",
+        "accent": "#C0CAD4",
+        "accent2": "#E0B060",
+        "eye": "#241C18",
+        "glow": "#E0B060",
+        "trim": "#141418",
+        "skin": "#D9A878",
+        "hair": "#5A5A5A",
+        "cloth": "#7E8894"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#C0CAD4",
+        "side": "#4A5058",
+        "inner": "none",
+        "emblem": "#C0CAD4",
+        "lower": "#4A5058",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#C0CAD4",
+        "side": "#4A5058",
+        "wrist": "#E0B060",
+        "lower": "#4A5058",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#4A5058",
+        "boot": "#4A5058",
+        "trunks": "#E0B060",
+        "belt": "#E0B060",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#8A94A0",
+        "hatStyle": "helmet",
+        "hatTrim": "#C0CAD4",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#C0CAD4"
+      },
+      "cape": {
+        "enabled": true,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "border"
+      }
+    }
+  },
+  {
+    "file": "gilded-templar.png",
+    "name": "Gilded Templar",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Gilded Templar",
+      "palette": {
+        "base": "#E8D8A8",
+        "dark": "#A88A4A",
+        "light": "#ECE8E0",
+        "accent": "#F5DC7A",
+        "accent2": "#FFFFFF",
+        "eye": "#241C18",
+        "glow": "#FFFFFF",
+        "trim": "#141418",
+        "skin": "#EFC49B",
+        "hair": "#B89A5A",
+        "cloth": "#E8D8A8"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#F5DC7A",
+        "side": "#A88A4A",
+        "inner": "none",
+        "emblem": "#F5DC7A",
+        "lower": "#A88A4A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#F5DC7A",
+        "side": "#A88A4A",
+        "wrist": "#FFFFFF",
+        "lower": "#A88A4A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#A88A4A",
+        "boot": "#A88A4A",
+        "trunks": "#FFFFFF",
+        "belt": "#FFFFFF",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#E8D8A8",
+        "hatStyle": "helmet",
+        "hatTrim": "#F5DC7A",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#F5DC7A"
+      },
+      "cape": {
+        "enabled": true,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "glow",
+        "style": "emblem"
+      }
+    }
+  },
+  {
+    "file": "raven-duelist.png",
+    "name": "Raven Duelist",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Raven Duelist",
+      "palette": {
+        "base": "#4A3E5E",
+        "dark": "#2A2436",
+        "light": "#ECE8E0",
+        "accent": "#8A6AB0",
+        "accent2": "#C0B0D8",
+        "eye": "#241C18",
+        "glow": "#C0B0D8",
+        "trim": "#141418",
+        "skin": "#E0B898",
+        "hair": "#2E2A38",
+        "cloth": "#4A3E5E"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "#8A5A6A",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#8A6AB0",
+        "side": "#2A2436",
+        "inner": "none",
+        "emblem": "#8A6AB0",
+        "lower": "#2A2436",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#8A6AB0",
+        "side": "#2A2436",
+        "wrist": "#C0B0D8",
+        "lower": "#2A2436",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#2A2436",
+        "boot": "#2A2436",
+        "trunks": "#C0B0D8",
+        "belt": "#C0B0D8",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#8A6AB0"
+      },
+      "cape": {
+        "enabled": true,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "acc",
+        "style": "emblem"
+      }
+    }
+  },
+  {
+    "file": "jade-guardian.png",
+    "name": "Jade Guardian",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Jade Guardian",
+      "palette": {
+        "base": "#4E8A6A",
+        "dark": "#2C5A44",
+        "light": "#ECE8E0",
+        "accent": "#8ED8A8",
+        "accent2": "#E8C87A",
+        "eye": "#241C18",
+        "glow": "#E8C87A",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#3A4A32",
+        "cloth": "#4E8A6A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#8ED8A8",
+        "side": "#2C5A44",
+        "inner": "none",
+        "emblem": "#8ED8A8",
+        "lower": "#2C5A44",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#8ED8A8",
+        "side": "#2C5A44",
+        "wrist": "#E8C87A",
+        "lower": "#2C5A44",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#2C5A44",
+        "boot": "#2C5A44",
+        "trunks": "#E8C87A",
+        "belt": "#E8C87A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#4E8A6A",
+        "hatStyle": "helmet",
+        "hatTrim": "#8ED8A8",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#8ED8A8"
+      },
+      "cape": {
+        "enabled": true,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "border"
+      }
+    }
+  },
+  {
+    "file": "frost-berserker.png",
+    "name": "Frost Berserker",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Frost Berserker",
+      "palette": {
+        "base": "#7A9CB0",
+        "dark": "#4A6478",
+        "light": "#ECE8E0",
+        "accent": "#D8F0FA",
+        "accent2": "#E0A86A",
+        "eye": "#241C18",
+        "glow": "#E0A86A",
+        "trim": "#141418",
+        "skin": "#E8C5A8",
+        "hair": "#A8C0D0",
+        "cloth": "#7A9CB0"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "none",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "#A8C0D0"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#D8F0FA",
+        "side": "#4A6478",
+        "inner": "none",
+        "emblem": "#E0A86A",
+        "lower": "#4A6478",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#D8F0FA",
+        "side": "#4A6478",
+        "wrist": "#E0A86A",
+        "lower": "#4A6478",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#4A6478",
+        "boot": "#4A6478",
+        "trunks": "#E0A86A",
+        "belt": "#E0A86A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#A8C0D0",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#D8F0FA"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "ember-sentinel.png",
+    "name": "Ember Sentinel",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Ember Sentinel",
+      "palette": {
+        "base": "#8A4030",
+        "dark": "#4E241C",
+        "light": "#ECE8E0",
+        "accent": "#E87848",
+        "accent2": "#E8C87A",
+        "eye": "#241C18",
+        "glow": "#E8C87A",
+        "trim": "#141418",
+        "skin": "#D2A078",
+        "hair": "#6A3A2A",
+        "cloth": "#8A4030"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "#A0604A",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#E87848",
+        "side": "#4E241C",
+        "inner": "none",
+        "emblem": "#E87848",
+        "lower": "#4E241C",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#E87848",
+        "side": "#4E241C",
+        "wrist": "#E8C87A",
+        "lower": "#4E241C",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#4E241C",
+        "boot": "#4E241C",
+        "trunks": "#E8C87A",
+        "belt": "#E8C87A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#8A4030",
+        "hatStyle": "helmet",
+        "hatTrim": "#E87848",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#E87848"
+      },
+      "cape": {
+        "enabled": true,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "border"
+      }
+    }
+  },
+  {
+    "file": "silver-cleric.png",
+    "name": "Silver Cleric",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Silver Cleric",
+      "palette": {
+        "base": "#E0E4EC",
+        "dark": "#9AA2B0",
+        "light": "#ECE8E0",
+        "accent": "#FFFFFF",
+        "accent2": "#C8A8E0",
+        "eye": "#241C18",
+        "glow": "#C8A8E0",
+        "trim": "#141418",
+        "skin": "#F0CAA8",
+        "hair": "#D8D8D8",
+        "cloth": "#E0E4EC"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#FFFFFF",
+        "side": "#9AA2B0",
+        "inner": "none",
+        "emblem": "#FFFFFF",
+        "lower": "#9AA2B0",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#FFFFFF",
+        "side": "#9AA2B0",
+        "wrist": "#C8A8E0",
+        "lower": "#9AA2B0",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#9AA2B0",
+        "boot": "#9AA2B0",
+        "trunks": "#C8A8E0",
+        "belt": "#C8A8E0",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#D8D8D8",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#FFFFFF"
+      },
+      "cape": {
+        "enabled": true,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "glow",
+        "style": "emblem"
+      }
+    }
+  },
+  {
+    "file": "obsidian-knight.png",
+    "name": "Obsidian Knight",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Obsidian Knight",
+      "palette": {
+        "base": "#3A3A42",
+        "dark": "#202024",
+        "light": "#ECE8E0",
+        "accent": "#6A6A74",
+        "accent2": "#E8B84A",
+        "eye": "#241C18",
+        "glow": "#E8B84A",
+        "trim": "#141418",
+        "skin": "#D9A878",
+        "hair": "#2E2E32",
+        "cloth": "#3A3A42"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#6A6A74",
+        "side": "#202024",
+        "inner": "none",
+        "emblem": "#6A6A74",
+        "lower": "#202024",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#6A6A74",
+        "side": "#202024",
+        "wrist": "#E8B84A",
+        "lower": "#202024",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#202024",
+        "boot": "#202024",
+        "trunks": "#E8B84A",
+        "belt": "#E8B84A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#3A3A42",
+        "hatStyle": "helmet",
+        "hatTrim": "acc2",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#6A6A74"
+      },
+      "cape": {
+        "enabled": true,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "acc2",
+        "style": "emblem"
+      }
+    }
+  },
+  {
+    "file": "verdant-ranger.png",
+    "name": "Verdant Ranger",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Verdant Ranger",
+      "palette": {
+        "base": "#6E8A4A",
+        "dark": "#40582E",
+        "light": "#ECE8E0",
+        "accent": "#A8C87A",
+        "accent2": "#C88A5A",
+        "eye": "#241C18",
+        "glow": "#C88A5A",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#5A4A2A",
+        "cloth": "#6E8A4A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#A8C87A",
+        "side": "#40582E",
+        "inner": "none",
+        "emblem": "#C88A5A",
+        "lower": "#40582E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#A8C87A",
+        "side": "#40582E",
+        "wrist": "#C88A5A",
+        "lower": "#40582E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#40582E",
+        "boot": "#40582E",
+        "trunks": "#C88A5A",
+        "belt": "#C88A5A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#A8C87A"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "cobalt-champion.png",
+    "name": "Cobalt Champion",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "recipe": {
+      "name": "Cobalt Champion",
+      "palette": {
+        "base": "#3E5AA8",
+        "dark": "#263A70",
+        "light": "#ECE8E0",
+        "accent": "#7A9AE8",
+        "accent2": "#E8C87A",
+        "eye": "#241C18",
+        "glow": "#E8C87A",
+        "trim": "#141418",
+        "skin": "#E0B898",
+        "hair": "#3A3A5A",
+        "cloth": "#3E5AA8"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#7A9AE8",
+        "side": "#263A70",
+        "inner": "none",
+        "emblem": "#7A9AE8",
+        "lower": "#263A70",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#7A9AE8",
+        "side": "#263A70",
+        "wrist": "#E8C87A",
+        "lower": "#263A70",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#263A70",
+        "boot": "#263A70",
+        "trunks": "#E8C87A",
+        "belt": "#E8C87A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#3E5AA8",
+        "hatStyle": "helmet",
+        "hatTrim": "#7A9AE8",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#7A9AE8"
+      },
+      "cape": {
+        "enabled": true,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "border"
+      }
+    }
+  },
+  {
+    "file": "neon-coder.png",
+    "name": "Neon Coder",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Neon Coder",
+      "palette": {
+        "base": "#4A3E6A",
+        "dark": "#2A2240",
+        "light": "#ECE8E0",
+        "accent": "#7AE8D0",
+        "accent2": "#E87AC8",
+        "eye": "#241C18",
+        "glow": "#E87AC8",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#3A2E4A",
+        "cloth": "#4A3E6A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#7AE8D0",
+        "side": "#2A2240",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#2A2240",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#2A2240",
+        "side": "#2A2240",
+        "wrist": "glow",
+        "lower": "#2A2240",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#2A2240",
+        "boot": "#2A2240",
+        "trunks": "none",
+        "belt": "#2A2240",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#7AE8D0",
+        "glassesStyle": "visor",
+        "cuffs": "#7AE8D0"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "circuit-pilot.png",
+    "name": "Circuit Pilot",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Circuit Pilot",
+      "palette": {
+        "base": "#2E4A6A",
+        "dark": "#182C42",
+        "light": "#ECE8E0",
+        "accent": "#6AC8F0",
+        "accent2": "#F0C85A",
+        "eye": "#241C18",
+        "glow": "#F0C85A",
+        "trim": "#141418",
+        "skin": "#D9A878",
+        "hair": "#2A3A4A",
+        "cloth": "#2E4A6A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#6AC8F0",
+        "side": "#182C42",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#182C42",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#182C42",
+        "side": "#182C42",
+        "wrist": "glow",
+        "lower": "#182C42",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#182C42",
+        "boot": "#182C42",
+        "trunks": "none",
+        "belt": "#182C42",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#2A3A4A",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#6AC8F0",
+        "glassesStyle": "visor",
+        "cuffs": "#6AC8F0"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "android-medic.png",
+    "name": "Android Medic",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Android Medic",
+      "palette": {
+        "base": "#E8EFF2",
+        "dark": "#A8B8C2",
+        "light": "#ECE8E0",
+        "accent": "#8CE0D0",
+        "accent2": "#E88A9A",
+        "eye": "#241C18",
+        "glow": "#E88A9A",
+        "trim": "#141418",
+        "skin": "#F0D0B0",
+        "hair": "#C8D8E0",
+        "cloth": "#E8EFF2"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "smile",
+        "blush": "#E8B0B0",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#8CE0D0",
+        "side": "#A8B8C2",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#A8B8C2",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#A8B8C2",
+        "side": "#A8B8C2",
+        "wrist": "glow",
+        "lower": "#A8B8C2",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#A8B8C2",
+        "boot": "#A8B8C2",
+        "trunks": "none",
+        "belt": "#A8B8C2",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#8CE0D0"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "hologram-runner.png",
+    "name": "Hologram Runner",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Hologram Runner",
+      "palette": {
+        "base": "#8A4AB0",
+        "dark": "#52286E",
+        "light": "#ECE8E0",
+        "accent": "#E88AF0",
+        "accent2": "#7AE8E0",
+        "eye": "#241C18",
+        "glow": "#7AE8E0",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#6A3A8A",
+        "cloth": "#8A4AB0"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grin",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#E88AF0",
+        "side": "#52286E",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#52286E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#52286E",
+        "side": "#52286E",
+        "wrist": "glow",
+        "lower": "#52286E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#52286E",
+        "boot": "#52286E",
+        "trunks": "none",
+        "belt": "#52286E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#6A3A8A",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#E88AF0",
+        "glassesStyle": "visor",
+        "cuffs": "#E88AF0"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "plasma-engineer.png",
+    "name": "Plasma Engineer",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Plasma Engineer",
+      "palette": {
+        "base": "#3A4048",
+        "dark": "#20242A",
+        "light": "#ECE8E0",
+        "accent": "#F08A3A",
+        "accent2": "#7AC8E8",
+        "eye": "#241C18",
+        "glow": "#7AC8E8",
+        "trim": "#141418",
+        "skin": "#D2A078",
+        "hair": "#4A3A2A",
+        "cloth": "#3A4048"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#F08A3A",
+        "side": "#20242A",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#20242A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#20242A",
+        "side": "#20242A",
+        "wrist": "glow",
+        "lower": "#20242A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#20242A",
+        "boot": "#20242A",
+        "trunks": "none",
+        "belt": "#20242A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#3A4048",
+        "hatStyle": "cap",
+        "hatTrim": "#F08A3A",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#F08A3A"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "quantum-scholar.png",
+    "name": "Quantum Scholar",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Quantum Scholar",
+      "palette": {
+        "base": "#5A5A9A",
+        "dark": "#34345E",
+        "light": "#ECE8E0",
+        "accent": "#B0A8F0",
+        "accent2": "#F0D87A",
+        "eye": "#241C18",
+        "glow": "#F0D87A",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#4A4A6A",
+        "cloth": "#5A5A9A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#B0A8F0",
+        "side": "#34345E",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#34345E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#34345E",
+        "side": "#34345E",
+        "wrist": "glow",
+        "lower": "#34345E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#34345E",
+        "boot": "#34345E",
+        "trunks": "none",
+        "belt": "#34345E",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "none",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#B0A8F0",
+        "glassesStyle": "round",
+        "cuffs": "#B0A8F0"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "signal-hacker.png",
+    "name": "Signal Hacker",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Signal Hacker",
+      "palette": {
+        "base": "#2E4A3A",
+        "dark": "#182C22",
+        "light": "#ECE8E0",
+        "accent": "#7AE89A",
+        "accent2": "#E87A7A",
+        "eye": "#241C18",
+        "glow": "#E87A7A",
+        "trim": "#141418",
+        "skin": "#D9A878",
+        "hair": "#2A3A2E",
+        "cloth": "#2E4A3A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grim",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#7AE89A",
+        "side": "#182C22",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#182C22",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#182C22",
+        "side": "#182C22",
+        "wrist": "glow",
+        "lower": "#182C22",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#182C22",
+        "boot": "#182C22",
+        "trunks": "none",
+        "belt": "#182C22",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "none",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#7AE89A",
+        "glassesStyle": "visor",
+        "cuffs": "#7AE89A"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "orbital-pilot.png",
+    "name": "Orbital Pilot",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Orbital Pilot",
+      "palette": {
+        "base": "#7A8CA8",
+        "dark": "#46546B",
+        "light": "#ECE8E0",
+        "accent": "#C8E0F8",
+        "accent2": "#F0A85A",
+        "eye": "#241C18",
+        "glow": "#F0A85A",
+        "trim": "#141418",
+        "skin": "#E8BD93",
+        "hair": "#5A6A7A",
+        "cloth": "#7A8CA8"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#C8E0F8",
+        "side": "#46546B",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#46546B",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#46546B",
+        "side": "#46546B",
+        "wrist": "glow",
+        "lower": "#46546B",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#46546B",
+        "boot": "#46546B",
+        "trunks": "none",
+        "belt": "#46546B",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "#7A8CA8",
+        "hatStyle": "helmet",
+        "hatTrim": "#C8E0F8",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "none",
+        "glassesStyle": "round",
+        "cuffs": "#C8E0F8"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "synth-dj.png",
+    "name": "Synth DJ",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Synth DJ",
+      "palette": {
+        "base": "#6A3A8A",
+        "dark": "#3E2058",
+        "light": "#ECE8E0",
+        "accent": "#F06AC0",
+        "accent2": "#6AE8E0",
+        "eye": "#241C18",
+        "glow": "#6AE8E0",
+        "trim": "#141418",
+        "skin": "#F0C8A8",
+        "hair": "#C84A8A",
+        "cloth": "#6A3A8A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "grin",
+        "blush": "#E8A0B8",
+        "nose": "none",
+        "scar": "none",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#F06AC0",
+        "side": "#3E2058",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#3E2058",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#3E2058",
+        "side": "#3E2058",
+        "wrist": "glow",
+        "lower": "#3E2058",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#3E2058",
+        "boot": "#3E2058",
+        "trunks": "none",
+        "belt": "#3E2058",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#F06AC0",
+        "glassesStyle": "square",
+        "cuffs": "#F06AC0"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  },
+  {
+    "file": "chrono-agent.png",
+    "name": "Chrono Agent",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "recipe": {
+      "name": "Chrono Agent",
+      "palette": {
+        "base": "#5A3E7A",
+        "dark": "#32224A",
+        "light": "#ECE8E0",
+        "accent": "#E8C85A",
+        "accent2": "#8AE8D8",
+        "eye": "#241C18",
+        "glow": "#8AE8D8",
+        "trim": "#141418",
+        "skin": "#E0B898",
+        "hair": "#4A3A6A",
+        "cloth": "#5A3E7A"
+      },
+      "head": {
+        "base": "skin",
+        "crest": "none",
+        "foreheadGem": "none",
+        "eyeStyle": "oval",
+        "eye": "eye",
+        "jaw": "skin",
+        "brow": "hair",
+        "mouth": "trim",
+        "mouthStyle": "line",
+        "blush": "none",
+        "nose": "none",
+        "scar": "#8A6A9A",
+        "beard": "none"
+      },
+      "body": {
+        "base": "cloth",
+        "chest": "#E8C85A",
+        "side": "#32224A",
+        "inner": "none",
+        "emblem": "glow",
+        "lower": "#32224A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth",
+        "shoulder": "#32224A",
+        "side": "#32224A",
+        "wrist": "glow",
+        "lower": "#32224A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth",
+        "center": "none",
+        "side": "#32224A",
+        "boot": "#32224A",
+        "trunks": "none",
+        "belt": "#32224A",
+        "pattern": "none",
+        "patternColor": "none",
+        "patternScale": 2
+      },
+      "outer": {
+        "hat": "none",
+        "hatStyle": "hair",
+        "hatTrim": "none",
+        "jacket": "none",
+        "sleeves": "none",
+        "pants": "none",
+        "glasses": "#E8C85A",
+        "glassesStyle": "square",
+        "cuffs": "#E8C85A"
+      },
+      "cape": {
+        "enabled": false,
+        "base": "acc",
+        "trim": "dark",
+        "emblem": "none",
+        "style": "plain"
+      }
+    }
+  }
+]

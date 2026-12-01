@@ -1,9 +1,9 @@
 {
-  "version": "1.6.8",
+  "version": "1.6.9",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.6.8：检查更新发现新版本后自动下载安装包、按官方 SHA256 校验完整性并启动静默安装，界面实时显示下载进度，不再只提示「请手动打开下载页」。安装包直链新增主备双源：主源走国内可达的镜像，失败自动回退 GitHub 官方直链（实测官方直链国内下载 16MB 超时，镜像下载哈希与官方一致）；哈希不符立即删除文件且不安装。同时修复检查更新一直转圈：内置更新地址原为 raw.githubusercontent.com，国内直连 25 秒超时，现改走镜像并追加 jsdelivr 与官方 raw 两级备用。全量 1677/1677 测试通过。",
-  "sha256": "859adc3c0cad84a65e10fb79f2bb7718ccdc2e9cae8b309fd25acb4c8653b7e4",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.6.8/MCWorkshop_Setup_v1.6.8.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.6.8/MCWorkshop_Setup_v1.6.8.exe"
+  "notes": "v1.6.9：内置皮肤扩到 114 张（56 张由内置生成器原创 + 58 张历史），其中 14 张新作按 v9 标准制作：科幻/魔幻 8 款、奥特曼 4 款、真实模型按 v9 提示词生成 2 款，另带 5 张披风（共 14 张）。皮肤生成技能升 v9：调色板蓝图（10–14 个角色色键）、八项接缝清单、输出前七项自检，点名超人或四款奥特曼直出本地标准配方；实测默认模型能按清单输出合格配方。同时修复部位底色只认肤色导致「光秃秃」的绘制 bug，衣服色正确生效；纹样回归点缀定位，默认关闭，只有点名花纹才叠。全量 1685/1685 测试通过。",
+  "sha256": "106f1de349e769b673948207484b3139f83eef229625a8ddf59ef44f7f304356",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.6.9/MCWorkshop_Setup_v1.6.9.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.6.9/MCWorkshop_Setup_v1.6.9.exe"
 }

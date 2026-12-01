@@ -40,15 +40,15 @@ const String kRecipeGenSystem =
     '  "body": {"base":"base","chest":"accent|none","side":"accent2",'
     '"inner":"accent|none","emblem":"glow|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
-    '"patternColor":"accent2","patternScale":2},\n'
+    '"patternColor":"accent2|none","patternScale":2},\n'
     '  "arms": {"base":"base","shoulder":"accent|none","side":"accent2|none",'
     '"wrist":"accent|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
-    '"patternColor":"accent2","patternScale":2},\n'
+    '"patternColor":"accent2|none","patternScale":2},\n'
     '  "legs": {"base":"base","center":"accent|none","side":"accent2|none",'
     '"boot":"dark","trunks":"accent|none","belt":"accent2|none",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
-    '"patternColor":"accent2","patternScale":2},\n'
+    '"patternColor":"accent2|none","patternScale":2},\n'
     '  "outer": {"hat":"base|accent|dark|none",'
     '"hatStyle":"helmet|hair|cap","hatTrim":"accent|none",'
     '"jacket":"base|accent|none","sleeves":"base|accent|none",'
@@ -57,16 +57,45 @@ const String kRecipeGenSystem =
     '  "cape": {"enabled":true|false,"base":"accent|none",'
     '"trim":"trim|none","emblem":"glow|none","style":"plain|border|emblem"}\n'
     '}\n'
+    'V9 PALETTE BLUEPRINT (write the palette BEFORE the parts, with 10+ keys):\n'
+    'The 9 built-in keys are only the MINIMUM. Define extra role-named '
+    'material shades as #RRGGBB and reuse them, never repeat raw hex in parts:\n'
+    '  base   = main garment/armor color (the biggest area)\n'
+    '  dark   = base darkened ~25% (sides, lower, boots)\n'
+    '  light  = base lightened ~25% (top, highlights)\n'
+    '  accent = main trim color (neckline, shoulder, belt)\n'
+    '  accent2= secondary trim / shadow trim (side panels, cuffs)\n'
+    '  eye    = eye color; glow = emblem/timer emissive color\n'
+    '  trim   = the darkest outline color; skin = exposed face\n'
+    '  EXTRA (role-named, at least 2): skinShade = face shadow ~15% darker\n'
+    '  than skin (jaw/nose), hair = actual hair color (brow + outer.hat),\n'
+    '  plus one shade per distinct material (steel/leather/fabric/silk…).\n'
+    'A typical strong palette has 11–14 keys. Referencing roles by name is '
+    'what keeps the 4-step ladder consistent across head/body/arms/legs.\n'
     'Rules:\n'
     '- Base/dark/light are the main suit color and its shading; '
     'accent is the main trim color; accent2 is the secondary side color. '
     'skin is the exposed face color when the hero does not wear a mask.\n'
-    '- INNER LAYER NEEDS SHAPING, NOT NEW COLORS: torso, arms and legs must '
-    'not be a single flat color. Use DARK/LIGHT SHADES OF THE USER-SPECIFIED '
-    'BASE COLOR for body.side/lower, arms.side/lower and legs.side/boot. '
+    '- FOUR-TONE LIGHTNESS LADDER (the #1 rule of community-rated skins): '
+    'head.base is SKIN (or the helmet color); body.base / arms.base / legs.base '
+    'are the CLOTHING color and must be set — never leave them "none". '
+    'Torso is one step darker than the head, arms/legs one step darker than '
+    'the torso, boots the deepest. Use dark/light shades for side/lower/boot '
+    'so the four parts separate in GRAYSCALE, not just by hue. '
     'Use accent/accent2 only when the user described an accent color or a '
     'signature mark. NEVER inject red, purple or gold into a character the '
     'user described as a single color.\n'
+    '- FILL THE SEAMS — CHECKLIST, fill at least 6 of these 8 for every '
+    'finished character:\n'
+    '  1 body.chest (neckline / chest plate)   2 body.side + body.inner '
+    '(side panels)\n'
+    '  3 body.emblem (chest symbol/timer)       4 arms.shoulder (pauldrons)\n'
+    '  5 arms.wrist (wrist bands)               6 legs.belt (waist)\n'
+    '  7 legs.boot (boot tops)                  8 outer.cuffs (sleeve cuffs)\n'
+    'A skin with most of these "none" reads as a naked mannequin — these '
+    '1–2 px seams are what make a skin look finished. Add legs.trunks or a '
+    'jacket when the outfit calls for them. "none" is for parts the '
+    'character truly does not wear — not the default for everything.\n'
     '- Keep it FLAT and BLOCKY: few bold colors, no gradients, no textures. '
     'Think 16-bit pixel art, not realistic.\n'
     '- If and ONLY if the user named a famous character, use the canonical '
@@ -95,17 +124,37 @@ const String kRecipeGenSystem =
     'nose, scar on battle-worn characters, beard on bearded ones. Keep them '
     '"none" behind a full-face mask / helmet (eyeStyle="visor" or '
     'outer.hat="helmet"), where they would be hidden anyway.\n'
-    '- PATTERN is how two characters sharing a color scheme stay distinct: '
-    'plaid = lumberjack / kilt, stripeH = sailor shirt / tee, stripeV = '
-    'pinstripe suit, checker = harlequin, dots = polka dress, diamond = '
-    'quilted armor / scales, hem = contrasting bottom band. Set patternColor '
-    'to a shade readable against base, patternScale 2 by default (1 = fine, '
-    '4 = bold). Use "none" for smooth suits and plain metal armor.\n'
+    '- FACE WIRING: route face fields to the ROLE colors from the palette — '
+    'jaw = skinShade (one step darker than skin, never a random hue), '
+    'brow = hair (or dark for a mask), mouth = trim/dark, '
+    'eye = a high-contrast eye color, blush = a muted warm red. '
+    'A helmet/mask character with eyeStyle="visor" keeps brow/mouth/blush '
+    '"none" because they would be covered; any VISIBLE face must have '
+    'brow AND mouth set. Never write a raw hex in a face field when the '
+    'same shade already exists as a palette key.\n'
+    '- PATTERN IS OPTIONAL AND DEFAULTS TO "none". Add a pattern ONLY when '
+    'the user explicitly described a fabric print or the named character has '
+    'a signature one — otherwise leave ALL THREE body/arms/legs patterns as '
+    '"none". Do NOT use patterns to make characters distinct: use the '
+    'dark/light shades of the described base color for that. Plain armor, '
+    'suits, sci-fi gear and single-color characters must stay pattern-free. '
+    'When a print IS described, map it: plaid = lumberjack / kilt, '
+    'stripeH = sailor shirt / tee, stripeV = pinstripe suit, checker = '
+    'harlequin / knit, dots = polka dress, diamond = quilted armor / scales, '
+    'hem = contrasting bottom band. Set patternColor to a shade readable '
+    'against base, patternScale 2 by default (1 = fine, 4 = bold).\n'
     '- PALETTE MAY GROW: beyond the 9 named keys you may add material colors '
     'as "#RRGGBB" (e.g. "hair":"#3A2A1C", "steel":"#8A929E", '
     '"leather":"#6B4A2F"), up to 24 extra keys, lowercase names. Reference '
     'them exactly like the built-in keys — this is how you get more than 9 '
     'shades without repeating hex codes in every field.\n'
+    '- SILHOUETTE FIRST: other players see the outline before any detail. '
+    'Give hair/hood/hat characters outer.hat so hair wraps over the top, back '
+    'and SIDES of the head — a single front fringe looks like a bald head with '
+    'a sticker. A long-haired or hooded character MUST have outer.hat="hair"; '
+    'a helmeted knight MUST have hatStyle="helmet". Plain bald adults are the '
+    'only case for hat="none". Shrink the finished skin to 32x32 in your mind: '
+    'if the profession is unreadable, fix the silhouette before adding pixels.\n'
     '- OUTER LAYER (the second, slightly larger skin layer) = hats, hair, '
     'jackets, sleeves, pants, glasses, cuffs. Drawn on top of the base layer; '
     'transparent parts reveal the base:\n'
@@ -129,9 +178,18 @@ const String kRecipeGenSystem =
     'details (cape, emblem, hood, long hair, backpack), put them into the '
     'outer layer or cape fields instead of dropping them.\n'
     '- PNG preview shows: head with eyes/crest/hat/glasses/hair, torso with '
-    'chest plate and lower color blocks, arms/legs with side stripes, trunks '
-    'and belt, outer hat/jacket/sleeves/cuffs, and a separate cape texture. '
+    'chest plate and lower color blocks, arms/legs with shoulder/wrist/belt/'
+    'boot seams, outer hat/jacket/sleeves/cuffs, and a separate cape texture. '
     'Design for that.\n'
+    '- SELF-CHECK before emitting JSON (do it silently, do NOT print it): '
+    '(1) head.base=skin/helmet while body/arms/legs.base=clothing and none '
+    'of them is "none"; (2) grayscale test: head brighter than torso, '
+    'torso brighter than limbs, boots darkest; (3) at least 6 of the 8 seams '
+    'filled; (4) hair/hood/helmet characters have outer.hat set with the '
+    'right hatStyle; (5) visible faces have brow+mouth, masked faces use '
+    'visor; (6) all patterns "none" unless the user explicitly named a '
+    'print; (7) every color field references a key that exists in palette. '
+    'If any check fails, fix the JSON before output.\n'
     '- Respect body type if stated (slim = narrower, but the JSON is the same).';
 
 /// 弱模型精简版配方提示词：保留完整 schema 与核心规则，砍掉冗长示例。
@@ -154,15 +212,15 @@ const String kRecipeGenSystemLite =
     '"body":{"base":"base","chest":"accent|none","side":"accent2",'
     '"inner":"accent|none","emblem":"glow|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
-    '"patternColor":"accent2","patternScale":2},'
+    '"patternColor":"accent2|none","patternScale":2},'
     '"arms":{"base":"base","shoulder":"accent|none","side":"accent2|none",'
     '"wrist":"accent|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
-    '"patternColor":"accent2","patternScale":2},'
+    '"patternColor":"accent2|none","patternScale":2},'
     '"legs":{"base":"base","center":"accent|none","side":"accent2|none",'
     '"boot":"dark","trunks":"accent|none","belt":"accent2|none",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
-    '"patternColor":"accent2","patternScale":2},'
+    '"patternColor":"accent2|none","patternScale":2},'
     '"outer":{"hat":"base|accent|dark|none","hatStyle":"helmet|hair|cap",'
     '"hatTrim":"accent|none","jacket":"base|accent|none",'
     '"sleeves":"base|accent|none","pants":"base|accent|none",'
@@ -171,17 +229,30 @@ const String kRecipeGenSystemLite =
     '"cape":{"enabled":true|false,"base":"accent|none","trim":"trim|none",'
     '"emblem":"glow|none","style":"plain|border|emblem"}}\n'
     'Rules:\n'
+    '- Write 10+ palette keys, not just 9: add role shades skinShade (face '
+    'shadow), hair, and one per material; reference them by key everywhere.\n'
     '- Give every visible face a brow and a mouth (a face with eyes only looks '
-    'blank). Use pattern (plaid/stripeH/checker/dots/diamond) when the outfit '
-    'has a fabric print.\n'
+    'blank); jaw=skinShade, brow=hair, mouth=trim. Default pattern to "none" '
+    'on body/arms/legs. Use a pattern ONLY when the user explicitly named a '
+    'plaid/stripe/checker/dots print.\n'
+    '- head.base = skin/helmet color; body/arms/legs.base = CLOTHING color '
+    '(never "none"). Torso darker than head, limbs darker than torso, boots '
+    'darkest. Use dark/light shades so parts separate in grayscale.\n'
+    '- Fill the seams — at least 6 of 8: neckline(chest), side panels, emblem, '
+    'shoulder, wrist, belt, boots, cuffs. All-"none" accessories look like a '
+    'naked mannequin. Give hair/hood/helmet characters outer.hat so the '
+    'silhouette reads at a distance.\n'
     '- Every color MUST come from the user description. A single-color character '
     'uses DARK/LIGHT shades of that color for side/lower parts; never add red, '
     'purple or gold unless described.\n'
     '- Include the accessories the user named (cape/hat/glasses/emblem); use '
-    '"none" for the rest. Keep it flat and blocky.\n'
+    '"none" only for parts truly not worn. Keep it flat and blocky.\n'
     '- Set cape.enabled true whenever a cape, cloak or mantle is described.\n'
     '- Named characters use their canonical colors; original characters use only '
-    'the described colors.';
+    'the described colors.\n'
+    '- SELF-CHECK silently before output: clothing bases set, 4-step grayscale '
+    'ladder, 6+ seams filled, outer.hat for hair/helmet, brow+mouth for visible '
+    'faces, patterns none unless named, every color key defined.';
 
 /// 配方生成异常。
 class RecipeGenException implements Exception {
@@ -194,14 +265,20 @@ class RecipeGenException implements Exception {
 
 /// 明确知道标准配色的角色直接走本地模板，不再让模型自由发挥。
 ///
-/// 用户只输入「超人」这种 canonical 角色名时，模型很容易把红披风的主色
-/// 蔓延成全身纯红。这里用固定配方保证蓝衣/红裤/黄腰带/S 徽记的标准造型，
-/// 同时保留外层头发与披风；带额外描述（如「赛博朋克超人」）时不套模板。
+/// 用户只输入「超人 / 迪迦奥特曼」这种 canonical 角色名时，模型很容易把
+/// 主色蔓延成全身纯色（超人全身红、奥特曼没有彩色计时器）。这里用 v9 标准
+/// 固定配方保证标志性造型：超人蓝衣红裤黄腰带 S 徽记，奥特曼红银双色 +
+/// 额头/胸口计时器 + 头部冠饰；带额外描述（如「赛博朋克超人」）时不套模板。
 SkinRecipe? canonicalRecipeFor(String input) {
   final n = input
       .trim()
       .toLowerCase()
       .replaceAll(RegExp(r'[\s·・._-]+'), '');
+
+  // —— 奥特曼系列：红银双色 + 计时器 + 头部冠饰，按 v9 接缝清单画满 ——
+  final ultraman = _ultramanTemplate(n);
+  if (ultraman != null) return ultraman;
+
   const keys = <String>{
     '超人',
     'superman',
@@ -276,6 +353,183 @@ SkinRecipe? canonicalRecipeFor(String input) {
     },
   });
 }
+
+/// 奥特曼系列固定配方（v9 标准：11–14 角色色键 + 八项接缝填六项以上）。
+/// 奥特曼是“光头 + 头部冠饰”的外星人，剪影靠 head.crest / foreheadGem 撑，
+/// 所以 outer.hat 留 none 是刻意的 —— 这不是 v9 里要抓的“光秃秃普通人类”。
+SkinRecipe? _ultramanTemplate(String n) {
+  // 精确白名单：只认「角色名 + 奥特曼 / Ultraman」的干净输入。
+  // 不能用 contains，否则「赛博朋克迪迦奥特曼」这种带风格的输入也会被套成标准造型。
+  const tiga = <String>{
+    '迪迦', '迪迦奥特曼', 'tiga', 'ultramantiga', 'diga', '迪迦奥特曼tiga',
+  };
+  const zero = <String>{
+    '赛罗', '赛罗奥特曼', 'zero', 'ultramanzero', '赛罗奥特曼zero',
+  };
+  const taro = <String>{
+    '泰罗', '泰罗奥特曼', 'taro', 'ultramantaro', '泰罗奥特曼taro',
+  };
+  const classic = <String>{
+    '奥特曼', 'ultraman', '初代奥特曼', 'ultraman初代', '初代', '鹫尾',
+  };
+  final Map<String, dynamic>? json;
+  if (tiga.contains(n)) {
+    json = _tigaRecipe;
+  } else if (zero.contains(n)) {
+    json = _zeroRecipe;
+  } else if (taro.contains(n)) {
+    json = _taroRecipe;
+  } else if (classic.contains(n)) {
+    json = _ultramanRecipe;
+  } else {
+    return null;
+  }
+  return SkinRecipe.fromJson(json);
+}
+
+/// 迪迦奥特曼：红 + 紫银 + 银脸，胸口蓝计时器，头部蓝鳍。
+const Map<String, dynamic> _tigaRecipe = {
+  'name': '迪迦奥特曼 Ultraman Tiga',
+  'palette': {
+    'base': '#D5DCE8', 'dark': '#8F9BB0', 'light': '#F2F5FA',
+    'accent': '#C8102E', 'accent2': '#7C3FA8', 'eye': '#F5D547',
+    'glow': '#35C8F0', 'trim': '#2A2E38', 'skin': '#D5DCE8',
+    'skinShade': '#A8B2C4', 'armor': '#B8C2D2', 'visor': '#F2F5FA',
+  },
+  'head': {
+    'base': 'skin', 'crest': 'accent2', 'crestStyle': 'center',
+    'foreheadGem': 'glow', 'eyeStyle': 'oval', 'eye': 'eye', 'jaw': 'skinShade',
+    'brow': 'none', 'mouth': 'none', 'mouthStyle': 'line',
+    'blush': 'none', 'nose': 'none', 'scar': 'none', 'beard': 'none',
+  },
+  'body': {
+    'base': 'base', 'chest': 'armor', 'side': 'accent', 'inner': 'accent2',
+    'emblem': 'glow', 'lower': 'dark',
+    'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'arms': {
+    'base': 'base', 'shoulder': 'accent', 'side': 'accent2', 'wrist': 'armor',
+    'lower': 'dark', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'legs': {
+    'base': 'base', 'center': 'armor', 'side': 'accent', 'boot': 'accent',
+    'trunks': 'none', 'belt': 'armor', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'outer': {
+    'hat': 'none', 'hatStyle': 'helmet', 'hatTrim': 'none',
+    'jacket': 'none', 'sleeves': 'none', 'pants': 'none',
+    'glasses': 'none', 'glassesStyle': 'round', 'cuffs': 'accent',
+  },
+  'cape': {'enabled': false},
+};
+
+/// 赛罗奥特曼：红银 + 金色头镖（horns）+ 蓝色眼睛。
+const Map<String, dynamic> _zeroRecipe = {
+  'name': '赛罗奥特曼 Ultraman Zero',
+  'palette': {
+    'base': '#D8DEE8', 'dark': '#8C97AB', 'light': '#F3F6FB',
+    'accent': '#C8102E', 'accent2': '#E8B830', 'eye': '#4FC3F7',
+    'glow': '#35C8F0', 'trim': '#242A34', 'skin': '#D8DEE8',
+    'skinShade': '#A6B0C2', 'armor': '#BCC6D6', 'gold': '#E8B830',
+  },
+  'head': {
+    'base': 'skin', 'crest': 'gold', 'crestStyle': 'horns',
+    'foreheadGem': 'glow', 'eyeStyle': 'oval', 'eye': 'eye', 'jaw': 'skinShade',
+    'brow': 'none', 'mouth': 'none', 'mouthStyle': 'line',
+    'blush': 'none', 'nose': 'none', 'scar': 'none', 'beard': 'none',
+  },
+  'body': {
+    'base': 'base', 'chest': 'armor', 'side': 'accent', 'inner': 'gold',
+    'emblem': 'glow', 'lower': 'dark',
+    'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'arms': {
+    'base': 'base', 'shoulder': 'gold', 'side': 'accent', 'wrist': 'armor',
+    'lower': 'dark', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'legs': {
+    'base': 'base', 'center': 'armor', 'side': 'accent', 'boot': 'accent',
+    'trunks': 'none', 'belt': 'gold', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'outer': {
+    'hat': 'none', 'hatStyle': 'helmet', 'hatTrim': 'none',
+    'jacket': 'none', 'sleeves': 'none', 'pants': 'none',
+    'glasses': 'none', 'glassesStyle': 'round', 'cuffs': 'gold',
+  },
+  'cape': {'enabled': false},
+};
+
+/// 泰罗奥特曼：红银 + 金色奥特之角 + 手镯护腕。
+const Map<String, dynamic> _taroRecipe = {
+  'name': '泰罗奥特曼 Ultraman Taro',
+  'palette': {
+    'base': '#D2D9E6', 'dark': '#8792A8', 'light': '#F0F4FA',
+    'accent': '#C8102E', 'accent2': '#E8B830', 'eye': '#F5D547',
+    'glow': '#35C8F0', 'trim': '#262B35', 'skin': '#D2D9E6',
+    'skinShade': '#A2ADBF', 'armor': '#B4BFD0', 'gold': '#E8B830',
+  },
+  'head': {
+    'base': 'skin', 'crest': 'gold', 'crestStyle': 'center',
+    'foreheadGem': 'glow', 'eyeStyle': 'oval', 'eye': 'eye', 'jaw': 'skinShade',
+    'brow': 'none', 'mouth': 'none', 'mouthStyle': 'line',
+    'blush': 'none', 'nose': 'none', 'scar': 'none', 'beard': 'none',
+  },
+  'body': {
+    'base': 'base', 'chest': 'armor', 'side': 'accent', 'inner': 'accent2',
+    'emblem': 'glow', 'lower': 'dark',
+    'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'arms': {
+    'base': 'base', 'shoulder': 'accent', 'side': 'accent2', 'wrist': 'gold',
+    'lower': 'dark', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'legs': {
+    'base': 'base', 'center': 'armor', 'side': 'accent', 'boot': 'accent',
+    'trunks': 'none', 'belt': 'gold', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'outer': {
+    'hat': 'none', 'hatStyle': 'helmet', 'hatTrim': 'none',
+    'jacket': 'none', 'sleeves': 'none', 'pants': 'none',
+    'glasses': 'none', 'glassesStyle': 'round', 'cuffs': 'accent',
+  },
+  'cape': {'enabled': false},
+};
+
+/// 初代奥特曼：经典红银，银色头鳍（stripe）+ 胸口蓝计时器。
+const Map<String, dynamic> _ultramanRecipe = {
+  'name': '初代奥特曼 Ultraman',
+  'palette': {
+    'base': '#D4DAE6', 'dark': '#8893A8', 'light': '#F2F5FA',
+    'accent': '#C8102E', 'accent2': '#B0BACB', 'eye': '#F5D547',
+    'glow': '#35C8F0', 'trim': '#252A34', 'skin': '#D4DAE6',
+    'skinShade': '#A4AEC0', 'armor': '#B8C2D2', 'silver': '#E6EAF2',
+  },
+  'head': {
+    'base': 'skin', 'crest': 'silver', 'crestStyle': 'stripe',
+    'foreheadGem': 'glow', 'eyeStyle': 'oval', 'eye': 'eye', 'jaw': 'skinShade',
+    'brow': 'none', 'mouth': 'none', 'mouthStyle': 'line',
+    'blush': 'none', 'nose': 'none', 'scar': 'none', 'beard': 'none',
+  },
+  'body': {
+    'base': 'base', 'chest': 'armor', 'side': 'accent', 'inner': 'accent2',
+    'emblem': 'glow', 'lower': 'dark',
+    'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'arms': {
+    'base': 'base', 'shoulder': 'accent', 'side': 'accent2', 'wrist': 'armor',
+    'lower': 'dark', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'legs': {
+    'base': 'base', 'center': 'armor', 'side': 'accent', 'boot': 'accent',
+    'trunks': 'none', 'belt': 'silver', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+  },
+  'outer': {
+    'hat': 'none', 'hatStyle': 'helmet', 'hatTrim': 'none',
+    'jacket': 'none', 'sleeves': 'none', 'pants': 'none',
+    'glasses': 'none', 'glassesStyle': 'round', 'cuffs': 'accent',
+  },
+  'cape': {'enabled': false},
+};
 
 /// 模型把整套内层都写成同一个色时，强制补出暗部/强调色分区。
 /// 只处理「几乎全是同色」的退化配方，正常配方原样返回。

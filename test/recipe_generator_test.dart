@@ -55,7 +55,7 @@ void main() {
     });
     final recipe = await generateRecipe(
       cfgFor('siliconflow'),
-      '迪迦奥特曼',
+      '银红机甲战士',
       model: 'Qwen/Qwen2.5-72B-Instruct',
       client: client,
     );
@@ -282,6 +282,91 @@ void main() {
     // 纹样必须声明为「读色名 or none」，否则模型会写字面颜色描述。
     expect(kRecipeGenSystem, contains('diamond'));
     expect(kRecipeGenSystem, contains('hem'));
+  });
+
+  test('纹样默认关闭：提示词不再鼓励给普通角色硬塞格纹', () {
+    // 完整版与精简版都要明说默认 none，并只在用户描述花纹时启用。
+    expect(
+      kRecipeGenSystem,
+      contains('PATTERN IS OPTIONAL AND DEFAULTS TO "none"'),
+    );
+    expect(kRecipeGenSystem, contains('Do NOT use patterns to make characters distinct'));
+    expect(kRecipeGenSystem, isNot(contains('stay distinct')));
+    expect(kRecipeGenSystemLite, contains('Default pattern to "none"'));
+    expect(kRecipeGenSystemLite, contains('explicitly named'));
+    // schema 示例不能把 patternColor 写成必填色名，否则模型倾向于填纹样。
+    for (final p in [kRecipeGenSystem, kRecipeGenSystemLite]) {
+      expect(p, contains('"patternColor":"accent2|none"'));
+      expect(p, isNot(contains('"patternColor":"accent2","patternScale"')));
+    }
+  });
+
+  test('v8 提示词要求部位底色分层并填满配饰接缝', () {
+    // 完整版：肤色只给头，衣服色给躯干四肢；接缝全 none 会像没穿衣服。
+    expect(kRecipeGenSystem, contains('head.base is SKIN'));
+    expect(kRecipeGenSystem, contains('body.base / arms.base / legs.base'));
+    expect(kRecipeGenSystem, contains('FILL THE SEAMS'));
+    expect(kRecipeGenSystem, contains('SILHOUETTE FIRST'));
+    expect(kRecipeGenSystem, contains('GRAYSCALE'));
+    // 弱模型精简版也要拿到这两条，否则照样出光秃秃的皮肤。
+    expect(kRecipeGenSystemLite, contains('body/arms/legs.base = CLOTHING color'));
+    expect(kRecipeGenSystemLite, contains('Fill the seams'));
+    expect(kRecipeGenSystemLite, contains('silhouette reads at a distance'));
+  });
+
+  test('v9 提示词给出调色板蓝图、接缝清单与输出前自检', () {
+    expect(kRecipeGenSystem, contains('V9 PALETTE BLUEPRINT'));
+    expect(kRecipeGenSystem, contains('10+ keys'));
+    expect(kRecipeGenSystem, contains('skinShade'));
+    expect(kRecipeGenSystem, contains('FACE WIRING'));
+    expect(kRecipeGenSystem, contains('jaw = skinShade'));
+    expect(kRecipeGenSystem, contains('CHECKLIST, fill at least 6 of these 8'));
+    expect(kRecipeGenSystem, contains('SELF-CHECK before emitting JSON'));
+    expect(kRecipeGenSystemLite, contains('Write 10+ palette keys'));
+    expect(kRecipeGenSystemLite, contains('at least 6 of 8'));
+    expect(kRecipeGenSystemLite, contains('SELF-CHECK silently before output'));
+  });
+
+  test('canonical 奥特曼走本地标准配方，红银双色带头盔计时器', () {
+    for (final input in [
+      '迪迦奥特曼',
+      'Ultraman Tiga',
+      '赛罗奥特曼',
+      '泰罗奥特曼',
+      '奥特曼',
+      'ultraman',
+    ]) {
+      final r = canonicalRecipeFor(input);
+      expect(r, isNotNull, reason: '$input 应命中本地模板');
+      // 头是银色面罩，躯干四肢是衣服色，不塌陷成同一色。
+      expect(r!.head.base, 'skin');
+      expect(r.body.base, 'base');
+      expect(r.arms.base, 'base');
+      expect(r.legs.base, 'base');
+      // 标志性部件：胸口计时器 + 额头宝石 + 头部冠饰，且无纹样。
+      expect(r.body.emblem, 'glow');
+      expect(r.head.foreheadGem, 'glow');
+      expect(r.head.crest, isNot('none'));
+      expect(r.body.pattern, 'none');
+      expect(r.arms.pattern, 'none');
+      expect(r.legs.pattern, 'none');
+      // v9 接缝：至少 6 项非 none。
+      final seams = [
+        r.body.chest, r.body.side, r.body.inner, r.body.emblem,
+        r.arms.shoulder, r.arms.wrist, r.legs.belt, r.legs.boot,
+      ];
+      expect(seams.where((s) => s != 'none').length, greaterThanOrEqualTo(6));
+      // 调色板至少 10 键。
+      expect(r.palette.length, greaterThanOrEqualTo(10));
+    }
+    // 不同角色冠饰不同：迪迦紫鳍、赛罗金头镖、泰罗金角、初代银鳍。
+    expect(canonicalRecipeFor('迪迦')!.head.crestStyle, 'center');
+    expect(canonicalRecipeFor('赛罗')!.head.crestStyle, 'horns');
+    expect(canonicalRecipeFor('泰罗')!.head.crestStyle, 'center');
+    expect(canonicalRecipeFor('奥特曼')!.head.crestStyle, 'stripe');
+    // 带额外描述不套模板，仍交给模型发挥。
+    expect(canonicalRecipeFor('赛博朋克迪迦奥特曼'), isNull);
+    expect(canonicalRecipeFor('普通高中生'), isNull);
   });
 
   test('系统提示词不写死角色色号，配色以用户描述为准', () {

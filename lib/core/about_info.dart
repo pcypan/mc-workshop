@@ -14,7 +14,7 @@ const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
 const String kAppPositioning = '一个窗口，从装游戏到汉化好直接开玩';
 
 /// 最近一次发布/构建日期（随版本发布手动更新）。
-const String kLastUpdated = '2026-11-30';
+const String kLastUpdated = '2026-12-01';
 
 /// 借鉴业界汉化工具（AiNiee / Crowdin / Aaalice / Glowstone）的七项增强：
 /// 翻译记忆模糊匹配、翻译前预检、上下文提示词、校对反馈闭环、
@@ -39,6 +39,17 @@ class ChangeEntry {
 
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
+  ChangeEntry(
+    version: '1.6.9',
+    date: '2026-12-01',
+    notes:
+        '内置皮肤从 58 张扩到 114 张（56 张原创），科幻科技 34 张、骑士战士 30 张、'
+        '日常休闲与探险户外各 25 张；首轮 42 张原创皮肤带面部细节与头发帽子眼镜，'
+        '9 张骑士主题带披风。再添 14 张 v9 标准新作：科幻/魔幻 8 款、奥特曼 4 款、'
+        '真实模型生成 2 款（披风共 14 张）。皮肤生成技能升 v9：调色板蓝图 + 八项接缝'
+        '清单 + 七项自检，点名超人或四款奥特曼直出标准配方；实测默认模型有效。'
+        '同时修复部位底色只认肤色的 bug，衣服颜色正确生效，纹样默认关闭。',
+  ),
   ChangeEntry(
     version: '1.6.8',
     date: '2026-12-01',

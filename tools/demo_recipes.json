@@ -1,0 +1,338 @@
+[
+  {
+    "file": "nova-captain.png",
+    "name": "星舰指挥官 · Nova Captain",
+    "model": "classic",
+    "category": "sci-fi",
+    "recipe": {
+      "name": "星舰指挥官",
+      "palette": {
+        "base": "#2A3F6B", "dark": "#16233D", "light": "#4A6BA8",
+        "accent": "#7FD8E8", "accent2": "#C8D4E8", "eye": "#7FD8E8",
+        "glow": "#7FD8E8", "trim": "#0D1424", "skin": "#E8B98F",
+        "hair": "#3A2A24", "cloth": "#2A3F6B",
+        "metal": "#9FB4D0", "metalDk": "#4A5B7A", "skinShade": "#C98E6E"
+      },
+      "head": {
+        "base": "skin", "crest": "none", "foreheadGem": "none",
+        "eyeStyle": "oval", "eye": "eye", "jaw": "skinShade",
+        "brow": "hair", "mouth": "trim", "mouthStyle": "line",
+        "blush": "none", "nose": "none", "scar": "none", "beard": "none"
+      },
+      "body": {
+        "base": "cloth", "chest": "metal", "side": "dark", "inner": "metalDk",
+        "lower": "dark", "emblem": "glow",
+        "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth", "shoulder": "metal", "side": "dark", "wrist": "glow",
+        "lower": "dark", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth", "center": "none", "side": "dark", "boot": "trim",
+        "trunks": "none", "belt": "metal", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair", "hatStyle": "hair", "hatTrim": "none",
+        "jacket": "none", "sleeves": "none", "pants": "none",
+        "glasses": "visor", "glassesStyle": "visor", "cuffs": "metal"
+      },
+      "cape": {
+        "enabled": true, "base": "#2A3F6B", "trim": "metal", "emblem": "metal", "style": "emblem"
+      }
+    }
+  },
+  {
+    "file": "neon-ronin.png",
+    "name": "霓虹浪人 · Neon Ronin",
+    "model": "classic",
+    "category": "sci-fi",
+    "recipe": {
+      "name": "霓虹浪人",
+      "palette": {
+        "base": "#241A33", "dark": "#120E1C", "light": "#4B3568",
+        "accent": "#FF4FA3", "accent2": "#31E0D0", "eye": "#FF4FA3",
+        "glow": "#FF4FA3", "trim": "#0A0810", "skin": "#D9A07A",
+        "hair": "#161220", "cloth": "#241A33", "skinShade": "#A8725A"
+      },
+      "head": {
+        "base": "skin", "crest": "none", "foreheadGem": "none",
+        "eyeStyle": "visor", "eye": "eye", "jaw": "skinShade",
+        "brow": "hair", "mouth": "trim", "mouthStyle": "grim",
+        "blush": "none", "nose": "none", "scar": "none", "beard": "none"
+      },
+      "body": {
+        "base": "cloth", "chest": "#161220", "side": "dark", "inner": "light",
+        "lower": "dark", "emblem": "accent2",
+        "pattern": "stripeV", "patternColor": "accent", "patternScale": 3
+      },
+      "arms": {
+        "base": "cloth", "shoulder": "#161220", "side": "dark", "wrist": "accent2",
+        "lower": "dark", "pattern": "stripeV", "patternColor": "accent", "patternScale": 3
+      },
+      "legs": {
+        "base": "cloth", "center": "none", "side": "dark", "boot": "trim",
+        "trunks": "none", "belt": "accent", "pattern": "stripeV", "patternColor": "accent", "patternScale": 3
+      },
+      "outer": {
+        "hat": "hair", "hatStyle": "hair", "hatTrim": "none",
+        "jacket": "none", "sleeves": "none", "pants": "none",
+        "glasses": "visor", "glassesStyle": "visor", "cuffs": "#161220"
+      },
+      "cape": { "enabled": false }
+    }
+  },
+  {
+    "file": "mars-ranger.png",
+    "name": "火星拓荒者 · Mars Ranger",
+    "model": "classic",
+    "category": "sci-fi",
+    "recipe": {
+      "name": "火星拓荒者",
+      "palette": {
+        "base": "#E8E2D5", "dark": "#B8A98F", "light": "#FFFFFF",
+        "accent": "#F0732E", "accent2": "#4FC3F7", "eye": "#4FC3F7",
+        "glow": "#4FC3F7", "trim": "#6B6257", "skin": "#D9A07A",
+        "hair": "#3A2A24", "cloth": "#E8E2D5",
+        "suitShade": "#C9BCA5", "skinShade": "#B88262"
+      },
+      "head": {
+        "base": "skin", "crest": "none", "foreheadGem": "none",
+        "eyeStyle": "visor", "eye": "eye", "jaw": "skinShade",
+        "brow": "none", "mouth": "none", "mouthStyle": "line",
+        "blush": "none", "nose": "none", "scar": "none", "beard": "none"
+      },
+      "body": {
+        "base": "cloth", "chest": "accent", "side": "dark", "inner": "light",
+        "lower": "suitShade", "emblem": "accent2",
+        "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth", "shoulder": "accent", "side": "dark", "wrist": "trim",
+        "lower": "suitShade", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth", "center": "accent", "side": "dark", "boot": "trim",
+        "trunks": "none", "belt": "trim", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "outer": {
+        "hat": "light", "hatStyle": "helmet", "hatTrim": "accent",
+        "jacket": "none", "sleeves": "none", "pants": "none",
+        "glasses": "none", "glassesStyle": "visor", "cuffs": "accent"
+      },
+      "cape": { "enabled": false }
+    }
+  },
+  {
+    "file": "quantum-sentinel.png",
+    "name": "量子守卫 · Quantum Sentinel",
+    "model": "classic",
+    "category": "sci-fi",
+    "recipe": {
+      "name": "量子守卫",
+      "palette": {
+        "base": "#8896A8", "dark": "#3E4B5C", "light": "#D6E0EA",
+        "accent": "#3D7DFF", "accent2": "#B8C8DC", "eye": "#3D7DFF",
+        "glow": "#3D7DFF", "trim": "#202A38", "skin": "#C99A72",
+        "hair": "#2A2A2E", "cloth": "#8896A8", "skinShade": "#A87A5C"
+      },
+      "head": {
+        "base": "skin", "crest": "none", "foreheadGem": "none",
+        "eyeStyle": "visor", "eye": "eye", "jaw": "skinShade",
+        "brow": "trim", "mouth": "trim", "mouthStyle": "line",
+        "blush": "none", "nose": "none", "scar": "none", "beard": "none"
+      },
+      "body": {
+        "base": "cloth", "chest": "light", "side": "dark", "inner": "accent2",
+        "lower": "dark", "emblem": "glow",
+        "pattern": "diamond", "patternColor": "accent", "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth", "shoulder": "light", "side": "dark", "wrist": "glow",
+        "lower": "dark", "pattern": "diamond", "patternColor": "accent", "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth", "center": "accent2", "side": "dark", "boot": "trim",
+        "trunks": "none", "belt": "light", "pattern": "diamond", "patternColor": "accent", "patternScale": 2
+      },
+      "outer": {
+        "hat": "light", "hatStyle": "helmet", "hatTrim": "accent",
+        "jacket": "none", "sleeves": "none", "pants": "none",
+        "glasses": "none", "glassesStyle": "visor", "cuffs": "light"
+      },
+      "cape": { "enabled": false }
+    }
+  },
+  {
+    "file": "sylvan-ranger.png",
+    "name": "森语游侠 · Sylvan Ranger",
+    "model": "classic",
+    "category": "fantasy",
+    "recipe": {
+      "name": "森语游侠",
+      "palette": {
+        "base": "#3E6B45", "dark": "#24402C", "light": "#6E9A63",
+        "accent": "#E8C46A", "accent2": "#8B5A3C", "eye": "#4A2E1C",
+        "glow": "#D8E878", "trim": "#18291C", "skin": "#E8B98F",
+        "hair": "#6B3F24", "cloth": "#3E6B45",
+        "skinShade": "#C98E6E", "blushColor": "#D98B7A"
+      },
+      "head": {
+        "base": "skin", "crest": "none", "foreheadGem": "none",
+        "eyeStyle": "oval", "eye": "eye", "jaw": "skinShade",
+        "brow": "hair", "mouth": "trim", "mouthStyle": "smile",
+        "blush": "blushColor", "nose": "skinShade", "scar": "none", "beard": "none"
+      },
+      "body": {
+        "base": "cloth", "chest": "accent2", "side": "dark", "inner": "#2A4A32",
+        "lower": "accent2", "emblem": "none",
+        "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth", "shoulder": "accent2", "side": "dark", "wrist": "accent2",
+        "lower": "dark", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth", "center": "none", "side": "dark", "boot": "#3A2A1A",
+        "trunks": "none", "belt": "accent", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair", "hatStyle": "hair", "hatTrim": "none",
+        "jacket": "none", "sleeves": "none", "pants": "none",
+        "glasses": "none", "glassesStyle": "round", "cuffs": "accent2"
+      },
+      "cape": {
+        "enabled": true, "base": "#3E6B45", "trim": "accent2", "emblem": "accent", "style": "emblem"
+      }
+    }
+  },
+  {
+    "file": "frost-mage.png",
+    "name": "霜月法师 · Frost Mage",
+    "model": "classic",
+    "category": "fantasy",
+    "recipe": {
+      "name": "霜月法师",
+      "palette": {
+        "base": "#6E9BC4", "dark": "#355A82", "light": "#D6ECFA",
+        "accent": "#B6E8FF", "accent2": "#A8B8E8", "eye": "#4A78A8",
+        "glow": "#B6E8FF", "trim": "#1E3550", "skin": "#F0D0B8",
+        "hair": "#D6E8F5", "cloth": "#6E9BC4",
+        "robeShade": "#4A73A0", "skinShade": "#D0A898", "blushColor": "#D98B8B"
+      },
+      "head": {
+        "base": "skin", "crest": "none", "foreheadGem": "accent",
+        "eyeStyle": "oval", "eye": "eye", "jaw": "skinShade",
+        "brow": "hair", "mouth": "trim", "mouthStyle": "smile",
+        "blush": "blushColor", "nose": "skinShade", "scar": "none", "beard": "none"
+      },
+      "body": {
+        "base": "cloth", "chest": "light", "side": "dark", "inner": "accent2",
+        "lower": "robeShade", "emblem": "glow",
+        "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth", "shoulder": "light", "side": "dark", "wrist": "glow",
+        "lower": "dark", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth", "center": "none", "side": "dark", "boot": "dark",
+        "trunks": "none", "belt": "accent2", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair", "hatStyle": "hair", "hatTrim": "none",
+        "jacket": "none", "sleeves": "none", "pants": "none",
+        "glasses": "none", "glassesStyle": "round", "cuffs": "glow"
+      },
+      "cape": {
+        "enabled": true, "base": "#6E9BC4", "trim": "light", "emblem": "glow", "style": "emblem"
+      }
+    }
+  },
+  {
+    "file": "ember-dragonknight.png",
+    "name": "焰心龙骑 · Ember Dragonknight",
+    "model": "classic",
+    "category": "fantasy",
+    "recipe": {
+      "name": "焰心龙骑",
+      "palette": {
+        "base": "#7A2525", "dark": "#401414", "light": "#C05A3A",
+        "accent": "#F2B33D", "accent2": "#2A2222", "eye": "#FFD45E",
+        "glow": "#FF7A2E", "trim": "#1A1010", "skin": "#D9A07A",
+        "hair": "#201818", "cloth": "#7A2525",
+        "skinShade": "#A8725A", "scarColor": "#8A4A3A"
+      },
+      "head": {
+        "base": "skin", "crest": "accent", "crestStyle": "horns", "foreheadGem": "none",
+        "eyeStyle": "narrow", "eye": "eye", "jaw": "skinShade",
+        "brow": "hair", "mouth": "trim", "mouthStyle": "grin",
+        "blush": "none", "nose": "none", "scar": "scarColor", "beard": "none"
+      },
+      "body": {
+        "base": "cloth", "chest": "accent2", "side": "dark", "inner": "light",
+        "lower": "dark", "emblem": "glow",
+        "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth", "shoulder": "accent", "side": "dark", "wrist": "accent2",
+        "lower": "dark", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth", "center": "light", "side": "dark", "boot": "hair",
+        "trunks": "none", "belt": "accent", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair", "hatStyle": "hair", "hatTrim": "none",
+        "jacket": "none", "sleeves": "none", "pants": "none",
+        "glasses": "none", "glassesStyle": "round", "cuffs": "accent"
+      },
+      "cape": {
+        "enabled": true, "base": "#7A2525", "trim": "accent", "emblem": "accent", "style": "emblem"
+      }
+    }
+  },
+  {
+    "file": "astral-priest.png",
+    "name": "星辉祭司 · Astral Priest",
+    "model": "classic",
+    "category": "fantasy",
+    "recipe": {
+      "name": "星辉祭司",
+      "palette": {
+        "base": "#5B4A8C", "dark": "#2F2450", "light": "#9A88C8",
+        "accent": "#F2D06B", "accent2": "#B8A8E0", "eye": "#6A5AC8",
+        "glow": "#F2D06B", "trim": "#1A1428", "skin": "#E8B98F",
+        "hair": "#E2D8F0", "cloth": "#5B4A8C",
+        "robeShade": "#463878", "skinShade": "#C98E6E", "blushColor": "#D98B7A"
+      },
+      "head": {
+        "base": "skin", "crest": "none", "foreheadGem": "accent",
+        "eyeStyle": "oval", "eye": "eye", "jaw": "skinShade",
+        "brow": "hair", "mouth": "trim", "mouthStyle": "smile",
+        "blush": "blushColor", "nose": "skinShade", "scar": "none", "beard": "none"
+      },
+      "body": {
+        "base": "cloth", "chest": "accent2", "side": "dark", "inner": "#4A3A78",
+        "lower": "robeShade", "emblem": "glow",
+        "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "arms": {
+        "base": "cloth", "shoulder": "accent", "side": "dark", "wrist": "glow",
+        "lower": "dark", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "legs": {
+        "base": "cloth", "center": "accent2", "side": "dark", "boot": "dark",
+        "trunks": "none", "belt": "accent", "pattern": "none", "patternColor": "accent", "patternScale": 2
+      },
+      "outer": {
+        "hat": "hair", "hatStyle": "hair", "hatTrim": "none",
+        "jacket": "none", "sleeves": "none", "pants": "none",
+        "glasses": "none", "glassesStyle": "round", "cuffs": "accent"
+      },
+      "cape": {
+        "enabled": true, "base": "#5B4A8C", "trim": "accent", "emblem": "glow", "style": "emblem"
+      }
+    }
+  }
+]

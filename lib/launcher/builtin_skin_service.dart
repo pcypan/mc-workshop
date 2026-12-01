@@ -27,6 +27,9 @@ class BuiltinSkin {
   final String source;
   final String credit;
 
+  /// 可选披风 PNG（64×32），仅生成器原创皮肤里有；空串表示无披风。
+  final String cape;
+
   const BuiltinSkin({
     required this.file,
     required this.name,
@@ -34,6 +37,7 @@ class BuiltinSkin {
     required this.category,
     required this.source,
     required this.credit,
+    this.cape = '',
   });
 
   factory BuiltinSkin.fromJson(Map<String, dynamic> j) => BuiltinSkin(
@@ -43,11 +47,14 @@ class BuiltinSkin {
         category: (j['category'] as String?) ?? '',
         source: (j['source'] as String?) ?? '',
         credit: (j['credit'] as String?) ?? '',
+        cape: (j['cape'] as String?) ?? '',
       );
 
   SkinModel get skinModel => SkinModelX.fromWire(model);
 
   String get assetPath => 'assets/builtin_skins/$file';
+
+  String get capeAssetPath => 'assets/builtin_skins/$cape';
 }
 
 class BuiltinSkinCatalog {
@@ -78,19 +85,29 @@ class BuiltinSkinCatalog {
     return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
   }
 
+  /// 读取可选披风；无披风时返回 null。
+  static Future<Uint8List?> readCape(BuiltinSkin skin) async {
+    if (skin.cape.isEmpty) return null;
+    final data = await rootBundle.load(skin.capeAssetPath);
+    return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  }
+
   /// 把一张内置皮肤导入皮肤库。
   /// 若库里已有同 SHA256 的条目（此前导入过），直接返回该条目，避免重复落盘。
+  /// 生成器原创皮肤可能带 64×32 披风，一并落盘并随 Yggdrasil 下发。
   static Future<SkinEntry> importInto(SkinLibrary lib, BuiltinSkin skin) async {
     final bytes = await readPng(skin);
     final id = skinHash(bytes);
     for (final e in lib.entries) {
       if (e.id == id) return e;
     }
+    final capeBytes = await readCape(skin);
     return lib.importBytes(
       bytes,
       name: skin.name,
       model: skin.skinModel,
       source: 'builtin',
+      capeBytes: capeBytes,
     );
   }
 }
