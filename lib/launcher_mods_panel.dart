@@ -228,7 +228,8 @@ class _ModsPanelState extends State<ModsPanel> {
               : mods.isEmpty
               ? McEmpty(
                   widget.modsDir.isEmpty
-                      ? '该实例没有 mods 目录'
+                      ? '该实例的模组目录还不存在\n'
+                            '（版本隔离开启时，模组放在 versions\\<版本>\\mods）'
                       : 'mods 目录是空的\n把 .jar 拖进去，或用汉化工坊批量汉化后再来看',
                   icon: Icons.inventory_2_outlined,
                   child: widget.modsDir.isEmpty

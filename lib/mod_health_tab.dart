@@ -29,10 +29,15 @@ class ModHealthTab extends StatefulWidget {
     required this.onWarn,
     this.onSearchMod,
     this.autoScan = true,
+    this.isolation = kIsolationAuto,
   });
 
   final String minecraftDir;
   final InstanceInfo? instance;
+
+  /// 版本隔离档位（PCL 五档）。默认档与启动器一致，否则「体检读的 mods
+  /// 目录」会跟「启动时真正加载的 mods 目录」不是同一个。
+  final int isolation;
 
   /// 挂载时是否自动体检。默认 true；纯渲染冒烟测试可传 false，
   /// 避免真实 isolate + 转圈动画导致 pumpAndSettle 不收敛。
@@ -144,7 +149,7 @@ class ModHealthTabState extends State<ModHealthTab> {
         ? ''
         : (widget.instance == null
             ? '$_dir${Platform.pathSeparator}mods'
-            : modsDirFor(_dir, widget.instance!));
+            : modsDirFor(_dir, widget.instance!, isolation: widget.isolation));
     // 重活搬进独立 isolate：转圈与按钮禁用态能先画出，UI 不再假死。
     // main 启动前体检走 !mounted 分支（上方），保持同步返回空报告的语义。
     final result = await _scanHealthInIsolate(

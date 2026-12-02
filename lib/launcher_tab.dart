@@ -31,6 +31,7 @@ import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/download_registry.dart' show DownloadItemStatus;
 import 'launcher/game_process.dart';
 import 'launcher/game_scanner.dart';
+import 'launcher/legacy_versions_migration.dart';
 import 'launcher/game_session_registry.dart';
 import 'launcher/instance.dart';
 import 'launcher/java_installer.dart';
@@ -118,6 +119,11 @@ class LauncherTab extends StatefulWidget {
   /// 崩溃诊断里点「去下载：modId」时带关键词跳资源下载页。
   final void Function(String query)? onSearchMod;
 
+  /// launcher.json 被本页改写后通知宿主重新加载自己的那份 store。
+  /// 宿主持有独立副本（资源下载、存档、体检等页读它），不回读就会一直用
+  /// 迁移前的游戏目录，出现「启动页在新根、存档页在旧根」的错位。
+  final VoidCallback? onStoreChanged;
+
   const LauncherTab({
     super.key,
     required this.cfg,
@@ -126,6 +132,7 @@ class LauncherTab extends StatefulWidget {
     this.onNavigate,
     this.onModpackInstall,
     this.onSearchMod,
+    this.onStoreChanged,
   });
 
   @override
@@ -209,6 +216,10 @@ class LauncherTabState extends State<LauncherTab> {
 
   /// 供资源获取栏的 Mod 下载自动匹配当前实例版本 / 加载器。
   InstanceInfo? get currentInstance => _instance;
+
+  /// 当前生效的版本隔离档位（PCL 五档）。供模组体检等外部页按同一口径
+  /// 解析 mods 目录，避免它们用默认档算出与实际启动不一致的路径。
+  int get versionIsolationForUi => _store.versionIsolation;
 
   int get _requiredJava {
     final inst = _instance;

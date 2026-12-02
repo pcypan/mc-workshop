@@ -38,11 +38,13 @@ String lastFolderName(String path) {
   return parts.isEmpty ? '' : parts.last;
 }
 
-/// 末段是 .minecraft / minecraft 的，是常规游戏根，不是整合包子文件夹。
-bool isMinecraftRoot(String path) {
-  final name = lastFolderName(path).toLowerCase();
-  return name == '.minecraft' || name == 'minecraft';
-}
+/// 末段是 .minecraft / minecraft（或就是软件安装目录）的，是常规游戏根，
+/// 不是整合包子文件夹。
+///
+/// 直接复用 [isStandardMinecraftRoot]，保证「列表上标共享/隔离」与
+/// 「启动时算 game_directory」用的是同一个判定——两套口径分家时，
+/// 会出现界面写「共享 N 个模组」、实际却按隔离目录启动的错位。
+bool isMinecraftRoot(String path) => isStandardMinecraftRoot(path);
 
 /// 纯原版版本号形态（1.21.1 / 26.1.1 等）：自包含整合包的 id。
 /// 带字母后缀的（1.20.1-forge / 1.21.1-NeoForge_x）是加载器版本名，不算。

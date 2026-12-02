@@ -13,7 +13,32 @@ extension _LauncherGameLibrary on LauncherTabState {
     // 这里只改路径、不建目录（目录由安装流程/启动时的 ensureDefaultDownloadDirs
     // 负责），避免在 flutter run/test 这类开发环境下往 SDK 目录里乱建。
     final root = AppConfig.defaultMinecraftRoot();
+    // 旧布局迁移：`<安装目录>/versions` 并入 `<安装目录>/.minecraft/versions`。
+    // 主入口在启动时（main），这里再兜一次：标记已写就立即返回，幂等。
+    if (!_store.legacyVersionsMerged && root.isNotEmpty) {
+      final r = migrateLegacyVersionsOnStartup(
+        dataDir: widget.cfg.dataDir,
+        newRoot: root,
+      );
+      if (r.moved > 0 || r.skipped > 0 || r.failed > 0) {
+        widget.onLog('旧版目录整理：${_legacyTail(r)}');
+        _store = _store.reload();
+      }
+    }
     if (!_store.mcRootMigrated) {
+      final previous = _store.minecraftDir.trim();
+      // 迁移前先把旧目录里的版本收进版本管理：列表读的是 gameLibrary，
+      // 老配置里那个目录从没被扫描过（玩家只在设置里填了路径），
+      // 直接换根会让原有几十个版本在左侧「凭空消失」。
+      if (root.isNotEmpty &&
+          previous.isNotEmpty &&
+          _samePath(previous, root) == false &&
+          Directory(previous).existsSync()) {
+        final adopted = _adoptRootIntoLibrary(previous);
+        if (adopted > 0) {
+          widget.onLog('已把原游戏目录的 $adopted 个版本收进版本管理：$previous');
+        }
+      }
       if (root.isNotEmpty) {
         _store.minecraftDir = root;
         // 老版本把「安装目录」本身写进过 vanillaInstallDir，一并纠正。
@@ -26,10 +51,13 @@ extension _LauncherGameLibrary on LauncherTabState {
       }
       _store.mcRootMigrated = true;
       _store.save();
+      // 迁移改了游戏根：让宿主同步它的 store 副本（存档/体检/资源下载都读那份）。
+      widget.onStoreChanged?.call();
     } else if (_store.minecraftDir.trim().isEmpty && root.isNotEmpty) {
       // 玩家清空过目录：仍回到默认根，不再去猜 PCL 的游戏目录。
       _store.minecraftDir = root;
       _store.save();
+      widget.onStoreChanged?.call();
     }
     // 只有安装路径整个取不到时才退回自动探测。
     if (_store.minecraftDir.isEmpty) {
@@ -112,6 +140,57 @@ extension _LauncherGameLibrary on LauncherTabState {
     _syncLibraryWithInstances();
     _store.save();
     await Future.wait([_probeJava(), _loadMods()]);
+  }
+
+  /// 把某个游戏根下的实例批量收进版本管理（不切当前目录）。
+  ///
+  /// 只为「迁移/扫描」这类批量收录服务：已存在的 key 跳过，返回新增条数。
+  int _adoptRootIntoLibrary(String dir) {
+    List<InstanceInfo> insts;
+    try {
+      insts = scanInstances(dir, isolation: _store.versionIsolation);
+    } catch (_) {
+      return 0;
+    }
+    if (insts.isEmpty) return 0;
+    final lib = _store.gameLibrary;
+    final plainRoot = isMinecraftRoot(dir);
+    var added = 0;
+    for (final inst in insts) {
+      final key = gameKey(dir, inst.id);
+      if (lib.any((e) => e.key == key)) continue;
+      lib.add(
+        GameScanEntry(
+          key: key,
+          root: dir,
+          id: inst.id,
+          displayName: inst.displayName,
+          // 自包含整合包根不是 .minecraft：记下包名，列表里才能和别的版本区分。
+          displayFolder: plainRoot ? '' : lastFolderName(dir),
+          mcVersion: inst.mcVersion,
+          loader: inst.loader,
+          modsCount: inst.modsEnabled,
+          launchable: inst.launchable,
+          isolated: inst.isolatedMods,
+        ),
+      );
+      added++;
+    }
+    return added;
+  }
+
+  bool _samePath(String a, String b) =>
+      a.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase() ==
+      b.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
+
+  /// 旧版目录整理的日志尾巴（迁移结果 → 一句人话）。
+  String _legacyTail(LegacyVersionsResult r) {
+    final parts = <String>[
+      if (r.moved > 0) '已迁入 ${r.moved} 个版本',
+      if (r.skipped > 0) '${r.skipped} 个同名版本保留在原处',
+      if (r.failed > 0) '${r.failed} 个移动失败（${r.error}）',
+    ];
+    return '${parts.join('，')} → ${AppConfig.defaultMinecraftRoot()}';
   }
 
   /// 把当前根下的实例同步进「版本管理」列表（gameLibrary）。
@@ -535,6 +614,7 @@ extension _LauncherGameLibrary on LauncherTabState {
     _store.minecraftDir = e.root;
     _store.selectedVersion = e.id;
     _store.save();
+    widget.onStoreChanged?.call();
     widget.onLog('已选择游戏：${e.displayName}（${e.root}）');
     await _refreshAll();
   }

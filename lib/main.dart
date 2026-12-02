@@ -28,6 +28,9 @@ import 'glossary_tab.dart';
 import 'download_manager_panel.dart';
 import 'dashboard_layout_dialog.dart' show DashboardLayoutDialog;
 import 'help_center.dart' show HelpCenter;
+import 'launcher/instance.dart' show gameDirectoryFor, kIsolationAuto;
+import 'launcher/legacy_versions_migration.dart'
+    show migrateLegacyVersionsOnStartup;
 import 'launcher/launcher_store.dart';
 import 'launcher/mod_center.dart';
 import 'ftb_quests_tab.dart';
@@ -425,6 +428,43 @@ class _HomePageState extends State<HomePage>
       ? _resourceStore.minecraftDir
       : '${_cfg.dataDir}${Platform.pathSeparator}.minecraft';
 
+  /// 启动时整理旧布局：`<安装目录>\versions` → `<安装目录>\.minecraft\versions`。
+  ///
+  /// 只动「安装目录下那个老 versions」：同卷 rename、同名不覆盖、失败保留原文件。
+  /// 迁移后重新加载 store 副本，避免各页仍拿旧目录。
+  void _migrateLegacyVersionsOnStartup() {
+    try {
+      final r = migrateLegacyVersionsOnStartup(dataDir: _cfg.dataDir);
+      if (r.moved == 0 && r.skipped == 0 && r.failed == 0) return;
+      _resourceStore = LauncherStore.load(_cfg.dataDir);
+      final parts = <String>[
+        if (r.moved > 0) '已迁入 ${r.moved} 个版本',
+        if (r.skipped > 0) '${r.skipped} 个同名版本保留在原处',
+        if (r.failed > 0) '${r.failed} 个移动失败（${r.error}）',
+      ];
+      _logMsg(
+        '旧版目录整理：${parts.join('，')}'
+        ' → ${AppConfig.defaultMinecraftRoot()}',
+      );
+    } catch (e) {
+      // 迁移失败不能让启动挂掉：版本仍在原处，只是目录没统一。
+      _warnMsg('旧版目录整理失败：$e');
+    }
+  }
+
+  /// 存档页要看的目录：隔离生效时是版本目录（存档/资源都落在这里），
+  /// 否则是游戏根。取不到实例就退回游戏根。
+  String _effectiveGameDirForSaves() {
+    final st = _launcherKey.currentState;
+    final inst = st?.currentInstance;
+    if (st == null || inst == null) return _minecraftDir;
+    return gameDirectoryFor(
+      _minecraftDir,
+      inst,
+      st.versionIsolationForUi,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -447,6 +487,10 @@ class _HomePageState extends State<HomePage>
       (_) => TaskRegistry.instance.checkStalled(),
     );
     _resourceStore = LauncherStore.load(_cfg.dataDir);
+    // 旧布局整理：把 `<安装目录>\versions` 并入 `<安装目录>\.minecraft\versions`。
+    // 必须在首帧前做——启动页/原版页都可能直接读游戏目录，晚做会出现
+    // 「版本还在旧位置、界面按新根找」的空窗。同卷 rename，几十个版本也很快。
+    _migrateLegacyVersionsOnStartup();
     // 首帧直接处于终态，避免初始页面从透明淡入；后续切页才重播动画。
     _pageCtrl.value = 1;
     // 监听窗口最大/还原，刷新标题栏右上角图标。
@@ -1114,6 +1158,14 @@ class _HomePageState extends State<HomePage>
                 _goTab(4);
               },
               onSearchMod: _searchModFromHealth,
+              // 启动页改写过 launcher.json（迁移游戏根 / 切目录）后回读副本，
+              // 否则存档、体检、资源下载仍用迁移前的目录。
+              onStoreChanged: () {
+                if (!mounted) return;
+                setState(
+                  () => _resourceStore = LauncherStore.load(_cfg.dataDir),
+                );
+              },
             ),
             WorkshopTab(
               key: _workshopKey,
@@ -1155,7 +1207,9 @@ class _HomePageState extends State<HomePage>
             // 索引 16：存档管理（备份 / 还原 / 移除）。
             SavesTab(
               key: const ValueKey('saves'),
-              minecraftDir: _minecraftDir,
+              // 隔离版本的存档在 versions/<id>/saves，不在游戏根：这里传
+              // 「该实例实际使用的游戏目录」，否则备份页会显示「没有存档」。
+              minecraftDir: _effectiveGameDirForSaves(),
               onLog: _logMsg,
               onWarn: _warnMsg,
             ),
@@ -1164,6 +1218,9 @@ class _HomePageState extends State<HomePage>
               key: const ValueKey('mod_health'),
               minecraftDir: _minecraftDir,
               instance: _launcherKey.currentState?.currentInstance,
+              isolation:
+                  _launcherKey.currentState?.versionIsolationForUi ??
+                  kIsolationAuto,
               onLog: _logMsg,
               onWarn: _warnMsg,
               onSearchMod: _searchModFromHealth,
