@@ -127,6 +127,10 @@ class LauncherStore {
   /// 是否已把旧布局的 `<安装目录>/versions` 搬进 `.minecraft/versions`。
   /// 与 [mcRootMigrated] 独立：上一版可能已切过游戏根、但版本还留在原地。
   bool legacyVersionsMerged = false;
+  /// 是否已把旧布局的 `<安装目录>/installed` 搬进 `.minecraft/installed`。
+  /// 与 [legacyVersionsMerged] 分开：装过只搬 versions 那版的用户再来升级时
+  /// 前者已是 true，不能再靠它决定整合包要不要搬。
+  bool legacyInstalledMerged = false;
   /// 原版游戏下载/安装目标（游戏根）：空 = 软件安装目录，版本落在
   /// `<安装目录>/versions`。与 [minecraftDir] 分开——游戏中心可能指向
   /// PCL 的某个整合包实例，原版下载仍按自己的便携目录走，不被带偏。
@@ -218,6 +222,8 @@ class LauncherStore {
         store.mcRootMigrated = (j['mcRootMigrated'] as bool?) ?? false;
         store.legacyVersionsMerged =
             (j['legacyVersionsMerged'] as bool?) ?? false;
+        store.legacyInstalledMerged =
+            (j['legacyInstalledMerged'] as bool?) ?? false;
         store.vanillaInstallDir = (j['vanillaInstallDir'] as String?) ?? '';
         store.selectedVersion = (j['selectedVersion'] as String?) ?? '';
         store.username = (j['username'] as String?) ?? 'Steve';
@@ -319,6 +325,7 @@ class LauncherStore {
           'minecraftDir': minecraftDir,
           'mcRootMigrated': mcRootMigrated,
           'legacyVersionsMerged': legacyVersionsMerged,
+          'legacyInstalledMerged': legacyInstalledMerged,
           'vanillaInstallDir': vanillaInstallDir,
           'selectedVersion': selectedVersion,
           'username': username,

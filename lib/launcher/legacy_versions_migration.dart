@@ -1,9 +1,10 @@
-/// 旧版布局迁移：把 `<安装目录>\versions` 里的版本搬进
-/// `<安装目录>\.minecraft\versions`。
+/// 旧版布局迁移：把 `<安装目录>\versions` 与 `<安装目录>\installed` 里的
+/// 内容搬进 `<安装目录>\.minecraft` 这个统一游戏根。
 ///
-/// 背景：v1.7.2 之前原版下载默认装到「安装目录/versions」，新版统一成
-/// 「安装目录/.minecraft/versions」。放着不管会出现两套版本目录：启动器只认
-/// 新的那套，旧版本在界面上「消失」，但磁盘还占着几个 G。
+/// 背景：v1.7.2 之前原版下载默认装到「安装目录/versions」、整合包装到
+/// 「安装目录/installed」，新版统一成 PCL 式单一游戏根
+/// 「安装目录/.minecraft」。放着不管会出现两套目录：启动器只认新的那套，
+/// 旧版本/旧整合包在界面上「消失」，但磁盘还占着几个 G。
 ///
 /// 处理原则：
 /// - **只在同一卷内 rename**（两个路径本来就在安装目录下），瞬时完成、不复制；
@@ -18,6 +19,7 @@ import '../core/app_config.dart';
 import 'game_scanner.dart';
 import 'instance.dart';
 import 'launcher_store.dart';
+import 'modpack_registry.dart';
 
 /// 迁移结果。`error` 只放第一条异常文本，供日志提示。
 typedef LegacyVersionsResult = ({
@@ -34,6 +36,25 @@ typedef LegacyVersionsResult = ({
 LegacyVersionsResult migrateLegacyVersionsDir({
   required String installDir,
   required String newRoot,
+}) => _mergeSubdirs(installDir: installDir, newRoot: newRoot, sub: 'versions');
+
+/// 把 [installDir]/installed 下的整合包根并入 [newRoot]/installed。
+///
+/// PCL 只有一个游戏根：整合包解压进去后 `versions` / `mods` 都在 `.minecraft`
+/// 里，不存在「安装目录旁边单独放一批包」这种布局。1.7.3 之前的整合包装到
+/// `<安装目录>/installed/<包名>`（包根自带 versions、mods），与新的
+/// `<安装目录>/.minecraft/installed` 并列成两处；这里整包搬过去，包根结构
+/// 不动——自包含整合包靠包根里的 versions 启动，拆开就会坏。
+LegacyVersionsResult migrateLegacyInstalledDir({
+  required String installDir,
+  required String newRoot,
+}) => _mergeSubdirs(installDir: installDir, newRoot: newRoot, sub: 'installed');
+
+/// 通用实现：把 `<installDir>/<sub>` 的每个条目 rename 到 `<newRoot>/<sub>`。
+LegacyVersionsResult _mergeSubdirs({
+  required String installDir,
+  required String newRoot,
+  required String sub,
 }) {
   const none = (moved: 0, skipped: 0, failed: 0, error: '');
   final sep = Platform.pathSeparator;
@@ -42,7 +63,7 @@ LegacyVersionsResult migrateLegacyVersionsDir({
   if (install.isEmpty || root.isEmpty) return none;
   if (_norm(install) == _norm(root)) return none;
 
-  final legacy = Directory('$install${sep}versions');
+  final legacy = Directory('$install$sep$sub');
   if (!legacy.existsSync()) return none;
 
   List<FileSystemEntity> entries;
@@ -53,7 +74,7 @@ LegacyVersionsResult migrateLegacyVersionsDir({
   }
   if (entries.isEmpty) return none;
 
-  final target = Directory('$root${sep}versions');
+  final target = Directory('$root$sep$sub');
   try {
     target.createSync(recursive: true);
   } catch (e) {
@@ -69,9 +90,8 @@ LegacyVersionsResult migrateLegacyVersionsDir({
     final name = _lastSegment(e.path);
     if (name.isEmpty) continue;
     final destPath = '${target.path}$sep$name';
-    if (FileSystemEntity.typeSync(destPath) !=
-        FileSystemEntityType.notFound) {
-      // 目标已有同名版本：保留右边（玩家现役实例），源留着让用户自己处理。
+    if (FileSystemEntity.typeSync(destPath) != FileSystemEntityType.notFound) {
+      // 目标已有同名条目：保留右边（玩家现役的那份），源留着让用户自己处理。
       skipped++;
       continue;
     }
@@ -103,10 +123,11 @@ LegacyVersionsResult migrateLegacyVersionsDir({
   return (moved: moved, skipped: skipped, failed: failed, error: error);
 }
 
-/// 启动时调用：读 launcher.json → 搬迁旧 versions → 统一游戏根 → 写标记。
+/// 启动时调用：读 launcher.json → 搬迁旧 versions / installed → 统一游戏根
+/// → 写标记。
 ///
-/// 幂等：已迁移过（`legacyVersionsMerged`）直接返回全 0。失败不写标记，
-/// 下次启动再试一次；成功但仍有跳过的同名版本也写标记，避免反复扫盘。
+/// 幂等：两个标记各自独立，已迁移过的那部分直接跳过。失败不写标记，下次
+/// 启动再试一次；成功但仍有跳过的同名条目也写标记，避免反复扫盘。
 ///
 /// 同时承担「游戏根统一」：没写过 `mcRootMigrated` 的老配置，这里一并切到
 /// `<安装目录>/.minecraft`，并把原目录的版本收进版本库——首页（工作台）读的
@@ -128,9 +149,20 @@ LegacyVersionsResult migrateLegacyVersionsOnStartup({
   final root = (newRoot ?? AppConfig.defaultMinecraftRoot()).trim();
   if (install.isEmpty || root.isEmpty) return none;
 
-  var r = none;
+  var moved = 0;
+  var skipped = 0;
+  var failed = 0;
+  var error = '';
+  // installed 搬完后要在 store.save() 之后再补登记：登记函数自己会重新
+  // load 一份 launcher.json，先保存才不会把内存里刚改的条目覆盖掉。
+  var packsMoved = false;
+
   if (!store.legacyVersionsMerged) {
-    r = migrateLegacyVersionsDir(installDir: install, newRoot: root);
+    final r = migrateLegacyVersionsDir(installDir: install, newRoot: root);
+    moved += r.moved;
+    skipped += r.skipped;
+    failed += r.failed;
+    if (error.isEmpty) error = r.error;
     if (r.moved > 0) {
       // 版本文件已经搬走：原来登记在「安装目录本身」的条目不再有效，
       // 清掉它们，并立刻按新根重新登记——否则工作台/版本管理会短暂空列表，
@@ -144,6 +176,24 @@ LegacyVersionsResult migrateLegacyVersionsOnStartup({
       _registerRootIntoLibrary(store, root);
     }
     if (r.failed == 0) store.legacyVersionsMerged = true;
+  }
+
+  if (!store.legacyInstalledMerged) {
+    final r = migrateLegacyInstalledDir(installDir: install, newRoot: root);
+    moved += r.moved;
+    skipped += r.skipped;
+    failed += r.failed;
+    if (error.isEmpty) error = r.error;
+    if (r.moved > 0) {
+      packsMoved = true;
+      // 包根的路径变了，旧条目（root = <安装目录>/installed/<包>）全部失效。
+      final legacyNorm = '${_norm(install)}/installed';
+      store.gameLibrary.removeWhere((e) {
+        final v = _norm(e.root);
+        return v == legacyNorm || v.startsWith('$legacyNorm/');
+      });
+    }
+    if (r.failed == 0) store.legacyInstalledMerged = true;
   }
 
   // 游戏根统一：老配置一次性切到 .minecraft；旧根（比如 PCL 目录）里的
@@ -170,7 +220,40 @@ LegacyVersionsResult migrateLegacyVersionsOnStartup({
   } catch (_) {
     // 写配置失败只影响下次是否重试，不阻断本次迁移。
   }
-  return r;
+  // 包根搬完补登记：新位置是 `<root>/installed/<包>`，游戏中心默认只扫
+  // `<root>/versions`，不登记的话这些整合包在版本管理里会「消失」。
+  if (packsMoved) _registerInstalledPacks(dataDir: dataDir, root: root);
+  return (moved: moved, skipped: skipped, failed: failed, error: error);
+}
+
+/// 把 `<root>/installed` 下的每个包根登记进版本库（只补缺）。
+///
+/// 复用安装时的登记逻辑，保证「装完直接进版本管理」和「升级搬完再登记」
+/// 两条路径的展示口径（id、标题、隔离标注）完全一致。
+void _registerInstalledPacks({required String dataDir, required String root}) {
+  final sep = Platform.pathSeparator;
+  final dir = Directory('$root${sep}installed');
+  if (!dir.existsSync()) return;
+  List<FileSystemEntity> subs;
+  try {
+    subs = dir.listSync();
+  } catch (_) {
+    return;
+  }
+  for (final e in subs) {
+    if (e is! Directory) continue;
+    final packName = _lastSegment(e.path);
+    if (packName.isEmpty) continue;
+    try {
+      registerInstalledModpackInLibrary(
+        dataDir: dataDir,
+        targetDir: e.path,
+        packName: packName,
+      );
+    } catch (_) {
+      // 单个包登记失败不影响其它包。
+    }
+  }
 }
 
 /// 把某个游戏根下的实例登记进版本库（只补缺，不动已有条目）。
@@ -212,8 +295,5 @@ String _lastSegment(String path) {
   return parts.isEmpty ? '' : parts.last;
 }
 
-String _norm(String p) => p
-    .trim()
-    .replaceAll('\\', '/')
-    .replaceAll(RegExp(r'/+$'), '')
-    .toLowerCase();
+String _norm(String p) =>
+    p.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
