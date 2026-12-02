@@ -14,7 +14,7 @@ const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
 const String kAppPositioning = '一个窗口，从装游戏到汉化好直接开玩';
 
 /// 最近一次发布/构建日期（随版本发布手动更新）。
-const String kLastUpdated = '2026-12-02';
+const String kLastUpdated = '2026-12-03';
 
 /// 借鉴业界汉化工具（AiNiee / Crowdin / Aaalice / Glowstone）的七项增强：
 /// 翻译记忆模糊匹配、翻译前预检、上下文提示词、校对反馈闭环、
@@ -39,6 +39,17 @@ class ChangeEntry {
 
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
+  ChangeEntry(
+    version: '1.7.3',
+    date: '2026-12-03',
+    notes:
+        '版本隔离对齐 PCL，游戏根统一到安装目录自带的 .minecraft：原版装到 .minecraft/versions、'
+        '整合包装到 .minecraft/installed；隔离只看版本能否装 Mod / 是否正式版，不再用「目录里已有 mods」猜，'
+        '新装的 Forge / Fabric 也能正确隔离。升级启动时自动把旧 versions、installed 并入新根，'
+        '同卷瞬时搬迁、同名跳过不覆盖、搬空删壳，搬完立刻重新登记回版本管理，不会出现「装过的包不见了」。'
+        '实例主标题改取版本文件夹名（与 PCL 的 McInstance.Name 一致），加载器与 MC 版本降为标签，'
+        '同一套 Forge 1.20.1 装两份不再显示成同名两行；存档页与 Mod 体检同步按隔离档位解析目录。',
+  ),
   ChangeEntry(
     version: '1.7.2',
     date: '2026-12-02',

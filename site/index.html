@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 模组工坊 · 启动 · 汉化 · 皮肤，一个窗口搞定</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.7.2 检查更新发现新版后自动下载安装，更新源主备自动回退。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.7.3 检查更新发现新版后自动下载安装，更新源主备自动回退。">
 <meta name="theme-color" content="#1c2419">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -18,7 +18,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 模组工坊</span>
-      <span class="ver">v1.7.2</span>
+      <span class="ver">v1.7.3</span>
     </a>
     <nav aria-label="主导航">
       <a href="#features">能做什么</a>
@@ -38,7 +38,7 @@
         <h1>把游戏、汉化、皮肤<br>收进<span class="mark">同一个窗口</span></h1>
         <p class="lede">找 Mod、装整合包、翻中文、进游戏验证，现在还能挑皮肤、把图片做成自己的皮肤。从下载到开玩，不用在四五个工具之间来回切。</p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.7.2</a>
+          <a class="btn btn-solid" href="#download">下载 v1.7.3</a>
           <a class="btn btn-line" href="#features">看看它能做什么</a>
         </div>
         <p class="hero-foot">Windows 10 / 11 x64 · 安装版与免安装便携版可选 · 内置更新检查</p>
@@ -48,7 +48,7 @@
           <div class="window-bar">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="window-title">皮肤管理</span>
-            <span class="window-tag">v1.7.2</span>
+            <span class="window-tag">v1.7.3</span>
           </div>
           <img src="assets/screenshot-skin-v163.png" alt="皮肤管理界面：当前皮肤、皮肤库、内置皮肤，每张卡片显示穿着小人的正反面预览">
         </div>
@@ -159,21 +159,21 @@
   <section id="download" class="section download-section">
     <div class="wrap download-inner">
       <div class="download-copy">
-        <h2>下载 v1.7.2</h2>
+        <h2>下载 v1.7.3</h2>
         <p class="section-sub">两个文件都在同一个夸克分享页里，按需选一个：</p>
         <ul class="file-list">
-          <li><span class="file-kind">安装版</span><code>MC模组工坊_Setup_v1.7.2.exe</code></li>
-          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.7.2.zip</code><small>解压即用，配置随文件夹走</small></li>
+          <li><span class="file-kind">安装版</span><code>MC模组工坊_Setup_v1.7.3.exe</code></li>
+          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.7.3.zip</code><small>解压即用，配置随文件夹走</small></li>
         </ul>
         <div class="hash">
           <span>安装包 SHA256</span>
-          <code id="sha">264e5e0c585ef57e63d2c13db735b07f735618ab82c7054d69d5eeb81f07742c</code>
+          <code id="sha">39e8486e9cd8d57d520b72de11931a0215ed2ee6dd228bc787c03254637e78c2</code>
           <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
         </div>
       </div>
       <div class="download-actions">
         <a class="btn btn-solid large" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘下载</a>
-        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.2" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
+        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.3" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
         <p>打开软件后会自动检查更新，后续新版本会在启动时提示。</p>
       </div>
     </div>
@@ -187,20 +187,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.7.3 <span>2026-12-03</span></div>
+          <p>版本隔离改为 PCL 口径：只看版本能否装 Mod、是否正式版，不再用「目录里已有 mods」猜，新装的 Forge / Fabric 也能正确隔离；游戏根统一到安装目录自带的 .minecraft，原版装 .minecraft/versions、整合包装 .minecraft/installed。升级启动时自动把旧 versions、installed 并入新根，同卷瞬时搬迁、同名跳过不覆盖、搬空删壳，搬完立刻重新登记回版本管理，装过的包不会消失。实例主标题改取版本文件夹名（PCL 的 McInstance.Name 口径），同一套 Forge 1.20.1 装两份不再显示成同名两行，存档页与 Mod 体检也同步按隔离档位解析目录。</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.7.2 <span>2026-12-02</span></div>
           <p>一键联机新增 U/ 通用房间码，与陶瓦（Terracotta）/ HMCL / PCL CE 双向互通：开房同时生成 ET1. 工坊码与 U/ 通用码，内置薄协议层对接通用联机中心，可与其他启动器大厅互见；新增共享中继节点，可贡献中继端点。版本管理右键新增「打包成整合包」，支持标准 mrpack（写真实 MC 与加载器版本，其它启动器可直接安装）与完整包（含 assets / libraries / versions，解压即玩，自动排除日志与账号文件）两种形态。同时修复 EasyTier 提权启动参数导致的房间创建崩溃。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.7.1 <span>2026-12-02</span></div>
           <p>CurseForge 直链改为公益镜像优先、镜像没同步新 Mod 时用内置公开 Key 自动回退官方 API，零配置即可拿到下载地址，无需申请 Key；解析失败时直接给出可点的 CurseForge 文件页链接方便手动补下。设置页 CF Key 改为锁定 + 编辑/确认/重置默认三按钮，并移出翻译折叠区独立成区；开始栏 Mod 中心的搜索与版本列表也接入同一 Key 回退。自动更新改用统一下载引擎，支持低速自动切源与断点续传。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.7.0 <span>2026-12-02</span></div>
-          <p>新增一键联机（虚拟局域网）：房主在游戏里对局域网开放后生成 ET1. 房间码，好友粘贴即可进入同一虚拟局域网加入世界；房间码携带 Mod/版本指纹，加入时提醒配置差异，面板显示虚拟 IP、成员、直连/中继、延迟与丢包。EasyTier 2.6.4 组件随安装包与便携版内置，首次联机无需联网下载。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.6.9 <span>2026-12-01</span></div>
-          <p>内置皮肤扩到 114 张（56 张原创 + 58 张历史），其中 14 张新作按 v9 标准制作：科幻/魔幻 8 款、奥特曼 4 款、真实模型生成 2 款；披风共 14 张。皮肤生成技能升 v9：调色板蓝图 + 八项接缝清单 + 七项自检，点名超人或奥特曼直出标准配方。修复部位底色只认肤色导致「光秃秃」的绘制 bug，衣服色正确生效；纹样默认关闭，只有点名花纹才叠。</p>
         </article>
       </div>
     </div>
@@ -227,7 +223,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 模组工坊</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.7.2</p>
+    <p>免费非商业工具 · Windows x64 · v1.7.3</p>
   </div>
 </footer>
 <script>
