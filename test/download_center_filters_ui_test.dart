@@ -32,6 +32,7 @@ Widget _buildPanel({
             onLog: (_) {},
             onWarn: (_) {},
             onInstalled: () {},
+            browseOnStart: false, // 离线渲染：不自动拉热门
             onOpenModpackCenter: withModpackCenter ? () {} : null,
             seed: seed,
             initialKind: initialKind,

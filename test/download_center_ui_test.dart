@@ -38,6 +38,7 @@ void main() {
                   onLog: (_) {},
                   onWarn: (_) {},
                   onInstalled: () {},
+                  browseOnStart: false, // 离线渲染：不自动拉热门
                 ),
               );
             },

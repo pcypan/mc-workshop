@@ -80,9 +80,9 @@ void main() {
 
   testWidgets('资源包/光影/数据包入口：初始分类正确定位并渲染对应提示', (tester) async {
     for (final (kind, hint) in [
-      (CenterKind.resourcepack, '资源包名称 / 中文名'),
-      (CenterKind.shader, '光影名称 / 中文名'),
-      (CenterKind.datapack, '数据包名称 / 中文名'),
+      (CenterKind.resourcepack, '搜资源包名称 / 中文名（留空看热门）'),
+      (CenterKind.shader, '搜光影名称 / 中文名（留空看热门）'),
+      (CenterKind.datapack, '搜数据包名称 / 中文名（留空看热门）'),
     ]) {
       // 每轮先卸载上一轮的树，避免相同结构下 Flutter 复用 State 导致
       // initState 不再执行（initialKind 是 initState 里应用的）。
@@ -103,6 +103,7 @@ void main() {
                 onWarn: (_) {},
                 onInstalled: () {},
                 initialKind: kind,
+                browseOnStart: false, // 只校验初始分类，不发网络请求
               ),
             ),
           ),

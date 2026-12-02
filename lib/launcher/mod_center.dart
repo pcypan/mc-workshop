@@ -1266,7 +1266,9 @@ Future<(int, String)> _installCurseforgeBytes(
 String _mrType(CenterKind k) => switch (k) {
       CenterKind.mod => 'mod',
       CenterKind.resourcepack => 'resourcepack',
-      CenterKind.shader => 'shaderpack',
+      // Modrinth 的项目类型是 shader（不是 shaderpack），写成 shaderpack 时
+      // facet 永远命中 0 条，光影搜索结果会是空的。
+      CenterKind.shader => 'shader',
       CenterKind.modpack => 'modpack',
       CenterKind.datapack => 'datapack',
     };

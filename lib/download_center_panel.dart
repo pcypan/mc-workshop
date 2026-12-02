@@ -46,7 +46,6 @@ class _FailedItem {
 /// 仅供测试预置面板状态，用于在无网络环境渲染「有数据」的所有分支。
 /// 生产代码不应传入（默认 null，走正常搜索流程）。
 @visibleForTesting
-
 /// 整合包下载完成后的确认弹窗。
 ///
 /// [hasModsFolder] 决定提示与目标：
@@ -68,10 +67,10 @@ Future<bool?> showGoLocalizeAfterDownloadDialog(
       content: Text(
         selfContained
             ? '$fileName 已下载到：\n$path\n\n'
-                '本包自带 mod 文件夹，是否前往「整合包汉化」继续翻译并重打包？'
+                  '本包自带 mod 文件夹，是否前往「整合包汉化」继续翻译并重打包？'
             : '$fileName 已下载到：\n$path\n\n'
-                '本包不包含 mod 文件夹（仅含依赖清单），'
-                '需要先安装后才能汉化。是否前往「游戏中心」安装？',
+                  '本包不包含 mod 文件夹（仅含依赖清单），'
+                  '需要先安装后才能汉化。是否前往「游戏中心」安装？',
       ),
       actions: [
         TextButton(
@@ -109,6 +108,22 @@ class DownloadCenterSeed {
   final CenterKind? kind;
 }
 
+/// 「点进去就有内容」所用的浏览数据源签名。
+///
+/// 生产走 [searchCenter]（空关键词 = 平台热门榜）；测试可注入固定列表，
+/// 避免 widget 测试发真实网络请求。
+typedef CenterBrowseFetcher = Future<List<CenterItem>> Function({
+  required String query,
+  required CenterKind kind,
+  required CenterPlatform platform,
+  required CenterSort sort,
+  required String category,
+  required String gameVersion,
+  required String loader,
+  required int page,
+  required int limit,
+});
+
 class DownloadCenterPanel extends StatefulWidget {
   const DownloadCenterPanel({
     super.key,
@@ -134,6 +149,8 @@ class DownloadCenterPanel extends StatefulWidget {
     this.seed,
     this.initialKind,
     this.searchHint,
+    this.browseOnStart = true,
+    this.browseFetcher,
   });
 
   final McColors c;
@@ -152,7 +169,7 @@ class DownloadCenterPanel extends StatefulWidget {
   /// 整合包安装成功后回调 (安装目录, 包名, MC 版本)，
   /// 由宿主登记到游戏中心版本管理并刷新；不提供则只记录日志。
   final void Function(String dir, String name, String mcVersion)?
-      onModpackInstalled;
+  onModpackInstalled;
 
   /// 提供时把下载 / 安装记入统计（与旧下载页行为一致）。
   final String? dataDir;
@@ -201,6 +218,14 @@ class DownloadCenterPanel extends StatefulWidget {
   /// 变化时自动填入搜索框并发起检索；传 null 时不介入。
   final String? searchHint;
 
+  /// 打开面板时自动拉取「热门」列表（PCL 式：点进去就有资源，不必先搜索）。
+  /// 离线渲染测试传 false 关掉网络请求。
+  final bool browseOnStart;
+
+  /// 仅供测试替换浏览数据源；生产为 null，走 [searchCenter]。
+  @visibleForTesting
+  final CenterBrowseFetcher? browseFetcher;
+
   @override
   State<DownloadCenterPanel> createState() => _DownloadCenterPanelState();
 }
@@ -226,6 +251,23 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   bool _includeOptionalMods = false;
 
   bool _busy = false;
+
+  /// 当前列表是否来自「热门浏览」（空关键词）：决定标题、提示文案与「加载更多」。
+  bool _browsing = false;
+
+  /// 已加载的热门页码（1-based，0 = 还没拉过）。
+  int _browsePage = 0;
+
+  /// 上一页返回满页 → 可能还有下一页，显示「加载更多」。
+  bool _hasMore = false;
+
+  /// 「加载更多」进行中（与首屏 _busy 分开，避免整块列表变成加载中）。
+  bool _loadingMore = false;
+
+  /// 是否尝试过拉热门榜：决定空态给「重试」还是给「输入关键词」原始引导。
+  bool _browseTried = false;
+
+  static const int _browseLimit = 20;
 
   /// 搜索进行中用户又改了输入：记下来，等这次搜索结束后自动补搜最新词，
   /// 避免"边搜边打"的新关键词被吞掉（用户感知为「打断输入」）。
@@ -324,6 +366,22 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     CenterKind.datapack => '数据包下载',
   };
 
+  /// 结果区标题里的类别名（「热门整合包」而不是「热门 Mod 下载」）。
+  String get _kindLabel => switch (_kind) {
+    CenterKind.mod => 'Mod',
+    CenterKind.modpack => '整合包',
+    CenterKind.resourcepack => '资源包',
+    CenterKind.shader => '光影包',
+    CenterKind.datapack => '数据包',
+  };
+
+  /// 结果区标题：热门浏览 vs 关键词搜索。
+  String get _listTitle => _browsing ? '热门$_kindLabel' : '搜索结果';
+
+  /// 空关键词浏览时的排序：相关度对空查询没有意义，按下载量给热门榜。
+  CenterSort get _browseSort =>
+      _sort == CenterSort.relevance ? CenterSort.downloads : _sort;
+
   @override
   void initState() {
     super.initState();
@@ -366,26 +424,40 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       _category = '';
     }
     final s = widget.seed;
-    if (s == null) return;
-    if (s.kind != null) {
-      _kind = s.kind!;
-      _category = '';
+    if (s != null) {
+      if (s.kind != null) {
+        _kind = s.kind!;
+        _category = '';
+      }
+      _results = s.results;
+      _files = s.files;
+      _status = s.status;
+      if (s.selectedIndex != null &&
+          s.selectedIndex! >= 0 &&
+          s.selectedIndex! < s.results.length) {
+        _selected = s.results[s.selectedIndex!];
+        _expandedKey = _itemKey(_selected!);
+      }
+      if (s.pickedIndex != null &&
+          s.pickedIndex! >= 0 &&
+          s.pickedIndex! < s.files.length) {
+        _picked = s.files[s.pickedIndex!];
+      }
+      _failures.addAll(s.failures.map((x) => _FailedItem(x.$1, x.$2, x.$3)));
+      return; // 测试预置状态不再自动拉热门，保持渲染确定性。
     }
-    _results = s.results;
-    _files = s.files;
-    _status = s.status;
-    if (s.selectedIndex != null &&
-        s.selectedIndex! >= 0 &&
-        s.selectedIndex! < s.results.length) {
-      _selected = s.results[s.selectedIndex!];
-      _expandedKey = _itemKey(_selected!);
-    }
-    if (s.pickedIndex != null &&
-        s.pickedIndex! >= 0 &&
-        s.pickedIndex! < s.files.length) {
-      _picked = s.files[s.pickedIndex!];
-    }
-    _failures.addAll(s.failures.map((x) => _FailedItem(x.$1, x.$2, x.$3)));
+    // 生产路径：进页面就有内容（PCL 式）。
+    // 外部带搜索词（如健康诊断「去下载」）优先按该词检索，否则拉热门榜。
+    final hint = widget.searchHint;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (hint != null && hint.trim().isNotEmpty) {
+        if (_query.text != hint) _query.text = hint;
+        _search();
+        return;
+      }
+      if (widget.browseOnStart) _browse();
+    });
   }
 
   @override
@@ -496,7 +568,13 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     _searchDebounce?.cancel();
     setState(apply);
     _persistViewPrefs();
-    if (_query.text.trim().isNotEmpty && !_busy) _search();
+    if (_busy) return;
+    // 没有关键词时改筛选也要立刻反映到列表（热门榜同样按类别/版本/排序过滤）。
+    if (_query.text.trim().isNotEmpty) {
+      _search();
+    } else {
+      _browse();
+    }
   }
 
   /// 视图偏好写入配置：调用方传了 cfg 才持久化，测试/无配置场景零影响。
@@ -521,7 +599,14 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   /// 绝不让用户边搜边打的内容被吞掉。
   void _onQueryChanged(String value) {
     _searchDebounce?.cancel();
-    if (value.trim().isEmpty) return;
+    if (value.trim().isEmpty) {
+      // 清空关键字 = 回到热门榜（搜索框空了还留着旧结果会让人以为卡住）。
+      if (_busy) return;
+      _searchDebounce = Timer(_searchDebounceDelay, () {
+        if (mounted && !_busy) _browse();
+      });
+      return;
+    }
     if (_busy) {
       _queryChangedWhileBusy = true;
       return;
@@ -556,6 +641,8 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     }
     setState(() {
       _busy = true;
+      _browsing = false;
+      _hasMore = false;
       _status = '搜索 $q…';
       _results = const [];
       _selected = null;
@@ -650,6 +737,106 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         }
       }
     }
+  }
+
+  /// 拉取「热门」列表（空关键词浏览）。[append] 为 true 时追加下一页。
+  ///
+  /// PCL 的资源下载页打开即列出热门资源，不必先输关键词再搜；本方法就是
+  /// 这一行为：空 query + 按下载量排序 + 分页。筛选条件（类别 / 版本 /
+  /// 加载器 / 排序）照常生效，切分类时自动重拉。
+  Future<void> _browse({bool append = false}) async {
+    // MC百科只有关键词检索，没有热门榜。
+    if (_platform == CenterPlatform.mcmod) {
+      if (append || _busy) return;
+      setState(() {
+        _browsing = false;
+        _results = const [];
+        _hasMore = false;
+        _browsePage = 0;
+        _status = '';
+      });
+      return;
+    }
+    final seq = ++_searchSeq;
+    final nextPage = append ? _browsePage + 1 : 1;
+    if (append) {
+      setState(() => _loadingMore = true);
+    } else {
+      setState(() {
+        _busy = true;
+        _browsing = true;
+        _browseTried = true;
+        _browsePage = 0;
+        _hasMore = false;
+        _queryChangedWhileBusy = false;
+        _status = '正在加载热门$_kindLabel…';
+        _results = const [];
+        _selected = null;
+        _files = const [];
+        _picked = null;
+        _expandedKey = null;
+        _hoveredKey = null;
+      });
+    }
+    try {
+      final r = await _fetchBrowse(nextPage);
+      if (!mounted || seq != _searchSeq) return;
+      setState(() {
+        _browsePage = nextPage;
+        _hasMore = r.length >= _browseLimit;
+        _results = append ? [..._results, ...r] : r;
+        _status = r.isEmpty
+            ? (append ? '没有更多了' : '暂时没取到热门$_kindLabel，可直接搜索关键词，或点下方「重试」')
+            : '';
+      });
+      if (r.isNotEmpty) _enrichZhNames(_results, seq);
+    } catch (e) {
+      if (!mounted || seq != _searchSeq) return;
+      final msg = e is DataSourceParseException
+          ? e.uiMessage
+          : '加载热门$_kindLabel失败：$e';
+      setState(() {
+        _browsing = !append;
+        _status = msg;
+      });
+      if (!append) widget.onWarn(msg);
+    } finally {
+      if (mounted && seq == _searchSeq) {
+        setState(() {
+          _busy = false;
+          _loadingMore = false;
+        });
+      }
+    }
+  }
+
+  /// 浏览数据源：生产走 [searchCenter]（空关键词），测试可注入。
+  Future<List<CenterItem>> _fetchBrowse(int page) {
+    final f = widget.browseFetcher;
+    if (f != null) {
+      return f(
+        query: '',
+        kind: _kind,
+        platform: _platform,
+        sort: _browseSort,
+        category: _category,
+        gameVersion: _effectiveVersion,
+        loader: _effectiveLoader,
+        page: page,
+        limit: _browseLimit,
+      );
+    }
+    return searchCenter(
+      '',
+      kind: _kind,
+      gameVersion: _effectiveVersion,
+      loader: _effectiveLoader,
+      platform: _platform,
+      category: _category,
+      sort: _browseSort,
+      limit: _browseLimit,
+      page: page,
+    );
   }
 
   /// 用 MC百科中文检索给英文资源名补中文对照；失败/过期搜索静默跳过。
@@ -1171,8 +1358,10 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           );
         },
         onOptionalMods: (paths) {
-          widget.onWarn('已跳过 ${paths.length} 个可选 Mod（optional / required=false），'
-              '如需安装请勾选「同时安装可选 Mod」后重新安装');
+          widget.onWarn(
+            '已跳过 ${paths.length} 个可选 Mod（optional / required=false），'
+            '如需安装请勾选「同时安装可选 Mod」后重新安装',
+          );
         },
         // 与一键汉化 / 游戏中心安装页共用同一份直链缓存。
         linkCache: CfLinkCache(
@@ -1190,10 +1379,15 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       };
       widget.onLog('整合包 ${result.name} 已安装 ${result.fileCount} 个文件（$srcLabel）');
       _recordStats('安装整合包：${result.name}', mods: result.fileCount);
-      setState(() =>
-          _status = '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）');
+      setState(
+        () => _status = '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）',
+      );
       // 登记到版本管理：用带版本的同名子目录，条目才可直接启动。
-      widget.onModpackInstalled?.call(result.targetDir, result.name, widget.gameVersion);
+      widget.onModpackInstalled?.call(
+        result.targetDir,
+        result.name,
+        widget.gameVersion,
+      );
       widget.onInstalled();
     } catch (e) {
       tracker.fail(e);
@@ -1434,11 +1628,12 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                           onSubmitted: (_) => _searchNow(),
                           decoration: InputDecoration(
                             hintText: switch (_kind) {
-                              CenterKind.mod => 'Mod 名称 / 中文名，如 jei、物品管理器',
-                              CenterKind.modpack => '整合包名称 / 中文名，如 FTB',
-                              CenterKind.resourcepack => '资源包名称 / 中文名',
-                              CenterKind.shader => '光影名称 / 中文名',
-                              CenterKind.datapack => '数据包名称 / 中文名',
+                              CenterKind.mod =>
+                                '搜 Mod 名称 / 中文名，如 jei、物品管理器（留空看热门）',
+                              CenterKind.modpack => '搜整合包名称 / 中文名，如 FTB（留空看热门）',
+                              CenterKind.resourcepack => '搜资源包名称 / 中文名（留空看热门）',
+                              CenterKind.shader => '搜光影名称 / 中文名（留空看热门）',
+                              CenterKind.datapack => '搜数据包名称 / 中文名（留空看热门）',
                             },
                             contentPadding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -1743,8 +1938,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                         border: Border.all(
                           color: _statusColor(c).withValues(alpha: 0.35),
                         ),
-                        borderRadius:
-                            BorderRadius.circular(McShapeTheme.of(context)),
+                        borderRadius: BorderRadius.circular(
+                          McShapeTheme.of(context),
+                        ),
                       ),
                       child: Row(
                         crossAxisAlignment: CrossAxisAlignment.center,
@@ -1871,7 +2067,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           const SizedBox(height: 12),
           if (_busy && _results.isEmpty)
             McPanel(
-              title: '搜索结果',
+              title: _listTitle,
               icon: Icons.hourglass_top_outlined,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 24),
@@ -1887,7 +2083,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                     ),
                     const SizedBox(height: 12),
                     Text(
-                      _status.isEmpty ? '正在搜索…' : _status,
+                      _status.isEmpty
+                          ? (_browsing ? '正在加载热门列表…' : '正在搜索…')
+                          : _status,
                       style: TextStyle(fontSize: 12, color: c.text2),
                       textAlign: TextAlign.center,
                     ),
@@ -1897,9 +2095,11 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
             )
           else if (_results.isNotEmpty)
             McPanel(
-              title: '搜索结果',
+              title: _listTitle,
               note: _platform == CenterPlatform.mcmod
                   ? '点行尾「网页」打开资料页'
+                  : _browsing
+                  ? '按下载量排序 · 点行尾「下载」展开版本列表'
                   : '点行尾「下载」展开版本列表',
               icon: Icons.list_alt_outlined,
               // 结果区轻微淡入上移：搜索出新结果时有明确的「刷新了」反馈。
@@ -1920,23 +2120,62 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [for (final item in _results) _resultRow(c, item)],
+                  children: [
+                    for (final item in _results) _resultRow(c, item),
+                    // 热门榜分页：PCL 的下载页也是「加载更多」而不是一次拉完。
+                    if (_hasMore) ...[
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.center,
+                        child: TextButton.icon(
+                          onPressed: _loadingMore || _busy
+                              ? null
+                              : () => _browse(append: true),
+                          icon: _loadingMore
+                              ? const SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.expand_more, size: 15),
+                          label: Text(
+                            _loadingMore ? '加载中…' : '加载更多',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             )
           else
             McPanel(
-              title: '搜索结果',
+              title: _listTitle,
               icon: Icons.search_off_outlined,
               child: McEmpty(
                 _query.text.trim().isEmpty
-                    ? '输入名称或中文名开始搜索，例如「jei」「物品管理器」'
+                    ? !_browseTried
+                          ? '输入名称或中文名开始搜索，例如「jei」「物品管理器」'
+                          : _platform == CenterPlatform.mcmod
+                          ? 'MC百科只支持关键词检索，输入名称后搜索'
+                          : '暂时没取到热门$_kindLabel，可点「重试」或直接搜索关键词'
                     : '没有找到匹配结果，试试换个关键词或放宽筛选条件',
                 icon: Icons.search_off_outlined,
                 child: Wrap(
                   spacing: 8,
                   runSpacing: 6,
                   children: [
+                    if (_browseTried &&
+                        _query.text.trim().isEmpty &&
+                        _platform != CenterPlatform.mcmod)
+                      FilledButton.tonalIcon(
+                        onPressed: _busy ? null : () => _browse(),
+                        icon: const Icon(Icons.refresh, size: 14),
+                        label: const Text('重试', style: TextStyle(fontSize: 11)),
+                      ),
                     OutlinedButton.icon(
                       onPressed: () => _onFilterChanged(_resetFilterValues),
                       icon: const Icon(Icons.restart_alt, size: 14),
@@ -2097,7 +2336,8 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                               onChanged: _busy
                                   ? null
                                   : (v) => setState(
-                                      () => _includeOptionalMods = v ?? false),
+                                      () => _includeOptionalMods = v ?? false,
+                                    ),
                               materialTapTargetSize:
                                   MaterialTapTargetSize.shrinkWrap,
                             ),

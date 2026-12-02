@@ -38,6 +38,7 @@ Future<void> _pumpPanel(WidgetTester tester) async {
                 onLog: (_) {},
                 onWarn: (_) {},
                 onInstalled: () {},
+                browseOnStart: false, // 离线渲染：不自动拉热门
               ),
             );
           },
@@ -65,8 +66,7 @@ void main() {
 
     // 再推进 300ms：累计 500ms，防抖触发，出现搜索状态。
     await tester.pump(const Duration(milliseconds: 300));
-    expect(_searchStarted(tester), isTrue,
-        reason: '停顿超过 450ms 后应自动发起搜索');
+    expect(_searchStarted(tester), isTrue, reason: '停顿超过 450ms 后应自动发起搜索');
   });
 
   testWidgets('回车立即搜索，不等防抖', (tester) async {
@@ -89,7 +89,6 @@ void main() {
     await tester.enterText(field, 'jei');
     // 每次输入都重置定时器；总时长已过 300ms 但最后一次输入才刚发生。
     await tester.pump(const Duration(milliseconds: 150));
-    expect(_searchStarted(tester), isFalse,
-        reason: '距最后一次输入仅 150ms，不应提前搜索');
+    expect(_searchStarted(tester), isFalse, reason: '距最后一次输入仅 150ms，不应提前搜索');
   });
 }
