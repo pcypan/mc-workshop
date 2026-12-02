@@ -51,7 +51,7 @@ class _FailedItem {
 /// [hasModsFolder] 决定提示与目标：
 /// - true：包内自带 mod 文件，问「是否前往整合包汉化」，按钮「去汉化」；
 /// - false：只有清单（标准 mrpack），提示「本包不包含 mod 文件夹，
-///   需要先安装后才能汉化」，按钮「去安装」（跳游戏中心安装页）。
+///   需要先安装后才能汉化」，按钮「去安装」（跳整合包页顶部安装卡片）。
 /// 返回 true 表示用户确认跳转（按类型去汉化或去安装），false/null 表示稍后再说。
 Future<bool?> showGoLocalizeAfterDownloadDialog(
   BuildContext context, {
@@ -70,7 +70,7 @@ Future<bool?> showGoLocalizeAfterDownloadDialog(
                   '本包自带 mod 文件夹，是否前往「整合包汉化」继续翻译并重打包？'
             : '$fileName 已下载到：\n$path\n\n'
                   '本包不包含 mod 文件夹（仅含依赖清单），'
-                  '需要先安装后才能汉化。是否前往「游戏中心」安装？',
+                  '需要先装出对应版本才能汉化。是否回到本页顶部「整合包安装」里安装？',
       ),
       actions: [
         TextButton(
@@ -151,6 +151,7 @@ class DownloadCenterPanel extends StatefulWidget {
     this.searchHint,
     this.browseOnStart = true,
     this.browseFetcher,
+    this.modpackInstallCard,
   });
 
   final McColors c;
@@ -190,6 +191,10 @@ class DownloadCenterPanel extends StatefulWidget {
   /// 该实例当前是否启用版本隔离，决定资源落在版本目录还是游戏根目录。
   final bool gameInstanceIsolated;
 
+  /// 整合包分类顶部常驻的安装卡片（由「资源下载」页注入）。
+  /// 整合包的下载与安装回到同一页面：挑包、选目录、装 mods 都在这里完成。
+  final Widget? modpackInstallCard;
+
   /// 有值时「整合包导入」收成跳转入口，安装统一在整合包中心完成。
   final VoidCallback? onOpenModpackCenter;
 
@@ -198,7 +203,7 @@ class DownloadCenterPanel extends StatefulWidget {
   final void Function(String packPath)? onModpackDownloaded;
 
   /// 包内不含 mods 文件夹（标准清单 mrpack）时，下载完成弹窗询问是否前往
-  /// 「游戏中心」安装；确认后把包路径交给上层带入安装页。
+  /// 本页顶部「整合包安装」卡片；确认后把包路径交给上层带入。
   final void Function(String packPath)? onModpackInstallRequested;
 
   /// 有值时 Mod 分类的版本面板多出一个「下载并汉化」按钮：
@@ -2064,6 +2069,11 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
               ),
             ),
           ),
+          if (_kind == CenterKind.modpack &&
+              widget.modpackInstallCard != null) ...[
+            const SizedBox(height: 12),
+            widget.modpackInstallCard!,
+          ],
           const SizedBox(height: 12),
           if (_busy && _results.isEmpty)
             McPanel(

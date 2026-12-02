@@ -1,0 +1,52 @@
+/// 「点进去就有内容」：原版游戏页进入即自动取版本清单。
+///
+/// 之前是空白引导，要手动点「获取版本清单」才出列表；改为进入即自动加载
+/// 后，这里用注入的取数函数（不联网）验证首屏直接渲染版本。
+library;
+
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/app_config.dart';
+import 'package:mc_localizer_flutter/launcher/downloader.dart';
+import 'package:mc_localizer_flutter/vanilla_download_tab.dart';
+
+RemoteVersion _v(String id) =>
+    RemoteVersion(id, 'release', '', DateTime(2024, 6, 1));
+
+void main() {
+  testWidgets('原版游戏页进入即自动列出可选版本', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('autoload_vanilla');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    var calls = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VanillaDownloadTab(
+            cfg: AppConfig(dataDir: tmp.path),
+            onLog: (_) {},
+            onWarn: (_) {},
+            onInstalled: () {},
+            versionFetcher: (source) async {
+              calls++;
+              return [_v('1.21.1'), _v('1.20.6')];
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(calls, 1);
+    expect(find.text('1.21.1'), findsWidgets);
+    expect(find.text('刷新列表'), findsOneWidget);
+  });
+}

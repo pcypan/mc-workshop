@@ -1,4 +1,6 @@
-/// 「游戏启动」页签：实例列表 + 启动面板 + 设置 / 模组 / 日志 / 安装 / 下载中心 / 崩溃 / 联机。
+/// 「游戏启动」页签：实例列表 + 启动面板 + 设置 / 模组 / 日志 / 崩溃 / 联机。
+///
+/// 装游戏版本与下载资源分别迁到「原版游戏」「资源下载」两个独立页签。
 ///
 /// 设计原则与汉化器一致：所有状态常驻、切换子页不丢；只在真正耗时
 /// （探测 Java、读 jar 元数据、启动游戏）时给明确进度，不做假动画。
@@ -21,7 +23,6 @@ import 'core/mod_names.dart'
 import 'core/mod_update_checker.dart'
     show ModUpdateInfo, ModUpdateStatus, ModView, checkModUpdates;
 import 'core/zh_name_store.dart' show ZhNameStore;
-import 'download_center_panel.dart';
 import 'launcher/center_zh_names.dart';
 import 'launcher/byte_token_bucket.dart' show DownloadLimiter;
 import 'launcher/crash_analyzer.dart';
@@ -50,6 +51,7 @@ import 'launcher/multiplayer.dart';
 import 'launcher/pcl_import.dart';
 import 'launcher_panels.dart';
 import 'multiplayer_panel.dart';
+import 'ui/lazy_pages.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
@@ -109,9 +111,9 @@ class LauncherTab extends StatefulWidget {
   /// 启动页现在是主界面：快捷入口通过它跳到汉化器的其它模块。
   final void Function(int tab)? onNavigate;
 
-  /// 从「整合包汉化 → 去游戏中心安装」带入的路径，变化时切到安装子页。
-  /// 走参数而不是外部调用 State 方法，保证首次懒加载时也能收到。
-  final String? pendingModpackPath;
+  /// 游戏中心里点了「安装整合包」时把包路径上抛：整合包安装已下放到
+  /// 「资源下载 → 整合包」页，由主界面负责切页与带参。
+  final void Function(String packPath)? onModpackInstall;
 
   /// 崩溃诊断里点「去下载：modId」时带关键词跳资源下载页。
   final void Function(String query)? onSearchMod;
@@ -122,7 +124,7 @@ class LauncherTab extends StatefulWidget {
     required this.onLog,
     required this.onWarn,
     this.onNavigate,
-    this.pendingModpackPath,
+    this.onModpackInstall,
     this.onSearchMod,
   });
 
@@ -150,6 +152,9 @@ class LauncherTabState extends State<LauncherTab> {
   /// 游戏中心页首次访问前为 0，由调用方决定显示「待检测」还是具体数字。
   int get javaRuntimeCount => _javas.length;
 
+  /// 本机探测到的 Java 运行时（只读快照），供资源下载页的整合包安装复用。
+  List<JavaInfo> get availableJavas => _javas;
+
   List<ModEntry> _mods = const [];
   List<String> _logLines = [];
   bool _probingJava = false;
@@ -162,7 +167,23 @@ class LauncherTabState extends State<LauncherTab> {
   String _prepMsg = '';
   String? _selectedId;
   String _modsDir = '';
-  int _sub = 0; // 0 设置 1 模组 2 日志 3 安装 4 下载中心 5 崩溃 6 联机 7 版本管理
+  /// 当前子页：0 设置 1 模组 2 日志 3 崩溃 4 联机。
+  /// 「安装」与「下载中心」已分别下放到「原版游戏」和「资源下载」，
+  /// 游戏中心只留实例相关的设置 / 模组 / 日志 / 崩溃 / 联机。
+  int _subRaw = 0;
+
+  int get _sub => _subRaw;
+
+  /// 切子页时顺手登记：配合 [lazyBuildPages]，首次点进去才真正构建子页。
+  /// 否则一进游戏中心就会同时发出「安装页版本清单」「下载中心热门」等请求。
+  set _sub(int v) {
+    _subRaw = v;
+    _builtSubs.add(v);
+  }
+
+  /// 已构建过的子页索引（State 会常驻，切回来数据不丢）。
+  final Set<int> _builtSubs = {0};
+
   /// 版本管理分组筛选：-1 = 全部（隐藏项除外），其余对应 VersionCategory。
   int _libGroup = -1;
   GamePhase _phase = GamePhase.idle;
@@ -173,8 +194,6 @@ class LauncherTabState extends State<LauncherTab> {
   CrashDiagnosis? _diag;
   String? _lastCrashReport;
 
-  /// 从「整合包汉化 → 去游戏中心安装」带入的重打包产物路径。
-  String? _pendingModpackPath;
 
   bool get _running =>
       _phase == GamePhase.running ||
@@ -230,22 +249,6 @@ class LauncherTabState extends State<LauncherTab> {
       if (mounted) setState(() => _phase = p);
     });
     _bootstrap();
-    // 首次懒加载时若已带入整合包，等首帧后再切到安装子页。
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _maybeAcceptPendingModpack());
-  }
-
-  @override
-  void didUpdateWidget(covariant LauncherTab oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.pendingModpackPath != oldWidget.pendingModpackPath) {
-      _maybeAcceptPendingModpack();
-    }
-  }
-
-  void _maybeAcceptPendingModpack() {
-    final p = widget.pendingModpackPath;
-    if (p != null && p.isNotEmpty) acceptModpackForInstall(p);
   }
 
   @override
@@ -353,13 +356,13 @@ class LauncherTabState extends State<LauncherTab> {
                       label: '导入 PCL',
                       onTap: _importFromPcl,
                     ),
-                    // 「安装」从下方子页签提到顶部，与扫描/刷新/导入 PCL 并排，
-                    // 安装原版、加载器与汉化整合包都能一键直达。
+                    // 安装入口统一收到「原版游戏」页：装原版 + 装加载器都在那边，
+                    // 这里只做一次跳转，免得同一件事有两个入口。
                     _headBtn(
                       context,
                       icon: Icons.install_desktop,
-                      label: '安装',
-                      onTap: () => setState(() => _sub = 3),
+                      label: '安装游戏',
+                      onTap: () => widget.onNavigate?.call(11),
                     ),
                   ],
                 ),

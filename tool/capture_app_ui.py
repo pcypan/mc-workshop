@@ -27,6 +27,12 @@ def parse_args():
         action="store_true",
         help="启动前不关闭已运行实例；默认会优雅关闭以免单实例锁导致误抓旧版",
     )
+    parser.add_argument(
+        "--delay",
+        type=float,
+        default=0,
+        help="窗口出现后再等 N 秒才截图（等首屏网络数据加载完）",
+    )
     return parser.parse_args()
 
 
@@ -138,6 +144,9 @@ if not target:
 
 hwnd, title = target
 print("找到窗口:", repr(title), "handle=", hwnd)
+if args.delay > 0:
+    print(f"等待 {args.delay} 秒后再截图…")
+    time.sleep(args.delay)
 
 rect = wintypes.RECT()
 user32.GetWindowRect(hwnd, ctypes.byref(rect))

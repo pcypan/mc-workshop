@@ -262,7 +262,7 @@ class _ModpackTabState extends State<ModpackTab> {
   final Map<PackPipelinePhase, double> _phaseProgress = {};
 
   // 重打包状态
-  String? _repackedPackPath; // 最近一次重打包产物，供「去游戏中心安装」使用
+  String? _repackedPackPath; // 最近一次重打包产物，供「去资源下载页安装」使用
 
   // 放入即一键汉化流水线状态（解包 → 补下 → 汉化 → 重打包，全自动）
   bool _pipelineRunning = false;
@@ -2150,7 +2150,7 @@ class _ModpackTabState extends State<ModpackTab> {
                                   : _goInstallInLauncher,
                               icon: const Icon(
                                   Icons.sports_esports_outlined, size: 16),
-                              label: const Text('去游戏中心安装整合包'),
+                              label: const Text('去资源下载页安装整合包'),
                             ),
                             if (_installablePackPath != null)
                               Padding(

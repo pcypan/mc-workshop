@@ -55,19 +55,21 @@ void main() {
       final hasLaunchText = find.textContaining('启动').evaluate().isNotEmpty ||
           find.textContaining('游戏').evaluate().isNotEmpty;
       expect(hasLaunchText, isTrue);
-      // 新结构：三张指标卡 + 下划线页签（设置/模组/日志/安装/下载中心/崩溃/联机）
+      // 三张指标卡 + 下划线页签（设置/模组/日志/崩溃/联机）；
+      // 「安装」「下载中心」已下放到原版游戏页与资源下载页。
       expect(find.text('已装模组'), findsOneWidget);
       expect(find.text('内存分配'), findsOneWidget);
       expect(find.text('Java 版本'), findsOneWidget);
-      expect(find.text('下载中心'), findsOneWidget);
+      expect(find.text('崩溃'), findsOneWidget);
       expect(find.text('联机'), findsOneWidget);
+      expect(find.text('下载中心'), findsNothing);
       // 速赢项 1：PCL2 一键迁移入口
       expect(find.text('导入 PCL'), findsOneWidget);
       // 本轮：左侧板块变成版本管理，顶部改为「选择扫描目录」，
       // Java 扫把按钮紧贴「Java 版本」指标卡。
       expect(find.text('版本管理'), findsWidgets);
       expect(find.text('选择扫描目录'), findsOneWidget);
-      // 顶部快捷区：「安装」与扫描/刷新/导入 PCL 并排，直达安装子页。
+      // 顶部快捷区：「安装游戏」与扫描/刷新/导入 PCL 并排，跳到原版游戏页。
       expect(find.byIcon(Icons.install_desktop), findsOneWidget);
       // 扫把按钮在探测中显示进度圈、探测完显示扫把图标，两者皆表明入口存在。
       // 修复 isolate 后探测会真实运行，首帧 300ms 时可能仍处 probing 状态。

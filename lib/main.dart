@@ -22,6 +22,7 @@ import 'core/diagnostics/translate_diagnostics.dart';
 import 'core/stats/usage_stats.dart';
 import 'dashboard_tab.dart';
 import 'download_center_panel.dart';
+import 'modpack_install_card.dart';
 import 'failure_queue_tab.dart';
 import 'glossary_tab.dart';
 import 'download_manager_panel.dart';
@@ -409,9 +410,9 @@ class _HomePageState extends State<HomePage>
   /// 「资源获取 → 整合包下载」完成后带入汉化页的包路径。
   String? _pendingModpackPackPath;
 
-  /// 「去游戏中心安装整合包」带入的路径，交给启动器页切到安装子页。
-  /// 走参数而不是直接调 GlobalKey，保证目标页首次懒加载时也能收到。
-  String? _pendingLauncherModpackPath;
+  /// 待安装整合包的路径：汉化页点「去安装」或资源下载里选中 mrpack 后，
+  /// 带到「资源下载 → 整合包」页顶部的安装卡片（走参数，首次懒加载也能收到）。
+  String? _pendingModpackInstallPath;
 
   /// 资源获取栏（Mod/整合包/数据包/资源包/光影）复用的下载中心面板所需启动器设置。
   late LauncherStore _resourceStore;
@@ -1108,7 +1109,10 @@ class _HomePageState extends State<HomePage>
               onLog: _logMsg,
               onWarn: _warnMsg,
               onNavigate: (tab) => _goTab(tab),
-              pendingModpackPath: _pendingLauncherModpackPath,
+              onModpackInstall: (packPath) {
+                setState(() => _pendingModpackInstallPath = packPath);
+                _goTab(4);
+              },
               onSearchMod: _searchModFromHealth,
             ),
             WorkshopTab(
@@ -1141,8 +1145,8 @@ class _HomePageState extends State<HomePage>
               onOpenWorkshop: (dir) => _openWorkshopWithDir(dir),
               pendingPackPath: _pendingModpackPackPath,
               onInstallInLauncher: (packPath) {
-                setState(() => _pendingLauncherModpackPath = packPath);
-                _goTab(9);
+                setState(() => _pendingModpackInstallPath = packPath);
+                _goTab(4);
               },
             ),
             // 索引 16：存档管理（备份 / 还原 / 移除）。
@@ -1273,16 +1277,39 @@ class _HomePageState extends State<HomePage>
         setState(() => _pendingModpackPackPath = path);
         _goTab(15);
       },
-      // 清单型 mrpack（不含 mods 文件夹）：确认后带包路径到游戏中心安装页。
+      // 清单型 mrpack（不含 mods 文件夹）：确认后带包路径到本页顶部的
+      // 「整合包安装」卡片，就地选目录安装，不再绕去游戏中心。
       onModpackInstallRequested: (path) {
-        setState(() => _pendingLauncherModpackPath = path);
-        _goTab(9);
+        setState(() => _pendingModpackInstallPath = path);
+        _goTab(4);
       },
       dataDir: _cfg.dataDir,
       cfg: _cfg,
       initialKind: kind,
       // 只给 Mod 下载入口传搜索词（健康诊断「去下载」）。
       searchHint: kind == CenterKind.mod ? _downloadSearchHint : null,
+      // 整合包分类顶部常驻安装卡片：下载与安装回到同一页。
+      modpackInstallCard: kind == CenterKind.modpack
+          ? ModpackInstallCard(
+              key: const ValueKey('modpack_install_card'),
+              c: McColors.of(context),
+              store: s,
+              cfg: _cfg,
+              dataDir: _cfg.dataDir,
+              javas: _launcherKey.currentState?.availableJavas ?? const [],
+              onLog: _logMsg,
+              onWarn: _warnMsg,
+              onInstalled: _logInstalled,
+              onModpackInstalled: (dir, name) =>
+                  _launcherKey.currentState?.registerInstalledModpack(
+                    dir,
+                    name,
+                    _launcherKey.currentState?.currentInstance?.mcVersion ?? '',
+                  ),
+              pendingModpackPath: _pendingModpackInstallPath,
+              onOpenModpackCenter: () => _goTab(15),
+            )
+          : null,
     );
   }
 

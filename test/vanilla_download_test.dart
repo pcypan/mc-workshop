@@ -1,6 +1,7 @@
 /// 原版游戏下载模块：PCL 版本分组规则 + 独立入口渲染回归。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -116,13 +117,16 @@ void main() {
     }
   });
 
-  testWidgets('原版游戏页有「获取加载器」按钮，点击弹出选择对话框', (tester) async {
-    final tmp = Directory.systemTemp.createTempSync('vanilla_loader_btn');
+  testWidgets('原版游戏页 → 版本列表 → 加载器页（PCL 两段式）', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('vanilla_pcl_flow');
     addTearDown(() {
       try {
         tmp.deleteSync(recursive: true);
       } catch (_) {}
     });
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -131,28 +135,136 @@ void main() {
             onLog: (_) {},
             onWarn: (_) {},
             onInstalled: () {},
+            versionFetcher: (source) async => [
+              v('1.21.1', 'release'),
+              v('1.20.6', 'release'),
+              v('25w10a', 'snapshot'),
+            ],
+            probeLoaders: false, // 不联网解析 Forge/NeoForge 版本
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 阶段一：最新版本卡 + 四个分组卡
+    expect(find.text('最新版本'), findsOneWidget);
+    expect(find.textContaining('最新正式版，发布于'), findsOneWidget);
+    for (final label in ['正式版', '预览版', '远古版', '愚人节版']) {
+      expect(find.text(label), findsOneWidget, reason: '缺分组卡 $label');
+    }
+
+    // 点最新正式版那一行 → 阶段二
+    await tester.tap(find.text('1.21.1').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Forge'), findsOneWidget);
+    expect(find.text('NeoForge'), findsOneWidget);
+    expect(find.text('Fabric'), findsOneWidget);
+    expect(find.text('OptiFine'), findsOneWidget);
+    expect(find.text('开始下载'), findsOneWidget);
+    expect(find.text('可以添加'), findsWidgets);
+
+    // 选中 Fabric 后再点一次取消
+    await tester.tap(find.text('Fabric'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择（自动最新）'), findsOneWidget);
+    await tester.tap(find.text('Fabric'));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择（自动最新）'), findsNothing);
+
+    // 返回版本列表
+    await tester.tap(find.byTooltip('返回版本列表'));
+    await tester.pumpAndSettle();
+    expect(find.text('最新版本'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+
+  testWidgets('无缓存时先铺固定骨架（最新版本 + 四个分组卡）', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('vanilla_skeleton');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VanillaDownloadTab(
+            cfg: AppConfig(dataDir: tmp.path),
+            onLog: (_) {},
+            onWarn: (_) {},
+            onInstalled: () {},
+            autoLoad: false, // 不联网：只验证骨架
           ),
         ),
       ),
     );
     await tester.pump();
-    expect(find.text('获取加载器'), findsOneWidget);
-    await tester.tap(find.text('获取加载器'));
-    await tester.pump();
-    // 对话框弹出后，页面按钮 + 对话框标题共有两个「获取加载器」。
-    expect(find.text('获取加载器'), findsNWidgets(2));
-    expect(find.text('MC 版本（如 1.20.1）'), findsOneWidget);
-    // 四种加载器 + OptiFine 入口都在
-    for (final label in [
-      'Forge',
-      'NeoForge',
-      'Fabric',
-      'Quilt',
-      'OptiFine',
-      'OptiFine 官网',
-    ]) {
-      expect(find.text(label), findsOneWidget);
+
+    // 页面结构固定：最新版本卡与四张分组卡立刻在，不出现整屏转圈。
+    expect(find.text('最新版本'), findsOneWidget);
+    for (final label in ['正式版', '预览版', '远古版', '愚人节版']) {
+      expect(find.text(label), findsOneWidget, reason: '缺分组卡 $label');
     }
+    expect(find.textContaining('正在获取最新正式版'), findsOneWidget);
+    expect(find.text('获取中…'), findsNWidgets(4));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('有本地缓存时进页面直接显示版本，不必等网络', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('vanilla_cache');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    File('${tmp.path}${Platform.pathSeparator}vanilla_manifest_cache.json')
+        .writeAsStringSync(
+          jsonEncode({
+            'savedAt': '2026-12-01T00:00:00.000',
+            'versions': [
+              {
+                'id': '1.21.1',
+                'type': 'release',
+                'url': '',
+                'releaseTime': '2024-06-01T00:00:00.000',
+              },
+              {
+                'id': '1.20.6',
+                'type': 'release',
+                'url': '',
+                'releaseTime': '2024-04-01T00:00:00.000',
+              },
+            ],
+          }),
+        );
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VanillaDownloadTab(
+            cfg: AppConfig(dataDir: tmp.path),
+            onLog: (_) {},
+            onWarn: (_) {},
+            onInstalled: () {},
+            autoLoad: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('1.21.1'), findsWidgets);
+    expect(find.text('1.20.6'), findsWidgets);
+    expect(find.textContaining('本地缓存'), findsOneWidget);
+    expect(find.text('获取中…'), findsNothing);
   });
 
   test('数据包两平台映射：MR datapack / CF 6945', () {

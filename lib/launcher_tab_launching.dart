@@ -27,25 +27,11 @@ extension _LauncherLaunching on LauncherTabState {
     }
   }
 
-  /// 从「整合包汉化 → 去游戏中心安装」跳来：切到「安装」子页并带上产物路径。
-  void acceptModpackForInstall(String path) {
-    if (path.trim().isEmpty || !File(path).existsSync()) {
-      widget.onWarn('整合包文件不存在：$path');
-      return;
-    }
-    if (!mounted) return;
-    setState(() {
-      _pendingModpackPath = path;
-      _sub = 3;
-    });
-    widget.onLog('已带入待安装整合包：${path.split(Platform.pathSeparator).last}');
-  }
-
   Future<void> _launch() async {
     final inst = _instance;
     if (inst == null) {
-      widget.onWarn('还没有可启动的实例，先在「安装」里装一个版本');
-      setState(() => _sub = 3);
+      widget.onWarn('还没有可启动的实例，先去「原版游戏」装一个版本');
+      widget.onNavigate?.call(11);
       return;
     }
     if (_preparing) return;
@@ -146,7 +132,7 @@ extension _LauncherLaunching on LauncherTabState {
         if (result.choice == _LoaderMissingChoice.cancel) return;
         if (result.choice == _LoaderMissingChoice.goInstall) {
           widget.onLog('已取消启动，请为 Minecraft ${inst.mcVersion} 安装加载器后再启动');
-          if (mounted) setState(() => _sub = 3);
+          widget.onNavigate?.call(11);
           return;
         }
         if (result.choice == _LoaderMissingChoice.install &&
@@ -335,7 +321,7 @@ extension _LauncherLaunching on LauncherTabState {
       if (!mounted) return;
       setState(() {
         _diag = diag;
-        if (diag.crashed) _sub = 5;
+        if (diag.crashed) _sub = 3;
         _instances = scanInstances(_store.minecraftDir);
       });
       if (diag.crashed) {
@@ -530,9 +516,9 @@ extension _LauncherLaunching on LauncherTabState {
           tracker.fail('未找到适配 Minecraft ${inst.mcVersion} 的版本');
           widget.onWarn(
             '没能自动找到适配 Minecraft ${inst.mcVersion} 的 ${suggestion.label} 版本，'
-            '请在安装页手动选择',
+            '请在「原版游戏」页手动选择',
           );
-          if (mounted) setState(() => _sub = 3);
+          widget.onNavigate?.call(11);
           return false;
         }
         newId = await installForgeLike(

@@ -92,18 +92,39 @@ Future<Map<String, dynamic>> _getJson(
   );
 }
 
+/// 版本清单的内存缓存：安装页、原版游戏页、整合包安装都要这份 manifest
+/// （约 200 KB）。几个入口连着打开时重复拉取既慢又容易被限速，这里按
+/// 「镜像开关」缓存 3 分钟；用户点「刷新列表」时传 [force] 绕过缓存。
+List<RemoteVersion>? _manifestCache;
+DateTime _manifestCachedAt = DateTime.fromMillisecondsSinceEpoch(0);
+bool _manifestCacheMirror = true;
+const Duration _manifestTtl = Duration(minutes: 3);
+
 /// 拉取全部可用版本（含快照），镜像优先。
 Future<List<RemoteVersion>> fetchVersionManifest(
   DownloadSource source, {
   bool Function()? cancel,
+  bool force = false,
+  int timeoutSeconds = 30,
 }) async {
+  final cached = _manifestCache;
+  if (!force &&
+      cached != null &&
+      _manifestCacheMirror == source.useMirror &&
+      DateTime.now().difference(_manifestCachedAt) < _manifestTtl) {
+    return cached;
+  }
   const official =
       'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
   Map<String, dynamic> j;
   try {
-    j = await _getJson(source.rewrite(official), cancel: cancel);
+    j = await _getJson(
+      source.rewrite(official),
+      cancel: cancel,
+      timeout: timeoutSeconds,
+    );
   } catch (_) {
-    j = await _getJson(official, cancel: cancel);
+    j = await _getJson(official, cancel: cancel, timeout: timeoutSeconds);
   }
   final list = j['versions'];
   if (list is! List) return const [];
@@ -119,6 +140,9 @@ Future<List<RemoteVersion>> fetchVersionManifest(
       ),
     );
   }
+  _manifestCache = out;
+  _manifestCachedAt = DateTime.now();
+  _manifestCacheMirror = source.useMirror;
   return out;
 }
 

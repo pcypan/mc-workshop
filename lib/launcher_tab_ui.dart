@@ -677,7 +677,7 @@ extension _LauncherUi on LauncherTabState {
   /// 下划线式页签：视觉更轻，7 个页签内容全部保留（index 与 _subBody 对应）。
   /// 版本管理已并入左侧版本栏，这里不再单独占一个页签。
   Widget _subTabs(McColors c) {
-    const labels = ['设置', '模组', '日志', '安装', '下载中心', '崩溃', '联机'];
+    const labels = ['设置', '模组', '日志', '崩溃', '联机'];
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
       decoration: BoxDecoration(
@@ -740,7 +740,7 @@ extension _LauncherUi on LauncherTabState {
               if (i != labels.length - 1) const SizedBox(width: 18),
             ],
             const SizedBox(width: 12),
-            if (_diag?.crashed == true && _sub != 5)
+            if (_diag?.crashed == true && _sub != 3)
               McPill('上次异常退出', tone: McTone.err),
           ],
         ),
@@ -853,7 +853,9 @@ extension _LauncherUi on LauncherTabState {
   Widget _subBody(McColors c) {
     return IndexedStack(
       index: _sub,
-      children: [
+      // 首次点进去才构建子页：安装页会自动拉版本清单、下载中心会自动拉
+      // 热门榜，一进游戏中心就全建一遍等于把网络请求都打满。
+      children: lazyBuildPages([
         _settingsPanel(c),
         ModsPanel(
           c: c,
@@ -891,55 +893,6 @@ extension _LauncherUi on LauncherTabState {
             ),
           ],
         ),
-        InstallPanel(
-          c: c,
-          store: _store,
-          dataDir: widget.cfg.dataDir,
-          cfg: widget.cfg,
-          instance: _instance,
-          javas: _javas,
-          pendingModpackPath: _pendingModpackPath,
-          onLog: widget.onLog,
-          onWarn: widget.onWarn,
-          onInstalled: _refreshAll,
-          // 装完加载器立即切到新版本：否则当前实例仍是原版，启动反复提示缺加载器。
-          onLoaderInstalled: selectVersion,
-          onJavaInstalled: _probeJava,
-          // 整合包安装成功后登记进版本管理并即时刷新侧栏。
-          onModpackInstalled: (dir, name) =>
-              registerInstalledModpack(dir, name, _instance?.mcVersion ?? ''),
-        ),
-        DownloadCenterPanel(
-          c: c,
-          mcDir: _store.minecraftDir,
-          // 实时按当前隔离档位算，不复用模组页缓存（切换档位后缓存会短暂滞后）。
-          modsDir: _instance == null
-              ? ''
-              : modsDirFor(_store.minecraftDir, _instance!,
-                  isolation: _store.isolationFor(_instance!.id)),
-          // 游戏中心：mod/资源包/光影/数据包一律装到当前实例对应文件夹；
-          // 整合包仍走面板内「整合包下载目录」，不受此逻辑影响。
-          downloadScope: 'game',
-          instanceId: _instance?.id ?? '',
-          gameInstanceDir: _instance?.dir ?? '',
-          gameInstanceIsolated: _instance != null &&
-              shouldIsolateVersion(
-                  _instance!, _store.isolationFor(_instance!.id)),
-          gameVersion: _instance?.mcVersion ?? '',
-          loader: _instance?.loader ?? '',
-          onLog: widget.onLog,
-          onWarn: widget.onWarn,
-          onInstalled: _refreshAll,
-          // 游戏中心内就地安装整合包后直接登记并刷新版本管理。
-          onModpackInstalled: registerInstalledModpack,
-          dataDir: widget.cfg.dataDir,
-          cfg: widget.cfg,
-          // 安装 / 解包汉化入口统一到「汉化工具 → 整合包汉化」。
-          onOpenModpackCenter: () => widget.onNavigate?.call(15),
-          // 下载完成弹窗：自带 mod 的包去汉化页；清单型包直接在本地切到安装子页。
-          onModpackDownloaded: (_) => widget.onNavigate?.call(15),
-          onModpackInstallRequested: acceptModpackForInstall,
-        ),
         CrashPanel(
           c: c,
           diag: _diag,
@@ -964,7 +917,7 @@ extension _LauncherUi on LauncherTabState {
           onLog: widget.onLog,
           onWarn: widget.onWarn,
         ),
-      ],
+      ], _builtSubs),
     );
   }
 

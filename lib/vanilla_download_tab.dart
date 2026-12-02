@@ -4,6 +4,7 @@
 /// 本模块只负责版本分组展示、目标目录选择、进度与取消。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -28,6 +29,9 @@ class VanillaDownloadTab extends StatefulWidget {
     required this.onWarn,
     required this.onInstalled,
     this.onLoaderInstalled,
+    this.autoLoad = true,
+    this.versionFetcher,
+    this.probeLoaders = true,
   });
 
   final AppConfig cfg;
@@ -41,6 +45,19 @@ class VanillaDownloadTab extends StatefulWidget {
   /// 避免实例仍停原版、启动反复提示缺加载器。
   final ValueChanged<String>? onLoaderInstalled;
 
+  /// 进入页面就自动拉版本清单（PCL 式：点进去就有可装版本可选）。
+  /// 离线渲染的 widget 测试传 false，避免发网络请求。
+  final bool autoLoad;
+
+  /// 版本清单取数入口，测试可注入；为空走真实 Mojang / BMCLAPI。
+  @visibleForTesting
+  final Future<List<RemoteVersion>> Function(DownloadSource source)?
+  versionFetcher;
+
+  /// 进入加载器页时是否自动解析 Forge/NeoForge 推荐版本。
+  /// 离线 widget 测试传 false，免得跑联网。
+  final bool probeLoaders;
+
   @override
   State<VanillaDownloadTab> createState() => _VanillaDownloadTabState();
 }
@@ -52,21 +69,27 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
   bool _busy = false;
   bool _cancelRequested = false;
   String _status = '';
+
+  /// 自动取清单失败的原因；空态据此显示错误与「重试」。
+  String _loadError = '';
   List<RemoteVersion> _versions = const [];
   DownloadTaskProgress? _progress;
 
-  /// 正在安装的版本 id（同一时刻只允许一个安装任务）。
-  String? _installing;
-
-  /// 加载器对话框：MC 版本 / 自定义加载器版本输入与忙碌标志。
-  final TextEditingController _loaderMcCtl = TextEditingController();
-  final TextEditingController _loaderVerCtl = TextEditingController();
   bool _loaderBusy = false;
+
+  /// 阶段 B：非空表示正在给这个版本挑加载器（PCL 的「安装加载器」页）。
+  RemoteVersion? _picked;
+
+  /// 阶段 B 里选中的加载器与版本（版本空 = 自动选最新）。
+  ModLoaderKind? _loaderKind;
+  String _loaderVersion = '';
+
+  /// Forge/NeoForge 推荐版本解析结果：null = 还没解析，'…' = 解析中，
+  /// 空串 = 没查到，其它 = 推荐版本号（直接显示在行尾，PCL 同款）。
+  final Map<ModLoaderKind, String> _loaderHints = {};
 
   @override
   void dispose() {
-    _loaderMcCtl.dispose();
-    _loaderVerCtl.dispose();
     super.dispose();
   }
 
@@ -83,6 +106,19 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     super.initState();
     _store = LauncherStore.load(widget.cfg.dataDir);
     _useMirror = _store.downloadMirror != 'official';
+    // 先吃上次缓存的清单：列表、最新版本、四个分组立刻就是完整的，
+    // 不用每次进来都先看一遍「正在获取」。之后再静默刷新一次。
+    _versions = _readManifestCache();
+    if (_versions.isNotEmpty) {
+      _status = '已加载 ${_versions.length} 个版本（本地缓存）';
+    }
+    // PCL 式体验：点进「原版游戏」就能看到版本列表，不用先点按钮。
+    if (widget.autoLoad) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_loading) _loadVersions(silent: true);
+      });
+    }
+
   }
 
   String get _mcDir => _store.minecraftDir.isNotEmpty
@@ -91,17 +127,86 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
 
   DownloadSource get _source => DownloadSource(useMirror: _useMirror);
 
-  Future<void> _loadVersions() async {
+  /// 版本清单磁盘缓存：进页面先把上次的列表铺出来（PCL 同款「固定 UI」），
+  /// 网络刷新在后台进行，不再让用户对着空白等十几秒。
+  String get _manifestCachePath =>
+      '${widget.cfg.dataDir}'
+      '${Platform.pathSeparator}vanilla_manifest_cache.json';
+
+  List<RemoteVersion> _readManifestCache() {
+    try {
+      final f = File(_manifestCachePath);
+      if (!f.existsSync()) return const [];
+      final d = jsonDecode(f.readAsStringSync());
+      if (d is! Map) return const [];
+      final list = d['versions'];
+      if (list is! List) return const [];
+      final out = <RemoteVersion>[];
+      for (final e in list) {
+        if (e is! Map) continue;
+        final id = '${e['id'] ?? ''}';
+        if (id.isEmpty) continue;
+        out.add(
+          RemoteVersion(
+            id,
+            '${e['type'] ?? 'release'}',
+            '${e['url'] ?? ''}',
+            DateTime.tryParse('${e['releaseTime'] ?? ''}'),
+          ),
+        );
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  void _writeManifestCache(List<RemoteVersion> list) {
+    if (list.isEmpty) return;
+    try {
+      final data = {
+        'savedAt': DateTime.now().toIso8601String(),
+        'versions': [
+          for (final v in list)
+            {
+              'id': v.id,
+              'type': v.type,
+              'url': v.url,
+              'releaseTime': v.releaseTime?.toIso8601String(),
+            },
+        ],
+      };
+      File(_manifestCachePath).writeAsStringSync(jsonEncode(data));
+    } catch (_) {
+      // 缓存写失败不影响主流程（下次仍会走网络）。
+    }
+  }
+
+  /// 拉版本清单。[silent] 为 true 时不弹警告（进页面自动加载失败不该打断
+  /// 用户），错误只留在状态条与空态里；[force] 绕过清单缓存。
+  Future<void> _loadVersions({bool silent = false, bool force = false}) async {
     if (_loading) return;
     setState(() {
       _loading = true;
-      _status = '正在获取版本清单（${_useMirror ? 'BMCLAPI 镜像' : 'Mojang 官方'}）…';
+      _cancelRequested = false;
+      _loadError = '';
+      // 已有列表时只说「后台刷新」，不要把界面打回加载态。
+      _status = _versions.isEmpty
+          ? '正在获取版本清单（${_useMirror ? 'BMCLAPI 镜像' : 'Mojang 官方'}）…'
+          : '正在后台刷新版本清单…';
     });
     try {
-      final list = await fetchVersionManifest(
-        _source,
-        cancel: () => _cancelRequested,
-      );
+      final f = widget.versionFetcher;
+      final list = f != null
+          ? await f(_source)
+          : await fetchVersionManifest(
+              _source,
+              cancel: () => _cancelRequested,
+              force: force,
+              // 自动加载只等 12 秒：离线时宁可快速落到「重试」，也别让空态
+              // 转圈一分钟；用户手动点重试仍走默认 30 秒。
+              timeoutSeconds: silent ? 12 : 30,
+            );
       if (!mounted) return;
       setState(() {
         _versions = list;
@@ -109,11 +214,15 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
             ? '没有取到版本清单，检查网络或切换下载源重试'
             : '已加载 ${list.length} 个版本';
       });
+      _writeManifestCache(list);
       widget.onLog('原版版本清单：${list.length} 个');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _status = '获取失败：$e');
-      widget.onWarn('获取版本清单失败：$e');
+      setState(() {
+        _status = '获取失败：$e';
+        _loadError = '$e';
+      });
+      if (!silent) widget.onWarn('获取版本清单失败：$e');
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -143,9 +252,13 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       _store.save();
       _status = value ? '已切换到 BMCLAPI 镜像' : '已切换到 Mojang 官方源';
     });
+    // 换源后立刻重拉：旧列表来自另一个源，留着容易让人以为已经切好了。
+    if (!_busy) _loadVersions(force: true, silent: true);
   }
 
-  Future<void> _install(RemoteVersion v) async {
+  /// 安装原版。[thenLoader] 非空时，装完原版自动接着装该加载器
+  /// （PCL「开始下载」= 原版 + 已选加载器一次做完）。
+  Future<void> _install(RemoteVersion v, {ModLoaderKind? thenLoader}) async {
     if (_busy) return;
     final dir = _mcDir;
     // 目标目录不存在则在这里创建，避免 installVanilla 写到意外位置。
@@ -157,7 +270,6 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     }
     setState(() {
       _busy = true;
-      _installing = v.id;
       _cancelRequested = false;
       _progress = null;
       _status = '正在安装 ${v.id}…';
@@ -186,17 +298,18 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       if (!mounted) return;
       setState(() {
         _status = '已安装 ${v.id}，可到「启动入口」选择该版本启动';
-        _installing = null;
         _progress = null;
       });
       widget.onLog('原版 ${v.id} 安装完成');
       widget.onInstalled();
+      if (thenLoader != null && mounted) {
+        await _installLoader(v.id, thenLoader);
+      }
     } on DownloadCancelledError {
       tracker.fail('已取消');
       if (!mounted) return;
       setState(() {
         _status = '已取消安装 ${v.id}';
-        _installing = null;
         _progress = null;
       });
       widget.onLog('取消安装 ${v.id}');
@@ -205,7 +318,6 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       if (!mounted) return;
       setState(() {
         _status = '安装失败：$e';
-        _installing = null;
         _progress = null;
       });
       widget.onWarn('安装原版 ${v.id} 失败：$e');
@@ -214,152 +326,12 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     }
   }
 
-  /// 弹出「获取加载器」对话框：填 MC 版本，选 Forge/NeoForge/Fabric/Quilt，
-  /// OptiFine 走官网下载 installer + 本机选文件安装。
-  Future<void> _showLoaderDialog() async {
-    // 默认填最新版本（若已取到清单），省得用户手输。
-    final (latestRelease, latestSnapshot) = latestReleaseAndSnapshot(_versions);
-    if (_loaderMcCtl.text.isEmpty) {
-      _loaderMcCtl.text =
-          (latestRelease ?? latestSnapshot)?.id ?? '';
-    }
-    await showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('获取加载器', style: TextStyle(fontSize: 16)),
-        content: SizedBox(
-          width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Text(
-                  '为指定 MC 版本安装 mod 加载器。留空版本号会自动选适配的最新版。',
-                  style: TextStyle(fontSize: 12, height: 1.6),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: _loaderMcCtl,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    labelText: 'MC 版本（如 1.20.1）',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _loaderVerCtl,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    labelText: '加载器版本（留空 = 自动最新）',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _loaderBtn(
-                      ctx,
-                      label: 'Forge',
-                      icon: Icons.local_fire_department_outlined,
-                      kind: ModLoaderKind.forge,
-                    ),
-                    _loaderBtn(
-                      ctx,
-                      label: 'NeoForge',
-                      icon: Icons.local_fire_department_outlined,
-                      kind: ModLoaderKind.neoForge,
-                    ),
-                    _loaderBtn(
-                      ctx,
-                      label: 'Fabric',
-                      icon: Icons.layers_outlined,
-                      kind: ModLoaderKind.fabric,
-                    ),
-                    _loaderBtn(
-                      ctx,
-                      label: 'Quilt',
-                      icon: Icons.layers_outlined,
-                      kind: ModLoaderKind.quilt,
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: _loaderBusy ? null : _installOptiFine,
-                      icon: const Icon(Icons.auto_awesome_outlined, size: 15),
-                      label: const Text(
-                        'OptiFine',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: _loaderBusy ? null : _openOptiFineSite,
-                      icon: const Icon(Icons.open_in_browser, size: 14),
-                      label: const Text(
-                        'OptiFine 官网',
-                        style: TextStyle(fontSize: 11),
-                      ),
-                    ),
-                  ],
-                ),
-                if (_loaderBusy) ...[
-                  const SizedBox(height: 12),
-                  const LinearProgressIndicator(minHeight: 4),
-                  if (_status.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Text(
-                        _status,
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                    ),
-                ],
-                const SizedBox(height: 10),
-                const Text(
-                  'Fabric/Quilt 需先装同版本原版；Forge/NeoForge 会调用官方安装器，'
-                  '需 Java 8+，耗时 1–3 分钟。OptiFine 需先从官网下载对应 MC 版本的 '
-                  'installer，再点 OptiFine 选择本地文件安装。',
-                  style: TextStyle(fontSize: 11, height: 1.6),
-                ),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: _loaderBusy ? null : () => Navigator.pop(ctx),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _loaderBtn(
-    BuildContext ctx, {
-    required String label,
-    required IconData icon,
-    required ModLoaderKind kind,
-  }) {
-    return FilledButton.tonalIcon(
-      onPressed: _loaderBusy ? null : () => _installLoader(kind),
-      icon: Icon(icon, size: 15),
-      label: Text(label, style: const TextStyle(fontSize: 12)),
-      style: FilledButton.styleFrom(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-      ),
-    );
-  }
-
   /// OptiFine 官方不提供稳定直链，走「官网下载 installer → 本机选文件」：
   /// 用与 Forge 安装器相同的 --installClient 静默参数安装到当前游戏目录。
   Future<void> _installOptiFine() async {
-    if (_loaderMcCtl.text.trim().isEmpty) {
-      widget.onWarn('先填 MC 版本');
+    final mc = _picked?.id ?? '';
+    if (mc.isEmpty) {
+      widget.onWarn('先选一个 MC 版本');
       return;
     }
     final picked = await FilePicker.platform.pickFiles(
@@ -384,11 +356,12 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       _status = '正在运行 OptiFine 安装器…';
     });
     try {
-      final p = await Process.start(
-        java.path,
-        ['-jar', installer, '--installClient', _mcDir],
-        workingDirectory: _mcDir,
-      );
+      final p = await Process.start(java.path, [
+        '-jar',
+        installer,
+        '--installClient',
+        _mcDir,
+      ], workingDirectory: _mcDir);
       // 不读输出会撑满管道缓冲区导致安装器卡死；这里直接排空。
       final outDone = p.stdout.drain<void>();
       final errDone = p.stderr.drain<void>();
@@ -396,7 +369,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       await Future.wait([outDone, errDone]);
       if (code != 0) throw Exception('安装器退出码 $code');
       if (!mounted) return;
-      widget.onLog('OptiFine 安装完成（MC ${_loaderMcCtl.text.trim()}）');
+      widget.onLog('OptiFine 安装完成（MC $mc）');
       widget.onInstalled();
       if (mounted && context.mounted) Navigator.pop(context);
     } catch (e) {
@@ -420,10 +393,10 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     }
   }
 
-  Future<void> _installLoader(ModLoaderKind kind) async {
-    final mc = _loaderMcCtl.text.trim();
+  Future<void> _installLoader(String mcVersion, ModLoaderKind kind) async {
+    final mc = mcVersion.trim();
     if (mc.isEmpty) {
-      widget.onWarn('先填 MC 版本');
+      widget.onWarn('先选一个 MC 版本');
       return;
     }
     final isForgeLike =
@@ -446,7 +419,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     );
     try {
       // 自动选版：Forge/NeoForge 联网解析推荐版；Fabric/Quilt 留空由安装函数选。
-      var loaderVer = _loaderVerCtl.text.trim();
+      var loaderVer = _loaderVersion.trim();
       if (loaderVer.isEmpty && isForgeLike) {
         loaderVer = await resolveLoaderVersion(kind, mc) ?? '';
       }
@@ -525,281 +498,605 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
   @override
   Widget build(BuildContext context) {
     final c = McColors.of(context);
-    final grouped = groupVanillaVersions(_versions);
-    final (latestRelease, latestSnapshot) = latestReleaseAndSnapshot(_versions);
+    final picked = _picked;
     return Padding(
       padding: const EdgeInsets.fromLTRB(24, 18, 24, 18),
+      child: picked == null
+          ? _buildVersionList(c)
+          : _buildLoaderPage(c, picked),
+    );
+  }
+
+  // ===== 阶段 A：版本列表（PCL「下载 → 游戏」） =====
+
+  Widget _buildVersionList(McColors c) {
+    final grouped = groupVanillaVersions(_versions);
+    final (latestRelease, latestSnapshot) = latestReleaseAndSnapshot(_versions);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const McSectionLabel('原版游戏'),
+            const Spacer(),
+            Tooltip(
+              message: '切换下载源后会自动重新获取清单',
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.swap_horiz_outlined, size: 14, color: c.muted),
+                  const SizedBox(width: 4),
+                  Text('镜像', style: TextStyle(fontSize: 11.5, color: c.text2)),
+                  SizedBox(
+                    width: 40,
+                    height: 28,
+                    child: Switch(
+                      value: _useMirror,
+                      onChanged: _busy ? null : _toggleMirror,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            OutlinedButton.icon(
+              onPressed: _loading || _busy
+                  ? null
+                  : () => _loadVersions(force: true),
+              icon: const Icon(Icons.refresh, size: 16),
+              label: Text(_loading ? '获取中…' : '刷新列表'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '游戏目录：$_mcDir',
+                style: TextStyle(fontSize: 11, color: c.muted),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            TextButton.icon(
+              onPressed: _busy ? null : _chooseDir,
+              icon: const Icon(Icons.folder_open_outlined, size: 14),
+              label: const Text('更改', style: TextStyle(fontSize: 11.5)),
+            ),
+          ],
+        ),
+        if (_status.isNotEmpty) ...[
+          Text(_status, style: TextStyle(fontSize: 11.5, color: c.text2)),
+          if (_progress != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: LinearProgressIndicator(
+                value: _progress!.ratio,
+                minHeight: 4,
+              ),
+            ),
+          const SizedBox(height: 6),
+        ],
+        if (_busy)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: () => setState(() => _cancelRequested = true),
+              icon: const Icon(Icons.cancel_outlined, size: 15),
+              label: const Text('取消安装'),
+            ),
+          ),
+        const SizedBox(height: 8),
+        Expanded(
+          child: _versions.isEmpty && _loadError.isNotEmpty
+              ? McEmpty(
+                  '版本清单获取失败：$_loadError\n'
+                  '检查网络，或到设置里换下载源后点「重试」。',
+                  icon: Icons.wifi_off_outlined,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _loadVersions(force: true),
+                    icon: const Icon(Icons.refresh, size: 14),
+                    label: const Text('重试', style: TextStyle(fontSize: 11)),
+                  ),
+                )
+              : ListView(
+                  children: [
+                    // 固定结构：最新版本卡 + 四个分组卡始终在，
+                    // 数据没到就用占位行，版面不跳、不出现整屏转圈。
+                    _latestCard(
+                      c,
+                      latestRelease,
+                      latestSnapshot,
+                      pending: _versions.isEmpty,
+                    ),
+                    const SizedBox(height: 10),
+                    for (final g in VanillaGroup.values)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: _groupCard(c, g, grouped[g] ?? const []),
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+
+  /// 方块图标：正式版用草方块色，预览版用命令方块色（PCL 列表左侧同款位）。
+  Widget _mcIconBox(McColors c, {bool snapshot = false, double size = 34}) {
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(
+        color: snapshot ? c.gold.withValues(alpha: 0.16) : c.grassSoft,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Icon(
+        snapshot ? Icons.auto_awesome_mosaic_outlined : Icons.terrain_outlined,
+        size: size * 0.6,
+        color: snapshot ? c.gold : c.grass,
+      ),
+    );
+  }
+
+  Widget _latestCard(
+    McColors c,
+    RemoteVersion? release,
+    RemoteVersion? snapshot, {
+    bool pending = false,
+  }) {
+    return McCardBox(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              const McSectionLabel('原版游戏版本下载'),
-              const Spacer(),
-              Tooltip(
-                message: '切换下载源后需重新获取版本清单',
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.swap_horiz_outlined,
-                      size: 14,
-                      color: c.muted,
-                    ),
-                    const SizedBox(width: 4),
-                    Text('镜像', style: TextStyle(fontSize: 11.5, color: c.text2)),
-                    SizedBox(
-                      width: 40,
-                      height: 28,
-                      child: Switch(
-                        value: _useMirror,
-                        onChanged: _busy ? null : _toggleMirror,
-                        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              OutlinedButton.icon(
-                onPressed: _loading || _busy ? null : _loadVersions,
-                icon: const Icon(Icons.cloud_download_outlined, size: 16),
-                label: Text(_loading ? '获取中…' : '获取版本清单'),
-              ),
-              const SizedBox(width: 6),
-              FilledButton.tonalIcon(
-                onPressed: _busy || _loaderBusy ? null : _showLoaderDialog,
-                icon: const Icon(Icons.extension_outlined, size: 16),
-                label: const Text('获取加载器', style: TextStyle(fontSize: 11.5)),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                ),
-              ),
-            ],
+          Text(
+            '最新版本',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: c.text,
+            ),
           ),
           const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '游戏目录：$_mcDir',
-                  style: TextStyle(fontSize: 11, color: c.muted),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              TextButton.icon(
-                onPressed: _busy ? null : _chooseDir,
-                icon: const Icon(Icons.folder_open_outlined, size: 14),
-                label: const Text('更改', style: TextStyle(fontSize: 11.5)),
-              ),
-            ],
-          ),
-          if (_status.isNotEmpty) ...[
-            Text(_status, style: TextStyle(fontSize: 11.5, color: c.text2)),
-            if (_progress != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: LinearProgressIndicator(
-                  value: _progress!.ratio,
-                  minHeight: 4,
-                ),
-              ),
-            const SizedBox(height: 6),
-          ],
-          if (_busy)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => setState(() => _cancelRequested = true),
-                icon: const Icon(Icons.cancel_outlined, size: 15),
-                label: const Text('取消安装'),
-              ),
-            ),
-          const SizedBox(height: 8),
-          Expanded(
-            child: _versions.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.inventory_2_outlined,
-                          size: 46,
-                          color: c.muted,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          '点右上角「获取版本清单」加载可下载的原版版本',
-                          style: TextStyle(fontSize: 12.5, color: c.muted),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '默认走 BMCLAPI 国内镜像，含正式版 / 快照 / 远古版 / 愚人节版',
-                          style: TextStyle(fontSize: 11, color: c.muted),
-                        ),
-                      ],
-                    ),
-                  )
-                : ListView(
-                    children: [
-                      if (latestRelease != null || latestSnapshot != null)
-                        McCardBox(
-                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const McSectionLabel('最新版本', compact: true),
-                              if (latestRelease != null)
-                                _latestRow(c, latestRelease, '最新正式版'),
-                              if (latestSnapshot != null)
-                                _latestRow(c, latestSnapshot, '最新预览版'),
-                            ],
-                          ),
-                        ),
-                      const SizedBox(height: 10),
-                      for (final g in VanillaGroup.values)
-                        _groupCard(c, g, grouped[g] ?? const []),
-                    ],
-                  ),
-          ),
+          if (release != null)
+            _latestRow(c, release, '最新正式版', false)
+          else if (pending)
+            _placeholderRow(c, '正在获取最新正式版…'),
+          if (snapshot != null)
+            _latestRow(c, snapshot, '最新预览版', true)
+          else if (pending)
+            _placeholderRow(c, '正在获取最新预览版…'),
         ],
       ),
     );
   }
 
-  Widget _latestRow(McColors c, RemoteVersion v, String tag) {
+  /// 数据未到时的占位行：保持行高与真实行一致，列表不会因为数据到了就跳动。
+  Widget _placeholderRow(McColors c, String text) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         children: [
           Container(
             width: 34,
             height: 34,
             decoration: BoxDecoration(
-              color: c.grassSoft,
+              color: c.card2,
               borderRadius: BorderRadius.circular(6),
-            ),
-            child: Icon(
-              Icons.terrain_outlined,
-              size: 20,
-              color: tag == '最新正式版' ? c.grass : c.gold,
             ),
           ),
           const SizedBox(width: 10),
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  v.id,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: c.text,
-                  ),
-                ),
-                Text(
-                  '$tag，发布于 ${formatReleaseDate(v.releaseTime)}',
-                  style: TextStyle(fontSize: 10.5, color: c.muted),
-                ),
-              ],
-            ),
+            child: Text(text, style: TextStyle(fontSize: 11.5, color: c.muted)),
           ),
-          FilledButton.tonal(
-            onPressed: _busy ? null : () => _install(v),
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-            ),
-            child: const Text('下载安装', style: TextStyle(fontSize: 11.5)),
+          const SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2),
           ),
         ],
       ),
     );
   }
 
-  Widget _groupCard(McColors c, VanillaGroup g, List<RemoteVersion> list) {
-    return McCardBox(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-      child: ExpansionTile(
-        tilePadding: EdgeInsets.zero,
-        childrenPadding: EdgeInsets.zero,
-        initiallyExpanded: _expanded[g] ?? false,
-        onExpansionChanged: (open) =>
-            setState(() => _expanded[g] = open),
-        leading: Icon(
-          switch (g) {
-            VanillaGroup.release => Icons.verified_outlined,
-            VanillaGroup.snapshot => Icons.science_outlined,
-            VanillaGroup.ancient => Icons.history_outlined,
-            VanillaGroup.aprilFools => Icons.casino_outlined,
-          },
-          size: 18,
-          color: g == VanillaGroup.release ? c.grass : c.muted,
-        ),
-        title: Row(
+  Widget _latestRow(McColors c, RemoteVersion v, String tag, bool snapshot) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: _busy ? null : () => _openLoaderPage(v),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
           children: [
+            _mcIconBox(c, snapshot: snapshot),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    v.id,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: c.text,
+                    ),
+                  ),
+                  Text(
+                    '$tag，发布于 ${formatReleaseDate(v.releaseTime)}',
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right, size: 18, color: c.muted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 分组折叠卡：整行可点，右侧箭头指示展开状态（PCL 下载页同款）。
+  Widget _groupCard(McColors c, VanillaGroup g, List<RemoteVersion> list) {
+    final open = _expanded[g] ?? false;
+    return McCardBox(
+      padding: const EdgeInsets.fromLTRB(14, 2, 10, 2),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => setState(() => _expanded[g] = !open),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
+              child: Row(
+                children: [
+                  Text(
+                    g.label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: c.text,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _versions.isEmpty ? '获取中…' : '${list.length} 个版本',
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
+                  ),
+                  const Spacer(),
+                  Icon(
+                    open ? Icons.expand_less : Icons.expand_more,
+                    size: 20,
+                    color: c.muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (open)
+            if (list.isEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12, left: 2),
+                child: Text(
+                  _versions.isEmpty ? '正在获取版本清单…' : '暂无该类型版本',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Column(
+                  children: [for (final v in list) _versionRow(c, v)],
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _versionRow(McColors c, RemoteVersion v) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: _busy ? null : () => _openLoaderPage(v),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(2, 7, 2, 7),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                v.id,
+                style: TextStyle(fontSize: 12, color: c.text2),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
             Text(
-              g.label,
-              style: TextStyle(fontSize: 13, color: c.text),
+              formatReleaseDate(v.releaseTime),
+              style: TextStyle(fontSize: 10.5, color: c.muted),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right, size: 16, color: c.muted),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ===== 阶段 B：给选中版本挑加载器（PCL「安装加载器」页） =====
+
+  void _openLoaderPage(RemoteVersion v) {
+    setState(() {
+      _picked = v;
+      _loaderKind = null;
+      _loaderVersion = '';
+      _loaderHints.clear();
+      _status = '';
+      _progress = null;
+    });
+    if (widget.probeLoaders) _probeLoaderHints(v);
+  }
+
+  void _closeLoaderPage() {
+    setState(() {
+      _picked = null;
+      _loaderKind = null;
+      _loaderVersion = '';
+      _loaderHints.clear();
+    });
+  }
+
+  /// 进页面就先把 Forge / NeoForge 的推荐版本解析出来，行尾直接显示版本号；
+  /// 解析失败只把状态落回「可以添加」，不打扰用户。
+  Future<void> _probeLoaderHints(RemoteVersion v) async {
+    for (final kind in const [ModLoaderKind.forge, ModLoaderKind.neoForge]) {
+      if (!mounted) return;
+      setState(() => _loaderHints[kind] = '…');
+      try {
+        final ver = await resolveLoaderVersion(kind, v.id);
+        if (!mounted) return;
+        setState(() => _loaderHints[kind] = ver ?? '');
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _loaderHints[kind] = '');
+      }
+    }
+  }
+
+  String _loaderLabel(ModLoaderKind k) => switch (k) {
+    ModLoaderKind.forge => 'Forge',
+    ModLoaderKind.neoForge => 'NeoForge',
+    ModLoaderKind.fabric => 'Fabric',
+    ModLoaderKind.quilt => 'Quilt',
+  };
+
+  Widget _buildLoaderPage(McColors c, RemoteVersion v) {
+    final snapshot = v.type != 'release';
+    final working = _busy || _loaderBusy;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              tooltip: '返回版本列表',
+              onPressed: working ? null : _closeLoaderPage,
+              icon: const Icon(Icons.arrow_back, size: 20),
+            ),
+            const SizedBox(width: 2),
+            _mcIconBox(c, snapshot: snapshot, size: 38),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Container(
+                height: 42,
+                alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: c.card,
+                  border: Border.all(color: c.line),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  v.id,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: c.text,
+                  ),
+                ),
+              ),
             ),
             const SizedBox(width: 8),
             Text(
-              '${list.length} 个版本',
-              style: TextStyle(fontSize: 10.5, color: c.muted),
+              '安装到 ${_mcDir.split(Platform.pathSeparator).last}',
+              style: TextStyle(fontSize: 11, color: c.muted),
             ),
           ],
         ),
-        children: list.isEmpty
-            ? [
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Text(
-                    '暂无该类型版本',
-                    style: TextStyle(fontSize: 11, color: c.muted),
+        const SizedBox(height: 14),
+        if (_status.isNotEmpty) ...[
+          Text(_status, style: TextStyle(fontSize: 11.5, color: c.text2)),
+          if (_progress != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: LinearProgressIndicator(
+                value: _progress!.ratio,
+                minHeight: 4,
+              ),
+            ),
+          const SizedBox(height: 8),
+        ],
+        for (final kind in const [
+          ModLoaderKind.forge,
+          ModLoaderKind.neoForge,
+          ModLoaderKind.fabric,
+        ])
+          _loaderRow(c, kind),
+        _optifineRow(c),
+        const SizedBox(height: 4),
+        Text(
+          '加载器可不选，直接「开始下载」装纯原版；Forge/NeoForge 需要本机 Java 8+，'
+          '安装耗时 1–3 分钟。',
+          style: TextStyle(fontSize: 11, color: c.muted, height: 1.6),
+        ),
+        const Spacer(),
+        Center(
+          child: SizedBox(
+            width: 220,
+            height: 44,
+            child: FilledButton.icon(
+              onPressed: working ? null : _startDownload,
+              icon: Icon(
+                working
+                    ? Icons.hourglass_top_outlined
+                    : Icons.download_outlined,
+                size: 18,
+              ),
+              label: Text(
+                working ? '下载中…' : '开始下载',
+                style: const TextStyle(fontSize: 13.5),
+              ),
+              style: FilledButton.styleFrom(shape: const StadiumBorder()),
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+      ],
+    );
+  }
+
+  /// 行尾状态：解析中 / 可添加 / 已选版本（PCL 的灰字状态位）。
+  String _loaderStatusText(ModLoaderKind kind) {
+    if (_loaderKind == kind) {
+      return _loaderVersion.isEmpty ? '已选择（自动最新）' : _loaderVersion;
+    }
+    final hint = _loaderHints[kind];
+    if (hint == '…') return '获取中……';
+    if (hint != null && hint.isNotEmpty) return hint;
+    return '可以添加';
+  }
+
+  Widget _loaderRow(McColors c, ModLoaderKind kind) {
+    final selected = _loaderKind == kind;
+    final working = _busy || _loaderBusy;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: McCardBox(
+        padding: EdgeInsets.zero,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: working ? null : () => _chooseLoader(kind),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+            child: Row(
+              children: [
+                Text(
+                  _loaderLabel(kind),
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: c.text,
                   ),
                 ),
-              ]
-            : [
-                for (final v in list)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            v.id,
-                            style: TextStyle(fontSize: 11.5, color: c.text2),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        Text(
-                          formatReleaseDate(v.releaseTime),
-                          style: TextStyle(fontSize: 10.5, color: c.muted),
-                        ),
-                        const SizedBox(width: 10),
-                        SizedBox(
-                          width: 56,
-                          height: 28,
-                          child: OutlinedButton(
-                            onPressed: _busy ? null : () => _install(v),
-                            style: OutlinedButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                              minimumSize: Size.zero,
-                            ),
-                            child: Text(
-                              _installing == v.id ? '安装中' : '安装',
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ),
-                      ],
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    _loaderStatusText(kind),
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: selected ? c.grassDeep : c.muted,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                const SizedBox(height: 6),
+                ),
+                Icon(
+                  selected ? Icons.check_circle : Icons.chevron_right,
+                  size: 18,
+                  color: selected ? c.grass : c.muted,
+                ),
               ],
+            ),
+          ),
+        ),
       ),
     );
+  }
+
+  /// OptiFine 与其它加载器不同：官方不提供稳定直链，点行直接选本地 installer。
+  Widget _optifineRow(McColors c) {
+    final working = _busy || _loaderBusy;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: McCardBox(
+        padding: EdgeInsets.zero,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: working ? null : _installOptiFine,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+            child: Row(
+              children: [
+                Text(
+                  'OptiFine',
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: c.text,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Text(
+                    '可选，点这里选本地 installer',
+                    style: TextStyle(fontSize: 11.5, color: c.muted),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                IconButton(
+                  tooltip: '打开 OptiFine 官网下载 installer',
+                  onPressed: working ? null : _openOptiFineSite,
+                  icon: const Icon(Icons.open_in_new, size: 15),
+                  visualDensity: VisualDensity.compact,
+                ),
+                Icon(Icons.chevron_right, size: 18, color: c.muted),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 点行 = 选中该加载器（再点一次取消）。Forge/NeoForge 用已解析的推荐版本，
+  /// 没解析出来就留空，交给安装函数自己挑最新。
+  void _chooseLoader(ModLoaderKind kind) {
+    setState(() {
+      if (_loaderKind == kind) {
+        _loaderKind = null;
+        _loaderVersion = '';
+        return;
+      }
+      _loaderKind = kind;
+      final hint = _loaderHints[kind];
+      _loaderVersion = (hint != null && hint.isNotEmpty && hint != '…')
+          ? hint
+          : '';
+    });
+  }
+
+  Future<void> _startDownload() async {
+    final v = _picked;
+    if (v == null) return;
+    final kind = _loaderKind;
+    if (kind == null) {
+      await _install(v);
+      return;
+    }
+    // 有选加载器：先装原版，成功后自动接着装加载器（一次点完）。
+    await _install(v, thenLoader: kind);
   }
 }

@@ -10,6 +10,7 @@ import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/download_center_panel.dart';
 import 'package:mc_localizer_flutter/launcher/launcher_store.dart';
 import 'package:mc_localizer_flutter/launcher_panels.dart';
+import 'package:mc_localizer_flutter/modpack_install_card.dart';
 import 'package:mc_localizer_flutter/modpack_tab.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';
 
@@ -76,7 +77,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('整合包下载完成'), findsOneWidget);
     expect(find.textContaining('本包不包含 mod 文件夹'), findsOneWidget);
-    expect(find.textContaining('需要先安装后才能汉化'), findsOneWidget);
+    expect(find.textContaining('需要先装出对应版本才能汉化'), findsOneWidget);
     expect(find.text('去安装'), findsOneWidget);
     expect(find.text('去汉化'), findsNothing);
 
@@ -116,7 +117,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('带入下载包路径后，整合包汉化页出现去游戏中心安装按钮', (tester) async {
+  testWidgets('带入下载包路径后，整合包汉化页出现去资源下载页安装按钮', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('link_modpack');
     addTearDown(() {
       try {
@@ -148,10 +149,10 @@ void main() {
 
     // 下载完成带入的包被自动识别，并可作为待安装产物。
     expect(find.textContaining('已带入刚下载的整合包'), findsOneWidget);
-    expect(find.text('去游戏中心安装整合包'), findsOneWidget);
+    expect(find.text('去资源下载页安装整合包'), findsOneWidget);
     expect(find.textContaining('待安装：demo.mrpack'), findsOneWidget);
 
-    await tester.tap(find.text('去游戏中心安装整合包'));
+    await tester.tap(find.text('去资源下载页安装整合包'));
     await tester.pumpAndSettle();
     expect(installed, pack.path);
     expect(tester.takeException(), isNull);
@@ -175,17 +176,14 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (ctx) => SizedBox.expand(
-              child: InstallPanel(
+              child: ModpackInstallCard(
                 c: McColors.of(ctx),
                 store: LauncherStore.load(tmp.path),
                 dataDir: tmp.path,
                 cfg: AppConfig(dataDir: tmp.path),
-                instance: null,
-                javas: const [],
                 onLog: (_) {},
                 onWarn: (_) {},
                 onInstalled: () {},
-                onJavaInstalled: () {},
                 pendingModpackPath: pack.path,
               ),
             ),
@@ -223,17 +221,14 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (ctx) => SizedBox.expand(
-              child: InstallPanel(
+              child: ModpackInstallCard(
                 c: McColors.of(ctx),
                 store: LauncherStore.load(tmp.path),
                 dataDir: tmp.path,
                 cfg: AppConfig(dataDir: tmp.path),
-                instance: null,
-                javas: const [],
                 onLog: (_) {},
                 onWarn: (_) {},
                 onInstalled: () {},
-                onJavaInstalled: () {},
               ),
             ),
           ),

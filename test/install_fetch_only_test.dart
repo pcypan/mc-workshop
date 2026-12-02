@@ -125,5 +125,7 @@ void main() {
       fetchOnly: true,
     );
     expect(again.fileCount, result.fileCount);
-  });
+    // 首次非 fetchOnly 安装要真实拉一次版本清单来判定「99.99.99 不存在」，
+    // 外网偶发抖动时会超过默认 30 秒；这类失败与被测逻辑无关，放宽超时。
+  }, timeout: const Timeout(Duration(seconds: 120)));
 }

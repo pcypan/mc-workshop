@@ -25,8 +25,8 @@ extension _LauncherCrash on LauncherTabState {
         if (e != null) {
           await _repairVersion(e);
         } else {
-          if (mounted) setState(() => _sub = 3);
-          widget.onWarn('请在「安装」页选择版本后补全依赖');
+          widget.onWarn('请在「原版游戏」页选择版本后点「补全文件」');
+          widget.onNavigate?.call(11);
         }
     }
   }

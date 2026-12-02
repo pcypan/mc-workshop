@@ -37,12 +37,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('整合包汉化'), findsOneWidget);
-    // 选择整合包 → 一键汉化 → 去游戏中心安装整合包 → 其他，顺序由 build 保证。
+    // 选择整合包 → 一键汉化 → 去资源下载页安装整合包 → 其他，顺序由 build 保证。
     expect(find.text('一键汉化'), findsWidgets);
     // 放入即一键汉化：单按钮流水线入口，未选包时禁用但文案可见。
     expect(find.textContaining('一键汉化并打包'), findsWidgets);
     expect(find.text('游戏中心安装'), findsOneWidget);
-    expect(find.text('去游戏中心安装整合包'), findsOneWidget);
+    expect(find.text('去资源下载页安装整合包'), findsOneWidget);
     // 就地安装与游戏中心安装重复，已合并为唯一安装入口；目录设置并入分享面板。
     expect(find.text('安装到游戏实例'), findsNothing);
     expect(find.text('当前实例目录'), findsOneWidget);

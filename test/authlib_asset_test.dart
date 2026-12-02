@@ -125,5 +125,6 @@ void main() {
       sha256.convert(File(jar).readAsBytesSync()).toString(),
       kFallbackAuthlibSha256,
     );
-  });
+    // 全量并发跑时这里要读整包 + 算 sha256，磁盘忙时偶发超默认 30 秒。
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }
