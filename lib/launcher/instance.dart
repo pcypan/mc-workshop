@@ -159,7 +159,18 @@ class InstanceInfo {
   /// 是否具备启动的最低条件（缺库交给「补全」处理）。
   bool get launchable => hasClientJar && hasAssetIndex && missingLibraries == 0;
 
-  String get displayName {
+  /// 实例名（PCL 口径）：版本文件夹名。
+  ///
+  /// PCL2 的 `McInstance.Name` 就是 `versions\<文件夹名>` 的最后一段
+  /// （`PathUtils.GetLastPart(PathVersion)`），加载器与游戏版本另存为
+  /// `ModLoaders` / `VanillaName`，从不拼进名字里。
+  ///
+  /// 不能在这里拼「加载器 + MC 版本」：同一套 Forge 1.20.1 装两份
+  /// （复制实例、不同整合包）会得到一模一样的字符串，列表里无法区分。
+  String get displayName => id;
+
+  /// 版本信息标签：加载器 + 游戏版本。仅作副标题/日志补充，**不保证唯一**。
+  String get versionLabel {
     if (loader == 'vanilla') return '原版 $mcVersion';
     final v = loaderVersion.isEmpty ? '' : ' $loaderVersion';
     return '$loader$v · $mcVersion';

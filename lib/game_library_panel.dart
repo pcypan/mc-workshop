@@ -290,7 +290,7 @@ class _GameLibraryPanelState extends State<GameLibraryPanel> {
                   children: [
                     Flexible(
                       child: Text(
-                        e.displayName.isEmpty ? e.id : e.displayName,
+                        e.title,
                         style: TextStyle(
                           fontSize: 12.5,
                           fontWeight: on ? FontWeight.w600 : FontWeight.normal,

@@ -40,8 +40,7 @@ int registerInstalledModpackInLibrary({
     // 自包含整合包登记：id 保留 MC 版本号（启动要用 versions/<id>/），
     // 但主标题显示安装时的文件夹名（dirname(targetDir)）。目标是常规游戏根
     // （末段 .minecraft/minecraft）时不改，保持原版版本名行为。
-    final folderName = lastFolderName(dir);
-    final showFolder = instances.isNotEmpty && !isMinecraftRoot(dir);
+    final showFolder = displayFolderForRoot(dir);
     for (final inst in instances) {
       final k = gameKey(dir, inst.id);
       if (!keys.add(k)) continue;
@@ -51,7 +50,7 @@ int registerInstalledModpackInLibrary({
           root: dir,
           id: inst.id,
           displayName: inst.displayName,
-          displayFolder: showFolder ? folderName : '',
+          displayFolder: showFolder,
           mcVersion: inst.mcVersion,
           loader: inst.loader,
           modsCount: inst.modsEnabled,

@@ -95,14 +95,9 @@ String zhLoader(String loader) {
 /// 「等价无尽机械 - ProjectE Avaritia Create」），比拼装的加载器/MC 版本
 /// 更有辨识度，也和 PCL 的版本列表口径一致。
 /// 极少数老数据 id 为空时回退到 displayName，避免显示空白。
-String versionFolderName(GameScanEntry e) {
-  // 自包含整合包：显示安装时的文件夹名（如 the ultimate fps engine），
-  // 但 id 保持 MC 版本号用于 versions/<id>/ 启动定位。
-  final folder = e.displayFolder.trim();
-  if (folder.isNotEmpty) return folder;
-  final id = e.id.trim();
-  return id.isNotEmpty ? id : e.displayName;
-}
+///
+/// 口径已收敛到 [GameScanEntry.title]，这里保留旧函数名给既有调用点。
+String versionFolderName(GameScanEntry e) => e.title;
 
 class LauncherTab extends StatefulWidget {
   final AppConfig cfg;

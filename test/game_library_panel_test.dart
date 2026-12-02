@@ -77,8 +77,8 @@ void main() {
       _wrap(_panel(entries: [selected, other], selectedKey: selected.key)),
     );
     await tester.pump();
-    expect(find.text('原版 1.20.1'), findsOneWidget);
-    expect(find.text('原版 1.19.2'), findsOneWidget);
+    expect(find.text('1.20.1'), findsOneWidget);
+    expect(find.text('1.19.2'), findsOneWidget);
     expect(find.text('当前'), findsOneWidget);
     expect(find.textContaining('5 个模组'), findsNWidgets(2));
     expect(find.byKey(const Key('game_library_list')), findsOneWidget);
@@ -118,7 +118,7 @@ void main() {
     await tester.pumpWidget(_wrap(_panel(entries: [starred])));
     await tester.pump();
     expect(find.byKey(const Key('group_收藏夹')), findsOneWidget);
-    expect(find.text('原版 1.20.1'), findsOneWidget);
+    expect(find.text('1.20.1'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

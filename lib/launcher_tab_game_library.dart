@@ -154,7 +154,6 @@ extension _LauncherGameLibrary on LauncherTabState {
     }
     if (insts.isEmpty) return 0;
     final lib = _store.gameLibrary;
-    final plainRoot = isMinecraftRoot(dir);
     var added = 0;
     for (final inst in insts) {
       final key = gameKey(dir, inst.id);
@@ -166,7 +165,7 @@ extension _LauncherGameLibrary on LauncherTabState {
           id: inst.id,
           displayName: inst.displayName,
           // 自包含整合包根不是 .minecraft：记下包名，列表里才能和别的版本区分。
-          displayFolder: plainRoot ? '' : lastFolderName(dir),
+          displayFolder: displayFolderForRoot(dir),
           mcVersion: inst.mcVersion,
           loader: inst.loader,
           modsCount: inst.modsEnabled,
@@ -202,6 +201,8 @@ extension _LauncherGameLibrary on LauncherTabState {
     final root = _store.minecraftDir.trim();
     if (root.isEmpty || _instances.isEmpty) return;
     final lib = _store.gameLibrary;
+    // 自包含整合包根（`installed/<包名>`、PCL 的包根）里 id 是包内的 MC
+    // 版本号，原版目录里也可能有个同名版本；不记包名就会撞成同名两行。
     var changed = false;
     for (final inst in _instances) {
       final key = gameKey(root, inst.id);
@@ -213,6 +214,7 @@ extension _LauncherGameLibrary on LauncherTabState {
             root: root,
             id: inst.id,
             displayName: inst.displayName,
+            displayFolder: displayFolderForRoot(root),
             mcVersion: inst.mcVersion,
             loader: inst.loader,
             modsCount: inst.modsEnabled,
@@ -228,14 +230,16 @@ extension _LauncherGameLibrary on LauncherTabState {
           old.isolated == inst.isolatedMods &&
           old.launchable == inst.launchable &&
           old.loader == inst.loader &&
-          old.mcVersion == inst.mcVersion) {
+          old.mcVersion == inst.mcVersion &&
+          // 老配置里存的是「加载器 · 版本」旧格式，扫描一次就换成文件夹名。
+          old.displayName == inst.displayName) {
         continue;
       }
       lib[idx] = GameScanEntry(
         key: old.key,
         root: old.root,
         id: old.id,
-        displayName: old.displayName,
+        displayName: inst.displayName,
         displayFolder: old.displayFolder,
         mcVersion: inst.mcVersion,
         loader: inst.loader,
@@ -615,7 +619,7 @@ extension _LauncherGameLibrary on LauncherTabState {
     _store.selectedVersion = e.id;
     _store.save();
     widget.onStoreChanged?.call();
-    widget.onLog('已选择游戏：${e.displayName}（${e.root}）');
+    widget.onLog('已选择游戏：${versionFolderName(e)}（${e.root}）');
     await _refreshAll();
   }
 
@@ -625,7 +629,7 @@ extension _LauncherGameLibrary on LauncherTabState {
       _store.gameLibrary.removeWhere((x) => x.key == e.key);
     });
     _store.save();
-    widget.onLog('已从版本管理列表移除：${e.displayName}（磁盘文件未改动）');
+    widget.onLog('已从版本管理列表移除：${versionFolderName(e)}（磁盘文件未改动）');
   }
 
   /// 收藏/取消收藏：置顶到「收藏夹」分组，写入 launcher.json。
@@ -636,8 +640,8 @@ extension _LauncherGameLibrary on LauncherTabState {
     });
     _store.save();
     widget.onLog(e.isStar
-        ? '已收藏游戏：${e.displayName}'
-        : '已取消收藏：${e.displayName}');
+        ? '已收藏游戏：${versionFolderName(e)}'
+        : '已取消收藏：${versionFolderName(e)}');
   }
 
   /// PCL 同款隐藏：版本目录放 `.pclignore` 文件，普通列表不再显示。
@@ -663,8 +667,8 @@ extension _LauncherGameLibrary on LauncherTabState {
     });
     _store.save();
     widget.onLog(next
-        ? '已隐藏版本：${e.displayName}（在「隐藏」分组可恢复）'
-        : '已取消隐藏：${e.displayName}');
+        ? '已隐藏版本：${versionFolderName(e)}（在「隐藏」分组可恢复）'
+        : '已取消隐藏：${versionFolderName(e)}');
   }
 
   /// 在资源管理器中打开该版本的版本目录（不碰文件）。
@@ -1254,7 +1258,7 @@ extension _LauncherGameLibrary on LauncherTabState {
           ],
         ),
         content: Text(
-          '将把版本「${e.displayName}」的目录移到回收站：\n$dir\n\n'
+          '将把版本「${versionFolderName(e)}」的目录移到回收站：\n$dir\n\n'
           '· 该版本的模组、存档、配置可能被一并删除\n'
           '· 操作后需从回收站手动恢复，重新扫描也能找回\n'
           '· 如果只想从列表去掉、保留文件，请点「移除」',
@@ -1297,7 +1301,7 @@ extension _LauncherGameLibrary on LauncherTabState {
       _store.lastScanSignature = '';
       _store.lastScanEntries = [];
       _store.save();
-      widget.onLog('已删除版本到回收站：${e.displayName}（$dir）');
+      widget.onLog('已删除版本到回收站：${versionFolderName(e)}（$dir）');
     } catch (err) {
       widget.onWarn('删除版本失败：$err');
     }

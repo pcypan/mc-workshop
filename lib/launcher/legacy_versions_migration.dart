@@ -265,7 +265,6 @@ void _registerRootIntoLibrary(LauncherStore store, String root) {
     return;
   }
   if (insts.isEmpty) return;
-  final plainRoot = isMinecraftRoot(root);
   for (final inst in insts) {
     final key = gameKey(root, inst.id);
     if (store.gameLibrary.any((e) => e.key == key)) continue;
@@ -275,7 +274,7 @@ void _registerRootIntoLibrary(LauncherStore store, String root) {
         root: root,
         id: inst.id,
         displayName: inst.displayName,
-        displayFolder: plainRoot ? '' : lastFolderName(root),
+        displayFolder: displayFolderForRoot(root),
         mcVersion: inst.mcVersion,
         loader: inst.loader,
         modsCount: inst.modsEnabled,

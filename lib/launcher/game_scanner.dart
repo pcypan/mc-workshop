@@ -46,6 +46,14 @@ String lastFolderName(String path) {
 /// 会出现界面写「共享 N 个模组」、实际却按隔离目录启动的错位。
 bool isMinecraftRoot(String path) => isStandardMinecraftRoot(path);
 
+/// 游戏根对应的「实例展示目录名」。
+///
+/// 常规 `.minecraft` 根返回空：版本文件夹名已经够区分。
+/// 自包含整合包根返回包文件夹名——包根里版本的 id 只是包内 MC 版本号
+/// （`1.20.1`），不记包名就会和原版目录里的同名版本撞成两行一样的标题。
+String displayFolderForRoot(String root) =>
+    isMinecraftRoot(root) ? '' : lastFolderName(root);
+
 /// 纯原版版本号形态（1.21.1 / 26.1.1 等）：自包含整合包的 id。
 /// 带字母后缀的（1.20.1-forge / 1.21.1-NeoForge_x）是加载器版本名，不算。
 bool _looksLikeVanillaId(String id) =>
@@ -61,7 +69,8 @@ class GameScanEntry {
 
   final String id;
 
-  /// 面向用户的展示名（如「NeoForge 20.4 · 1.20.4」）。
+  /// 实例名：版本文件夹名（PCL 口径），自包含整合包由 [displayFolder] 覆盖。
+  /// 老配置里可能存着「NeoForge 20.4 · 1.20.4」这种旧格式，展示请走 [title]。
   final String displayName;
 
   /// 版本管理主标题的自定义显示名。
@@ -101,6 +110,18 @@ class GameScanEntry {
     this.isStar = false,
     this.hidden = false,
   });
+
+  /// 列表与日志统一使用的实例名（PCL 口径）：
+  /// 自包含整合包用包文件夹名，普通版本用版本文件夹名——两者都天然唯一。
+  ///
+  /// 不要用「加载器 + MC 版本」拼名字：同一套 Forge 1.20.1 装两份会重名。
+  String get title {
+    final folder = displayFolder.trim();
+    if (folder.isNotEmpty) return folder;
+    final v = id.trim();
+    if (v.isNotEmpty) return v;
+    return displayName.trim();
+  }
 
   /// 派生一个新实例，只改指定字段（收藏 / 显示名 / 隐藏切换用）。
   GameScanEntry copyWith({
