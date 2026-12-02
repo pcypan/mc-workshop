@@ -322,7 +322,10 @@ extension _LauncherLaunching on LauncherTabState {
       setState(() {
         _diag = diag;
         if (diag.crashed) _sub = 3;
-        _instances = scanInstances(_store.minecraftDir);
+        _instances = scanInstances(
+          _store.minecraftDir,
+          isolation: _store.versionIsolation,
+        );
       });
       if (diag.crashed) {
         widget.onWarn('游戏异常退出：${diag.headline}');

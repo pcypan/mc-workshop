@@ -356,10 +356,23 @@ class AppConfig {
     return t.isNotEmpty ? t : _defaultUnderInstall('modpacks', installDir);
   }
 
-  /// 整合包安装根目录。
+  /// PCL 式统一游戏根：`<安装目录>/.minecraft`。
+  ///
+  /// 原版版本落在 `<根>/versions`，整合包落在 `<根>/installed`，与 PCL 的
+  /// `.minecraft` 目录语义一致——这样「版本隔离」只需按 PCL 规则判定，
+  /// 不用再猜某个目录是不是自包含整合包包根。
+  static String defaultMinecraftRoot([String? installDir]) =>
+      _defaultUnderInstall('.minecraft', installDir);
+
+  /// 整合包安装根目录（`<安装目录>/.minecraft/installed`）。
   String modpackInstallRoot([String? installDir]) {
     final t = modpackInstallDir.trim();
-    return t.isNotEmpty ? t : _defaultUnderInstall('installed', installDir);
+    if (t.isNotEmpty) return t;
+    final base = appInstallDir(installDir);
+    if (base.isEmpty) return '';
+    // 与 PCL 一致：整合包也放进 .minecraft 里，统一成一个游戏根。
+    return '$base${Platform.pathSeparator}.minecraft'
+        '${Platform.pathSeparator}installed';
   }
 
   /// 把「留空 = 默认」的下载路径物化成实际路径写回配置，让设置页输入框
@@ -393,9 +406,11 @@ class AppConfig {
       }
     }
     if (modpackInstallDir.trim().isEmpty) {
-      final v = _defaultUnderInstall('installed', installDir);
-      if (v.isNotEmpty) {
-        modpackInstallDir = v;
+      final base = appInstallDir(installDir);
+      if (base.isNotEmpty) {
+        modpackInstallDir =
+            '$base${Platform.pathSeparator}.minecraft'
+            '${Platform.pathSeparator}installed';
         filled++;
       }
     }
@@ -418,7 +433,10 @@ class AppConfig {
     final resRoot = resourceDownloadRoot(installDir);
     final packRoot = modpackDownloadRoot(installDir);
     final installRoot = modpackInstallRoot(installDir);
+    final mcRoot = defaultMinecraftRoot(installDir);
     final paths = <String>[
+      // PCL 式统一游戏根：安装目录下自带一个 .minecraft，原版/整合包都往里放。
+      if (mcRoot.isNotEmpty) mcRoot,
       if (resRoot.isNotEmpty) ...[
         '$resRoot$sep$modFolder',
         '$resRoot$sep$resourcePackFolder',

@@ -6,39 +6,37 @@ part of 'launcher_tab.dart';
 extension _LauncherGameLibrary on LauncherTabState {
 
   Future<void> _bootstrap() async {
-    if (_store.minecraftDir.isEmpty ||
-        !Directory(_store.minecraftDir).existsSync()) {
+    // PCL 式统一游戏根：安装目录下自带一个 `.minecraft`，原版版本落在其
+    // `versions/`，整合包落在其 `installed/`。老配置（没有迁移标记）一次性
+    // 切过来，之后玩家自己选的目录不再被覆盖。
+    //
+    // 这里只改路径、不建目录（目录由安装流程/启动时的 ensureDefaultDownloadDirs
+    // 负责），避免在 flutter run/test 这类开发环境下往 SDK 目录里乱建。
+    final root = AppConfig.defaultMinecraftRoot();
+    if (!_store.mcRootMigrated) {
+      if (root.isNotEmpty) {
+        _store.minecraftDir = root;
+        // 老版本把「安装目录」本身写进过 vanillaInstallDir，一并纠正。
+        final vanilla = _store.vanillaInstallDir.trim();
+        if (vanilla.isEmpty ||
+            vanilla.replaceAll('\\', '/').toLowerCase() ==
+                AppConfig.appInstallDir().replaceAll('\\', '/').toLowerCase()) {
+          _store.vanillaInstallDir = root;
+        }
+      }
+      _store.mcRootMigrated = true;
+      _store.save();
+    } else if (_store.minecraftDir.trim().isEmpty && root.isNotEmpty) {
+      // 玩家清空过目录：仍回到默认根，不再去猜 PCL 的游戏目录。
+      _store.minecraftDir = root;
+      _store.save();
+    }
+    // 只有安装路径整个取不到时才退回自动探测。
+    if (_store.minecraftDir.isEmpty) {
       final found = discoverMinecraftDirs(preferred: _store.minecraftDir);
       if (found.isNotEmpty) {
         _store.minecraftDir = found.first.path;
         _store.save();
-      }
-    }
-    // 当前目录可能是「空壳」：有 libraries/mods、却没有版本 json
-    // （典型：整合包下载残留目录、或 PCL 换了游戏目录后留下的旧路径）。
-    // 此时体检/补全都会落在错误目录，导致「补了还缺」。若 PCL 自己记录了
-    // 正在使用的游戏目录且有实例，自动切过去，避免用户卡在空壳里。
-    final here = _store.minecraftDir;
-    if (here.isNotEmpty && Directory(here).existsSync()) {
-      final hereInstances = scanInstances(here);
-      if (hereInstances.isEmpty) {
-        final pclRoots = discoverPclGameRoots(preferred: here);
-        // 只认「PCL 当前使用」且确实有实例的目录，避免误切到别的空壳。
-        for (final r in pclRoots) {
-          if (r.label != 'PCL 当前使用' || r.instanceCount == 0) {
-            continue;
-          }
-          if (r.path.replaceAll('\\', '/').toLowerCase() ==
-              here.replaceAll('\\', '/').toLowerCase()) {
-            continue;
-          }
-          _store.minecraftDir = r.path;
-          _store.save();
-          widget.onLog(
-            '检测到当前游戏目录没有实例，已自动切换到 PCL 正在使用的目录：${r.path}',
-          );
-          break;
-        }
       }
     }
     await _refreshAll();
@@ -92,7 +90,10 @@ extension _LauncherGameLibrary on LauncherTabState {
       return;
     }
     // 实例盘点放后台 isolate：避免点选版本时同步读 json / 列目录卡住 UI。
-    final list = await scanInstancesInIsolate(_store.minecraftDir);
+    final list = await scanInstancesInIsolate(
+      _store.minecraftDir,
+      isolation: _store.versionIsolation,
+    );
     if (!mounted) return;
     setState(() {
       _instances = list;
@@ -106,8 +107,68 @@ extension _LauncherGameLibrary on LauncherTabState {
         _store.selectedVersion = _selectedId ?? '';
       }
     });
+    // 左侧「版本管理」读的是持久化的 gameLibrary，这里把扫描结果同步进去，
+    // 否则右边有实例、左边还是 0/0；顺带用最新口径覆盖模组数与隔离标记。
+    _syncLibraryWithInstances();
     _store.save();
     await Future.wait([_probeJava(), _loadMods()]);
+  }
+
+  /// 把当前根下的实例同步进「版本管理」列表（gameLibrary）。
+  ///
+  /// 列表渲染读的是持久化库，而 [_refreshAll] 只更新内存里的实例：
+  /// 不同步就会出现「右边有版本、左边还是 0/0」，首次进游戏中心尤其明显。
+  /// 同时用最新扫描结果覆盖模组数与隔离标记，避免旧隔离口径的值一直留着。
+  void _syncLibraryWithInstances() {
+    final root = _store.minecraftDir.trim();
+    if (root.isEmpty || _instances.isEmpty) return;
+    final lib = _store.gameLibrary;
+    var changed = false;
+    for (final inst in _instances) {
+      final key = gameKey(root, inst.id);
+      final idx = lib.indexWhere((e) => e.key == key);
+      if (idx < 0) {
+        lib.add(
+          GameScanEntry(
+            key: key,
+            root: root,
+            id: inst.id,
+            displayName: inst.displayName,
+            mcVersion: inst.mcVersion,
+            loader: inst.loader,
+            modsCount: inst.modsEnabled,
+            launchable: inst.launchable,
+            isolated: inst.isolatedMods,
+          ),
+        );
+        changed = true;
+        continue;
+      }
+      final old = lib[idx];
+      if (old.modsCount == inst.modsEnabled &&
+          old.isolated == inst.isolatedMods &&
+          old.launchable == inst.launchable &&
+          old.loader == inst.loader &&
+          old.mcVersion == inst.mcVersion) {
+        continue;
+      }
+      lib[idx] = GameScanEntry(
+        key: old.key,
+        root: old.root,
+        id: old.id,
+        displayName: old.displayName,
+        displayFolder: old.displayFolder,
+        mcVersion: inst.mcVersion,
+        loader: inst.loader,
+        modsCount: inst.modsEnabled,
+        launchable: inst.launchable,
+        isolated: inst.isolatedMods,
+        isStar: old.isStar,
+        hidden: old.hidden,
+      );
+      changed = true;
+    }
+    if (changed) _store.save();
   }
 
   Future<void> _probeJava() async {
@@ -434,7 +495,10 @@ extension _LauncherGameLibrary on LauncherTabState {
         found = _store.lastScanEntries;
         widget.onLog('版本目录未变化，复用上次扫描结果（${found.length} 个）');
       } else {
-        found = await scanGameVersionsInIsolate(path);
+        found = await scanGameVersionsInIsolate(
+          path,
+          isolation: _store.versionIsolation,
+        );
         _store.lastScanPath = path;
         _store.lastScanSignature = signature;
         _store.lastScanEntries = List<GameScanEntry>.from(found);
@@ -838,7 +902,10 @@ extension _LauncherGameLibrary on LauncherTabState {
     if (!isFullPack) {
       progress.value = '正在识别加载器版本…';
       try {
-        final insts = await scanInstancesInIsolate(mcDir);
+        final insts = await scanInstancesInIsolate(
+          mcDir,
+          isolation: _store.versionIsolation,
+        );
         for (final i in insts) {
           if (i.id == e.id) {
             loaderVersion = i.loaderVersion;

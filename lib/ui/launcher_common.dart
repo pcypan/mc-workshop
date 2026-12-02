@@ -83,7 +83,7 @@ void saveSettingsSoon(LauncherStore store, String key) {
 }
 
 const Map<int, String> kIsolationLabels = {
-  kIsolationAuto: '自动（版本目录已有 mods 才隔离）',
+  kIsolationAuto: '默认（同 PCL：仅可装 Mod 的版本隔离）',
   kIsolationOff: '关闭隔离（全部放 .minecraft）',
   kIsolationModded: '仅可装 Mod 的版本',
   kIsolationSnapshot: '仅快照 / 非正式版',

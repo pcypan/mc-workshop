@@ -2277,8 +2277,8 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                     children: [
                       Text(
                         '会下载整合包声明的全部 Mod 与资源，并把 overrides 覆盖到下方'
-                        '「安装目录」。默认在 MC 模组工坊安装路径下，可点「更改」自选。'
-                        '请先确认目标版本与加载器已安装。',
+                        '「安装目录」。默认在安装目录的 .minecraft\\installed 下，'
+                        '可点「更改」自选。请先确认目标版本与加载器已安装。',
                         style: TextStyle(fontSize: 11.5, color: c.muted),
                       ),
                       const SizedBox(height: 10),

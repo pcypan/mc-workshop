@@ -82,7 +82,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 默认 = 软件安装目录（版本落在其下 versions/），不是 launcher.json 的目录。
-    expect(find.text('游戏目录：${AppConfig.appInstallDir()}'), findsOneWidget);
+    // 默认 = 安装目录下的 .minecraft（版本落在其下 versions/），
+    // 不跟随 launcher.json 里游戏中心指向的目录。
+    expect(
+      find.text('游戏目录：${AppConfig.defaultMinecraftRoot()}'),
+      findsOneWidget,
+    );
   });
 }

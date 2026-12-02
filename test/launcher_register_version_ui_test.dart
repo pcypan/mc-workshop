@@ -39,12 +39,15 @@ void main() {
       ..writeAsStringSync('{}');
     expect(existingJson.existsSync(), isTrue);
     File('${tmp.path}${sep}launcher.json').writeAsStringSync(
-      jsonEncode({'minecraftDir': existing.path}),
+      // mcRootMigrated = 老用户已完成一次性迁移，bootstrap 不再改目录。
+      jsonEncode({'minecraftDir': existing.path, 'mcRootMigrated': true}),
     );
 
-    // 原版刚装出来的版本：落在安装目录的 versions 下。
+    // 原版刚装出来的版本：落在 <安装目录>/.minecraft/versions 下。
     final install = Directory('${tmp.path}${sep}app')..createSync();
-    final newVer = Directory('${install.path}${sep}versions${sep}1.21.1');
+    final mcRoot = Directory('${install.path}${sep}.minecraft')
+      ..createSync(recursive: true);
+    final newVer = Directory('${mcRoot.path}${sep}versions${sep}1.21.1');
     newVer.createSync(recursive: true);
     File('${newVer.path}${sep}1.21.1.json').writeAsStringSync('{}');
 
@@ -62,12 +65,14 @@ void main() {
     await tester.pump();
 
     final state = tester.state<LauncherTabState>(find.byType(LauncherTab));
-    await state.registerInstalledVersion(install.path, versionId: '1.21.1');
+    await state.registerInstalledVersion(mcRoot.path, versionId: '1.21.1');
     await tester.pump();
 
     final saved = LauncherStore.load(tmp.path);
     expect(
-      saved.gameLibrary.where((e) => e.id == '1.21.1' && e.root == install.path),
+      saved.gameLibrary.where(
+        (e) => e.id == '1.21.1' && e.root == mcRoot.path,
+      ),
       hasLength(1),
     );
     // 已有游戏目录不被静默替换（用户可能还在 PCL 的实例里玩）。

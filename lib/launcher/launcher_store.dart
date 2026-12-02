@@ -121,6 +121,9 @@ class InstanceOverride {
 class LauncherStore {
   final String path;
   String minecraftDir = '';
+  /// 是否已把游戏根切到 PCL 式 `<安装目录>/.minecraft`（一次性迁移标记）。
+  /// 老配置没有该键 → 首次启动切过去；之后玩家自己改的目录不再被覆盖。
+  bool mcRootMigrated = false;
   /// 原版游戏下载/安装目标（游戏根）：空 = 软件安装目录，版本落在
   /// `<安装目录>/versions`。与 [minecraftDir] 分开——游戏中心可能指向
   /// PCL 的某个整合包实例，原版下载仍按自己的便携目录走，不被带偏。
@@ -209,6 +212,7 @@ class LauncherStore {
           jsonDecode(f.readAsStringSync()) as Map,
         );
         store.minecraftDir = (j['minecraftDir'] as String?) ?? '';
+        store.mcRootMigrated = (j['mcRootMigrated'] as bool?) ?? false;
         store.vanillaInstallDir = (j['vanillaInstallDir'] as String?) ?? '';
         store.selectedVersion = (j['selectedVersion'] as String?) ?? '';
         store.username = (j['username'] as String?) ?? 'Steve';
@@ -308,6 +312,7 @@ class LauncherStore {
       File(path).writeAsStringSync(
         const JsonEncoder.withIndent('  ').convert({
           'minecraftDir': minecraftDir,
+          'mcRootMigrated': mcRootMigrated,
           'vanillaInstallDir': vanillaInstallDir,
           'selectedVersion': selectedVersion,
           'username': username,

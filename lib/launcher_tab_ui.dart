@@ -40,6 +40,13 @@ extension _LauncherUi on LauncherTabState {
     final visible = sortGameLibrary(lib.where((e) => _libGroup < 0
         ? !e.hidden
         : categoryOf(e) == VersionCategory.values[_libGroup]));
+    // 合并多个游戏根扫描后会有同名版本（都叫 1.20.1）：同名时标题补根目录，
+    // 否则列表里两行一模一样、模组数还不同，看着就像隔离串了。
+    final nameCount = <String, int>{};
+    for (final e in visible) {
+      final n = versionFolderName(e);
+      nameCount[n] = (nameCount[n] ?? 0) + 1;
+    }
     final selectedKey = gameKey(_store.minecraftDir, _store.selectedVersion);
     return Container(
       width: 232,
@@ -153,6 +160,7 @@ extension _LauncherUi on LauncherTabState {
                           c,
                           visible[i],
                           visible[i].key == selectedKey,
+                          dup: (nameCount[versionFolderName(visible[i])] ?? 0) > 1,
                         ),
                       ),
           ),
@@ -192,7 +200,14 @@ extension _LauncherUi on LauncherTabState {
     );
   }
 
-  Widget _gameLibraryTile(McColors c, GameScanEntry e, bool on) {
+  Widget _gameLibraryTile(
+    McColors c,
+    GameScanEntry e,
+    bool on, {
+    bool dup = false,
+  }) {
+    final title = versionFolderName(e);
+    final rootTag = dup ? _rootLabel(e) : '';
     return InkWell(
       hoverColor: c.grassSoft.withValues(alpha: 0.5),
       onTap: () => _selectGame(e),
@@ -236,8 +251,17 @@ extension _LauncherUi on LauncherTabState {
                 ),
                 const SizedBox(width: 7),
                 Expanded(
-                  child: Text(
-                    _zhVersionName(e),
+                  child: Text.rich(
+                    TextSpan(
+                      text: title,
+                      children: [
+                        if (rootTag.isNotEmpty)
+                          TextSpan(
+                            text: ' · $rootTag',
+                            style: TextStyle(fontSize: 10, color: c.muted),
+                          ),
+                      ],
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -259,9 +283,14 @@ extension _LauncherUi on LauncherTabState {
                   _miniTag(c, zhLoader(e.loader), c.gold),
                 if (e.mcVersion.isNotEmpty) _miniTag(c, '${e.mcVersion} 版', c.diamond),
                 if (!e.launchable) _miniTag(c, '待补全', c.red),
+                if (e.isolated) _miniTag(c, '隔离', c.grass),
                 if (e.modsCount > 0)
                   Text(
-                    '${e.modsCount} 个模组',
+                    // 共享根 mods 是整套游戏共用的，标出来才不会误以为是
+                    // 「这个版本自己的 81 个」——PCL 的版本隔离就是这层含义。
+                    !e.isolated && isMinecraftRoot(e.root)
+                        ? '共享 ${e.modsCount} 个模组'
+                        : '${e.modsCount} 个模组',
                     style: TextStyle(fontSize: 9.5, color: c.muted),
                   ),
               ],
@@ -272,7 +301,22 @@ extension _LauncherUi on LauncherTabState {
     );
   }
 
-  String _zhVersionName(GameScanEntry e) => versionFolderName(e);
+  /// 同名版本在标题后补的根目录名：`.minecraft` 本身没区分度，
+  /// 取它上一级（例如 PCL 的「电脑端 蛊真人 1.21.1…」）。
+  String _rootLabel(GameScanEntry e) {
+    var parts = e.root
+        .replaceAll('\\', '/')
+        .split('/')
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (parts.isEmpty) return '';
+    final last = parts.last.toLowerCase();
+    if ((last == '.minecraft' || last == 'minecraft') && parts.length >= 2) {
+      parts = parts.sublist(0, parts.length - 1);
+    }
+    final name = parts.isEmpty ? '' : parts.last;
+    return name.length > 16 ? '${name.substring(0, 16)}…' : name;
+  }
 
   Widget _miniTag(McColors c, String text, Color color) {
     return Container(

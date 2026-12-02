@@ -36,7 +36,7 @@ int registerInstalledModpackInLibrary({
     final keys = store.gameLibrary.map((e) => e.key).toSet();
     var added = 0;
 
-    final instances = scanInstances(dir);
+    final instances = scanInstances(dir, isolation: store.versionIsolation);
     // 自包含整合包登记：id 保留 MC 版本号（启动要用 versions/<id>/），
     // 但主标题显示安装时的文件夹名（dirname(targetDir)）。目标是常规游戏根
     // （末段 .minecraft/minecraft）时不改，保持原版版本名行为。
@@ -55,6 +55,7 @@ int registerInstalledModpackInLibrary({
           mcVersion: inst.mcVersion,
           loader: inst.loader,
           modsCount: inst.modsEnabled,
+          isolated: inst.isolatedMods,
           launchable: inst.launchable,
         ),
       );
@@ -105,7 +106,8 @@ String registerInstalledVersionInLibrary({
   try {
     final dir = root.trim();
     if (dir.isEmpty || !Directory(dir).existsSync()) return '';
-    final instances = scanInstances(dir);
+    final store = LauncherStore.load(dataDir);
+    final instances = scanInstances(dir, isolation: store.versionIsolation);
     if (instances.isEmpty) return '';
 
     final want = versionId.trim();
@@ -118,7 +120,6 @@ String registerInstalledVersionInLibrary({
     }
     target ??= _latestInstance(dir, instances) ?? instances.first;
 
-    final store = LauncherStore.load(dataDir);
     final k = gameKey(dir, target.id);
     if (!store.gameLibrary.any((e) => e.key == k)) {
       store.gameLibrary.add(
@@ -130,6 +131,9 @@ String registerInstalledVersionInLibrary({
           mcVersion: target.mcVersion,
           loader: target.loader,
           modsCount: target.modsEnabled,
+          isolated: target.isolatedMods,
+          // 原版版本就是版本名本身，不要走整合包的「文件夹名当标题」推断。
+          displayFolder: '',
           launchable: target.launchable,
         ),
       );

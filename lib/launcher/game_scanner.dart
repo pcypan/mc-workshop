@@ -22,8 +22,10 @@ import 'instance.dart';
 /// 详见 mod_manager.loadModsInIsolate / java_runtime.findJavaRuntimesInIsolate
 /// 的注释：闭包必须写在顶层函数里，否则序列化时会连带捕获不可发送的
 /// WidgetsFlutterBinding，运行期报「object is unsendable」。
-Future<List<GameScanEntry>> scanGameVersionsInIsolate(String start) =>
-    Isolate.run(() => scanGameVersions(start));
+Future<List<GameScanEntry>> scanGameVersionsInIsolate(
+  String start, {
+  int isolation = kIsolationAuto,
+}) => Isolate.run(() => scanGameVersions(start, isolation: isolation));
 
 /// 同上：在 isolate 里计算扫描指纹。
 Future<String> gameScanSignatureInIsolate(String start) =>
@@ -69,6 +71,11 @@ class GameScanEntry {
   final String mcVersion;
   final String loader;
   final int modsCount;
+
+  /// 模组数是从哪数出来的：true = 该版本自己的 `versions/<id>/mods`
+  /// （版本隔离），false = `.minecraft/mods`（全版本共享）。
+  /// 列表里据此标「隔离 / 共享」，否则多个版本显示同一个数字会让人以为隔离失效。
+  final bool isolated;
   final bool launchable;
 
   /// 用户收藏标记（版本管理里置顶分组）。老配置无此键时默认 false。
@@ -87,6 +94,7 @@ class GameScanEntry {
     required this.loader,
     required this.modsCount,
     required this.launchable,
+    this.isolated = false,
     this.displayFolder = '',
     this.isStar = false,
     this.hidden = false,
@@ -107,6 +115,7 @@ class GameScanEntry {
         loader: loader,
         modsCount: modsCount,
         launchable: launchable,
+        isolated: isolated,
         displayFolder: displayFolder ?? this.displayFolder,
         isStar: isStar ?? this.isStar,
         hidden: hidden ?? this.hidden,
@@ -122,6 +131,7 @@ class GameScanEntry {
     'loader': loader,
     'modsCount': modsCount,
     'launchable': launchable,
+    'isolated': isolated,
     'isStar': isStar,
     'hidden': hidden,
   };
@@ -130,9 +140,10 @@ class GameScanEntry {
     final root = (j['root'] as String?) ?? '';
     final id = (j['id'] as String?) ?? '';
     final saved = (j['displayFolder'] as String?) ?? '';
-    // 兼容老数据：已装的自包含整合包没有 displayFolder 键，按目录特征补出
-    // 包名（root 末段不是 .minecraft/minecraft，且 id 是 MC 版本号）。
-    final inferred = saved.isNotEmpty
+    // 兼容老数据：老版本没存 displayFolder 键，靠目录特征推断整合包名；
+    // 新数据总会写这个键（空串 = 就是版本名），否则「原版装到安装目录」
+    // 这类非 .minecraft 的根会被误当成整合包，标题变成安装目录名。
+    final inferred = j.containsKey('displayFolder')
         ? saved
         : (_looksLikeVanillaId(id) && !isMinecraftRoot(root))
             ? lastFolderName(root)
@@ -147,6 +158,11 @@ class GameScanEntry {
       loader: (j['loader'] as String?) ?? '',
       modsCount: (j['modsCount'] as num?)?.toInt() ?? 0,
       launchable: (j['launchable'] as bool?) ?? false,
+      // 老配置没有这个键：按磁盘事实补——版本目录自带 mods 就是隔离，
+      // 否则是共享根 mods。新配置直接用扫描时按隔离模式算好的值。
+      isolated: j.containsKey('isolated')
+          ? ((j['isolated'] as bool?) ?? false)
+          : _probeIsolated(root, id),
       isStar: (j['isStar'] as bool?) ?? false,
       hidden: (j['hidden'] as bool?) ?? false,
     );
@@ -154,6 +170,18 @@ class GameScanEntry {
 
   @override
   String toString() => '$displayName ($root)';
+}
+
+/// 老配置缺 isolated 键时的兜底：`versions/<id>/mods` 存在即视为隔离。
+/// 只做一次 existsSync，列表十来条，开销可忽略。
+bool _probeIsolated(String root, String id) {
+  if (root.isEmpty || id.isEmpty) return false;
+  final sep = Platform.pathSeparator;
+  try {
+    return Directory('$root${sep}versions$sep$id${sep}mods').existsSync();
+  } catch (_) {
+    return false;
+  }
 }
 
 /// 版本管理分组（对齐 PCL 的卡片分类）。
@@ -300,9 +328,15 @@ bool _looksLikeGameRoot(String dir, String sep) {
 }
 
 /// 从单个游戏根读取全部版本，转成扁平扫描条目。
-List<GameScanEntry> _entriesFromRoot(String root) {
+///
+/// [isolation] 与 [scanInstances] 同口径：决定模组数读版本目录还是共享目录，
+/// 同时把结果写进 [GameScanEntry.isolated] 供列表标注。
+List<GameScanEntry> _entriesFromRoot(
+  String root, {
+  int isolation = kIsolationAuto,
+}) {
   final out = <GameScanEntry>[];
-  for (final inst in scanInstances(root)) {
+  for (final inst in scanInstances(root, isolation: isolation)) {
     out.add(
       GameScanEntry(
         key: gameKey(root, inst.id),
@@ -312,6 +346,7 @@ List<GameScanEntry> _entriesFromRoot(String root) {
         mcVersion: inst.mcVersion,
         loader: inst.loader,
         modsCount: inst.modsEnabled,
+        isolated: inst.isolatedMods,
         launchable: inst.launchable,
         hidden: File(
           '$root${Platform.pathSeparator}versions${Platform.pathSeparator}'
@@ -418,11 +453,12 @@ List<GameScanEntry> scanGameVersions(
   String start, {
   int maxDepth = 5,
   Set<String>? skipDirNames,
+  int isolation = kIsolationAuto,
 }) {
   final found = <String, GameScanEntry>{};
   for (final gameRoot in findGameRoots(start,
       maxDepth: maxDepth, skipDirNames: skipDirNames)) {
-    for (final e in _entriesFromRoot(gameRoot)) {
+    for (final e in _entriesFromRoot(gameRoot, isolation: isolation)) {
       found.putIfAbsent(e.key, () => e);
     }
   }

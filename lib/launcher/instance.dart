@@ -7,10 +7,21 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import '../core/app_config.dart';
 import '../core/modpack.dart' show parseFullPackVersionText;
 
-/// 版本隔离模式，对齐 PCL 的 LaunchArgumentIndie 五档 + 自动态。
-const int kIsolationAuto = -1; // 旧行为：版本目录下已有 mods 才隔离
+/// 版本隔离模式，完全对齐 PCL2 的 LaunchArgumentIndie 五档 + 默认态。
+///
+/// PCL2 的规则是**只看版本自身属性**，不看磁盘上有没有 mods：
+/// 可装 Mod（Forge / NeoForge / Fabric / Quilt / LiteLoader / OptiFine）
+/// 或非正式版（快照 / 远古 / 愚人节）才隔离。PCL 的出厂默认是
+/// 「仅可安装 Mod 的版本」，所以 [kIsolationAuto] 直接等同 [kIsolationModded]。
+///
+/// 唯一的例外是自包含整合包的包根（`installed/<包名>`，根目录不是标准
+/// `.minecraft`）：它本身就是 game_directory，mods/存档都在包根，再按
+/// `versions/<id>/` 隔离会读不到内容。这类根由 [isStandardMinecraftRoot]
+/// 拦掉，等价于 PCL 的「版本独立」——mods 与游戏目录始终同一个根。
+const int kIsolationAuto = -1; // 默认：同 PCL「仅可安装 Mod 的版本」
 const int kIsolationOff = 0;
 const int kIsolationModded = 1; // 仅可装 Mod 的版本
 const int kIsolationSnapshot = 2; // 仅非正式版（快照 / 远古）
@@ -25,10 +36,17 @@ const List<int> kIsolationModes = [
   kIsolationAll,
 ];
 
-/// 某个实例在当前模式下是否启用版本隔离。
-bool shouldIsolateVersion(InstanceInfo inst, int mode) {
-  final modded = inst.loader.isNotEmpty && inst.loader != 'vanilla';
-  final informal = inst.type.isNotEmpty && inst.type != 'release';
+/// 隔离判定的纯逻辑核心，逐档对照 PCL 的 VersionArgumentIndie。
+///
+/// `modded` 即 PCL 的 `Version.HasMod`：装过任一加载器就算可安装 Mod；
+/// `informal` 即 PCL 的 `IsSnapshot`（type != release，含 old_alpha/beta）。
+bool isolationFor({
+  required String loader,
+  required String type,
+  required int mode,
+}) {
+  final modded = loader.isNotEmpty && loader != 'vanilla';
+  final informal = type.isNotEmpty && type != 'release';
   switch (mode) {
     case kIsolationOff:
       return false;
@@ -41,18 +59,62 @@ bool shouldIsolateVersion(InstanceInfo inst, int mode) {
     case kIsolationAll:
       return true;
     default:
-      return inst.isolatedMods;
+      // auto = PCL 出厂默认「仅可安装 Mod 的版本」
+      return modded;
   }
 }
 
+/// 某个实例在当前模式下是否启用版本隔离。
+bool shouldIsolateVersion(InstanceInfo inst, int mode) =>
+    isolationFor(loader: inst.loader, type: inst.type, mode: mode);
+
+/// 该目录是不是标准 Minecraft 根（PCL 的 `.minecraft` 语义）。
+///
+/// 两类算标准根：
+/// - 目录名就是 `.minecraft` / `minecraft`（PCL、HMCL 的默认布局）；
+/// - 等于软件安装目录（原版下载的默认目标，版本落在 `<安装目录>/versions`）。
+///
+/// 其余一律视作自包含整合包的包根（`<安装目录>/installed/<包名>`）：包根自带
+/// libraries/assets/versions，本身就是 game_directory，等同于 PCL 的「版本独立」，
+/// 不能再套一层版本隔离，否则 mods/存档会指向空的 `versions/<id>/`。
+bool isStandardMinecraftRoot(String path, {String? installDir}) {
+  final norm = _normPath(path);
+  if (norm.isEmpty) return false;
+  final name = norm.split('/').last.toLowerCase();
+  if (name == '.minecraft' || name == 'minecraft') return true;
+  final install = _normPath(installDir ?? AppConfig.appInstallDir());
+  return install.isNotEmpty && norm == install;
+}
+
+String _normPath(String p) => p
+    .trim()
+    .replaceAll('\\', '/')
+    .replaceAll(RegExp(r'/+$'), '')
+    .toLowerCase();
+
+/// 实例在当前模式下**实际生效**的隔离（含自包含包根例外）。
+///
+/// 所有「mods/存档/资源包该放哪」的判断都走这里，避免统计口径与启动口径打架。
+bool effectiveIsolation(String minecraftDir, InstanceInfo inst, int mode) {
+  if (!isStandardMinecraftRoot(minecraftDir)) return false;
+  return shouldIsolateVersion(inst, mode);
+}
+
 /// 隔离时把游戏目录（PCL 的 game_directory）指向版本目录。
+///
+/// 自包含包根不做隔离：它自己就是游戏根，隔离会把 game_directory 指到空的
+/// `versions/<id>/`，存档/配置全读不到。
 String gameDirectoryFor(String minecraftDir, InstanceInfo inst, int mode) =>
-    shouldIsolateVersion(inst, mode) ? inst.dir : minecraftDir;
+    effectiveIsolation(minecraftDir, inst, mode) ? inst.dir : minecraftDir;
 
 /// 在独立 isolate 里盘点 versions/ 下的实例，避免点选版本时同步读 json + 列
 /// 模组目录占住 UI 线程。闭包写在顶层，只捕获 String 纯数据（不捕获 this）。
-Future<List<InstanceInfo>> scanInstancesInIsolate(String minecraftDir) =>
-    Isolate.run(() => scanInstances(minecraftDir));
+Future<List<InstanceInfo>> scanInstancesInIsolate(
+  String minecraftDir, {
+  int isolation = kIsolationAuto,
+}) => Isolate.run(
+  () => scanInstances(minecraftDir, isolation: isolation),
+);
 
 /// 一个已安装的游戏实例（`versions/<id>`）。
 class InstanceInfo {
@@ -170,7 +232,15 @@ List<MinecraftDirProbe> discoverMinecraftDirs({String preferred = ''}) {
 }
 
 /// 扫描 versions/ 下所有可识别实例，按最后修改时间倒序。
-List<InstanceInfo> scanInstances(String minecraftDir) {
+///
+/// [isolation] 是版本隔离模式（PCL 五档，默认 auto = PCL 默认档）：
+/// 只影响 mods 数统计读哪个目录——隔离的版本读 `versions/<id>/mods`，
+/// 共享的版本读 `.minecraft/mods`。启动时的 game_directory 在
+/// [gameDirectoryFor] 里按同一模式计算，两边口径必须一致。
+List<InstanceInfo> scanInstances(
+  String minecraftDir, {
+  int isolation = kIsolationAuto,
+}) {
   final sep = Platform.pathSeparator;
   final versionsDir = Directory('$minecraftDir${sep}versions');
   if (!versionsDir.existsSync()) return const [];
@@ -182,7 +252,9 @@ List<InstanceInfo> scanInstances(String minecraftDir) {
     final jf = File(jsonPath);
     if (!jf.existsSync()) continue;
     try {
-      out.add(_inspectInstance(minecraftDir, e.path, name, jf));
+      out.add(
+        _inspectInstance(minecraftDir, e.path, name, jf, isolation: isolation),
+      );
     } catch (_) {
       // 单个实例 json 损坏不应让整个列表不可用。
       out.add(
@@ -220,8 +292,9 @@ InstanceInfo _inspectInstance(
   String mcDir,
   String dir,
   String id,
-  File jsonFile,
-) {
+  File jsonFile, {
+  int isolation = kIsolationAuto,
+}) {
   final sep = Platform.pathSeparator;
   final json = Map<String, dynamic>.from(
     jsonDecode(jsonFile.readAsStringSync()) as Map,
@@ -374,10 +447,12 @@ InstanceInfo _inspectInstance(
   final libsDir = Directory('$mcDir${sep}libraries');
   if (!libsDir.existsSync()) missingLibs = -1;
 
-  // ---- mods 统计（版本隔离优先）----
+  // ---- mods 统计（与启动同一口径：PCL 五档 + 自包含包根例外）----
   final versionMods = Directory('$dir${sep}mods');
   final globalMods = Directory('$mcDir${sep}mods');
-  final isolated = versionMods.existsSync();
+  final isolated =
+      isStandardMinecraftRoot(mcDir) &&
+      isolationFor(loader: loader, type: type, mode: isolation);
   final modsDir = isolated ? versionMods : globalMods;
   var enabled = 0;
   var disabled = 0;
@@ -431,7 +506,8 @@ String _versionOf(List<String> names, String prefix) {
   return '';
 }
 
-String _tailVersion(String id, String marker) {  final i = id.toLowerCase().indexOf(marker.toLowerCase());
+String _tailVersion(String id, String marker) {
+  final i = id.toLowerCase().indexOf(marker.toLowerCase());
   if (i < 0) return '';
   return id
       .substring(i + marker.length)
@@ -439,11 +515,13 @@ String _tailVersion(String id, String marker) {  final i = id.toLowerCase().inde
       .trim();
 }
 
-/// 实例的 mods 目录。默认沿用历史行为（版本目录已存在 mods 才隔离）；
-/// 显式传 [isolation] 时按 PCL 五档模式决定。
+/// 实例的 mods 目录：跟随 [effectiveIsolation] 的结论。
+///
+/// 默认 auto（同 PCL：可装 Mod 的版本隔离）；自包含整合包包根始终读包根
+/// `mods/`，不会误算成空的 `versions/<id>/mods`。
 String modsDirFor(String minecraftDir, InstanceInfo inst, {int? isolation}) {
   final sep = Platform.pathSeparator;
-  if (shouldIsolateVersion(inst, isolation ?? kIsolationAuto)) {
+  if (effectiveIsolation(minecraftDir, inst, isolation ?? kIsolationAuto)) {
     return '$minecraftDir${sep}versions$sep${inst.id}${sep}mods';
   }
   return '$minecraftDir${sep}mods';

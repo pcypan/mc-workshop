@@ -459,7 +459,9 @@ void main() {
           tmp.deleteSync(recursive: true);
         } catch (_) {}
       });
-      final mc = tmp.path;
+      // 标准根（.minecraft）才走 PCL 隔离规则；整合包包根不隔离。
+      final mc = '${tmp.path}${Platform.pathSeparator}.minecraft';
+      Directory(mc).createSync(recursive: true);
       final sep = Platform.pathSeparator;
       // 实例 A：NeoForge，版本隔离 mods
       final aDir = Directory('$mc${sep}versions${sep}1.21.1-NeoForge_21.1.172')
@@ -706,23 +708,36 @@ void main() {
           isolatedMods: isolatedMods,
         );
 
-    test('自动模式沿用历史行为：版本目录已有 mods 才隔离', () {
-      final isolated = makeInst(
-        loader: 'Forge',
-        type: 'release',
-        isolatedMods: true,
-      );
-      final plain = makeInst(loader: 'Forge', type: 'release');
-      expect(shouldIsolateVersion(isolated, kIsolationAuto), isTrue);
-      expect(shouldIsolateVersion(plain, kIsolationAuto), isFalse);
+    test('默认档同 PCL：可安装 Mod 的版本隔离，原版不隔离', () {
+      final modded = makeInst(loader: 'Forge', type: 'release');
+      final vanilla = makeInst(loader: 'vanilla', type: 'release');
+      // 不再看磁盘上有没有 mods：加载器版本一律隔离（PCL 默认档）。
+      expect(shouldIsolateVersion(modded, kIsolationAuto), isTrue);
+      expect(shouldIsolateVersion(vanilla, kIsolationAuto), isFalse);
       expect(
-        modsDirFor('D:/mc/.minecraft', plain),
-        'D:/mc/.minecraft${Platform.pathSeparator}mods',
-      );
-      expect(
-        modsDirFor('D:/mc/.minecraft', isolated),
+        modsDirFor('D:/mc/.minecraft', modded),
         'D:/mc/.minecraft${Platform.pathSeparator}versions'
         '${Platform.pathSeparator}demo${Platform.pathSeparator}mods',
+      );
+      expect(
+        modsDirFor('D:/mc/.minecraft', vanilla),
+        'D:/mc/.minecraft${Platform.pathSeparator}mods',
+      );
+    });
+
+    test('自包含整合包包根不隔离：mods 与游戏目录都留在包根', () {
+      final modded = makeInst(loader: 'Forge', type: 'release');
+      const root = 'D:/MC 模组工坊/installed/某整合包';
+      expect(isStandardMinecraftRoot(root), isFalse);
+      expect(isStandardMinecraftRoot('D:/PCL2/.minecraft'), isTrue);
+      // 纯规则上仍判为可隔离，但包根是独立游戏根，不能真隔离。
+      expect(shouldIsolateVersion(modded, kIsolationAuto), isTrue);
+      expect(effectiveIsolation(root, modded, kIsolationAuto), isFalse);
+      expect(modsDirFor(root, modded), '$root${Platform.pathSeparator}mods');
+      expect(gameDirectoryFor(root, modded, kIsolationAuto), root);
+      expect(
+        modsDirFor(root, modded, isolation: kIsolationAll),
+        '$root${Platform.pathSeparator}mods',
       );
     });
 

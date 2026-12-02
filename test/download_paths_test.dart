@@ -30,8 +30,13 @@ void main() {
     final cfg = newCfg();
     expect(cfg.resourceDownloadRoot(fakeInstall), '$fakeInstall${sep}downloads');
     expect(cfg.modpackDownloadRoot(fakeInstall), '$fakeInstall${sep}modpacks');
-    expect(cfg.modpackInstallRoot(fakeInstall), '$fakeInstall${sep}installed');
+    expect(cfg.modpackInstallRoot(fakeInstall), '$fakeInstall${sep}.minecraft${sep}installed');
     expect(AppConfig.appInstallDir(fakeInstall), fakeInstall);
+    // PCL 式统一游戏根：安装目录自带的 .minecraft。
+    expect(
+      AppConfig.defaultMinecraftRoot(fakeInstall),
+      '$fakeInstall${sep}.minecraft',
+    );
   });
 
   test('玩家自定义根目录优先于默认路径', () {
@@ -59,7 +64,7 @@ void main() {
       expect(cfg.gameCenterDownloadDir, gameRoot);
       expect(cfg.resourceDownloadDir, '$fakeInstall${sep}downloads');
       expect(cfg.modpackDownloadDir, '$fakeInstall${sep}modpacks');
-      expect(cfg.modpackInstallDir, '$fakeInstall${sep}installed');
+      expect(cfg.modpackInstallDir, '$fakeInstall${sep}.minecraft${sep}installed');
     });
 
     test('只填空值，玩家改过的路径不动', () {
@@ -73,7 +78,7 @@ void main() {
       expect(cfg.gameCenterDownloadDir, 'D:/my-game');
       expect(cfg.resourceDownloadDir, 'D:/my-downloads');
       expect(cfg.modpackDownloadDir, '$fakeInstall${sep}modpacks');
-      expect(cfg.modpackInstallDir, '$fakeInstall${sep}installed');
+      expect(cfg.modpackInstallDir, '$fakeInstall${sep}.minecraft${sep}installed');
     });
 
     test('重复物化幂等，安装路径取不到时不写相对路径', () {
@@ -97,7 +102,7 @@ void main() {
       expect(reloaded.gameCenterDownloadDir, 'D:/mc');
       expect(reloaded.resourceDownloadDir, '$fakeInstall${sep}downloads');
       expect(reloaded.modpackDownloadDir, '$fakeInstall${sep}modpacks');
-      expect(reloaded.modpackInstallDir, '$fakeInstall${sep}installed');
+      expect(reloaded.modpackInstallDir, '$fakeInstall${sep}.minecraft${sep}installed');
     });
   });
 
@@ -237,28 +242,34 @@ void main() {
   });
 
   group('启动时自动创建默认目录', () {
-    test('默认配置创建六个目录，覆盖四类资源与整合包下载/安装', () {
+    test('默认配置创建七个目录，含 PCL 式 .minecraft 游戏根', () {
       final cfg = newCfg();
       final created = cfg.ensureDefaultDownloadDirs(installDir: fakeInstall);
-      expect(created, 6);
+      expect(created, 7);
 
       for (final sub in [
+        '.minecraft',
+        '.minecraft${sep}installed',
         'downloads${sep}mods',
         'downloads${sep}resourcepacks',
         'downloads${sep}shaderpacks',
         'downloads${sep}datapacks',
         'modpacks',
-        'installed',
       ]) {
         expect(Directory('$fakeInstall$sep$sub').existsSync(), isTrue, reason: sub);
       }
-      // 不预先创建游戏版本目录，避免污染玩家游戏数据。
+      // 安装目录下不再直接用 versions/：统一进 .minecraft/versions。
       expect(Directory('$fakeInstall${sep}versions').existsSync(), isFalse);
+      // 不预先创建版本目录，避免污染玩家游戏数据。
+      expect(
+        Directory('$fakeInstall${sep}.minecraft${sep}versions').existsSync(),
+        isFalse,
+      );
     });
 
     test('重复调用幂等，已存在的目录不计入新建数', () {
       final cfg = newCfg();
-      expect(cfg.ensureDefaultDownloadDirs(installDir: fakeInstall), 6);
+      expect(cfg.ensureDefaultDownloadDirs(installDir: fakeInstall), 7);
       expect(cfg.ensureDefaultDownloadDirs(installDir: fakeInstall), 0);
     });
 
@@ -268,8 +279,9 @@ void main() {
         ..resourceDownloadDir = custom
         ..modpackDownloadDir = custom
         ..modpackInstallDir = custom;
-      // 三个根指向同一目录：四个类型子目录新建，两个根随父目录一起建好，不计新建。
-      expect(cfg.ensureDefaultDownloadDirs(installDir: fakeInstall), 4);
+      // 三个根指向同一目录：四个类型子目录新建，两个根随父目录一起建好，
+      // 另加安装目录下的 .minecraft 根，共 5。
+      expect(cfg.ensureDefaultDownloadDirs(installDir: fakeInstall), 5);
       expect(Directory('$custom${sep}mods').existsSync(), isTrue);
       expect(Directory('$custom${sep}datapacks').existsSync(), isTrue);
       expect(Directory('$fakeInstall${sep}downloads').existsSync(), isFalse);
@@ -285,7 +297,9 @@ void main() {
         installDir: fakeInstall,
         onError: errors.add,
       );
-      expect(created, 0);
+      // 只有 .minecraft 根落在安装目录下，正常建出来；其余相对路径全跳过。
+      expect(created, 1);
+      expect(Directory('$fakeInstall${sep}.minecraft').existsSync(), isTrue);
       // 四个类型子目录 + 两个根，各给一条跳过原因。
       expect(errors, hasLength(6));
       expect(errors.first, contains('不是绝对路径'));
