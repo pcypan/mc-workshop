@@ -353,6 +353,10 @@ extension _LauncherUi on LauncherTabState {
           child: _menuRow(Icons.build_outlined, '补全文件', c.diamond),
         ),
         PopupMenuItem<String>(
+          value: 'pack',
+          child: _menuRow(Icons.inventory_2_outlined, '打包成整合包', c.grass),
+        ),
+        PopupMenuItem<String>(
           value: 'hide',
           child: _menuRow(
             e.hidden
@@ -385,6 +389,8 @@ extension _LauncherUi on LauncherTabState {
           _renameGame(e);
         case 'repair':
           _repairVersion(e);
+        case 'pack':
+          _packGameInstance(e);
         case 'hide':
           _toggleGameHidden(e);
         case 'remove':
@@ -952,6 +958,7 @@ extension _LauncherUi on LauncherTabState {
           modsDir: _modsDir,
           gameVersion: _instance?.mcVersion ?? '',
           offlineNickname: _store.username,
+          dataDir: widget.cfg.dataDir,
           hasInstance: _instance != null,
           onJoin: joinServer,
           onLog: widget.onLog,

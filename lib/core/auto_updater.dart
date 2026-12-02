@@ -8,7 +8,8 @@ library;
 
 import 'dart:io';
 
-import 'download.dart' show downloadFileStream;
+import 'download.dart' show assertWithinDir;
+import '../launcher/net_engine.dart' show FileChecker, NetFile, NetProgress;
 import 'update_checker.dart'
     show Sha256CheckResult, UpdateInfo, verifyInstallerSha256;
 
@@ -78,13 +79,23 @@ class AutoUpdater {
     String outPath, {
     void Function(int downloaded, int total)? progressCb,
     String? guardRoot,
-  }) =>
-      downloadFileStream(
-        url,
-        outPath,
-        progressCb: progressCb,
-        guardRoot: guardRoot,
-      );
+  }) async {
+    if (guardRoot != null) assertWithinDir(guardRoot, outPath);
+    // 单源封装：低速/停滞时 NetFile 抛错，由 run() 的 URL 轮换接管下一个源。
+    // 复用已下载内容的前提是 SHA256 校验通过，下载层只拒绝空文件。
+    final netFile = NetFile(
+      [url],
+      outPath,
+      checker: const FileChecker(minSize: 1),
+    );
+    await netFile.download(
+      onProgress: (NetProgress p) {
+        // NetFile 完成阶段会报 (1,1) 的阶段进度，不能覆盖字节进度。
+        if (p.stage == '下载') progressCb?.call(p.done, p.total);
+      },
+    );
+    return File(outPath).lengthSync();
+  }
 
   /// 通过 ShellExecute 启动安装程序，使其能弹出 UAC 提升到管理员权限。
   /// 直接 Process.start(exe) 在 Windows 上遇到 manifest 请求提权时会报 740。

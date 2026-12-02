@@ -1,8 +1,21 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:mc_localizer_flutter/core/auto_updater.dart';
+import 'package:mc_localizer_flutter/core/http_client.dart'
+    show resetHttpClientFactory, setHttpClientFactoryForTesting;
 import 'package:mc_localizer_flutter/core/update_checker.dart';
+
+class _FakeHttp extends http.BaseClient {
+  _FakeHttp(this._handler);
+  final http.StreamedResponse Function(http.BaseRequest) _handler;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      _handler(request);
+}
 
 void main() {
   late Directory tmp;
@@ -214,6 +227,39 @@ void main() {
     expect(steps, contains(AutoUpdateStep.downloading));
     expect(steps, contains(AutoUpdateStep.verifying));
     expect(steps.last, AutoUpdateStep.launching);
+  });
+
+  test('默认下载器走 NetFile：HEAD + GET 后写入文件并完成 SHA256 校验', () async {
+    final payload = List<int>.generate(4096, (i) => i % 251);
+    final sha = sha256.convert(payload).toString();
+    final seen = <String>[];
+    setHttpClientFactoryForTesting(() => _FakeHttp((req) {
+      seen.add('${req.method} ${req.url.host}');
+      final headers = {'content-length': '${payload.length}'};
+      if (req.method == 'HEAD') {
+        return http.StreamedResponse(Stream.empty(), 200, headers: headers);
+      }
+      return http.StreamedResponse(
+        Stream.value(payload),
+        200,
+        headers: headers,
+      );
+    }));
+    addTearDown(resetHttpClientFactory);
+
+    final launched = <String>[];
+    final updater = AutoUpdater(launch: (path) async => launched.add(path));
+    final result = await updater.run(
+      info: infoWith(sha256: sha),
+      saveDir: saveDir,
+    );
+
+    expect(result.ok, isTrue, reason: result.message);
+    expect(seen, contains('HEAD example.com'));
+    expect(seen, contains('GET example.com'));
+    expect(result.installerPath, isNotNull);
+    expect(File(result.installerPath!).readAsBytesSync(), payload);
+    expect(launched, hasLength(1));
   });
 
   test('安装程序启动失败时保留已下载的安装包供手动运行', () async {

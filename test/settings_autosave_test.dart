@@ -115,7 +115,10 @@ void main() {
     expect(keyField, findsOneWidget);
 
     final dropdown = find.byType(DropdownButtonFormField<BackendKind>).first;
-    await untilVisible(dropdown);
+    // CF Key 区块插在下拉框之后，列表更高；widget 可能已挂载但中心在视口外，
+    // untilVisible 只看挂载状态会误判，这里用 ensureVisible 真正滚进视口。
+    await tester.ensureVisible(dropdown);
+    await tester.pumpAndSettle();
     await tester.tap(dropdown);
     await tester.pumpAndSettle();
     await tester.tap(find.text('免费聚合（MyMemory→Google）').last);

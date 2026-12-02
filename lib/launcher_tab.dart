@@ -13,6 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/app_config.dart';
+import 'core/game_instance_pack.dart'
+    show InstancePackOptions, exportFullInstancePack, exportGameInstancePack;
 import 'core/mod_names.dart'
     show ModNameRecord, kModNameSourceMcmod, kResourceNamesFileName,
         kModsNameFileName;

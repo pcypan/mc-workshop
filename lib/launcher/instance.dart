@@ -499,3 +499,24 @@ String resourceDirForId(String minecraftDir, String instanceId, String subdir) {
   }
   return '$minecraftDir$sep$subdir';
 }
+
+/// 读取/打包已有实例资源时的目录解析：与 [scanInstances] 的 Mod 统计口径一致——
+/// **只有 `versions/<id>/<subdir>` 子目录真实存在才算版本隔离**，否则用 `.minecraft`
+/// 根目录。这与 [resourceDirForId] 不同：后者是「下载新资源」用的，只要版本目录
+/// 存在就往版本目录放（即使子目录还没建）。
+///
+/// 典型误区：自包含整合包的 `versions/<id>/` 必然存在（放 jar/json），但 Mod 实际
+/// 装在包根的 `mods/`。若误用 [resourceDirForId]，打包会指向空的 `versions/<id>/mods`。
+String resourceDirForPacking(String minecraftDir, String instanceId, String subdir) {
+  if (minecraftDir.isEmpty) return '';
+  final sep = Platform.pathSeparator;
+  final global = '$minecraftDir$sep$subdir';
+  if (instanceId.isEmpty) return global;
+  final vSub = '$minecraftDir${sep}versions$sep$instanceId$sep$subdir';
+  try {
+    if (Directory(vSub).existsSync()) return vSub;
+  } catch (_) {
+    // 探测失败按游戏根目录回退，不影响打包。
+  }
+  return global;
+}

@@ -11,7 +11,7 @@ import 'package:http/http.dart' as http;
 
 import 'loader_missing_check.dart' show ModLoaderKind;
 
-const Map<String, String> _ua = {'User-Agent': 'MCWorkshop/1.6.9'};
+const Map<String, String> _ua = {'User-Agent': 'MCWorkshop/1.7.2'};
 
 /// 从 Minecraft 版本推算 NeoForge 版本号前缀。
 ///

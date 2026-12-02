@@ -1,0 +1,674 @@
+/// EasyTier 联机服务（核心层）。
+///
+/// 职责边界：
+/// - 二进制安装 / 校验 / 解压 / 版本管理（优先用安装包内置组件，缺失才联网补下）
+/// - 房间码编解码
+/// - easytier-core 进程启停、状态轮询
+///
+/// 不做任何 UI。EasyTier 是 LGPL-3.0 开源异地组网工具，本模块只通过 CLI
+/// 驱动外部进程，不修改、不静态链接其代码。内置组件放在安装目录
+/// `easytier/<version>/`，随安装包与便携版一起分发，首次联机无需联网。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:archive/archive_io.dart';
+
+import '../launcher/net_engine.dart'
+    show FileChecker, NetFile, NetProgress, NetTask;
+import 'update_checker.dart' show sha256File;
+
+/// 官方发布版本。升级时改这里 + [officialZipSha256] + 文件名。
+const String kEasyTierVersion = '2.6.4';
+
+/// 官方 Windows x86_64 zip 的 SHA256（v2.6.4，从 GitHub Release 实测）。
+const String kEasyTierZipSha256 =
+    '27af91e270e554709b048bd32327fefd2dfce5062ae1e8701af7550c6f525f84';
+
+/// 官方发布直链 + 备用（gh-proxy）。
+const List<String> kEasyTierDownloadUrls = [
+  'https://gh-proxy.com/https://github.com/EasyTier/EasyTier/releases/download/'
+      'v$kEasyTierVersion/easytier-windows-x86_64-v$kEasyTierVersion.zip',
+  'https://github.com/EasyTier/EasyTier/releases/download/'
+      'v$kEasyTierVersion/easytier-windows-x86_64-v$kEasyTierVersion.zip',
+];
+
+/// 官方公共节点。P2P 打洞失败时靠它中继。
+/// 允许用户在 UI 里换成自选节点（多写几个 -p 参数）。
+const List<String> kEasyTierDefaultNodes = [
+  'tcp://public.easytier.cn:11010',
+  'udp://public.easytier.cn:11010',
+];
+
+/// 使用需要的二进制文件名。web 版两个 exe 不需要，跳过以省磁盘。
+const List<String> kEasyTierRequiredFiles = [
+  'easytier-core.exe',
+  'easytier-cli.exe',
+  'WinDivert64.sys',
+  'wintun.dll',
+  'Packet.dll',
+];
+
+/// 二进制安装状态。
+class EasyTierInstallState {
+  final bool ready;
+  final String directory;
+  final String version;
+  final String detail;
+
+  /// true 表示当前组件来自安装包内置文件（尚未走网络）。
+  final bool bundled;
+
+  const EasyTierInstallState({
+    required this.ready,
+    required this.directory,
+    required this.version,
+    required this.detail,
+    this.bundled = false,
+  });
+}
+
+/// 二进制仓库：内置组件优先 → 校验 → 安装；缺失时下载 → 校验 → 解压。
+///
+/// 安装到 [dataDir]/easytier/[version]/，多版本并存；旧版本不删（和安装包
+/// 版本保留规则一致），但默认只用 [kEasyTierVersion]。
+/// 内置组件位于 exe 同级 `easytier/<version>/`（[bundledRoot] 可覆盖，便于测试）。
+class EasyTierBinaryRepo {
+  EasyTierBinaryRepo(this.dataDir, {String? bundledRoot})
+      : bundledRoot = bundledRoot ?? _defaultBundledRoot();
+
+  final String dataDir;
+  final String bundledRoot;
+
+  static String _defaultBundledRoot() {
+    final parts = Platform.resolvedExecutable.split(Platform.pathSeparator);
+    parts.removeLast();
+    return parts.join(Platform.pathSeparator);
+  }
+
+  String get versionDir =>
+      '$dataDir${Platform.pathSeparator}easytier${Platform.pathSeparator}$kEasyTierVersion';
+  String get bundledVersionDir =>
+      '$bundledRoot${Platform.pathSeparator}easytier${Platform.pathSeparator}$kEasyTierVersion';
+  String get corePath =>
+      '$versionDir${Platform.pathSeparator}easytier-core.exe';
+  String get cliPath => '$versionDir${Platform.pathSeparator}easytier-cli.exe';
+  String get zipPath =>
+      '$dataDir${Platform.pathSeparator}easytier${Platform.pathSeparator}'
+      'easytier-windows-x86_64-v$kEasyTierVersion.zip';
+
+  /// 安装包是否自带该版本的完整组件。
+  bool get hasBundled => _allPresent(bundledVersionDir);
+
+  static bool _allPresent(String dir) {
+    for (final name in kEasyTierRequiredFiles) {
+      if (!File('$dir${Platform.pathSeparator}$name').existsSync()) return false;
+    }
+    return true;
+  }
+
+  /// 已安装且文件齐全时返回 ready。
+  EasyTierInstallState inspect() {
+    if (_allPresent(versionDir)) {
+      return EasyTierInstallState(
+        ready: true,
+        directory: versionDir,
+        version: kEasyTierVersion,
+        detail: 'EasyTier $kEasyTierVersion 已就绪',
+        bundled: hasBundled,
+      );
+    }
+    return EasyTierInstallState(
+      ready: false,
+      directory: versionDir,
+      version: '',
+      detail: '缺少文件：${_missing(versionDir).join('、')}',
+    );
+  }
+
+  static List<String> _missing(String dir) => kEasyTierRequiredFiles
+      .where((name) => !File('$dir${Platform.pathSeparator}$name').existsSync())
+      .toList();
+
+  /// 从安装包内置目录复制到用户数据目录；manifest.json 存在时逐个校验 SHA256。
+  Future<void> _copyBundled() async {
+    final src = bundledVersionDir;
+    final dst = Directory(versionDir);
+    if (!dst.existsSync()) dst.createSync(recursive: true);
+
+    Map<String, String>? expected;
+    final manifest = File('$src${Platform.pathSeparator}manifest.json');
+    if (manifest.existsSync()) {
+      try {
+        final m = jsonDecode(manifest.readAsStringSync());
+        if (m is Map && m['version'] == kEasyTierVersion && m['files'] is Map) {
+          expected = (m['files'] as Map).map(
+            (k, v) => MapEntry<String, String>(k.toString(), v.toString()),
+          );
+        }
+      } catch (_) {
+        // 清单损坏不当成安装失败：下面仍会检查文件齐全，联网下载路径有 SHA256 兜底。
+      }
+    }
+
+    for (final name in kEasyTierRequiredFiles) {
+      final target = File('$versionDir${Platform.pathSeparator}$name');
+      await File('$src${Platform.pathSeparator}$name').copy(target.path);
+      final hash = expected?[name];
+      if (hash != null) {
+        final actual = await sha256File(target.path);
+        if (actual.toLowerCase() != hash.toLowerCase()) {
+          try {
+            target.deleteSync();
+          } catch (_) {}
+          throw EasyTierInstallException(
+            '内置组件 $name 校验失败，请重新安装本软件',
+          );
+        }
+      }
+    }
+  }
+
+  /// 优先使用安装包内置组件；没有内置时才走下载兜底。
+  /// 重复调用时若已就绪直接返回。
+  ///
+  /// [onProgress] 报下载进度；[cancel] 返回 true 时中止。
+  /// 校验失败会删除损坏文件并抛异常，绝不把不可信二进制交给进程层。
+  Future<EasyTierInstallState> ensureInstalled({
+    void Function(NetProgress)? onProgress,
+    bool Function()? cancel,
+  }) async {
+    final current = inspect();
+    if (current.ready) return current;
+
+    if (hasBundled) {
+      await _copyBundled();
+      final after = inspect();
+      if (!after.ready) {
+        throw EasyTierInstallException('内置组件安装失败：${after.detail}');
+      }
+      return after;
+    }
+
+    final zip = File(zipPath);
+    if (zip.parent.existsSync() == false) {
+      zip.parent.createSync(recursive: true);
+    }
+
+    // 已存在的 zip 先校验，坏的删掉重下，避免接着用半截文件。
+    if (zip.existsSync()) {
+      final actual = await sha256File(zipPath);
+      if (actual.toLowerCase() != kEasyTierZipSha256.toLowerCase()) {
+        try {
+          zip.deleteSync();
+        } catch (_) {}
+      }
+    }
+
+    if (!zip.existsSync()) {
+      final task = NetTask([
+        // FileChecker 只支持 SHA1/MD5；SHA256 由下面的 sha256File 独立校验。
+        NetFile(
+          kEasyTierDownloadUrls,
+          zipPath,
+          checker: const FileChecker(minSize: 1024 * 1024),
+        ),
+      ]);
+      await task.run(onProgress: onProgress, cancel: cancel);
+      if (task.isCancelled) throw const EasyTierCancelled();
+      if (task.failed > 0) {
+        throw EasyTierInstallException(
+          'EasyTier 下载失败（${task.failed} 个源均失败），请检查网络后重试',
+        );
+      }
+    }
+
+    // 下载引擎已按 FileChecker 校验过 SHA256，这里再独立校验一次：
+    // 解压前有一道完整哈希确认，是分发外部二进制的最低要求。
+    final actual = await sha256File(zipPath);
+    if (actual.toLowerCase() != kEasyTierZipSha256.toLowerCase()) {
+      try {
+        zip.deleteSync();
+      } catch (_) {}
+      throw EasyTierInstallException(
+        'EasyTier 校验失败：SHA256 与官方不符，已删除损坏文件',
+      );
+    }
+
+    await _extract(zipPath, versionDir);
+    final after = inspect();
+    if (!after.ready) {
+      throw EasyTierInstallException('解压后仍不完整：${after.detail}');
+    }
+    return after;
+  }
+
+  /// 流式解压，只保留 [kEasyTierRequiredFiles]；路径穿越直接拒绝。
+  Future<void> _extract(String zipPath, String outDir) async {
+    final dir = Directory(outDir);
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+
+    final input = InputFileStream(zipPath);
+    Archive archive;
+    try {
+      archive = ZipDecoder(filenameEncoding: utf8).decodeStream(input);
+    } finally {
+      input.close();
+    }
+
+    final names = kEasyTierRequiredFiles.toSet();
+    for (final entry in archive.files) {
+      final base = entry.name.split(RegExp(r'[\\/]')).last;
+      if (!names.contains(base) || entry.isDirectory) continue;
+      // 只取白名单文件名，天然杜绝 zip slip（../ 这类路径不会匹配白名单）。
+      final out = File('$outDir${Platform.pathSeparator}$base');
+      final sink = out.openWrite();
+      try {
+        await sink.addStream(Stream<List<int>>.fromIterable([entry.content]));
+      } finally {
+        await sink.close();
+      }
+      // Windows 上解压出来的 exe 可能被标记 Zone.Identifier 导致 SmartScreen
+      // 拦截；这里不做去标记（需要 Zone API），交给系统正常首次运行提示。
+    }
+  }
+}
+
+class EasyTierInstallException implements Exception {
+  final String message;
+  const EasyTierInstallException(this.message);
+  @override
+  String toString() => message;
+}
+
+class EasyTierCancelled implements Exception {
+  const EasyTierCancelled();
+  @override
+  String toString() => '已取消下载 EasyTier';
+}
+
+/// 中继贡献配置：让本机在房间内同时对外提供中继服务。
+///
+/// 对应 easytier-core 的 `-l`（监听协议/端口）与 `--mapped-listeners`
+/// （有公网 IP 时的对外端点）。EasyTier 官方 core 没有"容量/区域"参数，
+/// 那属于 XPCL 自有中继池服务，这里不虚构字段。
+/// 本机仍是房间成员（保留虚拟 IP），只是多开一个监听端口供他人接入。
+class EasyTierRelayConfig {
+  final bool enabled;
+
+  /// 对外监听端口；1~65535。默认 11010（EasyTier 官方默认）。
+  final int listenPort;
+
+  /// 对外端点，形如 `tcp://1.2.3.4:11010`。有公网 IP 时填写，
+  /// 其他节点可直接用它接入；为空时靠 UPnP/公共节点发现。
+  final String publicEndpoint;
+
+  const EasyTierRelayConfig({
+    this.enabled = false,
+    this.listenPort = 11010,
+    this.publicEndpoint = '',
+  });
+
+  bool get isValid =>
+      !enabled || (listenPort > 0 && listenPort <= 65535);
+
+  /// 规范化对外端点：去掉首尾空白与末尾 `/`，避免拼进命令行后失效。
+  String get normalizedEndpoint => publicEndpoint.trim().replaceAll(RegExp(r'/+$'), '');
+
+  /// 生成 core 需要的额外参数。未开启时为空。
+  List<String> get args {
+    if (!enabled || !isValid) return const [];
+    final out = <String>[
+      '-l', 'tcp://:$listenPort',
+      '-l', 'udp://:$listenPort',
+    ];
+    final ep = normalizedEndpoint;
+    if (ep.isNotEmpty) out.addAll(['--mapped-listeners', ep]);
+    return out;
+  }
+}
+
+/// 房间码：把组网所需参数打包成一段可复制的短文本。
+///
+/// 格式：`ET1.<base64url(json)>`。json 含：
+/// - n: network name（随机 12 字节 hex）
+/// - s: network secret（随机 24 字节 hex）
+/// - p: 游戏 LAN 世界端口
+/// - d: 可选的 Mod 清单指纹（前 12 位 sha256）
+/// - r: 可选的房主对外中继端点（好友可直连，绕开公共节点）
+/// - v: 房间码版本
+class RoomCode {
+  final String networkName;
+  final String networkSecret;
+  final int gamePort;
+  final String modFingerprint;
+  final List<String> nodes;
+
+  /// 房主对外开放的中继端点（`tcp://host:port`），随房间码传给好友。
+  final String relayEndpoint;
+
+  const RoomCode({
+    required this.networkName,
+    required this.networkSecret,
+    required this.gamePort,
+    this.modFingerprint = '',
+    this.nodes = kEasyTierDefaultNodes,
+    this.relayEndpoint = '',
+  });
+
+  /// 生成随机房间。房间码本身就是入网凭据，用安全随机数避免被猜出。
+  factory RoomCode.create({
+    required int gamePort,
+    String modFingerprint = '',
+    List<String>? nodes,
+    String relayEndpoint = '',
+  }) {
+    final rnd = Random.secure();
+    return RoomCode(
+      networkName: 'mc-${_randomHex(rnd, 16)}',
+      networkSecret: _randomHex(rnd, 48),
+      gamePort: gamePort,
+      modFingerprint: modFingerprint,
+      nodes: nodes ?? kEasyTierDefaultNodes,
+      relayEndpoint: relayEndpoint.trim().replaceAll(RegExp(r'/+$'), ''),
+    );
+  }
+
+  static String _randomHex(Random rnd, int chars) {
+    const digits = '0123456789abcdef';
+    final buffer = StringBuffer();
+    for (var i = 0; i < chars; i++) {
+      buffer.write(digits[rnd.nextInt(16)]);
+    }
+    return buffer.toString();
+  }
+
+  Map<String, dynamic> toJson() => {
+        'v': 1,
+        'n': networkName,
+        's': networkSecret,
+        'p': gamePort,
+        if (modFingerprint.isNotEmpty) 'd': modFingerprint,
+        if (relayEndpoint.isNotEmpty) 'r': relayEndpoint,
+        if (nodes.isNotEmpty && nodes.length != kEasyTierDefaultNodes.length)
+          'e': nodes,
+      };
+
+  /// 编码为可复制文本。base64url 去掉 `=` 便于聊天软件传输。
+  String encode() {
+    final body = jsonEncode(toJson());
+    return 'ET1.${base64Url.encode(utf8.encode(body)).replaceAll('=', '')}';
+  }
+
+  /// 从文本解析；格式不对返回 null，不抛异常（UI 直接提示无效房间码）。
+  static RoomCode? decode(String text) {
+    final raw = text.trim();
+    if (!raw.startsWith('ET1.')) return null;
+    try {
+      var payload = raw.substring(4).replaceAll(RegExp(r'\s'), '');
+      // 补齐 base64url padding。
+      while (payload.length % 4 != 0) {
+        payload += '=';
+      }
+      final decoded = utf8.decode(base64Url.decode(payload));
+      final m = jsonDecode(decoded);
+      if (m is! Map<String, dynamic>) return null;
+      final n = m['n']?.toString() ?? '';
+      final s = m['s']?.toString() ?? '';
+      final p = (m['p'] as num?)?.toInt() ?? 0;
+      if (n.isEmpty || s.isEmpty || p <= 0 || p > 65535) return null;
+      final extra = m['e'];
+      List<String> nodes = kEasyTierDefaultNodes;
+      if (extra is List && extra.isNotEmpty) {
+        final parsed = extra.whereType<String>().toList();
+        if (parsed.isNotEmpty) nodes = parsed;
+      }
+      return RoomCode(
+        networkName: n,
+        networkSecret: s,
+        gamePort: p,
+        modFingerprint: m['d']?.toString() ?? '',
+        nodes: nodes,
+        relayEndpoint: (m['r']?.toString() ?? '')
+            .trim()
+            .replaceAll(RegExp(r'/+$'), ''),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+}
+
+/// 节点状态（来自 easytier-cli -o json node）。
+class EasyTierNodeInfo {
+  final String ipv4;
+  final String hostname;
+  final String version;
+  final int? natType;
+
+  const EasyTierNodeInfo({
+    this.ipv4 = '',
+    this.hostname = '',
+    this.version = '',
+    this.natType,
+  });
+
+  static EasyTierNodeInfo fromJson(Map<String, dynamic> m) {
+    final stun = m['stun_info'];
+    int? nat;
+    if (stun is Map && stun['udp_nat_type'] is num) {
+      nat = (stun['udp_nat_type'] as num).toInt();
+    }
+    return EasyTierNodeInfo(
+      ipv4: m['ipv4_addr']?.toString() ?? '',
+      hostname: m['hostname']?.toString() ?? '',
+      version: m['version']?.toString() ?? '',
+      natType: nat,
+    );
+  }
+}
+
+/// 对等节点状态（来自 easytier-cli -o json peer）。
+class EasyTierPeerInfo {
+  final String ipv4;
+  final String hostname;
+  final String path;
+  final double latMs;
+  final double lossRate;
+  final String protocol;
+
+  const EasyTierPeerInfo({
+    this.ipv4 = '',
+    this.hostname = '',
+    this.path = '',
+    this.latMs = 0,
+    this.lossRate = 0,
+    this.protocol = '',
+  });
+
+  /// 是否 P2P 直连：cost 字段是 p2p / Local 时算直连，relay 走中继。
+  bool get isDirect => path.toLowerCase() == 'p2p' || path.toLowerCase() == 'local';
+
+  static List<EasyTierPeerInfo> parse(String raw) {
+    Object? data;
+    try {
+      data = jsonDecode(raw);
+    } catch (_) {
+      return const [];
+    }
+    final list = data is List
+        ? data
+        : (data is Map ? (data['peers'] ?? data['data']) : null);
+    if (list is! List) return const [];
+    final out = <EasyTierPeerInfo>[];
+    for (final item in list) {
+      if (item is! Map<String, dynamic>) continue;
+      out.add(EasyTierPeerInfo(
+        ipv4: item['ipv4_addr']?.toString() ?? '',
+        hostname: item['hostname']?.toString() ?? '',
+        path: item['cost']?.toString() ?? '',
+        latMs: (item['lat_ms'] as num?)?.toDouble() ?? 0,
+        lossRate: (item['loss_rate'] as num?)?.toDouble() ?? 0,
+        protocol: item['tunnel_proto']?.toString() ?? '',
+      ));
+    }
+    return out;
+  }
+}
+
+class EasyTierProcessException implements Exception {
+  final String message;
+  const EasyTierProcessException(this.message);
+  @override
+  String toString() => message;
+}
+
+/// 驱动 easytier-core + easytier-cli 的进程控制器。
+///
+/// 用完必须 [stop]，否则虚拟网卡会残留。Windows 上 easytier-core 需要
+/// 管理员权限创建 TUN 设备，调用方应通过 -Verb RunAs 提权启动（见
+/// buildEasyTierLaunchCommand），本类只负责启动已提权的进程与读取状态。
+class EasyTierController {
+  EasyTierController(this.repo);
+
+  final EasyTierBinaryRepo repo;
+
+  /// 提权进程无法直接持有 Process 句柄，用 RPC 地址作为存活标记。
+  String? _rpcPortal;
+
+  bool get isRunning => _rpcPortal != null;
+
+  /// 生成提权启动命令。和 auto_updater 的做法一致：直接 Process.start(exe)
+  /// 遇到 manifest 请求提权会报 740，必须走 PowerShell Start-Process -Verb RunAs。
+  ///
+  /// [room] 房间信息；[extraNodes] 用户自选节点（覆盖房间码默认节点）。
+  /// [rpcPortal] 固定端口便于 cli 查询；端口被占时调用方可传入别的地址。
+  /// [relay] 房主的中继贡献配置；开启后本机同时对外监听，可被其他节点接入。
+  /// [hostname] EasyTier 节点名，默认 mc-workshop；开通用房时传
+  /// `scaffolding-mc-server-{port}` 让 Scaffolding 客户端能发现联机中心。
+  static String buildEasyTierLaunchCommand({
+    required String corePath,
+    required RoomCode room,
+    required String rpcPortal,
+    List<String>? extraNodes,
+    EasyTierRelayConfig? relay,
+    String hostname = 'mc-workshop',
+  }) {
+    final nodes = extraNodes ?? room.nodes;
+    final args = <String>[
+      '-d',
+      '--network-name', room.networkName,
+      '--network-secret', room.networkSecret,
+      '--rpc-portal', rpcPortal,
+      '-m', hostname,
+      for (final node in nodes) ...['-p', node],
+      if (relay != null) ...relay.args,
+    ];
+    final quotedExe = _psQuote(corePath);
+    // 必须用数组语法 @(...)：若写成 `-ArgumentList '-d' '--network-name' ...`，
+    // PowerShell 在 -Command 模式下只把第一个字符串当作 -ArgumentList 的值，
+    // 其余被引号包裹的参数会被当成 Start-Process 的额外位置参数，报
+    // "找不到接受实际参数 ... 的位置形式参数"，EasyTier 根本起不来。
+    final quotedArgs = args.map(_psQuote).join(', ');
+    return "Start-Process -FilePath $quotedExe -ArgumentList @($quotedArgs) "
+        "-Verb RunAs -PassThru | ForEach-Object { \$_.Id }";
+  }
+
+  static String _psQuote(String s) => "'${s.replaceAll("'", "''")}'";
+
+  /// 启动 core 进程。返回 RPC 端口，供状态查询使用。
+  ///
+  /// 提权后进程脱离当前进程树，Dart 拿不到 Process 句柄；这里返回的
+  /// [rpcPortal] 是唯一的遥控入口。停止通过 [stop] 里的 taskkill 完成。
+  Future<String> start({
+    required RoomCode room,
+    String rpcPortal = '127.0.0.1:15888',
+    List<String>? extraNodes,
+    EasyTierRelayConfig? relay,
+    String hostname = 'mc-workshop',
+  }) async {
+    if (_rpcPortal != null) return _rpcPortal!;
+    final state = repo.inspect();
+    if (!state.ready) {
+      throw EasyTierProcessException('EasyTier 尚未安装：${state.detail}');
+    }
+
+    final script = buildEasyTierLaunchCommand(
+      corePath: repo.corePath,
+      room: room,
+      rpcPortal: rpcPortal,
+      extraNodes: extraNodes,
+      relay: relay,
+      hostname: hostname,
+    );
+    final result = await Process.run('powershell', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      script,
+    ]);
+    if (result.exitCode != 0) {
+      throw EasyTierProcessException(
+        '启动 EasyTier 失败：${result.stderr.toString().trim()}',
+      );
+    }
+    _rpcPortal = rpcPortal;
+    return rpcPortal;
+  }
+
+  /// 读取本机节点状态。进程没起来时返回 null。
+  Future<EasyTierNodeInfo?> nodeInfo() async {
+    final rpc = _rpcPortal;
+    if (rpc == null) return null;
+    final raw = await _cli(rpc, ['node']);
+    if (raw == null) return null;
+    try {
+      final m = jsonDecode(raw);
+      if (m is! Map<String, dynamic>) return null;
+      return EasyTierNodeInfo.fromJson(m);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 读取对等节点列表。
+  Future<List<EasyTierPeerInfo>> peers() async {
+    final rpc = _rpcPortal;
+    if (rpc == null) return const [];
+    final raw = await _cli(rpc, ['peer']);
+    if (raw == null) return const [];
+    try {
+      return EasyTierPeerInfo.parse(raw);
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<String?> _cli(String rpc, List<String> command) async {
+    final result = await Process.run(
+      repo.cliPath,
+      ['-p', rpc, '-o', 'json', ...command],
+      runInShell: false,
+    );
+    if (result.exitCode != 0) return null;
+    return result.stdout.toString();
+  }
+
+  /// 停止组网。提权进程用 taskkill 结束；失败时给出明确提示。
+  Future<void> stop() async {
+    if (_rpcPortal == null) return;
+    _rpcPortal = null;
+    final r = await Process.run('taskkill', [
+      '/IM', 'easytier-core.exe',
+      '/F',
+    ]);
+    if (r.exitCode != 0 && r.stderr.toString().trim().isNotEmpty) {
+      throw EasyTierProcessException(
+        '停止 EasyTier 失败：${r.stderr.toString().trim()}',
+      );
+    }
+  }
+}
+

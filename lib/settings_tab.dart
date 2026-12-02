@@ -17,6 +17,8 @@ import '../core/diagnostics/diagnostic_bundle.dart';
 import '../core/engines.dart';
 import '../core/glossary.dart';
 import '../core/help_entries.dart' show HelpCategory, kHelpEntries;
+import '../core/modpack_resources.dart'
+    show configureCurseForgeApiKey, kCommunityCfApiKey;
 import '../core/backup/snapshot_manager.dart';
 import '../core/target_language.dart';
 import '../core/update_checker.dart';
@@ -94,6 +96,7 @@ class SettingsTab extends StatefulWidget {
 
 class _SettingsTabState extends State<SettingsTab> {
   late final TextEditingController _keyCtl;
+  late final TextEditingController _cfKeyCtl;
   late final TextEditingController _baseCtl;
   late final TextEditingController _modelCtl;
   late final TextEditingController _tempCtl;
@@ -109,6 +112,16 @@ class _SettingsTabState extends State<SettingsTab> {
 
   /// 系统提示词是否处于编辑解锁态（默认锁定，需先确认警告）。
   bool _promptUnlocked = false;
+
+  /// 已保存并生效的 CF Key：空串表示使用内置的社区公开 Key。
+  /// 与提示词同理，编辑草稿只留在 [_cfKeyCtl]，点「确认」才提交到这里。
+  late String _savedCfKey;
+  bool _cfKeyUnlocked = false;
+
+  /// CF Key 输入框显示的是当前生效值（未自定义时显示内置公开 Key）。
+  String get _cfKeyDisplay =>
+      _savedCfKey.isEmpty ? kCommunityCfApiKey : _savedCfKey;
+
   String _targetLanguage = kDefaultTargetLanguage;
   late final TextEditingController _ollamaHostCtl;
   late final TextEditingController _ollamaModelCtl;
@@ -161,6 +174,8 @@ class _SettingsTabState extends State<SettingsTab> {
     super.initState();
     final e = widget.cfg.engine;
     _keyCtl = TextEditingController(text: e.apiKey);
+    _savedCfKey = widget.cfg.curseforgeApiKey;
+    _cfKeyCtl = TextEditingController(text: _cfKeyDisplay);
     _baseCtl = TextEditingController(text: e.baseUrl);
     _modelCtl = TextEditingController(text: e.model);
     _apiPreset = presetIdFromUrlAndModel(e.baseUrl, e.model);
@@ -293,6 +308,7 @@ class _SettingsTabState extends State<SettingsTab> {
     widget.cfg.saveConfig();
     for (final c in [
       _keyCtl,
+      _cfKeyCtl,
       _baseCtl,
       _modelCtl,
       _tempCtl,
@@ -654,6 +670,9 @@ class _SettingsTabState extends State<SettingsTab> {
   void _syncFields({bool strictNumbers = false}) {
     final e = widget.cfg.engine;
     e.apiKey = _keyCtl.text.trim();
+    // 只读已保存值：CF Key 的未确认草稿由「确认」按钮单独提交。
+    widget.cfg.curseforgeApiKey = _savedCfKey;
+    configureCurseForgeApiKey(_savedCfKey);
     e.baseUrl = _baseCtl.text.trim().isEmpty
         ? 'https://api.openai.com/v1'
         : _baseCtl.text.trim();
@@ -791,6 +810,61 @@ class _SettingsTabState extends State<SettingsTab> {
     });
     _persist();
     if (mounted) widget.onLog('系统提示词已恢复默认');
+  }
+
+  /// 点「编辑」：说明当前 Key 状态后解锁输入框。
+  Future<void> _requestCfKeyEdit() async {
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('编辑 CurseForge API Key', style: TextStyle(fontSize: 15)),
+        content: const SingleChildScrollView(
+          child: Text(
+            '当前默认使用内置的社区公开 Key（Prism 等开源启动器通用），留空即可，无需申请。\n\n'
+            '可填入自己的 Key：镜像没同步新 Mod 时会回退官方 API，下载统计也归属你自己。\n\n'
+            '修改后必须点「确认」才会生效；点「重置默认」恢复为公开 Key。',
+            style: TextStyle(fontSize: 12.5),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('继续编辑'),
+          ),
+        ],
+      ),
+    );
+    if (agreed != true || !mounted) return;
+    setState(() => _cfKeyUnlocked = true);
+  }
+
+  /// 点「确认」：提交草稿、落盘并重新锁定。填入公开 Key 等同于恢复默认。
+  void _confirmCfKey() {
+    if (!_cfKeyUnlocked) return;
+    var text = _cfKeyCtl.text.trim();
+    if (text == kCommunityCfApiKey) text = '';
+    setState(() {
+      _savedCfKey = text;
+      _cfKeyCtl.text = _cfKeyDisplay;
+      _cfKeyUnlocked = false;
+    });
+    _persist();
+    if (mounted) widget.onLog('CurseForge API Key 已保存');
+  }
+
+  /// 点「重置默认」：清空自定义 Key（回落到内置公开 Key）、落盘并锁定。
+  void _resetCfKey() {
+    setState(() {
+      _savedCfKey = '';
+      _cfKeyCtl.text = kCommunityCfApiKey;
+      _cfKeyUnlocked = false;
+    });
+    _persist();
+    if (mounted) widget.onLog('CurseForge API Key 已重置为公开 Key');
   }
 
   /// 一条路径配置：输入框 + 浏览 + 恢复默认。
@@ -2043,6 +2117,70 @@ class _SettingsTabState extends State<SettingsTab> {
             setState(() => widget.cfg.backend = v);
             _persist();
           },
+        ),
+
+        // CF Key 与翻译后端无关，独立成区放在条件折叠之外，任何翻译通道都能看到。
+        const Divider(height: 20),
+        const Text(
+          'CurseForge API Key（整合包补下）',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '公益镜像没同步新 Mod 时回退官方 API。默认使用内置公开 Key，无需申请。',
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: const Key('settings_cf_api_key'),
+          controller: _cfKeyCtl,
+          enabled: _cfKeyUnlocked,
+          decoration: InputDecoration(
+            labelText: 'CurseForge API Key',
+            border: const OutlineInputBorder(),
+            suffixIcon: Icon(
+              _cfKeyUnlocked ? Icons.lock_open : Icons.lock,
+              size: 18,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _cfKeyUnlocked
+              ? '编辑中：点「确认」后生效；点「重置默认」恢复为内置公开 Key。'
+              : "已锁定：${_savedCfKey.isEmpty ? '当前使用内置公开 Key' : '当前使用自定义 Key'}，点「编辑」可修改。",
+          style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('settings_cf_key_edit'),
+                onPressed: _cfKeyUnlocked ? null : _requestCfKeyEdit,
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('编辑'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('settings_cf_key_confirm'),
+                onPressed: _cfKeyUnlocked ? _confirmCfKey : null,
+                icon: const Icon(Icons.check_circle_outline, size: 16),
+                label: const Text('确认'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('settings_cf_key_reset'),
+                onPressed: _resetCfKey,
+                icon: const Icon(Icons.restore, size: 16),
+                label: const Text('重置默认'),
+              ),
+            ),
+          ],
         ),
 
         // 后端配置只显示当前选中的通道，避免设置页堆满无关的密钥输入框。

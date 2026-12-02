@@ -1,0 +1,307 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/easytier_service.dart';
+import 'package:mc_localizer_flutter/core/update_checker.dart' show sha256File;
+
+void main() {
+  group('房间码编解码', () {
+    test('往返一致：包含端口、指纹、默认节点', () {
+      final code = RoomCode.create(
+        gamePort: 25565,
+        modFingerprint: 'abc123def456',
+      );
+      final encoded = code.encode();
+      expect(encoded.startsWith('ET1.'), isTrue);
+      expect(encoded.contains('='), isFalse); // base64url 去掉了 padding
+
+      final back = RoomCode.decode(encoded);
+      expect(back, isNotNull);
+      expect(back!.networkName, code.networkName);
+      expect(back.networkSecret, code.networkSecret);
+      expect(back.gamePort, 25565);
+      expect(back.modFingerprint, 'abc123def456');
+      expect(back.nodes, kEasyTierDefaultNodes);
+    });
+
+    test('房主中继端点随房间码传递，解码时去掉尾斜杠', () {
+      final code = RoomCode.create(
+        gamePort: 25565,
+        relayEndpoint: 'tcp://1.2.3.4:11010/',
+      );
+      final back = RoomCode.decode(code.encode())!;
+      expect(back.relayEndpoint, 'tcp://1.2.3.4:11010');
+    });
+
+    test('自定义节点随房间码传递', () {
+      final nodes = ['tcp://my-relay.example:11010'];
+      final code = RoomCode.create(
+        gamePort: 12345,
+        nodes: nodes,
+      );
+      final back = RoomCode.decode(code.encode());
+      expect(back!.nodes, nodes);
+    });
+
+    test('无效输入返回 null，不抛异常', () {
+      for (final bad in [
+        '',
+        'hello',
+        'ET1.',
+        'ET1.@@@',
+        'ET1.${base64Url.encode(utf8.encode('{"n":"x","s":"y","p":0}'))}',
+        'ET1.${base64Url.encode(utf8.encode('not json'))}',
+      ]) {
+        expect(RoomCode.decode(bad), isNull, reason: '输入: $bad');
+      }
+    });
+
+    test('空指纹可省略，解码后为空串', () {
+      final code = RoomCode.create(gamePort: 25565);
+      final back = RoomCode.decode(code.encode())!;
+      expect(back.modFingerprint, '');
+    });
+
+    test('两次生成的房间名与密钥不同（随机性）', () {
+      final a = RoomCode.create(gamePort: 25565);
+      final b = RoomCode.create(gamePort: 25565);
+      expect(a.networkName == b.networkName, isFalse);
+      expect(a.networkSecret == b.networkSecret, isFalse);
+    });
+  });
+
+  group('CLI 启动参数', () {
+    test('包含网络身份、公共节点、RPC 端口，且用 PowerShell 提权', () {
+      final room = RoomCode.create(gamePort: 25565);
+      final cmd = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\Program Files\et\easytier-core.exe',
+        room: room,
+        rpcPortal: '127.0.0.1:15999',
+      );
+      expect(cmd, contains('Start-Process'));
+      expect(cmd, contains('-Verb RunAs'));
+      expect(cmd, contains('easytier-core.exe'));
+      expect(cmd, contains(room.networkName));
+      expect(cmd, contains(room.networkSecret));
+      expect(cmd, contains('public.easytier.cn'));
+      expect(cmd, contains('127.0.0.1:15999'));
+      // 回归：PowerShell -Command 下 -ArgumentList 必须用 @(...) 数组语法，
+      // 空格分隔的多个引号串会被当成 Start-Process 的额外位置参数而启动失败。
+      expect(cmd, contains('-ArgumentList @('));
+      expect(cmd, contains("'-d', '--network-name'"));
+    });
+
+    test('默认 hostname 为 mc-workshop，通用房可传联机中心 hostname', () {
+      final cmd = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\et\core.exe',
+        room: RoomCode.create(gamePort: 25565),
+        rpcPortal: '127.0.0.1:15888',
+      );
+      expect(cmd, contains('mc-workshop'));
+
+      final shared = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\et\core.exe',
+        room: RoomCode.create(gamePort: 25565),
+        rpcPortal: '127.0.0.1:15888',
+        hostname: 'scaffolding-mc-server-33768',
+      );
+      expect(shared, contains('scaffolding-mc-server-33768'));
+      expect(shared, isNot(contains('mc-workshop')));
+    });
+
+    test('自选节点覆盖房间码默认节点', () {
+      final room = RoomCode.create(gamePort: 25565);
+      final cmd = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\et\core.exe',
+        room: room,
+        rpcPortal: '127.0.0.1:15888',
+        extraNodes: ['udp://my.node:11010'],
+      );
+      expect(cmd, contains('my.node:11010'));
+      expect(cmd, isNot(contains('public.easytier.cn')));
+    });
+
+    test('中继贡献开启时追加监听参数与对外端点', () {
+      final cmd = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\et\core.exe',
+        room: RoomCode.create(gamePort: 25565),
+        rpcPortal: '127.0.0.1:15888',
+        relay: const EasyTierRelayConfig(
+          enabled: true,
+          listenPort: 11010,
+          publicEndpoint: 'tcp://1.2.3.4:11010/',
+        ),
+      );
+      expect(cmd, contains('-l'));
+      expect(cmd, contains('tcp://:11010'));
+      expect(cmd, contains('udp://:11010'));
+      expect(cmd, contains('--mapped-listeners'));
+      expect(cmd, contains('tcp://1.2.3.4:11010'));
+      expect(cmd, isNot(contains('11010/')));
+    });
+
+    test('中继未开启或端口非法时不追加任何参数', () {
+      final room = RoomCode.create(gamePort: 25565);
+      final off = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\et\core.exe',
+        room: room,
+        rpcPortal: '127.0.0.1:15888',
+        relay: const EasyTierRelayConfig(enabled: false),
+      );
+      expect(off, isNot(contains('--mapped-listeners')));
+      expect(off, isNot(contains('tcp://:')));
+
+      final bad = const EasyTierRelayConfig(enabled: true, listenPort: 0);
+      expect(bad.isValid, isFalse);
+      expect(bad.args, isEmpty);
+    });
+
+    test('单引号路径转义正确（PowerShell 注入防护）', () {
+      final cmd = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: "C:/it's/et/core.exe",
+        room: RoomCode.create(gamePort: 25565),
+        rpcPortal: '127.0.0.1:15888',
+      );
+      expect(cmd, contains("it''s"));
+    });
+  });
+
+  group('CLI 状态解析', () {
+    test('node JSON 解析 IP / 版本 / NAT 类型', () {
+      const raw = '''
+{
+  "peer_id": 707315708,
+  "ipv4_addr": "10.126.126.1",
+  "hostname": "MY-PC",
+  "version": "2.6.4-8428a89d",
+  "stun_info": {"udp_nat_type": 6, "tcp_nat_type": 6}
+}
+''';
+      final info = EasyTierNodeInfo.fromJson(
+        jsonDecode(raw) as Map<String, dynamic>,
+      );
+      expect(info.ipv4, '10.126.126.1');
+      expect(info.hostname, 'MY-PC');
+      expect(info.version, '2.6.4-8428a89d');
+      expect(info.natType, 6);
+    });
+
+    test('peer JSON 数组解析直连/中继、延迟、丢包', () {
+      const raw = '''
+[
+  {"ipv4_addr":"10.126.126.1","hostname":"host","cost":"Local","lat_ms":0,"loss_rate":0,"tunnel_proto":"udp"},
+  {"ipv4_addr":"10.126.126.2","hostname":"friend","cost":"p2p","lat_ms":3.45,"loss_rate":0,"tunnel_proto":"udp"},
+  {"ipv4_addr":"10.126.126.3","hostname":"relayed","cost":"relay","lat_ms":27.8,"loss_rate":0.5,"tunnel_proto":"tcp"}
+]
+''';
+      final peers = EasyTierPeerInfo.parse(raw);
+      expect(peers.length, 3);
+      expect(peers[0].isDirect, isTrue);
+      expect(peers[1].isDirect, isTrue);
+      expect(peers[1].latMs, 3.45);
+      expect(peers[2].isDirect, isFalse);
+      expect(peers[2].lossRate, 0.5);
+    });
+
+    test('peer JSON 包裹在 data 字段里也能解析', () {
+      const raw = '{"data":[{"hostname":"x","cost":"p2p","lat_ms":1.2}]}';
+      final peers = EasyTierPeerInfo.parse(raw);
+      expect(peers.length, 1);
+      expect(peers.first.hostname, 'x');
+      expect(peers.first.latMs, 1.2);
+    });
+
+    test('非法 JSON 返回空列表', () {
+      expect(EasyTierPeerInfo.parse('not json'), isEmpty);
+    });
+  });
+
+  group('二进制仓库', () {
+    test('inspect 在缺文件时给出明确清单', () {
+      final tmp = Directory.systemTemp.createTempSync('et_repo_test');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final repo = EasyTierBinaryRepo(tmp.path);
+      final state = repo.inspect();
+      expect(state.ready, isFalse);
+      expect(state.detail, contains('easytier-core.exe'));
+      expect(state.detail, contains('easytier-cli.exe'));
+    });
+
+    test('文件齐全时 ready', () {
+      final tmp = Directory.systemTemp.createTempSync('et_repo_ready');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final repo = EasyTierBinaryRepo(tmp.path);
+      Directory(repo.versionDir).createSync(recursive: true);
+      for (final name in kEasyTierRequiredFiles) {
+        File('${repo.versionDir}${Platform.pathSeparator}$name')
+            .writeAsBytesSync([1, 2, 3]);
+      }
+      expect(repo.inspect().ready, isTrue);
+    });
+
+    test('内置组件直接安装到数据目录，无需下载', () async {
+      final tmp = Directory.systemTemp.createTempSync('et_bundled');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final bundledRoot = '${tmp.path}${Platform.pathSeparator}bundled';
+      final bundledVersion = '$bundledRoot${Platform.pathSeparator}easytier'
+          '${Platform.pathSeparator}$kEasyTierVersion';
+      Directory(bundledVersion).createSync(recursive: true);
+      final hashes = <String, String>{};
+      for (final name in kEasyTierRequiredFiles) {
+        final f = File('$bundledVersion${Platform.pathSeparator}$name');
+        f.writeAsStringSync('bundled-$name');
+        hashes[name] = await sha256File(f.path);
+      }
+      File('$bundledVersion${Platform.pathSeparator}manifest.json')
+          .writeAsStringSync(jsonEncode({
+        'version': kEasyTierVersion,
+        'files': hashes,
+      }));
+
+      final repo = EasyTierBinaryRepo(
+        '${tmp.path}${Platform.pathSeparator}data',
+        bundledRoot: bundledRoot,
+      );
+      expect(repo.hasBundled, isTrue);
+      expect(repo.inspect().ready, isFalse);
+      final state = await repo.ensureInstalled();
+      expect(state.ready, isTrue);
+      expect(state.bundled, isTrue);
+      expect(File(repo.corePath).readAsStringSync(),
+          'bundled-easytier-core.exe');
+      expect((await repo.ensureInstalled()).ready, isTrue);
+    });
+
+    test('内置组件哈希与清单不符时拒绝安装', () async {
+      final tmp = Directory.systemTemp.createTempSync('et_bundled_bad');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final bundledRoot = '${tmp.path}${Platform.pathSeparator}bundled';
+      final bundledVersion = '$bundledRoot${Platform.pathSeparator}easytier'
+          '${Platform.pathSeparator}$kEasyTierVersion';
+      Directory(bundledVersion).createSync(recursive: true);
+      for (final name in kEasyTierRequiredFiles) {
+        File('$bundledVersion${Platform.pathSeparator}$name')
+            .writeAsStringSync('bad-$name');
+      }
+      File('$bundledVersion${Platform.pathSeparator}manifest.json')
+          .writeAsStringSync(jsonEncode({
+        'version': kEasyTierVersion,
+        'files': {kEasyTierRequiredFiles.first: '0' * 64},
+      }));
+      final repo = EasyTierBinaryRepo(
+        '${tmp.path}${Platform.pathSeparator}data',
+        bundledRoot: bundledRoot,
+      );
+      await expectLater(
+        repo.ensureInstalled(),
+        throwsA(isA<EasyTierInstallException>().having(
+          (e) => e.toString(),
+          'message',
+          contains('校验失败'),
+        )),
+      );
+      expect(File(repo.corePath).existsSync(), isFalse);
+    });
+  });
+}

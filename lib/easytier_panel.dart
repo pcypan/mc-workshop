@@ -1,0 +1,802 @@
+/// 「一键联机」面板：基于 EasyTier 把异地玩家放进同一个虚拟局域网。
+///
+/// 设计要点：
+/// - 只做「建房间 / 加房间 / 看状态 / 加入游戏」，不替代原有的服务器列表。
+/// - 房间码携带联机配置指纹，好友加入时自动比对 Mod / 版本是否一致。
+/// - EasyTier 二进制随安装包内置；缺失时才联网补下。
+/// - 所有异步操作有明确的 busy 状态与失败提示，不静默吞错。
+library;
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import 'core/easytier_service.dart';
+import 'core/scaffolding.dart';
+import 'launcher/multiplayer.dart' show MpFingerprint, fingerprintMatches;
+import 'launcher_panels.dart' show smallBtn;
+import 'ui/theme.dart';
+import 'ui/widgets.dart';
+
+class EasyTierPanel extends StatefulWidget {
+  const EasyTierPanel({
+    super.key,
+    required this.c,
+    required this.dataDir,
+    required this.fingerprint,
+    required this.onJoin,
+    required this.onLog,
+    required this.onWarn,
+  });
+
+  final McColors c;
+  final String dataDir;
+  final MpFingerprint? fingerprint;
+  final void Function(String address) onJoin;
+  final void Function(String) onLog;
+  final void Function(String) onWarn;
+
+  @override
+  State<EasyTierPanel> createState() => _EasyTierPanelState();
+}
+
+class _EasyTierPanelState extends State<EasyTierPanel> {
+  late final EasyTierBinaryRepo _repo;
+  late final EasyTierController _controller;
+  final TextEditingController _portCtl = TextEditingController(text: '25565');
+  final TextEditingController _codeCtl = TextEditingController();
+  final TextEditingController _relayPortCtl =
+      TextEditingController(text: '11010');
+  final TextEditingController _relayEndpointCtl = TextEditingController();
+
+  EasyTierInstallState? _install;
+  bool _relayEnabled = false;
+  bool _relayExpanded = false;
+  RoomCode? _room;
+
+  /// 本机是房主还是房客。房主要起联机中心，房客要连联机中心。
+  bool _isHost = false;
+
+  /// 开房时生成的通用房间码（与 ET1. 指向同一网络）。
+  ScaffoldingRoom? _sharedRoom;
+
+  /// 房主的联机中心 TCP 服务端（仅房主持有）。
+  ScaffoldingServer? _server;
+
+  /// 联机中心监听端口（房主侧）。
+  int? _centerPort;
+
+  /// 加入陶瓦兼容房时为 true：游戏端口来自联机中心，不是房间码内置。
+  bool _isScaffolding = false;
+
+  /// Scaffolding 联机中心（从 peers 发现后缓存，供「加入游戏」拼地址）。
+  ScaffoldingCenter? _scaffoldingCenter;
+
+  /// 玩家心跳（规范每 5 秒一次），退出房间时取消。
+  Timer? _heartbeat;
+
+  EasyTierNodeInfo? _node;
+  List<EasyTierPeerInfo> _peers = const [];
+  String? _fingerprintWarning;
+  String? _scaffoldingStatus;
+  bool _busy = false;
+  bool _downloading = false;
+  bool _installingBundled = false;
+  double? _downloadRatio;
+  Timer? _poll;
+
+  bool get _preparing => _downloading || _installingBundled;
+
+  @override
+  void initState() {
+    super.initState();
+    _repo = EasyTierBinaryRepo(widget.dataDir);
+    _controller = EasyTierController(_repo);
+    _refreshInstall();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _heartbeat?.cancel();
+    _portCtl.dispose();
+    _codeCtl.dispose();
+    _relayPortCtl.dispose();
+    _relayEndpointCtl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refreshInstall() async {
+    final state = _repo.inspect();
+    if (!mounted) return;
+    setState(() => _install = state);
+  }
+
+  Future<bool> _ensureBinary() async {
+    if (_repo.inspect().ready) return true;
+    if (!mounted) return false;
+    final bundled = _repo.hasBundled;
+    setState(() {
+      _installingBundled = bundled;
+      _downloading = !bundled;
+      _downloadRatio = bundled ? null : 0;
+    });
+    try {
+      await _repo.ensureInstalled(
+        onProgress: (p) {
+          if (!mounted) return;
+          final ratio = p.total > 0 ? p.done / p.total : null;
+          setState(() => _downloadRatio = ratio);
+        },
+      );
+      if (mounted) {
+        widget.onLog(bundled
+            ? 'EasyTier 内置组件已就绪（$kEasyTierVersion）'
+            : 'EasyTier 已下载并就绪（$kEasyTierVersion）');
+      }
+      await _refreshInstall();
+      return true;
+    } on EasyTierCancelled {
+      return false;
+    } catch (e) {
+      widget.onWarn('EasyTier 安装失败：$e');
+      return false;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _downloading = false;
+          _installingBundled = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _createRoom() async {
+    final port = int.tryParse(_portCtl.text.trim());
+    if (port == null || port <= 0 || port > 65535) {
+      widget.onWarn('游戏端口无效：请填 1–65535 之间的数字');
+      return;
+    }
+    final relay = _relayConfig();
+    if (relay.enabled && !relay.isValid) {
+      widget.onWarn('中继监听端口无效：请填 1–65535 之间的数字');
+      return;
+    }
+    if (!await _ensureBinary()) return;
+    setState(() => _busy = true);
+    try {
+      // 生成通用房间码：ET1. 自家码与 U/ 通用码共用同一 EasyTier 网络，
+      // 好友用任意一种都能加入。网络名/密钥由 U/ 码决定。
+      final shared = ScaffoldingRoom.generate();
+      final room = RoomCode(
+        networkName: shared.networkName,
+        networkSecret: shared.networkSecret,
+        gamePort: port,
+        modFingerprint: widget.fingerprint?.hash ?? '',
+        relayEndpoint: relay.enabled ? relay.normalizedEndpoint : '',
+      );
+      _sharedRoom = shared;
+
+      // 先起联机中心拿到端口，再把它写进 EasyTier hostname 让房客发现。
+      _server = ScaffoldingServer(
+        hostName: _playerName(),
+        vendor: 'mc-workshop',
+      );
+      final centerPort = await _server!.start();
+      _server!.setGamePort(port);
+      final hostname = '$kScaffoldingHostPrefix$centerPort';
+
+      await _controller.start(room: room, relay: relay, hostname: hostname);
+      if (!mounted) return;
+      setState(() {
+        _room = room;
+        _isHost = true;
+        _centerPort = centerPort;
+      });
+      widget.onLog('已创建联机房间，通用联机中心端口 $centerPort');
+      _startPolling();
+      await _copy(room.encode(), '房间码');
+    } catch (e) {
+      // 启动失败时回收已起的 TCP 服务端，避免端口残留。
+      await _server?.stop();
+      _server = null;
+      _sharedRoom = null;
+      widget.onWarn('创建房间失败：$e（若弹出 UAC 请点「是」）');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 房主显示名（联机中心玩家列表用）。
+  String _playerName() {
+    final user = Platform.environment['USERNAME'];
+    return (user == null || user.isEmpty) ? 'MC玩家' : user;
+  }
+
+  /// 读取当前中继贡献配置。对外端点留空时依旧开启监听（可被同网段/UPnP 发现）。
+  EasyTierRelayConfig _relayConfig() {
+    return EasyTierRelayConfig(
+      enabled: _relayEnabled,
+      listenPort: int.tryParse(_relayPortCtl.text.trim()) ?? 0,
+      publicEndpoint: _relayEndpointCtl.text,
+    );
+  }
+
+  Future<void> _joinRoom() async {
+    final text = _codeCtl.text;
+
+    // 两种房间码分流：U/ 是陶瓦等启动器通用的 Scaffolding 码，
+    // ET1. 是工坊自家码。后者才带 Mod 指纹与中继端点。
+    RoomCode? code;
+    ScaffoldingRoom? shared;
+    if (ScaffoldingRoom.looksLike(text)) {
+      shared = ScaffoldingRoom.decode(text);
+      if (shared == null) {
+        widget.onWarn('通用房间码无效：应为 U/XXXX-XXXX-XXXX-XXXX 且校验通过');
+        return;
+      }
+      // 游戏端口要等联机中心发现后查询，先用合法占位值建 RoomCode。
+      code = RoomCode(
+        networkName: shared.networkName,
+        networkSecret: shared.networkSecret,
+        gamePort: 25565,
+      );
+    } else {
+      code = RoomCode.decode(text);
+      if (code == null) {
+        widget.onWarn('房间码无效：支持 ET1. 工坊码或 U/ 通用房间码');
+        return;
+      }
+    }
+
+    // Mod 一致性只对自家码有效：Scaffolding 码不带指纹字段。
+    _fingerprintWarning = null;
+    final mine = widget.fingerprint?.hash ?? '';
+    if (code.modFingerprint.isNotEmpty &&
+        mine.isNotEmpty &&
+        !fingerprintMatches(mine, code.modFingerprint)) {
+      const warn = '双方 Mod / 版本配置不一致，可能进不去世界';
+      _fingerprintWarning = warn;
+      widget.onWarn(warn);
+    }
+
+    if (!await _ensureBinary()) return;
+    // 房主开了中继贡献时，房间码会带上对外端点；优先直连它，
+    // 公共节点仍保留作为兜底（房主可能只做了 UPnP、端点临时不可达）。
+    List<String>? joinNodes;
+    if (code.relayEndpoint.isNotEmpty) {
+      joinNodes = [code.relayEndpoint, ...code.nodes];
+    }
+    setState(() => _busy = true);
+    try {
+      await _controller.start(room: code, extraNodes: joinNodes);
+      if (!mounted) return;
+      setState(() {
+        _room = code;
+        _isScaffolding = shared != null;
+        _scaffoldingCenter = null;
+        _scaffoldingStatus = shared != null ? '正在寻找联机中心…' : null;
+      });
+      widget.onLog(shared != null
+          ? '已加入通用房间，正在寻找联机中心…'
+          : code.relayEndpoint.isEmpty
+              ? '已加入房间，正在连接房主…'
+              : '已加入房间，正在通过房主中继节点连接…');
+      _startPolling();
+      if (shared != null) _startScaffoldingDiscovery();
+    } catch (e) {
+      widget.onWarn('加入房间失败：$e（若弹出 UAC 请点「是」）');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 陶瓦兼容房：等 peers 里出现联机中心，查游戏端口并启动心跳。
+  void _startScaffoldingDiscovery() {
+    _heartbeat?.cancel();
+    var attempts = 0;
+    _heartbeat = Timer.periodic(const Duration(seconds: 2), (timer) async {
+      attempts++;
+      if (!mounted || !_isScaffolding) {
+        timer.cancel();
+        return;
+      }
+      final peers = await _controller.peers();
+      if (!mounted) return;
+      final center = ScaffoldingCenter.fromPeers(peers);
+      if (center == null) {
+        if (attempts <= 5) {
+          setState(() => _scaffoldingStatus = '等待联机中心上线…（$attempts/5）');
+        }
+        if (attempts >= 10) {
+          timer.cancel();
+          setState(() => _scaffoldingStatus = '未找到联机中心，请确认房主已建世界');
+          widget.onWarn('联机中心发现失败：房主可能还没在游戏里「对局域网开放」');
+        }
+        return;
+      }
+
+      // 找到中心后先查端口，成功后转为 5 秒心跳。
+      final client = ScaffoldingClient(center.ipv4, center.port);
+      try {
+        final gamePort = await client.serverPort();
+        if (!mounted) return;
+        setState(() {
+          _scaffoldingCenter = center;
+          _scaffoldingStatus = '联机中心就绪 · 游戏端口 $gamePort';
+          _room = RoomCode(
+            networkName: _room!.networkName,
+            networkSecret: _room!.networkSecret,
+            gamePort: gamePort,
+          );
+        });
+        widget.onLog('联机中心已发现：${center.ipv4}:${center.port}，游戏端口 $gamePort');
+        timer.cancel();
+        _startHeartbeat(center);
+      } on ScaffoldingException catch (e) {
+        // 服务器未启动（状态 32）时继续等，不算失败。
+        if (attempts <= 5 || e.status != 32) {
+          setState(() => _scaffoldingStatus = e.status == 32
+              ? '房主世界还没开放局域网，等待中…'
+              : '联机中心查询失败：${e.message}');
+        }
+        if (e.status != 32 && attempts >= 5) timer.cancel();
+      }
+    });
+  }
+
+  /// 规范要求的 5 秒玩家心跳。
+  void _startHeartbeat(ScaffoldingCenter center) {
+    _heartbeat?.cancel();
+    final client = ScaffoldingClient(center.ipv4, center.port);
+    Future<void> beat() async {
+      try {
+        await client.playerPing(
+          name: 'MC玩家',
+          machineId: _machineId(),
+          vendor: 'mc-workshop',
+        );
+      } catch (_) {
+        // 心跳失败不打断联机（可能只是中心瞬时抖动），下一轮重试。
+      }
+    }
+
+    beat();
+    _heartbeat = Timer.periodic(const Duration(seconds: 5), (_) => beat());
+  }
+
+  /// 稳定的设备标识：取机器名+用户名，避免多机碰撞。
+  String _machineId() {
+    final name = Platform.environment['COMPUTERNAME'] ?? 'unknown';
+    final user = Platform.environment['USERNAME'] ?? '';
+    return '$name-$user';
+  }
+
+  void _startPolling() {
+    _poll?.cancel();
+    // easytier-core 首次启动要初始化虚拟网卡与 STUN，实测 6 秒以上才有 RPC。
+    // 首次延迟 6 秒再查，避免开局连续超时刷警告；之后每 3 秒刷新。
+    _poll = Timer(const Duration(seconds: 6), () {
+      _pollStatus();
+      _poll?.cancel();
+      _poll = Timer.periodic(const Duration(seconds: 3), (_) => _pollStatus());
+    });
+  }
+
+  Future<void> _pollStatus() async {
+    final node = await _controller.nodeInfo();
+    final peers = await _controller.peers();
+    if (!mounted) return;
+    setState(() {
+      _node = node;
+      _peers = peers;
+      // 房客侧：无论用哪种码加入，只要网络里有联机中心，
+      // 「加入游戏」就应连它的虚拟 IP，而不是本机 IP。
+      if (!_isHost) {
+        final center = ScaffoldingCenter.fromPeers(peers);
+        if (center != null && center.ipv4 != node?.ipv4) {
+          _scaffoldingCenter = center;
+        }
+      }
+    });
+  }
+
+  Future<void> _stopRoom() async {
+    _poll?.cancel();
+    _poll = null;
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    await _server?.stop();
+    _server = null;
+    setState(() => _busy = true);
+    try {
+      await _controller.stop();
+      if (mounted) {
+        setState(() {
+          _room = null;
+          _node = null;
+          _peers = const [];
+          _fingerprintWarning = null;
+          _isHost = false;
+          _sharedRoom = null;
+          _centerPort = null;
+          _isScaffolding = false;
+          _scaffoldingCenter = null;
+          _scaffoldingStatus = null;
+        });
+      }
+      widget.onLog('已退出联机房间');
+    } catch (e) {
+      widget.onWarn('退出房间失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _joinGame() {
+    final room = _room;
+    if (room == null) return;
+
+    // 房客优先连联机中心的虚拟 IP（通用房必有中心，自家房若有也优先）；
+    // 房主自己则连本机 IP。
+    final center = _scaffoldingCenter;
+    if (!_isHost && center != null) {
+      final address = '${center.ipv4}:${room.gamePort}';
+      widget.onLog('通过联机中心加入房主世界：$address');
+      widget.onJoin(address);
+      return;
+    }
+    if (_isScaffolding && !_isHost) {
+      widget.onWarn('还在等待联机中心，请稍后再试');
+      return;
+    }
+
+    final node = _node;
+    if (node == null || node.ipv4.isEmpty) {
+      widget.onWarn('还没有拿到虚拟 IP，请先建/加房间并等几秒');
+      return;
+    }
+    final address = '${node.ipv4}:${room.gamePort}';
+    widget.onLog('通过虚拟局域网加入：$address');
+    widget.onJoin(address);
+  }
+
+  Future<void> _copy(String text, String what) async {
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) widget.onLog('已复制$what到剪贴板');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.c;
+    final install = _install;
+    final room = _room;
+    return McPanel(
+      title: '一键联机（虚拟局域网）',
+      note: room == null
+          ? '无需公网 IP / 服务器'
+          : '房间进行中 · ${_peers.length} 个成员',
+      icon: Icons.vpn_key_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '房主在游戏里「对局域网开放」拿到端口，生成房间码发给好友；'
+            '好友输入房间码即可在同一虚拟局域网里加入。'
+            '基于开源 EasyTier，联机组件已内置安装包，首次使用无需联网下载。',
+            style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.45),
+          ),
+          const SizedBox(height: 10),
+          if (_preparing) _downloadProgress(c),
+          if (install != null && !install.ready && !_preparing)
+            Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: c.card2,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: c.gold.withValues(alpha: 0.5)),
+              ),
+              child: Text(
+                '组件未就绪：${install.detail}。'
+                '${_repo.hasBundled ? '点击建房间或加入时会自动从安装包安装（无需联网）。' : '点击建房间或加入时会自动下载。'}',
+                style: TextStyle(fontSize: 11, color: c.gold),
+              ),
+            ),
+          if (room == null) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                SizedBox(
+                  width: 92,
+                  child: TextField(
+                    controller: _portCtl,
+                    decoration: const InputDecoration(
+                      hintText: '游戏端口',
+                      isDense: true,
+                    ),
+                    keyboardType: TextInputType.number,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                smallBtn(
+                  context,
+                  label: '创建房间',
+                  icon: Icons.add,
+                  primary: true,
+                  onTap: _busy || _preparing ? null : _createRoom,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _codeCtl,
+                    decoration: const InputDecoration(
+                      hintText: '粘贴 ET1. 工坊码或 U/ 通用房间码',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                smallBtn(
+                  context,
+                  label: '加入房间',
+                  icon: Icons.login,
+                  onTap: _busy || _preparing ? null : _joinRoom,
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _relaySection(c),
+          ] else ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: c.card2,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: c.line2),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      McPill('房间进行中', tone: McTone.ok),
+                      const SizedBox(width: 6),
+                      McPill('端口 ${room.gamePort}', tone: McTone.run),
+                      const SizedBox(width: 6),
+                      if (_isHost || _isScaffolding)
+                        McPill('通用联机', tone: McTone.run),
+                      if (_relayEnabled)
+                        McPill('共享中继中', tone: McTone.warn),
+                      const Spacer(),
+                      smallBtn(
+                        context,
+                        label: '复制工坊码',
+                        icon: Icons.copy,
+                        onTap: () => _copy(room.encode(), '工坊房间码'),
+                      ),
+                    ],
+                  ),
+                  if (_isHost && _sharedRoom != null) ...[
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '通用码（陶瓦 / HMCL / PCL CE 可用）：${_sharedRoom!.code}',
+                            style: TextStyle(fontSize: 10.5, color: c.muted),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        smallBtn(
+                          context,
+                          label: '复制通用码',
+                          icon: Icons.copy,
+                          onTap: () =>
+                              _copy(_sharedRoom!.code, '通用房间码'),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 8),
+                  Text(
+                    '本机虚拟 IP：${_node?.ipv4 ?? '获取中…'}'
+                    '${_isHost && _centerPort != null ? ' · 联机中心端口 $_centerPort' : ''}',
+                    style: TextStyle(fontSize: 11.5, color: c.text),
+                  ),
+                  if (_isScaffolding && _scaffoldingStatus != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _scaffoldingStatus!,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: _scaffoldingCenter != null ? c.grass : c.gold,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 6),
+                  if (_peers.isEmpty)
+                    Text(
+                      '暂无其他成员。把房间码发给好友，等待加入…',
+                      style: TextStyle(fontSize: 11, color: c.muted),
+                    )
+                  else
+                    for (final p in _peers)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Row(
+                          children: [
+                            Icon(
+                              p.isDirect ? Icons.bolt : Icons.hub_outlined,
+                              size: 13,
+                              color: p.isDirect ? c.grass : c.gold,
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '${p.hostname.isEmpty ? p.ipv4 : p.hostname}  '
+                                '${p.isDirect ? '直连' : '中继'}'
+                                '${p.protocol.isEmpty ? '' : '·${p.protocol.toUpperCase()}'}  '
+                                '${p.latMs.toStringAsFixed(1)} ms  '
+                                '丢包 ${p.lossRate.toStringAsFixed(1)}%',
+                                style: TextStyle(fontSize: 11, color: c.text2),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  if (_fingerprintWarning != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _fingerprintWarning!,
+                      style: TextStyle(fontSize: 11, color: c.red),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      smallBtn(
+                        context,
+                        label: '加入房主世界',
+                        icon: Icons.play_arrow,
+                        primary: true,
+                        onTap: _joinGame,
+                      ),
+                      const SizedBox(width: 8),
+                      smallBtn(
+                        context,
+                        label: '退出房间',
+                        icon: Icons.stop,
+                        onTap: _busy ? null : _stopRoom,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 中继贡献配置区：默认折叠，避免干扰普通用户；开启后随房间码带给好友。
+  Widget _relaySection(McColors c) {
+    return Container(
+      padding: const EdgeInsets.all(9),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.hub_outlined, size: 14, color: c.muted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '共享中继节点${_relayEnabled ? '（已开启）' : ''}',
+                  style: TextStyle(fontSize: 11.5, color: c.text2),
+                ),
+              ),
+              smallBtn(
+                context,
+                label: _relayEnabled ? '关闭' : '开启',
+                onTap: _busy || _preparing
+                    ? null
+                    : () {
+                        setState(() => _relayEnabled = !_relayEnabled);
+                      },
+              ),
+              if (_relayEnabled) ...[
+                const SizedBox(width: 8),
+                smallBtn(
+                  context,
+                  label: _relayExpanded ? '收起' : '设置',
+                  onTap: () => setState(() => _relayExpanded = !_relayExpanded),
+                ),
+              ],
+            ],
+          ),
+          if (_relayEnabled && _relayExpanded) ...[
+            const SizedBox(height: 6),
+            Text(
+              '本机在房间内额外开放监听端口，打洞失败时可帮好友中转；'
+              '有公网 IP 时填对外端点，好友会优先直连。',
+              style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                SizedBox(
+                  width: 92,
+                  child: TextField(
+                    controller: _relayPortCtl,
+                    decoration: const InputDecoration(
+                      hintText: '监听端口',
+                      isDense: true,
+                    ),
+                    keyboardType: TextInputType.number,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _relayEndpointCtl,
+                    decoration: const InputDecoration(
+                      hintText: '对外端点（可选）tcp://IP:端口',
+                      isDense: true,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _downloadProgress(McColors c) {
+    final ratio = _downloadRatio;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(9),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _installingBundled
+                ? '正在安装内置联机组件…'
+                : (ratio == null
+                    ? '正在下载 EasyTier…'
+                    : '下载中 ${(ratio * 100).toStringAsFixed(0)}%'),
+            style: TextStyle(fontSize: 11, color: c.text2),
+          ),
+          const SizedBox(height: 6),
+          LinearProgressIndicator(
+            value: ratio,
+            minHeight: 4,
+            color: c.grass,
+            backgroundColor: c.line2,
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'core/web_launcher.dart';
+import 'easytier_panel.dart';
 import 'launcher/instance.dart';
 import 'launcher/multiplayer.dart';
 import 'launcher_panels.dart' show smallBtn;
@@ -20,6 +21,7 @@ class MultiplayerPanel extends StatefulWidget {
     required this.modsDir,
     required this.gameVersion,
     required this.offlineNickname,
+    this.dataDir = '',
     this.hasInstance = true,
     required this.onJoin,
     required this.onLog,
@@ -33,6 +35,8 @@ class MultiplayerPanel extends StatefulWidget {
   final String gameVersion;
   /// 当前离线账号昵称（用于加入前预检提示）。
   final String offlineNickname;
+  /// 应用数据目录，EasyTier 组件下载到这里。
+  final String dataDir;
   /// 是否已选好可启动实例。
   final bool hasInstance;
   /// 一键加入：把地址交给启动流程，由它启动游戏。
@@ -146,6 +150,16 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
       children: [
         _noticeBar(c),
+        const SizedBox(height: 12),
+        if (widget.dataDir.isNotEmpty)
+          EasyTierPanel(
+            c: c,
+            dataDir: widget.dataDir,
+            fingerprint: _fp,
+            onJoin: widget.onJoin,
+            onLog: widget.onLog,
+            onWarn: widget.onWarn,
+          ),
         const SizedBox(height: 12),
         _serverPanel(c),
         const SizedBox(height: 12),

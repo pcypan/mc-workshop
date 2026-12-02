@@ -1,0 +1,10 @@
+name: wait_nav_start
+version: "1.0"
+description: "等待 UI 模板 nav_start 出现"
+steps:
+  - backend: visual_anchor
+    action: wait_image
+    params:
+      template: "E:\\mc_localizer_flutter\\tool\\cli-anything-mcworkshop\\macros\\templates\\nav_start.png"
+      confidence: 0.85
+      timeout_ms: 15000

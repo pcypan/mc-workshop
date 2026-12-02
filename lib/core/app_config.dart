@@ -19,7 +19,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.6.9';
+const String kAppVersionShort = '1.7.2';
 
 class AppConfig {
   final String dataDir;
@@ -109,6 +109,12 @@ class AppConfig {
   /// 多 API Key 轮询池：逗号/换行分隔的多个 Key，绕限流提吞吐。
   /// 为空时回退到 engine.apiKey（单 Key，兼容旧配置）。
   String extraApiKeys = '';
+
+  /// CurseForge API Key（可选，仅用于整合包补下的官方 API 回退）。
+  /// 留空时自动使用内置的社区公开 Key，无需用户申请；填自己的 Key 则优先。
+  /// CF 官方设计上 Key 随客户端分发，明文存 config.json 不构成秘密泄露；
+  /// 也与翻译/图像 Key 完全独立，不进系统凭据库。
+  String curseforgeApiKey = '';
 
   /// 双模型交叉验证：主模型翻完后再用次模型复核，成本翻倍但更准。
   bool useDualVerification = false;
@@ -599,6 +605,7 @@ class AppConfig {
         cfg.useContextPrompt = _bool(data, 'useContextPrompt', true);
         final rawExtra = _str(data, 'extraApiKeys');
         cfg.extraApiKeys = rawExtra == kKeyPlaceholder ? '' : rawExtra;
+        cfg.curseforgeApiKey = _str(data, 'curseforgeApiKey');
         cfg.useDualVerification = _bool(data, 'useDualVerification');
         cfg.verifyModel = _str(data, 'verifyModel');
         final rawVerify = _str(data, 'verifyApiKey');
@@ -728,6 +735,7 @@ class AppConfig {
         'preflightSkipLocalized': preflightSkipLocalized,
         'useContextPrompt': useContextPrompt,
         'extraApiKeys': extraApiKeys.isEmpty ? '' : kKeyPlaceholder,
+        'curseforgeApiKey': curseforgeApiKey,
         'useDualVerification': useDualVerification,
         'verifyModel': verifyModel,
         'verifyApiKey': verifyApiKey.isEmpty ? '' : kKeyPlaceholder,

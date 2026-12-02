@@ -581,6 +581,329 @@ extension _LauncherGameLibrary on LauncherTabState {
     widget.onLog('版本显示名已改为：$name');
   }
 
+  /// 打包对话框里的包类型单选行（自绘，避开 RadioListTile 的 groupValue 弃用）。
+  Widget _packModeTile({
+    required bool selected,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final c = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        margin: const EdgeInsets.only(top: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selected ? c.primary : c.outlineVariant,
+            width: selected ? 1.4 : 1,
+          ),
+          color: selected ? c.primary.withValues(alpha: 0.06) : null,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+              size: 17,
+              color: selected ? c.primary : c.outline,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF888888),
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 把一个游戏实例打包成整合包，支持两种形态：
+  ///
+  /// - **标准 mrpack**：只含 mods / 配置 / 资源，游戏本体由启动器按索引下载；
+  /// - **完整包**：连 libraries / versions / assets 一起压缩，解压即玩。
+  ///
+  /// 资源目录按实例真实落点解析：版本目录下有对应子目录就用版本目录
+  /// （版本隔离），否则回退 `.minecraft` 根目录。打包不改动原文件。
+  Future<void> _packGameInstance(GameScanEntry e) async {
+    final mcDir = e.root;
+    if (mcDir.isEmpty || !Directory(mcDir).existsSync()) {
+      widget.onWarn('游戏目录不存在：$mcDir');
+      return;
+    }
+    final verDir = versionDirOf(e);
+    if (!Directory(verDir).existsSync()) {
+      widget.onWarn('版本目录已不存在：$verDir');
+      return;
+    }
+
+    // 必须与「扫描模组 / 游戏实际加载」同一口径：只有版本目录下的子目录真实
+    // 存在才算隔离。resourceDirForId 是「下载新资源」口径（版本目录在就隔离），
+    // 用在打包上会误指向自包含整合包的空 versions/<id>/mods。
+    final modsDir = resourceDirForPacking(mcDir, e.id, 'mods');
+    final configDir = resourceDirForPacking(mcDir, e.id, 'config');
+    final rpDir = resourceDirForPacking(mcDir, e.id, 'resourcepacks');
+    final spDir = resourceDirForPacking(mcDir, e.id, 'shaderpacks');
+    final savesDir = resourceDirForPacking(mcDir, e.id, 'saves');
+    final modCount = Directory(modsDir).existsSync()
+        ? Directory(modsDir)
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where(
+              (f) =>
+                  f.path.toLowerCase().endsWith('.jar') ||
+                  f.path.toLowerCase().endsWith('.jar.disabled'),
+            )
+            .length
+        : 0;
+    if (modCount == 0) {
+      final sep = Platform.pathSeparator;
+      final versionMods = '${versionDirOf(e)}${sep}mods';
+      final globalMods = '$mcDir${sep}mods';
+      widget.onWarn(
+        '该实例没有可打包的 Mod。已检查：\n'
+        '  版本隔离目录：$versionMods\n'
+        '  游戏根目录  ：$globalMods\n'
+        '若 Mod 装在其他位置，请先把 .jar 放进上述任一目录再打包。',
+      );
+      return;
+    }
+
+    // 包类型：标准 mrpack（分享用，体积小）/ 完整包（解压即玩，含游戏本体）。
+    if (!mounted) return;
+    var isFullPack = false;
+    var includeConfig = true;
+    var includeRp = false;
+    var includeSp = false;
+    var includeSaves = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text('打包成整合包', style: TextStyle(fontSize: 15)),
+          content: SizedBox(
+            width: 470,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '实例：${versionFolderName(e)}\n'
+                    'Mod：$modCount 个 · 来源：$modsDir',
+                    style: const TextStyle(fontSize: 12, height: 1.5),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    '包类型',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                  _packModeTile(
+                    selected: !isFullPack,
+                    title: '标准整合包（.mrpack，推荐分享）',
+                    subtitle: '只含 Mod / 配置 / 资源，游戏本体由启动器按索引下载；体积几十 MB',
+                    onTap: () => setDlg(() => isFullPack = false),
+                  ),
+                  _packModeTile(
+                    selected: isFullPack,
+                    title: '完整包（解压即玩，含游戏本体）',
+                    subtitle: '含 libraries / versions / assets，解压后指向即可玩；1~2 GB，耗时较久',
+                    onTap: () => setDlg(() => isFullPack = true),
+                  ),
+                  const Divider(height: 20),
+                  if (!isFullPack) ...[
+                    const Text('一并包含：', style: TextStyle(fontSize: 12.5)),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: includeConfig,
+                      onChanged: (v) => setDlg(() => includeConfig = v ?? false),
+                      title: const Text(
+                        '配置（config）',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: includeRp,
+                      onChanged: (v) => setDlg(() => includeRp = v ?? false),
+                      title: const Text(
+                        '资源包（resourcepacks）',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      value: includeSp,
+                      onChanged: (v) => setDlg(() => includeSp = v ?? false),
+                      title: const Text(
+                        '光影（shaderpacks）',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                  ],
+                  CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    value: includeSaves,
+                    onChanged: (v) => setDlg(() => includeSaves = v ?? false),
+                    title: const Text(
+                      '存档（saves，含个人隐私，谨慎分享）',
+                      style: TextStyle(fontSize: 12.5),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    isFullPack
+                        ? '完整包会自动排除日志、崩溃报告、截图、账号凭据与启动器私有配置。'
+                        : '产物为标准 mrpack，可被本工具 / HMCL / PCL 等启动器直接安装。',
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF888888)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('下一步'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    final safeName = versionFolderName(e).replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final out = await FilePicker.platform.saveFile(
+      dialogTitle: isFullPack ? '保存完整包（解压即玩）' : '保存整合包',
+      fileName: isFullPack ? '$safeName-完整包.zip' : '$safeName.mrpack',
+      type: FileType.custom,
+      allowedExtensions: isFullPack ? const ['zip'] : const ['mrpack', 'zip'],
+    );
+    if (out == null || out.isEmpty || !mounted) return;
+
+    // 进度弹窗：用 ValueNotifier 驱动，进度回调只更新数值。
+    final progress = ValueNotifier<String>('准备打包…');
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => PopScope(
+        canPop: false,
+        child: AlertDialog(
+          title: const Text('正在打包整合包', style: TextStyle(fontSize: 15)),
+          content: SizedBox(
+            width: 320,
+            child: ValueListenableBuilder<String>(
+              valueListenable: progress,
+              builder: (_, text, _) => Text(text, style: const TextStyle(fontSize: 12.5)),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 标准包要把加载器具体版本写进索引：写 '*' 时安装器无法定位版本，
+    // 本工具会直接抛「整合包需要 Minecraft *」，别的启动器也会装成空壳。
+    var loaderVersion = '';
+    if (!isFullPack) {
+      progress.value = '正在识别加载器版本…';
+      try {
+        final insts = await scanInstancesInIsolate(mcDir);
+        for (final i in insts) {
+          if (i.id == e.id) {
+            loaderVersion = i.loaderVersion;
+            break;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final res = isFullPack
+        ? await exportFullInstancePack(
+            instanceRoot: mcDir,
+            outputPath: out,
+            name: versionFolderName(e),
+            includeSaves: includeSaves,
+            readmeText:
+                'MC 模组工坊 · 完整整合包（解压即玩）\n'
+                '================================\n'
+                '实例：${versionFolderName(e)}\n'
+                'Minecraft ${e.mcVersion} · ${e.loader}\n\n'
+                '使用方法：\n'
+                '1. 把整个压缩包解压到任意目录（路径建议不含特殊符号）。\n'
+                '2. 用 PCL / HMCL / MC 模组工坊，把「游戏目录」指向解压出来的文件夹。\n'
+                '3. 直接启动即可，Mod 与配置都已就位。\n\n'
+                '说明：已自动排除日志、崩溃报告、截图、账号凭据与启动器私有配置。\n'
+                '${includeSaves ? '已包含存档（saves）。' : '未包含存档（saves）。'}',
+            progressCb: (done, total, phase) {
+              progress.value = '$phase（$done / $total）';
+            },
+          )
+        : await exportGameInstancePack(
+            modsDir: modsDir,
+            outputPath: out,
+            name: versionFolderName(e),
+            packVersion: '1.0.0',
+            mcVersion: e.mcVersion,
+            loader: e.loader,
+            loaderVersion: loaderVersion,
+            configDir: configDir,
+            resourcePacksDir: rpDir,
+            shaderPacksDir: spDir,
+            savesDir: savesDir,
+            options: InstancePackOptions(
+              includeConfig: includeConfig,
+              includeResourcePacks: includeRp,
+              includeShaderPacks: includeSp,
+              includeSaves: includeSaves,
+            ),
+            progressCb: (done, total, phase) {
+              progress.value = '$phase（$done / $total）';
+            },
+          );
+    progress.dispose();
+    if (mounted && Navigator.of(context).canPop()) {
+      Navigator.pop(context);
+    }
+    if (!mounted) return;
+    if (res.ok) {
+      widget.onLog('整合包已导出：$out（${res.message}）');
+      LauncherTabState._openPath(File(out).parent.path);
+    } else {
+      widget.onWarn(res.message);
+    }
+  }
+
   /// PCL 版本页「补全文件」入口：按文件列出缺失项，可全部补或单条重试。
   Future<void> _repairVersion(GameScanEntry e) async {
     final source = DownloadSource(

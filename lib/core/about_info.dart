@@ -14,7 +14,7 @@ const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
 const String kAppPositioning = '一个窗口，从装游戏到汉化好直接开玩';
 
 /// 最近一次发布/构建日期（随版本发布手动更新）。
-const String kLastUpdated = '2026-12-01';
+const String kLastUpdated = '2026-12-02';
 
 /// 借鉴业界汉化工具（AiNiee / Crowdin / Aaalice / Glowstone）的七项增强：
 /// 翻译记忆模糊匹配、翻译前预检、上下文提示词、校对反馈闭环、
@@ -39,6 +39,30 @@ class ChangeEntry {
 
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
+  ChangeEntry(
+    version: '1.7.2',
+    date: '2026-12-02',
+    notes:
+        '联机互通与实例打包：一键联机新增 U/ 通用房间码，与陶瓦（Terracotta）/ HMCL / PCL CE 双向互通，'
+        '开房同时生成 ET1. 工坊码与 U/ 通用码，内置 EasyTier 薄协议层对接通用联机中心；'
+        '新增「共享中继节点」可贡献中继端点，面板显示联机中心与通用协议。'
+        '版本管理右键新增「打包成整合包」，支持标准 mrpack（给其它启动器直接安装）与含 assets / libraries 的完整包（解压即玩）两种形态，'
+        '自动排除日志、截图与账号文件。修复 EasyTier 提权启动参数，真机创建房间不再因参数解析失败崩溃。',
+  ),
+  ChangeEntry(
+    version: '1.7.1',
+    date: '2026-12-02',
+    notes:
+        '整合包补下与 Mod 下载稳定性升级：CurseForge 直链改为公益镜像优先、镜像没同步新 Mod 时用内置公开 Key 自动回退官方 API，零配置即可拿到下载地址；解析失败时直接给出可点的 CurseForge 文件页链接。设置页 CF Key 改为锁定 + 编辑/确认/重置默认三按钮并独立成区，Mod 中心搜索与版本列表也接入同一回退。自动更新改用统一下载引擎，支持低速自动切源与断点续传。',
+  ),
+  ChangeEntry(
+    version: '1.7.0',
+    date: '2026-12-02',
+    notes:
+        '新增一键联机（虚拟局域网）：房主生成 ET1. 房间码发给好友，粘贴即可在同一虚拟局域网进世界。'
+        'EasyTier core/cli/虚拟网卡驱动全部内置安装包与便携版，首次联机无需联网下载；'
+        '房间码携带 Mod 指纹提醒配置差异，面板显示虚拟 IP、成员、直连/中继与延迟丢包。',
+  ),
   ChangeEntry(
     version: '1.6.9',
     date: '2026-12-01',

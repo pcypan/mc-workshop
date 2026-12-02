@@ -25,13 +25,20 @@ import '../core/modpack.dart'
         mrpackIndex,
         safeModpackTarget;
 import '../core/modpack_resources.dart'
-    show CfLinkCache, CfModLink, resolveCfModLink;
+    show
+        CfLinkCache,
+        CfModLink,
+        cfFilePageUrl,
+        currentCurseForgeApiKey,
+        resolveCfModLink,
+        resolveCfSlug;
 import 'download_manager.dart' show DownloadManager;
 import 'download_registry.dart' show DownloadItemStatus;
 import 'net_engine.dart';
 
 const _mrApi = 'https://api.modrinth.com/v2';
 const _cfApi = 'https://mod.mcimirror.top/curseforge/v1';
+const _cfOfficialApi = 'https://api.curseforge.com/v1';
 const _cfGameId = 432;
 
 const _ua = {
@@ -511,8 +518,8 @@ Future<List<CenterItem>> _cfSearch(
   if (cfCategory != null) params.add(('categoryId', '$cfCategory'));
   final lt = _cfLoader(loader);
   if (lt != null) params.add(('modLoaderType', '$lt'));
-  final url = '$_cfApi/mods/search?${params.map((p) => '${p.$1}=${Uri.encodeQueryComponent(p.$2)}').join('&')}';
-  final data = await _getJson(url);
+  final path = '/mods/search?${params.map((p) => '${p.$1}=${Uri.encodeQueryComponent(p.$2)}').join('&')}';
+  final data = await _getCfJson(path);
   final mods = data['data'];
   if (mods is! List) return const [];
   return mods.whereType<Map<String, dynamic>>().map((m) {
@@ -585,18 +592,26 @@ Future<List<CenterFile>> fetchCenterFiles(
     }).where((f) => f.name.isNotEmpty && f.url.isNotEmpty).toList();
   }
 
-  final data = await _getJson('$_cfApi/mods/${item.id}/files?pageSize=$limit');
+  final data = await _getCfJson('/mods/${item.id}/files?pageSize=$limit');
   final files = data['data'];
   if (files is! List) return const [];
-  return files.whereType<Map<String, dynamic>>().map((f) {
-    final url = f['downloadUrl'];
+  final projectId = int.tryParse(item.id);
+  final out = <CenterFile>[];
+  for (final f in files.whereType<Map<String, dynamic>>()) {
+    var url = f['downloadUrl'];
+    // 作者关闭第三方下载时 downloadUrl 为空，用统一解析兜底（同样走 Key 回退）。
+    final fileId = (f['id'] as num?)?.toInt() ?? 0;
+    if ((url is! String || url.isEmpty) && projectId != null && fileId > 0) {
+      final link = await resolveCfModLink(projectId, fileId);
+      if (link != null) url = link.url;
+    }
     final hashes = (f['hashes'] as List?) ?? const [];
     String? sha1;
     for (final h in hashes.whereType<Map<String, dynamic>>()) {
       final algo = (h['algo'] as num?)?.toInt() ?? 0;
       if (algo == 1) sha1 = h['value'] as String?;
     }
-    return CenterFile(
+    final file = CenterFile(
       name: '${f['fileName'] ?? ''}',
       url: url is String ? url : '',
       size: (f['fileLength'] as num?)?.toInt() ?? 0,
@@ -612,7 +627,9 @@ Future<List<CenterFile>> fetchCenterFiles(
           .toList(),
       loaders: const [],
     );
-  }).where((f) => f.name.isNotEmpty && f.url.isNotEmpty).toList();
+    if (file.name.isNotEmpty && file.url.isNotEmpty) out.add(file);
+  }
+  return out;
 }
 
 /// 从版本列表里挑最合适的一个：优先版本匹配 + loader 匹配 + release。
@@ -1161,8 +1178,12 @@ Future<(int, String)> _installCurseforgeBytes(
       if (d != null) {
         files.add(d);
       } else {
+        final slug = await resolveCfSlug(pid, cache: linkCache);
         parseMissing.add(
-          ModpackMissingFile('CurseForge #$label', '解析下载地址失败（已重试）'),
+          ModpackMissingFile(
+            'CurseForge #$label',
+            '解析下载地址失败（已重试）→ ${cfFilePageUrl(pid, fid, slug: slug)}',
+          ),
         );
       }
     }
@@ -1293,6 +1314,39 @@ Future<dynamic> _getJson(String url) async {
       throw Exception('HTTP ${r.statusCode}：$url');
     }
     return jsonDecode(utf8.decode(r.bodyBytes));
+  } finally {
+    client.close();
+  }
+}
+
+/// CurseForge 元数据：公益镜像优先（免 Key），失败/无数据带 Key 回退官方 API。
+/// 与 [resolveCfModLink] 共用设置页注入的 Key，零配置时用内置公开 Key。
+Future<dynamic> _getCfJson(String path) async {
+  final key = currentCurseForgeApiKey();
+  final client = newHttpClient();
+  try {
+    final mirror = await client
+        .get(Uri.parse('$_cfApi$path'), headers: _ua)
+        .timeout(const Duration(seconds: 30));
+    if (mirror.statusCode == 200) {
+      final decoded = jsonDecode(utf8.decode(mirror.bodyBytes));
+      final data = decoded is Map ? decoded['data'] : null;
+      if (data is List && data.isNotEmpty) return decoded;
+    }
+
+    if (key.isEmpty) {
+      throw Exception('CurseForge 镜像无数据且未配置 API Key');
+    }
+    final official = await client
+        .get(
+      Uri.parse('$_cfOfficialApi$path'),
+      headers: {..._ua, 'x-api-key': key},
+    )
+        .timeout(const Duration(seconds: 30));
+    if (official.statusCode != 200) {
+      throw Exception('CurseForge 官方 API HTTP ${official.statusCode}');
+    }
+    return jsonDecode(utf8.decode(official.bodyBytes));
   } finally {
     client.close();
   }

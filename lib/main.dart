@@ -13,6 +13,7 @@ import 'core/api_key_store.dart';
 import 'core/app_config.dart';
 import 'core/diagnostics/crash_logger.dart';
 import 'core/instance_guard.dart';
+import 'core/modpack_resources.dart' show configureCurseForgeApiKey;
 import 'core/glossary.dart' show kBuiltinEffectiveGlossaryCount;
 import 'core/one_click_flow.dart';
 import 'core/backup/snapshot_manager.dart';
@@ -240,6 +241,8 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
       }
     }
     _startupWarnings.addAll(pendingWarnings);
+    // CF Key 独立于翻译凭据库，配置后即可在镜像未同步时回退官方 API。
+    configureCurseForgeApiKey(cfg.curseforgeApiKey);
     if (mounted) setState(() => _cfg = cfg);
     // 启动时静默回收超额的历史备份（滚动快照/修复备份/配置备份）。
     // 幂等且失败不影响启动；用户也可在设置页手动预览/清理。

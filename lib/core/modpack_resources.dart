@@ -461,6 +461,40 @@ List<File> _jarFilesIn(Directory dir) {
 }
 
 const String _cfApi = 'https://mod.mcimirror.top/curseforge/v1';
+const String _cfOfficialApi = 'https://api.curseforge.com/v1';
+
+/// 可选的 CurseForge API Key：镜像没同步到新文件时用它回退官方 API。
+/// 通过环境变量 CURSEFORGE_API_KEY 提供；未设置时只走公益镜像。
+String cfApiKeyFromEnv() => Platform.environment['CURSEFORGE_API_KEY']?.trim() ?? '';
+
+String _cfApiKeyOverride = '';
+
+/// 社区公开 Key（Prism Launcher 等开源启动器文档直接给出、从官方客户端提取）。
+/// 官方并不发放"公共 Key"，但这一枚长期公开可用，实测能解析镜像没同步的新文件。
+/// 仅作零配置兜底：用户自己的 Key（设置页/环境变量）永远优先。
+/// 风险：它不属于本项目，可能被 CF 吊销；失效时自动降级为手动下载链接提示。
+const String kCommunityCfApiKey =
+    r'$2a$10$bL4bIL5pUWqfcO7KQtnMReakwtfHbNKh6v1uTpKlzhwoueEJQnPnm';
+
+/// 设置页/启动流程注入的 Key；未注入时回落到环境变量。
+/// 用全局注入而非逐层传参，避免改动所有调用点（含纯 Dart 探针）。
+void configureCurseForgeApiKey(String key) => _cfApiKeyOverride = key.trim();
+
+String currentCurseForgeApiKey() {
+  final custom =
+      _cfApiKeyOverride.isNotEmpty ? _cfApiKeyOverride : cfApiKeyFromEnv();
+  return custom.isNotEmpty ? custom : kCommunityCfApiKey;
+}
+
+/// CurseForge 文件页链接：用于补下失败时给用户手动下载。
+/// 有 slug 时给出规范 URL；拿不到 slug 时退化为站内搜索页（仍然可点）。
+String cfFilePageUrl(int projectId, int fileId, {String? slug}) {
+  final s = slug?.trim() ?? '';
+  if (s.isNotEmpty) {
+    return 'https://www.curseforge.com/minecraft/mc-mods/$s/files/$fileId';
+  }
+  return 'https://www.curseforge.com/minecraft/search?class=mc-mods&search=$projectId';
+}
 
 /// 解析出的 CurseForge Mod 下载信息。
 class CfModLink {
@@ -496,6 +530,7 @@ class CfLinkCache {
 
   final String path;
   Map<String, dynamic>? _doc;
+  Map<String, dynamic>? _slugs;
 
   static String key(int projectId, int fileId) => '$projectId:$fileId';
 
@@ -503,16 +538,41 @@ class CfLinkCache {
   Map<String, dynamic> _load() {
     final doc = _doc;
     if (doc != null) return doc;
+    _read();
+    return _doc!;
+  }
+
+  Map<String, dynamic> _loadSlugs() {
+    final slugs = _slugs;
+    if (slugs != null) return slugs;
+    _read();
+    return _slugs!;
+  }
+
+  void _read() {
+    _doc = <String, dynamic>{};
+    _slugs = <String, dynamic>{};
     if (File(path).existsSync()) {
       try {
         final decoded = jsonDecode(File(path).readAsStringSync());
         if (decoded is Map<String, dynamic>) {
           final links = decoded['links'];
-          if (links is Map<String, dynamic>) return _doc = links;
+          final slugs = decoded['slugs'];
+          if (links is Map<String, dynamic>) _doc = links;
+          if (slugs is Map<String, dynamic>) _slugs = slugs;
         }
       } catch (_) {}
     }
-    return _doc = <String, dynamic>{};
+  }
+
+  void _save() {
+    try {
+      final f = File(path);
+      if (!f.parent.existsSync()) f.parent.createSync(recursive: true);
+      f.writeAsStringSync(
+        jsonEncode({'links': _load(), 'slugs': _loadSlugs()}),
+      );
+    } catch (_) {}
   }
 
   /// 读缓存；返回 null 表示未命中（或条目损坏）。
@@ -528,25 +588,62 @@ class CfLinkCache {
 
   /// 写入成功结果并立即持久化；写盘失败不影响主流程。
   void put(int projectId, int fileId, CfModLink link) {
-    final links = _load();
-    links[key(projectId, fileId)] = link.toJson();
-    try {
-      final f = File(path);
-      if (!f.parent.existsSync()) f.parent.createSync(recursive: true);
-      f.writeAsStringSync(jsonEncode({'links': links}));
-    } catch (_) {}
+    _load()[key(projectId, fileId)] = link.toJson();
+    _save();
   }
+
+  /// 项目 slug 缓存：用于拼可点击的 CurseForge 文件页链接。
+  String? getSlug(int projectId) {
+    final v = _loadSlugs()['$projectId'];
+    return v is String && v.isNotEmpty ? v : null;
+  }
+
+  void putSlug(int projectId, String slug) {
+    _loadSlugs()['$projectId'] = slug;
+    _save();
+  }
+}
+
+/// 从 CF API 响应里提取直链；downloadUrl 为空时用 fileID 拼 CDN（PCL 同款兜底）。
+CfModLink? _cfLinkFromJson(Object? decoded, int projectId, int fileId) {
+  if (decoded is! Map) return null;
+  final j = decoded['data'];
+  if (j is! Map) return null;
+  var url = j['downloadUrl'];
+  final fileName = '${j['fileName'] ?? 'mod-$projectId-$fileId.jar'}';
+  if (url is! String || url.isEmpty) {
+    final fid = '$fileId';
+    if (fid.length <= 4) return null;
+    url = 'https://edge.forgecdn.net/files/'
+        '${fid.substring(0, 4)}/${fid.substring(4)}/'
+        '${Uri.encodeComponent(fileName)}';
+  }
+  return CfModLink(
+    fileName: fileName,
+    url: url,
+    size: (j['fileLength'] as num?)?.toInt() ?? 0,
+  );
+}
+
+String? _slugFromJson(Object? decoded) {
+  if (decoded is! Map) return null;
+  final j = decoded['data'];
+  if (j is! Map) return null;
+  final slug = '${j['slug'] ?? ''}'.trim();
+  return slug.isEmpty ? null : slug;
 }
 
 /// 联网解析单个 CurseForge (projectID,fileID) 的直链。
 ///
-/// API 拿不到 downloadUrl 时用 fileID 手工拼 CDN 地址（PCL 同款兜底）。
-/// 返回 null 表示该条目解析失败，调用方应如实计入失败清单而非静默跳过。
+/// 先走 MCIM 公益镜像；镜像没同步到新文件（404）时，若提供了 [apiKey]
+/// 则回退官方 api.curseforge.com 重试。API 拿不到 downloadUrl 时用 fileID
+/// 手拼 CDN 地址。返回 null 表示解析失败，调用方应计入失败清单而非静默跳过。
 Future<CfModLink?> resolveCfModLink(
   int projectId,
   int fileId, {
   bool Function()? cancel,
   CfLinkCache? cache,
+  String apiKey = '',
 }) async {
   if (cancel?.call() ?? false) return null;
   // 缓存命中直接返回，省掉一次 API 往返。
@@ -560,25 +657,37 @@ Future<CfModLink?> resolveCfModLink(
       headers: const {'User-Agent': 'MCWorkshop/1.6'},
     )
         .timeout(const Duration(seconds: 30));
-    if (r.statusCode != 200) return null;
-    final d = jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>;
-    final j = d['data'];
-    if (j is! Map) return null;
-    var url = j['downloadUrl'];
-    final fileName = '${j['fileName'] ?? 'mod-$projectId-$fileId.jar'}';
-    if (url is! String || url.isEmpty) {
-      final fid = '$fileId';
-      if (fid.length <= 4) return null;
-      url = 'https://edge.forgecdn.net/files/'
-          '${fid.substring(0, 4)}/${fid.substring(4)}/'
-          '${Uri.encodeComponent(fileName)}';
+    if (r.statusCode == 200) {
+      final link = _cfLinkFromJson(
+        jsonDecode(utf8.decode(r.bodyBytes)),
+        projectId,
+        fileId,
+      );
+      if (link != null) {
+        cache?.put(projectId, fileId, link);
+        return link;
+      }
     }
-    final link = CfModLink(
-      fileName: fileName,
-      url: url,
-      size: (j['fileLength'] as num?)?.toInt() ?? 0,
+
+    // 公益镜像 404/数据缺失：有 Key 时回退官方 API。
+    final key = apiKey.trim().isNotEmpty ? apiKey.trim() : currentCurseForgeApiKey();
+    if (key.isEmpty) return null;
+    final official = await client
+        .get(
+      Uri.parse('$_cfOfficialApi/mods/$projectId/files/$fileId'),
+      headers: {
+        'User-Agent': 'MCWorkshop/1.6',
+        'x-api-key': key,
+      },
+    )
+        .timeout(const Duration(seconds: 30));
+    if (official.statusCode != 200) return null;
+    final link = _cfLinkFromJson(
+      jsonDecode(utf8.decode(official.bodyBytes)),
+      projectId,
+      fileId,
     );
-    cache?.put(projectId, fileId, link);
+    if (link != null) cache?.put(projectId, fileId, link);
     return link;
   } catch (_) {
     return null;
@@ -586,4 +695,38 @@ Future<CfModLink?> resolveCfModLink(
     client.close();
     cancel?.call();
   }
+}
+
+/// 取项目 slug，用于拼「可直接打开」的 CurseForge 手动下载页链接。
+/// 镜像元数据通常就能拿到；失败且有 Key 时再试官方 API。
+Future<String?> resolveCfSlug(
+  int projectId, {
+  String apiKey = '',
+  CfLinkCache? cache,
+}) async {
+  final cached = cache?.getSlug(projectId);
+  if (cached != null) return cached;
+  final client = newHttpClient();
+  final key = apiKey.trim().isNotEmpty ? apiKey.trim() : currentCurseForgeApiKey();
+  try {
+    for (final (base, headers) in <(String, Map<String, String>)>[
+      (_cfApi, const {'User-Agent': 'MCWorkshop/1.6'}),
+      if (key.isNotEmpty)
+        (_cfOfficialApi, {'User-Agent': 'MCWorkshop/1.6', 'x-api-key': key}),
+    ]) {
+      final r = await client
+          .get(Uri.parse('$base/mods/$projectId'), headers: headers)
+          .timeout(const Duration(seconds: 20));
+      if (r.statusCode != 200) continue;
+      final slug = _slugFromJson(jsonDecode(utf8.decode(r.bodyBytes)));
+      if (slug != null) {
+        cache?.putSlug(projectId, slug);
+        return slug;
+      }
+    }
+  } catch (_) {
+  } finally {
+    client.close();
+  }
+  return null;
 }

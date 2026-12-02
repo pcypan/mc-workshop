@@ -1,8 +1,9 @@
-/// 下载中心：Modrinth / CurseForge 搜索与下载。
+/// 下载中心：Modrinth 搜索与通用文件下载。
 ///
+/// CurseForge 的搜索/直链解析已统一到 core/modpack_resources.dart
+/// （镜像 + 内置公开 Key 回退）与 launcher/mod_center.dart。
 /// 移植自 Python 版 mc_localizer_core.py 的 modrinth_search /
-/// modrinth_resolve_download / curseforge_search /
-/// curseforge_resolve_download / download_file。
+/// modrinth_resolve_download / download_file。
 library;
 
 import 'dart:convert';
@@ -13,9 +14,6 @@ import 'package:http/http.dart' as http;
 import 'http_client.dart' show newHttpClient;
 
 const String modrinthApi = 'https://api.modrinth.com/v2';
-const String curseforgeApi = 'https://api.curseforge.com/v1';
-const int curseforgeGameId = 432; // Minecraft
-const int curseforgeClassMod = 6; // Mods
 
 /// 校验下载落点确实位于 [rootDir] 之内。
 ///
@@ -72,13 +70,6 @@ const Map<String, String> loaderModrinth = {
   'Fabric': 'fabric',
   'NeoForge': 'neoforge',
   'Quilt': 'quilt',
-};
-
-const Map<String, int> loaderCurseforge = {
-  'Forge': 1,
-  'Fabric': 4,
-  'Quilt': 5,
-  'NeoForge': 6,
 };
 
 const List<String> commonMcVersions = [
@@ -333,98 +324,3 @@ Future<(String?, String?)> modrinthResolveDownload(
   return (null, null);
 }
 
-/// CurseForge 搜索，需 API key。
-Future<List<ModSearchResult>> curseforgeSearch(
-  String apiKey, {
-  String query = '',
-  String gameVersion = '',
-  String loader = '',
-  int limit = 25,
-}) async {
-  if (apiKey.isEmpty) {
-    throw Exception(
-      'CurseForge 需要 API Key（免费申请）：https://console.curseforge.com/ '
-      '——也可不填，只用 Modrinth 源。',
-    );
-  }
-  final params = <(String, String)>[
-    ('gameId', '$curseforgeGameId'),
-    ('classId', '$curseforgeClassMod'),
-    ('pageSize', '$limit'),
-    ('sortField', '2'),
-    ('sortOrder', 'desc'),
-  ];
-  if (query.isNotEmpty) params.add(('searchFilter', query));
-  if (gameVersion.isNotEmpty) params.add(('gameVersion', gameVersion));
-  final lt = loaderCurseforge[loader];
-  if (lt != null) params.add(('modLoaderType', '$lt'));
-  final qs = params
-      .map((p) => '${p.$1}=${Uri.encodeQueryComponent(p.$2)}')
-      .join('&');
-  final url = '$curseforgeApi/mods/search?$qs';
-  final data = await _httpJson(
-    url,
-    headers: {'x-api-key': apiKey},
-  ) as Map<String, dynamic>;
-  final mods = data['data'] as List? ?? [];
-  return mods.whereType<Map<String, dynamic>>().map((m) {
-    final links = m['links'];
-    return ModSearchResult(
-      source: 'curseforge',
-      projectId: '${m['id'] ?? ''}',
-      title: m['name'] as String? ?? '',
-      description: ((m['summary'] as String?) ?? '').substring(
-        0,
-        ((m['summary'] as String?) ?? '').length > 200
-            ? 200
-            : ((m['summary'] as String?) ?? '').length,
-      ),
-      downloads: m['downloadCount'] as int? ?? 0,
-      pageUrl: (links is Map && links['websiteUrl'] != null)
-          ? '${links['websiteUrl']}'
-          : '',
-      raw: m,
-    );
-  }).toList();
-}
-
-/// 从 CurseForge mod 数据里找匹配版本的文件，返回 (url, filename)。
-Future<(String?, String?)> curseforgeResolveDownload(
-  String apiKey,
-  ModSearchResult mod, {
-  String gameVersion = '',
-  String loader = '',
-}) async {
-  final raw = mod.raw;
-  final files = raw['gameVersionLatestFiles'] as List? ?? [];
-  Map<String, dynamic>? candidate;
-  for (final f in files.whereType<Map<String, dynamic>>()) {
-    final gv = '${f['gameVersion'] ?? ''}';
-    final ml = '${f['modLoader'] ?? ''}';
-    final okG = gameVersion.isEmpty || gv == gameVersion;
-    final okL = loader.isEmpty || ml == loader;
-    if (okG && okL) {
-      candidate = f;
-      break;
-    }
-  }
-  if (candidate == null && files.isNotEmpty) {
-    for (final f in files.whereType<Map<String, dynamic>>()) {
-      final ml = '${f['modLoader'] ?? ''}';
-      if (loader.isEmpty || ml == loader) {
-        candidate = f;
-        break;
-      }
-    }
-  }
-  if (candidate == null) return (null, null);
-  final id = candidate['id'];
-  if (id == null) return (null, null);
-  // 拼直链：CurseForge 文件需要 curl 下载，直接给官网页面 URL
-  final projectId = mod.projectId;
-  if (projectId.isEmpty) return (null, null);
-  final pageUrl =
-      'https://www.curseforge.com/minecraft/mc-mods/$projectId'
-      '/files/${candidate['fileDate'] ?? id}';
-  return (pageUrl, '${candidate['fileName'] ?? ''}');
-}

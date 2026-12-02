@@ -3,7 +3,7 @@
 ; 注意: 只包含中文语言（本机无 English.isl）
 
 #define MyAppName "MC 模组工坊"
-#define MyAppVersion "1.6.11"
+#define MyAppVersion "1.7.2"
 #define MyAppPublisher "MC 模组工坊"
 #define MyAppExeName "mc_localizer_flutter.exe"
 ; 合法 GUID（豆包 C2：旧值含非 hex 字符且末段 13 位，无法被系统识别）
@@ -67,6 +67,8 @@ Source: "build\windows\x64\runner\Release\{#MyAppExeName}"; DestDir: "{app}"; Fl
 ; 通配收全所有插件 DLL（desktop_drop 等），避免新增插件时漏打
 Source: "build\windows\x64\runner\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "build\windows\x64\runner\Release\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 一键联机组件（EasyTier core/cli/虚拟网卡驱动）内置：首次联机不再联网下载
+Source: "components\easytier\*"; DestDir: "{app}\easytier"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

@@ -1,0 +1,9 @@
+name: type_text
+version: "1.0"
+description: "键入文本"
+steps:
+  - backend: visual_anchor
+    action: type_text
+    params:
+      text: "Steve"
+      interval_ms: 30

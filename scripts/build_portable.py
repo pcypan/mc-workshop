@@ -55,7 +55,8 @@ userdata\\config.json 是便携模式的触发标记，请勿删除；删掉后�
 2. 若原来用的是安装版，可把旧数据目录里的 config.json / glossary.json /
    launcher.json / translation_memory.json / stats.json 拷进本文件夹 userdata\\，
    即可接着用原来的词库和设置（拷入前先关闭程序）。
-3. Java / 游戏目录路径若与原机不同，到设置页重新扫描或指定即可。
+3. 一键联机所需的 EasyTier 组件已内置在 easytier\\ 目录，首次联机无需下载。
+4. Java / 游戏目录路径若与原机不同，到设置页重新扫描或指定即可。
 
 【升级】
 下载新版便携包解压到新文件夹，再把旧 userdata\\ 里的上述 json 拷过去即可。
@@ -136,6 +137,16 @@ def stage(staging: Path):
     if data_dst.exists():
         shutil.rmtree(data_dst)
     shutil.copytree(data_src, data_dst)
+
+    # 一键联机内置组件：与 exe 同级，安装版/便携版共用同一份目录结构。
+    components_src = ROOT / "components" / "easytier"
+    if not components_src.is_dir():
+        raise RuntimeError(f"内置联机组件缺失: {components_src}")
+    components_dst = staging / "easytier"
+    if components_dst.exists():
+        shutil.rmtree(components_dst)
+    shutil.copytree(components_src, components_dst)
+    print(f"+ 内置联机组件: {components_dst}")
 
     userdata = staging / "userdata"
     userdata.mkdir(exist_ok=True)

@@ -1,0 +1,10 @@
+name: click_nav_modpack
+version: "1.0"
+description: "点击 UI 模板 nav_modpack"
+steps:
+  - backend: visual_anchor
+    action: click_image
+    params:
+      template: "E:\\mc_localizer_flutter\\tool\\cli-anything-mcworkshop\\macros\\templates\\nav_modpack.png"
+      confidence: 0.85
+      timeout_ms: 8000

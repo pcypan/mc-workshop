@@ -54,6 +54,8 @@ glossary.snap.*.json
 /Output/
 *.exe
 *.zip
+# 一键联机内置组件：随安装包/便携版分发，必须随源码入库；不同版本目录并存保留
+!/components/easytier/**/*.exe
 /scripts/__pycache__/
 **/__pycache__/
 
@@ -71,3 +73,7 @@ glossary.snap.*.json
 
 # 内置词库数据本体是 assets/cfpa_builtin_glossary.json，需随源码提交；
 # lib/core/cfpa_builtin_glossary.dart 只是运行时加载的薄封装，同样正常提交。
+
+# Python 打包元数据与虚拟环境
+tool/**/*.egg-info/
+tool/**/.venv*/

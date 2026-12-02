@@ -790,9 +790,13 @@ class _ModpackTabState extends State<ModpackTab> {
           );
           if (link == null) {
             unresolved++;
-            final label = m.projectId > 0
+            var label = m.projectId > 0
                 ? '${m.label}（CF #${m.projectId}/${m.fileId}）'
                 : m.label;
+            if (m.projectId > 0) {
+              final slug = await resolveCfSlug(m.projectId, cache: cfCache);
+              label = '$label → ${cfFilePageUrl(m.projectId, m.fileId, slug: slug)}';
+            }
             if (!_modFetchFailures.contains(label)) {
               _modFetchFailures.add(label);
             }

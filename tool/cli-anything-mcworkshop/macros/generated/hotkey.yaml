@@ -1,0 +1,8 @@
+name: hotkey
+version: "1.0"
+description: "发送快捷键"
+steps:
+  - backend: visual_anchor
+    action: hotkey
+    params:
+      keys: "ctrl+a"

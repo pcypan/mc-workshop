@@ -1,9 +1,9 @@
 {
-  "version": "1.6.11",
+  "version": "1.7.2",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.6.11：整合包下载与安装稳定性升级。下载引擎新增低速自动切源：单个源超过 10 秒宽限期后平均速度低于 20KB/s（文件大于 1MB）自动切换下一个镜像，用户开启全局限速时自动禁用，与原有 30 秒响应体停滞切源、多源回退、BMCLAPI 403 熔断形成完整保护链。CurseForge 直链解析改为汉化与安装共用同一份本地缓存（dataDir/cf_link_cache.json），同一 (projectID,fileID) 只查一次 API，重复汉化/安装不再逐个查询。按 PCL 语义补齐整合包流程：清单里 required=false / client=optional 的 Mod 默认不装、交用户勾选；解析或下载失败明确列出具体 Mod 并提供重试入口，不再只留静默计数。新增「仅补下（不安装）」→「继续安装（复用已补下文件）」两段式流程，下载中断后重跑靠哈希校验跳过已完成文件，不必从头下载 600MB；游戏中心与资源获取页都提供可选 Mod 开关。全量 1725/1725 测试通过。",
-  "sha256": "722b7bf42f3d4409b4f6184d72a5fc31463597b0e6255589c104c9ee9dca1980",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.6.11/MCWorkshop_Setup_v1.6.11.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.6.11/MCWorkshop_Setup_v1.6.11.exe"
+  "notes": "v1.7.2：一键联机新增 U/ 通用房间码，与陶瓦（Terracotta）/ HMCL / PCL CE 双向互通，开房同时生成 ET1. 与 U/ 双码，内置薄协议层对接通用联机中心；新增共享中继节点可贡献中继端点。版本管理右键新增「打包成整合包」，支持标准 mrpack 与含 assets/libraries 的完整包两种形态，解压即玩或直接给其它启动器安装。修复 EasyTier 提权启动参数导致的房间创建崩溃。全量 1795 项测试通过。",
+  "sha256": "fa2df51a19ef60af510a12908cf1c0fbf134f68ba715c6ae0d8f6c0cf8d78da0",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.2/MCWorkshop_Setup_v1.7.2.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.2/MCWorkshop_Setup_v1.7.2.exe"
 }

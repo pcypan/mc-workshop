@@ -1,0 +1,10 @@
+name: click_btn_create_room
+version: "1.0"
+description: "点击 UI 模板 btn_create_room"
+steps:
+  - backend: visual_anchor
+    action: click_image
+    params:
+      template: "E:\\mc_localizer_flutter\\tool\\cli-anything-mcworkshop\\macros\\templates\\btn_create_room.png"
+      confidence: 0.8
+      timeout_ms: 8000

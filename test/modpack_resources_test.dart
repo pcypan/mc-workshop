@@ -8,7 +8,8 @@ import 'package:archive/archive.dart';
 import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
-import 'package:mc_localizer_flutter/core/http_client.dart';
+import 'package:mc_localizer_flutter/core/http_client.dart'
+    show resetHttpClientFactory, setHttpClientFactoryForTesting;
 import 'package:mc_localizer_flutter/core/modpack.dart';
 import 'package:mc_localizer_flutter/core/modpack_resources.dart';
 
@@ -362,6 +363,11 @@ void main() {
   });
 
   group('CurseForge 直链解析', () {
+    tearDown(() {
+      resetHttpClientFactory();
+      configureCurseForgeApiKey('');
+    });
+
     test('API 返回 downloadUrl 时直接用', () async {
       setHttpClientFactoryForTesting(() => _FakeClient((req) => http.Response(
             jsonEncode({
@@ -396,6 +402,100 @@ void main() {
       setHttpClientFactoryForTesting(
           () => _FakeClient((req) => http.Response('oops', 500)));
       expect(await resolveCfModLink(1, 2), isNull);
+    });
+
+    test('镜像 404 时用官方 API + Key 回退成功', () async {
+      final seen = <String>[];
+      setHttpClientFactoryForTesting(() => _FakeClient((req) {
+        final url = req.url.toString();
+        seen.add(url);
+        if (url.contains('mod.mcimirror.top')) {
+          return http.Response('file not found', 404);
+        }
+        expect(req.headers['x-api-key'], 'test-cf-key');
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'downloadUrl': 'https://edge.forgecdn.net/files/7125/700/x.jar',
+              'fileName': 'x.jar',
+              'fileLength': 42,
+            },
+          }),
+          200,
+        );
+      }));
+      final link = await resolveCfModLink(915201, 7125700, apiKey: 'test-cf-key');
+      expect(link, isNotNull);
+      expect(link!.url, contains('7125/700'));
+      expect(seen, hasLength(2));
+      expect(seen[1], contains('api.curseforge.com'));
+    });
+
+    test('未配置 Key 时用社区公开 Key 回退官方 API', () async {
+      final seen = <String>[];
+      configureCurseForgeApiKey('');
+      setHttpClientFactoryForTesting(() => _FakeClient((req) {
+        final url = req.url.toString();
+        seen.add(url);
+        if (url.contains('mod.mcimirror.top')) {
+          return http.Response('file not found', 404);
+        }
+        expect(req.headers['x-api-key'], kCommunityCfApiKey);
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'downloadUrl': 'https://edge.forgecdn.net/files/1/2/fallback.jar',
+              'fileName': 'fallback.jar',
+              'fileLength': 7,
+            },
+          }),
+          200,
+        );
+      }));
+      final link = await resolveCfModLink(1, 2);
+      expect(link, isNotNull);
+      expect(link!.url, contains('fallback.jar'));
+      expect(seen, hasLength(2));
+    });
+
+    test('用户配置的 Key 优先于社区 Key', () async {
+      configureCurseForgeApiKey('my-own-key');
+      setHttpClientFactoryForTesting(() => _FakeClient((req) {
+        if (req.url.toString().contains('mod.mcimirror.top')) {
+          return http.Response('file not found', 404);
+        }
+        expect(req.headers['x-api-key'], 'my-own-key');
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'downloadUrl': 'https://edge.forgecdn.net/files/3/4/own.jar',
+              'fileName': 'own.jar',
+            },
+          }),
+          200,
+        );
+      }));
+      expect(await resolveCfModLink(3, 4), isNotNull);
+      configureCurseForgeApiKey('');
+    });
+
+    test('resolveCfSlug 取 slug 并生成可点的手动下载页', () async {
+      setHttpClientFactoryForTesting(() => _FakeClient((req) => http.Response(
+            jsonEncode({'data': {'slug': 'epic-fight-indestructible'}}),
+            200,
+          )));
+      final dir = _tmp();
+      final cache = CfLinkCache('${dir.path}${Platform.pathSeparator}cf.json');
+      final slug = await resolveCfSlug(915201, cache: cache);
+      expect(slug, 'epic-fight-indestructible');
+      expect(cache.getSlug(915201), 'epic-fight-indestructible');
+      expect(
+        cfFilePageUrl(915201, 7125700, slug: slug),
+        'https://www.curseforge.com/minecraft/mc-mods/'
+        'epic-fight-indestructible/files/7125700',
+      );
+      expect(cfFilePageUrl(915201, 7125700), contains('search=915201'));
+      dir.deleteSync(recursive: true);
     });
   });
 }

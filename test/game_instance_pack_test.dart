@@ -1,0 +1,405 @@
+/// 游戏实例 → 整合包导出回归测试（纯 Dart，用临时目录）。
+library;
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/game_instance_pack.dart';
+import 'package:mc_localizer_flutter/core/modpack.dart' show mrpackIndex;
+import 'package:mc_localizer_flutter/core/modpack_share.dart'
+    show ShareManifest, shareManifestName;
+import 'package:mc_localizer_flutter/launcher/instance.dart'
+    show resourceDirForId, resourceDirForPacking;
+
+void main() {
+  late Directory tmp;
+  late String modsDir;
+  late String outPath;
+
+  setUp(() {
+    tmp = Directory.systemTemp.createTempSync('instance_pack_test');
+    modsDir = '${tmp.path}${Platform.pathSeparator}mods';
+    Directory(modsDir).createSync(recursive: true);
+    File('$modsDir${Platform.pathSeparator}jei.jar')
+        .writeAsBytesSync(List<int>.filled(100, 1));
+    outPath = '${tmp.path}${Platform.pathSeparator}out.mrpack';
+  });
+
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } catch (_) {}
+  });
+
+  Future<InstancePackResult> pack({
+    String configDir = '',
+    String resourcePacksDir = '',
+    String shaderPacksDir = '',
+    String savesDir = '',
+    InstancePackOptions options = const InstancePackOptions(),
+  }) =>
+      exportGameInstancePack(
+        modsDir: modsDir,
+        outputPath: outPath,
+        name: '测试实例',
+        packVersion: '1.0.0',
+        mcVersion: '1.20.1',
+        loader: 'neoforge',
+        configDir: configDir,
+        resourcePacksDir: resourcePacksDir,
+        shaderPacksDir: shaderPacksDir,
+        savesDir: savesDir,
+        options: options,
+      );
+
+  Map<String, dynamic> readIndex() {
+    final archive = ZipDecoder().decodeBytes(File(outPath).readAsBytesSync());
+    final entry = archive.files.firstWhere((f) => f.name == mrpackIndex);
+    return jsonDecode(utf8.decode(entry.content as List<int>))
+        as Map<String, dynamic>;
+  }
+
+  Set<String> zipNames() => ZipDecoder()
+      .decodeBytes(File(outPath).readAsBytesSync())
+      .files
+      .map((f) => f.name)
+      .toSet();
+
+  test('空 mods 目录 / 不存在目录报错', () async {
+    final missing = await exportGameInstancePack(
+      modsDir: '${tmp.path}${Platform.pathSeparator}nope',
+      outputPath: outPath,
+      name: 'x',
+      packVersion: '1',
+      mcVersion: '1.20.1',
+      loader: 'forge',
+    );
+    expect(missing.ok, isFalse);
+    expect(missing.message, contains('找不到 mods'));
+
+    final empty = Directory('${tmp.path}${Platform.pathSeparator}empty')
+      ..createSync();
+    final e = await exportGameInstancePack(
+      modsDir: empty.path,
+      outputPath: outPath,
+      name: 'x',
+      packVersion: '1',
+      mcVersion: '1.20.1',
+      loader: 'forge',
+    );
+    expect(e.ok, isFalse);
+    expect(e.message, contains('没有可导出的'));
+  });
+
+  test('生成标准 mrpack：索引 / 私有清单 / overrides mods', () async {
+    final r = await pack();
+    expect(r.ok, isTrue, reason: r.message);
+    expect(r.modCount, 1);
+    expect(File(outPath).existsSync(), isTrue);
+
+    final names = zipNames();
+    expect(names, contains(mrpackIndex));
+    expect(names, contains(shareManifestName));
+    expect(names, contains('overrides/mods/jei.jar'));
+
+    final idx = readIndex();
+    expect(idx['formatVersion'], 1);
+    expect(idx['game'], 'minecraft');
+    expect(idx['name'], '测试实例');
+    expect(idx['versionId'], '1.0.0');
+    expect((idx['files'] as List).isEmpty, isTrue);
+    final deps = idx['dependencies'] as Map<String, dynamic>;
+    // 必须写真实 MC 版本：写成 '*' 会让安装器无法定位版本（本工具会直接抛错）。
+    expect(deps['minecraft'], '1.20.1');
+    // 未提供 loaderVersion 时不写 loader 键，避免写一个查不到的版本号。
+    expect(deps.containsKey('neoforge'), isFalse);
+    expect(deps.containsKey('forge'), isFalse);
+  });
+
+  test('dependencies 写入真实 MC 版本与加载器版本', () async {
+    final r = await exportGameInstancePack(
+      modsDir: modsDir,
+      outputPath: outPath,
+      name: 'x',
+      packVersion: '1',
+      mcVersion: '1.21.1',
+      loader: 'NeoForge',
+      loaderVersion: '21.1.19',
+    );
+    expect(r.ok, isTrue, reason: r.message);
+    final deps = readIndex()['dependencies'] as Map<String, dynamic>;
+    expect(deps['minecraft'], '1.21.1');
+    expect(deps['neoforge'], '21.1.19');
+  });
+
+  test('loader 映射：forge / fabric / quilt / vanilla', () async {
+    for (final entry in {
+      'forge': 'forge',
+      'fabric': 'fabric-loader',
+      'quilt': 'quilt-loader',
+      'vanilla': null,
+    }.entries) {
+      final r = await exportGameInstancePack(
+        modsDir: modsDir,
+        outputPath: outPath,
+        name: 'x',
+        packVersion: '1',
+        mcVersion: '1.20.1',
+        loader: entry.key,
+      );
+      expect(r.ok, isTrue, reason: r.message);
+      final deps = readIndex()['dependencies'] as Map<String, dynamic>;
+      expect(deps['minecraft'], '1.20.1');
+      if (entry.value == null) {
+        expect(deps.length, 1); // 只有 minecraft
+      } else {
+        // 没传 loaderVersion 时不写该键（写 '*' 反而会让安装器找不到版本）。
+        expect(deps.containsKey(entry.value), isFalse);
+      }
+    }
+  });
+
+  test('可选目录按开关包含，默认不带存档', () async {
+    final cfg = '${tmp.path}${Platform.pathSeparator}config'
+        '${Platform.pathSeparator}options.txt';
+    File(cfg).createSync(recursive: true);
+    File(cfg).writeAsStringSync('fov:70');
+    final rp = '${tmp.path}${Platform.pathSeparator}resourcepacks'
+        '${Platform.pathSeparator}pack.zip';
+    File(rp).createSync(recursive: true);
+    final sp = '${tmp.path}${Platform.pathSeparator}shaderpacks'
+        '${Platform.pathSeparator}s.zip';
+    File(sp).createSync(recursive: true);
+    final saves = '${tmp.path}${Platform.pathSeparator}saves'
+        '${Platform.pathSeparator}world'
+        '${Platform.pathSeparator}level.dat';
+    File(saves).createSync(recursive: true);
+    final args = (
+      configDir: '${tmp.path}${Platform.pathSeparator}config',
+      resourcePacksDir: '${tmp.path}${Platform.pathSeparator}resourcepacks',
+      shaderPacksDir: '${tmp.path}${Platform.pathSeparator}shaderpacks',
+      savesDir: '${tmp.path}${Platform.pathSeparator}saves',
+    );
+
+    // 默认：只带 mods + config（options 默认 includeConfig=true）。
+    final def = await pack(
+      configDir: args.configDir,
+      resourcePacksDir: args.resourcePacksDir,
+      shaderPacksDir: args.shaderPacksDir,
+      savesDir: args.savesDir,
+    );
+    expect(def.ok, isTrue);
+    var names = zipNames();
+    expect(names, contains('overrides/config/options.txt'));
+    expect(names, isNot(contains('overrides/saves/world/level.dat')));
+
+    // 全开：带资源包 / 光影 / 存档。
+    final all = await pack(
+      configDir: args.configDir,
+      resourcePacksDir: args.resourcePacksDir,
+      shaderPacksDir: args.shaderPacksDir,
+      savesDir: args.savesDir,
+      options: const InstancePackOptions(
+        includeResourcePacks: true,
+        includeShaderPacks: true,
+        includeSaves: true,
+      ),
+    );
+    expect(all.ok, isTrue);
+    names = zipNames();
+    expect(names, contains('overrides/resourcepacks/pack.zip'));
+    expect(names, contains('overrides/shaderpacks/s.zip'));
+    expect(names, contains('overrides/saves/world/level.dat'));
+  });
+
+  test('子目录 mod 保留相对路径；禁用 mod 一并打包', () async {
+    final sub = Directory('$modsDir${Platform.pathSeparator}sub')..createSync();
+    File('${sub.path}${Platform.pathSeparator}foo.jar')
+        .writeAsBytesSync(List<int>.filled(10, 3));
+    File('$modsDir${Platform.pathSeparator}disabled.jar.disabled')
+        .writeAsBytesSync(List<int>.filled(10, 4));
+    // 点文件不应进包
+    File('$modsDir${Platform.pathSeparator}.DS_Store')
+        .writeAsBytesSync(List<int>.filled(1, 0));
+
+    final r = await pack();
+    expect(r.ok, isTrue);
+    expect(r.modCount, 3);
+    final names = zipNames();
+    expect(names, contains('overrides/mods/sub/foo.jar'));
+    expect(names, contains('overrides/mods/disabled.jar.disabled'));
+    expect(names, isNot(contains('overrides/mods/.DS_Store')));
+
+    final archive = ZipDecoder().decodeBytes(File(outPath).readAsBytesSync());
+    final m = archive.files.firstWhere((f) => f.name == shareManifestName);
+    final manifest = ShareManifest.fromJson(
+      jsonDecode(utf8.decode(m.content as List<int>)) as Map<String, dynamic>,
+    );
+    expect(manifest.files.map((f) => f.path), contains('sub/foo.jar'));
+    expect(manifest.mcVersion, '1.20.1');
+  });
+
+  test('进度回调被触发且包含阶段', () async {
+    final phases = <String>[];
+    final r = await exportGameInstancePack(
+      modsDir: modsDir,
+      outputPath: outPath,
+      name: 'x',
+      packVersion: '1',
+      mcVersion: '1.20.1',
+      loader: 'fabric',
+      progressCb: (done, total, phase) => phases.add(phase),
+    );
+    expect(r.ok, isTrue);
+    expect(phases, isNotEmpty);
+    expect(phases.any((p) => p.contains('Mod')), isTrue);
+    expect(phases.last, contains('写入'));
+  });
+
+  group('打包目录解析口径（解压即玩整合包回归）', () {
+    late Directory mc;
+    late String versionId;
+    final sep = Platform.pathSeparator;
+
+    setUp(() {
+      mc = Directory.systemTemp.createTempSync('pack_dir_test');
+      versionId = '1.21.1-NeoForge_2.1.1.19';
+      Directory('${mc.path}${sep}versions$sep$versionId')
+          .createSync(recursive: true);
+    });
+
+    tearDown(() {
+      try {
+        mc.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    test('版本目录存在但 mods 子目录不存在 → 回退游戏根目录', () {
+      final global = '${mc.path}${sep}mods';
+      Directory(global).createSync();
+      expect(resourceDirForPacking(mc.path, versionId, 'mods'), global);
+      // 下载口径会在这种场景下误指向空的版本目录，差异必须保留。
+      expect(resourceDirForId(mc.path, versionId, 'mods'), isNot(global));
+    });
+
+    test('版本 mods 子目录真实存在 → 用版本隔离目录', () {
+      final versionMods =
+          '${mc.path}${sep}versions$sep$versionId${sep}mods';
+      Directory(versionMods).createSync();
+      expect(resourceDirForPacking(mc.path, versionId, 'mods'), versionMods);
+    });
+
+    test('解压即玩结构：mods 在包根，按回退口径能成功打包', () async {
+      final global = '${mc.path}${sep}mods';
+      Directory(global).createSync();
+      File('$global${sep}JEI.jar').writeAsBytesSync(List<int>.filled(64, 7));
+      final out = '${mc.path}${sep}out.mrpack';
+      final r = await exportGameInstancePack(
+        modsDir: resourceDirForPacking(mc.path, versionId, 'mods'),
+        outputPath: out,
+        name: '蛊真人',
+        packVersion: '1.0.0',
+        mcVersion: '1.21.1',
+        loader: 'neoforge',
+      );
+      expect(r.ok, isTrue);
+      final z = ZipDecoder().decodeBytes(File(out).readAsBytesSync());
+      expect(
+        z.files.any((f) => f.name.contains('overrides/mods/JEI.jar')),
+        isTrue,
+      );
+    });
+  });
+
+  group('完整包（解压即玩）', () {
+    late Directory mc;
+    final sep = Platform.pathSeparator;
+
+    setUp(() {
+      mc = Directory.systemTemp.createTempSync('full_pack_test');
+      void w(String rel, String content) {
+        final f = File('${mc.path}${sep}${rel.replaceAll('/', sep)}');
+        f.parent.createSync(recursive: true);
+        f.writeAsStringSync(content);
+      }
+
+      w('mods/a.jar', 'jar');
+      w('config/x.toml', 'cfg');
+      w('libraries/lib.jar', 'lib');
+      w('versions/1.21.1/1.21.1.json', '{}');
+      w('assets/indexes/1.21.1.json', '{}');
+      // 以下都应被排除
+      w('logs/latest.log', 'log');
+      w('crash-reports/crash.txt', 'crash');
+      w('screenshots/s.png', 'png');
+      w('launcher_accounts.json', '{"accessToken":"secret"}');
+      w('servers.dat', 'servers');
+      w('mods.zip', 'dup');
+      w('saves/world/level.dat', 'save');
+    });
+
+    tearDown(() {
+      try {
+        mc.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    test('含游戏本体，排除日志 / 账号 / 截图 / 重复备份', () async {
+      final out = '${mc.path}${sep}full.zip';
+      final r = await exportFullInstancePack(
+        instanceRoot: mc.path,
+        outputPath: out,
+        name: '测试',
+        readmeText: '说明',
+      );
+      expect(r.ok, isTrue, reason: r.message);
+      final names = ZipDecoder()
+          .decodeBytes(File(out).readAsBytesSync())
+          .files
+          .map((e) => e.name)
+          .toSet();
+      expect(names, contains('mods/a.jar'));
+      expect(names, contains('config/x.toml'));
+      expect(names, contains('libraries/lib.jar'));
+      expect(names, contains('versions/1.21.1/1.21.1.json'));
+      expect(names, contains('assets/indexes/1.21.1.json'));
+      expect(names, contains('README_解压说明.txt'));
+      expect(names.any((n) => n.startsWith('logs/')), isFalse);
+      expect(names.any((n) => n.startsWith('crash-reports/')), isFalse);
+      expect(names.any((n) => n.startsWith('screenshots/')), isFalse);
+      expect(names, isNot(contains('launcher_accounts.json')));
+      expect(names, isNot(contains('servers.dat')));
+      expect(names, isNot(contains('mods.zip')));
+      // 默认不含存档
+      expect(names.any((n) => n.startsWith('saves/')), isFalse);
+    });
+
+    test('勾选存档时包含 saves', () async {
+      final out = '${mc.path}${sep}full2.zip';
+      final r = await exportFullInstancePack(
+        instanceRoot: mc.path,
+        outputPath: out,
+        name: 'x',
+        includeSaves: true,
+      );
+      expect(r.ok, isTrue, reason: r.message);
+      final names = ZipDecoder()
+          .decodeBytes(File(out).readAsBytesSync())
+          .files
+          .map((e) => e.name)
+          .toSet();
+      expect(names.any((n) => n.startsWith('saves/')), isTrue);
+    });
+
+    test('实例目录不存在时报错', () async {
+      final r = await exportFullInstancePack(
+        instanceRoot: '${mc.path}${sep}not_exist',
+        outputPath: '${mc.path}${sep}x.zip',
+        name: 'x',
+      );
+      expect(r.ok, isFalse);
+    });
+  });
+}
