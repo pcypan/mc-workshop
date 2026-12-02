@@ -1,9 +1,9 @@
 {
-  "version": "1.6.10",
+  "version": "1.6.11",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.6.10：皮肤生成器与启动器稳定性修复，全部经真实场景复现定位根因。修复披风进游戏不显示——paintCape 的 outside/inside 面曾写反、徽记画在贴身面，按权威 UV 重画在 outside（x=1..10），14 张内置披风全部重绘；修复 9 张披风因 acc/acc2 无效色键回退灰色（45 处改为 accent/accent2）；渲染脚本此前漏掉 demo_recipes.json 的 5 张披风，现两份配方一起渲染。皮肤管理页带披风卡片加金色「披风」徽章；CSL 同步兼容大小写用户名、版本隔离目录与 loadlist 缺失。修复整合包安装失败（缺 launcher_profiles.json，现幂等补最小 profile、完整日志落盘、错误真实原因倒序提取）；修复下载卡 1B/s（响应体 4 处加 30 秒停滞超时，卡死源自动切镜）。披风进游戏仍不显示的两处渲染层拦截：① 1.20.5+ 皮肤部件开关 options.txt modelPart_cape=false 时自动设为 true；② Epic Fight 的 enable_cosmetics 开启时 PatchedCapeLayer 会整层跳过原版 CapeLayer，带披风启动前自动关闭，兼容向上两级配置查找与 =true 无空格写法。5 张素披风补金色徽记、徽记放大到 7 行。全量 1712/1712 测试通过。",
-  "sha256": "4908dc47e44667246c93964a6f97bcdf343aca59ade176cf497d30336452e455",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.6.10/MCWorkshop_Setup_v1.6.10.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.6.10/MCWorkshop_Setup_v1.6.10.exe"
+  "notes": "v1.6.11：整合包下载与安装稳定性升级。下载引擎新增低速自动切源：单个源超过 10 秒宽限期后平均速度低于 20KB/s（文件大于 1MB）自动切换下一个镜像，用户开启全局限速时自动禁用，与原有 30 秒响应体停滞切源、多源回退、BMCLAPI 403 熔断形成完整保护链。CurseForge 直链解析改为汉化与安装共用同一份本地缓存（dataDir/cf_link_cache.json），同一 (projectID,fileID) 只查一次 API，重复汉化/安装不再逐个查询。按 PCL 语义补齐整合包流程：清单里 required=false / client=optional 的 Mod 默认不装、交用户勾选；解析或下载失败明确列出具体 Mod 并提供重试入口，不再只留静默计数。新增「仅补下（不安装）」→「继续安装（复用已补下文件）」两段式流程，下载中断后重跑靠哈希校验跳过已完成文件，不必从头下载 600MB；游戏中心与资源获取页都提供可选 Mod 开关。全量 1725/1725 测试通过。",
+  "sha256": "722b7bf42f3d4409b4f6184d72a5fc31463597b0e6255589c104c9ee9dca1980",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.6.11/MCWorkshop_Setup_v1.6.11.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.6.11/MCWorkshop_Setup_v1.6.11.exe"
 }

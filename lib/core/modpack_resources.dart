@@ -73,6 +73,10 @@ class MissingModResource {
   /// optional 不自动下载，单列在报告的 optionalMods 中供提示。
   final String env;
 
+  /// 清单是否声明为必需。CurseForge files[].required=false 的项
+  /// 与 Modrinth env=optional 等同对待：按 PCL 逻辑不自动安装。
+  final bool isRequired;
+
   const MissingModResource({
     required this.key,
     required this.label,
@@ -84,6 +88,7 @@ class MissingModResource {
     this.fileId = 0,
     required this.relativePath,
     this.env = 'required',
+    this.isRequired = true,
   });
 
   bool get hasUrl => urls.isNotEmpty;
@@ -416,7 +421,10 @@ ModpackResourceReport analyzeModpackResources({
       final pid = (f['projectID'] as num?)?.toInt() ?? 0;
       final fid = (f['fileID'] as num?)?.toInt() ?? 0;
       if (pid == 0 || fid == 0) continue;
-      mods.add(MissingModResource(
+      // PCL 同款语义：required:false 的 Mod 不自动下载，单列供用户选择。
+      // 缺省按 required=true 处理（老清单可能没这个字段）。
+      final required = f['required'] != false;
+      final res = MissingModResource(
         key: 'cf:$pid:$fid',
         label: 'CurseForge #$pid / $fid',
         urls: const [],
@@ -424,7 +432,13 @@ ModpackResourceReport analyzeModpackResources({
         projectId: pid,
         fileId: fid,
         relativePath: 'mods/$pid-$fid.jar',
-      ));
+        isRequired: required,
+      );
+      if (required) {
+        mods.add(res);
+      } else {
+        optionalMods.add(res);
+      }
     }
   }
 
@@ -459,6 +473,69 @@ class CfModLink {
     required this.url,
     required this.size,
   });
+
+  Map<String, dynamic> toJson() => {
+        'fileName': fileName,
+        'url': url,
+        'size': size,
+      };
+
+  factory CfModLink.fromJson(Map<String, dynamic> j) => CfModLink(
+        fileName: '${j['fileName'] ?? ''}',
+        url: '${j['url'] ?? ''}',
+        size: (j['size'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// CurseForge 直链解析缓存：把 (projectID,fileID) → 直链结果落到 dataDir，
+/// 重复汉化同一整合包时不再逐个查 API（PCL 同款元数据缓存思路）。
+///
+/// 只缓存成功结果；失败不落盘，下一次仍会重试（例如镜像临时 404 恢复后能补上）。
+class CfLinkCache {
+  CfLinkCache(this.path);
+
+  final String path;
+  Map<String, dynamic>? _doc;
+
+  static String key(int projectId, int fileId) => '$projectId:$fileId';
+
+  /// 始终返回「key → 直链 JSON」的 map，并固定放在 [_doc] 里。
+  Map<String, dynamic> _load() {
+    final doc = _doc;
+    if (doc != null) return doc;
+    if (File(path).existsSync()) {
+      try {
+        final decoded = jsonDecode(File(path).readAsStringSync());
+        if (decoded is Map<String, dynamic>) {
+          final links = decoded['links'];
+          if (links is Map<String, dynamic>) return _doc = links;
+        }
+      } catch (_) {}
+    }
+    return _doc = <String, dynamic>{};
+  }
+
+  /// 读缓存；返回 null 表示未命中（或条目损坏）。
+  CfModLink? get(int projectId, int fileId) {
+    final v = _load()[key(projectId, fileId)];
+    if (v is! Map<String, dynamic>) return null;
+    try {
+      return CfModLink.fromJson(v);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 写入成功结果并立即持久化；写盘失败不影响主流程。
+  void put(int projectId, int fileId, CfModLink link) {
+    final links = _load();
+    links[key(projectId, fileId)] = link.toJson();
+    try {
+      final f = File(path);
+      if (!f.parent.existsSync()) f.parent.createSync(recursive: true);
+      f.writeAsStringSync(jsonEncode({'links': links}));
+    } catch (_) {}
+  }
 }
 
 /// 联网解析单个 CurseForge (projectID,fileID) 的直链。
@@ -469,8 +546,12 @@ Future<CfModLink?> resolveCfModLink(
   int projectId,
   int fileId, {
   bool Function()? cancel,
+  CfLinkCache? cache,
 }) async {
   if (cancel?.call() ?? false) return null;
+  // 缓存命中直接返回，省掉一次 API 往返。
+  final cached = cache?.get(projectId, fileId);
+  if (cached != null) return cached;
   final client = newHttpClient();
   try {
     final r = await client
@@ -492,11 +573,13 @@ Future<CfModLink?> resolveCfModLink(
           '${fid.substring(0, 4)}/${fid.substring(4)}/'
           '${Uri.encodeComponent(fileName)}';
     }
-    return CfModLink(
+    final link = CfModLink(
       fileName: fileName,
       url: url,
       size: (j['fileLength'] as num?)?.toInt() ?? 0,
     );
+    cache?.put(projectId, fileId, link);
+    return link;
   } catch (_) {
     return null;
   } finally {

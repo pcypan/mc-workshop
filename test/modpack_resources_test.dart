@@ -338,10 +338,14 @@ void main() {
         },
       );
       final res = analyzeModpackResources(info: info);
-      expect(res.mods.length, 2);
+      // required:false 的项按 PCL 逻辑不自动下载，单列到 optionalMods。
+      expect(res.mods.length, 1);
       expect(res.mods.every((m) => m.needsResolve), isTrue);
-      expect(res.needResolveCount, 2);
+      expect(res.needResolveCount, 1);
       expect(res.mods.first.key, 'cf:924854:5848216');
+      expect(res.optionalMods.length, 1);
+      expect(res.optionalMods.first.key, 'cf:11111:22222');
+      expect(res.optionalMods.first.isRequired, isFalse);
     });
 
     test('无清单时不报 Mod 缺失', () {

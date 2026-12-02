@@ -30,6 +30,18 @@ const _ua = {
 /// `Stream.timeout` 按事件间隔计时，正好覆盖这种场景。
 const Duration streamStallTimeout = Duration(seconds: 30);
 
+/// 低速切源：只有超过此大小的文件才检测（小文件慢启动属正常，切源反而更慢）。
+const int slowSpeedMinFileBytes = 1024 * 1024; // 1 MiB
+
+/// 低速切源的宽限期：这段时间内不判定，避开 TCP 慢启动 / 首包延迟。
+const Duration slowSpeedGrace = Duration(seconds: 10);
+
+/// 低速切源阈值：宽限期后平均速度低于它（字节/秒）就认定该源过慢，换下一个源。
+///
+/// 与 [streamStallTimeout] 互补：后者抓「完全不发数据」，本阈值抓
+/// 「每秒滴 1 字节」这类间隔够短、不会触发停滞超时但实际下不动的源。
+const int slowSpeedMinBps = 20 * 1024; // 20 KiB/s
+
 /// 单个下载源的状态（PCL 的 NetSource.IsFailed）。
 class NetSource {
   final String url;
@@ -116,6 +128,74 @@ class NetCancelled implements Exception {
   String toString() => '已取消';
 }
 
+/// 单个源平均速度过低：[NetFile.download] 据此标记该源失败并自动切换。
+class NetSourceTooSlow implements Exception {
+  final String url;
+  final int bytesPerSec;
+  final int thresholdBps;
+
+  const NetSourceTooSlow(this.url, this.bytesPerSec, this.thresholdBps);
+
+  @override
+  String toString() =>
+      '源速度过慢：$bytesPerSec B/s < $thresholdBps B/s（$url）';
+}
+
+/// 低速检测：宽限期后按「本次从该源下载的字节 / 耗时」判平均速度。
+///
+/// 可注入 [clock] 便于单测；生产用真实 Stopwatch。检测只基于「网络读完一个
+/// chunk 后、限速与暂停钩子之前」的时间点，用户主动限速不会被误判为源慢
+/// （调用方在限速开启时直接禁用本检测）。
+class SpeedGuard {
+  SpeedGuard({
+    required this.enabled,
+    required this.fileBytes,
+    required this.grace,
+    required this.minBps,
+    this.url = '',
+    Stopwatch Function()? clock,
+  }) : _clock = clock ?? (() => Stopwatch()..start());
+
+  final bool enabled;
+  final int fileBytes;
+  final Duration grace;
+  final int minBps;
+  final String url;
+  final Stopwatch Function() _clock;
+  Stopwatch? _sw;
+  int _bytes = 0;
+  int? _pauseStartMicros;
+  int _pausedTotalMicros = 0;
+
+  /// 暂停等待期间不计入耗时（用户手动暂停不该被当成源慢）。
+  void pause() {
+    if (_sw != null) _pauseStartMicros ??= _sw!.elapsedMicroseconds;
+  }
+
+  /// 恢复计时。
+  void resume() {
+    final start = _pauseStartMicros;
+    if (start != null && _sw != null) {
+      _pausedTotalMicros += _sw!.elapsedMicroseconds - start;
+      _pauseStartMicros = null;
+    }
+  }
+
+  /// 喂入从当前源新下载的字节数；速度过低时抛 [NetSourceTooSlow]。
+  void add(int bytes) {
+    if (!enabled) return;
+    _bytes += bytes;
+    _sw ??= _clock();
+    if (fileBytes < slowSpeedMinFileBytes) return;
+    final elapsedMicros = _sw!.elapsedMicroseconds - _pausedTotalMicros;
+    if (elapsedMicros < grace.inMicroseconds) return;
+    final secs = elapsedMicros / 1000000.0;
+    if (secs <= 0) return;
+    final bps = (_bytes / secs).round();
+    if (bps < minBps) throw NetSourceTooSlow(url, bps, minBps);
+  }
+}
+
 /// 一个待下载文件：多个源 + 目标路径 + 校验规则。
 class NetFile {
   final List<String> sources;
@@ -154,6 +234,11 @@ class NetFile {
     /// 响应体停滞超时：两次数据到达间隔超过它即认定这个源卡死并切换。
     /// 生产用默认值；测试可传短值快速覆盖卡源场景。
     Duration stallTimeout = streamStallTimeout,
+    /// 低速切源：[grace] 后平均速度低于 [minBps] 即换源。默认开启；
+    /// 全局限速时调用方应传 [enabled] = false 避免误判。
+    Duration slowGrace = slowSpeedGrace,
+    int slowMinBps = slowSpeedMinBps,
+    bool slowGuardEnabled = true,
   }) async {
     // 最近一次分块明细：有分块下载时报告，供 NetProgress 携带给上层。
     List<int>? lastPieces;
@@ -183,6 +268,9 @@ class NetFile {
         : sources.map(NetSource.new).toList();
     if (srcs.isEmpty) throw Exception('没有可用下载源：$localPath');
 
+    // 文件总大小：优先清单里的精确值，否则稍后由 HEAD 得到；两者都未知
+    // （<=0）时 SpeedGuard 不会生效，避免误判未知大小的流式响应。
+    final declaredSize = checker.actualSize > 0 ? checker.actualSize : -1;
     Object? lastError;
     for (var i = 0; i < srcs.length; i++) {
       if (cancel?.call() == true) throw const NetCancelled();
@@ -210,6 +298,10 @@ class NetFile {
           gate: gate,
           throttle: throttle,
           stallTimeout: stallTimeout,
+          declaredSize: declaredSize,
+          slowGrace: slowGrace,
+          slowMinBps: slowMinBps,
+          slowGuardEnabled: slowGuardEnabled,
         );
         final bad = checker.verify(localPath);
         if (bad != null) throw Exception('校验失败：$bad');
@@ -252,6 +344,10 @@ class NetFile {
     Future<void> Function(int bytes)? throttle,
     bool allowResume = true,
     Duration stallTimeout = streamStallTimeout,
+    int declaredSize = -1,
+    Duration slowGrace = slowSpeedGrace,
+    int slowMinBps = slowSpeedMinBps,
+    bool slowGuardEnabled = true,
   }) async {
     final client = newHttpClient();
     try {
@@ -263,6 +359,8 @@ class NetFile {
       final rangeOk = head.headers['accept-ranges']?.toLowerCase() == 'bytes';
       await head.stream.drain<void>();
       final expect = checker.actualSize > 0 ? checker.actualSize : size;
+      // HEAD 给出的大小补进 declaredSize，供低速检测判断是否为大文件。
+      final guardSize = declaredSize > 0 ? declaredSize : size;
 
       // 换源、或服务器不支持 Range 时，旧分片不能复用：不同源内容未必一致，
       // 而忽略 Range 的服务器会把整个文件追加到已有 .part 后面。
@@ -282,6 +380,10 @@ class NetFile {
           gate: gate,
           throttle: throttle,
           stallTimeout: stallTimeout,
+          declaredSize: guardSize,
+          slowGrace: slowGrace,
+          slowMinBps: slowMinBps,
+          slowGuardEnabled: slowGuardEnabled,
         );
       } else {
         await _singleDownload(
@@ -295,6 +397,10 @@ class NetFile {
           canResume: rangeOk,
           onProgress: onProgress,
           stallTimeout: stallTimeout,
+          declaredSize: guardSize,
+          slowGrace: slowGrace,
+          slowMinBps: slowMinBps,
+          slowGuardEnabled: slowGuardEnabled,
         );
       }
     } finally {
@@ -328,6 +434,10 @@ class NetFile {
     Future<void> Function(int bytes)? throttle,
     bool canResume = true,
     Duration stallTimeout = streamStallTimeout,
+    int declaredSize = -1,
+    Duration slowGrace = slowSpeedGrace,
+    int slowMinBps = slowSpeedMinBps,
+    bool slowGuardEnabled = true,
   }) async {
     final partPath = '$outPath.part';
     var start = 0;
@@ -353,14 +463,27 @@ class NetFile {
       mode: start > 0 ? FileMode.writeOnlyAppend : FileMode.write,
     );
     var done = start;
+    final guard = SpeedGuard(
+      enabled: slowGuardEnabled && throttle == null,
+      fileBytes: declaredSize > 0 ? declaredSize : total,
+      grace: slowGrace,
+      minBps: slowMinBps,
+      url: url,
+    );
     try {
       await for (final chunk in resp.stream.timeout(stallTimeout)) {
         if (cancel?.call() == true) throw const NetCancelled();
-        if (gate != null) await gate();
+        if (gate != null) {
+          guard.pause();
+          await gate();
+          guard.resume();
+        }
         if (throttle != null) await throttle(chunk.length);
         if (cancel?.call() == true) throw const NetCancelled();
         sink.add(chunk);
         done += chunk.length;
+        // 限速开启时 guard 已禁用；这里只统计真实从源读到的字节。
+        guard.add(chunk.length);
         onProgress?.call(done, total);
       }
     } finally {
@@ -387,6 +510,10 @@ class NetFile {
     Future<void> Function()? gate,
     Future<void> Function(int bytes)? throttle,
     Duration stallTimeout = streamStallTimeout,
+    int declaredSize = -1,
+    Duration slowGrace = slowSpeedGrace,
+    int slowMinBps = slowSpeedMinBps,
+    bool slowGuardEnabled = true,
   }) async {
     // 超过 256 KB 才分块；按 64 KB 粒度决定块数，最多 [pieces] 块。
     final n = size < pieceLimit
@@ -395,6 +522,15 @@ class NetFile {
     final span = (size / n).ceil();
     final done = List<int>.filled(n, 0);
     final errors = <Object>[];
+    // 分块共用一个 guard：按「所有块累计字节 / 整体耗时」判速，
+    // 避免单块速度天然只有整体 1/n 而被误判为慢源。
+    final guard = SpeedGuard(
+      enabled: slowGuardEnabled && throttle == null,
+      fileBytes: declaredSize > 0 ? declaredSize : size,
+      grace: slowGrace,
+      minBps: slowMinBps,
+      url: url,
+    );
 
     Future<void> lane(int idx) async {
       final from = idx * span;
@@ -434,11 +570,16 @@ class NetFile {
       try {
         await for (final chunk in resp.stream.timeout(stallTimeout)) {
           if (cancel?.call() == true) throw const NetCancelled();
-          if (gate != null) await gate();
+          if (gate != null) {
+            guard.pause();
+            await gate();
+            guard.resume();
+          }
           if (throttle != null) await throttle(chunk.length);
           if (cancel?.call() == true) throw const NetCancelled();
           sink.add(chunk);
           done[idx] += chunk.length;
+          guard.add(chunk.length);
           onProgress?.call(done.fold<int>(0, (a, b) => a + b), size);
           onPieces?.call(List<int>.from(done));
         }

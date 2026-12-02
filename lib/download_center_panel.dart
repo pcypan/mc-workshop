@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'core/app_config.dart';
 import 'core/data_source.dart';
 import 'core/mod_dependencies.dart';
+import 'core/modpack_resources.dart' show CfLinkCache;
 import 'core/mod_names.dart'
     show kResourceNamesFileName, kResourceNamesOnlineFileName;
 import 'core/zh_converter.dart' show toSimplifiedChinese;
@@ -220,6 +221,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
 
   /// 整合包就地安装的本地目录（空串表示用设置页/默认安装路径）。
   String _modpackInstallDir = '';
+
+  /// 用户勾选后连 optional / required=false 的 Mod 一起装（默认不装）。
+  bool _includeOptionalMods = false;
 
   bool _busy = false;
 
@@ -1167,9 +1171,14 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           );
         },
         onOptionalMods: (paths) {
-          widget.onWarn('已跳过 ${paths.length} 个可选 Mod（客户端标记 optional），'
-              '如需使用请从整合包内手动添加');
+          widget.onWarn('已跳过 ${paths.length} 个可选 Mod（optional / required=false），'
+              '如需安装请勾选「同时安装可选 Mod」后重新安装');
         },
+        // 与一键汉化 / 游戏中心安装页共用同一份直链缓存。
+        linkCache: CfLinkCache(
+          '${widget.cfg?.dataDir ?? widget.dataDir}${Platform.pathSeparator}cf_link_cache.json',
+        ),
+        includeOptionalMods: _includeOptionalMods,
       );
       tracker.finish();
       if (!mounted) return;
@@ -2078,7 +2087,32 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: Checkbox(
+                              value: _includeOptionalMods,
+                              onChanged: _busy
+                                  ? null
+                                  : (v) => setState(
+                                      () => _includeOptionalMods = v ?? false),
+                              materialTapTargetSize:
+                                  MaterialTapTargetSize.shrinkWrap,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          const Expanded(
+                            child: Text(
+                              '同时安装可选 Mod'
+                              '（optional / required=false，默认不装）',
+                              style: TextStyle(fontSize: 11),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
                       Row(
                         children: [
                           OutlinedButton.icon(

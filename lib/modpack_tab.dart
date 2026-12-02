@@ -21,6 +21,7 @@ import 'core/modrinth_pack_export.dart';
 import 'core/one_click_flow.dart';
 import 'core/stats/stats.dart';
 import 'launcher/download_manager.dart' show DownloadManager;
+import 'launcher/download_registry.dart' show DownloadItemStatus;
 import 'launcher/downloader.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/net_engine.dart' show DlSources, FileChecker, NetFile;
@@ -234,6 +235,16 @@ class _ModpackTabState extends State<ModpackTab> {
   double? _modProgress;
   String _modStage = '';
 
+  /// 补下失败的具体 Mod 清单（PCL 同款：失败不留静默计数，明确列出可重试）。
+  /// 直链解析失败记 label，下载失败记文件名；重跑流水线会逐项重试。
+  final List<String> _modFetchFailures = <String>[];
+
+  /// 是否把清单标记为 optional 的 Mod 一并补下（PCL 默认不装，供用户勾选）。
+  bool _includeOptionalMods = false;
+
+  /// 补下已完成、等待单独汉化（工作目录可复用，不再解包/下载）。
+  bool _fetchDoneAwaitingLocalize = false;
+
   /// 翻译阶段两条独立进度：Mod 词条 / 手册类（Patchouli + FTB Quests）。
   /// 旧版把手册进度并进 Mod 进度里，界面只显示一条，手册翻译没有可见反馈。
   double? _translateModProgress;
@@ -355,6 +366,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _pipelineRunning = false;
       _pipelineProgress = null;
       _resourceDownloading = '';
+      _fetchDoneAwaitingLocalize = false;
       _localManifest = null;
       _incomingManifest = null;
       _incomingZipPath = null;
@@ -387,6 +399,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualBookCount = 0;
       _manualFtbFiles = 0;
       _manualTextCount = 0;
+      _fetchDoneAwaitingLocalize = false;
     });
     widget.onLog('已清除汉化完成状态的界面显示');
   }
@@ -688,6 +701,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _modProgress = 0;
       _modStage = '正在检查 Mod 缺失…';
       _status = '正在检查 Mod 缺失…';
+      _modFetchFailures.clear();
     });
     try {
       // 尚未解包时先解到工作目录。
@@ -729,15 +743,24 @@ class _ModpackTabState extends State<ModpackTab> {
       }
 
       final rootDir = root; // 闭包里 root 不会被提升为非空，固定一份 final 引用。
+      // 整批下载共用一个缓存实例：命中不查 API，成功结果逐条落盘。
+      final cfCache = CfLinkCache(
+        '${widget.cfg.dataDir}${Platform.pathSeparator}cf_link_cache.json',
+      );
+      // 可选 Mod 默认不装（PCL 同款）；用户在资源卡勾选后并入补下清单。
+      final toFetch = <MissingModResource>[
+        ...report.mods,
+        if (_includeOptionalMods) ...report.optionalMods,
+      ];
       final tasks = <NetFile>[];
       var unresolved = 0;
       var resolved = 0;
-      final needResolve = report.mods
+      final needResolve = toFetch
           .where((m) => !m.hasUrl && m.needsResolve &&
               (safeModpackTarget(rootDir, m.relativePath) == null ||
                   !File(safeModpackTarget(rootDir, m.relativePath)!).existsSync()))
           .length;
-      for (final m in report.mods) {
+      for (final m in toFetch) {
         // 已存在则跳过（幂等，重复点不会重复下载）。
         final out = safeModpackTarget(root, m.relativePath);
         if (out == null || File(out).existsSync()) continue;
@@ -760,9 +783,19 @@ class _ModpackTabState extends State<ModpackTab> {
               if (needResolve > 0) _modProgress = (resolved / needResolve) * 0.3;
             });
           }
-          final link = await resolveCfModLink(m.projectId, m.fileId);
+          final link = await resolveCfModLink(
+            m.projectId,
+            m.fileId,
+            cache: cfCache,
+          );
           if (link == null) {
             unresolved++;
+            final label = m.projectId > 0
+                ? '${m.label}（CF #${m.projectId}/${m.fileId}）'
+                : m.label;
+            if (!_modFetchFailures.contains(label)) {
+              _modFetchFailures.add(label);
+            }
             continue;
           }
           // 解析出的真实文件名可能与占位名不同，用真实名重建目标路径。
@@ -815,6 +848,14 @@ class _ModpackTabState extends State<ModpackTab> {
       _refreshResources();
       final remain = _resources?.hasMissingMod ?? false;
       final failed = session.failedFiles;
+      // 下载失败的条目记进清单，与直链解析失败一并展示。
+      // session.failedFiles 只是数量；具体名字在 session.items 里。
+      for (final item in session.items) {
+        if (item.status != DownloadItemStatus.failed) continue;
+        if (!_modFetchFailures.contains(item.label)) {
+          _modFetchFailures.add(item.label);
+        }
+      }
       setState(() {
         _modProgress = 1;
         _modStage = '完成：成功 ${tasks.length - failed}/${tasks.length}'
@@ -826,6 +867,13 @@ class _ModpackTabState extends State<ModpackTab> {
         'Mod 下载完成：成功 ${tasks.length - failed}/${tasks.length}，'
         '失败 $failed，解析失败 $unresolved',
       );
+      if (_modFetchFailures.isNotEmpty) {
+        widget.onWarn(
+          '以下 ${_modFetchFailures.length} 个 Mod 未补下（重跑一键汉化会重试）：'
+          '${_modFetchFailures.take(10).join('、')}'
+          '${_modFetchFailures.length > 10 ? ' 等' : ''}',
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       widget.onWarn('下载 Mod 失败：$e');
@@ -853,7 +901,7 @@ class _ModpackTabState extends State<ModpackTab> {
   /// 逐步显示「等待 / 进行中 / 完成 / 失败」，不再只有一个笼统百分比。
   /// 解包输出目录、重打包保存路径都不再弹窗；最终产物直接落到
   /// 「安装整合包」要用的位置。任一步失败都会停在本步并标红该步骤。
-  Future<void> _oneClickPipeline() async {
+  Future<void> _oneClickPipeline({bool fetchOnly = false, bool resumeLocalize = false}) async {
     // 同步重入守卫：完整包解包耗时长，UI 来不及重建禁用按钮，重复点击会
     // 并发跑两条流水线写同一工作目录，导致状态错乱甚至白屏闪退。
     // 这里在入口立即置位，先于任何 setState / await，确保只跑一条。
@@ -864,16 +912,23 @@ class _ModpackTabState extends State<ModpackTab> {
       widget.onWarn('请先选择有效的整合包文件（.mrpack / .zip / 目录）');
       return;
     }
+    // 从「待汉化」续跑：必须有已补下的工作目录，跳过解包与补下。
+    if (resumeLocalize &&
+        (_unpackDir == null || !Directory(_unpackDir!).existsSync())) {
+      widget.onWarn('没有可复用的工作目录，请先执行补下');
+      return;
+    }
     setState(() {
       _pipelineRunning = true;
       _pipelineProgress = 0;
-      _pipelinePhase = PackPipelinePhase.unpack;
-      _pipelineDetail = '准备解包…';
+      _pipelinePhase = resumeLocalize ? PackPipelinePhase.localize : PackPipelinePhase.unpack;
+      _pipelineDetail = resumeLocalize ? '复用已补下目录…' : '准备解包…';
       _pipelineFailed = false;
       _phaseProgress.clear();
       _repackedPackPath = null;
       _cancelRequested = false;
-      _status = '一键汉化中…';
+      _fetchDoneAwaitingLocalize = false;
+      _status = fetchOnly ? '仅补下中…' : '一键汉化中…';
       // 每次开跑都清空翻译进度，避免上一轮的手册条残留。
       _translateModProgress = null;
       _translateModStage = '';
@@ -883,10 +938,20 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualFtbFiles = 0;
       _manualTextCount = 0;
     });
+    final String root;
+    var fetchNote = '';
     try {
+      if (resumeLocalize) {
+        // 续跑：直接用已补下的工作目录，不删、不解压、不重新下载。
+        root = _unpackDir!;
+        // 标记补下/解包两步已完成，让步骤条显示正确状态。
+        _setPipelinePhase(PackPipelinePhase.unpack, 1, '复用已补下目录');
+        _setPipelinePhase(PackPipelinePhase.fetch, 1, '补下已完成（复用）');
+        if (mounted) setState(() => _unpackDir = root);
+        _refreshResources();
+      } else {
       // ① 自动解包到数据目录下的工作目录（不弹窗）。目录来源直接就地使用。
       final isDir = Directory(pack).existsSync();
-      String root;
       if (isDir) {
         root = pack;
         _setPipelinePhase(PackPipelinePhase.unpack, 1, '已选目录，直接使用');
@@ -939,7 +1004,6 @@ class _ModpackTabState extends State<ModpackTab> {
       //    两批下载分别登记到「下载管理」会话，本页内嵌逐文件进度条可实时查看。
       _setPipelinePhase(PackPipelinePhase.fetch, 0, '正在检查缺失资源…');
       final report = _resources;
-      var fetchNote = '';
       if (report != null && report.hasAnyMissing) {
         final dep = report.hasMissingDependency
             ? '必要依赖 ${report.missingDependencies.length} 项'
@@ -981,6 +1045,18 @@ class _ModpackTabState extends State<ModpackTab> {
       final after = _resources;
       if (after != null && after.hasAnyMissing) {
         fetchNote = '（部分资源仍缺，下次一键汉化会继续补下）';
+      }
+
+      // 「仅补下」模式：停在这里，保留工作目录供后续单独汉化复用。
+      if (fetchOnly) {
+        setState(() {
+          _fetchDoneAwaitingLocalize = true;
+          _status = '仅补下完成：${after?.localModCount ?? 0} 个 Mod 已就绪，'
+              '可点「继续汉化」复用此目录，无需重新下载';
+        });
+        _setPipelinePhase(PackPipelinePhase.fetch, 1, '仅补下完成，待汉化');
+        return;
+      }
       }
 
       // ③ 扫描 + 翻译 + 内置汉化包。
@@ -1418,9 +1494,9 @@ class _ModpackTabState extends State<ModpackTab> {
           ),
           if (res.optionalMods.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 3),
+              padding: const EdgeInsets.only(top: 4),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   SizedBox(
                     width: 68,
@@ -1430,10 +1506,33 @@ class _ModpackTabState extends State<ModpackTab> {
                     ),
                   ),
                   Expanded(
-                    child: Text(
-                      '${res.optionalMods.length} 个（客户端标记 optional，'
-                      '按 PCL 逻辑不自动安装）',
-                      style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+                    child: GestureDetector(
+                      onTap: () => setState(
+                        () => _includeOptionalMods = !_includeOptionalMods,
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            _includeOptionalMods
+                                ? Icons.check_box
+                                : Icons.check_box_outline_blank,
+                            size: 15,
+                            color: _includeOptionalMods ? c.grass : c.muted,
+                          ),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              '${res.optionalMods.length} 个'
+                              '${_includeOptionalMods ? '（一并补下）' : '（不装，点击勾选）'}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: _includeOptionalMods ? c.text2 : c.muted,
+                                height: 1.4,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ],
@@ -1446,6 +1545,52 @@ class _ModpackTabState extends State<ModpackTab> {
                 '一键汉化将按 PCL 逻辑自动补下缺失依赖与 Mod，'
                 '并为每项资源单独显示进度。',
                 style: TextStyle(fontSize: 10.5, color: c.muted),
+              ),
+            ),
+          if (_modFetchFailures.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Container(
+                padding: const EdgeInsets.all(7),
+                decoration: BoxDecoration(
+                  color: c.card,
+                  borderRadius: BorderRadius.circular(5),
+                  border: Border.all(color: c.red),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '补下失败 ${_modFetchFailures.length} 个（可重试）',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: c.red,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _modFetchFailures.join('、'),
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: c.text2,
+                        height: 1.4,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    GestureDetector(
+                      onTap: _pipelineRunning ? null : _oneClickPipeline,
+                      child: Text(
+                        '点此重跑一键汉化，自动重试这些 Mod',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: _pipelineRunning ? c.muted : c.gold,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
         ],
@@ -1762,7 +1907,7 @@ class _ModpackTabState extends State<ModpackTab> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton.icon(
-                onPressed: (_busy || !hasPack) ? null : _oneClickPipeline,
+                onPressed: (_busy || !hasPack) ? null : () => _oneClickPipeline(),
                 icon: _pipelineRunning
                     ? const SizedBox(
                         width: 15,
@@ -1774,6 +1919,20 @@ class _ModpackTabState extends State<ModpackTab> {
                     ? '再次一键汉化'
                     : '一键汉化并打包'),
               ),
+              // 解耦：先把 Mod 补下到工作目录（慢），停在那里；之后再单独汉化（快）。
+              // 下载中断不会丢进度——重跑补下会跳过已存在文件 + 命中直链缓存。
+              if (!_pipelineRunning && hasPack)
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _oneClickPipeline(fetchOnly: true),
+                  icon: const Icon(Icons.download_done, size: 16),
+                  label: const Text('仅补下（不汉化）'),
+                ),
+              if (_fetchDoneAwaitingLocalize && !_pipelineRunning)
+                FilledButton.tonalIcon(
+                  onPressed: _busy ? null : () => _oneClickPipeline(resumeLocalize: true),
+                  icon: const Icon(Icons.auto_awesome, size: 16),
+                  label: const Text('继续汉化（复用已补下目录）'),
+                ),
               // PCL 式全自动：依赖与 Mod 的补下已内置到「一键汉化」流水线，
               // 点主按钮即自动执行，无需也不再提供单独的下载按钮；失败后重跑即可。
               if (_pipelineRunning && _cancelRequested == false)

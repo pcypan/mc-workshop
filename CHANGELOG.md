@@ -4,6 +4,17 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.6.11（2026-12-02）
+
+整合包下载与安装的稳定性升级，把一键汉化链路的补齐同步到直接安装链路。
+
+- **低速自动切源**：下载引擎此前只防「完全不发数据」（30 秒响应体停滞切源），服务器每秒滴 1 字节的慢速源不会触发。现新增 `SpeedGuard`：文件大于 1MB、宽限期 10 秒后平均速度低于 20KB/s 即判定该源过慢并自动切换下一镜像；用户开启全局限速时自动禁用，暂停等待时间不计入，避免误判。单线程与分块下载两条路径都覆盖。
+- **CurseForge 直链缓存共用**：删除安装侧独立的解析实现，汉化与安装统一走 `resolveCfModLink()` + 共用 `dataDir/cf_link_cache.json`。同一 `(projectID,fileID)` 只查一次 API，重复汉化/安装不再逐个查询；只缓存成功项，失败仍会重试。
+- **按 PCL 语义处理可选 Mod**：CF 清单 `required:false` 与 mrpack `client=optional` 默认不下载，改为明确的可选清单交用户勾选（游戏中心安装页与资源获取页都加了开关），不再无条件全下或只提示「手动添加」。
+- **失败显式清单**：一键汉化的解析/下载失败改为记录具体 Mod（`CF #pid/fid`）而不是静默计数，资源卡红框列出并提供重跑入口；安装侧失败清单 label 也从 `mod-pid-fid` 改为可读的 `CurseForge #pid/fid`。CF 安装文件下载同时登记到统一「下载管理」会话。
+- **仅补下 → 继续安装**：`installSelfContainedModpack` 新增 `fetchOnly` 模式，先只下载 Mod/overrides 到目标目录、跳过游戏环境准备与版本校验；中间态写到 `dataDir/modpack_fetch_pending.json`，重启应用仍可「继续安装」。重跑时 NetFile 的哈希/大小校验会跳过已完成文件，不必从头下载 600MB。一键汉化侧同样支持「仅补下 → 继续汉化」复用工作目录。
+- 全量 **1725 / 1725** 测试通过，新增 `net_engine_slow_test.dart`、`cf_link_cache_test.dart`、`install_fetch_only_test.dart`。
+
 ## v1.6.10（2026-12-01）
 
 皮肤生成器与启动器的稳定性修复，全部经真实场景复现后定位根因。

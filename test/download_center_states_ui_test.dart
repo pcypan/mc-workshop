@@ -390,8 +390,9 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    // 3 条结果里只有 2 条可直下有勾选框，MC百科那条没有。
-    expect(find.byType(Checkbox), findsNWidgets(2));
+    // 3 条结果里只有 2 条可直下有勾选框，MC百科那条没有；
+    // 第三个是整合包安装区新增的「同时安装可选 Mod」开关。
+    expect(find.byType(Checkbox), findsNWidgets(3));
     expect(find.text('一键安装全部'), findsNothing);
 
     // 勾选两个可直下 Mod。

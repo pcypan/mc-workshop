@@ -26,7 +26,7 @@ import '../core/modpack.dart'
         manifestIsMcbbs,
         parseFullPackVersionText,
         safeModpackTarget;
-import '../core/modpack_resources.dart' show extractLoaderVersion;
+import '../core/modpack_resources.dart' show CfLinkCache, extractLoaderVersion;
 import '../core/retry_unpack.dart' show retryUnpack;
 import 'downloader.dart';
 import 'download_manager.dart' show DownloadManager;
@@ -613,6 +613,16 @@ Future<SelfContainedResult> installSelfContainedModpack(
   void Function(List<ModpackMissingFile> missing)? onMissing,
   StageReporter? onStage,
   void Function(List<String> paths)? onOptionalMods,
+
+  /// 与一键汉化共用的 CurseForge 直链缓存（同一 dataDir 文件）。
+  CfLinkCache? linkCache,
+
+  /// 用户勾选后连 optional Mod 一起装。
+  bool includeOptionalMods = false,
+
+  /// 仅补下：跳过游戏本体/加载器准备与版本校验，只把 Mod 与 overrides
+  /// 落到目标目录；之后点「继续安装」会复用这些文件，不重复下载。
+  bool fetchOnly = false,
 }) async {
   final req = await readPackRequirementInIsolate(archivePath);
   final sep = Platform.pathSeparator;
@@ -631,8 +641,16 @@ Future<SelfContainedResult> installSelfContainedModpack(
   var gameSource = GameRootSource.downloaded; // 默认值，各分支会覆盖
   var ready = false;
 
+  // 仅补下模式：游戏环境留到「继续安装」时再准备。
+  // 已下载文件靠 NetFile 的哈希/大小校验复用，重跑不会重复下 600MB。
+  if (fetchOnly) {
+    gameSource = GameRootSource.reused; // 仅表示「目标目录已有待装文件」
+    report('游戏本体', 0, 1, '仅补下模式：跳过游戏环境准备');
+    report('加载器', 0, 1, '仅补下模式：跳过加载器');
+  }
+
   // ① 整合包自带游戏根 —— 优先解压使用。
-  if (req.bundled) {
+  if (!fetchOnly && req.bundled) {
     report('游戏本体', 0, 1, '整合包自带游戏版本，正在后台解压');
     await extractBundledGameRootWithRetry(
       archivePath,
@@ -649,7 +667,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
   }
 
   // ② 本地已有完全相同的版本 + 加载器 —— 整棵复制（快、省流量、不串包）。
-  if (!ready) {
+  if (!fetchOnly && !ready) {
     final exact = findExactInstance(searchRoots, req);
     if (exact != null) {
       report('游戏本体', 0, 1, '复制已安装的版本 ${exact.id}');
@@ -669,7 +687,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
   }
 
   // ③ 上面的实例已经就位（例如目标目录本身就是游戏根）——直接复用。
-  if (!ready) {
+  if (!fetchOnly && !ready) {
     final existing = scanInstances(target);
     if (existing.isNotEmpty) {
       ready = true;
@@ -680,7 +698,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
   }
 
   // ④ 都没有：按依赖重新下载原版 + 对应加载器。
-  if (!ready) {
+  if (!fetchOnly && !ready) {
     if (req.mcVersion.isEmpty) {
       throw Exception('整合包未声明 Minecraft 版本，无法自动准备游戏环境');
     }
@@ -748,6 +766,9 @@ Future<SelfContainedResult> installSelfContainedModpack(
           onFailures: onFailures,
           onMissing: onMissing,
           onOptionalMods: onOptionalMods,
+          linkCache: linkCache,
+          includeOptionalMods: includeOptionalMods,
+          requireVersion: !fetchOnly,
         );
   report('整合包文件', 1, 1, '已安装 $count 个文件');
   report('完成', 1, 1, '已安装 $name → ${_baseName(target)}');

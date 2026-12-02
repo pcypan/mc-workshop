@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 模组工坊 · 启动 · 汉化 · 皮肤，一个窗口搞定</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.6.10 检查更新发现新版后自动下载安装，更新源主备自动回退。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.6.11 检查更新发现新版后自动下载安装，更新源主备自动回退。">
 <meta name="theme-color" content="#1c2419">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -18,7 +18,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 模组工坊</span>
-      <span class="ver">v1.6.10</span>
+      <span class="ver">v1.6.11</span>
     </a>
     <nav aria-label="主导航">
       <a href="#features">能做什么</a>
@@ -38,7 +38,7 @@
         <h1>把游戏、汉化、皮肤<br>收进<span class="mark">同一个窗口</span></h1>
         <p class="lede">找 Mod、装整合包、翻中文、进游戏验证，现在还能挑皮肤、把图片做成自己的皮肤。从下载到开玩，不用在四五个工具之间来回切。</p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.6.10</a>
+          <a class="btn btn-solid" href="#download">下载 v1.6.11</a>
           <a class="btn btn-line" href="#features">看看它能做什么</a>
         </div>
         <p class="hero-foot">Windows 10 / 11 x64 · 安装版与免安装便携版可选 · 内置更新检查</p>
@@ -48,7 +48,7 @@
           <div class="window-bar">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="window-title">皮肤管理</span>
-            <span class="window-tag">v1.6.10</span>
+            <span class="window-tag">v1.6.11</span>
           </div>
           <img src="assets/screenshot-skin-v163.png" alt="皮肤管理界面：当前皮肤、皮肤库、内置皮肤，每张卡片显示穿着小人的正反面预览">
         </div>
@@ -159,21 +159,21 @@
   <section id="download" class="section download-section">
     <div class="wrap download-inner">
       <div class="download-copy">
-        <h2>下载 v1.6.10</h2>
+        <h2>下载 v1.6.11</h2>
         <p class="section-sub">两个文件都在同一个夸克分享页里，按需选一个：</p>
         <ul class="file-list">
-          <li><span class="file-kind">安装版</span><code>MC模组工坊_Setup_v1.6.10.exe</code></li>
-          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.6.10.zip</code><small>解压即用，配置随文件夹走</small></li>
+          <li><span class="file-kind">安装版</span><code>MC模组工坊_Setup_v1.6.11.exe</code></li>
+          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.6.11.zip</code><small>解压即用，配置随文件夹走</small></li>
         </ul>
         <div class="hash">
           <span>安装包 SHA256</span>
-          <code id="sha">4908dc47e44667246c93964a6f97bcdf343aca59ade176cf497d30336452e455</code>
+          <code id="sha">722b7bf42f3d4409b4f6184d72a5fc31463597b0e6255589c104c9ee9dca1980</code>
           <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
         </div>
       </div>
       <div class="download-actions">
         <a class="btn btn-solid large" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘下载</a>
-        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.6.10" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
+        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.6.11" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
         <p>打开软件后会自动检查更新，后续新版本会在启动时提示。</p>
       </div>
     </div>
@@ -187,16 +187,12 @@
       </div>
       <div class="logs">
         <article class="log">
-          <div class="log-v">v1.6.10 <span>2026-12-02</span></div>
-          <p>修复披风进游戏不显示：重画 14 张内置披风的可见面、修正 9 张发灰配色，并自动开启游戏内披风部件开关、关闭 Epic Fight 对原版披风的渲染拦截。皮肤管理页带披风的卡片加「披风」徽章。另修复整合包安装失败（缺 launcher_profiles.json）与下载卡在 1B/s 不切源。全量 1712 项测试通过。</p>
+          <div class="log-v">v1.6.11 <span>2026-12-02</span></div>
+          <p>整合包下载与安装稳定性升级：下载引擎新增低速自动切源（>1MB 文件、10 秒宽限期后平均速度低于 20KB/s 自动换镜像，全局限速时自动禁用），与原有 30 秒停滞切源、多源回退形成完整保护链。CurseForge 直链缓存由汉化与安装共用，同一版本只查一次 API；按 PCL 语义让 required=false / optional 的 Mod 默认不装、交用户勾选，失败项明确列出可重试。新增「仅补下 → 继续安装」两段式流程，中断后重跑跳过已完成文件，不必从头下 600MB。全量 1725 项测试通过。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.6.9 <span>2026-12-01</span></div>
           <p>内置皮肤扩到 114 张（56 张原创 + 58 张历史），其中 14 张新作按 v9 标准制作：科幻/魔幻 8 款、奥特曼 4 款、真实模型生成 2 款；披风共 14 张。皮肤生成技能升 v9：调色板蓝图 + 八项接缝清单 + 七项自检，点名超人或奥特曼直出标准配方。修复部位底色只认肤色导致「光秃秃」的绘制 bug，衣服色正确生效；纹样默认关闭，只有点名花纹才叠。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.6.8 <span>2026-12-01</span></div>
-          <p>「检查更新」发现新版后自动下载安装包、校验 SHA256 并启动静默安装，界面显示实时进度。安装包直链与更新检查地址都改为主备双源自动回退，修复国内直连 raw.githubusercontent.com 超时导致检查更新一直转圈的问题；哈希不符立即删除文件且不安装。</p>
         </article>
       </div>
     </div>
@@ -223,7 +219,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 模组工坊</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.6.10</p>
+    <p>免费非商业工具 · Windows x64 · v1.6.11</p>
   </div>
 </footer>
 <script>

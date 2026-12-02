@@ -1,6 +1,7 @@
 /// split file
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import 'launcher/instance.dart';
 import 'launcher/java_installer.dart' show downloadJava;
 import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
+import 'core/modpack_resources.dart' show CfLinkCache;
 import 'launcher/mod_center.dart' show ModpackMissingFile;
 import 'launcher/selfcontained_modpack.dart';
 import 'ui/launcher_common.dart';
@@ -89,6 +91,48 @@ class _InstallPanelState extends State<InstallPanel> {
   /// 选中后先停在确认卡片，点「安装整合包」才开始装；可点「清除」回到未选择状态。
   String _selectedModpackPath = '';
 
+  /// 用户勾选：连 optional / required=false 的 Mod 一起装（PCL 默认不装）。
+  bool _includeOptionalMods = false;
+
+  /// 仅补下完成的中间态：记下包路径与目标目录，重启应用后仍可「继续安装」。
+  Map<String, dynamic>? _fetchPending;
+
+  String get _fetchPendingPath =>
+      '${widget.dataDir}${Platform.pathSeparator}modpack_fetch_pending.json';
+
+  void _loadFetchPending() {
+    try {
+      final f = File(_fetchPendingPath);
+      if (!f.existsSync()) return;
+      final d = jsonDecode(f.readAsStringSync());
+      if (d is Map<String, dynamic> &&
+          d['packPath'] is String &&
+          d['targetDir'] is String) {
+        _fetchPending = d;
+      }
+    } catch (_) {}
+  }
+
+  void _saveFetchPending(String packPath, String targetDir, String name) {
+    _fetchPending = {
+      'packPath': packPath,
+      'targetDir': targetDir,
+      'name': name,
+      'at': DateTime.now().toIso8601String(),
+    };
+    try {
+      File(_fetchPendingPath).writeAsStringSync(jsonEncode(_fetchPending));
+    } catch (_) {}
+  }
+
+  void _clearFetchPending() {
+    _fetchPending = null;
+    try {
+      final f = File(_fetchPendingPath);
+      if (f.existsSync()) f.deleteSync();
+    } catch (_) {}
+  }
+
   /// 整合包安装目录（面板内自选，空 = 用设置页/默认安装路径）。
   String _modpackInstallDir = '';
 
@@ -97,6 +141,7 @@ class _InstallPanelState extends State<InstallPanel> {
     super.initState();
     _modpackInstallDir = widget.cfg.modpackInstallDir;
     _selectedModpackPath = widget.pendingModpackPath ?? '';
+    _loadFetchPending();
   }
 
   @override
@@ -200,7 +245,11 @@ class _InstallPanelState extends State<InstallPanel> {
 
   /// 统一安装入口：确认目标目录后在其中建同名子目录，自动备齐游戏版本，
   /// 再装 mods/overrides，成功后登记到版本管理并刷新实例列表。
-  Future<void> _installModpackAt(String path) async {
+  Future<void> _installModpackAt(
+    String path, {
+    bool fetchOnly = false,
+    bool skipConfirm = false,
+  }) async {
     final mc = _effectiveModpackInstallDir;
     if (mc.isEmpty) {
       widget.onWarn('请先设置整合包安装目录');
@@ -214,29 +263,58 @@ class _InstallPanelState extends State<InstallPanel> {
         return;
       }
     }
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (d) => AlertDialog(
-        title: const Text('确认安装整合包'),
-        content: Text(
-          '将把\n$path\n\n安装到：\n$mc\\<整合包名>\n\n'
-          '会在该目录下创建与整合包同名的独立文件夹，自动准备对应的游戏版本'
-          '（优先用整合包自带 / 本地同版本，否则下载原版+加载器），'
-          '装完即可在版本管理中启动。请确认目标目录无误。',
+    if (!skipConfirm) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (d) => StatefulBuilder(
+          builder: (ctx, setS) => AlertDialog(
+            title: Text(fetchOnly ? '仅补下整合包文件' : '确认安装整合包'),
+            content: SizedBox(
+              width: 460,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    fetchOnly
+                        ? '将只下载\n$path\n\n的 Mod 与配置文件到：\n$mc\\<整合包名>\n\n'
+                            '不安装游戏本体与加载器；下载完点「继续安装」复用这些文件。'
+                        : '将把\n$path\n\n安装到：\n$mc\\<整合包名>\n\n'
+                            '会在该目录下创建与整合包同名的独立文件夹，自动准备对应的游戏版本'
+                            '（优先用整合包自带 / 本地同版本，否则下载原版+加载器），'
+                            '装完即可在版本管理中启动。请确认目标目录无误。',
+                  ),
+                  if (!fetchOnly)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _includeOptionalMods,
+                      onChanged: (v) =>
+                          setS(() => _includeOptionalMods = v ?? false),
+                      title: const Text('同时安装可选 Mod',
+                          style: TextStyle(fontSize: 12.5)),
+                      subtitle: const Text(
+                        '清单标记 optional / required=false 的 Mod，默认不装（PCL 同款）',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(d).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(d).pop(true),
+                child: Text(fetchOnly ? '开始补下' : '开始安装'),
+              ),
+            ],
+          ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(d).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(d).pop(true),
-            child: const Text('开始安装'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
+      );
+      if (ok != true || !mounted) return;
+    }
     setState(() {
       _modpackBusy = true;
       _modpackCancel = false;
@@ -284,9 +362,15 @@ class _InstallPanelState extends State<InstallPanel> {
           if (mounted) setState(() => _lastMissing = missing);
         },
         onOptionalMods: (paths) {
-          widget.onWarn('已跳过 ${paths.length} 个可选 Mod（客户端标记 optional），'
-              '如需使用请从整合包内手动添加');
+          widget.onWarn('已跳过 ${paths.length} 个可选 Mod（optional / required=false），'
+              '如需安装请勾选「同时安装可选 Mod」后重新安装');
         },
+        // 与一键汉化页共用同一份直链缓存，重复安装不再查 244 次 API。
+        linkCache: CfLinkCache(
+          '${widget.cfg.dataDir}${Platform.pathSeparator}cf_link_cache.json',
+        ),
+        includeOptionalMods: _includeOptionalMods,
+        fetchOnly: fetchOnly,
       );
       tracker.finish();
       if (!mounted) return;
@@ -296,23 +380,38 @@ class _InstallPanelState extends State<InstallPanel> {
         GameRootSource.reused => '复用目标目录版本',
         GameRootSource.downloaded => '已下载原版+加载器',
       };
-      setState(() {
-        // 装完就回到「未选择文件」状态，避免待安装卡片与完成进度条常驻；
-        // _lastPackPath 保留，缺文件重试入口仍可用。
-        _selectedModpackPath = '';
-        _modpackMsg = '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）'
-            '${_lastMissing.isEmpty ? '' : '，缺 ${_lastMissing.length} 个'}';
-      });
-      widget.onLog(
-        '整合包 ${result.name} 已安装 ${result.fileCount} 个文件 → ${result.targetDir}（$srcLabel）',
-      );
+      if (fetchOnly) {
+        // 仅补下：不登记版本，停在明确的中间态；已下载文件靠校验复用。
+        _saveFetchPending(path, result.targetDir, result.name);
+        setState(() {
+          _selectedModpackPath = '';
+          _modpackMsg = '仅补下完成：${result.name}（${result.fileCount} 个文件）'
+              '${_lastMissing.isEmpty ? '' : '，缺 ${_lastMissing.length} 个'}；'
+              '点「继续安装」复用已下载文件';
+        });
+        widget.onLog(
+          '整合包 ${result.name} 仅补下 ${result.fileCount} 个文件 → ${result.targetDir}，待继续安装',
+        );
+      } else {
+        _clearFetchPending();
+        setState(() {
+          // 装完就回到「未选择文件」状态，避免待安装卡片与完成进度条常驻；
+          // _lastPackPath 保留，缺文件重试入口仍可用。
+          _selectedModpackPath = '';
+          _modpackMsg = '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）'
+              '${_lastMissing.isEmpty ? '' : '，缺 ${_lastMissing.length} 个'}';
+        });
+        widget.onLog(
+          '整合包 ${result.name} 已安装 ${result.fileCount} 个文件 → ${result.targetDir}（$srcLabel）',
+        );
+        // 登记到版本管理：用带版本的同名子目录，条目才可直接启动。
+        widget.onModpackInstalled?.call(result.targetDir, result.name);
+        widget.onInstalled();
+      }
       if (_lastMissing.isNotEmpty) {
         widget.onWarn('整合包有 ${_lastMissing.length} 个文件缺失，游戏内可能少 mod');
         _showMissingDialog(result.name);
       }
-      // 登记到版本管理：用带版本的同名子目录，条目才可直接启动。
-      widget.onModpackInstalled?.call(result.targetDir, result.name);
-      widget.onInstalled();
     } catch (e) {
       tracker.fail(e);
       if (!mounted) return;
@@ -321,6 +420,20 @@ class _InstallPanelState extends State<InstallPanel> {
     } finally {
       if (mounted) setState(() => _modpackBusy = false);
     }
+  }
+
+  /// 从「仅补下」中间态继续安装：不再弹确认框，直接复用已下载文件。
+  Future<void> _continueFetchInstall() async {
+    final pending = _fetchPending;
+    if (pending == null) return;
+    final path = '${pending['packPath']}';
+    if (!File(path).existsSync()) {
+      widget.onWarn('补下时的整合包文件已不存在：$path，请重新选择');
+      _clearFetchPending();
+      if (mounted) setState(() {});
+      return;
+    }
+    await _installModpackAt(path, skipConfirm: true);
   }
 
   /// 安装完列出缺失文件（PCL 同款：不静默、告诉用户缺了谁），并提供重试入口。
@@ -658,6 +771,16 @@ class _InstallPanelState extends State<InstallPanel> {
                 Text(_modpackMsg,
                     style: TextStyle(fontSize: 11, color: c.grassDeep)),
               ],
+              if (_fetchPending != null && !_modpackBusy) ...[
+                const SizedBox(height: 6),
+                Text(
+                  '待继续安装：${_fetchPending!['name'] ?? ''} '
+                  '（已补下到 ${_fetchPending!['targetDir']}）',
+                  style: TextStyle(fontSize: 11, color: c.gold),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -669,12 +792,37 @@ class _InstallPanelState extends State<InstallPanel> {
                     icon: const Icon(Icons.upload_file_outlined, size: 16),
                     label: const Text('选择整合包文件…'),
                   ),
-                  if (_selectedModpackPath.isNotEmpty)
+                  if (_selectedModpackPath.isNotEmpty) ...[
                     FilledButton.icon(
                       onPressed: _modpackBusy ? null : _installSelectedModpack,
                       icon: const Icon(Icons.install_desktop, size: 15),
                       label: Text(_modpackBusy ? '安装中…' : '安装整合包'),
                     ),
+                    OutlinedButton.icon(
+                      onPressed: _modpackBusy
+                          ? null
+                          : () => _installModpackAt(
+                                _selectedModpackPath,
+                                fetchOnly: true,
+                              ),
+                      icon: const Icon(Icons.download_outlined, size: 15),
+                      label: const Text('仅补下（不安装）'),
+                    ),
+                  ],
+                  if (_fetchPending != null && !_modpackBusy) ...[
+                    FilledButton.icon(
+                      onPressed: _continueFetchInstall,
+                      icon: const Icon(Icons.play_arrow, size: 15),
+                      label: const Text('继续安装（复用已补下）'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        _clearFetchPending();
+                        if (mounted) setState(() {});
+                      },
+                      child: const Text('放弃补下', style: TextStyle(fontSize: 11)),
+                    ),
+                  ],
                   // 安装完成后 _selectedModpackPath 已清空，但成功/失败文案仍在；
                   // 让「清除」按钮独立于「待安装文件」显示，用户可手动收起残留提示。
                   if (_selectedModpackPath.isNotEmpty || _modpackMsg.isNotEmpty)
