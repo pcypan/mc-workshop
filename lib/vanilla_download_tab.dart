@@ -29,6 +29,7 @@ class VanillaDownloadTab extends StatefulWidget {
     required this.onWarn,
     required this.onInstalled,
     this.onLoaderInstalled,
+    this.onVersionInstalled,
     this.autoLoad = true,
     this.versionFetcher,
     this.probeLoaders = true,
@@ -44,6 +45,11 @@ class VanillaDownloadTab extends StatefulWidget {
   /// 加载器安装成功后回调新版本 id；宿主切到该版本，
   /// 避免实例仍停原版、启动反复提示缺加载器。
   final ValueChanged<String>? onLoaderInstalled;
+
+  /// 装好一个版本（原版 / 加载器 / OptiFine）后回调（安装目录, 版本 id）：
+  /// 宿主把它登记进版本管理，装完就能在左侧列表直接看到并启动。
+  /// OptiFine 的版本名由安装器决定，id 传空由宿主按最新目录兜底。
+  final void Function(String dir, String versionId)? onVersionInstalled;
 
   /// 进入页面就自动拉版本清单（PCL 式：点进去就有可装版本可选）。
   /// 离线渲染的 widget 测试传 false，避免发网络请求。
@@ -121,9 +127,16 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
 
   }
 
-  String get _mcDir => _store.minecraftDir.isNotEmpty
-      ? _store.minecraftDir
-      : '${widget.cfg.dataDir}${Platform.pathSeparator}.minecraft';
+  /// 原版安装位置（游戏根）：本页选过的目录优先；否则用软件安装目录，
+  /// 版本落在 `<安装目录>/versions`，与整合包默认的 `<安装目录>/installed`
+  /// 同一套「便携」口径。安装目录取不到才退回数据目录。
+  String get _mcDir {
+    final saved = _store.vanillaInstallDir.trim();
+    if (saved.isNotEmpty) return saved;
+    final install = AppConfig.appInstallDir();
+    if (install.isNotEmpty) return install;
+    return '${widget.cfg.dataDir}${Platform.pathSeparator}.minecraft';
+  }
 
   DownloadSource get _source => DownloadSource(useMirror: _useMirror);
 
@@ -231,12 +244,12 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
   Future<void> _chooseDir() async {
     try {
       final picked = await FilePicker.platform.getDirectoryPath(
-        dialogTitle: '选择 Minecraft 游戏目录（.minecraft）',
+        dialogTitle: '选择原版游戏目录（版本会装进其下 versions）',
         initialDirectory: Directory(_mcDir).existsSync() ? _mcDir : null,
       );
       if (picked == null || picked.isEmpty || !mounted) return;
       setState(() {
-        _store.minecraftDir = picked;
+        _store.vanillaInstallDir = picked;
         _store.save();
       });
       widget.onLog('原版下载目标目录：$picked');
@@ -256,17 +269,45 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     if (!_busy) _loadVersions(force: true, silent: true);
   }
 
+  /// 安装完成统一出口：宿主能登记版本时交给它（宿主负责登记 + 刷新，
+  /// 装完直接出现在版本管理里），否则退回只刷新的老回调。
+  void _notifyInstalled(String dir, String versionId) {
+    final hook = widget.onVersionInstalled;
+    if (hook != null) {
+      hook(dir, versionId);
+    } else {
+      widget.onInstalled();
+    }
+  }
+
   /// 安装原版。[thenLoader] 非空时，装完原版自动接着装该加载器
   /// （PCL「开始下载」= 原版 + 已选加载器一次做完）。
   Future<void> _install(RemoteVersion v, {ModLoaderKind? thenLoader}) async {
     if (_busy) return;
-    final dir = _mcDir;
+    var dir = _mcDir;
     // 目标目录不存在则在这里创建，避免 installVanilla 写到意外位置。
     try {
       Directory(dir).createSync(recursive: true);
     } catch (e) {
-      widget.onWarn('无法创建游戏目录 $dir：$e');
-      return;
+      // 默认落在软件安装目录；装在 Program Files 之类不可写位置时，
+      // 退回数据目录（.minecraft），别让安装直接报错。
+      final install = AppConfig.appInstallDir();
+      final fallback =
+          '${widget.cfg.dataDir}${Platform.pathSeparator}.minecraft';
+      if (install.isEmpty || dir != install) {
+        widget.onWarn('无法创建游戏目录 $dir：$e');
+        return;
+      }
+      try {
+        Directory(fallback).createSync(recursive: true);
+      } catch (e2) {
+        widget.onWarn('无法创建游戏目录 $fallback：$e2');
+        return;
+      }
+      widget.onWarn('软件安装目录不可写，原版改为安装到 $fallback');
+      dir = fallback;
+      _store.vanillaInstallDir = fallback;
+      _store.save();
     }
     setState(() {
       _busy = true;
@@ -297,11 +338,11 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       tracker.finish();
       if (!mounted) return;
       setState(() {
-        _status = '已安装 ${v.id}，可到「启动入口」选择该版本启动';
+        _status = '已安装 ${v.id}，已加入版本管理';
         _progress = null;
       });
       widget.onLog('原版 ${v.id} 安装完成');
-      widget.onInstalled();
+      _notifyInstalled(dir, v.id);
       if (thenLoader != null && mounted) {
         await _installLoader(v.id, thenLoader);
       }
@@ -370,7 +411,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       if (code != 0) throw Exception('安装器退出码 $code');
       if (!mounted) return;
       widget.onLog('OptiFine 安装完成（MC $mc）');
-      widget.onInstalled();
+      _notifyInstalled(_mcDir, '');
       if (mounted && context.mounted) Navigator.pop(context);
     } catch (e) {
       widget.onWarn('安装 OptiFine 失败：$e');
@@ -475,13 +516,13 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       tracker.finish();
       if (!mounted) return;
       widget.onLog('$label 安装完成：$id');
+      _notifyInstalled(_mcDir, id);
       widget.onLoaderInstalled?.call(id);
-      widget.onInstalled();
       if (mounted && context.mounted) {
         Navigator.pop(context);
       }
       if (mounted) {
-        setState(() => _status = '✓ 已安装 $id');
+        setState(() => _status = '✓ 已安装 $id，已加入版本管理');
       }
     } on DownloadCancelledError {
       tracker.fail('已取消');
@@ -910,7 +951,8 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
             ),
             const SizedBox(width: 8),
             Text(
-              '安装到 ${_mcDir.split(Platform.pathSeparator).last}',
+              '安装到 ${_mcDir.split(Platform.pathSeparator).last}'
+              '${Platform.pathSeparator}versions',
               style: TextStyle(fontSize: 11, color: c.muted),
             ),
           ],

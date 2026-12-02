@@ -121,6 +121,10 @@ class InstanceOverride {
 class LauncherStore {
   final String path;
   String minecraftDir = '';
+  /// 原版游戏下载/安装目标（游戏根）：空 = 软件安装目录，版本落在
+  /// `<安装目录>/versions`。与 [minecraftDir] 分开——游戏中心可能指向
+  /// PCL 的某个整合包实例，原版下载仍按自己的便携目录走，不被带偏。
+  String vanillaInstallDir = '';
   String selectedVersion = '';
   String username = 'Steve';
   /// 离线角色性别：male = Steve/classic 皮肤，female = Alex/slim 皮肤。
@@ -205,6 +209,7 @@ class LauncherStore {
           jsonDecode(f.readAsStringSync()) as Map,
         );
         store.minecraftDir = (j['minecraftDir'] as String?) ?? '';
+        store.vanillaInstallDir = (j['vanillaInstallDir'] as String?) ?? '';
         store.selectedVersion = (j['selectedVersion'] as String?) ?? '';
         store.username = (j['username'] as String?) ?? 'Steve';
         store.characterGender =
@@ -303,6 +308,7 @@ class LauncherStore {
       File(path).writeAsStringSync(
         const JsonEncoder.withIndent('  ').convert({
           'minecraftDir': minecraftDir,
+          'vanillaInstallDir': vanillaInstallDir,
           'selectedVersion': selectedVersion,
           'username': username,
           'characterGender': characterGender,

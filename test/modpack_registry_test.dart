@@ -111,6 +111,78 @@ void main() {
     );
   });
 
+  test('原版单版本登记：只登记指定 id，重复登记不新增', () {
+    final base = _tmp('vanilla_once');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final root = _join(base.path, 'app');
+    for (final id in ['1.20.1', '1.21.1']) {
+      final vdir = Directory(_join(_join(root, 'versions'), id));
+      vdir.createSync(recursive: true);
+      File(_join(vdir.path, '$id.json')).writeAsStringSync('{}');
+    }
+
+    final id = registerInstalledVersionInLibrary(
+      dataDir: base.path,
+      root: root,
+      versionId: '1.21.1',
+    );
+    expect(id, '1.21.1');
+    var store = LauncherStore.load(base.path);
+    expect(store.gameLibrary, hasLength(1));
+    expect(store.gameLibrary.single.id, '1.21.1');
+    expect(store.gameLibrary.single.root, root);
+
+    registerInstalledVersionInLibrary(
+      dataDir: base.path,
+      root: root,
+      versionId: '1.21.1',
+    );
+    store = LauncherStore.load(base.path);
+    expect(store.gameLibrary, hasLength(1));
+  });
+
+  test('版本 id 未知（OptiFine 自命名）：退回最近改动的版本', () {
+    final base = _tmp('vanilla_latest');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final root = _join(base.path, 'app');
+    final versions = _join(root, 'versions');
+    final oldDir = Directory(_join(versions, '1.20.1'));
+    oldDir.createSync(recursive: true);
+    final oldJson = File(_join(oldDir.path, '1.20.1.json'))
+      ..writeAsStringSync('{}');
+    oldJson.setLastModifiedSync(DateTime(2024, 1, 1));
+    final newDir = Directory(_join(versions, '1.20.1-OptiFine'));
+    newDir.createSync(recursive: true);
+    final newJson = File(_join(newDir.path, '1.20.1-OptiFine.json'))
+      ..writeAsStringSync('{}');
+    newJson.setLastModifiedSync(DateTime(2025, 6, 1));
+
+    final id = registerInstalledVersionInLibrary(
+      dataDir: base.path,
+      root: root,
+    );
+    expect(id, '1.20.1-OptiFine');
+    expect(LauncherStore.load(base.path).gameLibrary.single.id, id);
+  });
+
+  test('原版登记：目录/版本不存在时返回空串，不抛异常', () {
+    final base = _tmp('vanilla_missing');
+    addTearDown(() => base.deleteSync(recursive: true));
+    expect(
+      registerInstalledVersionInLibrary(
+        dataDir: base.path,
+        root: '${base.path}${sepIfNeeded}no-such-root',
+      ),
+      isEmpty,
+    );
+    final emptyRoot = _join(base.path, 'empty');
+    Directory(emptyRoot).createSync(recursive: true);
+    expect(
+      registerInstalledVersionInLibrary(dataDir: base.path, root: emptyRoot),
+      isEmpty,
+    );
+  });
+
   test('resourceDirForId 对不存在/异常路径回退到游戏根目录，不抛异常', () {
     final sep = Platform.pathSeparator;
     expect(

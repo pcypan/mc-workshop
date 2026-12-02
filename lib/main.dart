@@ -1128,6 +1128,9 @@ class _HomePageState extends State<HomePage>
               onLog: _logMsg,
               onWarn: _warnMsg,
               onInstalled: () => _launcherKey.currentState?.refreshInstances(),
+              // 装完直接登记进版本管理并选中：和整合包安装一样，回列表就能启动。
+              onVersionInstalled: (dir, id) => _launcherKey.currentState
+                  ?.registerInstalledVersion(dir, versionId: id),
               // 获取加载器后切到新版本，当前实例立即生效。
               onLoaderInstalled: (id) =>
                   _launcherKey.currentState?.selectVersion(id),

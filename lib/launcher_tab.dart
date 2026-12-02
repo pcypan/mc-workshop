@@ -289,6 +289,47 @@ class LauncherTabState extends State<LauncherTab> {
     }
   }
 
+  /// 原版 / 加载器安装成功后调用：把新版本登记进版本管理并选中。
+  ///
+  /// 整合包是靠 [registerInstalledModpack] 主动写 `gameLibrary` 才出现在
+  /// 左侧列表的；原版下载以前只刷新实例缓存，用户装完还得手动「扫描」。
+  /// 这里补齐同样的登记，安装结果直接进版本管理。
+  Future<void> registerInstalledVersion(
+    String root, {
+    String versionId = '',
+  }) async {
+    final dir = root.trim();
+    if (dir.isEmpty) return;
+    final id = registerInstalledVersionInLibrary(
+      dataDir: widget.cfg.dataDir,
+      root: dir,
+      versionId: versionId,
+    );
+    if (id.isEmpty) return;
+
+    _store = _store.reload();
+    // 游戏中心可能指向别的实例（例如 PCL 的整合包目录），不能静默换掉：
+    // 只在「还没设目录」或「本来就是同一个根」时切过去并选中，
+    // 否则只把条目放进列表，用户点它时再切。
+    final current = _store.minecraftDir.trim();
+    final sameRoot =
+        current.isEmpty ||
+        current.replaceAll('\\', '/').toLowerCase() ==
+            dir.replaceAll('\\', '/').toLowerCase();
+    if (current.isEmpty) _store.minecraftDir = dir;
+    if (sameRoot) _store.selectedVersion = id;
+    _store.save();
+    widget.onLog(
+      sameRoot ? '版本 $id 已加入版本管理并选中' : '版本 $id 已加入版本管理（在列表里点选即可启动）',
+    );
+    if (!mounted) return;
+    if (sameRoot) {
+      await _refreshAll();
+    } else {
+      setState(() {});
+    }
+  }
+
 
   /// 不切换的话启动仍走原版，会反复弹「需要下载加载器」。
   Future<void> selectVersion(String id) async {
