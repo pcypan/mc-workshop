@@ -114,9 +114,9 @@ void clearEasyTierNodeProbeCache() => _probeCache.clear();
 /// tcp/udp 同端口开放，TCP 可达性可作为「主机可达」的启发式判据。探测只
 /// 用于排序，不会删除节点，所以判错的代价很低。
 Future<int?> probeEasyTierNode(
-  String address, {
+  String address, [
   Duration timeout = kNodeProbeTimeout,
-}) async {
+]) async {
   final uri = Uri.tryParse(address);
   if (uri == null || uri.host.isEmpty || uri.port == 0) return null;
   final sw = Stopwatch()..start();
@@ -175,7 +175,10 @@ Future<List<String>> sortEasyTierNodesByHealth(
 
   final pinned = pinFirst ? unique.first : null;
   final rest = pinned == null ? unique : unique.skip(1).toList();
-  final probeFn = probe ?? probeEasyTierNode;
+  // 显式标注为 EasyTierNodeProbe：若这里省略类型，probeEasyTierNode 的
+  // 可选位置参数签名与 typedef 的推断会退化成宽松 Function，静态检查放过，
+  // 运行时再把 Duration 当命名参数传就会抛 NoSuchMethodError。
+  final EasyTierNodeProbe probeFn = probe ?? probeEasyTierNode;
 
   final latency = <String, int?>{};
   await Future.wait(rest.map((address) async {

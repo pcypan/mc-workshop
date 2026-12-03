@@ -48,7 +48,9 @@ const List<ChangeEntry> kChangelog = [
         '.minecraft/installed 的包和配置迁到 versions，玩家自定义路径不动。'
         '扫描器补上「游戏根内嵌包根」识别，避免共用一个 .minecraft 后整合包在版本管理里消失。'
         '崩溃诊断修复 BootstrapLauncher 误报，新增 JPMS 模块冲突识别，'
-        '点「定位可疑 Mod」可直接扫描 jar 定位到具体文件。全量 1937 项测试通过。',
+        '点「定位可疑 Mod」可直接扫描 jar 定位到具体文件。'
+        '修复创建房间时 EasyTier 节点探测的参数传递错误（timeout 命名/位置参数不匹配导致建房失败）。'
+        '全量 1938 项测试通过。',
   ),
   ChangeEntry(
     version: '1.7.6',

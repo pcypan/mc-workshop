@@ -37,7 +37,7 @@ void main() {
       addTearDown(() => server.close());
       final ms = await probeEasyTierNode(
         'tcp://127.0.0.1:${server.port}',
-        timeout: const Duration(milliseconds: 500),
+        const Duration(milliseconds: 500),
       );
       expect(ms, isNotNull);
       expect(ms! >= 0, isTrue);
@@ -49,7 +49,7 @@ void main() {
       await holder.close();
       final ms = await probeEasyTierNode(
         'tcp://127.0.0.1:$port',
-        timeout: const Duration(milliseconds: 200),
+        const Duration(milliseconds: 200),
       );
       expect(ms, isNull);
     });
@@ -61,6 +61,21 @@ void main() {
   });
 
   group('健康排序与缓存', () {
+    test('不注入 probe 时走真实探测，timeout 不会被误当命名参数', () async {
+      // 回归：probeEasyTierNode 曾把 timeout 定义为命名参数，而 typedef 与
+      // 调用处用位置参数，?? 推断退化让静态检查放过，运行时抛
+      // NoSuchMethodError: Closure call with mismatched arguments。
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close());
+      final address = 'tcp://127.0.0.1:${server.port}';
+      final result = await sortEasyTierNodesByHealth(
+        [address],
+        timeout: const Duration(milliseconds: 500),
+        useCache: false,
+      );
+      expect(result, [address]);
+    });
+
     test('可达按延迟升序，不可达降权到末尾但不删除', () async {
       final result = await sortEasyTierNodesByHealth(
         ['tcp://slow:1', 'tcp://down:1', 'tcp://fast:1'],
