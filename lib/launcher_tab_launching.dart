@@ -158,6 +158,7 @@ extension _LauncherLaunching on LauncherTabState {
           r = await downloadJava(
             _requiredJava,
             '${widget.cfg.dataDir}${Platform.pathSeparator}java',
+            fallbackRoots: _javaFallbackRoots(),
             flavor: _store.javaFlavor,
             onProgress: (p) {
               tracker.report(p);
@@ -166,6 +167,7 @@ extension _LauncherLaunching on LauncherTabState {
             cancel: () => tracker.cancelled,
           );
           tracker.finish();
+          _memoJavaRoot(r.root);
         } catch (e) {
           tracker.fail(e);
           rethrow;

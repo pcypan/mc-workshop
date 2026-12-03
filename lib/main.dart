@@ -12,6 +12,7 @@ import 'batch_tab.dart';
 import 'core/api_key_store.dart';
 import 'core/app_config.dart';
 import 'core/diagnostics/crash_logger.dart';
+import 'core/fs_probe.dart' show isWritableDir;
 import 'core/instance_guard.dart';
 import 'core/modpack_resources.dart' show configureCurseForgeApiKey;
 import 'core/glossary.dart' show kBuiltinEffectiveGlossaryCount;
@@ -230,6 +231,17 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
     // 再从凭据库注入内存。迁移未确认成功时**绝不**重写 config.json，
     // 否则明文被占位符覆盖、凭据库又没存上，Key 会两头丢失。
     final pendingWarnings = <String>[];
+    // 数据目录不可写是「不报错但处处坏」的状态：配置保存被静默吞掉（下次启动
+    // 设置全丢）、词库与缓存写不进、下载 Java 直接 errno = 5。这里提前探一次，
+    // 明确告诉用户是被谁拦了，而不是等他在某个功能里撞上裸异常。
+    if (!isWritableDir(dir)) {
+      pendingWarnings.add(
+        '应用数据目录无法写入：$dir。'
+        '设置、词库与缓存都将无法保存（通常是安全软件的「文件/文件夹保护」'
+        '或目录权限被改过）。请把本程序加入白名单后重启，'
+        '或改用便携版并把程序放在可写目录。',
+      );
+    }
     try {
       final migrated = await ApiKeyStore.instance.migrateLegacy(cfg);
       if (migrated) {

@@ -1054,7 +1054,8 @@ extension _LauncherUi on LauncherTabState {
       onDownloadJava: () async {
         final ok = await _confirm(
           '下载 Java $_requiredJava',
-          '将下载 Temurin JDK $_requiredJava 到数据目录下的 java/ 文件夹，约 180–300 MB。',
+          '将下载 Temurin JDK $_requiredJava（约 180–300 MB）。'
+          '默认存到数据目录下的 java/ 文件夹；那个目录被系统拒绝写入时会自动换到可写的位置。',
         );
         if (!ok) return;
         final tracker = DownloadManager.instance.startStaged(
@@ -1066,6 +1067,7 @@ extension _LauncherUi on LauncherTabState {
           final r = await downloadJava(
             _requiredJava,
             '${widget.cfg.dataDir}${Platform.pathSeparator}java',
+            fallbackRoots: _javaFallbackRoots(),
             flavor: _store.javaFlavor,
             onProgress: (p) {
               tracker.report(p);
@@ -1074,6 +1076,7 @@ extension _LauncherUi on LauncherTabState {
             cancel: () => tracker.cancelled,
           );
           tracker.finish();
+          _memoJavaRoot(r.root);
           widget.onLog('Java 已安装：${r.javaExe}');
           await _probeJava();
         } catch (e) {

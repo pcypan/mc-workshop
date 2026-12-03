@@ -1,6 +1,8 @@
 /// Java 运行时自动下载：支持 Temurin / Microsoft / Zulu / Mojang 多发行版。
 ///
-/// 下载完解压到 `<数据目录>/java/jdk-<major>`，之后 Java 探测会自动发现它。
+/// 下载完解压到 `<安装根>/jdk-<major>`，之后 Java 探测会自动发现它。
+/// 安装根默认是 `<数据目录>/java`；该目录被安全软件或 ACL 拒绝写入时，
+/// 会自动回退到程序目录 / 本机应用数据 / 临时目录（见 core/java_root.dart）。
 /// 目录名保持 `jdk-<major>` 不变，兼容既有配置与探测逻辑。
 library;
 
@@ -11,6 +13,8 @@ import 'package:archive/archive_io.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/http_client.dart' show newHttpClient;
+import '../core/java_root.dart'
+    show JavaInstallDirException, JavaRootCandidate, pickWritableJavaRoot;
 import 'downloader.dart' show DownloadTaskProgress;
 
 const _ua = {'User-Agent': 'MCModLocalizer/4.0 (launcher module)'};
@@ -90,7 +94,11 @@ class JavaAsset {
 class JavaDownloadResult {
   final String javaExe;
   final String version;
-  const JavaDownloadResult(this.javaExe, this.version);
+
+  /// 实际使用的安装根（`<root>/jdk-<major>/...`）。数据目录不可写时会回退到
+  /// 别的根，调用方用它把这枚记录持久化，保证下次探测还找得到。
+  final String root;
+  const JavaDownloadResult(this.javaExe, this.version, {this.root = ''});
 }
 
 /// 一条 Java 版本推荐规则：PCL McLaunchJava 经验表的简化版。
@@ -406,19 +414,30 @@ Future<JavaAsset> fetchJavaAsset(
 Future<JavaDownloadResult> downloadJava(
   int major,
   String targetRoot, {
+  List<JavaRootCandidate> fallbackRoots = const [],
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
   JavaFlavor? flavor,
 }) async {
   final sep = Platform.pathSeparator;
   final f = flavor ?? const JavaFlavor();
+
+  // 先把安装根定下来：目录建不出来就没必要白跑一次元数据请求。
+  final jdkDirName = 'jdk-$major';
+  final candidates = <JavaRootCandidate>[
+    JavaRootCandidate(targetRoot, '应用数据目录'),
+    ...fallbackRoots.where((e) => e.path.trim().isNotEmpty),
+  ];
+  final pick = pickWritableJavaRoot(candidates, subDir: jdkDirName);
+  if (pick.chosen == null) throw JavaInstallDirException(pick.rejected);
+  final root = pick.chosen!.path;
+
   onProgress?.call(
     DownloadTaskProgress('查询', 0, 1, '查询 ${f.vendor.label} 下载地址'),
   );
   final asset = await fetchJavaAsset(major, f, cancel: cancel);
 
-  final jdkDirName = 'jdk-$major';
-  final dir = Directory('$targetRoot$sep$jdkDirName')
+  final dir = Directory('$root$sep$jdkDirName')
     ..createSync(recursive: true);
   final zipPath = '${dir.path}$sep${asset.name}';
 
@@ -477,7 +496,7 @@ Future<JavaDownloadResult> downloadJava(
     throw Exception('解压完成但没有找到 java.exe');
   }
   onProgress?.call(DownloadTaskProgress('完成', 1, 1, 'Java $major 已就绪'));
-  return JavaDownloadResult(exe, asset.version);
+  return JavaDownloadResult(exe, asset.version, root: root);
 }
 
 /// 依次尝试的下载源。清华镜像仅对 Adoptium 系列有效。

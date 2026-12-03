@@ -357,6 +357,34 @@ extension _LauncherGameLibrary on LauncherTabState {
     if (changed) _store.save();
   }
 
+  /// Java 安装根候选：首选数据目录（历史位置），其后是程序目录便携、
+  /// 本机应用数据、临时目录。数据目录被安全软件或 ACL 拒绝写入时，
+  /// [downloadJava] 会按这个顺序换一个真正可写的根。
+  List<JavaRootCandidate> _javaFallbackRoots() {
+    final dataDir = widget.cfg.dataDir;
+    final roots = javaRootCandidates(
+      dataDir: dataDir,
+      exeDir: AppConfig.appInstallDir(),
+    );
+    // 上次回退过的根插到第二位，省得每次重新探测一遍不可写的目录。
+    final hint = readJavaRootHint(dataDir);
+    if (hint != null &&
+        !roots.any((r) => r.path.toLowerCase() == hint.toLowerCase())) {
+      roots.insert(1, JavaRootCandidate(hint, '上次使用的目录'));
+    }
+    return roots;
+  }
+
+  /// 记住这次实际用的安装根：回退到别处时下次探测要能找到那套 Java。
+  void _memoJavaRoot(String root) {
+    if (root.isEmpty) return;
+    final def = '${widget.cfg.dataDir}${Platform.pathSeparator}java';
+    if (root.toLowerCase() == def.toLowerCase()) return;
+    writeJavaRootHint(widget.cfg.dataDir, root);
+    widget.onLog('数据目录下的 java 文件夹写不进去（可能被安全软件拦截），'
+        '已改存到 $root');
+  }
+
   Future<void> _probeJava() async {
     if (!mounted) return;
     setState(() => _probingJava = true);
@@ -365,8 +393,11 @@ extension _LauncherGameLibrary on LauncherTabState {
       // 实测几百毫秒。放进后台 isolate，避免启动/刷新时占住 UI 线程造成卡顿。
       // 注意闭包只捕获 String/List<String> 纯数据，不能带 this。
       final mcDir = _store.minecraftDir;
+      // 装 Java 时数据目录不可写会回退到别的根，这里跟着找一遍。
+      final javaRootHint = readJavaRootHint(widget.cfg.dataDir);
       final extraRoots = <String>[
         '${widget.cfg.dataDir}${Platform.pathSeparator}java',
+        if (javaRootHint != null) javaRootHint,
       ];
       final javas = await findJavaRuntimesInIsolate(
         minecraftDir: mcDir,

@@ -16,6 +16,12 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/app_config.dart';
+import 'core/java_root.dart'
+    show
+        JavaRootCandidate,
+        javaRootCandidates,
+        readJavaRootHint,
+        writeJavaRootHint;
 import 'core/easytier_port_forward.dart';
 import 'core/lan_announcer.dart'
     show LanWorldAnnouncer, parseHostPort, detectReachableLanBroadcast;
