@@ -40,6 +40,15 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.6',
+    date: '2026-12-03',
+    notes:
+        '启动器功能补齐：Mod 更新检查新增 jar 元数据反查兜底——身份表没锁定的 Mod 会读 jar 内 fabric.mod.json / '
+        'mods.toml / mcmod.info 拿 modId 反查 Modrinth 后再检查更新，单批次限 30 次反查防刷源站；汉化 Mod 仍跳过更新。'
+        '版本管理栏新增「导入」按钮，本地 jar + json 可直接变成可启动版本，同名默认拒绝覆盖、源文件不动。'
+        '修复存档页 / Mod 体检页取隔离档没走单版本覆盖的问题。全量 1915 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.5',
     date: '2026-12-03',
     notes:

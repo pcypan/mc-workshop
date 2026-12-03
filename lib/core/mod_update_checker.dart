@@ -12,12 +12,21 @@
 /// - 纯 Dart + 依赖注入，网络/哈希/查表都可替换，便于脱离 UI 单测。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive_io.dart' show InputFileStream, ZipDecoder;
 import 'package:crypto/crypto.dart';
 
 import '../launcher/mod_center.dart'
-    show CenterFile, CenterItem, fetchCenterFiles, pickCenterFile;
+    show
+        CenterFile,
+        CenterItem,
+        CenterKind,
+        CenterPlatform,
+        fetchCenterFiles,
+        pickCenterFile,
+        searchCenter;
 import 'mod_names.dart' show ModNameRecord, ModNameTable;
 
 /// 单个 mod 的更新检查结果。
@@ -103,6 +112,15 @@ Future<List<ModUpdateInfo>> checkModUpdates(
   Future<String> Function(String path)? hashOf,
   Future<List<CenterFile>> Function(CenterItem item)? fetchFiles,
   bool Function(String path)? disabledExists,
+
+  /// 身份表查不到时，从 jar 内元数据反查 modId（默认实现读 fabric.mod.json /
+  /// mods.toml / mcmod.info）。传一个返回空的回调可关闭该能力。
+  JarIdentity Function(String path)? readJarIdentity,
+
+  /// 拿到 modId 后按关键词搜远端项目拿平台 + projectId。默认走 Modrinth 搜索。
+  /// 传一个返回空的回调可关闭该能力。
+  Future<ResolvedProject> Function(JarIdentity identity, {String loader})?
+      resolveProject,
 }) async {
   if (mods.isEmpty) return const [];
 
@@ -112,8 +130,13 @@ Future<List<ModUpdateInfo>> checkModUpdates(
   final hash = hashOf ?? _defaultHashOf;
   final fetch = fetchFiles ?? fetchCenterFiles;
   final hasDisabled = disabledExists ?? _defaultDisabledExists;
+  final readJar = readJarIdentity ?? readJarIdentityFromJar;
+  final resolve = resolveProject ?? _defaultResolveProject;
 
   final out = <ModUpdateInfo>[];
+  // 反查要发网络搜索，单批次限制数量，避免大型整合包（数百 mod）一次点
+  // 「检查更新」就打几百次请求导致卡顿或被源站限流。
+  var lookupsLeft = 30;
   for (final m in mods) {
     out.add(await _checkOne(
       m,
@@ -123,6 +146,14 @@ Future<List<ModUpdateInfo>> checkModUpdates(
       hashOf: hash,
       fetchFiles: fetch,
       disabledExists: hasDisabled,
+      readJarIdentity: readJar,
+      resolveProject: (identity, {loader = ''}) async {
+        if (lookupsLeft <= 0) {
+          return const ResolvedProject(platform: '', projectId: '');
+        }
+        lookupsLeft--;
+        return resolve(identity, loader: loader);
+      },
     ));
   }
   return out;
@@ -143,6 +174,34 @@ class ModView {
   });
 }
 
+/// 从 jar 内元数据读到的身份（供身份表缺失时反查项目用）。
+class JarIdentity {
+  final String modId;
+  final String version;
+  final String name;
+
+  const JarIdentity({
+    this.modId = '',
+    this.version = '',
+    this.name = '',
+  });
+
+  bool get isEmpty => modId.trim().isEmpty;
+}
+
+/// 反查到的远端项目身份：平台 + 项目 id，交给 fetchFiles 查版本。
+class ResolvedProject {
+  final String platform;
+  final String projectId;
+
+  const ResolvedProject({
+    required this.platform,
+    required this.projectId,
+  });
+
+  bool get isEmpty => projectId.trim().isEmpty;
+}
+
 Future<ModUpdateInfo> _checkOne(
   ModView m, {
   required ModNameTable table,
@@ -151,6 +210,9 @@ Future<ModUpdateInfo> _checkOne(
   required Future<String> Function(String path) hashOf,
   required Future<List<CenterFile>> Function(CenterItem item) fetchFiles,
   required bool Function(String path) disabledExists,
+  required JarIdentity Function(String path) readJarIdentity,
+  required Future<ResolvedProject> Function(JarIdentity identity, {String loader})
+      resolveProject,
 }) async {
   // 1. 取身份记录：三个原语依次尝试，绝不用会过滤 chinese 的综合查询。
   final rec = table.lookupByFileName(m.fileName) ??
@@ -177,8 +239,28 @@ Future<ModUpdateInfo> _checkOne(
     }
   }
 
-  // 3. 没有 projectId 就无法查远端版本。
-  final projectId = rec?.projectId ?? '';
+  // 3. 没有 projectId 时，退化到 jar 内元数据反查：读 modId → 搜远端项目。
+  //    这一步让没身份表的 mod 也能查更新；读取/搜索都可注入以便单测。
+  var projectId = rec?.projectId ?? '';
+  var platform = rec == null ? 'modrinth' : _platformOf(rec);
+  if (projectId.isEmpty) {
+    try {
+      final jarId = readJarIdentity(m.path);
+      final queryId = jarId.modId.isNotEmpty ? jarId.modId : m.modId;
+      if (queryId.isNotEmpty) {
+        final resolved = await resolveProject(
+          JarIdentity(modId: queryId, version: jarId.version, name: jarId.name),
+          loader: loader,
+        );
+        if (!resolved.isEmpty) {
+          projectId = resolved.projectId;
+          platform = resolved.platform;
+        }
+      }
+    } catch (_) {
+      // 反查失败不影响：下面仍返回 noIdentity，只是换成更准确的说明。
+    }
+  }
   if (projectId.isEmpty) {
     return ModUpdateInfo(
       filePath: m.path,
@@ -187,12 +269,12 @@ Future<ModUpdateInfo> _checkOne(
       currentVersion: m.modVersion,
       note: localized
           ? '未锁定项目身份且疑似已汉化（存在 .disabled 备份），跳过更新'
-          : '未锁定项目身份，无法检查更新（需先在翻译前锁定身份）',
+          : '未锁定项目身份，无法检查更新（jar 内元数据也没反查到项目）',
     );
   }
 
   // 4. 查远端版本列表并挑适配版本。
-  final platform = _platformOf(rec!);
+
   try {
     final files = await fetchFiles(
       CenterItem(platform: platform, id: projectId),
@@ -341,4 +423,121 @@ String _nonexistentTablePath() {
   // 用一个绝不存在的文件路径，让 ModNameTable.load 返回空表。
   final sep = Platform.pathSeparator;
   return '${Directory.systemTemp.path}${sep}__mcworkshop_no_identity_table__.json';
+}
+
+/// 默认 jar 身份读取：从 fabric.mod.json / META-INF/mods.toml /
+/// META-INF/neoforge.mods.toml / mcmod.info 拿 modId + version + name。
+/// latin1 文件名兜底，兼容 GBK 中文整合包的 jar（同 mod_manager 的容错口径）。
+JarIdentity readJarIdentityFromJar(String path) {
+  InputFileStream? input;
+  try {
+    input = InputFileStream(path);
+    final archive = ZipDecoder(filenameEncoding: latin1).decodeStream(input);
+    String? fabricJson;
+    String? modsToml;
+    String? neoToml;
+    String? mcmodInfo;
+    for (final f in archive.files) {
+      if (!f.isFile) continue;
+      final lower = f.name.replaceAll('\\', '/').toLowerCase();
+      String text() {
+        try {
+          final bytes = f.readBytes();
+          return bytes == null ? '' : utf8.decode(bytes, allowMalformed: true);
+        } catch (_) {
+          return '';
+        }
+      }
+
+      if (lower == 'fabric.mod.json') {
+        fabricJson = text();
+      } else if (lower == 'meta-inf/mods.toml') {
+        modsToml = text();
+      } else if (lower == 'meta-inf/neoforge.mods.toml') {
+        neoToml = text();
+      } else if (lower == 'mcmod.info') {
+        mcmodInfo = text();
+      }
+    }
+    if (fabricJson != null) {
+      try {
+        final j = jsonDecode(fabricJson) as Map;
+        return JarIdentity(
+          modId: '${j['id'] ?? ''}',
+          version: '${j['version'] ?? ''}',
+          name: '${j['name'] ?? ''}',
+        );
+      } catch (_) {}
+    }
+    final toml = neoToml ?? modsToml;
+    if (toml != null) {
+      return JarIdentity(
+        modId: _tomlValue(toml, 'modId'),
+        version: _tomlValue(toml, 'version'),
+        name: _tomlValue(toml, 'displayName'),
+      );
+    }
+    if (mcmodInfo != null) {
+      try {
+        final decoded = jsonDecode(mcmodInfo);
+        final first = decoded is List && decoded.isNotEmpty
+            ? decoded.first
+            : decoded is Map
+                ? decoded['modList'] is List && (decoded['modList'] as List).isNotEmpty
+                    ? (decoded['modList'] as List).first
+                    : decoded
+                : null;
+        if (first is Map) {
+          return JarIdentity(
+            modId: '${first['modid'] ?? ''}',
+            version: '${first['version'] ?? ''}',
+            name: '${first['name'] ?? ''}',
+          );
+        }
+      } catch (_) {}
+    }
+  } catch (_) {
+    // 坏 jar / 非 zip → 无身份，交给上层返回 noIdentity。
+  } finally {
+    try {
+      input?.close();
+    } catch (_) {}
+  }
+  return const JarIdentity();
+}
+
+/// mods.toml 里 `key = "value"` 的最简提取（够用，不上 TOML 解析器）。
+String _tomlValue(String text, String key) {
+  final m = RegExp('^\\s*$key\\s*=\\s*["\']([^"\']*)["\']', multiLine: true)
+      .firstMatch(text);
+  return m?.group(1) ?? '';
+}
+
+/// 默认项目反查：用 modId 搜 Modrinth，取标题/ slug 最贴近的一个。
+Future<ResolvedProject> _defaultResolveProject(
+  JarIdentity identity, {
+  String loader = '',
+}) async {
+  try {
+    final items = await searchCenter(
+      identity.modId,
+      kind: CenterKind.mod,
+      loader: loader,
+      platform: CenterPlatform.modrinth,
+      limit: 5,
+    );
+    final id = identity.modId.toLowerCase().trim();
+    // 优先 slug / 标题精确命中，否则取第一个结果。
+    final exact = items.where((it) =>
+        it.slug.toLowerCase() == id ||
+        it.title.toLowerCase().replaceAll(' ', '') == id.replaceAll(' ', ''));
+    final picked = exact.isNotEmpty ? exact.first : (items.isNotEmpty ? items.first : null);
+    if (picked == null || picked.id.isEmpty) return const ResolvedProject(platform: '', projectId: '');
+    return ResolvedProject(
+      platform: picked.platform.isEmpty ? 'modrinth' : picked.platform,
+      projectId: picked.id,
+    );
+  } catch (_) {
+    return const ResolvedProject(platform: '', projectId: '');
+  }
 }

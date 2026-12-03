@@ -256,4 +256,82 @@ void main() {
       expect(results, isEmpty);
     });
   });
+
+  group('jar 元数据反查（无身份表兜底）', () {
+    test('身份表无 projectId 时，读 jar modId 反查到项目 → 能查更新', () async {
+      final table = ModNameTable();
+      table.put('demo.jar', const ModNameRecord(
+        english: 'Demo',
+        // 故意无 projectId
+        source: kModNameSourceMcmod,
+      ));
+      table.save(tablePath);
+
+      JarIdentity? sawIdentity;
+      final results = await checkModUpdates(
+        [view(modVersion: '1.0.0')],
+        identityTablePath: tablePath,
+        gameVersion: '1.20.1',
+        loader: 'forge',
+        hashOf: (_) async => 'h',
+        fetchFiles: fakeFetch([remote('2.0.0')]),
+        readJarIdentity: (_) => const JarIdentity(modId: 'demomod', version: '1.0.0'),
+        resolveProject: (identity, {loader = ""}) async {
+          sawIdentity = identity;
+          return const ResolvedProject(platform: 'modrinth', projectId: 'demoProject');
+        },
+      );
+
+      expect(sawIdentity?.modId, 'demomod');
+      expect(results.first.status, ModUpdateStatus.hasUpdate);
+      expect(results.first.latest?.version, '2.0.0');
+    });
+
+    test('jar 也没 modId → 仍 noIdentity', () async {
+      final results = await checkModUpdates(
+        [view()],
+        identityTablePath: '',
+        readJarIdentity: (_) => const JarIdentity(),
+        resolveProject: (identity, {loader = ""}) async =>
+            const ResolvedProject(platform: '', projectId: ''),
+      );
+      expect(results.first.status, ModUpdateStatus.noIdentity);
+      expect(results.first.note, contains('jar 内元数据'));
+    });
+
+    test('反查抛异常 → 不崩，返回 noIdentity', () async {
+      final results = await checkModUpdates(
+        [view()],
+        identityTablePath: '',
+        readJarIdentity: (_) => const JarIdentity(modId: 'x'),
+        resolveProject: (identity, {loader = ""}) async => throw StateError('net'),
+      );
+      expect(results.first.status, ModUpdateStatus.noIdentity);
+    });
+
+    test('有 projectId 时不触发 jar 反查', () async {
+      final table = ModNameTable();
+      table.put('demo.jar', const ModNameRecord(
+        english: 'Demo',
+        projectId: 'demoProject',
+        originalSha1: 'same',
+        source: kModNameSourceModrinth,
+      ));
+      table.save(tablePath);
+
+      var called = false;
+      final results = await checkModUpdates(
+        [view()],
+        identityTablePath: tablePath,
+        hashOf: (_) async => 'same',
+        fetchFiles: fakeFetch([remote('1.0.0')]),
+        readJarIdentity: (_) {
+          called = true;
+          return const JarIdentity();
+        },
+      );
+      expect(called, isFalse);
+      expect(results.first.status, ModUpdateStatus.upToDate);
+    });
+  });
 }

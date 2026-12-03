@@ -30,6 +30,8 @@ import 'core/zh_name_store.dart' show ZhNameStore;
 import 'launcher/center_zh_names.dart';
 import 'launcher/byte_token_bucket.dart' show DownloadLimiter;
 import 'launcher/crash_analyzer.dart';
+import 'launcher/custom_version_import.dart'
+    show importCustomVersion, inspectVersionJson;
 import 'launcher/downloader.dart';
 import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/download_registry.dart' show DownloadItemStatus;
@@ -221,7 +223,7 @@ class LauncherTabState extends State<LauncherTab> {
 
   /// 当前生效的版本隔离档位（PCL 五档）。供模组体检等外部页按同一口径
   /// 解析 mods 目录，避免它们用默认档算出与实际启动不一致的路径。
-  int get versionIsolationForUi => _store.versionIsolation;
+  int get versionIsolationForUi => _store.isolationFor(_instance?.id ?? '');
 
   int get _requiredJava {
     final inst = _instance;

@@ -613,10 +613,13 @@ String resourceDirForId(String minecraftDir, String instanceId, String subdir) {
   return '$minecraftDir$sep$subdir';
 }
 
-/// 读取/打包已有实例资源时的目录解析：与 [scanInstances] 的 Mod 统计口径一致——
-/// **只有 `versions/<id>/<subdir>` 子目录真实存在才算版本隔离**，否则用 `.minecraft`
-/// 根目录。这与 [resourceDirForId] 不同：后者是「下载新资源」用的，只要版本目录
-/// 存在就往版本目录放（即使子目录还没建）。
+/// 读取/打包已有实例资源时的目录解析：**只按磁盘子目录存在性**判定——
+/// `versions/<id>/<subdir>` 真实存在就用版本目录，否则回退 `.minecraft` 根目录。
+/// 注意这与 [scanInstances] 的 Mod 统计口径不同：扫描已改为 PCL 五档隔离判定，
+/// 本函数刻意保持「存在性」口径以兼容自包含整合包根；也与 PCL 的 PathIndie 口径
+/// 不同（PCL 打包与启动共用隔离路径，本函数不随隔离档位变化）。
+/// [resourceDirForId] 则是「下载新资源」用的，只要版本目录存在就往版本目录放
+/// （即使子目录还没建）。
 ///
 /// 典型误区：自包含整合包的 `versions/<id>/` 必然存在（放 jar/json），但 Mod 实际
 /// 装在包根的 `mods/`。若误用 [resourceDirForId]，打包会指向空的 `versions/<id>/mods`。

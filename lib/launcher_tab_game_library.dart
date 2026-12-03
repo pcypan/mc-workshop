@@ -601,6 +601,55 @@ extension _LauncherGameLibrary on LauncherTabState {
 
   // ==================== 版本管理（扫描本机游戏） ====================
 
+  /// 导入本地 jar + json 成为可启动版本。
+  ///
+  /// 分别选两个文件（file_picker 没有多类型一次选两个的跨平台 API），
+  /// json 决定版本 id，导入后刷新版本库并选中新版本。
+  Future<void> _importCustomVersion() async {
+    try {
+      final jsonPick = await FilePicker.platform.pickFiles(
+        dialogTitle: '选择版本 json（如 1.20.1.json）',
+        type: FileType.custom,
+        allowedExtensions: const ['json'],
+      );
+      if (jsonPick == null || jsonPick.files.isEmpty) return;
+      final jsonPath = jsonPick.files.single.path;
+      if (jsonPath == null || jsonPath.isEmpty) return;
+
+      final detectedId = inspectVersionJson(jsonPath);
+      if (detectedId.isEmpty) {
+        _safeWarn('这个 json 不是有效的版本描述（缺 id / libraries / 启动参数）');
+        return;
+      }
+
+      final jarPick = await FilePicker.platform.pickFiles(
+        dialogTitle: '选择版本 jar（如 $detectedId.jar）',
+        type: FileType.custom,
+        allowedExtensions: const ['jar'],
+      );
+      if (jarPick == null || jarPick.files.isEmpty) return;
+      final jarPath = jarPick.files.single.path;
+      if (jarPath == null || jarPath.isEmpty) return;
+
+      final root = _store.minecraftDir.isNotEmpty
+          ? _store.minecraftDir
+          : AppConfig.defaultMinecraftRoot();
+      final r = importCustomVersion(
+        minecraftDir: root,
+        jarPath: jarPath,
+        jsonPath: jsonPath,
+      );
+      if (!r.ok) {
+        _safeWarn(r.message);
+        return;
+      }
+      widget.onLog(r.message);
+      await refreshInstances();
+    } catch (e) {
+      _safeWarn('导入版本失败：$e');
+    }
+  }
+
   /// 选一个文件夹递归扫描。扫描放 isolate，主线程只更新进度文案。
   Future<void> _scanGamesFromFolder() async {
     try {
