@@ -65,6 +65,9 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   final TextEditingController _relayEndpointCtl = TextEditingController();
 
   EasyTierInstallState? _install;
+  /// 进入联机页时只提示一次安装：面板由 lazyBuildPages 保活，正常只会走到
+  /// 一次；这个标记防的是 initState 之外的重复触发（例如刷新安装状态）。
+  bool _installPromptScheduled = false;
   bool _relayEnabled = false;
   bool _relayExpanded = false;
   /// EasyTier 2.6.4 UDP 广播中继开关（默认关闭）。开启后 core 会把本机物理
@@ -132,7 +135,9 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     _controller = EasyTierController(_repo);
     _lanAddressMode = widget.lanAddressMode;
     _flowOpen = !File(_flowFlagPath).existsSync();
-    _refreshInstall();
+    // 一进联机页就查组件：装好的人无感，没装的人立刻看到安装引导，而不是
+    // 先看到一排灰按钮再自己猜为什么点不动。
+    _refreshInstall(promptIfMissing: true);
   }
 
   @override
@@ -147,10 +152,116 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     super.dispose();
   }
 
-  Future<void> _refreshInstall() async {
+  Future<void> _refreshInstall({bool promptIfMissing = false}) async {
     final state = _repo.inspect();
     if (!mounted) return;
     setState(() => _install = state);
+    if (promptIfMissing && !state.ready) _scheduleInstallPrompt();
+  }
+
+  /// 组件缺失时主动弹安装引导。
+  ///
+  /// 必须等一帧：initState 阶段拿不到可用的 [showDialog] 宿主（此时面板
+  /// 还没挂到 Overlay 上），直接调会在调试模式下抛 context 相关断言。
+  void _scheduleInstallPrompt() {
+    if (_installPromptScheduled) return;
+    _installPromptScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      // 一帧之内可能已被自动安装（例如内置组件复制很快）或被别处刷新，
+      // 再次确认，避免对已就绪的组件弹窗。
+      if (_install?.ready ?? false) return;
+      _showInstallPrompt();
+    });
+  }
+
+  Future<void> _showInstallPrompt() async {
+    final c = McColors.of(context);
+    final bundled = _repo.hasBundled;
+    final detail = _install?.detail.trim() ?? '';
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        titlePadding: const EdgeInsets.fromLTRB(18, 16, 18, 0),
+        contentPadding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+        actionsPadding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+        title: Row(
+          children: [
+            Icon(Icons.extension_outlined, size: 18, color: c.grass),
+            const SizedBox(width: 8),
+            Text(
+              '安装联机组件',
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: c.text,
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '联机功能依赖 EasyTier 组网组件（组网核心、控制端、虚拟网卡驱动），'
+                '当前未检测到可用的组件。',
+                style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.55),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                bundled
+                    ? '组件已随安装包提供，约 34 MB，安装不需要联网。'
+                    : '需要联网下载，约 34 MB。',
+                style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.55),
+              ),
+              if (detail.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '检测结果：$detail',
+                  style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+                ),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            style: TextButton.styleFrom(foregroundColor: c.text2),
+            child: const Text('稍后'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: TextButton.styleFrom(
+              backgroundColor: c.grass,
+              foregroundColor: c.onGrass,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(6),
+              ),
+            ),
+            child: const Text('立即安装'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || accepted != true) return;
+    await _installNow();
+  }
+
+  /// 安装组件并给出明确的首尾反馈。中途进度沿用页面内的进度卡。
+  Future<void> _installNow() async {
+    widget.onLog('正在安装 EasyTier 联机组件…');
+    final ok = await _ensureBinary();
+    if (!mounted) return;
+    widget.onLog(
+      ok ? '联机组件已就绪，现在可以创建或加入房间了' : '联机组件安装未完成，可稍后重试',
+    );
   }
 
   Future<bool> _ensureBinary() async {
@@ -717,16 +828,31 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
           if (_preparing) _downloadProgress(c),
           if (install != null && !install.ready && !_preparing)
             Container(
-              padding: const EdgeInsets.all(9),
+              padding: const EdgeInsets.fromLTRB(9, 7, 7, 7),
               decoration: BoxDecoration(
                 color: c.card2,
                 borderRadius: BorderRadius.circular(6),
                 border: Border.all(color: c.gold.withValues(alpha: 0.5)),
               ),
-              child: Text(
-                '组件未就绪：${install.detail}。'
-                '${_repo.hasBundled ? '点击建房间或加入时会自动从安装包安装（无需联网）。' : '点击建房间或加入时会自动下载。'}',
-                style: TextStyle(fontSize: 11, color: c.gold),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '组件未就绪：${install.detail}。'
+                      '${_repo.hasBundled ? '点「立即安装」从安装包复制，无需联网；' : '点「立即安装」联网下载；'}'
+                      '也可以直接建房，届时会先自动安装。',
+                      style: TextStyle(fontSize: 11, color: c.gold, height: 1.45),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  smallBtn(
+                    context,
+                    label: '安装',
+                    icon: Icons.download,
+                    primary: true,
+                    onTap: _busy ? null : _installNow,
+                  ),
+                ],
               ),
             ),
           if (room == null) ...[
@@ -1170,10 +1296,12 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     );
   }
 
-  /// 广播中继依赖 Npcap 的 Packet.dll（pnet 动态加载）。组件包不再随附，
-  /// 因此默认不可开；装了 Npcap 到组件目录的高级用户仍可用。
+  /// 广播中继由 `instance/windows_udp_broadcast.rs` 用 WinDivert 抓包实现
+  /// （不是 Npcap 的 Packet.dll —— 那只是 libpcap 兼容层，EasyTier 用的是
+  /// 纯 Rust 的 pnet_packet 解析）。组件包为降低杀软误判已不带 WinDivert，
+  /// 因此默认不可开；用户自己把驱动放回组件目录仍可用。
   bool get _broadcastRelayUsable => File(
-        '${_repo.versionDir}${Platform.pathSeparator}Packet.dll',
+        '${_repo.versionDir}${Platform.pathSeparator}WinDivert64.sys',
       ).existsSync();
 
   /// UDP 广播中继开关：让 EasyTier 转发 LAN 发现广播，作为跨机发现房主世界
@@ -1202,14 +1330,15 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
             onTap: _busy || _preparing
                 ? null
                 : () {
-                    // 中继在 Windows 上走 pnet → Npcap 的 Packet.dll。组件包
-                    // 已不带这个文件（杀软高危名单），缺它时 core 会在 relay
-                    // 初始化阶段失败。与其让用户开了之后联机整体起不来，
-                    // 不如在这里挡住并说明默认路径已经够用。
+                    // 中继在 Windows 上由 windows_udp_broadcast.rs 调 WinDivert
+                    // 抓包实现。组件包为降低杀软误判已不带这个内核驱动，缺它
+                    // 时 core 会在 relay 初始化阶段失败。与其让用户开了之后
+                    // 联机整体起不来，不如在这里挡住并说明默认路径已经够用。
                     if (!_broadcastRelay && !_broadcastRelayUsable) {
                       widget.onWarn(
-                        'EasyTier 广播中继需要 Npcap 的 Packet.dll，当前组件包未包含；'
-                        '默认的「伪造 LAN 广播」已能跨机发现房主世界，无需开启这一项。',
+                        'EasyTier 广播中继需要 WinDivert 内核驱动，为降低杀软误判'
+                        '已从安装包移除；默认的「伪造 LAN 广播」已能跨机发现房主世界，'
+                        '无需开启这一项。',
                       );
                       return;
                     }

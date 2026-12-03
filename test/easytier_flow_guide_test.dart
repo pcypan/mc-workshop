@@ -48,6 +48,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // 组件缺失时面板会先弹「安装联机组件」；本文件只测流程卡，先关掉它，
+    // 避免模态遮罩挡住后面的点击。
+    final later = find.text('稍后');
+    if (later.evaluate().isNotEmpty) {
+      await tester.tap(later);
+      await tester.pumpAndSettle();
+    }
   }
 
   testWidgets('首次进入默认展开，房主与房客各三步都在', (tester) async {

@@ -42,12 +42,22 @@ const List<String> kEasyTierDownloadUrls = [
 /// 使用需要的二进制文件名。
 ///
 /// 只保留 `easytier-core.exe` / `easytier-cli.exe` 和 TUN 所需的 `wintun.dll`。
-/// 官方 zip 里的两个文件故意不打进来：
-/// - `WinDivert64.sys` 是内核级流量拦截驱动，只服务 `fake_tcp` / 系统代理
-///   模式，本项目走 `port-forward`，完全用不到，却是杀软高危名单常客。
-/// - `Packet.dll`（Npcap）只服务 `--enable-udp-broadcast-relay`。工坊默认
-///   自己伪造 LAN 广播，不需要它；用户手动开中继时才要求，缺文件时 UI 会
-///   直接禁开并说明，而不是让 core 带着 relay 参数起不来。
+///
+/// 官方 zip 里的两个文件故意不打进来，它们都不是 EasyTier 的主路径依赖：
+/// - `WinDivert64.sys`（+ 配套的 `WinDivert.dll`）是内核级流量拦截驱动。
+///   从 2.6.4 的二进制字符串可以确认它只服务三条可选路径：
+///   `tunnel/fake_tcp/netfilter/windivert.rs`（FakeTCP 传输的包过滤）、
+///   `--proxy-forward-by-system`（系统内核转发子网代理、禁用内置 NAT）、
+///   `instance/windows_udp_broadcast.rs`（UDP 广播中继的抓包）。
+///   本项目三条都不用：隧道走默认的 tcp/udp，转发走 `port-forward`，
+///   LAN 发现走工坊自己伪造广播。而 WinDivert 被 LOLDrivers 收录、
+///   卡巴斯基直接报 `not-a-virus:RiskTool.Multi.WinDivert`，随包带它
+///   等于主动申请杀软误报。
+/// - `Packet.dll`（Npcap）是 libpcap 兼容层。EasyTier 只用纯 Rust 的
+///   `pnet_packet` 解析报文，不加载 Npcap，因此这个文件本来就多余。
+///
+/// 缺 WinDivert 时广播中继开关会禁用并说明原因（见 easytier_panel），
+/// 而不是让 core 带着 relay 参数起不来。
 const List<String> kEasyTierRequiredFiles = [
   'easytier-core.exe',
   'easytier-cli.exe',

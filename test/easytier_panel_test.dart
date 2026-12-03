@@ -11,6 +11,15 @@ import 'package:mc_localizer_flutter/launcher/multiplayer.dart';
 import 'package:mc_localizer_flutter/multiplayer_panel.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';
 
+/// 面板打开时会弹「安装联机组件」引导（测试环境的临时目录必然没有组件）。
+/// 只测渲染与交互的用例先把它关掉，否则模态遮罩会吃掉后续点击和拖拽。
+Future<void> _dismissInstallPrompt(WidgetTester tester) async {
+  final later = find.text('稍后');
+  if (later.evaluate().isEmpty) return;
+  await tester.tap(later);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   testWidgets('EasyTier 面板渲染：未安装时显示自动下载提示和双入口',
       (tester) async {
@@ -53,6 +62,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await _dismissInstallPrompt(tester);
 
     expect(find.textContaining('一键联机'), findsOneWidget);
     expect(find.text('创建房间'), findsOneWidget);
@@ -106,12 +116,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await _dismissInstallPrompt(tester);
 
     expect(find.textContaining('共享中继节点'), findsOneWidget);
     // 两个开关：广播中继在前、共享中继在后。这里操作共享中继的那个。
     expect(find.text('开启'), findsNWidgets(2));
     await tester.tap(find.text('开启').last);
     await tester.pumpAndSettle();
+    await _dismissInstallPrompt(tester);
 
     expect(find.text('关闭'), findsOneWidget);
     expect(find.text('设置'), findsOneWidget);
@@ -156,6 +168,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await _dismissInstallPrompt(tester);
 
     expect(
       find.textContaining('ET1. 工坊码或 U/ 通用房间码'),
@@ -203,6 +216,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await _dismissInstallPrompt(tester);
 
     expect(find.text('一键联机（虚拟局域网）'), findsOneWidget);
     expect(find.text('服务器列表'), findsOneWidget);
