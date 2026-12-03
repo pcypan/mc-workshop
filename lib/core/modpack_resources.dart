@@ -17,7 +17,12 @@ import 'dart:isolate';
 import 'package:archive/archive.dart';
 import 'package:archive/archive_io.dart';
 
+import 'cf_key_pool.dart';
 import 'http_client.dart' show newHttpClient;
+
+// Key 池的实现独立成文件便于单测；对外仍从本模块取，调用方不必知道拆分。
+export 'cf_key_pool.dart'
+    show CfKeyPool, kCfKeyCooldown, kCommunityCfApiKeys, parseCfApiKeys;
 import 'modpack.dart'
     show
         ModpackInfo,
@@ -465,6 +470,7 @@ const String _cfOfficialApi = 'https://api.curseforge.com/v1';
 
 /// 可选的 CurseForge API Key：镜像没同步到新文件时用它回退官方 API。
 /// 通过环境变量 CURSEFORGE_API_KEY 提供；未设置时只走公益镜像。
+/// 支持一次给多枚（换行 / 逗号 / 分号分隔），解析见 [parseCfApiKeys]。
 String cfApiKeyFromEnv() => Platform.environment['CURSEFORGE_API_KEY']?.trim() ?? '';
 
 String _cfApiKeyOverride = '';
@@ -473,17 +479,37 @@ String _cfApiKeyOverride = '';
 /// 官方并不发放"公共 Key"，但这一枚长期公开可用，实测能解析镜像没同步的新文件。
 /// 仅作零配置兜底：用户自己的 Key（设置页/环境变量）永远优先。
 /// 风险：它不属于本项目，可能被 CF 吊销；失效时自动降级为手动下载链接提示。
-const String kCommunityCfApiKey =
-    r'$2a$10$bL4bIL5pUWqfcO7KQtnMReakwtfHbNKh6v1uTpKlzhwoueEJQnPnm';
+const String kCommunityCfApiKey = r'$2a$10$bL4bIL5pUWqfcO7KQtnMReakwtfHbNKh6v1uTpKlzhwoueEJQnPnm';
 
-/// 设置页/启动流程注入的 Key；未注入时回落到环境变量。
-/// 用全局注入而非逐层传参，避免改动所有调用点（含纯 Dart 探针）。
-void configureCurseForgeApiKey(String key) => _cfApiKeyOverride = key.trim();
+/// 生效中的 Key 池：用户 Key（可多枚）在前，内置公开 Key 兜底在后。
+/// 解析类请求撞 429 就换下一枚，不必再傻等同一枚 Key 的冷却窗口。
+CfKeyPool _cfKeyPool = CfKeyPool(kCommunityCfApiKeys);
 
-String currentCurseForgeApiKey() {
-  final custom =
-      _cfApiKeyOverride.isNotEmpty ? _cfApiKeyOverride : cfApiKeyFromEnv();
-  return custom.isNotEmpty ? custom : kCommunityCfApiKey;
+CfKeyPool get cfApiKeyPool => _cfKeyPool;
+
+/// 设置页/启动流程注入 Key；未注入时回落到环境变量。
+///
+/// 内容没变时不重建池——设置页任何字段改动都会触发一次 `_persist`，
+/// 若无条件重建，冷却与失效记录会被反复清掉，限流又开始往同一枚 Key 上撞。
+void configureCurseForgeApiKey(String key) {
+  final next = key.trim();
+  if (next == _cfApiKeyOverride && _cfKeyPool.total > 0) return;
+  _cfApiKeyOverride = next;
+  _rebuildCfKeyPool();
+}
+
+void _rebuildCfKeyPool() {
+  final raw = _cfApiKeyOverride.isNotEmpty ? _cfApiKeyOverride : cfApiKeyFromEnv();
+  final custom = parseCfApiKeys(raw);
+  _cfKeyPool = CfKeyPool(<String>[...custom, ...kCommunityCfApiKeys]);
+}
+
+/// 当前应使用的 Key；全部失效时返回空串（调用方据此跳过官方 API）。
+String currentCurseForgeApiKey() => _cfKeyPool.current() ?? '';
+
+/// 重新解析 Key（用户点了「重试」/改完 Key 后清掉冷却与失效标记）。
+void resetCurseForgeApiKeys() {
+  _rebuildCfKeyPool();
 }
 
 /// CurseForge 文件页链接：用于补下失败时给用户手动下载。
@@ -656,12 +682,22 @@ Future<CfModLink?> resolveCfModLink(
   final client = newHttpClient();
   final reasons = <String>[];
   try {
-    final r = await client
-        .get(
-      Uri.parse('$_cfApi/mods/$projectId/files/$fileId'),
-      headers: const {'User-Agent': 'MCWorkshop/1.6'},
-    )
+    final mirrorUri = Uri.parse('$_cfApi/mods/$projectId/files/$fileId');
+    final mirrorHeaders = const {'User-Agent': 'MCWorkshop/1.6'};
+    var r = await client
+        .get(mirrorUri, headers: mirrorHeaders)
         .timeout(const Duration(seconds: 30));
+    // 镜像按 IP 限流：换 Key 对它无效，先短暂等一次再问镜像，比立刻
+    // 转去烧官方 Key 的配额划算（一批几百个文件时这点很关键）。
+    if (r.statusCode == 429) {
+      final wait = int.tryParse(r.headers['retry-after'] ?? '') ?? 0;
+      final pause = wait > 0 && wait <= 3 ? wait : 1;
+      await Future<void>.delayed(Duration(seconds: pause));
+      if (cancel?.call() ?? false) return null;
+      r = await client
+          .get(mirrorUri, headers: mirrorHeaders)
+          .timeout(const Duration(seconds: 30));
+    }
     if (r.statusCode == 200) {
       final link = _cfLinkFromJson(
         jsonDecode(utf8.decode(r.bodyBytes)),
@@ -677,55 +713,80 @@ Future<CfModLink?> resolveCfModLink(
       reasons.add('镜像 HTTP ${r.statusCode}');
     }
 
-    // 公益镜像 404/数据缺失：有 Key 时回退官方 API。
-    final key = apiKey.trim().isNotEmpty ? apiKey.trim() : currentCurseForgeApiKey();
-    if (key.isEmpty) {
-      onFail?.call(reasons.join(' · '));
-      return null;
-    }
-    var official = await client
-        .get(
-      Uri.parse('$_cfOfficialApi/mods/$projectId/files/$fileId'),
-      headers: {
-        'User-Agent': 'MCWorkshop/1.6',
-        'x-api-key': key,
-      },
-    )
-        .timeout(const Duration(seconds: 30));
-    // 429 是批量补下最常见的失败：社区 Key 有速率上限。按 Retry-After
-    // 短暂等待后只重试一次，避免整包几百个文件全部撞限流后白跑。
-    if (official.statusCode == 429) {
-      final wait = int.tryParse(official.headers['retry-after'] ?? '') ?? 0;
-      if (wait > 0 && wait <= 8) {
-        await Future<void>.delayed(Duration(seconds: wait));
-        official = await client
-            .get(
-          Uri.parse('$_cfOfficialApi/mods/$projectId/files/$fileId'),
-          headers: {
-            'User-Agent': 'MCWorkshop/1.6',
-            'x-api-key': key,
-          },
-        )
-            .timeout(const Duration(seconds: 30));
+    // 公益镜像 404/数据缺失：回退官方 API，Key 池轮换。
+    //
+    // CF 的限流按 Key 计，所以 429 的正确反应是**换下一枚 Key**，而不是
+    // 守着同一枚等冷却——一个整合包几百个 Mod，等一分钟只够跑几十个。
+    // 池内全部限流时才按 Retry-After 等一次；全部失效则直接给手动链接。
+    final explicitKey = apiKey.trim();
+    final pool = cfApiKeyPool;
+    var waited = false;
+    var tried = 0;
+    final triedKeys = <String>{};
+    while (tried < 32) {
+      final key = explicitKey.isNotEmpty ? explicitKey : pool.current();
+      if (key == null || key.isEmpty) break;
+      if (explicitKey.isEmpty) {
+        if (triedKeys.contains(key) && pool.allThrottled) break;
+        triedKeys.add(key);
+        await pool.throttle();
       }
+      tried++;
+      final official = await client
+          .get(
+        Uri.parse('$_cfOfficialApi/mods/$projectId/files/$fileId'),
+        headers: {
+          'User-Agent': 'MCWorkshop/1.6',
+          'x-api-key': key,
+        },
+      )
+          .timeout(const Duration(seconds: 30));
+      if (official.statusCode == 200) {
+        final link = _cfLinkFromJson(
+          jsonDecode(utf8.decode(official.bodyBytes)),
+          projectId,
+          fileId,
+        );
+        if (link != null) {
+          cache?.put(projectId, fileId, link);
+          return link;
+        }
+        reasons.add('官方无下载地址（作者可能禁用第三方下载）');
+        break;
+      }
+      final code = official.statusCode;
+      if (code == 429) {
+        final wait = int.tryParse(official.headers['retry-after'] ?? '') ?? 0;
+        if (explicitKey.isEmpty) {
+          pool.markThrottled(key);
+          // 池里还有没被限流的 Key 就立刻换，不浪费这批下载的时间。
+          if (!pool.allThrottled) continue;
+        }
+        // 单 Key 或全池限流：按 Retry-After 退避一次再试。
+        if (!waited && wait > 0 && wait <= 8) {
+          waited = true;
+          await Future<void>.delayed(Duration(seconds: wait));
+          continue;
+        }
+        reasons.add(explicitKey.isEmpty && pool.total > 1
+            ? '官方 HTTP 429（${pool.total} 枚 Key 均限流，稍后重跑）'
+            : '官方 HTTP 429（Key 限流）');
+        break;
+      }
+      if (code == 401 || code == 403) {
+        if (explicitKey.isEmpty) {
+          pool.markInvalid(key);
+          if (pool.hasUsable) continue;
+          reasons.add('官方 HTTP $code（已配置的 ${pool.total} 枚 Key 均失效）');
+          break;
+        }
+        reasons.add('官方 HTTP $code（Key 无效）');
+        break;
+      }
+      reasons.add('官方 HTTP $code');
+      break;
     }
-    if (official.statusCode != 200) {
-      reasons.add(official.statusCode == 429
-          ? '官方 HTTP 429（Key 限流）'
-          : '官方 HTTP ${official.statusCode}');
-      onFail?.call(reasons.join(' · '));
-      return null;
-    }
-    final link = _cfLinkFromJson(
-      jsonDecode(utf8.decode(official.bodyBytes)),
-      projectId,
-      fileId,
-    );
-    if (link != null) {
-      cache?.put(projectId, fileId, link);
-      return link;
-    }
-    reasons.add('官方无下载地址（作者可能禁用第三方下载）');
+    if (reasons.isEmpty) reasons.add('没有可用的 CurseForge API Key');
     onFail?.call(reasons.join(' · '));
     return null;
   } catch (e) {
@@ -739,7 +800,10 @@ Future<CfModLink?> resolveCfModLink(
 }
 
 /// 取项目 slug，用于拼「可直接打开」的 CurseForge 手动下载页链接。
-/// 镜像元数据通常就能拿到；失败且有 Key 时再试官方 API。
+/// 镜像元数据通常就能拿到；失败时按 Key 池顺序试官方 API。
+///
+/// slug 只影响失败清单里链接是否可点，不值得为它死磕：同一个 Key 撞 429
+/// 立刻换下一枚，整池都不可用就放弃（链接退化为搜索页，仍然可点）。
 Future<String?> resolveCfSlug(
   int projectId, {
   String apiKey = '',
@@ -748,22 +812,53 @@ Future<String?> resolveCfSlug(
   final cached = cache?.getSlug(projectId);
   if (cached != null) return cached;
   final client = newHttpClient();
-  final key = apiKey.trim().isNotEmpty ? apiKey.trim() : currentCurseForgeApiKey();
+  final explicitKey = apiKey.trim();
+  final pool = cfApiKeyPool;
   try {
-    for (final (base, headers) in <(String, Map<String, String>)>[
-      (_cfApi, const {'User-Agent': 'MCWorkshop/1.6'}),
-      if (key.isNotEmpty)
-        (_cfOfficialApi, {'User-Agent': 'MCWorkshop/1.6', 'x-api-key': key}),
-    ]) {
-      final r = await client
-          .get(Uri.parse('$base/mods/$projectId'), headers: headers)
-          .timeout(const Duration(seconds: 20));
-      if (r.statusCode != 200) continue;
-      final slug = _slugFromJson(jsonDecode(utf8.decode(r.bodyBytes)));
+    final mirror = await client
+        .get(
+          Uri.parse('$_cfApi/mods/$projectId'),
+          headers: const {'User-Agent': 'MCWorkshop/1.6'},
+        )
+        .timeout(const Duration(seconds: 20));
+    if (mirror.statusCode == 200) {
+      final slug = _slugFromJson(jsonDecode(utf8.decode(mirror.bodyBytes)));
       if (slug != null) {
         cache?.putSlug(projectId, slug);
         return slug;
       }
+    }
+    var tried = 0;
+    while (tried < 8) {
+      final key = explicitKey.isNotEmpty ? explicitKey : pool.current();
+      if (key == null || key.isEmpty) break;
+      if (explicitKey.isEmpty && pool.allThrottled) break;
+      tried++;
+      final r = await client
+          .get(
+            Uri.parse('$_cfOfficialApi/mods/$projectId'),
+            headers: {'User-Agent': 'MCWorkshop/1.6', 'x-api-key': key},
+          )
+          .timeout(const Duration(seconds: 20));
+      if (r.statusCode == 200) {
+        final slug = _slugFromJson(jsonDecode(utf8.decode(r.bodyBytes)));
+        if (slug != null) {
+          cache?.putSlug(projectId, slug);
+          return slug;
+        }
+        break;
+      }
+      if (r.statusCode == 429) {
+        if (explicitKey.isNotEmpty) break;
+        pool.markThrottled(key);
+        continue;
+      }
+      if (r.statusCode == 401 || r.statusCode == 403) {
+        if (explicitKey.isNotEmpty) break;
+        pool.markInvalid(key);
+        continue;
+      }
+      break;
     }
   } catch (_) {
   } finally {

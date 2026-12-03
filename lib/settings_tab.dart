@@ -18,7 +18,11 @@ import '../core/engines.dart';
 import '../core/glossary.dart';
 import '../core/help_entries.dart' show HelpCategory, kHelpEntries;
 import '../core/modpack_resources.dart'
-    show configureCurseForgeApiKey, kCommunityCfApiKey;
+    show
+        cfApiKeyPool,
+        configureCurseForgeApiKey,
+        kCommunityCfApiKey,
+        parseCfApiKeys;
 import '../core/backup/snapshot_manager.dart';
 import '../core/target_language.dart';
 import '../core/update_checker.dart';
@@ -121,6 +125,20 @@ class _SettingsTabState extends State<SettingsTab> {
   /// CF Key 输入框显示的是当前生效值（未自定义时显示内置公开 Key）。
   String get _cfKeyDisplay =>
       _savedCfKey.isEmpty ? kCommunityCfApiKey : _savedCfKey;
+
+  /// 锁定态的一行摘要：几枚自定义 + 池内实际可用情况。
+  String _cfKeySummary() {
+    final custom = parseCfApiKeys(_savedCfKey).length;
+    final pool = cfApiKeyPool;
+    final dead = pool.deadCount;
+    final cooling = pool.coolingCount;
+    final base = custom == 0
+        ? '当前使用内置公开 Key'
+        : '当前使用自定义 $custom 枚（限流自动轮换）';
+    if (dead > 0) return '$base · $dead 枚已失效';
+    if (cooling > 0) return '$base · $cooling 枚冷却中';
+    return base;
+  }
 
   String _targetLanguage = kDefaultTargetLanguage;
   late final TextEditingController _ollamaHostCtl;
@@ -843,17 +861,29 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   /// 点「确认」：提交草稿、落盘并重新锁定。填入公开 Key 等同于恢复默认。
+  ///
+  /// 支持一次填多枚（每行一枚，或逗号 / 分号分隔）。CF 的限流按 Key 计，
+  /// 多枚轮换能把整包补下从「撞 429 就停」变成「换一枚继续跑」。
+  /// 只做宽松校验（长度、无空格）：Key 的真实有效性由 CF 返回 401/403 判定，
+  /// 本地按格式猜反而容易把有效 Key 拦掉。
   void _confirmCfKey() {
     if (!_cfKeyUnlocked) return;
-    var text = _cfKeyCtl.text.trim();
-    if (text == kCommunityCfApiKey) text = '';
+    final parsed = parseCfApiKeys(_cfKeyCtl.text)
+        .where((k) => k != kCommunityCfApiKey)
+        .toList();
+    final normalized = parsed.join('\n');
     setState(() {
-      _savedCfKey = text;
+      _savedCfKey = normalized;
       _cfKeyCtl.text = _cfKeyDisplay;
       _cfKeyUnlocked = false;
     });
     _persist();
-    if (mounted) widget.onLog('CurseForge API Key 已保存');
+    if (mounted) {
+      widget.onLog('CurseForge API Key 已保存');
+      if (parsed.length > 1) {
+        widget.onLog('已配置 ${parsed.length} 枚 Key，撞限流时自动轮换');
+      }
+    }
   }
 
   /// 点「重置默认」：清空自定义 Key（回落到内置公开 Key）、落盘并锁定。
@@ -2131,13 +2161,22 @@ class _SettingsTabState extends State<SettingsTab> {
           '公益镜像没同步新 Mod 时回退官方 API。默认使用内置公开 Key，无需申请。',
           style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
+        const SizedBox(height: 2),
+        Text(
+          '可以填多枚（每行一枚，或逗号分隔）：CF 的限流按 Key 计，'
+          '一枚撞 429 会自动换下一枚继续解析。',
+          style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
+        ),
         const SizedBox(height: 8),
         TextField(
           key: const Key('settings_cf_api_key'),
           controller: _cfKeyCtl,
           enabled: _cfKeyUnlocked,
+          minLines: 1,
+          maxLines: 4,
           decoration: InputDecoration(
             labelText: 'CurseForge API Key',
+            hintText: '一枚起，多枚自动轮换',
             border: const OutlineInputBorder(),
             suffixIcon: Icon(
               _cfKeyUnlocked ? Icons.lock_open : Icons.lock,
@@ -2149,7 +2188,7 @@ class _SettingsTabState extends State<SettingsTab> {
         Text(
           _cfKeyUnlocked
               ? '编辑中：点「确认」后生效；点「重置默认」恢复为内置公开 Key。'
-              : "已锁定：${_savedCfKey.isEmpty ? '当前使用内置公开 Key' : '当前使用自定义 Key'}，点「编辑」可修改。",
+              : "已锁定：${_cfKeySummary()}，点「编辑」可修改。",
           style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),

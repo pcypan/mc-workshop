@@ -479,6 +479,60 @@ void main() {
       configureCurseForgeApiKey('');
     });
 
+    test('多枚 Key：第一枚 429 自动换第二枚成功，不白等冷却', () async {
+      configureCurseForgeApiKey('key-one-aaaa\nkey-two-bbbb');
+      final usedKeys = <String>[];
+      setHttpClientFactoryForTesting(() => _FakeClient((req) {
+        if (req.url.toString().contains('mod.mcimirror.top')) {
+          return http.Response('file not found', 404);
+        }
+        final key = req.headers['x-api-key'] ?? '';
+        usedKeys.add(key);
+        if (key == 'key-one-aaaa') {
+          // Retry-After 给 60s：如果实现是「傻等再重试同一枚」，这条测试会超时。
+          return http.Response('slow down', 429, headers: {
+            'retry-after': '60',
+          });
+        }
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'downloadUrl': 'https://edge.forgecdn.net/files/5/6/rotated.jar',
+              'fileName': 'rotated.jar',
+            },
+          }),
+          200,
+        );
+      }));
+      final link = await resolveCfModLink(11, 22);
+      expect(link, isNotNull);
+      expect(link!.url, contains('rotated.jar'));
+      expect(usedKeys, ['key-one-aaaa', 'key-two-bbbb'],
+          reason: '第一枚 429 后应立刻换第二枚，而不是等 60 秒重试同一枚');
+      configureCurseForgeApiKey('');
+    });
+
+    test('多枚 Key 全部 429 时给出「均限流」原因', () async {
+      configureCurseForgeApiKey('key-a-1111\nkey-b-2222');
+      var reason = '';
+      setHttpClientFactoryForTesting(() => _FakeClient((req) {
+        if (req.url.toString().contains('mod.mcimirror.top')) {
+          return http.Response('file not found', 404);
+        }
+        // 不带 Retry-After，避免测试真的等几秒。
+        return http.Response('slow down', 429);
+      }));
+      final link = await resolveCfModLink(
+        33,
+        44,
+        onFail: (r) => reason = r,
+      );
+      expect(link, isNull);
+      expect(reason, contains('429'));
+      expect(reason, contains('3 枚'), reason: '两枚自定义 + 一枚内置兜底');
+      configureCurseForgeApiKey('');
+    });
+
     test('resolveCfSlug 取 slug 并生成可点的手动下载页', () async {
       setHttpClientFactoryForTesting(() => _FakeClient((req) => http.Response(
             jsonEncode({'data': {'slug': 'epic-fight-indestructible'}}),

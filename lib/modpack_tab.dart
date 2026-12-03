@@ -750,6 +750,9 @@ class _ModpackTabState extends State<ModpackTab> {
       }
 
       final rootDir = root; // 闭包里 root 不会被提升为非空，固定一份 final 引用。
+      // 新一轮补下 = 用户主动重试：清掉上一轮留下的 Key 冷却 / 失效标记，
+      // 否则「稍后重跑」会一上来就撞上一次的冷却，看起来像怎么重试都没用。
+      resetCurseForgeApiKeys();
       // 整批下载共用一个缓存实例：命中不查 API，成功结果逐条落盘。
       final cfCache = CfLinkCache(
         '${widget.cfg.dataDir}${Platform.pathSeparator}cf_link_cache.json',
@@ -815,15 +818,18 @@ class _ModpackTabState extends State<ModpackTab> {
                 failReason.isEmpty ? label : '$label｜$failReason',
               );
             }
-            // 连续限流说明 Key 已达到速率上限，继续逐个请求只会全部失败，
-            // 提前停下并保留剩余项，让用户稍后重跑（失败项本来就会重试）。
-            if (rateLimited >= 3) {
+            // 提前止损：只有**整池 Key 都在限流冷却**时继续逐个请求才是白跑。
+            // 池里还有能用的 Key 就让它继续轮换——换一枚账号 Key 通常能接着跑完。
+            if (rateLimited >= 3 && cfApiKeyPool.allThrottled) {
               final rest = needResolve - resolved;
               if (rest > 0) {
                 _modFetchFailures.add('其余 $rest 个 Mod 因 CurseForge Key 限流未解析，稍后重跑即可');
               }
-              widget.onWarn('CurseForge 直链解析连续限流（HTTP 429），已提前停止解析。'
-                  '请稍等几分钟再重跑一键汉化，或在设置页换成自己的 Key。');
+              widget.onWarn(cfApiKeyPool.total > 1
+                  ? 'CurseForge Key 池（${cfApiKeyPool.total} 枚）已全部限流，已提前停止解析。'
+                      '请稍等几分钟再重跑一键汉化。'
+                  : 'CurseForge 直链解析连续限流（HTTP 429），已提前停止解析。'
+                      '请稍等几分钟再重跑，或在设置页填多枚 Key 自动轮换。');
               break;
             }
             continue;

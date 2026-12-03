@@ -28,8 +28,8 @@ import '../core/modpack_resources.dart'
     show
         CfLinkCache,
         CfModLink,
+        cfApiKeyPool,
         cfFilePageUrl,
-        currentCurseForgeApiKey,
         resolveCfModLink,
         resolveCfSlug;
 import 'download_manager.dart' show DownloadManager;
@@ -1322,33 +1322,62 @@ Future<dynamic> _getJson(String url) async {
 }
 
 /// CurseForge 元数据：公益镜像优先（免 Key），失败/无数据带 Key 回退官方 API。
-/// 与 [resolveCfModLink] 共用设置页注入的 Key，零配置时用内置公开 Key。
+/// 与 [resolveCfModLink] 共用同一个 Key 池，撞 429 就换下一枚继续查。
 Future<dynamic> _getCfJson(String path) async {
-  final key = currentCurseForgeApiKey();
+  final pool = cfApiKeyPool;
   final client = newHttpClient();
   try {
-    final mirror = await client
-        .get(Uri.parse('$_cfApi$path'), headers: _ua)
+    final mirrorUri = Uri.parse('$_cfApi$path');
+    var mirror = await client
+        .get(mirrorUri, headers: _ua)
         .timeout(const Duration(seconds: 30));
+    // 镜像限流按 IP 算，换 Key 没用；等一秒重试镜像比直接转官方更省额度。
+    if (mirror.statusCode == 429) {
+      final wait = int.tryParse(mirror.headers['retry-after'] ?? '') ?? 0;
+      await Future<void>.delayed(
+          Duration(seconds: wait > 0 && wait <= 3 ? wait : 1));
+      mirror = await client
+          .get(mirrorUri, headers: _ua)
+          .timeout(const Duration(seconds: 30));
+    }
     if (mirror.statusCode == 200) {
       final decoded = jsonDecode(utf8.decode(mirror.bodyBytes));
       final data = decoded is Map ? decoded['data'] : null;
       if (data is List && data.isNotEmpty) return decoded;
     }
 
-    if (key.isEmpty) {
-      throw Exception('CurseForge 镜像无数据且未配置 API Key');
+    if (!pool.hasUsable) {
+      throw Exception('CurseForge 镜像无数据，且已配置的 Key 全部失效');
     }
-    final official = await client
-        .get(
-      Uri.parse('$_cfOfficialApi$path'),
-      headers: {..._ua, 'x-api-key': key},
-    )
-        .timeout(const Duration(seconds: 30));
-    if (official.statusCode != 200) {
+    var tried = 0;
+    while (tried < 8) {
+      final key = pool.current();
+      if (key == null || key.isEmpty) break;
+      if (pool.allThrottled) {
+        throw Exception('CurseForge Key 全部限流，请稍后再试');
+      }
+      tried++;
+      await pool.throttle();
+      final official = await client
+          .get(
+            Uri.parse('$_cfOfficialApi$path'),
+            headers: {..._ua, 'x-api-key': key},
+          )
+          .timeout(const Duration(seconds: 30));
+      if (official.statusCode == 200) {
+        return jsonDecode(utf8.decode(official.bodyBytes));
+      }
+      if (official.statusCode == 429) {
+        pool.markThrottled(key);
+        continue;
+      }
+      if (official.statusCode == 401 || official.statusCode == 403) {
+        pool.markInvalid(key);
+        continue;
+      }
       throw Exception('CurseForge 官方 API HTTP ${official.statusCode}');
     }
-    return jsonDecode(utf8.decode(official.bodyBytes));
+    throw Exception('CurseForge 官方 API 无可用 Key');
   } finally {
     client.close();
   }
