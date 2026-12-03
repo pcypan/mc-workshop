@@ -28,6 +28,11 @@ class DownloadSessionCards extends StatefulWidget {
 
   final String title;
 
+  /// 折叠逐文件列表：只显示会话级进度条，文件名收进「展开 N 个文件」。
+  /// 批量补下几十个 Mod 时逐文件各一条进度条会瞬间糊满一屏，业务面板
+  /// 应当只保留会话级总进度，细节留给「下载管理」页或用户主动展开。
+  final bool collapseItems;
+
   DownloadSessionCards({
     super.key,
     DownloadRegistry? registry,
@@ -36,6 +41,7 @@ class DownloadSessionCards extends StatefulWidget {
     this.limit = 3,
     this.showFinished = false,
     this.title = '下载进度',
+    this.collapseItems = false,
   })  : registry = registry ?? DownloadRegistry.instance,
         manager = manager ?? DownloadManager.instance;
 
@@ -44,6 +50,9 @@ class DownloadSessionCards extends StatefulWidget {
 }
 
 class _DownloadSessionCardsState extends State<DownloadSessionCards> {
+  /// 已展开逐文件列表的会话 id（只在 [DownloadSessionCards.collapseItems] 时生效）。
+  final Set<String> _expanded = <String>{};
+
   void _onChanged() {
     if (mounted) setState(() {});
   }
@@ -214,10 +223,55 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
                 ),
             ],
           ),
+          // 失败原因直接展示：只显示「部分失败」而不给原因，用户无法判断
+          // 是镜像挂了、限流还是文件缺失，只能反复重试。
+          if (s.error.trim().isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              s.error.trim(),
+              style: TextStyle(fontSize: 10, color: c.red, height: 1.3),
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
           if (s.items.isNotEmpty) ...[
             const SizedBox(height: 3),
             Divider(height: 1, color: c.line2),
-            for (final item in s.items) _itemRow(c, s, item),
+            if (widget.collapseItems && !_expanded.contains(s.id))
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => setState(() => _expanded.add(s.id)),
+                  style: TextButton.styleFrom(
+                    minimumSize: Size.zero,
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: Text(
+                    '展开 ${s.items.length} 个文件详情',
+                    style: TextStyle(fontSize: 10, color: c.muted),
+                  ),
+                ),
+              )
+            else ...[
+              if (widget.collapseItems)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton(
+                    onPressed: () => setState(() => _expanded.remove(s.id)),
+                    style: TextButton.styleFrom(
+                      minimumSize: Size.zero,
+                      padding: const EdgeInsets.symmetric(vertical: 3),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(
+                      '收起',
+                      style: TextStyle(fontSize: 10, color: c.muted),
+                    ),
+                  ),
+                ),
+              for (final item in s.items) _itemRow(c, s, item),
+            ],
           ],
         ],
       ),

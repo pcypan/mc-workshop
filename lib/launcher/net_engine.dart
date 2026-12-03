@@ -677,11 +677,11 @@ class DlSources {
     ];
   }
 
-  /// PCL：加载器库不再尝试 Mojang 官方源（本来就不在官方域上）。
+  /// 加载器库同样保留原址兜底。
+  ///
+  /// 原址是 Forge/Fabric 自己的 maven（不是 Mojang 官方域），本身有效；
+  /// BMCLAPI 整站不可达时若没有这一层，加载器库会全部失败、加载器装不上。
   static List<String> library(String original) {
-    final isLoader = original.contains('minecraftforge') ||
-        original.contains('fabricmc') ||
-        original.contains('neoforged');
     final maven = _rewrite(
       original,
       const {
@@ -698,7 +698,8 @@ class DlSources {
         'https://libraries.minecraft.net': '$_mirror/libraries',
       },
     );
-    return isLoader ? [maven, libraries] : [maven, libraries, original];
+    // 原址对所有库都保留：普通库是 Mojang 官方 CDN，加载器库是各自的 maven。
+    return [maven, libraries, original];
   }
 
   /// Mod 下载源：CurseForge CDN 走国内镜像 mod.mcimirror.top，原址兜底。

@@ -92,6 +92,42 @@ Future<Map<String, dynamic>> _getJson(
   );
 }
 
+/// JSON 元数据请求的候选地址：镜像优先，原址兜底。
+///
+/// 单独抽出来便于测试断言候选顺序（真实请求依赖网络，不适合进单测）。
+List<String> jsonSourceUrls(DownloadSource source, String url) {
+  final mirrored = source.rewrite(url);
+  return mirrored == url ? [url] : [mirrored, url];
+}
+
+/// 取远端 JSON：镜像优先，失败回退原址。
+///
+/// BMCLAPI 偶发整站不可达（连接直接失败）。版本 json、加载器 profile 这类
+/// 元数据只走一次镜像且原先没有兜底，一旦镜像挂了整条安装流程就断在
+/// 「版本描述」阶段，看起来像「4 个阶段全失败」。这里统一补上原址重试。
+Future<Map<String, dynamic>> _getJsonWithFallback(
+  DownloadSource source,
+  String url, {
+  bool Function()? cancel,
+  int timeoutSeconds = 30,
+}) async {
+  final candidates = jsonSourceUrls(source, url);
+  Object? lastError;
+  for (var i = 0; i < candidates.length; i++) {
+    try {
+      return await _getJson(
+        candidates[i],
+        cancel: cancel,
+        timeout: timeoutSeconds,
+      );
+    } catch (e) {
+      lastError = e;
+      // 镜像不通就落回原址；原址也失败才真正抛错。
+    }
+  }
+  throw lastError ?? Exception('无法获取 $url');
+}
+
 /// 版本清单的内存缓存：安装页、原版游戏页、整合包安装都要这份 manifest
 /// （约 200 KB）。几个入口连着打开时重复拉取既慢又容易被限速，这里按
 /// 「镜像开关」缓存 3 分钟；用户点「刷新列表」时传 [force] 绕过缓存。
@@ -116,16 +152,12 @@ Future<List<RemoteVersion>> fetchVersionManifest(
   }
   const official =
       'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
-  Map<String, dynamic> j;
-  try {
-    j = await _getJson(
-      source.rewrite(official),
-      cancel: cancel,
-      timeout: timeoutSeconds,
-    );
-  } catch (_) {
-    j = await _getJson(official, cancel: cancel, timeout: timeoutSeconds);
-  }
+  final j = await _getJsonWithFallback(
+    source,
+    official,
+    cancel: cancel,
+    timeoutSeconds: timeoutSeconds,
+  );
   final list = j['versions'];
   if (list is! List) return const [];
   final out = <RemoteVersion>[];
@@ -354,7 +386,12 @@ Future<void> installVanilla(
       onProgress?.call(DownloadTaskProgress(stage, done, total, msg));
 
   report('版本描述', 0, 1, '获取 ${version.id} 的 version json');
-  var metaJson = await _getJson(source.rewrite(version.url), cancel: cancel);
+  // 镜像挂掉时回退官方：这一步没有兜底的话，整个安装会卡死在第一阶段。
+  var metaJson = await _getJsonWithFallback(
+    source,
+    version.url,
+    cancel: cancel,
+  );
   final versionDir = '$mcDir${sep}versions$sep${version.id}';
   Directory(versionDir).createSync(recursive: true);
   final jsonPath = '$versionDir$sep${version.id}.json';
@@ -976,7 +1013,7 @@ Future<Map<LaunchFileKind, String>> _lookupLaunchFileUrls(
   }
   if (remote == null) return const {};
 
-  final json = await _getJson(source.rewrite(remote.url), cancel: cancel);
+  final json = await _getJsonWithFallback(source, remote.url, cancel: cancel);
   final out = <LaunchFileKind, String>{};
   final d = json['downloads'];
   if (d is Map && d['client'] is Map) {

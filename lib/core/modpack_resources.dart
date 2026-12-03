@@ -644,12 +644,17 @@ Future<CfModLink?> resolveCfModLink(
   bool Function()? cancel,
   CfLinkCache? cache,
   String apiKey = '',
+
+  /// 解析失败时回传人类可读的原因（镜像/官方各自的状态码、限流、无下载地址），
+  /// 供补下清单直接展示，避免用户只看到「失败」却不知道该等一等还是手动下载。
+  void Function(String reason)? onFail,
 }) async {
   if (cancel?.call() ?? false) return null;
   // 缓存命中直接返回，省掉一次 API 往返。
   final cached = cache?.get(projectId, fileId);
   if (cached != null) return cached;
   final client = newHttpClient();
+  final reasons = <String>[];
   try {
     final r = await client
         .get(
@@ -667,12 +672,18 @@ Future<CfModLink?> resolveCfModLink(
         cache?.put(projectId, fileId, link);
         return link;
       }
+      reasons.add('镜像无下载地址');
+    } else {
+      reasons.add('镜像 HTTP ${r.statusCode}');
     }
 
     // 公益镜像 404/数据缺失：有 Key 时回退官方 API。
     final key = apiKey.trim().isNotEmpty ? apiKey.trim() : currentCurseForgeApiKey();
-    if (key.isEmpty) return null;
-    final official = await client
+    if (key.isEmpty) {
+      onFail?.call(reasons.join(' · '));
+      return null;
+    }
+    var official = await client
         .get(
       Uri.parse('$_cfOfficialApi/mods/$projectId/files/$fileId'),
       headers: {
@@ -681,15 +692,45 @@ Future<CfModLink?> resolveCfModLink(
       },
     )
         .timeout(const Duration(seconds: 30));
-    if (official.statusCode != 200) return null;
+    // 429 是批量补下最常见的失败：社区 Key 有速率上限。按 Retry-After
+    // 短暂等待后只重试一次，避免整包几百个文件全部撞限流后白跑。
+    if (official.statusCode == 429) {
+      final wait = int.tryParse(official.headers['retry-after'] ?? '') ?? 0;
+      if (wait > 0 && wait <= 8) {
+        await Future<void>.delayed(Duration(seconds: wait));
+        official = await client
+            .get(
+          Uri.parse('$_cfOfficialApi/mods/$projectId/files/$fileId'),
+          headers: {
+            'User-Agent': 'MCWorkshop/1.6',
+            'x-api-key': key,
+          },
+        )
+            .timeout(const Duration(seconds: 30));
+      }
+    }
+    if (official.statusCode != 200) {
+      reasons.add(official.statusCode == 429
+          ? '官方 HTTP 429（Key 限流）'
+          : '官方 HTTP ${official.statusCode}');
+      onFail?.call(reasons.join(' · '));
+      return null;
+    }
     final link = _cfLinkFromJson(
       jsonDecode(utf8.decode(official.bodyBytes)),
       projectId,
       fileId,
     );
-    if (link != null) cache?.put(projectId, fileId, link);
-    return link;
-  } catch (_) {
+    if (link != null) {
+      cache?.put(projectId, fileId, link);
+      return link;
+    }
+    reasons.add('官方无下载地址（作者可能禁用第三方下载）');
+    onFail?.call(reasons.join(' · '));
+    return null;
+  } catch (e) {
+    reasons.add('请求异常：$e');
+    onFail?.call(reasons.join(' · '));
     return null;
   } finally {
     client.close();

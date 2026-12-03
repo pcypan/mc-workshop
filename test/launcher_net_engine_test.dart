@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:mc_localizer_flutter/launcher/downloader.dart';
 import 'package:mc_localizer_flutter/launcher/net_engine.dart';
 import 'package:test/test.dart';
 
@@ -94,15 +95,33 @@ void main() {
       expect(urls.last, contains('resources.download.minecraft.net'));
     });
 
-    test('加载器库只有两个镜像源，不带官方', () {
-      // PCL 原样保留 maven.neoforged.net（它只替换 libraries.minecraft.net 等官方域）
+    test('元数据 JSON 走镜像后必须保留原址兜底', () {
+      // BMCLAPI 整站不可达时，版本 json / 加载器 profile 若只请求镜像，
+      // 安装会直接断在「版本描述」阶段。
+      final urls = jsonSourceUrls(
+        const DownloadSource(),
+        'https://piston-meta.mojang.com/mc/game/1.20.1.json',
+      );
+      expect(urls.length, 2);
+      expect(urls.first, startsWith('https://bmclapi2.bangbang93.com'));
+      expect(urls.last, 'https://piston-meta.mojang.com/mc/game/1.20.1.json');
+      final direct = jsonSourceUrls(
+        const DownloadSource(useMirror: false),
+        'https://piston-meta.mojang.com/mc/game/1.20.1.json',
+      );
+      expect(direct, ['https://piston-meta.mojang.com/mc/game/1.20.1.json']);
+    });
+
+    test('加载器库也保留原址兜底，镜像整体不可达时不至于全挂', () {
+      // 原址是加载器自己的 maven（或 Mojang 官方域），本身有效；
+      // BMCLAPI 偶发整站不可达时，没有这一层会让加载器库全部失败。
       final urls = DlSources.library(
         'https://libraries.minecraft.net/net/neoforged/neoforge/x.jar',
       );
-      expect(urls.length, 2);
+      expect(urls.length, 3);
       expect(urls.first, contains('/maven/'));
       expect(urls[1], contains('/libraries/'));
-      expect(urls.every((u) => u.contains('bmclapi2')), isTrue);
+      expect(urls[2], 'https://libraries.minecraft.net/net/neoforged/neoforge/x.jar');
     });
 
     test('原版库三个源：maven / libraries / 官方', () {

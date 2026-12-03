@@ -572,16 +572,23 @@ class _ModpackTabState extends State<ModpackTab> {
       _status = '正在下载必要依赖：Minecraft ${info.mcVersion}…';
     });
     // 登记成 PCL 式阶段会话：下载管理页与本页内嵌卡片都能看到逐阶段进度。
+    //
+    // 只预置「版本清单」这一个真正会上报的阶段：installVanilla / install*Like
+    // 内部报的是「版本描述 / 客户端 / 依赖库 / 资源索引 / 加载器」等名字，
+    // 预置「原版」这类不存在的名字会留下永远 0% 的僵尸阶段，失败时还会被
+    // tracker.fail 一并标红，看起来像「4 个阶段全失败」。
     final tracker = DownloadManager.instance.startStaged(
       '整合包依赖 · Minecraft ${info.mcVersion}',
-      stages: const ['版本清单', '原版', '加载器'],
+      stages: const ['版本清单'],
     );
     final source = const DownloadSource();
     bool cancel() => _cancelRequested || tracker.cancelled;
     try {
       Directory(_mcDir).createSync(recursive: true);
       // ① 原版：从版本清单找到目标版本。
+      tracker.report(const DownloadTaskProgress('版本清单', 0, 1, '获取版本清单…'));
       final versions = await fetchVersionManifest(source, cancel: cancel);
+      tracker.report(const DownloadTaskProgress('版本清单', 1, 1, '版本清单就绪'));
       final rv = versions.where((v) => v.id == info.mcVersion).toList();
       if (rv.isEmpty) {
         widget.onWarn('版本清单里没有 ${info.mcVersion}，请确认版本号是否正确');
@@ -755,6 +762,9 @@ class _ModpackTabState extends State<ModpackTab> {
       final tasks = <NetFile>[];
       var unresolved = 0;
       var resolved = 0;
+      var rateLimited = 0;
+      // 同一 Mod 只记一次失败，但把原因带上（限流 / 404 / 无下载地址）。
+      final failedLabels = <String>{};
       final needResolve = toFetch
           .where((m) => !m.hasUrl && m.needsResolve &&
               (safeModpackTarget(rootDir, m.relativePath) == null ||
@@ -783,22 +793,38 @@ class _ModpackTabState extends State<ModpackTab> {
               if (needResolve > 0) _modProgress = (resolved / needResolve) * 0.3;
             });
           }
+          var failReason = '';
           final link = await resolveCfModLink(
             m.projectId,
             m.fileId,
             cache: cfCache,
+            onFail: (reason) => failReason = reason,
           );
           if (link == null) {
             unresolved++;
-            var label = m.projectId > 0
-                ? '${m.label}（CF #${m.projectId}/${m.fileId}）'
-                : m.label;
-            if (m.projectId > 0) {
-              final slug = await resolveCfSlug(m.projectId, cache: cfCache);
-              label = '$label → ${cfFilePageUrl(m.projectId, m.fileId, slug: slug)}';
+            if (failReason.contains('429')) rateLimited++;
+            if (failedLabels.add(m.label)) {
+              var label = m.projectId > 0
+                  ? '${m.label}（CF #${m.projectId}/${m.fileId}）'
+                  : m.label;
+              if (m.projectId > 0) {
+                final slug = await resolveCfSlug(m.projectId, cache: cfCache);
+                label = '$label → ${cfFilePageUrl(m.projectId, m.fileId, slug: slug)}';
+              }
+              _modFetchFailures.add(
+                failReason.isEmpty ? label : '$label｜$failReason',
+              );
             }
-            if (!_modFetchFailures.contains(label)) {
-              _modFetchFailures.add(label);
+            // 连续限流说明 Key 已达到速率上限，继续逐个请求只会全部失败，
+            // 提前停下并保留剩余项，让用户稍后重跑（失败项本来就会重试）。
+            if (rateLimited >= 3) {
+              final rest = needResolve - resolved;
+              if (rest > 0) {
+                _modFetchFailures.add('其余 $rest 个 Mod 因 CurseForge Key 限流未解析，稍后重跑即可');
+              }
+              widget.onWarn('CurseForge 直链解析连续限流（HTTP 429），已提前停止解析。'
+                  '请稍等几分钟再重跑一键汉化，或在设置页换成自己的 Key。');
+              break;
             }
             continue;
           }
@@ -852,13 +878,14 @@ class _ModpackTabState extends State<ModpackTab> {
       _refreshResources();
       final remain = _resources?.hasMissingMod ?? false;
       final failed = session.failedFiles;
-      // 下载失败的条目记进清单，与直链解析失败一并展示。
+      // 下载失败的条目记进清单，与直链解析失败一并展示；带上引擎给出的
+      // 具体原因（HTTP 403 / 校验不符 / 超时），用户才知道该重试还是手动下。
       // session.failedFiles 只是数量；具体名字在 session.items 里。
       for (final item in session.items) {
         if (item.status != DownloadItemStatus.failed) continue;
-        if (!_modFetchFailures.contains(item.label)) {
-          _modFetchFailures.add(item.label);
-        }
+        if (!failedLabels.add(item.label)) continue;
+        final err = item.error.trim();
+        _modFetchFailures.add(err.isEmpty ? item.label : '${item.label}｜$err');
       }
       setState(() {
         _modProgress = 1;
@@ -872,10 +899,14 @@ class _ModpackTabState extends State<ModpackTab> {
         '失败 $failed，解析失败 $unresolved',
       );
       if (_modFetchFailures.isNotEmpty) {
+        // SnackBar 只列名称（原因在资源卡的失败清单里完整展示），避免超长提示。
+        final names = _modFetchFailures
+            .map((e) => e.split('｜').first)
+            .take(10)
+            .join('、');
         widget.onWarn(
           '以下 ${_modFetchFailures.length} 个 Mod 未补下（重跑一键汉化会重试）：'
-          '${_modFetchFailures.take(10).join('、')}'
-          '${_modFetchFailures.length > 10 ? ' 等' : ''}',
+          '$names${_modFetchFailures.length > 10 ? ' 等' : ''}',
         );
       }
     } catch (e) {
@@ -1573,14 +1604,20 @@ class _ModpackTabState extends State<ModpackTab> {
                       ),
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      _modFetchFailures.join('、'),
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: c.text2,
-                        height: 1.4,
+                    // 一条一行：带上失败原因（限流 / 404 / 无下载地址）后，
+                    // 用顿号串成一整段会难以阅读。
+                    for (final f in _modFetchFailures)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(
+                          '· $f',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: c.text2,
+                            height: 1.4,
+                          ),
+                        ),
                       ),
-                    ),
                     const SizedBox(height: 5),
                     GestureDetector(
                       onTap: _pipelineRunning ? null : _oneClickPipeline,
@@ -1753,18 +1790,8 @@ class _ModpackTabState extends State<ModpackTab> {
                   height: 1.3,
                 ),
               ),
-              if (v.state == PackStepState.running) ...[
-                const SizedBox(height: 5),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(2),
-                  child: LinearProgressIndicator(
-                    value: v.progress,
-                    minHeight: 3,
-                    color: c.grass,
-                    backgroundColor: c.line2,
-                  ),
-                ),
-              ],
+              // 每步不再各画一条进度条：卡片顶部已有一条流水线总进度，
+              // 步骤行只保留状态圆点 + 百分比文字，避免点一次刷出一片进度条。
             ],
           ),
         ),
@@ -1772,114 +1799,57 @@ class _ModpackTabState extends State<ModpackTab> {
     );
   }
 
-  /// 依赖 / Mod 两批下载的进度条（必要依赖 / 缺失 Mod），完成后保留 100%。
-  Widget _resourceDownloadProgressCard(McColors c) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: c.card2,
-        border: Border.all(color: c.line2),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.downloading, size: 15, color: c.muted),
-              const SizedBox(width: 6),
-              Text(
-                '资源下载进度',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: c.text,
-                ),
-              ),
-            ],
-          ),
-          if (_depProgress != null) ...[
-            const SizedBox(height: 8),
-            _downloadProgressRow(
-              c,
-              label: '必要依赖',
-              icon: Icons.extension_outlined,
-              progress: _depProgress!,
-              stage: _depStage,
-              active: _resourceDownloading == 'dependency',
-            ),
-          ],
-          if (_modProgress != null) ...[
-            const SizedBox(height: 8),
-            _downloadProgressRow(
-              c,
-              label: '缺失 Mod',
-              icon: Icons.extension_outlined,
-              progress: _modProgress!,
-              stage: _modStage,
-              active: _resourceDownloading == 'mod',
-            ),
-          ],
-        ],
-      ),
-    );
-  }
+  /// 是否有可展示的细分进度（下载依赖/Mod、翻译 Mod/手册）。
+  bool get _hasSubProgressLine =>
+      _depProgress != null ||
+      _modProgress != null ||
+      _translateModProgress != null ||
+      _translateManualProgress != null;
 
-  /// 翻译阶段两条并列进度（公开组件 TranslateProgressCard，便于测试）。
-  Widget _translateProgressCard(McColors c) => TranslateProgressCard(
-        modProgress: _translateModProgress,
-        modStage: _translateModStage,
-        manualProgress: _translateManualProgress,
-        manualStage: _translateManualStage,
-        bookCount: _manualBookCount,
-        ftbFiles: _manualFtbFiles,
-        textCount: _manualTextCount,
-        running: _pipelineRunning,
-      );
+  /// 细分进度的一行摘要：不再为每类进度单独画条，页面只保留一条主进度。
+  ///
+  /// 例：`补下 Mod 62%（下载 Mod 12/30） · 翻译 Mod 22% · 手册 8%（3 本）`。
+  Widget _progressSummaryLine(McColors c) {
+    String pct(double? v) => v == null ? '' : '${(v * 100).round()}%';
+    String withStage(String value, String stage) {
+      final s = stage.trim();
+      return s.isEmpty ? value : '$value（$s）';
+    }
 
-  Widget _downloadProgressRow(
-    McColors c, {
-    required String label,
-    required IconData icon,
-    required double progress,
-    required String stage,
-    required bool active,
-  }) {
-    final p = progress.clamp(0.0, 1.0);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final parts = <String>[];
+    if (_depProgress != null) {
+      parts.add(withStage('必要依赖 ${pct(_depProgress)}', _depStage));
+    }
+    if (_modProgress != null) {
+      parts.add(withStage('缺失 Mod ${pct(_modProgress)}', _modStage));
+    }
+    if (_translateModProgress != null) {
+      parts.add(withStage('翻译 Mod ${pct(_translateModProgress)}', _translateModStage));
+    }
+    if (_translateManualProgress != null) {
+      final books = _manualBookCount > 0 ? '，$_manualBookCount 本' : '';
+      final ftb = _manualFtbFiles > 0 ? '，$_manualFtbFiles 任务文件' : '';
+      final texts = _manualTextCount > 0 ? '，$_manualTextCount 条' : '';
+      parts.add(withStage(
+        '手册 ${pct(_translateManualProgress)}$books$ftb$texts',
+        _translateManualStage,
+      ));
+    }
+    final downloading = _resourceDownloading.isNotEmpty;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            Icon(icon, size: 14, color: c.muted),
-            const SizedBox(width: 5),
-            Text(label, style: TextStyle(fontSize: 11, color: c.text2)),
-            const Spacer(),
-            Text(
-              '${(p * 100).round()}%',
-              style: TextStyle(
-                fontSize: 11,
-                color: p >= 1 ? c.grass : c.text2,
-              ),
-            ),
-          ],
+        Icon(
+          downloading ? Icons.downloading : Icons.translate,
+          size: 13,
+          color: c.muted,
         ),
-        const SizedBox(height: 4),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(2),
-          child: LinearProgressIndicator(
-            value: p,
-            minHeight: 5,
-            color: p >= 1 ? c.grass : c.diamond,
-            backgroundColor: c.line2,
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            parts.join(' · '),
+            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
           ),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          stage,
-          style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.3),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
         ),
       ],
     );
@@ -1962,23 +1932,21 @@ class _ModpackTabState extends State<ModpackTab> {
             const SizedBox(height: 10),
             _pipelineStepsCard(c),
           ],
-          if ((_translateModProgress != null ||
-                  _translateManualProgress != null) &&
+          // 细分进度（翻译 Mod/手册、依赖/Mod 下载）不再各占一条进度条，
+          // 收敛成一行文字摘要，页面始终只有顶部一条主进度 + 一张会话卡。
+          if (_hasSubProgressLine &&
               (_pipelineRunning || _repackedPackPath != null)) ...[
-            const SizedBox(height: 8),
-            _translateProgressCard(c),
+            const SizedBox(height: 6),
+            _progressSummaryLine(c),
           ],
-          if (_depProgress != null || _modProgress != null) ...[
-            const SizedBox(height: 8),
-            _resourceDownloadProgressCard(c),
-          ],
-          // PCL 式多进度条：本次补下的依赖 / 每个 Mod 各一条独立进度条，
-          // 就地可见；完整会话（速度 / 分块 / 暂停 / 重试）同步在「下载管理」页。
+          // 会话卡默认折叠逐文件列表：批量补下几十个 Mod 时不会一下刷出
+          // 几十条小进度条；需要细节可点「展开」，完整视图仍在「下载管理」页。
           const SizedBox(height: 8),
           DownloadSessionCards(
             labelContains: '整合包',
             limit: 2,
-            title: '逐文件下载进度（详情见「下载管理」）',
+            collapseItems: true,
+            title: '下载会话（逐文件详情见「下载管理」）',
           ),
           if (_repackedPackPath != null && !_pipelineRunning) ...[
             const SizedBox(height: 10),
