@@ -378,6 +378,7 @@ class LauncherStore {
     String nativesTag = '',
     String skinJarPath = '',
     String skinApiRoot = '',
+    String launcherVersion = '',
   }) {
     final o = overrides[versionId];
     return LaunchSettings(
@@ -385,6 +386,7 @@ class LauncherStore {
       versionId: versionId,
       javaMajor: javaMajor,
       nativesTag: nativesTag,
+      launcherVersion: launcherVersion,
       skinJarPath: skinJarPath,
       skinApiRoot: skinApiRoot,
       username: username.trim().isEmpty ? 'Steve' : username.trim(),

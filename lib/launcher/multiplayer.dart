@@ -222,13 +222,21 @@ Future<List<(String, String)>> lanAddresses() async {
 }
 
 /// 联机配置指纹：让双方对比 MC 版本、加载器、已启用模组是否一致。
-/// 只取「启用」的模组文件名 + 大小做哈希，忽略禁用项与汉化备份。
+/// 只取「启用」的模组文件名做哈希，忽略禁用项与汉化备份。
+///
+/// 关键取舍：**不把文件大小/哈希算进指纹**。本工具的汉化会重写 jar 内的
+/// lang 资源，文件大小随之改变；若按大小算，同一套模组的「汉化版」与
+/// 「原版」指纹必然不同，双方会被误导以为不能联机。服务端（Forge/NeoForge）
+/// 只校验 modId + 版本，不校验 jar 字节，所以按文件名判断才是对的。
 class MpFingerprint {
   final String mcVersion;
   final String loader;
   final int modCount;
   final String hash; // 12 位十六进制短哈希
   final List<String> modNames;
+  /// 生成指纹的启动器名与版本，方便对方一眼看出「你用的是哪个客户端」。
+  final String launcherName;
+  final String launcherVersion;
 
   const MpFingerprint({
     required this.mcVersion,
@@ -236,18 +244,30 @@ class MpFingerprint {
     required this.modCount,
     required this.hash,
     required this.modNames,
+    this.launcherName = '',
+    this.launcherVersion = '',
   });
 
   /// 生成可发给好友比对的文本。
-  String get shareText =>
-      '联机配置：MC $mcVersion · $loader · $modCount 个模组\n指纹 $hash';
+  String get shareText {
+    final who = launcherName.isEmpty
+        ? ''
+        : '${launcherVersion.isEmpty ? launcherName : '$launcherName v$launcherVersion'} · ';
+    return '联机配置：MC $mcVersion · $loader · $modCount 个模组\n'
+        '${who}指纹 $hash';
+  }
 
   @override
   String toString() => shareText;
 }
 
 /// 从实例与模组目录生成指纹。
-MpFingerprint buildFingerprint(InstanceInfo? inst, String modsDir) {
+MpFingerprint buildFingerprint(
+  InstanceInfo? inst,
+  String modsDir, {
+  String launcherName = '',
+  String launcherVersion = '',
+}) {
   final mcVersion = inst?.mcVersion ?? '未知';
   final loader = inst?.loader ?? '未知';
   final mods = listMods(modsDir, readMeta: false)
@@ -255,10 +275,10 @@ MpFingerprint buildFingerprint(InstanceInfo? inst, String modsDir) {
       .toList()
     ..sort((a, b) => a.fileName.toLowerCase().compareTo(b.fileName.toLowerCase()));
   final names = mods.map((m) => m.fileName).toList();
-  final payload = <int>[
-    ...utf8.encode('$mcVersion|$loader|'),
-    for (final m in mods) ...utf8.encode('${m.fileName}:${m.sizeBytes};'),
-  ];
+  // 指纹格式 v2：只含版本/加载器/文件名。前缀固定，便于日后演进时区分。
+  final payload = utf8.encode(
+    'v2|$mcVersion|$loader|\n${names.join('\n')}',
+  );
   final digest = md5.convert(payload).toString();
   return MpFingerprint(
     mcVersion: mcVersion,
@@ -266,6 +286,77 @@ MpFingerprint buildFingerprint(InstanceInfo? inst, String modsDir) {
     modCount: mods.length,
     hash: digest.substring(0, 12),
     modNames: names,
+    launcherName: launcherName,
+    launcherVersion: launcherVersion,
+  );
+}
+
+/// 导出可粘贴给好友的模组清单（一行一个文件名）。
+String buildModListText(MpFingerprint fp) {
+  final b = StringBuffer()
+    ..writeln('MC ${fp.mcVersion} | ${fp.loader} | ${fp.modCount} 个模组');
+  for (final n in fp.modNames) {
+    b.writeln('- $n');
+  }
+  return b.toString();
+}
+
+/// 两边模组清单的差异。
+class ModListDiff {
+  /// 本地有、对方没有（对方进服会被踢 / 自己看不到对方的方块）。
+  final List<String> onlyLocal;
+  /// 对方有、本地没有。
+  final List<String> onlyRemote;
+  final int common;
+  const ModListDiff({
+    required this.onlyLocal,
+    required this.onlyRemote,
+    required this.common,
+  });
+
+  bool get same => onlyLocal.isEmpty && onlyRemote.isEmpty;
+}
+
+/// 解析一份模组清单文本。兼容三种来源：
+/// 本工具导出的 `- xxx.jar` 列表、服务器/整合包附带的 mods.txt、
+/// 以及直接从文件夹复制的一串文件名。只认含 `.jar` 的行。
+List<String> parseModList(String text) {
+  final out = <String>[];
+  for (final raw in text.split(RegExp(r'\r\n|\r|\n'))) {
+    var line = raw.trim();
+    if (line.isEmpty) continue;
+    // 去掉常见的列表前缀与序号。
+    line = line.replaceFirst(RegExp(r'^[-*•]\s*'), '');
+    line = line.replaceFirst(RegExp(r'^\d+[.)、]\s*'), '');
+    final lower = line.toLowerCase();
+    if (!lower.endsWith('.jar') && !lower.contains('.jar.disabled')) continue;
+    final name = line.split(RegExp(r'[\\/]')).last.trim();
+    if (name.isEmpty) continue;
+    if (!out.contains(name)) out.add(name);
+  }
+  return out;
+}
+
+/// 比对本地与对方清单。文件名比较不区分大小写（Windows 语义）。
+/// 汉化不改文件名，所以「汉化版 vs 原版」会正确判为一致。
+ModListDiff diffModLists(String localText, String remoteText) {
+  final local = parseModList(localText);
+  final remote = parseModList(remoteText);
+  final remoteSet = remote.map((e) => e.toLowerCase()).toSet();
+  final localSet = local.map((e) => e.toLowerCase()).toSet();
+  final onlyLocal = local
+      .where((e) => !remoteSet.contains(e.toLowerCase()))
+      .toList()
+    ..sort();
+  final onlyRemote = remote
+      .where((e) => !localSet.contains(e.toLowerCase()))
+      .toList()
+    ..sort();
+  final common = local.where((e) => remoteSet.contains(e.toLowerCase())).length;
+  return ModListDiff(
+    onlyLocal: onlyLocal,
+    onlyRemote: onlyRemote,
+    common: common,
   );
 }
 

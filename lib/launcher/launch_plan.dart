@@ -18,6 +18,15 @@ import 'java_runtime.dart' show recommendedJavaMajor;
 import 'multiplayer.dart' show joinGameArgs, supportsQuickPlay;
 import 'version_meta.dart';
 
+/// 启动器品牌标识：会写进版本 json 的占位符与 `-Dminecraft.launcher.*`，
+/// 最终出现在游戏内 F3 调试屏、崩溃报告和服务器插件记录里。
+/// 用 ASCII 缩写做 brand（各平台日志都安全），中文全名给 launcher_name。
+const String kLauncherBrand = 'MCWorkshop';
+const String kLauncherDisplayName = 'MC模组工坊';
+
+/// 未显式传入版本时的兜底（正常路径由 [LaunchSettings.launcherVersion] 提供真实值）。
+const String kLauncherVersionFallback = '1.0.0';
+
 /// 用户可调的启动设置（持久化在 launcher.json 里）。
 class LaunchSettings {
   final String minecraftDir;
@@ -49,6 +58,9 @@ class LaunchSettings {
   final String skinJarPath;
   /// 离线皮肤：本地 Yggdrasil API root（如 http://127.0.0.1:12345）。
   final String skinApiRoot;
+  /// 启动器版本号（写进 launcher_version / -Dminecraft.launcher.version）。
+  /// 空 = 用 [kLauncherVersionFallback]；正常启动由 LauncherStore 传真实版本。
+  final String launcherVersion;
 
   const LaunchSettings({
     required this.minecraftDir,
@@ -57,6 +69,7 @@ class LaunchSettings {
     this.javaPath = '',
     this.javaMajor = 0,
     this.nativesTag = '',
+    this.launcherVersion = '',
     this.skinJarPath = '',
     this.skinApiRoot = '',
     this.maxMemoryMb = 4096,
@@ -210,6 +223,9 @@ LaunchPlan buildLaunchPlan(
 
   final warnings = <String>[];
   final missing = <String>[];
+  final launcherVersion = s.launcherVersion.trim().isEmpty
+      ? kLauncherVersionFallback
+      : s.launcherVersion.trim();
   final meta = VersionMeta.load(versionsDir, s.versionId, warnings: warnings);
 
   final gameVersion =
@@ -312,8 +328,8 @@ LaunchPlan buildLaunchPlan(
     'library_directory': libraryDir,
     'classpath': classpath.join(';'),
     'classpath_separator': ';',
-    'launcher_name': 'MCModLocalizer',
-    'launcher_version': '1.0.0',
+    'launcher_name': kLauncherDisplayName,
+    'launcher_version': launcherVersion,
     'resolution_width': '${s.width}',
     'resolution_height': '${s.height}',
     // quickPlay 占位符：官方 arg 在 features 命中时才展开，这里填真实值。
@@ -392,8 +408,8 @@ LaunchPlan buildLaunchPlan(
       '-Djava.library.path=$nativesDir',
       '-cp',
       classpath.join(';'),
-      '-Dminecraft.launcher.brand=MCModLocalizer',
-      '-Dminecraft.launcher.version=1.0.0',
+      '-Dminecraft.launcher.brand=$kLauncherBrand',
+      '-Dminecraft.launcher.version=$launcherVersion',
     ]);
   } else {
     for (final a in meta.jvmArgs) {
@@ -511,4 +527,43 @@ int requiredJavaMajor(VersionMeta meta) {
   final j = meta.javaMajorVersion;
   if (j != null && j > 0) return j;
   return recommendedJavaMajor(meta.clientVersion ?? meta.id);
+}
+
+/// 清理多开遗留的 natives 目录。
+///
+/// 多开时每个会话用自己的 `natives_<tag>`，但从没有任何回收路径，
+/// 跑几次就堆一批 20–50MB 的原生库副本。这里按「非当前会话 + 超过
+/// [minAge] 未改动」回收：正在运行的另一会话目录刚被写过，不会误删。
+/// 返回删除的目录名列表（便于日志/测试断言）。
+List<String> pruneStaleNatives(
+  String instanceDir, {
+  String keepTag = '',
+  Duration minAge = const Duration(days: 3),
+  DateTime? now,
+}) {
+  final dir = Directory(instanceDir);
+  if (!dir.existsSync()) return const [];
+  final keep = 'natives${keepTag.isEmpty ? '' : '_$keepTag'}';
+  final cutoff = (now ?? DateTime.now()).subtract(minAge);
+  final removed = <String>[];
+  List<FileSystemEntity> entries;
+  try {
+    entries = dir.listSync(followLinks: false);
+  } catch (_) {
+    return const [];
+  }
+  for (final e in entries) {
+    if (e is! Directory) continue;
+    final name = e.path.split(Platform.pathSeparator).last;
+    if (!name.startsWith('natives')) continue;
+    if (name == keep) continue;
+    // 只认 `natives` 或 `natives_<tag>`，别误删用户自己的 `natives_backup_xxx` 之类？
+    // 那类同样是我们的产物，统一按前缀回收；非目录已在上方跳过。
+    try {
+      if (e.statSync().modified.isAfter(cutoff)) continue;
+      e.deleteSync(recursive: true);
+      removed.add(name);
+    } catch (_) {}
+  }
+  return removed;
 }

@@ -91,9 +91,25 @@ final List<CrashPattern> crashPatterns = [
     ),
     title: 'JVM 底层崩溃（访问冲突）',
     suggestion:
-        '多为显卡驱动或本地库（natives）问题：更新驱动、删掉 versions/<实例>/natives 让启动器重新解压；仍崩可换一个 Java 版本。',
+        '多为显卡驱动或本地库（natives）问题：更新驱动、重启启动器让它自动清理过期 natives；仍崩可换一个 Java 版本。',
     priority: 90,
     tags: const ['java', 'driver'],
+  ),
+  // hs_err_pid*.log 里 `Problematic frame` 指向 OpenGL/显卡驱动 DLL 时，
+  // 结论比笼统的「JVM 底层崩溃」精确得多，优先级也要更高。
+  CrashPattern(
+    id: 'gpu_driver_crash',
+    pattern: RegExp(
+      r'Problematic frame:[\s\S]{0,240}?'
+      r'(atio6axx|atioglxx|nvoglv|nvd3dum|ig\d*icd|opengl32|glfw|libGL)',
+      caseSensitive: false,
+    ),
+    title: '显卡驱动崩溃（OpenGL 调用出错）',
+    suggestion:
+        '到显卡官网更新驱动（NVIDIA / AMD / Intel 最新正式版）；笔记本双显卡请强制独显运行 java.exe；'
+        '关掉光影、降低画质后重试。若装了 Sodium / Embeddium 等渲染优化 mod，确认版本与 MC 完全匹配。',
+    priority: 92,
+    tags: const ['driver'],
   ),
 
   // ---- Mod 依赖 / 冲突 ----

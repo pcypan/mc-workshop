@@ -27,6 +27,21 @@ extension _LauncherLaunching on LauncherTabState {
     }
   }
 
+  /// 回收实例下过期的 natives_*（多开产物，详见 [pruneStaleNatives]）。
+  /// 纯优化动作：失败只记日志，绝不影响启动。
+  void _pruneStaleNatives(String versionId, {required String keepTag}) {
+    try {
+      final dir = '${_store.minecraftDir}${Platform.pathSeparator}'
+          'versions${Platform.pathSeparator}$versionId';
+      final removed = pruneStaleNatives(dir, keepTag: keepTag);
+      if (removed.isNotEmpty) {
+        widget.onLog(
+          '已清理 ${removed.length} 个过期 natives 目录：${removed.join('、')}',
+        );
+      }
+    } catch (_) {}
+  }
+
   Future<void> _launch() async {
     final inst = _instance;
     if (inst == null) {
@@ -246,7 +261,8 @@ extension _LauncherLaunching on LauncherTabState {
       // 正常不会误报；这里只是兜底提示。
       var plan = buildLaunchPlan(
         _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
-            skinJarPath: skinJarPath, skinApiRoot: skinApiRoot),
+            skinJarPath: skinJarPath, skinApiRoot: skinApiRoot,
+            launcherVersion: kAppVersionShort),
       );
       if (plan.missingFiles.isNotEmpty) {
         final choice = await _confirmFilesMissing(
@@ -273,7 +289,8 @@ extension _LauncherLaunching on LauncherTabState {
               .toList();
           plan = buildLaunchPlan(
             _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
-                skinJarPath: skinJarPath, skinApiRoot: skinApiRoot),
+                skinJarPath: skinJarPath, skinApiRoot: skinApiRoot,
+                launcherVersion: kAppVersionShort),
           );
           if (plan.missingFiles.isNotEmpty) {
             // 补不全也照常启动，只把真实原因作为警告记录，绝不阻断。
@@ -293,6 +310,11 @@ extension _LauncherLaunching on LauncherTabState {
           }
         }
       }
+
+      // 多开产生的 natives_<tag> 从来没有回收路径，长期使用会堆一堆
+      // 20–50MB 的原生库副本。启动前顺手回收：保留当前会话 + 3 天内
+      // 改动过的（另一个正在运行的会话刚写过，不会误删）。
+      _pruneStaleNatives(inst.id, keepTag: '');
 
       setState(() {
         _prepMsg = '';
@@ -314,7 +336,11 @@ extension _LauncherLaunching on LauncherTabState {
       _lastCrashReport = result.crashReportPath;
       final diag = analyzeCrash(
         reportPath: result.crashReportPath,
-        logTail: result.tail,
+        // 先喂 hs_err / crash-reports 正文：原生崩溃时 latest.log 是断的，
+        // 只有这些文件里有真正的出错位置。
+        logTail: result.evidence.isEmpty
+            ? result.tail
+            : '${result.evidence}\n\n${result.tail}',
         exitCode: result.exitCode,
         userStopped: result.stoppedByUser,
       );
@@ -372,12 +398,14 @@ extension _LauncherLaunching on LauncherTabState {
           gameDirectory: gameDir,
           javaMajor: java.major,
           nativesTag: tag,
+          launcherVersion: kAppVersionShort,
         ),
       );
       if (plan.missingFiles.isNotEmpty) {
         widget.onWarn('该实例有 ${plan.missingFiles.length} 个文件缺失，多开可能失败；'
             '建议先用主启动流程补全依赖');
       }
+      _pruneStaleNatives(inst.id, keepTag: tag);
       _sessions.launch(
         inst.id,
         plan,

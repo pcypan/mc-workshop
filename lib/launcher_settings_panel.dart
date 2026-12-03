@@ -13,6 +13,7 @@ import 'launcher/instance.dart';
 import 'launcher/java_installer.dart';
 import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
+import 'launcher/memory_recommend.dart';
 import 'launcher/version_components.dart';
 import 'ui/launcher_common.dart';
 import 'ui/theme.dart';
@@ -373,10 +374,57 @@ class LaunchSettingsPanel extends StatelessWidget {
     this.onOpenSkinManager,
   });
 
+  /// 按当前实例的模组数给一条内存建议，可一键套用。
+  /// 玩家对「这个整合包该给多少内存」几乎没有判断力，默认值给多少就用多少；
+  /// 分配不足的后果是进游戏就 OOM，排查成本很高。
+  Widget _memoryRecommendRow(McColors c) {
+    final inst = instance!;
+    final rec = recommendMemoryMb(modCount: inst.modsEnabled);
+    final same = rec == store.maxMemoryMb;
+    final desc = inst.modsEnabled <= 0
+        ? '原版/未统计到模组'
+        : '${inst.modsEnabled} 个模组';
+    return Padding(
+      padding: const EdgeInsets.only(left: 2, bottom: 2),
+      child: Row(
+        children: [
+          Icon(
+            same ? Icons.check_circle_outline : Icons.tips_and_updates_outlined,
+            size: 13,
+            color: same ? c.grass : c.gold,
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              same
+                  ? '按$desc，$rec MB 合适'
+                  : '按$desc 推荐 $rec MB（当前 ${store.maxMemoryMb} MB）',
+              style: TextStyle(fontSize: 10.5, color: same ? c.muted : c.gold),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (!same)
+            TextButton(
+              onPressed: () {
+                store.maxMemoryMb = rec;
+                saveSettingsSoon(store, 'maxMemoryMb');
+                onChanged();
+              },
+              style: TextButton.styleFrom(
+                minimumSize: Size.zero,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('应用', style: TextStyle(fontSize: 11)),
+            ),
+        ],
+      ),
+    );
+  }
+
   /// 自动选择时的 Java 优先级列表：可勾选纳入、上下调整顺序。
   /// 对齐 PCL 2.13「Java 列表排序」，自动模式下按此顺序挑第一个兼容项。
-  Widget _javaPriorityEditor(BuildContext context) {
-    final priority = List<String>.from(store.javaPriority);
+  Widget _javaPriorityEditor(BuildContext context) {    final priority = List<String>.from(store.javaPriority);
     void commit() {
       store.javaPriority = priority;
       store.save();
@@ -837,6 +885,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                   ],
                 ),
               ),
+              if (instance != null) _memoryRecommendRow(c),
               kvLine(
                 c,
                 '初始内存',

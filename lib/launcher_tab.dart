@@ -7,6 +7,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -31,6 +32,7 @@ import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/download_registry.dart' show DownloadItemStatus;
 import 'launcher/game_process.dart';
 import 'launcher/game_scanner.dart';
+import 'launcher/game_dir_audit.dart';
 import 'launcher/legacy_versions_migration.dart';
 import 'launcher/game_session_registry.dart';
 import 'launcher/instance.dart';

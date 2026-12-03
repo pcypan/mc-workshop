@@ -80,13 +80,17 @@ extension _LauncherUi on LauncherTabState {
             child: Row(
               children: [
                 _libTool(c, '扫描文件夹', Icons.folder_open_outlined,
-                    _scanningGames ? null : _scanGamesFromFolder),
+                    _scanningGames ? null : _scanGamesFromFolder, label: '扫描'),
                 const SizedBox(width: 4),
                 _libTool(c, '扫描整盘', Icons.storage_outlined,
-                    _scanningGames ? null : _scanGamesFromDrive),
+                    _scanningGames ? null : _scanGamesFromDrive, label: '整盘'),
                 const SizedBox(width: 4),
                 _libTool(c, '清空列表', Icons.delete_sweep_outlined,
-                    _scanningGames || lib.isEmpty ? null : _clearGameLibrary),
+                    _scanningGames || lib.isEmpty ? null : _clearGameLibrary,
+                    label: '清空'),
+                const SizedBox(width: 4),
+                _libTool(c, '整理磁盘', Icons.cleaning_services_outlined,
+                    _scanningGames ? null : _auditGameDir, label: '整理'),
               ],
             ),
           ),
@@ -350,8 +354,16 @@ extension _LauncherUi on LauncherTabState {
     );
   }
 
-  /// 版本栏顶部的紧凑工具按钮（扫描 / 清空）。
-  Widget _libTool(McColors c, String tooltip, IconData icon, VoidCallback? onTap) {
+  /// 版本栏顶部的紧凑工具按钮（扫描 / 清空 / 整理）。
+  /// [label] 是按钮上的短文字（默认用 tooltip 全文）；四个按钮挤一行时
+  /// 全文放不下会溢出，所以按钮文案用两字缩写，完整说明留在 tooltip。
+  Widget _libTool(
+    McColors c,
+    String tooltip,
+    IconData icon,
+    VoidCallback? onTap, {
+    String? label,
+  }) {
     return Expanded(
       child: Tooltip(
         message: tooltip,
@@ -369,10 +381,17 @@ extension _LauncherUi on LauncherTabState {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Icon(icon, size: 12, color: onTap == null ? c.muted : c.text2),
-                const SizedBox(width: 4),
-                Text(
-                  tooltip,
-                  style: TextStyle(fontSize: 10, color: onTap == null ? c.muted : c.text2),
+                const SizedBox(width: 3),
+                Flexible(
+                  child: Text(
+                    label ?? tooltip,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      color: onTap == null ? c.muted : c.text2,
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -408,6 +427,10 @@ extension _LauncherUi on LauncherTabState {
             e.isStar ? '取消收藏' : '收藏',
             c.gold,
           ),
+        ),
+        PopupMenuItem<String>(
+          value: 'copy',
+          child: _menuRow(Icons.copy_all_outlined, '复制这个版本', c.text2),
         ),
         PopupMenuItem<String>(
           value: 'rename',
@@ -450,6 +473,8 @@ extension _LauncherUi on LauncherTabState {
           _openGameFolder(e);
         case 'star':
           _toggleGameStar(e);
+        case 'copy':
+          _copyGame(e);
         case 'rename':
           _renameGame(e);
         case 'repair':

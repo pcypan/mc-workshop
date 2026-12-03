@@ -28,6 +28,10 @@ class GameResult {
   final bool stoppedByUser;
   final String? crashReportPath;
   final String tail; // 日志尾部
+  /// 崩溃现场的补充证据：hs_err_pid*.log 与 crash-reports 正文。
+  /// JVM 硬崩（原生访问越界 / 显卡驱动）时 latest.log 往往是断的，
+  /// 真正的线索只在这里；正常退出时为空。
+  final String evidence;
   const GameResult({
     required this.exitCode,
     required this.duration,
@@ -35,6 +39,7 @@ class GameResult {
     required this.crashReportPath,
     required this.tail,
     this.stoppedByUser = false,
+    this.evidence = '',
   });
 }
 
@@ -146,9 +151,12 @@ class GameRunner {
         '时长 ${_fmtDuration(dur)}');
 
     String? report;
+    var evidence = '';
     if (crashed) {
       report = _latestCrashReport(plan.workingDir, since: _startedAt);
       if (report != null) _emit('[启动器] 崩溃报告：$report');
+      evidence = readCrashEvidence(plan.workingDir, since: _startedAt);
+      if (evidence.isNotEmpty) _emit('[启动器] 已收集 JVM 崩溃现场（hs_err / crash-report）');
     }
     return GameResult(
       exitCode: code,
@@ -156,6 +164,7 @@ class GameRunner {
       crashed: crashed,
       stoppedByUser: _stopping,
       crashReportPath: report,
+      evidence: evidence,
       tail: lines.length > 200
           ? lines.sublist(lines.length - 200).join('\n')
           : lines.join('\n'),
@@ -270,4 +279,79 @@ String readLogTail(String gameDir, {int lines = 200}) {
   } catch (_) {
     return '';
   }
+}
+
+/// 收集崩溃现场证据：`hs_err_pid*.log`（JVM 致命错误）+ `crash-reports/*.txt`。
+///
+/// 为什么需要它：原生崩溃（`EXCEPTION_ACCESS_VIOLATION`、显卡驱动、OpenGL）
+/// 时 JVM 直接被系统终止，`latest.log` 停在崩溃前一行，只有 hs_err 里记着
+/// 出错的 native 帧与显存信息。之前的分析器只吃 latest.log，这类崩溃只能
+/// 落到「未匹配到已知特征」的兜底提示。
+///
+/// [since] 给定时只接受该时刻之后写出的文件（容忍 2 秒时间戳误差），
+/// 避免把上一次崩溃的原因算到这次头上。内容过大会截断，保留头部特征
+/// （hs_err 的问题帧、crash report 的 Description 都在前面）。
+String readCrashEvidence(
+  String gameDir, {
+  DateTime? since,
+  int maxChars = 60000,
+}) {
+  final sep = Platform.pathSeparator;
+  final floor = since?.subtract(const Duration(seconds: 2));
+
+  File? _newestIn(String dir, bool Function(String path) accept) {
+    final d = Directory(dir);
+    if (!d.existsSync()) return null;
+    File? best;
+    DateTime? bestTime;
+    try {
+      for (final e in d.listSync()) {
+        if (e is! File) continue;
+        if (!accept(e.path)) continue;
+        final t = e.lastModifiedSync();
+        if (floor != null && !t.isAfter(floor)) continue;
+        if (bestTime == null || t.isAfter(bestTime)) {
+          best = e;
+          bestTime = t;
+        }
+      }
+    } catch (_) {}
+    return best;
+  }
+
+  final parts = <String>[];
+  // ① JVM 致命错误日志：直接放在游戏工作目录。
+  final hsErr = _newestIn(
+    gameDir,
+    (p) => p
+        .split(sep)
+        .last
+        .toLowerCase()
+        .startsWith('hs_err_pid'),
+  );
+  if (hsErr != null) {
+    try {
+      parts.add(
+        '===== JVM 致命错误日志 (${hsErr.path.split(sep).last}) =====\n'
+        '${hsErr.readAsStringSync()}',
+      );
+    } catch (_) {}
+  }
+  // ② 游戏自己的 crash-reports。
+  final crash = _newestIn(
+    '$gameDir${sep}crash-reports',
+    (p) => p.toLowerCase().endsWith('.txt'),
+  );
+  if (crash != null) {
+    try {
+      parts.add(
+        '===== 游戏崩溃报告 (${crash.path.split(sep).last}) =====\n'
+        '${crash.readAsStringSync()}',
+      );
+    } catch (_) {}
+  }
+  if (parts.isEmpty) return '';
+  final text = parts.join('\n\n');
+  if (text.length <= maxChars) return text;
+  return '${text.substring(0, maxChars)}\n…（崩溃现场过长，已截断）';
 }

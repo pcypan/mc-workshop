@@ -4,9 +4,11 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'core/app_config.dart' show kAppVersionShort;
 import 'core/web_launcher.dart';
 import 'easytier_panel.dart';
 import 'launcher/instance.dart';
+import 'launcher/launch_plan.dart' show kLauncherDisplayName;
 import 'launcher/multiplayer.dart';
 import 'launcher_panels.dart' show smallBtn;
 import 'ui/theme.dart';
@@ -55,6 +57,7 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
   List<(String, String)> _ips = const [];
   MpFingerprint? _fp;
   bool? _compareResult;
+  ModListDiff? _diff;
 
   @override
   void initState() {
@@ -72,7 +75,12 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
 
   Future<void> _refreshLan() async {
     final ips = await lanAddresses();
-    final fp = buildFingerprint(widget.instance, widget.modsDir);
+    final fp = buildFingerprint(
+      widget.instance,
+      widget.modsDir,
+      launcherName: kLauncherDisplayName,
+      launcherVersion: kAppVersionShort,
+    );
     if (!mounted) return;
     setState(() {
       _ips = ips;
@@ -437,6 +445,12 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
                       letterSpacing: 1.5,
                     ),
                   ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${fp.launcherName}${fp.launcherVersion.isEmpty ? '' : ' v${fp.launcherVersion}'}'
+                    ' · 指纹只按模组文件名计算，汉化不改变文件名的包仍判为一致',
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
+                  ),
                   const SizedBox(height: 8),
                   Row(
                     children: [
@@ -447,34 +461,121 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
                         onTap: () => _copy(fp.shareText, '联机配置'),
                       ),
                       const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          controller: _compareCtl,
-                          decoration: const InputDecoration(
-                            hintText: '粘贴好友的指纹来比对',
-                            isDense: true,
-                          ),
-                          onChanged: (v) => setState(() {
-                            _compareResult =
-                                v.trim().isEmpty ? null : fingerprintMatches(fp.hash, v);
-                          }),
+                      smallBtn(
+                        context,
+                        label: '复制模组清单',
+                        icon: Icons.list_alt,
+                        onTap: () => _copy(
+                          buildModListText(fp),
+                          '模组清单（${fp.modCount} 项）',
                         ),
                       ),
                     ],
                   ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _compareCtl,
+                    minLines: 1,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      hintText: '粘贴好友的指纹，或整份模组清单（含 .jar 行）来比对',
+                      isDense: true,
+                    ),
+                    onChanged: (v) {
+                      final t = v.trim();
+                      setState(() {
+                        _compareResult = null;
+                        _diff = null;
+                        if (t.isEmpty) return;
+                        // 含 jar 行 = 清单对比（能列出具体差哪几个）；
+                        // 否则按指纹比（只能回答一致/不一致）。
+                        if (t.toLowerCase().contains('.jar')) {
+                          _diff = diffModLists(buildModListText(fp), t);
+                        } else {
+                          _compareResult = fingerprintMatches(fp.hash, t);
+                        }
+                      });
+                    },
+                  ),
                   if (_compareResult != null) ...[
                     const SizedBox(height: 8),
                     Text(
-                      _compareResult! ? '✓ 配置一致，可以联机' : '✗ 配置不同，模组/版本需先对齐',
+                      _compareResult!
+                          ? '✓ 配置一致，可以联机'
+                          : '✗ 配置不同，模组/版本需先对齐',
                       style: TextStyle(
                         fontSize: 11.5,
                         color: _compareResult! ? c.grass : c.red,
                       ),
                     ),
                   ],
+                  if (_diff != null) ...[
+                    const SizedBox(height: 8),
+                    _diffView(c, _diff!),
+                  ],
                 ],
               ),
             ),
+        ],
+      ),
+    );
+  }
+
+  /// 渲染模组清单差异：只说差的，不把几十个共同项铺满屏幕。
+  Widget _diffView(McColors c, ModListDiff d) {
+    if (d.same) {
+      return Text(
+        '✓ 模组清单完全一致（共同 ${d.common} 个），可以联机',
+        style: TextStyle(fontSize: 11.5, color: c.grass),
+      );
+    }
+    Widget group(String title, List<String> names, Color color) {
+      if (names.isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(top: 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: TextStyle(fontSize: 11, color: color)),
+            for (final n in names.take(8))
+              Text(
+                '· $n',
+                style: TextStyle(fontSize: 10.5, color: c.text2),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            if (names.length > 8)
+              Text(
+                '· …另有 ${names.length - 8} 个',
+                style: TextStyle(fontSize: 10.5, color: c.muted),
+              ),
+          ],
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(9),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.red.withValues(alpha: 0.5)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '✗ 模组清单不同（共同 ${d.common} 个）',
+            style: TextStyle(fontSize: 11.5, color: c.red),
+          ),
+          group('你多出的模组（对方要补）', d.onlyLocal, c.gold),
+          group('对方多出的模组（你要补）', d.onlyRemote, c.diamond),
+          const SizedBox(height: 6),
+          Text(
+            '文件名不同通常就是版本不同，装上同一个版本即可。'
+            '汉化只改 jar 内部文本、不改文件名，不影响联机。',
+            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
+          ),
         ],
       ),
     );

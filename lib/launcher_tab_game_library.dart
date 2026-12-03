@@ -784,7 +784,277 @@ extension _LauncherGameLibrary on LauncherTabState {
     LauncherTabState._openPath(versionDirOf(e));
   }
 
-  /// PCL 同款「改版本名」：只改列表显示名，不动 `versions/<id>` 目录，
+  /// 复制一份实例：整目录拷贝 + 重写版本 json 的 id / jar 文件名。
+  ///
+  /// 为什么不是简单改名：`versions/<id>` 是启动定位用的键，目录名、json 文件名、
+  /// 原版 jar 名三者必须一致，否则复制出来的版本会「待补全」。
+  /// natives* 是每次启动可重新解压的产物，logs/crash-reports 是排障垃圾，
+  /// 都不复制；mods / saves / config / options.txt 全部保留（这才是复制的意义）。
+  Future<void> _copyGame(GameScanEntry e) async {
+    final src = versionDirOf(e);
+    if (!Directory(src).existsSync()) {
+      widget.onWarn('版本目录已不存在：$src');
+      return;
+    }
+    final oldId = e.id;
+    final ctl = TextEditingController(text: '${versionFolderName(e)}-副本');
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('复制版本', style: TextStyle(fontSize: 15)),
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  labelText: '新版本文件夹名',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                '会复制模组、存档与配置，得到一个完全独立的新版本；'
+                'natives、日志、崩溃报告不复制。',
+                style: TextStyle(fontSize: 11, height: 1.5),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctl.text.trim()),
+            child: const Text('开始复制'),
+          ),
+        ],
+      ),
+    );
+    ctl.dispose();
+    if (name == null || name.isEmpty || !mounted) return;
+
+    final safe = _sanitizeFolderName(name);
+    if (safe.isEmpty) {
+      widget.onWarn('名称不合法（不能包含 \\ / : * ? " < > |）');
+      return;
+    }
+    final parent = Directory(src).parent.path;
+    final sep = Platform.pathSeparator;
+    final dst = '$parent$sep$safe';
+    if (Directory(dst).existsSync()) {
+      widget.onWarn('同目录已存在版本「$safe」，换个名字再试');
+      return;
+    }
+
+    try {
+      widget.onLog('正在复制 ${versionFolderName(e)} → $safe …');
+      _copyDirSync(src, dst);
+      _rekeyVersionDir(dst, oldId: oldId, newId: safe);
+      _store.lastScanSignature = '';
+      _store.lastScanEntries = [];
+      await _refreshAll();
+      widget.onLog('已复制版本：$safe（模组与存档已一并复制）');
+    } catch (err) {
+      // 复制到一半失败：清掉半成品，避免留下一个「待补全」的僵尸目录。
+      try {
+        if (Directory(dst).existsSync()) Directory(dst).deleteSync(recursive: true);
+      } catch (_) {}
+      widget.onWarn('复制版本失败：$err');
+    }
+  }
+
+  /// 递归复制目录，跳过可再生成/纯排障的内容。
+  void _copyDirSync(String from, String to) {
+    final sep = Platform.pathSeparator;
+    Directory(to).createSync(recursive: true);
+    for (final ent in Directory(from).listSync(followLinks: false)) {
+      final name = ent.path.split(sep).last;
+      final lower = name.toLowerCase();
+      if (ent is Directory &&
+          (lower == 'natives' ||
+              lower.startsWith('natives_') ||
+              lower == 'logs' ||
+              lower == 'crash-reports')) {
+        continue;
+      }
+      final target = '$to$sep$name';
+      if (ent is Directory) {
+        _copyDirSync(ent.path, target);
+      } else if (ent is File) {
+        ent.copySync(target);
+      }
+    }
+  }
+
+  /// 把复制出来的目录改成「自己就是一个完整版本」：
+  /// json 里的 id 改新名、json 文件名改新名、同名的原版 jar 也改名。
+  void _rekeyVersionDir(String dir, {required String oldId, required String newId}) {
+    final sep = Platform.pathSeparator;
+    final json = File('$dir$sep$oldId.json');
+    if (json.existsSync()) {
+      try {
+        final raw = json.readAsStringSync();
+        final obj = jsonDecode(raw);
+        if (obj is Map) {
+          final m = Map<String, dynamic>.from(obj);
+          m['id'] = newId;
+          // `jar` 显式指向自身时同步改；指向原版（加载器版本）时保持不动。
+          if ((m['jar'] as String?) == oldId) m['jar'] = newId;
+          File('$dir$sep$newId.json')
+              .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(m));
+          if (newId != oldId) json.deleteSync();
+        } else {
+          json.renameSync('$dir$sep$newId.json');
+        }
+      } catch (_) {
+        // json 解析失败也要保证文件名对：退化为纯改名。
+        try {
+          if (json.existsSync() && newId != oldId) {
+            json.renameSync('$dir$sep$newId.json');
+          }
+        } catch (_) {}
+      }
+    }
+    final jar = File('$dir$sep$oldId.jar');
+    if (jar.existsSync()) {
+      try {
+        jar.renameSync('$dir$sep$newId.jar');
+      } catch (_) {}
+    }
+  }
+
+  String _sanitizeFolderName(String raw) {
+    final s = raw
+        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .replaceAll(RegExp(r'[. ]+$'), '');
+    // 版本 id 会进命令行与路径，长度收一下避免 Windows 路径超限。
+    return s.length > 48 ? s.substring(0, 48).trim() : s;
+  }
+
+  /// 游戏目录体检：统计各子目录占用，并列出可安全清理的垃圾。
+  /// 只清「可再生成 / 历史排障」内容，不碰存档、模组、配置。
+  Future<void> _auditGameDir() async {
+    final root = _store.minecraftDir.trim();
+    if (root.isEmpty || !Directory(root).existsSync()) {
+      widget.onWarn('当前游戏目录不存在：$root');
+      return;
+    }
+    widget.onLog('正在统计磁盘占用（大目录需要几秒）…');
+    GameDirAudit audit;
+    List<CleanupItem> targets;
+    try {
+      audit = await auditGameDirInIsolate(root);
+      targets = findCleanupTargets(root);
+    } catch (e) {
+      widget.onWarn('统计磁盘占用失败：$e');
+      return;
+    }
+    if (!mounted) return;
+    final c = McColors.of(context);
+    final canFree = targets.fold<int>(0, (s, t) => s + t.bytes);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.cleaning_services_outlined, size: 19),
+            SizedBox(width: 8),
+            Text('游戏目录体检', style: TextStyle(fontSize: 15)),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                root,
+                style: TextStyle(fontSize: 10.5, color: c.muted),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 10),
+              Text(
+                '合计 ${formatBytes(audit.totalBytes)} · ${audit.totalFiles} 个文件',
+                style: TextStyle(fontSize: 12, color: c.text),
+              ),
+              const SizedBox(height: 8),
+              for (final u in audit.usages)
+                if (u.exists)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 76,
+                          child: Text(u.label,
+                              style: TextStyle(fontSize: 11.5, color: c.text2)),
+                        ),
+                        Expanded(
+                          child: Text('${u.files} 个文件',
+                              style: TextStyle(fontSize: 10.5, color: c.muted)),
+                        ),
+                        Text(formatBytes(u.bytes),
+                            style: TextStyle(fontSize: 11, color: c.text)),
+                      ],
+                    ),
+                  ),
+              const SizedBox(height: 10),
+              Divider(height: 1, color: c.line2),
+              const SizedBox(height: 8),
+              if (targets.isEmpty)
+                Text('没有可清理的垃圾文件',
+                    style: TextStyle(fontSize: 11.5, color: c.grass))
+              else ...[
+                Text(
+                  '可清理 ${targets.length} 项，释放约 ${formatBytes(canFree)}',
+                  style: TextStyle(fontSize: 11.5, color: c.gold),
+                ),
+                const SizedBox(height: 4),
+                for (final t in targets.take(6))
+                  Text(
+                    '· ${t.label}（${formatBytes(t.bytes)}）— ${t.reason}',
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                if (targets.length > 6)
+                  Text('· …另有 ${targets.length - 6} 项',
+                      style: TextStyle(fontSize: 10.5, color: c.muted)),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('关闭'),
+          ),
+          if (targets.isNotEmpty)
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('清理'),
+            ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final freed = cleanItems(targets);
+    widget.onLog('已清理 ${targets.length} 项，释放 ${formatBytes(freed)}');
+  }
+
+  /// PCL 同款「改版本名」: 只改列表显示名，不动 `versions/<id>` 目录，
   /// 避免把启动定位用的 id 改坏。
   Future<void> _renameGame(GameScanEntry e) async {
     final ctl = TextEditingController(text: versionFolderName(e));
