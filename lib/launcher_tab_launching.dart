@@ -93,6 +93,11 @@ extension _LauncherLaunching on LauncherTabState {
       useBuiltInProxy: !viaEasyTier,
       externalPort: forwardPort,
       onStop: viaEasyTier ? () => portForward!.remove(forwardPort) : null,
+      // 房客在列表里点了世界但代理连不上房主时，MC 只会显示「连接失败」。
+      // 把真实 socket 错误转到运行日志，用户才知道该让房主重开局域网还是换端口。
+      onError: (msg) {
+        if (mounted) widget.onWarn(msg);
+      },
     );
     try {
       final localPort = await announcer.start();

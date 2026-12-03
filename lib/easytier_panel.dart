@@ -15,7 +15,7 @@ import 'package:flutter/services.dart';
 
 import 'core/easytier_port_forward.dart';
 import 'core/easytier_service.dart';
-import 'core/lan_announcer.dart' show parseHostPort;
+import 'core/lan_announcer.dart' show parseHostPort, sniffLocalLanPort;
 import 'core/scaffolding.dart';
 import 'launcher/multiplayer.dart' show MpFingerprint, fingerprintMatches;
 import 'launcher_panels.dart' show smallBtn;
@@ -110,6 +110,10 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   double? _downloadRatio;
   Timer? _poll;
 
+  /// 房主侧的游戏端口嗅探器：MC「对局域网开放」的端口每次随机，抄错就会让
+  /// 房客连接失败。建房后周期嗅本机广播，把真实端口同步给联机中心。
+  Timer? _portSniff;
+
   /// 使用流程卡的展开态。首次使用（没写过标记）默认展开——新用户最先需要
   /// 的是「我现在该点哪个」；看过一次后收起，把位置让给房间操作。
   bool _flowOpen = true;
@@ -135,6 +139,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   void dispose() {
     _poll?.cancel();
     _heartbeat?.cancel();
+    _portSniff?.cancel();
     _portCtl.dispose();
     _codeCtl.dispose();
     _relayPortCtl.dispose();
@@ -237,6 +242,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
       widget.onLog('已创建联机房间，通用联机中心端口 $centerPort');
       _collapseFlowAfterAction();
       _startPolling();
+      _startPortSniffing();
       await _copy(room.encode(), '房间码');
     } catch (e) {
       // 启动失败时回收已起的 TCP 服务端，避免端口残留。
@@ -419,8 +425,44 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     return '$name-$user';
   }
 
-  void _startPolling() {
-    _poll?.cancel();
+  /// 房主侧：周期嗅本机 LAN 广播，把 MC 的真实端口同步给联机中心。
+  ///
+  /// 原版「对局域网开放」的端口每次随机（常见 5xxxx），房主手抄到联机页很容易
+  /// 抄错，抄错的表现就是房客在多人列表点进去「连接失败」。房客改从联机中心
+  /// 取端口后，就不再依赖房间码里那个可能过期的值。
+  void _startPortSniffing() {
+    _portSniff?.cancel();
+    Future<void> tick() async {
+      if (!mounted || !_isHost || _server == null) return;
+      final port = await sniffLocalLanPort(timeout: const Duration(seconds: 2));
+      if (!mounted || port == null) return;
+      final current = _server?.gamePort;
+      if (current == port) return;
+      setState(() {
+        _server?.setGamePort(port);
+        final r = _room;
+        if (r != null) {
+          _room = RoomCode(
+            networkName: r.networkName,
+            networkSecret: r.networkSecret,
+            gamePort: port,
+            modFingerprint: r.modFingerprint,
+            relayEndpoint: r.relayEndpoint,
+          );
+        }
+      });
+      widget.onLog(
+        '已自动识别游戏端口 $port'
+        '${current != null && current != port ? '（联机页原填 $current）' : ''}，'
+        '房客会按这个端口连接',
+      );
+    }
+
+    unawaited(tick());
+    _portSniff = Timer.periodic(const Duration(seconds: 5), (_) => tick());
+  }
+
+  void _startPolling() {    _poll?.cancel();
     // easytier-core 首次启动要初始化虚拟网卡与 STUN，实测 6 秒以上才有 RPC。
     // 首次延迟 6 秒再查，避免开局连续超时刷警告；之后每 3 秒刷新。
     _poll = Timer(const Duration(seconds: 6), () {
@@ -468,6 +510,8 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     _poll = null;
     _heartbeat?.cancel();
     _heartbeat = null;
+    _portSniff?.cancel();
+    _portSniff = null;
     await _server?.stop();
     _server = null;
     setState(() => _busy = true);
@@ -505,12 +549,29 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
       // 房主自己连本机 IP；房客必须连房主（联机中心或房主节点）的 IP。
       // 绝不能回退到本机 IP —— 那等于连自己的机器，必然连不上，而且表面上
       // 没有任何报错，用户只会看到「进不去」。
+      // 房主的真实端口以联机中心上报的为准：MC「对局域网开放」每次端口都
+      // 随机，房间码里可能是房主手抄的旧值。查不到再退回房间码里的端口。
+      var gamePort = room.gamePort;
+      final center = _scaffoldingCenter;
+      if (!_isHost && center != null) {
+        try {
+          final reported =
+              await ScaffoldingClient(center.ipv4, center.port).serverPort();
+          if (reported > 0) gamePort = reported;
+        } on ScaffoldingException catch (e) {
+          widget.onLog('联机中心未报告游戏端口（${e.message}），'
+              '改用房间码端口 $gamePort');
+        } catch (_) {
+          // 中心协议异常不阻断：房间码端口仍是合法兜底。
+        }
+      }
+
       final address = resolveJoinAddress(
         isHost: _isHost,
         selfIp: _node?.ipv4,
-        centerIp: _scaffoldingCenter?.ipv4,
+        centerIp: center?.ipv4,
         peers: _peers,
-        gamePort: room.gamePort,
+        gamePort: gamePort,
       );
       if (address == null) {
         widget.onWarn(_isHost

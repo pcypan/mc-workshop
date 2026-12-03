@@ -55,8 +55,69 @@ String buildLanAnnouncement(String motd, int port) =>
   return (motd: m.group(1) ?? '', port: port);
 }
 
-/// 探测本机是否能收到真实 LAN 广播（方案1 广播中继生效时会有）。
+/// 嗅出本机「对局域网开放」的真实端口。
 ///
+/// 房主在游戏里开 LAN 后，MC 每 1.5 秒向 224.0.2.60:4445 发
+/// `[MOTD]…[/MOTD][AD]<端口>[/AD]`，源地址是本机。原版每次开局的端口都是
+/// 随机的，让房主手抄到联机页很容易抄错，抄错的表现就是房客「连接失败」。
+/// 这里把「记端口」自动化：房主侧嗅到后同步给联机中心，房客按中心的端口连。
+///
+/// 只接受源地址属于本机的包，避免抓到同网段其他人的世界。
+Future<int?> sniffLocalLanPort({
+  Duration timeout = const Duration(seconds: 3),
+}) async {
+  RawDatagramSocket? socket;
+  try {
+    final locals = await _localIPv4s();
+    socket = await RawDatagramSocket.bind(
+      InternetAddress.anyIPv4,
+      kLanMulticastPort,
+      reusePort: true,
+    );
+    socket.joinMulticast(InternetAddress(kLanMulticastAddress));
+    final completer = Completer<int?>();
+    final sub = socket.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      final dg = socket?.receive();
+      if (dg == null) return;
+      if (!locals.contains(dg.address.address)) return;
+      final parsed = parseLanAnnouncement(String.fromCharCodes(dg.data));
+      if (parsed == null) return;
+      if (!completer.isCompleted) completer.complete(parsed.port);
+    });
+    final timer = Timer(timeout, () {
+      if (!completer.isCompleted) completer.complete(null);
+    });
+    try {
+      return await completer.future;
+    } finally {
+      timer.cancel();
+      await sub.cancel();
+    }
+  } catch (_) {
+    return null;
+  } finally {
+    socket?.close();
+  }
+}
+
+/// 本机所有 IPv4（含回环），用于判断 UDP 包是不是自己发的。
+Future<Set<String>> _localIPv4s() async {
+  final set = <String>{'127.0.0.1'};
+  try {
+    final list = await NetworkInterface.list(
+      type: InternetAddressType.IPv4,
+    );
+    for (final ni in list) {
+      for (final a in ni.addresses) {
+        set.add(a.address);
+      }
+    }
+  } catch (_) {}
+  return set;
+}
+
+/// 探测本机是否能收到真实 LAN 广播（方案1 广播中继生效时会有）。///
 /// 绑定 4445 端口监听 [timeout] 时长；若收到指向 [gamePort] 的广播包返回 true。
 /// 监听失败（端口被占等）返回 false，交给调用方启用伪造广播兜底。
 Future<bool> detectReachableLanBroadcast(
@@ -110,6 +171,8 @@ class LanWorldAnnouncer {
     this.useBuiltInProxy = true,
     this.externalPort,
     this.onStop,
+    this.onError,
+    this.connectTimeout = const Duration(seconds: 5),
   });
 
   /// 广播里显示的世界名。应能让用户认出是房主世界。
@@ -133,6 +196,18 @@ class LanWorldAnnouncer {
 
   /// 停止时回调，用于移除 EasyTier port-forward 规则。仅在 start 成功后调用。
   final Future<void> Function()? onStop;
+
+  /// 转发失败时的回调（房客点了列表里的世界，但代理连不上房主）。
+  ///
+  /// MC 只会显示「连接失败」，拿不到原因；这里把真实的 socket 错误交给 UI，
+  /// 用户才知道是房主没开局域网、端口不对，还是虚拟网络没通。
+  final void Function(String message)? onError;
+
+  /// 连房主的超时。不设的话房主虚拟 IP 不可达时，MC 会一直卡在「正在连接」，
+  /// 直到系统默认超时（可能二十多秒）才放弃，看起来就像卡死。
+  final Duration connectTimeout;
+
+  int _errorReports = 0;
 
   RawDatagramSocket? _udp;
   ServerSocket? _proxy;
@@ -194,9 +269,21 @@ class LanWorldAnnouncer {
     Socket? upstream;
     Future<void> bridge() async {
       try {
-        upstream = await Socket.connect(targetHost, targetPort);
+        upstream = await Socket.connect(
+          targetHost,
+          targetPort,
+          timeout: connectTimeout,
+        );
         _upstreams.add(upstream!);
-      } catch (_) {
+      } catch (e) {
+        // 只报前 3 次：多人列表刷新会不断重连，避免把日志刷满。
+        if (_errorReports < 3) {
+          _errorReports++;
+          onError?.call(
+            '连不上房主 $targetHost:$targetPort（$e）：'
+            '房主可能还没在游戏里「对局域网开放」，或端口与联机页填的不一致。',
+          );
+        }
         client.close();
         return;
       }
