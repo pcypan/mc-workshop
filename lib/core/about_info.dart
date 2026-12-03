@@ -40,6 +40,16 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.5',
+    date: '2026-12-03',
+    notes:
+        '联机稳定性升级：EasyTier 公共节点扩充为四节点池（官方 tcp/udp + 陶瓦/PCL 实测节点 + 社区备用域名），'
+        '组网前按当前网络健康探测排序，可达优先、故障降权不删除，避免单个域名故障拖垮联机。'
+        '联机页新增「地址方案」四模式切换（自动 / ET 映射 / 内置代理 / 仅 LAN）：'
+        '自动模式依次尝试真实广播、EasyTier 运行时端口映射（陶瓦同款）与工坊内置 TCP 代理，任一层失败自动兜底；'
+        '映射按需建立，退出与启动被拒绝时都会清理。全量 1900 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.4',
     date: '2026-12-03',
     notes:

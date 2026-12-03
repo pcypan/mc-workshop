@@ -111,5 +111,38 @@ void main() {
       await announcer.stop();
       expect(announcer.isRunning, isFalse);
     });
+
+    test('EasyTier 映射模式：用外部端口广播、不建内置代理、退出时清理一次', () async {
+      var stopCalls = 0;
+      final announcer = LanWorldAnnouncer(
+        motd: 'ET 映射世界',
+        targetHost: '127.0.0.1',
+        targetPort: 25565,
+        interval: const Duration(milliseconds: 50),
+        useBuiltInProxy: false,
+        externalPort: 35781,
+        onStop: () async {
+          stopCalls++;
+        },
+      );
+      final port = await announcer.start();
+      expect(port, 35781);
+      expect(announcer.localProxyPort, 35781);
+      expect(announcer.isRunning, isTrue);
+      await announcer.stop();
+      await announcer.stop();
+      expect(stopCalls, 1, reason: 'stop 幂等，映射清理回调只能执行一次');
+      expect(announcer.isRunning, isFalse);
+    });
+
+    test('EasyTier 映射模式缺少外部端口时抛错', () async {
+      final announcer = LanWorldAnnouncer(
+        motd: 'x',
+        targetHost: '127.0.0.1',
+        targetPort: 25565,
+        useBuiltInProxy: false,
+      );
+      expect(announcer.start(), throwsStateError);
+    });
   });
 }

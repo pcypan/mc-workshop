@@ -40,12 +40,12 @@ void main() {
           minecraftDir: mc.path,
           versionId: '1.20.1',
           javaPath: 'java.exe',
-          launcherVersion: '1.7.4',
+          launcherVersion: '1.7.5',
         ),
         checkFiles: false,
       );
       final joined = plan.jvmArgs.join(' ');
-      expect(joined, contains('-Dminecraft.launcher.version=1.7.4'));
+      expect(joined, contains('-Dminecraft.launcher.version=1.7.5'));
       expect(joined, contains('-Dminecraft.launcher.brand=$kLauncherBrand'));
       expect(joined, isNot(contains('1.0.0')));
     });
@@ -287,9 +287,9 @@ void main() {
         null,
         a.path,
         launcherName: 'MC模组工坊',
-        launcherVersion: '1.7.4',
+        launcherVersion: '1.7.5',
       );
-      expect(fp.shareText, contains('MC模组工坊 v1.7.4'));
+      expect(fp.shareText, contains('MC模组工坊 v1.7.5'));
     });
 
     test('清单解析容忍列表前缀、路径与序号', () {

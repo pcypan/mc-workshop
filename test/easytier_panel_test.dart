@@ -60,6 +60,12 @@ void main() {
     expect(find.textContaining('组件未就绪'), findsOneWidget);
     // 联机页常驻告知：离线皮肤/披风不可用，静默用默认皮肤（不弹窗）。
     expect(find.textContaining('无法使用离线皮肤和披风'), findsOneWidget);
+    // 地址方案切换：默认自动，四种方案可选。
+    expect(find.text('地址方案'), findsOneWidget);
+    expect(find.text('自动'), findsOneWidget);
+    expect(find.text('ET 映射'), findsOneWidget);
+    expect(find.text('内置代理'), findsOneWidget);
+    expect(find.text('仅 LAN'), findsOneWidget);
     // UDP 广播中继开关默认存在且为关闭态。
     expect(find.textContaining('EasyTier 广播中继'), findsOneWidget);
     expect(find.text('开启'), findsNWidgets(2)); // 广播中继 + 共享中继
@@ -200,6 +206,10 @@ void main() {
 
     expect(find.text('一键联机（虚拟局域网）'), findsOneWidget);
     expect(find.text('服务器列表'), findsOneWidget);
+    // ListView 只构建视口内的子节点；地址方案区块增高后，下面的面板在
+    // 视口外，需先滚动进来再断言（不是功能缺失）。
+    await tester.drag(find.byType(ListView).first, const Offset(0, -900));
+    await tester.pumpAndSettle();
     expect(find.text('内网穿透工具'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

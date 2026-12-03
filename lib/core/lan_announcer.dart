@@ -107,6 +107,9 @@ class LanWorldAnnouncer {
     required this.targetHost,
     required this.targetPort,
     this.interval = kLanAnnounceInterval,
+    this.useBuiltInProxy = true,
+    this.externalPort,
+    this.onStop,
   });
 
   /// 广播里显示的世界名。应能让用户认出是房主世界。
@@ -121,31 +124,57 @@ class LanWorldAnnouncer {
   /// 发包间隔，测试可缩短。
   final Duration interval;
 
+  /// true：工坊自己开 TCP 代理（默认，地址模式 proxy）。
+  /// false：用外部转发层（EasyTier port-forward），只发广播不建代理。
+  final bool useBuiltInProxy;
+
+  /// [useBuiltInProxy] 为 false 时必填：外部转发层的本机监听端口，即广播 [AD]。
+  final int? externalPort;
+
+  /// 停止时回调，用于移除 EasyTier port-forward 规则。仅在 start 成功后调用。
+  final Future<void> Function()? onStop;
+
   RawDatagramSocket? _udp;
   ServerSocket? _proxy;
   Timer? _timer;
+  int? _advertisePort;
+  bool _onStopPending = false;
   final List<Socket> _upstreams = [];
 
-  bool get isRunning => _proxy != null;
+  bool get isRunning => _advertisePort != null;
 
-  /// 本机 TCP 代理实际监听端口（系统分配），即广播 [AD] 里填的端口。
-  int? get localProxyPort => _proxy?.port;
+  /// 广播 [AD] 里填的端口：内置代理端口或外部映射端口。
+  int? get localProxyPort => _advertisePort;
 
-  /// 启动代理与广播，返回本机代理端口。
+  /// 启动转发层与广播，返回广播 [AD] 里使用的本机端口。
   Future<int> start() async {
-    if (_proxy != null) return _proxy!.port;
+    final existing = _advertisePort;
+    if (existing != null) return existing;
 
-    // 1. 本机 TCP 代理：0.0.0.0:随机端口 → 房主虚拟 IP:游戏端口。
-    //    监听 0.0.0.0 是为了无论 UDP 源 IP 是 127.0.0.1 还是虚拟网卡 IP 都能接住。
-    final proxy = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
-    _proxy = proxy;
-    proxy.listen(_onClient);
+    final int advertisePort;
+    if (useBuiltInProxy) {
+      // 地址模式 proxy：工坊自己开 TCP 代理 0.0.0.0:随机端口 → 房主。
+      // 监听 0.0.0.0 是为了无论 UDP 源 IP 是 127.0.0.1 还是虚拟网卡 IP 都能接住。
+      final proxy = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+      _proxy = proxy;
+      proxy.listen(_onClient);
+      advertisePort = proxy.port;
+    } else {
+      // 地址模式 easytier：转发层由 core 的 port-forward 提供。
+      final port = externalPort;
+      if (port == null || port < 1 || port > 65535) {
+        throw StateError('EasyTier 映射模式缺少有效的 externalPort');
+      }
+      advertisePort = port;
+    }
+    _advertisePort = advertisePort;
+    _onStopPending = onStop != null;
 
-    // 2. UDP socket：发往组播地址。源 IP 由系统路由决定，MC 会用它连接。
+    // UDP socket：发往组播地址。源 IP 由系统路由决定，MC 会用它连接。
     final udp = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     _udp = udp;
 
-    final payload = utf8.encode(buildLanAnnouncement(motd, proxy.port));
+    final payload = utf8.encode(buildLanAnnouncement(motd, advertisePort));
     final dest = InternetAddress(kLanMulticastAddress);
     void emit() {
       try {
@@ -157,7 +186,7 @@ class LanWorldAnnouncer {
 
     emit(); // 立即发一包，避免等到第一个 interval 才出现在列表里。
     _timer = Timer.periodic(interval, (_) => emit());
-    return proxy.port;
+    return advertisePort;
   }
 
   /// 每个客户端连接：建一条到房主的 TCP 上游，双向转发。
@@ -205,6 +234,7 @@ class LanWorldAnnouncer {
     _timer = null;
     _udp?.close();
     _udp = null;
+    _advertisePort = null;
     final proxy = _proxy;
     _proxy = null;
     await proxy?.close();
@@ -214,5 +244,13 @@ class LanWorldAnnouncer {
       } catch (_) {}
     }
     _upstreams.clear();
+    if (_onStopPending) {
+      _onStopPending = false;
+      try {
+        await onStop?.call();
+      } catch (_) {
+        // 清理映射失败不影响游戏退出（core 可能已停止）。
+      }
+    }
   }
 }

@@ -1,0 +1,104 @@
+/// EasyTier 运行时端口映射（LAN 地址方案之一）。
+///
+/// EasyTier 2.6.4 的 CLI 支持 `port-forward add/remove`，可以在 core 已经
+/// 启动、拿到房主虚拟 IP 与游戏端口后**动态**添加映射，无需在 core 启动时
+/// 预知这些信息。这正是陶瓦同款的地址方案：本机监听一个端口 → core 转发
+/// 到虚拟网内的房主端口，伪造 LAN 广播的 [AD] 填这个本机端口即可。
+///
+/// 失败一律返回 null / 静默：调用方必须回退到工坊自己的 TCP 代理，不能让
+/// 联机因为端口映射不可用而整体失败。
+library;
+
+import 'dart:io';
+
+import 'easytier_service.dart' show EasyTierBinaryRepo;
+
+/// 拼装 port-forward 子命令参数。抽成纯函数便于测试。
+List<String> buildPortForwardArgs({
+  required bool add,
+  required int bindPort,
+  String rpcPortal = '127.0.0.1:15888',
+  String? dstHost,
+  int? dstPort,
+}) {
+  final args = <String>[
+    '-p', rpcPortal,
+    '-o', 'json',
+    'port-forward',
+    add ? 'add' : 'remove',
+    'tcp',
+    '0.0.0.0:$bindPort',
+  ];
+  if (add && dstHost != null && dstPort != null) {
+    args.add('$dstHost:$dstPort');
+  }
+  return args;
+}
+
+/// EasyTier 端口映射的操作入口。
+class EasyTierPortForward {
+  EasyTierPortForward({
+    required this.dataDir,
+    this.rpcPortal = '127.0.0.1:15888',
+    this.runner,
+  });
+
+  final String dataDir;
+  final String rpcPortal;
+
+  /// 仅供测试注入 CLI 执行器；生产保持 null，走 [Process.run]。
+  final Future<bool> Function(List<String> args)? runner;
+
+  late final EasyTierBinaryRepo _repo = EasyTierBinaryRepo(dataDir);
+
+  /// 在本机挑空闲端口并映射到房主虚拟 IP:游戏端口。
+  /// 成功返回本机监听端口；任何一步失败返回 null（调用方应回退代理模式）。
+  Future<int?> add(String dstHost, int dstPort) async {
+    if (dstHost.trim().isEmpty || dstPort < 1 || dstPort > 65535) return null;
+    final bindPort = await _pickFreePort();
+    if (bindPort == null) return null;
+    final ok = await _run(buildPortForwardArgs(
+      add: true,
+      bindPort: bindPort,
+      rpcPortal: rpcPortal,
+      dstHost: dstHost.trim(),
+      dstPort: dstPort,
+    ));
+    return ok ? bindPort : null;
+  }
+
+  /// 移除映射。幂等、失败静默——游戏退出时 core 可能已经停了。
+  Future<void> remove(int bindPort) async {
+    await _run(buildPortForwardArgs(
+      add: false,
+      bindPort: bindPort,
+      rpcPortal: rpcPortal,
+    ));
+  }
+
+  Future<int?> _pickFreePort() async {
+    try {
+      final socket = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = socket.port;
+      await socket.close();
+      return port;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> _run(List<String> args) async {
+    final injected = runner;
+    if (injected != null) return injected(args);
+    try {
+      final result = await Process.run(
+        _repo.cliPath,
+        args,
+        runInShell: false,
+      );
+      return result.exitCode == 0;
+    } catch (_) {
+      return false;
+    }
+  }
+}

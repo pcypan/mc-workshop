@@ -1005,7 +1005,13 @@ extension _LauncherUi on LauncherTabState {
           hasInstance: _instance != null,
           onJoin: joinServer,
           // EasyTier 联机走 LAN 发现路径：quickPlay 直连离线账号必被断连。
-          onJoinLan: (address) => joinServer(address, viaLan: true),
+          onJoinLan: (address, {forwardPort}) =>
+              joinServer(address, viaLan: true, forwardPort: forwardPort),
+          lanAddressMode: widget.cfg.lanAddressMode,
+          onLanAddressModeChanged: (mode) {
+            widget.cfg.lanAddressMode = mode;
+            widget.cfg.saveConfig();
+          },
           onLog: widget.onLog,
           onWarn: widget.onWarn,
         ),

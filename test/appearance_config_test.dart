@@ -75,4 +75,22 @@ void main() {
     final cfg = AppConfig.loadFrom(dir.path);
     expect(cfg.textColor, 'auto');
   });
+
+  test('LAN 地址方案默认 auto', () {
+    expect(AppConfig(dataDir: 'D:/tmp').lanAddressMode, 'auto');
+  });
+
+  test('LAN 地址方案落盘读回，非法值归一到 auto', () async {
+    final dir = await Directory.systemTemp.createTemp('mc_lan_mode');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}${Platform.pathSeparator}config.json';
+
+    final cfg = AppConfig.loadFrom(dir.path);
+    cfg.lanAddressMode = 'easytier';
+    expect(cfg.saveConfig(), isTrue);
+    expect(AppConfig.loadFrom(dir.path).lanAddressMode, 'easytier');
+
+    await File(path).writeAsString('{"lanAddressMode":"nonsense"}');
+    expect(AppConfig.loadFrom(dir.path).lanAddressMode, 'auto');
+  });
 }

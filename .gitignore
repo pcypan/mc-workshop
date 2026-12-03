@@ -77,3 +77,6 @@ glossary.snap.*.json
 # Python 打包元数据与虚拟环境
 tool/**/*.egg-info/
 tool/**/.venv*/
+
+# 诊断脚本的临时 VM 配置快照（空文件，不入库）
+/vm.json

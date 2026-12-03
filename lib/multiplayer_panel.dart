@@ -29,6 +29,8 @@ class MultiplayerPanel extends StatefulWidget {
     this.onJoinLan,
     required this.onLog,
     required this.onWarn,
+    this.lanAddressMode = 'auto',
+    this.onLanAddressModeChanged,
   });
 
   final McColors c;
@@ -45,9 +47,14 @@ class MultiplayerPanel extends StatefulWidget {
   /// 一键加入：把地址交给启动流程，由它启动游戏。
   final void Function(String address) onJoin;
   /// LAN 发现模式加入（启动到主菜单点 LAN 世界），仅 EasyTier 联机页用。
-  final void Function(String address)? onJoinLan;
+  /// [forwardPort] 非空表示已由 EasyTier port-forward 提供本机转发层。
+  final void Function(String address, {int? forwardPort})? onJoinLan;
   final void Function(String) onLog;
   final void Function(String) onWarn;
+
+  /// LAN 地址方案（auto / easytier / proxy / lan）与变更回调。
+  final String lanAddressMode;
+  final ValueChanged<String>? onLanAddressModeChanged;
 
   @override
   State<MultiplayerPanel> createState() => _MultiplayerPanelState();
@@ -171,6 +178,8 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
             onJoinLan: widget.onJoinLan,
             onLog: widget.onLog,
             onWarn: widget.onWarn,
+            lanAddressMode: widget.lanAddressMode,
+            onLanAddressModeChanged: widget.onLanAddressModeChanged,
           ),
         const SizedBox(height: 12),
         _serverPanel(c),

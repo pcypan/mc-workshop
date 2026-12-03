@@ -16,6 +16,7 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/app_config.dart';
+import 'core/easytier_port_forward.dart';
 import 'core/lan_announcer.dart'
     show LanWorldAnnouncer, parseHostPort, detectReachableLanBroadcast;
 import 'core/game_instance_pack.dart'

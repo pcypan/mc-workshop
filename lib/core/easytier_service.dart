@@ -18,6 +18,10 @@ import 'package:archive/archive_io.dart';
 
 import '../launcher/net_engine.dart'
     show FileChecker, NetFile, NetProgress, NetTask;
+import 'easytier_nodes.dart'
+    show kEasyTierDefaultNodes, sortEasyTierNodesByHealth;
+export 'easytier_nodes.dart'
+    show EasyTierNode, EasyTierNodeTier, kEasyTierDefaultNodes, kEasyTierNodePool;
 import 'update_checker.dart' show sha256File;
 
 /// 官方发布版本。升级时改这里 + [officialZipSha256] + 文件名。
@@ -33,20 +37,6 @@ const List<String> kEasyTierDownloadUrls = [
       'v$kEasyTierVersion/easytier-windows-x86_64-v$kEasyTierVersion.zip',
   'https://github.com/EasyTier/EasyTier/releases/download/'
       'v$kEasyTierVersion/easytier-windows-x86_64-v$kEasyTierVersion.zip',
-];
-
-/// 公共节点。P2P 打洞失败时靠它中继。
-///
-/// 第一组是 EasyTier 官方共享节点；2026-12 实测 `public.easytier.cn`
-/// 在本机 DNS 返回 NXDomain，导致通用房间码加入后看不到房主与联机中心。
-/// 第二个是陶瓦 / PCL Proto 当前实际使用的公共服务器（PublicServer_Zkitefly-Easytier），
-/// 实测加入后可发现 `scaffolding-mc-server-*` 联机中心。保留官方节点优先，
-/// 同时把该节点作为兜底，避免跨启动器联机因单个域名故障整体失效。
-/// 允许用户在 UI 里换成自选节点（多写几个 -p 参数）。
-const List<String> kEasyTierDefaultNodes = [
-  'tcp://public.easytier.cn:11010',
-  'udp://public.easytier.cn:11010',
-  'tcp://183.66.27.22:39409',
 ];
 
 /// 使用需要的二进制文件名。web 版两个 exe 不需要，跳过以省磁盘。
@@ -622,11 +612,18 @@ class EasyTierController {
       throw EasyTierProcessException('EasyTier 尚未安装：${state.detail}');
     }
 
+    // 启动前按当前网络实测节点：可达的排前面，域名故障的降权到末尾（不删除）。
+    // 房主中继端点位于 extraNodes 首位，强制保留且跳过探测——自建节点的
+    // TCP 探测方式未必匹配，误降权会丢掉最优先的直连路径。
+    final orderedNodes = await sortEasyTierNodesByHealth(
+      extraNodes ?? room.nodes,
+      pinFirst: extraNodes != null && extraNodes.isNotEmpty,
+    );
     final script = buildEasyTierLaunchCommand(
       corePath: repo.corePath,
       room: room,
       rpcPortal: rpcPortal,
-      extraNodes: extraNodes,
+      extraNodes: orderedNodes,
       relay: relay,
       hostname: hostname,
       enableBroadcastRelay: enableBroadcastRelay,

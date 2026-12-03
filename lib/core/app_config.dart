@@ -19,7 +19,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.4';
+const String kAppVersionShort = '1.7.5';
 
 class AppConfig {
   final String dataDir;
@@ -56,6 +56,13 @@ class AppConfig {
   /// 自定义界面底色 HEX（#RRGGBB），仅 surfaceColor=custom 时生效。
   /// 空值回退内置原色，避免非法输入导致主题构建失败。
   String surfaceCustomHex = '';
+
+  /// LAN 联机房间发现的地址方案：
+  /// auto（默认，真实广播→EasyTier 映射→内置代理，逐级兜底）/
+  /// proxy（工坊内置 TCP 代理）/ easytier（EasyTier port-forward，陶瓦同款）/
+  /// lan（仅真实 LAN 广播，不伪造；同机/同网段用）。
+  /// 非法值在加载时归一到 auto。
+  String lanAddressMode = 'auto';
 
   /// 正文色方案：auto（默认，色号随界面底色逐通道反相）/
   /// crisp / soft / ink / navy / warm / violet。
@@ -588,6 +595,11 @@ class AppConfig {
         cfg.accentColor = _str(data, 'accentColor', 'blue');
         cfg.surfaceColor = _str(data, 'surfaceColor', 'cool');
         cfg.surfaceCustomHex = _str(data, 'surfaceCustomHex');
+        final savedLanMode = _str(data, 'lanAddressMode', 'auto');
+        cfg.lanAddressMode = const {'auto', 'proxy', 'easytier', 'lan'}
+                .contains(savedLanMode)
+            ? savedLanMode
+            : 'auto';
         // 旧版 natural 是固定色号；迁移到 auto 让文字色跟随底色反相。
         final savedText = _str(data, 'textColor', 'auto');
         cfg.textColor = savedText == 'natural' ? 'auto' : savedText;
@@ -736,6 +748,7 @@ class AppConfig {
         'accentColor': accentColor,
         'surfaceColor': surfaceColor,
         'surfaceCustomHex': surfaceCustomHex,
+        'lanAddressMode': lanAddressMode,
         'textColor': textColor,
         'wallpaperPath': wallpaperPath,
         'wallpaperOpacity': wallpaperOpacity,

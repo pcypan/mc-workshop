@@ -18,16 +18,26 @@ extension _LauncherLaunching on LauncherTabState {
   /// 禁用离线皮肤 agent，并提示用户在多人列表点击 LAN 世界加入。
   /// 这是离线账号进 MC 26.x 原版 LAN 世界的唯一可行路径 —— quickPlay 直连
   /// 写死 ServerData.Type.OTHER，正版验证失败即被断开（jar 反编译实证）。
-  Future<void> joinServer(String address, {bool viaLan = false}) async {
+  Future<void> joinServer(
+    String address, {
+    bool viaLan = false,
+    int? forwardPort,
+  }) async {
     if (_running) {
       widget.onWarn('游戏正在运行，先停止再加入服务器');
+      // 联机页在调用本方法前可能已建立 EasyTier 端口映射；启动被拒绝时
+      // 没有后续流程清理它，必须在这里移除，避免 core 里残留无效规则。
+      if (forwardPort != null) {
+        await EasyTierPortForward(dataDir: widget.cfg.dataDir)
+            .remove(forwardPort);
+      }
       return;
     }
     _store.pendingJoinAddress = viaLan ? '' : address;
     _store.pendingJoinViaLan = viaLan;
     _store.pendingLanAddress = address;
     if (viaLan) {
-      await _startLanAnnouncerIfNeeded(address);
+      await _startLanAnnouncerIfNeeded(address, forwardPort: forwardPort);
     }
     // 一次性联机状态的清理由 _launch() 的最终轮次负责（见其 finally）。
     // 不能在这里清：若启动途中因缺加载器自动安装而 restart，下一轮 _launch()
@@ -35,34 +45,68 @@ extension _LauncherLaunching on LauncherTabState {
     await _launch();
   }
 
-  /// LAN 联机：先探测真实广播（方案1 广播中继 / 同机场景）是否可达；
-  /// 不可达时在房客本机伪造 LAN 广播并起 TCP 代理，让多人列表能看到房主世界。
+  /// LAN 联机地址方案（逐级兜底）：
+  /// 1. 探测真实 LAN 广播（同机 / 广播中继生效）→ 直接可用，不伪造；
+  /// 2. 联机页已建立 EasyTier port-forward → 只发伪造广播，[AD] 用映射端口；
+  /// 3. 否则用工坊内置 TCP 代理 → 发广播 + 本机转发。
   /// 失败只记日志，不阻断启动——用户仍可手动输入地址连接。
-  Future<void> _startLanAnnouncerIfNeeded(String address) async {
+  Future<void> _startLanAnnouncerIfNeeded(
+    String address, {
+    int? forwardPort,
+  }) async {
     final parsed = parseHostPort(address);
     if (parsed == null) {
       widget.onWarn('LAN 联机地址格式错误：$address');
       return;
     }
+
+    // 联机页在加入房间时可能已经添加了 EasyTier 映射；任何不走该映射的
+    // 路径都要主动移除，避免 core 里残留无用的端口规则。
+    final portForward = forwardPort == null
+        ? null
+        : EasyTierPortForward(dataDir: widget.cfg.dataDir);
+    Future<void> dropUnusedForward() async {
+      if (forwardPort != null) await portForward?.remove(forwardPort);
+    }
+
     if (await detectReachableLanBroadcast(parsed.port)) {
       widget.onLog('已收到房主真实 LAN 广播，跳过伪造广播');
+      await dropUnusedForward();
       return;
     }
+
+    final mode = widget.cfg.lanAddressMode;
+    if (mode == 'lan') {
+      widget.onWarn('未收到房主 LAN 广播，当前为「仅 LAN」模式，不会伪造；'
+          '请确认与房主同网段，或把地址方案切到「自动」');
+      await dropUnusedForward();
+      return;
+    }
+
+    // forwardPort 非空 = 第 2 级；空则第 3 级。用户在联机页强制 ET 映射但
+    // 添加失败时联机页会回退（不传 forwardPort），这里自动落到内置代理。
+    final viaEasyTier = forwardPort != null;
     final announcer = LanWorldAnnouncer(
       motd: 'MC模组工坊 · 房主世界',
       targetHost: parsed.host,
       targetPort: parsed.port,
+      useBuiltInProxy: !viaEasyTier,
+      externalPort: forwardPort,
+      onStop: viaEasyTier ? () => portForward!.remove(forwardPort) : null,
     );
     try {
       final localPort = await announcer.start();
       _lanAnnouncer = announcer;
-      widget.onLog(
-        'LAN 广播代理已启动：本机 $localPort → 房主 $address'
-        '（多人列表点「MC模组工坊 · 房主世界」加入）',
-      );
+      widget.onLog(viaEasyTier
+          ? 'LAN 广播已启用：EasyTier 映射本机 $localPort → 房主 $address'
+          : 'LAN 广播代理已启动：本机 $localPort → 房主 $address');
+      widget.onLog('多人列表点「MC模组工坊 · 房主世界」加入');
     } catch (e) {
       widget.onWarn('LAN 广播代理启动失败：$e');
+      // start 成功后 onStop 才生效；start 本身失败时需在这里兜底清理映射。
+      final started = announcer.localProxyPort != null;
       await announcer.stop();
+      if (!started) await dropUnusedForward();
     }
   }
 

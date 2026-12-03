@@ -13,7 +13,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'core/easytier_port_forward.dart';
 import 'core/easytier_service.dart';
+import 'core/lan_announcer.dart' show parseHostPort;
 import 'core/scaffolding.dart';
 import 'launcher/multiplayer.dart' show MpFingerprint, fingerprintMatches;
 import 'launcher_panels.dart' show smallBtn;
@@ -30,6 +32,8 @@ class EasyTierPanel extends StatefulWidget {
     this.onJoinLan,
     required this.onLog,
     required this.onWarn,
+    this.lanAddressMode = 'auto',
+    this.onLanAddressModeChanged,
   });
 
   final McColors c;
@@ -38,9 +42,14 @@ class EasyTierPanel extends StatefulWidget {
   final void Function(String address) onJoin;
   /// LAN 发现模式加入（启动到主菜单，用户在多人列表点 LAN 世界）。
   /// 未提供时回退到 onJoin。
-  final void Function(String address)? onJoinLan;
+  /// [forwardPort] 非空表示已由 EasyTier port-forward 提供本机转发层。
+  final void Function(String address, {int? forwardPort})? onJoinLan;
   final void Function(String) onLog;
   final void Function(String) onWarn;
+
+  /// 地址方案：auto / proxy / easytier / lan（来自 AppConfig）。
+  final String lanAddressMode;
+  final ValueChanged<String>? onLanAddressModeChanged;
 
   @override
   State<EasyTierPanel> createState() => _EasyTierPanelState();
@@ -63,6 +72,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   /// 需管理员权限（core 本就提权启动）；与伪造广播二选一，两者都开由
   /// LanWorldAnnouncer 探测真实广播后自动让位。
   bool _broadcastRelay = false;
+  late String _lanAddressMode;
   RoomCode? _room;
 
   /// 本机是房主还是房客。房主要起联机中心，房客要连联机中心。
@@ -103,6 +113,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     super.initState();
     _repo = EasyTierBinaryRepo(widget.dataDir);
     _controller = EasyTierController(_repo);
+    _lanAddressMode = widget.lanAddressMode;
     _refreshInstall();
   }
 
@@ -453,34 +464,57 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     }
   }
 
-  void _joinGame() {
+  Future<void> _joinGame() async {
     final room = _room;
-    if (room == null) return;
+    if (room == null || _busy) return;
+    // 端口映射是异步的，期间必须锁住按钮，否则连点会添加多条映射规则。
+    setState(() => _busy = true);
+    try {
+      // 房客优先连联机中心的虚拟 IP（通用房必有中心，自家房若有也优先）；
+      // 房主自己则连本机 IP。
+      String address;
+      final center = _scaffoldingCenter;
+      if (!_isHost && center != null) {
+        address = '${center.ipv4}:${room.gamePort}';
+        widget.onLog('通过联机中心加入房主世界：$address');
+      } else if (_isScaffolding && !_isHost) {
+        widget.onWarn('还在等待联机中心，请稍后再试');
+        return;
+      } else {
+        final node = _node;
+        if (node == null || node.ipv4.isEmpty) {
+          widget.onWarn('还没有拿到虚拟 IP，请先建/加房间并等几秒');
+          return;
+        }
+        address = '${node.ipv4}:${room.gamePort}';
+        widget.onLog('通过虚拟局域网加入：$address');
+      }
 
-    // 房客优先连联机中心的虚拟 IP（通用房必有中心，自家房若有也优先）；
-    // 房主自己则连本机 IP。
-    final center = _scaffoldingCenter;
-    if (!_isHost && center != null) {
-      final address = '${center.ipv4}:${room.gamePort}';
-      widget.onLog('通过联机中心加入房主世界：$address');
       // LAN 发现模式：启动到主菜单，让用户在多人列表点 LAN 世界加入。
       // quickPlay 直连写死 ServerData.Type.OTHER，离线账号会被断连。
-      (widget.onJoinLan ?? widget.onJoin)(address);
-      return;
-    }
-    if (_isScaffolding && !_isHost) {
-      widget.onWarn('还在等待联机中心，请稍后再试');
-      return;
-    }
+      final joinLan = widget.onJoinLan;
+      if (joinLan == null) {
+        widget.onJoin(address);
+        return;
+      }
 
-    final node = _node;
-    if (node == null || node.ipv4.isEmpty) {
-      widget.onWarn('还没有拿到虚拟 IP，请先建/加房间并等几秒');
-      return;
+      // auto / easytier 模式先尝试 EasyTier 运行时端口映射（陶瓦同款）。
+      // 失败不阻断：不传 forwardPort，启动层会回退到工坊内置 TCP 代理。
+      int? forwardPort;
+      if (_lanAddressMode == 'auto' || _lanAddressMode == 'easytier') {
+        final parsed = parseHostPort(address);
+        if (parsed != null) {
+          final portForward = EasyTierPortForward(dataDir: widget.dataDir);
+          forwardPort = await portForward.add(parsed.host, parsed.port);
+          if (forwardPort == null && _lanAddressMode == 'easytier') {
+            widget.onWarn('EasyTier 端口映射不可用，已回退到工坊内置代理');
+          }
+        }
+      }
+      joinLan(address, forwardPort: forwardPort);
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
-    final address = '${node.ipv4}:${room.gamePort}';
-    widget.onLog('通过虚拟局域网加入：$address');
-    (widget.onJoinLan ?? widget.onJoin)(address);
   }
 
   Future<void> _copy(String text, String what) async {
@@ -596,6 +630,8 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
                 ),
               ],
             ),
+            const SizedBox(height: 8),
+            _addressModeSection(c),
             const SizedBox(height: 8),
             _broadcastRelaySection(c),
             const SizedBox(height: 8),
@@ -715,7 +751,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
                         label: '加入房主世界',
                         icon: Icons.play_arrow,
                         primary: true,
-                        onTap: _joinGame,
+                        onTap: _busy ? null : () => unawaited(_joinGame()),
                       ),
                       const SizedBox(width: 8),
                       smallBtn(
@@ -730,6 +766,61 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// LAN 地址方案选择：自动 / EasyTier 映射 / 内置代理 / 仅真实 LAN。
+  /// 只在未建房时显示——core 已启动后改模式不影响已建立的转发规则。
+  Widget _addressModeSection(McColors c) {
+    const modes = <String, String>{
+      'auto': '自动',
+      'easytier': 'ET 映射',
+      'proxy': '内置代理',
+      'lan': '仅 LAN',
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.alt_route, size: 14, color: c.muted),
+              const SizedBox(width: 6),
+              Text('地址方案', style: TextStyle(fontSize: 11.5, color: c.text2)),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 5,
+            runSpacing: 4,
+            children: [
+              for (final entry in modes.entries)
+                smallBtn(
+                  context,
+                  label: entry.value,
+                  primary: _lanAddressMode == entry.key,
+                  onTap: _busy || _preparing
+                      ? null
+                      : () {
+                          setState(() => _lanAddressMode = entry.key);
+                          widget.onLanAddressModeChanged?.call(entry.key);
+                        },
+                ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '自动：真实广播 → EasyTier 映射 → 内置代理，逐级兜底',
+            style: TextStyle(fontSize: 10, color: c.muted),
+          ),
         ],
       ),
     );
