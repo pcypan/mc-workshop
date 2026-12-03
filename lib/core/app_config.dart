@@ -19,7 +19,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.6';
+const String kAppVersionShort = '1.7.7';
 
 class AppConfig {
   final String dataDir;
@@ -164,7 +164,8 @@ class AppConfig {
   /// 资源获取页下载根目录：留空时为 `<MC模组工坊安装路径>/downloads`。
   String resourceDownloadDir = '';
 
-  /// 整合包安装根目录：留空时为 `<MC模组工坊安装路径>/installed`。
+  /// 整合包安装根目录：留空时为 `<MC模组工坊安装路径>/.minecraft/versions`。
+  /// 与 PCL 一致，整合包和原版共用同一个游戏根，按 versions/<包名> 隔离。
   String modpackInstallDir = '';
 
   // ===== 皮肤生成器：图像生成 API 配置 =====
@@ -365,21 +366,27 @@ class AppConfig {
 
   /// PCL 式统一游戏根：`<安装目录>/.minecraft`。
   ///
-  /// 原版版本落在 `<根>/versions`，整合包落在 `<根>/installed`，与 PCL 的
-  /// `.minecraft` 目录语义一致——这样「版本隔离」只需按 PCL 规则判定，
-  /// 不用再猜某个目录是不是自包含整合包包根。
+  /// 原版版本与整合包都落在 `<根>/versions`，与 PCL 的 `.minecraft` 目录
+  /// 语义一致——单一游戏根、按 versions/<实例名> 隔离，不再另设 installed 层。
   static String defaultMinecraftRoot([String? installDir]) =>
       _defaultUnderInstall('.minecraft', installDir);
 
-  /// 整合包安装根目录（`<安装目录>/.minecraft/installed`）。
+  /// 整合包安装目录的内置默认值；不读配置字段，供迁移逻辑安全调用。
+  static String modpackInstallDefault([String? installDir]) {
+    final base = appInstallDir(installDir);
+    if (base.isEmpty) return '';
+    return '$base${Platform.pathSeparator}.minecraft'
+        '${Platform.pathSeparator}versions';
+  }
+
+  /// 整合包安装根目录（`<安装目录>/.minecraft/versions`）。
+  ///
+  /// 下载目录仍单独保留在 `<安装目录>/modpacks`（见 [modpackDownloadRoot]），
+  /// 因为它是资源缓存而不是游戏数据，允许玩家单独指定盘符。
   String modpackInstallRoot([String? installDir]) {
     final t = modpackInstallDir.trim();
     if (t.isNotEmpty) return t;
-    final base = appInstallDir(installDir);
-    if (base.isEmpty) return '';
-    // 与 PCL 一致：整合包也放进 .minecraft 里，统一成一个游戏根。
-    return '$base${Platform.pathSeparator}.minecraft'
-        '${Platform.pathSeparator}installed';
+    return modpackInstallDefault(installDir);
   }
 
   /// 把「留空 = 默认」的下载路径物化成实际路径写回配置，让设置页输入框
@@ -415,13 +422,56 @@ class AppConfig {
     if (modpackInstallDir.trim().isEmpty) {
       final base = appInstallDir(installDir);
       if (base.isNotEmpty) {
-        modpackInstallDir =
-            '$base${Platform.pathSeparator}.minecraft'
-            '${Platform.pathSeparator}installed';
+        modpackInstallDir = modpackInstallDefault(installDir);
         filled++;
       }
     }
     return filled;
+  }
+
+  /// 把旧版物化进配置的整合包安装路径迁到 PCL 式统一游戏根。
+  ///
+  /// 历史上有两代旧默认值：
+  /// - v1.7.2 之前：`<安装目录>/installed`；
+  /// - v1.7.3～1.7.6：`<安装目录>/.minecraft/installed`。
+  ///
+  /// 1.7.7 起整合包和原版共用 `<安装目录>/.minecraft/versions`，这里把
+  /// **恰好等于上述旧默认值**的配置迁过去；玩家自己改过的任何路径都不动。
+  /// 返回是否改动。
+  ///
+  /// 注意不能调用 [modpackInstallRoot]：那个 getter 会先读本字段（此时还是
+  /// 旧值）并直接返回，导致「新路径 == 旧值」、迁移永远不触发。
+  ///
+  /// [installDir] 可注入以便单测。
+  bool migrateLegacyModpackInstallDir([String? installDir]) {
+    final base = appInstallDir(installDir);
+    if (base.isEmpty) return false;
+    final current = modpackInstallDir.trim();
+    if (current.isEmpty) return false; // 留空走新默认，不需要迁移
+    final newPath = modpackInstallDefault(installDir);
+    if (newPath.isEmpty || _samePath(current, newPath)) return false;
+    final legacyRoots = <String>{
+      '$base${Platform.pathSeparator}installed',
+      '$base${Platform.pathSeparator}.minecraft'
+          '${Platform.pathSeparator}installed',
+    };
+    if (legacyRoots.any((p) => _samePath(current, p))) {
+      modpackInstallDir = newPath;
+      return true;
+    }
+    return false;
+  }
+
+  /// 路径等价比较：忽略尾部斜杠与大小写（Windows 路径不区分大小写）。
+  static bool _samePath(String a, String b) {
+    String norm(String p) {
+      var s = p.trim().replaceAll('\\', '/');
+      while (s.length > 1 && s.endsWith('/')) {
+        s = s.substring(0, s.length - 1);
+      }
+      return s.toLowerCase();
+    }
+    return norm(a) == norm(b);
   }
 
   /// 启动时把「实际生效」的下载/安装目录在磁盘上建好（幂等，失败不影响启动）。

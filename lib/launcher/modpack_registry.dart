@@ -19,8 +19,9 @@ import 'launcher_store.dart';
 /// [targetDir] 是整合包的安装目标目录：
 /// - 若该目录本身是游戏根（`versions/<id>/<id>.json`），逐个登记其中的版本，
 ///   这些条目可直接点选启动；
-/// - 否则（例如装到独立的 `installed/<包名>`，只有 mods/config），登记一条
-///   指向该目录的整合包条目，至少让用户能在版本管理里看到刚装的东西。
+/// - 否则（例如装到 `<.minecraft>/versions/<包名>` 但只有 mods/config 的
+///   非标准包），登记一条指向该目录的整合包条目，至少让用户能在版本管理里
+///   看到刚装的东西。
 ///
 /// 返回本次新增的条目数。
 int registerInstalledModpackInLibrary({

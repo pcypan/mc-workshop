@@ -60,7 +60,9 @@ class CleanupItem {
 /// 体检关注的标准子目录（顺序 = 展示顺序）。
 const List<(String, String)> kAuditDirs = [
   ('versions', '游戏版本'),
-  ('installed', '整合包'),
+  // 1.7.3～1.7.6 的旧整合包位置；1.7.7 起装进 versions，但仍保留这一项
+  // 以便体检/清理升级后残留的旧目录。
+  ('installed', '整合包（旧位置）'),
   ('mods', '共享模组'),
   ('libraries', '依赖库'),
   ('assets', '资源文件'),

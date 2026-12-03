@@ -216,11 +216,15 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
     final gameRoot = launcher.minecraftDir.isNotEmpty
         ? launcher.minecraftDir
         : '$dir${Platform.pathSeparator}.minecraft';
-    if (cfg.materializeEmptyDownloadPaths(null, gameRoot) > 0) {
+    // 老版本把整合包安装目录物化成了 <安装目录>/installed 或
+    // <安装目录>/.minecraft/installed，先迁到统一游戏根的 versions（只迁移旧默认值）。
+    final migrated = cfg.migrateLegacyModpackInstallDir(null);
+    if (cfg.materializeEmptyDownloadPaths(null, gameRoot) > 0 || migrated) {
       cfg.saveConfig();
     }
     // 安装/首次启动时把默认下载目录建好：安装路径/downloads/<类型>、modpacks、
-    // installed。幂等且失败不影响启动；游戏中心的版本目录不在这里创建。
+    // 整合包的 .minecraft/versions。幂等且失败不影响启动；游戏中心的版本
+    // 目录不在这里创建。
     cfg.ensureDefaultDownloadDirs();
     // API Key 安全存储：先把老配置里残留的明文 Key 迁移进系统凭据库，
     // 再从凭据库注入内存。迁移未确认成功时**绝不**重写 config.json，

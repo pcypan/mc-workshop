@@ -56,22 +56,40 @@ bool isMinecraftRoot(String path) => isStandardMinecraftRoot(path);
 /// 是否是「自包含整合包根」：整包把 .minecraft（常常连启动器）铺在一个
 /// 文件夹里，版本管理里按 PCL 的实例口径视为**一个包**。
 ///
-/// 判据只认安装位置与包标记，**不认**「versions 下有多个目录」——玩家自己
-/// 的多版本游戏目录同样是多个 versions，那些是独立实例，合并会凭空少一半。
+/// 判据只认安装位置 / 包标记 / 「版本目录里还嵌着一层 versions」，
+/// **不认**「versions 下有多个目录」——玩家自己的多版本游戏目录同样是
+/// 多个 versions，那些是独立实例，合并会凭空少一半。
 bool isSelfContainedPackRoot(String root) {
   final t = root.trim();
   if (t.isEmpty || isMinecraftRoot(t)) return false;
   final sep = Platform.pathSeparator;
   // PCL 打包的自包含整合包会带 PCL.ini。
   if (File('$t${sep}PCL.ini').existsSync()) return true;
-  // 我们自己的布局：<安装目录>/.minecraft/installed/<包名>。
   final parts = t
       .replaceAll('\\', '/')
       .split('/')
       .where((p) => p.isNotEmpty)
       .toList();
-  return parts.length >= 2 &&
-      parts[parts.length - 2].toLowerCase() == 'installed';
+  if (parts.length < 2) return false;
+  final parent = parts[parts.length - 2].toLowerCase();
+  // 旧布局：<安装目录>/.minecraft/installed/<包名>（1.7.2～1.7.6）。
+  if (parent == 'installed') return true;
+  // 1.7.7 起：整合包和原版共用一个游戏根，包根落在
+  // <.minecraft>/versions/<包名>/，而其内部还有 versions/<id>/<id>.json。
+  // 普通版本目录只有 jar+json，不会有这一层，据此区分。
+  if (parent != 'versions') return false;
+  try {
+    final nested = Directory('$t${sep}versions');
+    if (!nested.existsSync()) return false;
+    for (final e in nested.listSync()) {
+      if (e is! Directory) continue;
+      final id = e.path.split(sep).last;
+      if (File('${e.path}$sep$id.json').existsSync()) return true;
+    }
+  } catch (_) {
+    // 单个目录读不到时按普通版本目录处理，避免误合并。
+  }
+  return false;
 }
 
 /// 游戏根对应的「实例展示目录名」。
@@ -456,6 +474,29 @@ String gameRootFingerprint(String root) {
   }
 }
 
+/// 标准游戏根的 `versions/` 下若还嵌着自包含整合包包根
+/// （`versions/<包名>/versions/<id>/<id>.json`），把这些包根一并找出来。
+///
+/// 1.7.7 起整合包和原版共用一个 `.minecraft`，而 [findGameRoots] 命中
+/// `.minecraft` 后就停止下钻；不补这一层的话，装好的整合包在版本管理里
+/// 会整个消失。普通版本目录没有内层 versions，不会被误算成包根。
+List<String> _nestedPackRoots(String gameRoot) {
+  if (!isStandardMinecraftRoot(gameRoot)) return const [];
+  final sep = Platform.pathSeparator;
+  try {
+    final versions = Directory('$gameRoot${sep}versions');
+    if (!versions.existsSync()) return const [];
+    final out = <String>[];
+    for (final e in versions.listSync()) {
+      if (e is! Directory) continue;
+      if (isSelfContainedPackRoot(e.path)) out.add(e.path);
+    }
+    return out;
+  } catch (_) {
+    return const [];
+  }
+}
+
 /// 递归找出 [start] 下所有 Minecraft 游戏根（命中即停，不深入版本目录）。
 /// 扫描与指纹共用同一套遍历口径，保证两者看到的游戏根一致。
 List<String> findGameRoots(
@@ -476,7 +517,10 @@ List<String> findGameRoots(
     try {
       if (_looksLikeGameRoot(dir, sep)) {
         roots.add(dir);
-        return; // 命中即停。
+        // 命中即停，但 versions 里嵌着的整合包包根要单独补进来（见
+        // [_nestedPackRoots]），否则共用一个 .minecraft 时整包会被漏掉。
+        roots.addAll(_nestedPackRoots(dir));
+        return;
       }
       if (depth == maxDepth) return;
       for (final e in Directory(dir).listSync(followLinks: false)) {
@@ -491,7 +535,7 @@ List<String> findGameRoots(
   }
 
   visit(startDir.path, 0);
-  return roots;
+  return roots.toSet().toList();
 }
 
 /// 对扫描起点做整体指纹：递归找到所有游戏根，再拼每个根的目录指纹。

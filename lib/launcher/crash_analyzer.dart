@@ -45,6 +45,9 @@ class CrashDiagnosis {
   /// 日志里提取到的缺失前置模组 modId（供 UI 一键跳下载页搜索）。
   final List<String> missingModIds;
 
+  /// JPMS 冲突日志里的模块名（如 `xxx_1.20_1`），供扫描 jar 时加权匹配。
+  final List<String> jpmsModules;
+
   /// 可直接执行的修复动作；没有匹配到明确原因时为空。
   final List<CrashAction> actions;
 
@@ -56,6 +59,7 @@ class CrashDiagnosis {
     required this.excerpt,
     this.prereq,
     this.missingModIds = const [],
+    this.jpmsModules = const [],
     this.actions = const [],
   });
 
@@ -120,6 +124,36 @@ List<String> extractMissingModIds(String text) {
     caseSensitive: false,
   ).allMatches(text)) {
     add(m.group(1));
+  }
+  return out.toList();
+}
+
+/// 从 JPMS 报错里提取"另一个模块"的名字。
+///
+/// 典型：`Module minecraft contains package net.minecraft.client, module xxx_1.20_1
+/// exports package net.minecraft.client to minecraft`。
+/// 第一个 `minecraft` 是游戏本体，真正要找的是 `exports package` 前面的那个。
+List<String> extractJpmsModules(String text) {
+  final out = <String>{};
+  final re = RegExp(
+    r'module\s+([A-Za-z0-9_.$-]+)\s+exports\s+package',
+    caseSensitive: false,
+  );
+  for (final m in re.allMatches(text)) {
+    final id = m.group(1)?.trim();
+    if (id == null || id.isEmpty) continue;
+    final lower = id.toLowerCase();
+    if (_platformModIds.contains(lower) || lower == 'minecraft') continue;
+    out.add(id);
+  }
+  // 有些日志只写 "Module X contains package ..."，没有 exports 段。
+  if (out.isEmpty) {
+    final m = RegExp(
+      r'Module\s+([A-Za-z0-9_.$-]+)\s+contains\s+package',
+      caseSensitive: false,
+    ).firstMatch(text);
+    final id = m?.group(1)?.trim();
+    if (id != null && id.toLowerCase() != 'minecraft') out.add(id);
   }
   return out.toList();
 }
@@ -194,6 +228,7 @@ CrashDiagnosis analyzeCrash({
 
   final excerpt = _excerpt(text);
   final missingModIds = extractMissingModIds(text);
+  final jpmsModules = extractJpmsModules(text);
   final actions = _actionsFor(causes, text);
   final headline = prereq != null
       ? '启动失败：缺少前置组件 ${prereq.component.name}'
@@ -209,6 +244,7 @@ CrashDiagnosis analyzeCrash({
     excerpt: excerpt,
     prereq: prereq,
     missingModIds: missingModIds,
+    jpmsModules: jpmsModules,
     actions: actions,
   );
 }

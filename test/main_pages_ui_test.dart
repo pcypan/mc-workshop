@@ -69,8 +69,10 @@ void main() {
       // Java 扫把按钮紧贴「Java 版本」指标卡。
       expect(find.text('版本管理'), findsWidgets);
       expect(find.text('选择扫描目录'), findsOneWidget);
-      // 顶部快捷区：「安装游戏」与扫描/刷新/导入 PCL 并排，跳到原版游戏页。
+      // 顶部快捷区：「安装游戏」与扫描/刷新/导入 PCL 并排，跳到原版游戏页；
+      // 「安装整合包」跳到资源下载 → 整合包页（顶部常驻整合包安装卡）。
       expect(find.byIcon(Icons.install_desktop), findsOneWidget);
+      expect(find.text('安装整合包'), findsOneWidget);
       // 扫把按钮在探测中显示进度圈、探测完显示扫把图标，两者皆表明入口存在。
       // 修复 isolate 后探测会真实运行，首帧 300ms 时可能仍处 probing 状态。
       expect(

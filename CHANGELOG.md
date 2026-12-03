@@ -4,6 +4,16 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.7.7（2026-12-03）
+
+整合包目录对齐 PCL：
+
+- **安装位置改为 `.minecraft/versions`**：整合包与原版版本共用 PCL 式单一游戏根，不再单独设 `installed` 层；整合包**下载目录仍保留**在 `<安装目录>/modpacks`，玩家可单独指定盘符（它是资源缓存，不是游戏数据）。
+- **升级自动迁移**：`<安装目录>/installed` 与 `.minecraft/installed` 里的整包按同卷 rename 并进 `.minecraft/versions`，包根结构不动、同名跳过不覆盖；配置里恰好等于旧默认值的路径同步改写，玩家自定义路径一律不动。新迁移标记 `legacyInstalledToVersionsMerged` 保证 1.7.6 已跑过上一代迁移的用户也能再搬一次。
+- **扫描器补上内嵌包根识别**：共用一个 `.minecraft` 后，整合包包根落在 `versions/<包名>/` 且内部还有一层 `versions`，命中游戏根即停止下钻的扫描器会漏掉它们；现在补扫这一层并用内嵌版本 json 区分包根与普通版本目录，避免整合包在版本管理里「消失」。
+- **崩溃诊断修复**：`loader_bootstrap` 不再把启动器自打印的 `BootstrapLauncher` 主类回显误报为「加载器引导失败」；新增 JPMS 模块冲突规则（优先于前置缺失），点击「定位可疑 Mod」会扫描 jar 内嵌 `net/minecraft` 类并列出具体文件。
+- 全量 **1937 / 1937** 测试通过。
+
 ## v1.7.6（2026-12-03）
 
 启动器功能补齐：

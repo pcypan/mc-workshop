@@ -127,11 +127,11 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
 
   }
 
-  /// 原版安装位置（游戏根）：本页选过的目录优先；否则用软件安装目录，
-  /// 版本落在 `<安装目录>/versions`，与整合包默认的 `<安装目录>/installed`
-  /// 同一套「便携」口径。安装目录取不到才退回数据目录。
+  /// 原版安装位置（游戏根）：本页选过的目录优先；否则用软件安装目录。
+  /// 安装目录取不到才退回数据目录。
   /// 原版安装目标 = PCL 式游戏根 `<安装目录>/.minecraft`，版本落在其下
-  /// `versions/`。与整合包的 `<安装目录>/.minecraft/installed` 同一个游戏根。
+  /// `versions/`。整合包也装在这个 `.minecraft/versions` 里，共用同一个
+  /// 游戏根，按 PCL 的 `versions/<实例名>` 口径隔离。
   String get _mcDir {
     final saved = _store.vanillaInstallDir.trim();
     if (saved.isNotEmpty) return saved;

@@ -516,8 +516,8 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
           const SizedBox(height: 6),
           Text(
             '选择本地整合包（.mrpack / CurseForge .zip）安装到下方目录，'
-            '装完自动进入版本管理。默认固定在软件安装目录的 installed 下，'
-            '每个整合包独立成子目录，方便版本管理与切换；可点「更改」自选其它位置。',
+            '装完自动进入版本管理。默认装进软件安装目录的 .minecraft\\versions，'
+            '与原版版本共用游戏根，每个整合包独立成子目录；可点「更改」自选其它位置。',
             style: TextStyle(fontSize: 11, color: c.muted, height: 1.6),
           ),
           const SizedBox(height: 8),

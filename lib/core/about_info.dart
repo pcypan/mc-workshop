@@ -40,6 +40,17 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.7',
+    date: '2026-12-03',
+    notes:
+        '整合包目录对齐 PCL：安装目标改为 .minecraft/versions，与原版版本共用单一游戏根；'
+        '整合包下载目录保持独立可配置。升级时自动把 <安装目录>/installed 与 '
+        '.minecraft/installed 的包和配置迁到 versions，玩家自定义路径不动。'
+        '扫描器补上「游戏根内嵌包根」识别，避免共用一个 .minecraft 后整合包在版本管理里消失。'
+        '崩溃诊断修复 BootstrapLauncher 误报，新增 JPMS 模块冲突识别，'
+        '点「定位可疑 Mod」可直接扫描 jar 定位到具体文件。全量 1937 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.6',
     date: '2026-12-03',
     notes:

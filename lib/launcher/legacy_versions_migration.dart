@@ -1,10 +1,12 @@
-/// 旧版布局迁移：把 `<安装目录>\versions` 与 `<安装目录>\installed` 里的
-/// 内容搬进 `<安装目录>\.minecraft` 这个统一游戏根。
+/// 旧版布局迁移：把 `<安装目录>\versions`、`<安装目录>\installed` 以及
+/// `<安装目录>\.minecraft\installed` 里的内容，统一搬进
+/// `<安装目录>\.minecraft\versions`。
 ///
 /// 背景：v1.7.2 之前原版下载默认装到「安装目录/versions」、整合包装到
-/// 「安装目录/installed」，新版统一成 PCL 式单一游戏根
-/// 「安装目录/.minecraft」。放着不管会出现两套目录：启动器只认新的那套，
-/// 旧版本/旧整合包在界面上「消失」，但磁盘还占着几个 G。
+/// 「安装目录/installed」；1.7.3～1.7.6 把游戏根统一到 `.minecraft`，但
+/// 整合包单独放在 `.minecraft/installed`。1.7.7 起按 PCL 语义只保留一个
+/// versions：原版和整合包都在这里，按实例名隔离。放着不管会出现两套目录：
+/// 启动器只认新的那套，旧整合包在界面上「消失」，但磁盘还占着几个 G。
 ///
 /// 处理原则：
 /// - **只在同一卷内 rename**（两个路径本来就在安装目录下），瞬时完成、不复制；
@@ -38,30 +40,51 @@ LegacyVersionsResult migrateLegacyVersionsDir({
   required String newRoot,
 }) => _mergeSubdirs(installDir: installDir, newRoot: newRoot, sub: 'versions');
 
-/// 把 [installDir]/installed 下的整合包根并入 [newRoot]/installed。
+/// 把 [installDir]/installed 下的整合包根并入 [newRoot]/versions。
 ///
 /// PCL 只有一个游戏根：整合包解压进去后 `versions` / `mods` 都在 `.minecraft`
 /// 里，不存在「安装目录旁边单独放一批包」这种布局。1.7.3 之前的整合包装到
-/// `<安装目录>/installed/<包名>`（包根自带 versions、mods），与新的
-/// `<安装目录>/.minecraft/installed` 并列成两处；这里整包搬过去，包根结构
-/// 不动——自包含整合包靠包根里的 versions 启动，拆开就会坏。
+/// `<安装目录>/installed/<包名>`（包根自带 versions、mods）；这里整包搬到
+/// `<.minecraft>/versions/<包名>`，包根结构不动——自包含整合包靠包根里的
+/// versions 启动，拆开就会坏。
 LegacyVersionsResult migrateLegacyInstalledDir({
   required String installDir,
   required String newRoot,
-}) => _mergeSubdirs(installDir: installDir, newRoot: newRoot, sub: 'installed');
+}) => _mergeSubdirs(
+  installDir: installDir,
+  newRoot: newRoot,
+  sub: 'installed',
+  targetSub: 'versions',
+);
 
-/// 通用实现：把 `<installDir>/<sub>` 的每个条目 rename 到 `<newRoot>/<sub>`。
+/// 把 1.7.3～1.7.6 的 `<.minecraft>/installed/<包名>` 并进
+/// `<.minecraft>/versions/<包名>`。
+///
+/// 源和目标都在同一个游戏根下，[root] 既是 installDir 也是 newRoot；
+/// [_mergeSubdirs] 的「同源同目标」短路只在子目录名相同时触发，这里源是
+/// installed、目标是 versions，因此可以正常搬运。
+LegacyVersionsResult migrateRootInstalledDir({required String root}) =>
+    _mergeSubdirs(
+      installDir: root,
+      newRoot: root,
+      sub: 'installed',
+      targetSub: 'versions',
+    );
+
+/// 通用实现：把 `<installDir>/<sub>` 的每个条目 rename 到 `<newRoot>/<targetSub>`。
 LegacyVersionsResult _mergeSubdirs({
   required String installDir,
   required String newRoot,
   required String sub,
+  String? targetSub,
 }) {
   const none = (moved: 0, skipped: 0, failed: 0, error: '');
   final sep = Platform.pathSeparator;
+  final dstSub = targetSub ?? sub;
   final install = installDir.trim();
   final root = newRoot.trim();
   if (install.isEmpty || root.isEmpty) return none;
-  if (_norm(install) == _norm(root)) return none;
+  if (_norm(install) == _norm(root) && sub == dstSub) return none;
 
   final legacy = Directory('$install$sep$sub');
   if (!legacy.existsSync()) return none;
@@ -74,7 +97,7 @@ LegacyVersionsResult _mergeSubdirs({
   }
   if (entries.isEmpty) return none;
 
-  final target = Directory('$root$sep$sub');
+  final target = Directory('$root$sep$dstSub');
   try {
     target.createSync(recursive: true);
   } catch (e) {
@@ -187,13 +210,23 @@ LegacyVersionsResult migrateLegacyVersionsOnStartup({
     if (r.moved > 0) {
       packsMoved = true;
       // 包根的路径变了，旧条目（root = <安装目录>/installed/<包>）全部失效。
-      final legacyNorm = '${_norm(install)}/installed';
-      store.gameLibrary.removeWhere((e) {
-        final v = _norm(e.root);
-        return v == legacyNorm || v.startsWith('$legacyNorm/');
-      });
+      _dropLibraryEntriesUnder(store, '${_norm(install)}/installed');
     }
     if (r.failed == 0) store.legacyInstalledMerged = true;
+  }
+
+  if (!store.legacyInstalledToVersionsMerged) {
+    final r = migrateRootInstalledDir(root: root);
+    moved += r.moved;
+    skipped += r.skipped;
+    failed += r.failed;
+    if (error.isEmpty) error = r.error;
+    if (r.moved > 0) {
+      packsMoved = true;
+      // 1.7.3～1.7.6 装在 <.minecraft>/installed 的包也换了位置。
+      _dropLibraryEntriesUnder(store, '${_norm(root)}/installed');
+    }
+    if (r.failed == 0) store.legacyInstalledToVersionsMerged = true;
   }
 
   // 游戏根统一：老配置一次性切到 .minecraft；旧根（比如 PCL 目录）里的
@@ -220,19 +253,27 @@ LegacyVersionsResult migrateLegacyVersionsOnStartup({
   } catch (_) {
     // 写配置失败只影响下次是否重试，不阻断本次迁移。
   }
-  // 包根搬完补登记：新位置是 `<root>/installed/<包>`，游戏中心默认只扫
-  // `<root>/versions`，不登记的话这些整合包在版本管理里会「消失」。
+  // 包根搬完补登记：新位置是 `<root>/versions/<包>`，而包根里还有一层
+  // versions，常规扫描不会把包本身登记成实例，必须在这里补上。
   if (packsMoved) _registerInstalledPacks(dataDir: dataDir, root: root);
   return (moved: moved, skipped: skipped, failed: failed, error: error);
 }
 
-/// 把 `<root>/installed` 下的每个包根登记进版本库（只补缺）。
+/// 清掉版本库里根落在 [prefix] 之下的旧条目。
+void _dropLibraryEntriesUnder(LauncherStore store, String prefix) {
+  store.gameLibrary.removeWhere((e) {
+    final v = _norm(e.root);
+    return v == prefix || v.startsWith('$prefix/');
+  });
+}
+
+/// 把 `<root>/versions` 下的每个整合包包根登记进版本库（只补缺）。
 ///
 /// 复用安装时的登记逻辑，保证「装完直接进版本管理」和「升级搬完再登记」
 /// 两条路径的展示口径（id、标题、隔离标注）完全一致。
 void _registerInstalledPacks({required String dataDir, required String root}) {
   final sep = Platform.pathSeparator;
-  final dir = Directory('$root${sep}installed');
+  final dir = Directory('$root${sep}versions');
   if (!dir.existsSync()) return;
   List<FileSystemEntity> subs;
   try {
@@ -244,6 +285,9 @@ void _registerInstalledPacks({required String dataDir, required String root}) {
     if (e is! Directory) continue;
     final packName = _lastSegment(e.path);
     if (packName.isEmpty) continue;
+    // 普通版本目录有 `<id>/<id>.json`，由 _registerRootIntoLibrary 负责；
+    // 整合包的版本在包根「内部」的 versions 里，这里才需要补登记。
+    if (File('${e.path}$sep$packName.json').existsSync()) continue;
     try {
       registerInstalledModpackInLibrary(
         dataDir: dataDir,

@@ -72,9 +72,11 @@ void main() {
       reason: '整合包下载应显示 modpacks 默认路径，实际：$texts',
     );
     expect(
-      texts.where((t) => t.contains('installed')).isNotEmpty,
+      texts
+          .where((t) => t.contains('.minecraft') && t.contains('versions'))
+          .isNotEmpty,
       isTrue,
-      reason: '整合包安装应显示 installed 默认路径，实际：$texts',
+      reason: '整合包安装应显示 .minecraft/versions 默认路径，实际：$texts',
     );
   });
 }

@@ -943,7 +943,8 @@ class _SettingsTabState extends State<SettingsTab> {
         Text(
           '下面是各场景的默认路径，首次安装已自动填好，可随时改成自己的目录。'
           '游戏中心在游戏根目录下按版本隔离；资源获取放安装路径下 downloads/<类型>；'
-          '整合包下载放 modpacks，安装放 installed。点右侧图标可浏览文件夹或恢复默认。',
+          '整合包下载放 modpacks（资源缓存，可单独改盘），安装放 .minecraft/versions，'
+          '与原版版本同一个游戏根。点右侧图标可浏览文件夹或恢复默认。',
           style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),

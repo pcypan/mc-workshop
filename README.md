@@ -4,7 +4,7 @@
 
 **启动 · 下载 · 整合包 · 汉化 一站式**。面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏实例与 Java、下载 Mod/整合包、把模组与整合包汉化成中文，出问题还能一键导出诊断包。
 
-- 当前版本：**v1.7.6**（2026-12-03）
+- 当前版本：**v1.7.7**（2026-12-03）
 - 支持系统：Windows 10 / 11（x64）
 - 形态：安装包 + 免安装便携版，开箱即用
 - 项目主页：<https://pcypan.github.io/mc-workshop-site/>
@@ -13,8 +13,8 @@
 
 **首选** [GitHub Releases](https://github.com/pcypan/mc-workshop/releases/latest)（无需登录，直接下载）：
 
-- `MCWorkshop_Setup_v1.7.6.exe` —— 安装版
-- `MCWorkshop_Portable_v1.7.6.zip` —— 解压即用，数据随文件夹走
+- `MCWorkshop_Setup_v1.7.7.exe` —— 安装版
+- `MCWorkshop_Portable_v1.7.7.zip` —— 解压即用，数据随文件夹走
 
 备用：[夸克网盘分享页](https://pan.quark.cn/s/4fd6c99d415d)（文件名带中文，功能相同）。
 

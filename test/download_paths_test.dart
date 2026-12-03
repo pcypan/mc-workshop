@@ -30,7 +30,7 @@ void main() {
     final cfg = newCfg();
     expect(cfg.resourceDownloadRoot(fakeInstall), '$fakeInstall${sep}downloads');
     expect(cfg.modpackDownloadRoot(fakeInstall), '$fakeInstall${sep}modpacks');
-    expect(cfg.modpackInstallRoot(fakeInstall), '$fakeInstall${sep}.minecraft${sep}installed');
+    expect(cfg.modpackInstallRoot(fakeInstall), '$fakeInstall${sep}.minecraft${sep}versions');
     expect(AppConfig.appInstallDir(fakeInstall), fakeInstall);
     // PCL 式统一游戏根：安装目录自带的 .minecraft。
     expect(
@@ -64,7 +64,7 @@ void main() {
       expect(cfg.gameCenterDownloadDir, gameRoot);
       expect(cfg.resourceDownloadDir, '$fakeInstall${sep}downloads');
       expect(cfg.modpackDownloadDir, '$fakeInstall${sep}modpacks');
-      expect(cfg.modpackInstallDir, '$fakeInstall${sep}.minecraft${sep}installed');
+      expect(cfg.modpackInstallDir, '$fakeInstall${sep}.minecraft${sep}versions');
     });
 
     test('只填空值，玩家改过的路径不动', () {
@@ -78,7 +78,7 @@ void main() {
       expect(cfg.gameCenterDownloadDir, 'D:/my-game');
       expect(cfg.resourceDownloadDir, 'D:/my-downloads');
       expect(cfg.modpackDownloadDir, '$fakeInstall${sep}modpacks');
-      expect(cfg.modpackInstallDir, '$fakeInstall${sep}.minecraft${sep}installed');
+      expect(cfg.modpackInstallDir, '$fakeInstall${sep}.minecraft${sep}versions');
     });
 
     test('重复物化幂等，安装路径取不到时不写相对路径', () {
@@ -102,7 +102,78 @@ void main() {
       expect(reloaded.gameCenterDownloadDir, 'D:/mc');
       expect(reloaded.resourceDownloadDir, '$fakeInstall${sep}downloads');
       expect(reloaded.modpackDownloadDir, '$fakeInstall${sep}modpacks');
-      expect(reloaded.modpackInstallDir, '$fakeInstall${sep}.minecraft${sep}installed');
+      expect(reloaded.modpackInstallDir, '$fakeInstall${sep}.minecraft${sep}versions');
+    });
+  });
+
+  group('旧版整合包安装路径迁移', () {
+    test('旧默认值 <安装目录>/installed 迁到 .minecraft/versions', () {
+      final cfg = newCfg()
+        ..modpackInstallDir = '$fakeInstall${sep}installed';
+      expect(cfg.migrateLegacyModpackInstallDir(fakeInstall), isTrue);
+      expect(
+        cfg.modpackInstallDir,
+        '$fakeInstall${sep}.minecraft${sep}versions',
+      );
+      // 幂等：迁过一次再调不重复改。
+      expect(cfg.migrateLegacyModpackInstallDir(fakeInstall), isFalse);
+    });
+
+    test('1.7.3～1.7.6 的 .minecraft/installed 也迁到 versions', () {
+      final cfg = newCfg()
+        ..modpackInstallDir =
+            '$fakeInstall${sep}.minecraft${sep}installed';
+      expect(cfg.migrateLegacyModpackInstallDir(fakeInstall), isTrue);
+      expect(
+        cfg.modpackInstallDir,
+        '$fakeInstall${sep}.minecraft${sep}versions',
+      );
+    });
+
+    test('带尾斜杠 / 大小写差异的旧路径也能命中', () {
+      final cfg = newCfg()
+        ..modpackInstallDir = '${fakeInstall.toUpperCase()}${sep}installed\\';
+      expect(cfg.migrateLegacyModpackInstallDir(fakeInstall), isTrue);
+      expect(
+        cfg.modpackInstallDir,
+        '$fakeInstall${sep}.minecraft${sep}versions',
+      );
+    });
+
+    test('玩家自定义路径绝不迁移', () {
+      for (final custom in [
+        'D:/my-installed',
+        '${fakeInstall}${sep}installed-extra',
+        '${fakeInstall}${sep}.minecraft${sep}installed-custom',
+      ]) {
+        final cfg = newCfg()..modpackInstallDir = custom;
+        expect(cfg.migrateLegacyModpackInstallDir(fakeInstall), isFalse,
+            reason: '自定义路径 $custom 不应被迁移');
+        expect(cfg.modpackInstallDir, custom);
+      }
+    });
+
+    test('留空不迁移，交给新默认值处理', () {
+      final cfg = newCfg();
+      expect(cfg.migrateLegacyModpackInstallDir(fakeInstall), isFalse);
+      expect(cfg.modpackInstallDir, isEmpty);
+      expect(cfg.materializeEmptyDownloadPaths(fakeInstall, 'D:/mc'), greaterThan(0));
+      expect(
+        cfg.modpackInstallDir,
+        '$fakeInstall${sep}.minecraft${sep}versions',
+      );
+    });
+
+    test('迁移后保存重载保持一致', () {
+      final cfg = AppConfig(dataDir: tmp.path)
+        ..modpackInstallDir = '$fakeInstall${sep}installed';
+      expect(cfg.migrateLegacyModpackInstallDir(fakeInstall), isTrue);
+      expect(cfg.saveConfig(), isTrue);
+      final reloaded = AppConfig.loadFrom(tmp.path);
+      expect(
+        reloaded.modpackInstallDir,
+        '$fakeInstall${sep}.minecraft${sep}versions',
+      );
     });
   });
 
@@ -249,7 +320,7 @@ void main() {
 
       for (final sub in [
         '.minecraft',
-        '.minecraft${sep}installed',
+        '.minecraft${sep}versions',
         'downloads${sep}mods',
         'downloads${sep}resourcepacks',
         'downloads${sep}shaderpacks',
@@ -258,13 +329,9 @@ void main() {
       ]) {
         expect(Directory('$fakeInstall$sep$sub').existsSync(), isTrue, reason: sub);
       }
-      // 安装目录下不再直接用 versions/：统一进 .minecraft/versions。
+      // 安装目录下不再直接用 versions/ 或 installed/：统一进 .minecraft/versions。
       expect(Directory('$fakeInstall${sep}versions').existsSync(), isFalse);
-      // 不预先创建版本目录，避免污染玩家游戏数据。
-      expect(
-        Directory('$fakeInstall${sep}.minecraft${sep}versions').existsSync(),
-        isFalse,
-      );
+      expect(Directory('$fakeInstall${sep}installed').existsSync(), isFalse);
     });
 
     test('重复调用幂等，已存在的目录不计入新建数', () {

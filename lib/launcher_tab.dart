@@ -53,6 +53,8 @@ import 'launcher/loader_missing_check.dart';
 import 'launcher/loader_version_resolver.dart';
 import 'launcher/mod_center.dart' show downloadCenterFile;
 import 'launcher/mod_manager.dart';
+import 'launcher/jpms_scanner.dart'
+    show JpmsSuspect, scanJpmsSuspectsInIsolate;
 import 'launcher/mod_trash.dart';
 import 'launcher/modpack_registry.dart';
 import 'launcher/multiplayer.dart';
@@ -419,6 +421,13 @@ class LauncherTabState extends State<LauncherTab> {
                       icon: Icons.install_desktop,
                       label: '安装游戏',
                       onTap: () => widget.onNavigate?.call(11),
+                    ),
+                    // 整合包安装卡常驻「资源下载 → 整合包」页顶部，这里只做跳转。
+                    _headBtn(
+                      context,
+                      icon: Icons.inventory_2_outlined,
+                      label: '安装整合包',
+                      onTap: () => widget.onNavigate?.call(4),
                     ),
                   ],
                 ),

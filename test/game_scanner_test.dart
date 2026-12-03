@@ -24,7 +24,53 @@ String _makeRoot(String base, String name, List<String> versions) {
   return root;
 }
 
+/// 造一个 1.7.7 布局的自包含整合包包根：`.minecraft/versions/<包名>/versions/<id>/<id>.json`。
+String _makePack(String gameRoot, String packName, String id) {
+  final sep = Platform.pathSeparator;
+  final pack = Directory('$gameRoot${sep}versions${sep}$packName')
+    ..createSync(recursive: true);
+  final v = Directory('${pack.path}${sep}versions${sep}$id')
+    ..createSync(recursive: true);
+  File('${v.path}${sep}$id.json').writeAsStringSync('{}');
+  return pack.path;
+}
+
 void main() {
+  test('1.7.7 布局：整合包根嵌在 .minecraft/versions 下也能扫到', () {
+    final base = _tmp('nestedpack');
+    addTearDown(() => base.deleteSync(recursive: true));
+    // 有原版版本时 findGameRoots 命中 .minecraft 就停止下钻，
+    // 包根必须靠补扫那一层才能被发现。
+    final mc = _makeRoot(base.path, '.minecraft', ['1.21.1']);
+    final pack = _makePack(mc, '我的整合包', '1.20.1');
+
+    final roots = findGameRoots(base.path, skipDirNames: const {});
+    expect(roots, contains(mc));
+    expect(roots, contains(pack));
+
+    final found = scanGameVersions(base.path, skipDirNames: const {});
+    expect(found.length, 2);
+    final entry = found.firstWhere((e) => e.root == pack);
+    expect(entry.id, '1.20.1');
+    expect(entry.displayFolder, '我的整合包');
+  });
+
+  test('普通版本目录不会被误判成内嵌整合包包根', () {
+    final base = _tmp('plainver');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final mc = _makeRoot(base.path, '.minecraft', ['1.21.1']);
+    final plain = '$mc${Platform.pathSeparator}versions'
+        '${Platform.pathSeparator}1.20.1-forge';
+    final plainDir = Directory(plain)..createSync(recursive: true);
+    File('$plain${Platform.pathSeparator}1.20.1-forge.json')
+        .writeAsStringSync('{}');
+
+    expect(isSelfContainedPackRoot(plain), isFalse);
+    final found = scanGameVersions(base.path, skipDirNames: const {});
+    expect(found.map((e) => e.id), contains('1.20.1-forge'));
+    expect(found.firstWhere((e) => e.id == '1.20.1-forge').displayFolder, isEmpty);
+  });
+
   test('递归扫描所选文件夹：找出嵌套两层的游戏根与全部版本', () {
     final base = _tmp('nested');
     addTearDown(() => base.deleteSync(recursive: true));

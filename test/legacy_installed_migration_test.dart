@@ -1,4 +1,4 @@
-/// 旧布局 `<安装目录>/installed` → `<安装目录>/.minecraft/installed` 迁移。
+/// 旧布局 `<安装目录>/installed` → `<安装目录>/.minecraft/versions` 迁移。
 ///
 /// 与 versions 迁移同一套底线：搬走、不覆盖同名、搬空才删壳；另外多一条
 /// 「搬完要能出现在版本管理里」——包根换了位置，旧条目全部失效。
@@ -31,8 +31,13 @@ void main() {
 
   /// 造一个自包含整合包根：`<base>/installed/<name>/versions/<id>/<id>.json`
   /// 加上包里自带的 mods。
-  void makePack(String base, String name, {String id = '1.20.1'}) {
-    final pack = Directory('$base${sep}installed${sep}$name')
+  void makePack(
+    String base,
+    String name, {
+    String id = '1.20.1',
+    String sub = 'installed',
+  }) {
+    final pack = Directory('$base${sep}$sub${sep}$name')
       ..createSync(recursive: true);
     final ver = Directory('${pack.path}${sep}versions${sep}$id')
       ..createSync(recursive: true);
@@ -42,7 +47,7 @@ void main() {
     File('${mods.path}${sep}$name.jar').writeAsStringSync('mod-$name');
   }
 
-  test('整个包根搬进 .minecraft/installed，包内结构不动', () {
+  test('整个包根搬进 .minecraft/versions，包内结构不动', () {
     makePack(install, '整合包A');
     makePack(install, '整合包B', id: '1.21.1');
 
@@ -54,19 +59,19 @@ void main() {
     // 包根是整体 rename 的：versions 和 mods 都还在原位（相对包根）。
     expect(
       File(
-        '$root${sep}installed${sep}整合包A${sep}versions${sep}1.20.1'
+        '$root${sep}versions${sep}整合包A${sep}versions${sep}1.20.1'
         '${sep}1.20.1.json',
       ).existsSync(),
       isTrue,
     );
     expect(
-      File('$root${sep}installed${sep}整合包A${sep}mods${sep}整合包A.jar')
+      File('$root${sep}versions${sep}整合包A${sep}mods${sep}整合包A.jar')
           .existsSync(),
       isTrue,
     );
     expect(
       File(
-        '$root${sep}installed${sep}整合包B${sep}versions${sep}1.21.1'
+        '$root${sep}versions${sep}整合包B${sep}versions${sep}1.21.1'
         '${sep}1.21.1.jar',
       ).existsSync(),
       isTrue,
@@ -77,8 +82,8 @@ void main() {
 
   test('目标已有同名包时跳过，保留现役那份', () {
     makePack(install, '同名包');
-    makePack(root, '同名包');
-    File('$root${sep}installed${sep}同名包${sep}mods${sep}同名包.jar')
+    makePack(root, '同名包', sub: 'versions');
+    File('$root${sep}versions${sep}同名包${sep}mods${sep}同名包.jar')
         .writeAsStringSync('current');
 
     final r = migrateLegacyInstalledDir(installDir: install, newRoot: root);
@@ -87,7 +92,7 @@ void main() {
     expect(r.failed, 0);
 
     expect(
-      File('$root${sep}installed${sep}同名包${sep}mods${sep}同名包.jar')
+      File('$root${sep}versions${sep}同名包${sep}mods${sep}同名包.jar')
           .readAsStringSync(),
       'current',
     );
@@ -99,29 +104,44 @@ void main() {
   test('空 installed 壳 / 目录不存在：不建目标目录', () {
     final a = migrateLegacyInstalledDir(installDir: install, newRoot: root);
     expect(a.moved + a.skipped + a.failed, 0);
-    expect(Directory('$root${sep}installed').existsSync(), isFalse);
+    expect(Directory('$root${sep}versions').existsSync(), isFalse);
 
     Directory('$install${sep}installed').createSync(recursive: true);
     final b = migrateLegacyInstalledDir(installDir: install, newRoot: root);
     expect(b.moved, 0);
-    expect(Directory('$root${sep}installed').existsSync(), isFalse);
+    expect(Directory('$root${sep}versions').existsSync(), isFalse);
   });
 
-  test('目标 installed 已存在（启动时默认目录会先建出来）也能搬入', () {
-    // 真实启动顺序：ensureDefaultDownloadDirs 先建出空的 .minecraft/installed，
+  test('目标 versions 已存在（启动时默认目录会先建出来）也能搬入', () {
+    // 真实启动顺序：ensureDefaultDownloadDirs 先建出空的 .minecraft/versions，
     // 迁移随后才跑到，所以「目标目录已存在」是主路径而不是边界。
-    Directory('$root${sep}installed').createSync(recursive: true);
+    Directory('$root${sep}versions').createSync(recursive: true);
     makePack(install, '整合包C');
 
     final r = migrateLegacyInstalledDir(installDir: install, newRoot: root);
     expect(r.moved, 1);
     expect(r.failed, 0);
     expect(
-      File('$root${sep}installed${sep}整合包C${sep}versions${sep}1.20.1'
+      File('$root${sep}versions${sep}整合包C${sep}versions${sep}1.20.1'
               '${sep}1.20.1.json')
           .existsSync(),
       isTrue,
     );
+  });
+
+  test('1.7.3～1.7.6 的 .minecraft/installed 并进 versions', () {
+    makePack(root, '旧包', sub: 'installed');
+    final r = migrateRootInstalledDir(root: root);
+    expect(r.moved, 1);
+    expect(r.failed, 0);
+    expect(
+      File(
+        '$root${sep}versions${sep}旧包${sep}versions${sep}1.20.1'
+        '${sep}1.20.1.json',
+      ).existsSync(),
+      isTrue,
+    );
+    expect(Directory('$root${sep}installed').existsSync(), isFalse);
   });
 
   test('启动迁移：包搬到新根、旧条目换成新位置、写标记、可重复执行', () {
@@ -168,7 +188,7 @@ void main() {
 
     // 旧路径条目已清掉，新位置有一条可启动的包条目。
     final lib = (saved['gameLibrary'] as List).cast<Map<String, dynamic>>();
-    final expectRoot = '$root${sep}installed${sep}整合包A'
+    final expectRoot = '$root${sep}versions${sep}整合包A'
         .replaceAll('\\', '/')
         .toLowerCase();
     expect(
@@ -202,5 +222,39 @@ void main() {
       newRoot: root,
     );
     expect(again.moved + again.skipped + again.failed, 0);
+  });
+
+  test('启动迁移：旧标记已置位的用户仍会把 .minecraft/installed 并进 versions', () {
+    makePack(root, '旧包', sub: 'installed');
+    final dataDir = '${tmp.path}${sep}data2';
+    Directory(dataDir).createSync();
+    File('$dataDir${sep}launcher.json').writeAsStringSync(
+      jsonEncode({
+        'minecraftDir': root,
+        'legacyVersionsMerged': true,
+        'legacyInstalledMerged': true, // 1.7.6 已跑过上一代迁移
+        'username': 'Steve',
+        'gameLibrary': [],
+      }),
+    );
+
+    final r = migrateLegacyVersionsOnStartup(
+      dataDir: dataDir,
+      installDir: install,
+      newRoot: root,
+    );
+    expect(r.moved, 1);
+    expect(r.failed, 0);
+    expect(
+      File(
+        '$root${sep}versions${sep}旧包${sep}versions${sep}1.20.1'
+        '${sep}1.20.1.json',
+      ).existsSync(),
+      isTrue,
+    );
+    final saved = jsonDecode(
+      File('$dataDir${sep}launcher.json').readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(saved['legacyInstalledToVersionsMerged'], isTrue);
   });
 }

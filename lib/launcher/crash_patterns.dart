@@ -113,6 +113,25 @@ final List<CrashPattern> crashPatterns = [
   ),
 
   // ---- Mod 依赖 / 冲突 ----
+  // JPMS 冲突发生在 JVM 模块解析阶段，早于 Forge 加载 mod，优先级高于
+  // 前置缺失（95）：日志里往往同时出现 Mandatory dependencies 缺失，但那是
+  // 上一次启动或历史日志，真正让本次启动中止的是 ResolutionException。
+  CrashPattern(
+    id: 'jpms_module_conflict',
+    pattern: RegExp(
+      r'java\.lang\.module\.ResolutionException|'
+      r'Module\s+\S+\s+contains\s+package\s+\S+[\s\S]{0,200}?exports\s+package',
+      caseSensitive: false,
+    ),
+    title: '模组模块（JPMS）冲突',
+    suggestion:
+        '某个 mod 的 jar 里带了 net/minecraft/... 的类或 module-info，被 JVM 当成第二个模块，'
+        '和游戏本体导出同一个包（如 net.minecraft.client）。'
+        '在 mods 里找最近汉化过、或 jar 内含 net/minecraft 目录的 mod，换回原版/正确版本；'
+        '这不是游戏文件缺失，点「补全游戏文件」没用。',
+    priority: 97,
+    tags: const ['mod', 'java'],
+  ),
   CrashPattern(
     id: 'mod_missing_dep',
     pattern: RegExp(
@@ -208,11 +227,24 @@ final List<CrashPattern> crashPatterns = [
     priority: 75,
     tags: const ['loader'],
   ),
+  // 注意：BootstrapLauncher 是 Forge 1.17+ 的正常主类，启动器自身也会打印
+  // "[启动器] 主类: cpw.mods.bootstraplauncher.BootstrapLauncher"。裸匹配类名
+  // 会让每次 Forge 崩溃都误报「引导失败」。这里要求「引导类名」与「失败语义」
+  // 出现在同一行，既保留真实引导失败，又不会把主类回显当成错误。
   CrashPattern(
     id: 'loader_bootstrap',
-    pattern: RegExp(r'bootstraplauncher|Bootstrap.*failed|fmlloader.*failed', caseSensitive: false),
+    pattern: RegExp(
+      r'(?:failed|failure|could\s+not|unable\s+to|error|exception)[^\n]{0,160}'
+      r'(?:bootstrap\s*launcher|fmlloader)|'
+      r'(?:bootstrap\s*launcher|fmlloader)[^\n]{0,160}'
+      r'(?:failed|failure|could\s+not|unable\s+to|error|exception)',
+      caseSensitive: false,
+    ),
     title: '加载器引导失败',
-    suggestion: '新式 Forge/NeoForge 的引导库缺失或损坏。用「补全依赖」重新下载，或重装对应加载器。',
+    suggestion:
+        '新式 Forge/NeoForge 的引导库未正确加载。先确认加载器版本与 MC 版本匹配；'
+        '若版本 json 里的 libraries 缺失，可重装对应加载器。'
+        '注意：mod 前置缺失或 mod 冲突也会让引导类中止，请优先看排在前面的原因。',
     priority: 75,
     tags: const ['loader'],
   ),

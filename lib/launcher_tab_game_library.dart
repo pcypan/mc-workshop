@@ -6,8 +6,8 @@ part of 'launcher_tab.dart';
 extension _LauncherGameLibrary on LauncherTabState {
 
   Future<void> _bootstrap() async {
-    // PCL 式统一游戏根：安装目录下自带一个 `.minecraft`，原版版本落在其
-    // `versions/`，整合包落在其 `installed/`。老配置（没有迁移标记）一次性
+    // PCL 式统一游戏根：安装目录下自带一个 `.minecraft`，原版与整合包都
+    // 落在其 `versions/`，按实例名隔离。老配置（没有迁移标记）一次性
     // 切过来，之后玩家自己选的目录不再被覆盖。
     //
     // 这里只改路径、不建目录（目录由安装流程/启动时的 ensureDefaultDownloadDirs

@@ -17,10 +17,12 @@ import '../core/modpack.dart' show parseFullPackVersionText;
 /// 或非正式版（快照 / 远古 / 愚人节）才隔离。PCL 的出厂默认是
 /// 「仅可安装 Mod 的版本」，所以 [kIsolationAuto] 直接等同 [kIsolationModded]。
 ///
-/// 唯一的例外是自包含整合包的包根（`installed/<包名>`，根目录不是标准
-/// `.minecraft`）：它本身就是 game_directory，mods/存档都在包根，再按
-/// `versions/<id>/` 隔离会读不到内容。这类根由 [isStandardMinecraftRoot]
-/// 拦掉，等价于 PCL 的「版本独立」——mods 与游戏目录始终同一个根。
+/// 唯一的例外是自包含整合包的包根（`<.minecraft>/versions/<包名>`，
+/// 内部还有一层 versions，所以根目录不是标准 `.minecraft`）：它本身就是
+/// game_directory，mods/存档都在包根，再按 `versions/<id>/` 隔离会读不到
+/// 内容。这类根由 [isStandardMinecraftRoot] 拦掉，等价于 PCL 的「版本独立」
+/// ——mods 与游戏目录始终同一个根。旧布局 `<安装目录>/installed/<包名>`
+/// 同样按此处理，升级时会自动搬进新位置。
 const int kIsolationAuto = -1; // 默认：同 PCL「仅可安装 Mod 的版本」
 const int kIsolationOff = 0;
 const int kIsolationModded = 1; // 仅可装 Mod 的版本
@@ -74,9 +76,10 @@ bool shouldIsolateVersion(InstanceInfo inst, int mode) =>
 /// - 目录名就是 `.minecraft` / `minecraft`（PCL、HMCL 的默认布局）；
 /// - 等于软件安装目录（原版下载的默认目标，版本落在 `<安装目录>/versions`）。
 ///
-/// 其余一律视作自包含整合包的包根（`<安装目录>/installed/<包名>`）：包根自带
-/// libraries/assets/versions，本身就是 game_directory，等同于 PCL 的「版本独立」，
-/// 不能再套一层版本隔离，否则 mods/存档会指向空的 `versions/<id>/`。
+/// 其余一律视作自包含整合包的包根（`<.minecraft>/versions/<包名>`，旧布局为
+/// `<安装目录>/installed/<包名>`）：包根自带 libraries/assets/versions，
+/// 本身就是 game_directory，等同于 PCL 的「版本独立」，不能再套一层版本
+/// 隔离，否则 mods/存档会指向空的 `versions/<id>/`。
 bool isStandardMinecraftRoot(String path, {String? installDir}) {
   final norm = _normPath(path);
   if (norm.isEmpty) return false;

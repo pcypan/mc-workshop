@@ -485,7 +485,7 @@ class _ModpackTabState extends State<ModpackTab> {
     _refreshResources();
   }
 
-  /// 恢复为默认安装路径（MC 模组工坊安装路径/installed，可在设置页改）。
+  /// 恢复为默认安装路径（MC 模组工坊安装路径/.minecraft/versions，可在设置页改）。
   void _useDefaultDir() {
     setState(() {
       _mcDir = widget.cfg.modpackInstallRoot();
