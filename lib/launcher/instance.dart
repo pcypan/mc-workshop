@@ -96,8 +96,29 @@ String _normPath(String p) => p
 ///
 /// 所有「mods/存档/资源包该放哪」的判断都走这里，避免统计口径与启动口径打架。
 bool effectiveIsolation(String minecraftDir, InstanceInfo inst, int mode) {
-  if (!isStandardMinecraftRoot(minecraftDir)) return false;
-  return shouldIsolateVersion(inst, mode);
+  if (isStandardMinecraftRoot(minecraftDir)) {
+    return shouldIsolateVersion(inst, mode);
+  }
+  return _packVersionIsolated(minecraftDir, inst.dir);
+}
+
+/// 自包含整合包根里，这个版本是否「版本独立」。
+///
+/// 包根本身是游戏根，所以不能套用 .minecraft 的五档规则；但解压出来的
+/// 整合包有两种铺法，得看磁盘实际结构：
+/// - mods / config / options.txt 都在 `versions/<id>/` 里 → 版本独立，
+///   读版本目录（不认这一条会显示「0 个模组」，进游戏也看不到模组）；
+/// - 这些都在包根、版本目录只有 jar+json → 整包共享，读包根。
+///
+/// 判据用 `versions/<id>/mods` 是否存在，与 PCL 安装整合包时的铺开方式一致。
+bool _packVersionIsolated(String mcDir, String instanceDir) {
+  final dir = instanceDir.trim();
+  if (dir.isEmpty) return false;
+  try {
+    return Directory('$dir${Platform.pathSeparator}mods').existsSync();
+  } catch (_) {
+    return false;
+  }
 }
 
 /// 隔离时把游戏目录（PCL 的 game_directory）指向版本目录。
@@ -458,12 +479,15 @@ InstanceInfo _inspectInstance(
   final libsDir = Directory('$mcDir${sep}libraries');
   if (!libsDir.existsSync()) missingLibs = -1;
 
-  // ---- mods 统计（与启动同一口径：PCL 五档 + 自包含包根例外）----
+  // ---- mods 统计（与启动同一口径：PCL 五档 + 自包含包根按包结构）----
   final versionMods = Directory('$dir${sep}mods');
   final globalMods = Directory('$mcDir${sep}mods');
-  final isolated =
-      isStandardMinecraftRoot(mcDir) &&
-      isolationFor(loader: loader, type: type, mode: isolation);
+  // 与 effectiveIsolation 保持同一判定：标准根走五档，包根看版本目录里
+  // 有没有 mods（有就是版本独立）。两处口径分家会出现列表显示 0 个模组、
+  // 实际启动却从版本目录加载的情况。
+  final isolated = isStandardMinecraftRoot(mcDir)
+      ? isolationFor(loader: loader, type: type, mode: isolation)
+      : versionMods.existsSync();
   final modsDir = isolated ? versionMods : globalMods;
   var enabled = 0;
   var disabled = 0;

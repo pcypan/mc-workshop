@@ -25,7 +25,14 @@ import 'instance.dart';
 Future<List<GameScanEntry>> scanGameVersionsInIsolate(
   String start, {
   int isolation = kIsolationAuto,
-}) => Isolate.run(() => scanGameVersions(start, isolation: isolation));
+  List<String> skipRoots = const [],
+}) => Isolate.run(
+  () => scanGameVersions(
+    start,
+    isolation: isolation,
+    skipRoots: skipRoots,
+  ),
+);
 
 /// 同上：在 isolate 里计算扫描指纹。
 Future<String> gameScanSignatureInIsolate(String start) =>
@@ -46,13 +53,35 @@ String lastFolderName(String path) {
 /// 会出现界面写「共享 N 个模组」、实际却按隔离目录启动的错位。
 bool isMinecraftRoot(String path) => isStandardMinecraftRoot(path);
 
+/// 是否是「自包含整合包根」：整包把 .minecraft（常常连启动器）铺在一个
+/// 文件夹里，版本管理里按 PCL 的实例口径视为**一个包**。
+///
+/// 判据只认安装位置与包标记，**不认**「versions 下有多个目录」——玩家自己
+/// 的多版本游戏目录同样是多个 versions，那些是独立实例，合并会凭空少一半。
+bool isSelfContainedPackRoot(String root) {
+  final t = root.trim();
+  if (t.isEmpty || isMinecraftRoot(t)) return false;
+  final sep = Platform.pathSeparator;
+  // PCL 打包的自包含整合包会带 PCL.ini。
+  if (File('$t${sep}PCL.ini').existsSync()) return true;
+  // 我们自己的布局：<安装目录>/.minecraft/installed/<包名>。
+  final parts = t
+      .replaceAll('\\', '/')
+      .split('/')
+      .where((p) => p.isNotEmpty)
+      .toList();
+  return parts.length >= 2 &&
+      parts[parts.length - 2].toLowerCase() == 'installed';
+}
+
 /// 游戏根对应的「实例展示目录名」。
 ///
 /// 常规 `.minecraft` 根返回空：版本文件夹名已经够区分。
 /// 自包含整合包根返回包文件夹名——包根里版本的 id 只是包内 MC 版本号
 /// （`1.20.1`），不记包名就会和原版目录里的同名版本撞成两行一样的标题。
+/// 其它自定义目录同样留空，各版本用自己的文件夹名，互不覆盖。
 String displayFolderForRoot(String root) =>
-    isMinecraftRoot(root) ? '' : lastFolderName(root);
+    isSelfContainedPackRoot(root) ? lastFolderName(root) : '';
 
 /// 纯原版版本号形态（1.21.1 / 26.1.1 等）：自包含整合包的 id。
 /// 带字母后缀的（1.20.1-forge / 1.21.1-NeoForge_x）是加载器版本名，不算。
@@ -111,34 +140,47 @@ class GameScanEntry {
     this.hidden = false,
   });
 
-  /// 列表与日志统一使用的实例名（PCL 口径）：
-  /// 自包含整合包用包文件夹名，普通版本用版本文件夹名——两者都天然唯一。
+  /// 列表与日志统一使用的实例名：一律取版本文件夹名。
+  ///
+  /// 这是 PCL 的实例边界——`versions/<id>` 一个目录就是一个实例，
+  /// `McInstance.Name` 就是文件夹名。自包含整合包根里的原版底包和
+  /// 加载器版各自是独立实例，名字天然不同，不会撞成两行一样的标题。
   ///
   /// 不要用「加载器 + MC 版本」拼名字：同一套 Forge 1.20.1 装两份会重名。
   String get title {
-    final folder = displayFolder.trim();
-    if (folder.isNotEmpty) return folder;
     final v = id.trim();
     if (v.isNotEmpty) return v;
     return displayName.trim();
   }
 
-  /// 派生一个新实例，只改指定字段（收藏 / 显示名 / 隐藏切换用）。
+  /// 所属整合包名：只有自包含整合包根才非空。
+  ///
+  /// 包内的版本各自占一行（与 PCL 一致），靠这个标签告诉玩家
+  /// 「这两行是同一个包解压出来的」，而不是重复条目。
+  String get packLabel => displayFolder.trim();
+
+  /// 派生一个新实例，只改指定字段（收藏 / 显示名 / 隐藏 / 扫描刷新用）。
   GameScanEntry copyWith({
     bool? isStar,
     String? displayFolder,
     bool? hidden,
+    int? modsCount,
+    bool? launchable,
+    bool? isolated,
+    String? loader,
+    String? mcVersion,
+    String? displayName,
   }) =>
       GameScanEntry(
         key: key,
         root: root,
         id: id,
-        displayName: displayName,
-        mcVersion: mcVersion,
-        loader: loader,
-        modsCount: modsCount,
-        launchable: launchable,
-        isolated: isolated,
+        displayName: displayName ?? this.displayName,
+        mcVersion: mcVersion ?? this.mcVersion,
+        loader: loader ?? this.loader,
+        modsCount: modsCount ?? this.modsCount,
+        launchable: launchable ?? this.launchable,
+        isolated: isolated ?? this.isolated,
         displayFolder: displayFolder ?? this.displayFolder,
         isStar: isStar ?? this.isStar,
         hidden: hidden ?? this.hidden,
@@ -358,14 +400,21 @@ List<GameScanEntry> _entriesFromRoot(
   String root, {
   int isolation = kIsolationAuto,
 }) {
+  final all = scanInstances(root, isolation: isolation);
+  if (all.isEmpty) return const [];
+  // PCL 的实例边界：`versions/<id>` 一个目录一个实例，任何游戏根都一样。
+  // 自包含整合包根里同时有原版底包和加载器版时，它们是两个真实版本，
+  // 各占一行（标题是各自的文件夹名）；包名走 [GameScanEntry.packLabel]。
+  final folder = displayFolderForRoot(root);
   final out = <GameScanEntry>[];
-  for (final inst in scanInstances(root, isolation: isolation)) {
+  for (final inst in all) {
     out.add(
       GameScanEntry(
         key: gameKey(root, inst.id),
         root: root,
         id: inst.id,
         displayName: inst.displayName,
+        displayFolder: folder,
         mcVersion: inst.mcVersion,
         loader: inst.loader,
         modsCount: inst.modsEnabled,
@@ -477,10 +526,27 @@ List<GameScanEntry> scanGameVersions(
   int maxDepth = 5,
   Set<String>? skipDirNames,
   int isolation = kIsolationAuto,
+  List<String> skipRoots = const [],
 }) {
   final found = <String, GameScanEntry>{};
+  // 这些目录是软件自己的运行/临时目录（`modpack_work` 解包中间态），
+  // 扫进来会和 `installed` 里已装好的同一个包重复，而且临时目录随时会被
+  // 清掉，列表里留下的是死条目。
+  final skip = skipRoots
+      .map((p) => p.replaceAll('\\', '/').toLowerCase())
+      .where((p) => p.isNotEmpty)
+      .toList();
+  bool isSkipped(String root) {
+    final n = root.replaceAll('\\', '/').toLowerCase();
+    for (final p in skip) {
+      if (n == p || n.startsWith('$p/')) return true;
+    }
+    return false;
+  }
+
   for (final gameRoot in findGameRoots(start,
       maxDepth: maxDepth, skipDirNames: skipDirNames)) {
+    if (isSkipped(gameRoot)) continue;
     for (final e in _entriesFromRoot(gameRoot, isolation: isolation)) {
       found.putIfAbsent(e.key, () => e);
     }

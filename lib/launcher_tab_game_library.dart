@@ -13,6 +13,11 @@ extension _LauncherGameLibrary on LauncherTabState {
     // 这里只改路径、不建目录（目录由安装流程/启动时的 ensureDefaultDownloadDirs
     // 负责），避免在 flutter run/test 这类开发环境下往 SDK 目录里乱建。
     final root = AppConfig.defaultMinecraftRoot();
+    // 版本库里可能残留「解包临时目录」的条目（早先扫描整盘时扫进来的）。
+    // 它和正式安装包重名，先清掉再谈其它迁移。
+    _pruneWorkDirEntries();
+    // 包根条目的模组数/隔离口径按磁盘刷新（隔离判定本轮改过）。
+    _refreshPackRootEntries();
     // 旧布局迁移：`<安装目录>/versions` 并入 `<安装目录>/.minecraft/versions`。
     // 主入口在启动时（main），这里再兜一次：标记已写就立即返回，幂等。
     if (!_store.legacyVersionsMerged && root.isNotEmpty) {
@@ -182,6 +187,103 @@ extension _LauncherGameLibrary on LauncherTabState {
       a.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase() ==
       b.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
 
+  /// [path] 是 [parent] 本身或它下面的子目录（大小写、分隔符归一）。
+  bool _insidePath(String path, String parent) {
+    String n(String s) =>
+        s.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
+    final p = n(path);
+    final base = n(parent);
+    return p == base || p.startsWith('$base/');
+  }
+
+  /// 清掉早先被扫描进版本库的「解包临时目录」条目。
+  ///
+  /// `modpack_work/<包名>` 是安装/汉化过程的中间目录，不是游戏的安装位置：
+  /// 它和 `installed` 里同一个正式包共用包名和内嵌版本名，列表里就成了
+  /// 「同名同模组」的两三行；而临时目录迟早会被清掉，条目随即变死链。
+  void _pruneWorkDirEntries() {
+    final work = '${widget.cfg.dataDir}${Platform.pathSeparator}modpack_work';
+    final before = _store.gameLibrary.length;
+    _store.gameLibrary.removeWhere((e) => _insidePath(e.root, work));
+    final removed = before - _store.gameLibrary.length;
+    if (removed > 0) {
+      _store.save();
+      widget.onLog('已清理 $removed 条解包临时目录条目（不是正式安装位置）');
+    }
+  }
+
+  /// 按磁盘重算自包含包根里每个版本的模组数 / 隔离状态。
+  ///
+  /// 包根现在按 PCL 的实例边界逐版本各占一行，所以这里也逐个版本对齐：
+  /// 老版本只登记过一条（主实例），这次升级会把包内其余版本补进列表，
+  /// 同时用最新口径覆盖模组数与隔离标记。
+  /// `_syncLibraryWithInstances` 只覆盖当前游戏根，其它包根在这里补。
+  void _refreshPackRootEntries() {
+    final roots = <String>{};
+    for (final e in _store.gameLibrary) {
+      if (isSelfContainedPackRoot(e.root)) roots.add(e.root);
+    }
+    if (roots.isEmpty) return;
+    var changed = false;
+    for (final root in roots) {
+      List<InstanceInfo> insts;
+      try {
+        insts = scanInstances(root, isolation: _store.versionIsolation);
+      } catch (_) {
+        continue;
+      }
+      if (insts.isEmpty) continue;
+      final folder = displayFolderForRoot(root);
+      for (final inst in insts) {
+        final key = gameKey(root, inst.id);
+        final i = _store.gameLibrary.indexWhere((e) => e.key == key);
+        if (i < 0) {
+          _store.gameLibrary.add(
+            GameScanEntry(
+              key: key,
+              root: root,
+              id: inst.id,
+              displayName: inst.displayName,
+              displayFolder: folder,
+              mcVersion: inst.mcVersion,
+              loader: inst.loader,
+              modsCount: inst.modsEnabled,
+              launchable: inst.launchable,
+              isolated: inst.isolatedMods,
+            ),
+          );
+          changed = true;
+          continue;
+        }
+        final old = _store.gameLibrary[i];
+        if (old.modsCount == inst.modsEnabled &&
+            old.isolated == inst.isolatedMods &&
+            old.launchable == inst.launchable &&
+            old.loader == inst.loader &&
+            old.mcVersion == inst.mcVersion &&
+            old.displayFolder == folder) {
+          continue;
+        }
+        _store.gameLibrary[i] = GameScanEntry(
+          key: old.key,
+          root: root,
+          id: inst.id,
+          displayName: inst.displayName,
+          displayFolder: folder,
+          mcVersion: inst.mcVersion,
+          loader: inst.loader,
+          modsCount: inst.modsEnabled,
+          launchable: inst.launchable,
+          isolated: inst.isolatedMods,
+          isStar: old.isStar,
+          hidden: old.hidden,
+        );
+        changed = true;
+      }
+    }
+    if (changed) _store.save();
+  }
+
   /// 旧版目录整理的日志尾巴（迁移结果 → 一句人话）。
   String _legacyTail(LegacyVersionsResult r) {
     final parts = <String>[
@@ -201,10 +303,11 @@ extension _LauncherGameLibrary on LauncherTabState {
     final root = _store.minecraftDir.trim();
     if (root.isEmpty || _instances.isEmpty) return;
     final lib = _store.gameLibrary;
-    // 自包含整合包根（`installed/<包名>`、PCL 的包根）里 id 是包内的 MC
-    // 版本号，原版目录里也可能有个同名版本；不记包名就会撞成同名两行。
+    // 与 PCL 同口径：`versions/<id>` 一个目录就是一个实例，包根也不例外。
+    // 包内原版底包和加载器版各占一行，标题是各自的文件夹名，包名走副标签。
+    final insts = _instances;
     var changed = false;
-    for (final inst in _instances) {
+    for (final inst in insts) {
       final key = gameKey(root, inst.id);
       final idx = lib.indexWhere((e) => e.key == key);
       if (idx < 0) {
@@ -581,6 +684,11 @@ extension _LauncherGameLibrary on LauncherTabState {
         found = await scanGameVersionsInIsolate(
           path,
           isolation: _store.versionIsolation,
+          // 软件自己的解包临时目录不算游戏：扫进来会和 installed 里装好的
+          // 同一个包重复，清目录后还留下死条目。
+          skipRoots: [
+            '${widget.cfg.dataDir}${Platform.pathSeparator}modpack_work',
+          ],
         );
         _store.lastScanPath = path;
         _store.lastScanSignature = signature;

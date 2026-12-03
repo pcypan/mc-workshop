@@ -37,10 +37,10 @@ int registerInstalledModpackInLibrary({
     var added = 0;
 
     final instances = scanInstances(dir, isolation: store.versionIsolation);
-    // 自包含整合包登记：id 保留 MC 版本号（启动要用 versions/<id>/），
-    // 但主标题显示安装时的文件夹名（dirname(targetDir)）。目标是常规游戏根
-    // （末段 .minecraft/minecraft）时不改，保持原版版本名行为。
-    final showFolder = displayFolderForRoot(dir);
+    // 与 PCL 同口径：一个 `versions/<id>` 一个实例，包根里的原版底包和
+    // 加载器版各占一行，标题是各自文件夹名；包名走副标签。
+    // 目标是常规游戏根（末段 .minecraft/minecraft）时副标签留空。
+    final folder = displayFolderForRoot(dir);
     for (final inst in instances) {
       final k = gameKey(dir, inst.id);
       if (!keys.add(k)) continue;
@@ -50,7 +50,7 @@ int registerInstalledModpackInLibrary({
           root: dir,
           id: inst.id,
           displayName: inst.displayName,
-          displayFolder: showFolder,
+          displayFolder: folder,
           mcVersion: inst.mcVersion,
           loader: inst.loader,
           modsCount: inst.modsEnabled,
@@ -120,7 +120,10 @@ String registerInstalledVersionInLibrary({
     target ??= _latestInstance(dir, instances) ?? instances.first;
 
     final k = gameKey(dir, target.id);
-    if (!store.gameLibrary.any((e) => e.key == k)) {
+    final folder = displayFolderForRoot(dir);
+    var changed = false;
+    final i = store.gameLibrary.indexWhere((e) => e.key == k);
+    if (i < 0) {
       store.gameLibrary.add(
         GameScanEntry(
           key: k,
@@ -131,13 +134,40 @@ String registerInstalledVersionInLibrary({
           loader: target.loader,
           modsCount: target.modsEnabled,
           isolated: target.isolatedMods,
-          // 原版版本就是版本名本身，不要走整合包的「文件夹名当标题」推断。
-          displayFolder: '',
+          // 包根里每个版本各占一行，包名只作副标签，不顶标题。
+          displayFolder: folder,
           launchable: target.launchable,
         ),
       );
-      store.save();
+      changed = true;
+    } else {
+      // 同一条目已存在：把上次算的模组数/隔离状态刷新掉（重装整合包后
+      // mods 会变，旧值留着会让列表显示过期数字）。
+      final old = store.gameLibrary[i];
+      if (old.modsCount != target.modsEnabled ||
+          old.isolated != target.isolatedMods ||
+          old.launchable != target.launchable ||
+          old.displayFolder != folder ||
+          old.loader != target.loader ||
+          old.mcVersion != target.mcVersion) {
+        store.gameLibrary[i] = GameScanEntry(
+          key: old.key,
+          root: dir,
+          id: target.id,
+          displayName: target.displayName,
+          displayFolder: folder,
+          mcVersion: target.mcVersion,
+          loader: target.loader,
+          modsCount: target.modsEnabled,
+          isolated: target.isolatedMods,
+          launchable: target.launchable,
+          isStar: old.isStar,
+          hidden: old.hidden,
+        );
+        changed = true;
+      }
     }
+    if (changed) store.save();
     return target.id;
   } catch (_) {
     return '';

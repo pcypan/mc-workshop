@@ -63,18 +63,22 @@ void main() {
     expect(a.title == b.title, isFalse);
   });
 
-  test('自包含整合包用包文件夹名，包内版本号不参与命名', () {
+  test('自包含整合包：标题仍是版本文件夹名，包名只作副标签', () {
     final e = entry(
       id: '1.20.1',
       displayFolder: 'All the Mods 10 - ATM10',
     );
-    expect(e.title, 'All the Mods 10 - ATM10');
-    // 另一个整合包同样依赖 1.20.1，名字依然互不相同。
+    // PCL 的实例边界是 versions/<id>，包名不参与标题，否则包内多个
+    // 版本目录会顶同一个标题。
+    expect(e.title, '1.20.1');
+    expect(e.packLabel, 'All the Mods 10 - ATM10');
+    // 另一个整合包同样依赖 1.20.1：标题相同，靠包标签区分归属。
     final other = entry(
       id: '1.20.1',
       displayFolder: '等价无尽机械 - ProjectE Avaritia Create',
     );
-    expect(other.title == 'All the Mods 10 - ATM10', isFalse);
+    expect(other.title, e.title);
+    expect(other.packLabel == e.packLabel, isFalse);
   });
 
   test('老配置里存的「加载器 · 版本」旧名字仍能被 id 覆盖', () {

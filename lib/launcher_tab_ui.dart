@@ -279,6 +279,10 @@ extension _LauncherUi on LauncherTabState {
               runSpacing: 3,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                // 包内多个版本各占一行（PCL 的实例边界），靠这个标签说明
+                // 「这几行来自同一个整合包」，免得看着像重复条目。
+                if (e.packLabel.isNotEmpty)
+                  _miniTag(c, e.packLabel, c.muted, maxWidth: 110),
                 if (e.loader.isNotEmpty && e.loader != 'vanilla')
                   _miniTag(c, zhLoader(e.loader), c.gold),
                 if (e.mcVersion.isNotEmpty) _miniTag(c, '${e.mcVersion} 版', c.diamond),
@@ -286,9 +290,10 @@ extension _LauncherUi on LauncherTabState {
                 if (e.isolated) _miniTag(c, '隔离', c.grass),
                 if (e.modsCount > 0)
                   Text(
-                    // 共享根 mods 是整套游戏共用的，标出来才不会误以为是
-                    // 「这个版本自己的 81 个」——PCL 的版本隔离就是这层含义。
-                    !e.isolated && isMinecraftRoot(e.root)
+                    // 非隔离就是读根上的 mods，整套游戏共用；标出来才不会
+                    // 误以为是「这个版本自己的」——PCL 的版本隔离正是这层含义。
+                    // 自包含整合包根共享包根 mods 时同样成立。
+                    !e.isolated
                         ? '共享 ${e.modsCount} 个模组'
                         : '${e.modsCount} 个模组',
                     style: TextStyle(fontSize: 9.5, color: c.muted),
@@ -318,14 +323,30 @@ extension _LauncherUi on LauncherTabState {
     return name.length > 16 ? '${name.substring(0, 16)}…' : name;
   }
 
-  Widget _miniTag(McColors c, String text, Color color) {
+  Widget _miniTag(
+    McColors c,
+    String text,
+    Color color, {
+    double? maxWidth,
+  }) {
+    final label = Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(fontSize: 9.5, color: color),
+    );
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.1),
         borderRadius: BorderRadius.circular(3),
       ),
-      child: Text(text, style: TextStyle(fontSize: 9.5, color: color)),
+      child: maxWidth == null
+          ? label
+          : ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              child: label,
+            ),
     );
   }
 

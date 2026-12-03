@@ -265,6 +265,7 @@ void _registerRootIntoLibrary(LauncherStore store, String root) {
     return;
   }
   if (insts.isEmpty) return;
+  // 与 PCL 同口径：包根里每个 `versions/<id>` 各登记一条。
   for (final inst in insts) {
     final key = gameKey(root, inst.id);
     if (store.gameLibrary.any((e) => e.key == key)) continue;

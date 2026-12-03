@@ -314,7 +314,10 @@ class _GameLibraryPanelState extends State<GameLibraryPanel> {
                 Tooltip(
                   message: e.root,
                   child: Text(
-                    '${_shortPath(e.root)} · ${e.modsCount} 个模组',
+                    // 包内多个版本各占一行（PCL 实例边界），副标题直接用包名
+                    // 标归属；标准根没有包名，退回缩略路径。
+                    '${e.packLabel.isNotEmpty ? e.packLabel : _shortPath(e.root)}'
+                    ' · ${e.modsCount} 个模组',
                     style: TextStyle(fontSize: 10.5, color: c.muted),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
