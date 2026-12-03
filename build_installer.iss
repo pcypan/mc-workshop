@@ -69,6 +69,8 @@ Source: "build\windows\x64\runner\Release\*.dll"; DestDir: "{app}"; Flags: ignor
 Source: "build\windows\x64\runner\Release\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; 一键联机组件（EasyTier core/cli/虚拟网卡驱动）内置：首次联机不再联网下载
 Source: "components\easytier\*"; DestDir: "{app}\easytier"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 首次运行说明：SmartScreen / 杀软误报的处理步骤，装在根目录方便找到
+Source: "components\首次运行说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

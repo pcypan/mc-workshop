@@ -39,12 +39,24 @@ const List<String> kEasyTierDownloadUrls = [
       'v$kEasyTierVersion/easytier-windows-x86_64-v$kEasyTierVersion.zip',
 ];
 
-/// 使用需要的二进制文件名。web 版两个 exe 不需要，跳过以省磁盘。
+/// 使用需要的二进制文件名。
+///
+/// 只有 `easytier-core.exe` / `easytier-cli.exe` 和 TUN 所需的 `wintun.dll`。
+/// 官方 zip 里的 `WinDivert64.sys` / `Packet.dll` **故意不打进来**：它们只在
+/// `--proxy-forward-by-system`（系统级代理转发）模式才用到，本项目用的是
+/// `port-forward` 子命令与 UDP 广播中继，不需要。而 WinDivert 是一个内核级
+/// 流量拦截驱动，是杀软/管家的高危名单常客 —— 随包分发会让整个安装目录被
+/// 判定成「风险工具」，得不偿失。
 const List<String> kEasyTierRequiredFiles = [
   'easytier-core.exe',
   'easytier-cli.exe',
-  'WinDivert64.sys',
   'wintun.dll',
+];
+
+/// 旧版本随包分发过、现在不再需要的文件。升级后要主动删掉：Inno 覆盖安装
+/// 只替换同名文件，不会清理这些残留，留着同样会被杀软扫描到。
+const List<String> kEasyTierObsoleteFiles = [
+  'WinDivert64.sys',
   'Packet.dll',
 ];
 
@@ -109,6 +121,7 @@ class EasyTierBinaryRepo {
   /// 已安装且文件齐全时返回 ready。
   EasyTierInstallState inspect() {
     if (_allPresent(versionDir)) {
+      _pruneObsoleteFiles();
       return EasyTierInstallState(
         ready: true,
         directory: versionDir,
@@ -128,6 +141,20 @@ class EasyTierBinaryRepo {
   static List<String> _missing(String dir) => kEasyTierRequiredFiles
       .where((name) => !File('$dir${Platform.pathSeparator}$name').existsSync())
       .toList();
+
+  /// 清掉历史版本随包带过的内核驱动/抓包库（见 [kEasyTierObsoleteFiles]）。
+  /// 用户数据目录与安装目录都要清：前者是复制过来的，后者是升级安装没覆盖掉的。
+  /// 失败静默——文件删不掉不影响联机，只是杀软可能仍会报。
+  void _pruneObsoleteFiles() {
+    for (final dir in <String>{versionDir, bundledVersionDir}) {
+      for (final name in kEasyTierObsoleteFiles) {
+        try {
+          final f = File('$dir${Platform.pathSeparator}$name');
+          if (f.existsSync()) f.deleteSync();
+        } catch (_) {}
+      }
+    }
+  }
 
   /// 从安装包内置目录复制到用户数据目录；manifest.json 存在时逐个校验 SHA256。
   Future<void> _copyBundled() async {

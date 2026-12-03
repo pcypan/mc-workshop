@@ -141,6 +141,12 @@ button { font: inherit; }
 .hash code { font-family: var(--mono); font-size: 11px; color: #c8d6c0; word-break: break-all; }
 .hash button { background: rgba(255,255,255,.1); color: #dbe8d3; border: 1px solid rgba(255,255,255,.2); border-radius: 5px; padding: 4px 10px; cursor: pointer; font-size: 12px; }
 .hash button:hover { background: rgba(255,255,255,.2); }
+.trust-note { margin-top: 18px; padding: 16px 18px; border: 1px solid rgba(255,255,255,.14); border-left: 3px solid #d9b64c; border-radius: 8px; background: rgba(255,255,255,.045); font-size: 13px; line-height: 1.75; color: #c2d1b9; }
+.trust-note strong { display: block; color: #fff; font-size: 13.5px; margin-bottom: 8px; }
+.trust-note p { margin: 0 0 8px; }
+.trust-note ol { margin: 0; padding-left: 20px; }
+.trust-note li { margin: 4px 0; }
+.trust-note b { color: #e8eede; font-weight: 600; }
 .download-actions { background: rgba(255,255,255,.07); border: 1px solid rgba(255,255,255,.13); border-radius: 12px; padding: 28px 24px; }
 .download-actions .large { width: 100%; padding: 14px 20px; font-size: 16px; }
 .release-link { display: block; text-align: center; margin-top: 14px; font-size: 13px; color: #bfe0a0; text-decoration: underline; text-underline-offset: 3px; }
