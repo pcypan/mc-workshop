@@ -41,12 +41,13 @@ const List<String> kEasyTierDownloadUrls = [
 
 /// 使用需要的二进制文件名。
 ///
-/// 只有 `easytier-core.exe` / `easytier-cli.exe` 和 TUN 所需的 `wintun.dll`。
-/// 官方 zip 里的 `WinDivert64.sys` / `Packet.dll` **故意不打进来**：它们只在
-/// `--proxy-forward-by-system`（系统级代理转发）模式才用到，本项目用的是
-/// `port-forward` 子命令与 UDP 广播中继，不需要。而 WinDivert 是一个内核级
-/// 流量拦截驱动，是杀软/管家的高危名单常客 —— 随包分发会让整个安装目录被
-/// 判定成「风险工具」，得不偿失。
+/// 只保留 `easytier-core.exe` / `easytier-cli.exe` 和 TUN 所需的 `wintun.dll`。
+/// 官方 zip 里的两个文件故意不打进来：
+/// - `WinDivert64.sys` 是内核级流量拦截驱动，只服务 `fake_tcp` / 系统代理
+///   模式，本项目走 `port-forward`，完全用不到，却是杀软高危名单常客。
+/// - `Packet.dll`（Npcap）只服务 `--enable-udp-broadcast-relay`。工坊默认
+///   自己伪造 LAN 广播，不需要它；用户手动开中继时才要求，缺文件时 UI 会
+///   直接禁开并说明，而不是让 core 带着 relay 参数起不来。
 const List<String> kEasyTierRequiredFiles = [
   'easytier-core.exe',
   'easytier-cli.exe',
@@ -597,6 +598,7 @@ class EasyTierController {
     EasyTierRelayConfig? relay,
     String hostname = 'mc-workshop',
     bool enableBroadcastRelay = false,
+    String? logDir,
   }) {
     final nodes = extraNodes ?? room.nodes;
     final args = <String>[
@@ -608,6 +610,14 @@ class EasyTierController {
       for (final node in nodes) ...['-p', node],
       if (relay != null) ...relay.args,
       if (enableBroadcastRelay) ...['--enable-udp-broadcast-relay', 'true'],
+      // core 是提权独立进程，崩溃信息拿不到 stdout/stderr。让它自己写文件
+      // 日志，启动未就绪时读尾部当错误原因，而不是只显示「获取中…」。
+      if (logDir != null) ...[
+        '--file-log-dir', logDir,
+        '--file-log-level', 'warn',
+        '--file-log-size', '5',
+        '--file-log-count', '1',
+      ],
     ];
     final quotedExe = _psQuote(corePath);
     // 必须用数组语法 @(...)：若写成 `-ArgumentList '-d' '--network-name' ...`，
@@ -654,6 +664,7 @@ class EasyTierController {
       relay: relay,
       hostname: hostname,
       enableBroadcastRelay: enableBroadcastRelay,
+      logDir: _ensureLogDir(),
     );
     final result = await Process.run('powershell', [
       '-NoProfile',
@@ -670,9 +681,61 @@ class EasyTierController {
     return rpcPortal;
   }
 
+  /// core 的日志目录。建不出来时返回 null —— 没有日志也要能联机。
+  String? _ensureLogDir() {
+    try {
+      final dir = Directory(
+        '${repo.dataDir}${Platform.pathSeparator}easytier'
+        '${Platform.pathSeparator}logs',
+      );
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      return dir.path;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 读取 core 日志尾部，用于把「起不来的真实原因」展示给用户。
+  ///
+  /// core 是提权独立进程，Dart 侧拿不到 stdout/stderr；这是唯一能看到崩溃
+  /// 原因（TUN 创建被拦、端口冲突、缺 DLL）的通道。
+  String logTail({int maxLines = 4}) {
+    try {
+      final dir = Directory(
+        '${repo.dataDir}${Platform.pathSeparator}easytier'
+        '${Platform.pathSeparator}logs',
+      );
+      if (!dir.existsSync()) return '';
+      final files = dir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.toLowerCase().endsWith('.log'))
+          .toList()
+        ..sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+      if (files.isEmpty) return '';
+      final f = files.first;
+      final len = f.lengthSync();
+      final from = len > 8192 ? len - 8192 : 0;
+      final raf = f.openSync();
+      try {
+        raf.setPositionSync(from);
+        final bytes = raf.readSync(len - from);
+        final lines = const LineSplitter()
+            .convert(const Utf8Decoder(allowMalformed: true).convert(bytes))
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        return lines.reversed.take(maxLines).join(' | ');
+      } finally {
+        raf.closeSync();
+      }
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// 读取本机节点状态。进程没起来时返回 null。
-  Future<EasyTierNodeInfo?> nodeInfo() async {
-    final rpc = _rpcPortal;
+  Future<EasyTierNodeInfo?> nodeInfo() async {    final rpc = _rpcPortal;
     if (rpc == null) return null;
     final raw = await _cli(rpc, ['node']);
     if (raw == null) return null;

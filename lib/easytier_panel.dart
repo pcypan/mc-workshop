@@ -75,6 +75,10 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   late String _lanAddressMode;
   RoomCode? _room;
 
+  /// 连续拿不到 node 的次数。core 起不来时 nodeInfo 恒为 null，UI 本来只会
+  /// 一直显示「获取中…」，靠它触发一次带日志尾的明确告警。
+  int _pollMisses = 0;
+
   /// 本机是房主还是房客。房主要起联机中心，房客要连联机中心。
   bool _isHost = false;
 
@@ -442,6 +446,21 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
         }
       }
     });
+    // core 起不来（TUN 被杀软拦、端口冲突、缺 DLL）时 RPC 永远不响应，
+    // UI 只会停在「获取中…」。连续 3 次（约 15 秒）无应答就把 core 日志
+    // 尾部说出来，用户才知道该加白名单还是换节点。
+    if (node == null) {
+      _pollMisses++;
+      if (_pollMisses == 3) {
+        final tail = _controller.logTail();
+        widget.onWarn(tail.isEmpty
+            ? 'EasyTier 启动后一直没有响应：可能被杀毒软件拦住了虚拟网卡，'
+                '或公共节点都不可达。可退出房间重试，并允许本程序通过防火墙。'
+            : 'EasyTier 启动后一直没有响应，core 日志：$tail');
+      }
+    } else {
+      _pollMisses = 0;
+    }
   }
 
   Future<void> _stopRoom() async {
@@ -459,6 +478,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
           _room = null;
           _node = null;
           _peers = const [];
+          _pollMisses = 0;
           _fingerprintWarning = null;
           _isHost = false;
           _sharedRoom = null;
@@ -482,25 +502,28 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     // 端口映射是异步的，期间必须锁住按钮，否则连点会添加多条映射规则。
     setState(() => _busy = true);
     try {
-      // 房客优先连联机中心的虚拟 IP（通用房必有中心，自家房若有也优先）；
-      // 房主自己则连本机 IP。
-      String address;
-      final center = _scaffoldingCenter;
-      if (!_isHost && center != null) {
-        address = '${center.ipv4}:${room.gamePort}';
-        widget.onLog('通过联机中心加入房主世界：$address');
-      } else if (_isScaffolding && !_isHost) {
-        widget.onWarn('还在等待联机中心，请稍后再试');
+      // 房主自己连本机 IP；房客必须连房主（联机中心或房主节点）的 IP。
+      // 绝不能回退到本机 IP —— 那等于连自己的机器，必然连不上，而且表面上
+      // 没有任何报错，用户只会看到「进不去」。
+      final address = resolveJoinAddress(
+        isHost: _isHost,
+        selfIp: _node?.ipv4,
+        centerIp: _scaffoldingCenter?.ipv4,
+        peers: _peers,
+        gamePort: room.gamePort,
+      );
+      if (address == null) {
+        widget.onWarn(_isHost
+            ? '还没有拿到虚拟 IP，请先等几秒再试'
+            : '还没发现房主节点：加入房间后通常需要 10 秒左右同步，'
+                '请稍等一下再点「加入房主世界」。');
         return;
-      } else {
-        final node = _node;
-        if (node == null || node.ipv4.isEmpty) {
-          widget.onWarn('还没有拿到虚拟 IP，请先建/加房间并等几秒');
-          return;
-        }
-        address = '${node.ipv4}:${room.gamePort}';
-        widget.onLog('通过虚拟局域网加入：$address');
       }
+      widget.onLog(_isHost
+          ? '房主本机地址：$address'
+          : _scaffoldingCenter != null
+              ? '通过联机中心加入房主世界：$address'
+              : '通过房主虚拟 IP 加入：$address');
 
       // LAN 发现模式：启动到主菜单，让用户在多人列表点 LAN 世界加入。
       // quickPlay 直连写死 ServerData.Type.OTHER，离线账号会被断连。
@@ -508,6 +531,16 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
       if (joinLan == null) {
         widget.onJoin(address);
         return;
+      }
+
+      // 启动前先 TCP 摸一下房主端口：不通时立刻说明是「没开局域网」还是
+      // 「虚拟网络没通」，而不是让用户在多人列表里等连接超时。
+      final probe = parseHostPort(address);
+      if (probe != null && !await _probeTcp(probe.host, probe.port)) {
+        widget.onWarn(
+          '连不上 $address：房主可能还没在游戏里「对局域网开放」，'
+          '或双方的虚拟网络还没连通。已继续启动游戏，进游戏后可再试一次。',
+        );
       }
 
       // auto / easytier 模式先尝试 EasyTier 运行时端口映射（陶瓦同款）。
@@ -526,6 +559,21 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
       joinLan(address, forwardPort: forwardPort);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 3 秒内能否建立到房主游戏端口的 TCP 连接。只用于给出人话原因，不阻断。
+  Future<bool> _probeTcp(String host, int port) async {
+    try {
+      final socket = await Socket.connect(
+        host,
+        port,
+        timeout: const Duration(seconds: 3),
+      );
+      socket.destroy();
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -1061,6 +1109,12 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     );
   }
 
+  /// 广播中继依赖 Npcap 的 Packet.dll（pnet 动态加载）。组件包不再随附，
+  /// 因此默认不可开；装了 Npcap 到组件目录的高级用户仍可用。
+  bool get _broadcastRelayUsable => File(
+        '${_repo.versionDir}${Platform.pathSeparator}Packet.dll',
+      ).existsSync();
+
   /// UDP 广播中继开关：让 EasyTier 转发 LAN 发现广播，作为跨机发现房主世界
   /// 的第二条路径。默认关闭（工坊已内置伪造广播兜底），高级用户可按需开启。
   Widget _broadcastRelaySection(McColors c) {
@@ -1086,7 +1140,20 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
             label: _broadcastRelay ? '关闭' : '开启',
             onTap: _busy || _preparing
                 ? null
-                : () => setState(() => _broadcastRelay = !_broadcastRelay),
+                : () {
+                    // 中继在 Windows 上走 pnet → Npcap 的 Packet.dll。组件包
+                    // 已不带这个文件（杀软高危名单），缺它时 core 会在 relay
+                    // 初始化阶段失败。与其让用户开了之后联机整体起不来，
+                    // 不如在这里挡住并说明默认路径已经够用。
+                    if (!_broadcastRelay && !_broadcastRelayUsable) {
+                      widget.onWarn(
+                        'EasyTier 广播中继需要 Npcap 的 Packet.dll，当前组件包未包含；'
+                        '默认的「伪造 LAN 广播」已能跨机发现房主世界，无需开启这一项。',
+                      );
+                      return;
+                    }
+                    setState(() => _broadcastRelay = !_broadcastRelay);
+                  },
           ),
         ],
       ),
@@ -1205,4 +1272,34 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
       ),
     );
   }
+}
+
+/// 决定「加入房主世界」要连哪个地址。
+///
+/// - 房主连本机虚拟 IP；
+/// - 房客优先连联机中心，其次按 hostname 前缀找房主节点；
+/// - **找不到房主时返回 null，绝不回退到本机 IP** —— 那等于连自己的机器，
+///   现象是点击后一直连不上、也没有任何报错（历史 bug）。
+///
+/// 房主统一用 `scaffolding-mc-server-<端口>` 当 hostname（自家房也走这条
+/// 路径，为的是让房客能发现联机中心），所以按前缀匹配即可。
+String? resolveJoinAddress({
+  required bool isHost,
+  required String? selfIp,
+  required String? centerIp,
+  required List<EasyTierPeerInfo> peers,
+  required int gamePort,
+}) {
+  final self = (selfIp ?? '').trim();
+  if (isHost) {
+    return self.isEmpty ? null : '$self:$gamePort';
+  }
+  final center = (centerIp ?? '').trim();
+  if (center.isNotEmpty && center != self) return '$center:$gamePort';
+  for (final p in peers) {
+    if (!p.hostname.startsWith(kScaffoldingHostPrefix)) continue;
+    if (p.ipv4.isEmpty || p.ipv4 == self) continue;
+    return '${p.ipv4}:$gamePort';
+  }
+  return null;
 }
