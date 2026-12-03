@@ -5,14 +5,14 @@ import 'package:mc_localizer_flutter/ui/widgets.dart';
 
 void main() {
   group('强调色系统', () {
-    test('mcAccentFromString 解析全部方案，未知值回退草绿', () {
+    test('mcAccentFromString 解析全部方案，未知值回退强调蓝', () {
       expect(mcAccentFromString('grass'), McAccent.grass);
       expect(mcAccentFromString('blue'), McAccent.blue);
       expect(mcAccentFromString('purple'), McAccent.purple);
       expect(mcAccentFromString('orange'), McAccent.orange);
       expect(mcAccentFromString('cyan'), McAccent.cyan);
-      expect(mcAccentFromString(null), McAccent.grass);
-      expect(mcAccentFromString('nonsense'), McAccent.grass);
+      expect(mcAccentFromString(null), McAccent.blue);
+      expect(mcAccentFromString('nonsense'), McAccent.blue);
     });
 
     test('草绿为默认：forAccent grass 等于基础版', () {

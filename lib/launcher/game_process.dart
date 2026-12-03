@@ -10,6 +10,21 @@ import 'dart:io';
 
 import 'launch_plan.dart';
 
+/// 判定一行日志是否说明游戏已经真正跑起来（可进「运行中」阶段）。
+///
+/// 1.20 及以前：`[12:00:00] [main/INFO]: Setting user: Steve`
+/// 26.x 起：`2026-12-03T01:20:31.310166300Z main INFO Starting game`
+/// 老式关键词仍保留，新增对新 log4j2 直出格式的兼容。
+bool isGameStartMilestone(String line) {
+  if (line.contains('Setting user:') ||
+      line.contains('Backend library:') ||
+      line.contains('Loading Minecraft')) {
+    return true;
+  }
+  return line.contains('[main/INFO]') ||
+      RegExp(r'\bmain\s+INFO\b').hasMatch(line);
+}
+
 enum GamePhase {
   idle('未启动'),
   preparing('准备资源'),
@@ -174,11 +189,8 @@ class GameRunner {
   void _onStdoutLine(String line) {
     if (line.trim().isEmpty) return;
     _emit(line);
-    // 阶段判定：这些是 MC / 加载器日志里比较稳定的里程碑。
-    if (_phase == GamePhase.starting &&
-        (line.contains('Setting user:') ||
-            line.contains('Backend library:') ||
-            line.contains('Loading Minecraft'))) {
+    // 阶段判定：兼容旧版 `[main/INFO]` 与 MC 26.x 的 `Z main INFO` 两种日志格式。
+    if (_phase == GamePhase.starting && isGameStartMilestone(line)) {
       _setPhase(GamePhase.running);
     }
     if (_phase == GamePhase.running && !_menuLogged &&

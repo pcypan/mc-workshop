@@ -85,6 +85,8 @@ void main() {
       expect(cmd, contains(room.networkName));
       expect(cmd, contains(room.networkSecret));
       expect(cmd, contains('public.easytier.cn'));
+      // 2026-12：官方域名偶发 NXDomain，默认节点必须带陶瓦在用节点兜底。
+      expect(cmd, contains('183.66.27.22:39409'));
       expect(cmd, contains('127.0.0.1:15999'));
       // 回归：PowerShell -Command 下 -ArgumentList 必须用 @(...) 数组语法，
       // 空格分隔的多个引号串会被当成 Start-Process 的额外位置参数而启动失败。
@@ -157,6 +159,27 @@ void main() {
       expect(bad.args, isEmpty);
     });
 
+    test('UDP 广播中继开关：默认不加参数，开启时追加 flag 与 true', () {
+      final room = RoomCode.create(gamePort: 25565);
+      final off = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\et\core.exe',
+        room: room,
+        rpcPortal: '127.0.0.1:15888',
+      );
+      expect(off, isNot(contains('--enable-udp-broadcast-relay')));
+      // 回归：开关关闭时不能遗留裸的 'true' 位置参数（否则 core 以 unexpected argument 退出）。
+      expect(off, isNot(contains(", 'true'")));
+
+      final on = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\et\core.exe',
+        room: room,
+        rpcPortal: '127.0.0.1:15888',
+        enableBroadcastRelay: true,
+      );
+      expect(on, contains('--enable-udp-broadcast-relay'));
+      expect(on, contains("'--enable-udp-broadcast-relay', 'true'"));
+    });
+
     test('单引号路径转义正确（PowerShell 注入防护）', () {
       final cmd = EasyTierController.buildEasyTierLaunchCommand(
         corePath: "C:/it's/et/core.exe",
@@ -202,6 +225,18 @@ void main() {
       expect(peers[1].latMs, 3.45);
       expect(peers[2].isDirect, isFalse);
       expect(peers[2].lossRate, 0.5);
+    });
+
+    test('peer JSON 真实字段 ipv4 也能解析（2.6.4 CLI）', () {
+      const raw = '''
+[
+  {"ipv4":"10.144.144.1","hostname":"scaffolding-mc-server-13448","cost":"p2p","lat_ms":"0.39","loss_rate":"0.0%","tunnel_proto":"tcp"}
+]
+''';
+      final peers = EasyTierPeerInfo.parse(raw);
+      expect(peers.length, 1);
+      expect(peers.first.ipv4, '10.144.144.1');
+      expect(peers.first.hostname, 'scaffolding-mc-server-13448');
     });
 
     test('peer JSON 包裹在 data 字段里也能解析', () {

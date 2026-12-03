@@ -19,7 +19,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.3';
+const String kAppVersionShort = '1.7.4';
 
 class AppConfig {
   final String dataDir;
@@ -46,12 +46,12 @@ class AppConfig {
   String lastJarPath = '';
   String themeMode = 'system';
 
-  /// 强调色方案：grass（默认）/ blue / purple / orange / cyan。
-  String accentColor = 'grass';
+  /// 强调色方案：blue（默认）/ grass / purple / orange / cyan。
+  String accentColor = 'blue';
 
-  /// 界面底色方案：natural（默认）/ cool / warm / slate / eye / navy / sand / custom。
-  /// 只换中性色，不动强调色；默认沿用基础调色板，老配置外观不变。
-  String surfaceColor = 'natural';
+  /// 界面底色方案：cool（默认，冷灰）/ natural / warm / slate / eye / navy / sand / custom。
+  /// 只换中性色，不动强调色；默认冷灰底 + 强调蓝，老配置的显式值仍优先生效。
+  String surfaceColor = 'cool';
 
   /// 自定义界面底色 HEX（#RRGGBB），仅 surfaceColor=custom 时生效。
   /// 空值回退内置原色，避免非法输入导致主题构建失败。
@@ -585,8 +585,8 @@ class AppConfig {
         cfg.outputMode = savedOutputMode == 'resourcePack' ? 'resourcePack' : 'inPlace';
         cfg.lastJarPath = _str(data, 'lastJarPath');
         cfg.themeMode = _str(data, 'themeMode', 'system');
-        cfg.accentColor = _str(data, 'accentColor', 'grass');
-        cfg.surfaceColor = _str(data, 'surfaceColor', 'natural');
+        cfg.accentColor = _str(data, 'accentColor', 'blue');
+        cfg.surfaceColor = _str(data, 'surfaceColor', 'cool');
         cfg.surfaceCustomHex = _str(data, 'surfaceCustomHex');
         // 旧版 natural 是固定色号；迁移到 auto 让文字色跟随底色反相。
         final savedText = _str(data, 'textColor', 'auto');

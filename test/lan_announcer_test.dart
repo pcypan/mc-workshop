@@ -1,0 +1,115 @@
+/// 房客端 LAN 伪造广播：地址解析、包体格式、TCP 代理真实往返。
+library;
+
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/lan_announcer.dart';
+
+void main() {
+  group('parseHostPort 联机地址解析', () {
+    test('IPv4 + 端口', () {
+      final p = parseHostPort('10.144.144.1:52642');
+      expect(p, isNotNull);
+      expect(p!.host, '10.144.144.1');
+      expect(p.port, 52642);
+    });
+
+    test('主机名 + 端口 + 前后空白', () {
+      final p = parseHostPort('  scaffolding-mc-server-12345:25565  ');
+      expect(p?.host, 'scaffolding-mc-server-12345');
+      expect(p?.port, 25565);
+    });
+
+    test('非法格式返回 null', () {
+      for (final s in ['', '10.0.0.1', ':1234', '10.0.0.1:', '10.0.0.1:x', '10.0.0.1:0', '10.0.0.1:65536']) {
+        expect(parseHostPort(s), isNull, reason: s);
+      }
+    });
+  });
+
+  group('LAN 广播包体', () {
+    test('buildLanAnnouncement 生成规范格式', () {
+      expect(buildLanAnnouncement('房主世界', 52772),
+          '[MOTD]房主世界[/MOTD][AD]52772[/AD]');
+    });
+
+    test('parseLanAnnouncement 正确解出 MOTD 与端口', () {
+      final p = parseLanAnnouncement('[MOTD]778_ - 新的世界[/MOTD][AD]52772[/AD]');
+      expect(p?.motd, '778_ - 新的世界');
+      expect(p?.port, 52772);
+    });
+
+    test('前后有多余字符仍可解析（客户端宽松口径）', () {
+      final p = parseLanAnnouncement('xx[MOTD]世界[/MOTD][AD]25565[/AD]tail');
+      expect(p?.motd, '世界');
+      expect(p?.port, 25565);
+    });
+
+    test('非法包体返回 null', () {
+      for (final s in ['', '[MOTD]x[/MOTD]', '[AD]123[/AD]', '[MOTD]x[/MOTD][AD]0[/AD]']) {
+        expect(parseLanAnnouncement(s), isNull, reason: s);
+      }
+    });
+
+    test('build 与 parse 往返一致（含中文 MOTD）', () {
+      final payload = buildLanAnnouncement('模组工坊 · 房主世界', 33333);
+      final p = parseLanAnnouncement(payload);
+      expect(p?.motd, '模组工坊 · 房主世界');
+      expect(p?.port, 33333);
+    });
+  });
+
+  group('LanWorldAnnouncer TCP 代理', () {
+    test('本机端口收到连接后转发到目标服务端并双向回显', () async {
+      // 目标「房主」服务端：收到什么就回什么。
+      final host = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final received = Completer<String>();
+      host.listen((sock) {
+        sock.listen((data) {
+          sock.add(data); // echo
+          if (!received.isCompleted) received.complete(String.fromCharCodes(data));
+        });
+      });
+
+      final announcer = LanWorldAnnouncer(
+        motd: '测试世界',
+        targetHost: '127.0.0.1',
+        targetPort: host.port,
+        interval: const Duration(milliseconds: 100),
+      );
+      late int localPort;
+      try {
+        localPort = await announcer.start();
+        expect(announcer.isRunning, isTrue);
+        expect(localPort, greaterThan(0));
+        expect(announcer.localProxyPort, localPort);
+
+        final client = await Socket.connect(InternetAddress.loopbackIPv4, localPort);
+        client.add('hello'.codeUnits);
+        final echo = await client.first.timeout(const Duration(seconds: 3));
+        expect(String.fromCharCodes(echo), 'hello');
+        expect(await received.future.timeout(const Duration(seconds: 3)), 'hello');
+        client.destroy();
+      } finally {
+        await announcer.stop();
+        await host.close();
+      }
+      expect(announcer.isRunning, isFalse);
+    });
+
+    test('stop 可重复调用且清理后 isRunning=false', () async {
+      final announcer = LanWorldAnnouncer(
+        motd: 'x',
+        targetHost: '127.0.0.1',
+        targetPort: 65535,
+        interval: const Duration(milliseconds: 50),
+      );
+      await announcer.start();
+      await announcer.stop();
+      await announcer.stop();
+      expect(announcer.isRunning, isFalse);
+    });
+  });
+}

@@ -13,17 +13,56 @@ extension _LauncherLaunching on LauncherTabState {
   }
 
   /// 联机页「一键加入」：把地址注入一次性启动参数，再走正常启动流程。
-  Future<void> joinServer(String address) async {
+  ///
+  /// [viaLan] 为 true 时走 LAN 发现模式：不注入 joinAddress（启动到主菜单），
+  /// 禁用离线皮肤 agent，并提示用户在多人列表点击 LAN 世界加入。
+  /// 这是离线账号进 MC 26.x 原版 LAN 世界的唯一可行路径 —— quickPlay 直连
+  /// 写死 ServerData.Type.OTHER，正版验证失败即被断开（jar 反编译实证）。
+  Future<void> joinServer(String address, {bool viaLan = false}) async {
     if (_running) {
       widget.onWarn('游戏正在运行，先停止再加入服务器');
       return;
     }
-    _store.pendingJoinAddress = address;
+    _store.pendingJoinAddress = viaLan ? '' : address;
+    _store.pendingJoinViaLan = viaLan;
+    _store.pendingLanAddress = address;
+    if (viaLan) {
+      await _startLanAnnouncerIfNeeded(address);
+    }
+    // 一次性联机状态的清理由 _launch() 的最终轮次负责（见其 finally）。
+    // 不能在这里清：若启动途中因缺加载器自动安装而 restart，下一轮 _launch()
+    // 仍需这些状态保持 LAN 模式；提前清空会让重启那一局退回普通启动并注入 agent。
+    await _launch();
+  }
+
+  /// LAN 联机：先探测真实广播（方案1 广播中继 / 同机场景）是否可达；
+  /// 不可达时在房客本机伪造 LAN 广播并起 TCP 代理，让多人列表能看到房主世界。
+  /// 失败只记日志，不阻断启动——用户仍可手动输入地址连接。
+  Future<void> _startLanAnnouncerIfNeeded(String address) async {
+    final parsed = parseHostPort(address);
+    if (parsed == null) {
+      widget.onWarn('LAN 联机地址格式错误：$address');
+      return;
+    }
+    if (await detectReachableLanBroadcast(parsed.port)) {
+      widget.onLog('已收到房主真实 LAN 广播，跳过伪造广播');
+      return;
+    }
+    final announcer = LanWorldAnnouncer(
+      motd: 'MC模组工坊 · 房主世界',
+      targetHost: parsed.host,
+      targetPort: parsed.port,
+    );
     try {
-      await _launch();
-    } finally {
-      // 一次性参数：无论启动成功与否都清空，避免下次普通启动误联机。
-      _store.pendingJoinAddress = '';
+      final localPort = await announcer.start();
+      _lanAnnouncer = announcer;
+      widget.onLog(
+        'LAN 广播代理已启动：本机 $localPort → 房主 $address'
+        '（多人列表点「MC模组工坊 · 房主世界」加入）',
+      );
+    } catch (e) {
+      widget.onWarn('LAN 广播代理启动失败：$e');
+      await announcer.stop();
     }
   }
 
@@ -188,9 +227,16 @@ extension _LauncherLaunching on LauncherTabState {
       // 女 / 选了皮肤 / 生效皮肤带披风：必须注入，才能把 Alex / 自定义皮肤
       // 或 CAPE.url 交给游戏。
       final hasCape = effectiveSkin.capeBytes?.isNotEmpty ?? false;
-      final needsSkinInjection = gender == CharacterGender.female ||
+      // LAN 发现联机必须纯离线、不注入 agent：agent 会由 ProfileKeyFilter
+      // 塞 1 字节假签名 AA==，被原版 LAN 服务端拒绝（Invalid signature for
+      // profile public key）。跳过皮肤注入，用默认 Steve/Alex 进服。
+      final skinWouldInject = gender == CharacterGender.female ||
           skinLib.current != null ||
           hasCape;
+      final needsSkinInjection = skinWouldInject && !_store.pendingJoinViaLan;
+      if (_store.pendingJoinViaLan && skinWouldInject) {
+        widget.onWarn('LAN 联机本次使用默认皮肤（离线皮肤注入会导致被服务器拒绝）');
+      }
       if (needsSkinInjection) {
         try {
           setState(() => _prepMsg = '准备离线皮肤…');
@@ -329,6 +375,9 @@ extension _LauncherLaunching on LauncherTabState {
       widget.onLog(
         '启动 ${inst.id}（Java ${java.major}，${_store.maxMemoryMb} MB）',
       );
+      if (_store.pendingJoinViaLan) {
+        widget.onLog('LAN 联机模式：进入主菜单后，点「多人游戏」→ 局域网列表里的房主世界加入');
+      }
       final result = await _runner.launch(plan);
       // 游戏进程已退出，本地皮肤服务立即关闭，不留后台端口。
       await _skinServer?.stop();
@@ -365,7 +414,19 @@ extension _LauncherLaunching on LauncherTabState {
       await _skinServer?.stop();
       _skinServer = null;
       if (mounted) setState(() => _preparing = false);
-      if (restartLaunch) unawaited(_launch());
+      if (restartLaunch) {
+        // 缺加载器自动安装后重启：保留一次性联机参数与 LAN 广播代理，
+        // 让下一轮 _launch() 仍是 LAN 模式（不注入 agent、继续用代理）。
+        // 清理由最终轮的 finally 完成，这里绝不提前清。
+        unawaited(_launch());
+      } else {
+        // 最终退出：清空一次性联机参数与广播代理，避免下次普通启动误联机/端口占用。
+        _store.pendingJoinAddress = '';
+        _store.pendingJoinViaLan = false;
+        _store.pendingLanAddress = '';
+        await _lanAnnouncer?.stop();
+        _lanAnnouncer = null;
+      }
     }
   }
 

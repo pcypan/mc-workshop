@@ -26,6 +26,7 @@ class MultiplayerPanel extends StatefulWidget {
     this.dataDir = '',
     this.hasInstance = true,
     required this.onJoin,
+    this.onJoinLan,
     required this.onLog,
     required this.onWarn,
   });
@@ -43,6 +44,8 @@ class MultiplayerPanel extends StatefulWidget {
   final bool hasInstance;
   /// 一键加入：把地址交给启动流程，由它启动游戏。
   final void Function(String address) onJoin;
+  /// LAN 发现模式加入（启动到主菜单点 LAN 世界），仅 EasyTier 联机页用。
+  final void Function(String address)? onJoinLan;
   final void Function(String) onLog;
   final void Function(String) onWarn;
 
@@ -165,6 +168,7 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
             dataDir: widget.dataDir,
             fingerprint: _fp,
             onJoin: widget.onJoin,
+            onJoinLan: widget.onJoinLan,
             onLog: widget.onLog,
             onWarn: widget.onWarn,
           ),

@@ -27,6 +27,7 @@ class EasyTierPanel extends StatefulWidget {
     required this.dataDir,
     required this.fingerprint,
     required this.onJoin,
+    this.onJoinLan,
     required this.onLog,
     required this.onWarn,
   });
@@ -35,6 +36,9 @@ class EasyTierPanel extends StatefulWidget {
   final String dataDir;
   final MpFingerprint? fingerprint;
   final void Function(String address) onJoin;
+  /// LAN 发现模式加入（启动到主菜单，用户在多人列表点 LAN 世界）。
+  /// 未提供时回退到 onJoin。
+  final void Function(String address)? onJoinLan;
   final void Function(String) onLog;
   final void Function(String) onWarn;
 
@@ -54,6 +58,11 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   EasyTierInstallState? _install;
   bool _relayEnabled = false;
   bool _relayExpanded = false;
+  /// EasyTier 2.6.4 UDP 广播中继开关（默认关闭）。开启后 core 会把本机物理
+  /// 网卡的 UDP 广播转发给对等节点，作为工坊伪造广播之外的另一条跨机路径。
+  /// 需管理员权限（core 本就提权启动）；与伪造广播二选一，两者都开由
+  /// LanWorldAnnouncer 探测真实广播后自动让位。
+  bool _broadcastRelay = false;
   RoomCode? _room;
 
   /// 本机是房主还是房客。房主要起联机中心，房客要连联机中心。
@@ -188,7 +197,12 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
       _server!.setGamePort(port);
       final hostname = '$kScaffoldingHostPrefix$centerPort';
 
-      await _controller.start(room: room, relay: relay, hostname: hostname);
+      await _controller.start(
+        room: room,
+        relay: relay,
+        hostname: hostname,
+        enableBroadcastRelay: _broadcastRelay,
+      );
       if (!mounted) return;
       setState(() {
         _room = room;
@@ -271,7 +285,11 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     }
     setState(() => _busy = true);
     try {
-      await _controller.start(room: code, extraNodes: joinNodes);
+      await _controller.start(
+        room: code,
+        extraNodes: joinNodes,
+        enableBroadcastRelay: _broadcastRelay,
+      );
       if (!mounted) return;
       setState(() {
         _room = code;
@@ -307,10 +325,10 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
       if (!mounted) return;
       final center = ScaffoldingCenter.fromPeers(peers);
       if (center == null) {
-        if (attempts <= 5) {
-          setState(() => _scaffoldingStatus = '等待联机中心上线…（$attempts/5）');
-        }
-        if (attempts >= 10) {
+        // 备用公共节点从冷启动到建立 peer 可能要 20~30 秒，
+        // 原 10 次（20 秒）超时会把「正在连中继」误判成「房主没开世界」。
+        setState(() => _scaffoldingStatus = '等待联机中心上线…（$attempts/30）');
+        if (attempts >= 30) {
           timer.cancel();
           setState(() => _scaffoldingStatus = '未找到联机中心，请确认房主已建世界');
           widget.onWarn('联机中心发现失败：房主可能还没在游戏里「对局域网开放」');
@@ -445,7 +463,9 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     if (!_isHost && center != null) {
       final address = '${center.ipv4}:${room.gamePort}';
       widget.onLog('通过联机中心加入房主世界：$address');
-      widget.onJoin(address);
+      // LAN 发现模式：启动到主菜单，让用户在多人列表点 LAN 世界加入。
+      // quickPlay 直连写死 ServerData.Type.OTHER，离线账号会被断连。
+      (widget.onJoinLan ?? widget.onJoin)(address);
       return;
     }
     if (_isScaffolding && !_isHost) {
@@ -460,7 +480,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     }
     final address = '${node.ipv4}:${room.gamePort}';
     widget.onLog('通过虚拟局域网加入：$address');
-    widget.onJoin(address);
+    (widget.onJoinLan ?? widget.onJoin)(address);
   }
 
   Future<void> _copy(String text, String what) async {
@@ -487,6 +507,32 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
             '好友输入房间码即可在同一虚拟局域网里加入。'
             '基于开源 EasyTier，联机组件已内置安装包，首次使用无需联网下载。',
             style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.45),
+          ),
+          const SizedBox(height: 8),
+          // 联机走 LAN 发现 + 纯离线，注入离线皮肤 agent 会被原版 LAN 服务端
+          // 以 Invalid signature for profile public key 拒绝。常驻告知用户，
+          // 加入/创建时静默用默认皮肤（不弹窗打断）。
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+            decoration: BoxDecoration(
+              color: c.card2,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: c.gold.withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline, size: 14, color: c.gold),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '联机时无法使用离线皮肤和披风，将自动使用游戏默认皮肤进入'
+                    '（注入皮肤会被 LAN 服务端拒绝连接）。',
+                    style: TextStyle(fontSize: 11, color: c.gold, height: 1.45),
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           if (_preparing) _downloadProgress(c),
@@ -550,7 +596,9 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
+            _broadcastRelaySection(c),
+            const SizedBox(height: 8),
             _relaySection(c),
           ] else ...[
             const SizedBox(height: 8),
@@ -682,6 +730,38 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// UDP 广播中继开关：让 EasyTier 转发 LAN 发现广播，作为跨机发现房主世界
+  /// 的第二条路径。默认关闭（工坊已内置伪造广播兜底），高级用户可按需开启。
+  Widget _broadcastRelaySection(McColors c) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.line2),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.broadcast_on_personal, size: 14, color: c.muted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'EasyTier 广播中继${_broadcastRelay ? '（已开启）' : ''}',
+              style: TextStyle(fontSize: 11.5, color: c.text2),
+            ),
+          ),
+          smallBtn(
+            context,
+            label: _broadcastRelay ? '关闭' : '开启',
+            onTap: _busy || _preparing
+                ? null
+                : () => setState(() => _broadcastRelay = !_broadcastRelay),
+          ),
         ],
       ),
     );

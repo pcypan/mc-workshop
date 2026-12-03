@@ -1,0 +1,218 @@
+/// 房客端 LAN 世界伪造广播（跨启动器联机用）。
+///
+/// 背景：MC 的 LAN 发现协议是 UDP 组播 224.0.2.60:4445，包体格式
+/// `[MOTD]<世界名>[/MOTD][AD]<端口>[/AD]`。客户端用**数据包的源 IP** 作为
+/// 服务器地址、从 [AD] 取端口。EasyTier 默认不转发组播，所以跨机时房客
+/// 的多人列表看不到房主世界。
+///
+/// 本模块在房客本机做两件事：
+/// 1. 起一个 TCP 代理监听本机随机端口，转发到房主 EasyTier 虚拟 IP:游戏端口；
+/// 2. 每 1.5 秒向 224.0.2.60:4445 发 LAN 广播，[AD] 填**本机代理端口**。
+///
+/// 这样 MC 看到的「LAN 世界」源 IP 是本机，点击后连本机代理，代理再转给
+/// 房主。既绕开了 EasyTier 组播限制，又保留了 LAN 类型（ServerData.Type.LAN），
+/// 离线账号验证失败时服务端仍会放行。
+///
+/// 与方案1（EasyTier --enable-udp-broadcast-relay）叠加时的去重：调用方应先
+/// 用 [detectReachableLanBroadcast] 探测真实广播是否可达，可达则不启用本模块。
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+/// Minecraft LAN 发现组播地址与端口（协议固定值）。
+const String kLanMulticastAddress = '224.0.2.60';
+const int kLanMulticastPort = 4445;
+
+/// LAN 广播发包间隔。MC 原版为 1.5 秒，保持一致以免客户端条目被超时移除。
+const Duration kLanAnnounceInterval = Duration(milliseconds: 1500);
+
+/// 解析 `host:port` 形式的联机地址（IPv4 / 主机名）。格式非法时返回 null。
+/// 从右侧第一个冒号切分，避免 IPv6 歧义场景误判（当前 EasyTier 仅 IPv4）。
+({String host, int port})? parseHostPort(String address) {
+  final s = address.trim();
+  final idx = s.lastIndexOf(':');
+  if (idx <= 0 || idx == s.length - 1) return null;
+  final host = s.substring(0, idx);
+  final port = int.tryParse(s.substring(idx + 1));
+  if (port == null || port < 1 || port > 65535) return null;
+  return (host: host, port: port);
+}
+
+/// 构造 LAN 广播包体。抽成纯函数便于测试，且保证 MOTD/端口拼接口径唯一。
+String buildLanAnnouncement(String motd, int port) =>
+    '[MOTD]$motd[/MOTD][AD]$port[/AD]';
+
+/// 解析 LAN 广播包体。格式非法时返回 null。
+/// 客户端允许 MOTD 缺失或前后有多余字符，这里按同样口径宽松处理。
+({String motd, int port})? parseLanAnnouncement(String payload) {
+  final m = RegExp(r'\[MOTD\](.*?)\[/MOTD\]\s*\[AD\](\d+)\[/AD\]',
+      dotAll: true).firstMatch(payload);
+  if (m == null) return null;
+  final port = int.tryParse(m.group(2)!);
+  if (port == null || port < 1 || port > 65535) return null;
+  return (motd: m.group(1) ?? '', port: port);
+}
+
+/// 探测本机是否能收到真实 LAN 广播（方案1 广播中继生效时会有）。
+///
+/// 绑定 4445 端口监听 [timeout] 时长；若收到指向 [gamePort] 的广播包返回 true。
+/// 监听失败（端口被占等）返回 false，交给调用方启用伪造广播兜底。
+Future<bool> detectReachableLanBroadcast(
+  int gamePort, {
+  Duration timeout = const Duration(seconds: 2),
+}) async {
+  RawDatagramSocket? socket;
+  try {
+    socket = await RawDatagramSocket.bind(
+      InternetAddress.anyIPv4,
+      kLanMulticastPort,
+      reusePort: true,
+    );
+    socket.joinMulticast(InternetAddress(kLanMulticastAddress));
+    var found = false;
+    final completer = Completer<bool>();
+    final sub = socket.listen((event) {
+      if (event != RawSocketEvent.read) return;
+      final dg = socket?.receive();
+      if (dg == null) return;
+      final text = String.fromCharCodes(dg.data);
+      final parsed = parseLanAnnouncement(text);
+      if (parsed?.port == gamePort) {
+        found = true;
+        if (!completer.isCompleted) completer.complete(true);
+      }
+    });
+    final timer = Timer(timeout, () {
+      if (!completer.isCompleted) completer.complete(found);
+    });
+    try {
+      return await completer.future;
+    } finally {
+      timer.cancel();
+      await sub.cancel();
+    }
+  } catch (_) {
+    return false;
+  } finally {
+    socket?.close();
+  }
+}
+
+/// 房客端 LAN 世界广播器。用完必须 [stop]，否则本机端口与定时器会残留。
+class LanWorldAnnouncer {
+  LanWorldAnnouncer({
+    required this.motd,
+    required this.targetHost,
+    required this.targetPort,
+    this.interval = kLanAnnounceInterval,
+  });
+
+  /// 广播里显示的世界名。应能让用户认出是房主世界。
+  final String motd;
+
+  /// 房主 EasyTier 虚拟 IP（联机中心 peers 里的 IPv4）。
+  final String targetHost;
+
+  /// 房主游戏端口（Scaffolding c:server_port 查询结果）。
+  final int targetPort;
+
+  /// 发包间隔，测试可缩短。
+  final Duration interval;
+
+  RawDatagramSocket? _udp;
+  ServerSocket? _proxy;
+  Timer? _timer;
+  final List<Socket> _upstreams = [];
+
+  bool get isRunning => _proxy != null;
+
+  /// 本机 TCP 代理实际监听端口（系统分配），即广播 [AD] 里填的端口。
+  int? get localProxyPort => _proxy?.port;
+
+  /// 启动代理与广播，返回本机代理端口。
+  Future<int> start() async {
+    if (_proxy != null) return _proxy!.port;
+
+    // 1. 本机 TCP 代理：0.0.0.0:随机端口 → 房主虚拟 IP:游戏端口。
+    //    监听 0.0.0.0 是为了无论 UDP 源 IP 是 127.0.0.1 还是虚拟网卡 IP 都能接住。
+    final proxy = await ServerSocket.bind(InternetAddress.anyIPv4, 0);
+    _proxy = proxy;
+    proxy.listen(_onClient);
+
+    // 2. UDP socket：发往组播地址。源 IP 由系统路由决定，MC 会用它连接。
+    final udp = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+    _udp = udp;
+
+    final payload = utf8.encode(buildLanAnnouncement(motd, proxy.port));
+    final dest = InternetAddress(kLanMulticastAddress);
+    void emit() {
+      try {
+        udp.send(payload, dest, kLanMulticastPort);
+      } catch (_) {
+        // 偶发 UDP 发送失败不影响下一次发包。
+      }
+    }
+
+    emit(); // 立即发一包，避免等到第一个 interval 才出现在列表里。
+    _timer = Timer.periodic(interval, (_) => emit());
+    return proxy.port;
+  }
+
+  /// 每个客户端连接：建一条到房主的 TCP 上游，双向转发。
+  void _onClient(Socket client) {
+    Socket? upstream;
+    Future<void> bridge() async {
+      try {
+        upstream = await Socket.connect(targetHost, targetPort);
+        _upstreams.add(upstream!);
+      } catch (_) {
+        client.close();
+        return;
+      }
+      // 客户端 → 房主
+      final c = client.listen(
+        upstream!.add,
+        onError: (_) => upstream?.close(),
+        onDone: () => upstream?.close(),
+        cancelOnError: true,
+      );
+      // 房主 → 客户端
+      final u = upstream!.listen(
+        client.add,
+        onError: (_) => client.close(),
+        onDone: () => client.close(),
+        cancelOnError: true,
+      );
+      Future.wait([c.asFuture<void>(), u.asFuture<void>()])
+          .whenComplete(() {
+            _upstreams.remove(upstream);
+            // destroy() 幂等，重复调用安全；两端任一关闭时另一端的 listen 会 done。
+            client.destroy();
+            upstream!.destroy();
+          })
+          // 桥接任一端异常断开是常态（对方退出/网络抖动），吞掉避免未捕获异步异常。
+          .then((_) {}, onError: (Object _) {});
+    }
+
+    bridge();
+  }
+
+  /// 停止广播、代理与所有上游连接。可重复调用。
+  Future<void> stop() async {
+    _timer?.cancel();
+    _timer = null;
+    _udp?.close();
+    _udp = null;
+    final proxy = _proxy;
+    _proxy = null;
+    await proxy?.close();
+    for (final s in List<Socket>.from(_upstreams)) {
+      try {
+        s.destroy();
+      } catch (_) {}
+    }
+    _upstreams.clear();
+  }
+}

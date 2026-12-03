@@ -140,8 +140,19 @@ class MpServerStore {
 
 /// 判断某个 MC 版本是否支持 quickPlayMultiplayer 启动参数（1.20.2+，20w逐步引入）。
 /// 这里用保守判断：主版本 > 1.20 支持；1.20.x 仅在次版本 >= 2 支持。
+///
+/// 2026 起 Mojang 改用「年份.序号」命名（26.1 / 26.3 …），这类版本远比
+/// 1.20.2 新，必然支持 quickPlay。旧正则只认 `1.x`，会把 26.3 判成不支持，
+/// 回退到 `--server/--port` —— 实测 MC 26.3 收到该参数只会停在标题页，
+/// 不会自动加入服务器，联机因此永远连不上。这里显式识别年份版本号。
 bool supportsQuickPlay(String version) {
-  final m = RegExp(r'^1\.(\d+)(?:\.(\d+))?').firstMatch(version.trim());
+  final v = version.trim();
+  // 年份版本号：26.x、27.x …（与主版本 1.x 区分）。
+  final year = RegExp(r'^(\d{2,})\.').firstMatch(v);
+  if (year != null) {
+    return (int.tryParse(year.group(1) ?? '') ?? 0) >= 20;
+  }
+  final m = RegExp(r'^1\.(\d+)(?:\.(\d+))?').firstMatch(v);
   if (m == null) return false;
   final minor = int.tryParse(m.group(1) ?? '') ?? 0;
   if (minor > 20) return true;

@@ -195,6 +195,12 @@ class LauncherStore {
   /// 一次性联机地址：只在本次启动生效，不写进 launcher.json。
   /// 由「联机」页签的一键加入设置，_launch 消费后清空。
   String pendingJoinAddress = '';
+  /// 一次性 LAN 发现联机标志：为 true 时不走 quickPlay 直连（写死
+  /// ServerData.Type.OTHER，正版验证失败必断开），改为启动到主菜单让用户
+  /// 从 LAN 发现列表点击加入（Type.LAN，验证失败只 warn 继续）。
+  bool pendingJoinViaLan = false;
+  /// LAN 联机目标地址，仅用于日志/提示，不参与启动参数。
+  String pendingLanAddress = '';
   Map<String, InstanceOverride> overrides = {};
 
   /// 版本管理界面扫描到的游戏库（每个版本一行）。

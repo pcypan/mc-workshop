@@ -1,9 +1,9 @@
 {
-  "version": "1.7.3",
+  "version": "1.7.4",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.3：版本隔离对齐 PCL，只看版本能否装 Mod / 是否正式版，新装的 Forge / Fabric 也能正确隔离；游戏根统一到安装目录自带的 .minecraft，原版装 .minecraft/versions、整合包装 .minecraft/installed。升级启动时自动把旧 versions、installed 并入新根，同卷瞬时搬迁、同名跳过不覆盖、搬空删壳，搬完立刻重新登记回版本管理。实例主标题改取版本文件夹名（PCL 的 McInstance.Name 口径），同一套 Forge 1.20.1 装两份不再重名；存档页与 Mod 体检同步按隔离档位解析目录。全量 1828 项测试通过。",
-  "sha256": "39e8486e9cd8d57d520b72de11931a0215ed2ee6dd228bc787c03254637e78c2",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.3/MCWorkshop_Setup_v1.7.3.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.3/MCWorkshop_Setup_v1.7.3.exe"
+  "notes": "v1.7.4：跨启动器 LAN 联机升级，可与陶瓦（Terracotta）等启动器的 26.x 原版世界互通。一键联机改用 LAN 发现模式，联机时自动关闭离线皮肤注入以规避原版服务端拒绝；房客端新增本机 LAN 广播代理，即使 EasyTier 不转发组播也能在多人列表看到房主世界；新增「EasyTier 广播中继」可选开关。修复 MC 26.x 官方版本的 log4j 配置路径与单人启动参数问题。版本管理改用 PCL 实例边界，整合包内多版本不再显示成同名重复；启动器标识写真实版本、崩溃分析纳入 JVM 现场、自动回收过期 natives、内存按模组数推荐、联机模组清单比对。新安装默认外观改为冷灰底色 + 强调蓝（老用户配色不变）。全量 1877 项测试通过。",
+  "sha256": "ce5b100c008fe53ce7d46d0eb13f8c7ad021488abfb37b11c0f8aa23bff0f0ed",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.4/MCWorkshop_Setup_v1.7.4.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.4/MCWorkshop_Setup_v1.7.4.exe"
 }

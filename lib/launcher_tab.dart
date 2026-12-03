@@ -16,6 +16,8 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/app_config.dart';
+import 'core/lan_announcer.dart'
+    show LanWorldAnnouncer, parseHostPort, detectReachableLanBroadcast;
 import 'core/game_instance_pack.dart'
     show InstancePackOptions, exportFullInstancePack, exportGameInstancePack;
 import 'core/mod_names.dart'
@@ -142,6 +144,8 @@ class LauncherTabState extends State<LauncherTab> {
   final GameRunner _runner = GameRunner();
   /// 离线皮肤：启动期间持有本地 Yggdrasil 服务，游戏退出后关闭。
   LocalYggdrasilServer? _skinServer;
+  /// LAN 联机：房客端伪造广播 + 本机 TCP 代理，游戏退出后关闭。
+  LanWorldAnnouncer? _lanAnnouncer;
   /// 多开会话注册表：管理主 runner 之外的额外游戏实例。
   final GameSessionRegistry _sessions = GameSessionRegistry();
   List<GameSessionView> _sessionViews = const [];

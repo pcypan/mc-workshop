@@ -77,6 +77,16 @@ void main() {
       expect(supportsQuickPlay('24w10a'), isFalse);
     });
 
+    test('2026 年份版本号（26.x+）支持 quickPlay，避免回退 server/port 停标题页', () {
+      expect(supportsQuickPlay('26.3'), isTrue);
+      expect(supportsQuickPlay('26.1.1'), isTrue);
+      expect(supportsQuickPlay('27.0'), isTrue);
+      expect(
+        joinGameArgs('10.0.0.1:52642', '26.3'),
+        ['--quickPlayMultiplayer', '10.0.0.1:52642'],
+      );
+    });
+
     test('新版本用 quickPlayMultiplayer，老版本回退 server/port', () {
       expect(
         joinGameArgs('mc.example.com:25565', '1.21.1'),
@@ -188,6 +198,28 @@ void main() {
         File(st.path).readAsStringSync(),
       ) as Map<String, dynamic>;
       expect(raw.containsKey('pendingJoinAddress'), isFalse);
+    });
+
+    test('LAN 发现联机标志不写 json，也不注入 joinAddress', () {
+      final tmp = Directory.systemTemp.createTempSync('mp_store_lan');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final st = LauncherStore.load(tmp.path);
+      // joinServer(viaLan: true) 的语义：地址只用于提示，不进启动参数。
+      st.pendingJoinViaLan = true;
+      st.pendingLanAddress = '10.144.144.1:52642';
+      final settings = st.toSettings('v', 'java');
+      expect(settings.joinAddress, isEmpty);
+      expect(settings.disableProfileKey, isFalse);
+      st.save();
+      final raw = jsonDecode(
+        File(st.path).readAsStringSync(),
+      ) as Map<String, dynamic>;
+      expect(raw.containsKey('pendingJoinViaLan'), isFalse);
+      expect(raw.containsKey('pendingLanAddress'), isFalse);
     });
   });
 

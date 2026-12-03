@@ -58,6 +58,11 @@ void main() {
     expect(find.text('创建房间'), findsOneWidget);
     expect(find.text('加入房间'), findsOneWidget);
     expect(find.textContaining('组件未就绪'), findsOneWidget);
+    // 联机页常驻告知：离线皮肤/披风不可用，静默用默认皮肤（不弹窗）。
+    expect(find.textContaining('无法使用离线皮肤和披风'), findsOneWidget);
+    // UDP 广播中继开关默认存在且为关闭态。
+    expect(find.textContaining('EasyTier 广播中继'), findsOneWidget);
+    expect(find.text('开启'), findsNWidgets(2)); // 广播中继 + 共享中继
     expect(tester.takeException(), isNull);
   });
 
@@ -97,8 +102,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('共享中继节点'), findsOneWidget);
-    expect(find.text('开启'), findsOneWidget);
-    await tester.tap(find.text('开启'));
+    // 两个开关：广播中继在前、共享中继在后。这里操作共享中继的那个。
+    expect(find.text('开启'), findsNWidgets(2));
+    await tester.tap(find.text('开启').last);
     await tester.pumpAndSettle();
 
     expect(find.text('关闭'), findsOneWidget);

@@ -3,13 +3,28 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mc_localizer_flutter/core/app_config.dart';
+import 'package:mc_localizer_flutter/ui/theme.dart';
 
 void main() {
-  test('AppConfig 新配色字段默认值：底色 natural / 正文 auto', () {
+  test('AppConfig 新配色字段默认值：底色 cool 冷灰 / 强调蓝 / 正文 auto', () {
     final cfg = AppConfig(dataDir: 'D:/tmp');
-    expect(cfg.surfaceColor, 'natural');
+    expect(cfg.accentColor, 'blue');
+    expect(cfg.surfaceColor, 'cool');
     expect(cfg.surfaceCustomHex, '');
     expect(cfg.textColor, 'auto');
+  });
+
+  test('全新安装（无 config.json）：加载后即为冷灰底 + 强调蓝', () async {
+    final dir = await Directory.systemTemp.createTemp('mc_appearance_fresh');
+    addTearDown(() => dir.delete(recursive: true));
+
+    // 全新目录：不写任何 config.json，模拟首次安装启动。
+    final cfg = AppConfig.loadFrom(dir.path);
+    expect(cfg.accentColor, 'blue');
+    expect(cfg.surfaceColor, 'cool');
+    // 默认值经解析函数落到主题枚举，确认不是停留在字符串层。
+    expect(mcAccentFromString(cfg.accentColor), McAccent.blue);
+    expect(mcSurfaceToneFromString(cfg.surfaceColor), McSurfaceTone.cool);
   });
 
   test('配色字段随配置落盘并能读回', () async {
@@ -27,15 +42,28 @@ void main() {
     expect(reloaded.textColor, 'violet');
   });
 
-  test('老配置缺少新字段时回退 natural / auto', () async {
+  test('老配置缺少新字段时回退 cool 冷灰 / auto', () async {
     final dir = await Directory.systemTemp.createTemp('mc_appearance_legacy');
     addTearDown(() => dir.delete(recursive: true));
     final path = '${dir.path}${Platform.pathSeparator}config.json';
-    await File(path).writeAsString('{"themeMode":"dark","accentColor":"blue"}');
+    await File(path).writeAsString('{"themeMode":"dark"}');
 
     final cfg = AppConfig.loadFrom(dir.path);
-    expect(cfg.surfaceColor, 'natural');
+    expect(cfg.accentColor, 'blue');
+    expect(cfg.surfaceColor, 'cool');
     expect(cfg.textColor, 'auto');
+  });
+
+  test('老配置显式 grass / natural 仍原样保留（零外观变化）', () async {
+    final dir = await Directory.systemTemp.createTemp('mc_appearance_old_explicit');
+    addTearDown(() => dir.delete(recursive: true));
+    final path = '${dir.path}${Platform.pathSeparator}config.json';
+    await File(path).writeAsString(
+        '{"accentColor":"grass","surfaceColor":"natural"}');
+
+    final cfg = AppConfig.loadFrom(dir.path);
+    expect(cfg.accentColor, 'grass');
+    expect(cfg.surfaceColor, 'natural');
   });
 
   test('老配置里显式的 natural 文字色迁移到 auto', () async {

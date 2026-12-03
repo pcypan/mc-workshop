@@ -36,6 +36,24 @@ void main() {
     test('空列表原样返回', () {
       expect(dedupArgs(const []), isEmpty);
     });
+
+    test('认证参数值相同也不去重（离线 uuid == accessToken，MC 26.x 否则 Invalid session）', () {
+      const token = '5627dd98e6be3c21b8a8e92344183641';
+      final r = dedupArgs([
+        '--username', 'Steve',
+        '--uuid', token,
+        '--accessToken', token,
+        '--clientId', '',
+        '--xuid', '0',
+      ]);
+      expect(r, [
+        '--username', 'Steve',
+        '--uuid', token,
+        '--accessToken', token,
+        '--clientId', '',
+        '--xuid', '0',
+      ]);
+    });
   });
 
   group('Java 推荐叠加特征', () {

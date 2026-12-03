@@ -4,26 +4,28 @@ library;
 
 import 'package:flutter/material.dart';
 
-/// 强调色方案：草绿（默认）之外提供蓝 / 紫 / 橙 / 青，参考 HMCL 的主题自定义。
+/// 强调色方案：蓝（默认）/ 草绿 / 紫 / 橙 / 青，参考 HMCL 的主题自定义。
 /// 只替换主色系（grass / grassDeep / grassSoft / onGrass / diamond），
 /// 中性色（页面 / 卡片 / 文字 / 边框）保持两套亮度原样，保证对比度稳定。
 enum McAccent { grass, blue, purple, orange, cyan }
 
 McAccent mcAccentFromString(String? v) => switch (v) {
-  'blue' => McAccent.blue,
+  'grass' => McAccent.grass,
   'purple' => McAccent.purple,
   'orange' => McAccent.orange,
   'cyan' => McAccent.cyan,
-  _ => McAccent.grass,
+  // 缺省/未知值回退到新默认强调蓝（显式 'grass' 仍可解析，老配置零变化）。
+  _ => McAccent.blue,
 };
 
 /// 界面底色方案：只替换中性色（页面 / 外壳 / 栏 / 卡片 / 边框），不动强调色。
-/// natural 为默认，沿用基础调色板，老配置外观零变化。
+/// cool（冷灰）为默认；natural 沿用基础调色板，老配置的显式值仍零变化。
 /// eye（护眼豆绿）/ navy（静谧蓝）/ sand（暖沙）为新增色彩方案；
 /// custom 由 [AppConfig.surfaceCustomHex] 提供的 HEX 派生，设置页在色块末尾输入。
 enum McSurfaceTone { natural, cool, warm, slate, eye, navy, sand, custom }
 
 McSurfaceTone mcSurfaceToneFromString(String? v) => switch (v) {
+  'natural' => McSurfaceTone.natural,
   'cool' => McSurfaceTone.cool,
   'warm' => McSurfaceTone.warm,
   'slate' => McSurfaceTone.slate,
@@ -31,7 +33,8 @@ McSurfaceTone mcSurfaceToneFromString(String? v) => switch (v) {
   'navy' => McSurfaceTone.navy,
   'sand' => McSurfaceTone.sand,
   'custom' => McSurfaceTone.custom,
-  _ => McSurfaceTone.natural,
+  // 缺省/未知值回退到新默认冷灰（显式 'natural' 仍可解析，老配置零变化）。
+  _ => McSurfaceTone.cool,
 };
 
 /// 正文色方案：auto（默认，色号随当前界面底色逐通道反相）+

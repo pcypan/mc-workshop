@@ -35,11 +35,18 @@ const List<String> kEasyTierDownloadUrls = [
       'v$kEasyTierVersion/easytier-windows-x86_64-v$kEasyTierVersion.zip',
 ];
 
-/// 官方公共节点。P2P 打洞失败时靠它中继。
+/// 公共节点。P2P 打洞失败时靠它中继。
+///
+/// 第一组是 EasyTier 官方共享节点；2026-12 实测 `public.easytier.cn`
+/// 在本机 DNS 返回 NXDomain，导致通用房间码加入后看不到房主与联机中心。
+/// 第二个是陶瓦 / PCL Proto 当前实际使用的公共服务器（PublicServer_Zkitefly-Easytier），
+/// 实测加入后可发现 `scaffolding-mc-server-*` 联机中心。保留官方节点优先，
+/// 同时把该节点作为兜底，避免跨启动器联机因单个域名故障整体失效。
 /// 允许用户在 UI 里换成自选节点（多写几个 -p 参数）。
 const List<String> kEasyTierDefaultNodes = [
   'tcp://public.easytier.cn:11010',
   'udp://public.easytier.cn:11010',
+  'tcp://183.66.27.22:39409',
 ];
 
 /// 使用需要的二进制文件名。web 版两个 exe 不需要，跳过以省磁盘。
@@ -502,15 +509,28 @@ class EasyTierPeerInfo {
         ? data
         : (data is Map ? (data['peers'] ?? data['data']) : null);
     if (list is! List) return const [];
+    // 2.6.4 CLI 把 lat_ms / loss_rate 输出成字符串（如 "0.39" / "0.0%"），
+    // 老版本用数字；两种都要能吃，否则解析整个 peer 列表会抛类型错误。
+    double metric(Object? value) {
+      if (value is num) return value.toDouble();
+      if (value is String) {
+        return double.tryParse(value.replaceAll('%', '').trim()) ?? 0;
+      }
+      return 0;
+    }
+
     final out = <EasyTierPeerInfo>[];
     for (final item in list) {
       if (item is! Map<String, dynamic>) continue;
+      // easytier-cli 2.6.4 的 peer JSON 用 `ipv4`；旧版/部分封装用 `ipv4_addr`。
+      // 只认后者会让 Scaffolding 联机中心永远发现不了。
+      final ipv4 = (item['ipv4'] ?? item['ipv4_addr'])?.toString() ?? '';
       out.add(EasyTierPeerInfo(
-        ipv4: item['ipv4_addr']?.toString() ?? '',
+        ipv4: ipv4,
         hostname: item['hostname']?.toString() ?? '',
         path: item['cost']?.toString() ?? '',
-        latMs: (item['lat_ms'] as num?)?.toDouble() ?? 0,
-        lossRate: (item['loss_rate'] as num?)?.toDouble() ?? 0,
+        latMs: metric(item['lat_ms']),
+        lossRate: metric(item['loss_rate']),
         protocol: item['tunnel_proto']?.toString() ?? '',
       ));
     }
@@ -548,6 +568,10 @@ class EasyTierController {
   /// [relay] 房主的中继贡献配置；开启后本机同时对外监听，可被其他节点接入。
   /// [hostname] EasyTier 节点名，默认 mc-workshop；开通用房时传
   /// `scaffolding-mc-server-{port}` 让 Scaffolding 客户端能发现联机中心。
+  /// [enableBroadcastRelay] 开启 EasyTier 2.6.4 的 UDP 广播中继（仅 Windows，
+  /// 需管理员权限，core 本就提权启动）——把本机物理网卡的 UDP 广播转发给
+  /// 对等节点，帮助 MC 跨机发现 LAN 世界。默认关闭，与工坊的伪造广播二选一；
+  /// 两者都开时工坊会探测真实广播并让位。
   static String buildEasyTierLaunchCommand({
     required String corePath,
     required RoomCode room,
@@ -555,6 +579,7 @@ class EasyTierController {
     List<String>? extraNodes,
     EasyTierRelayConfig? relay,
     String hostname = 'mc-workshop',
+    bool enableBroadcastRelay = false,
   }) {
     final nodes = extraNodes ?? room.nodes;
     final args = <String>[
@@ -565,6 +590,7 @@ class EasyTierController {
       '-m', hostname,
       for (final node in nodes) ...['-p', node],
       if (relay != null) ...relay.args,
+      if (enableBroadcastRelay) ...['--enable-udp-broadcast-relay', 'true'],
     ];
     final quotedExe = _psQuote(corePath);
     // 必须用数组语法 @(...)：若写成 `-ArgumentList '-d' '--network-name' ...`，
@@ -588,6 +614,7 @@ class EasyTierController {
     List<String>? extraNodes,
     EasyTierRelayConfig? relay,
     String hostname = 'mc-workshop',
+    bool enableBroadcastRelay = false,
   }) async {
     if (_rpcPortal != null) return _rpcPortal!;
     final state = repo.inspect();
@@ -602,6 +629,7 @@ class EasyTierController {
       extraNodes: extraNodes,
       relay: relay,
       hostname: hostname,
+      enableBroadcastRelay: enableBroadcastRelay,
     );
     final result = await Process.run('powershell', [
       '-NoProfile',

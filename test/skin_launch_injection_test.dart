@@ -27,6 +27,14 @@ void main() {
             '\${auth_player_name}',
             '--userType',
             '\${user_type}',
+            '--uuid',
+            '\${auth_uuid}',
+            '--accessToken',
+            '\${auth_access_token}',
+            '--clientId',
+            '\${clientid}',
+            '--xuid',
+            '\${auth_xuid}',
           ],
         },
       }),
@@ -35,13 +43,19 @@ void main() {
 
   tearDown(() => tmp.deleteSync(recursive: true));
 
-  LaunchPlan build({String jar = '', String api = ''}) => buildLaunchPlan(
+  LaunchPlan build({
+    String jar = '',
+    String api = '',
+    String joinAddress = '',
+  }) =>
+      buildLaunchPlan(
         LaunchSettings(
           minecraftDir: tmp.path,
           versionId: id,
           javaPath: 'java',
           skinJarPath: jar,
           skinApiRoot: api,
+          joinAddress: joinAddress,
         ),
         checkFiles: false,
       );
@@ -86,5 +100,67 @@ void main() {
     final i = plan.gameArgs.indexOf('--userType');
     expect(i, greaterThanOrEqualTo(0));
     expect(plan.gameArgs[i + 1], 'legacy');
+  });
+
+  test('联机时不注入 agent（纯离线走 LAN 发现的唯一成功组合）', () {
+    final plan = build(
+      jar: r'C:\data\authlib.jar',
+      api: 'http://127.0.0.1:12345',
+      joinAddress: '10.144.144.1:52642',
+    );
+    // 实机验证（13:14）：唯一成功组合是「LAN 发现路径 + 不注入 agent」。
+    // agent 会由 ProfileKeyFilter 塞 1 字节假签名 AA==，被原版 LAN 服务端
+    // 用硬编码 Mojang 公钥拒绝（Invalid signature for profile public key）；
+    // profileKey=disabled 开关实测也挡不住该假签名。故联机一律禁 agent。
+    expect(plan.jvmArgs.any((a) => a.startsWith('-javaagent:')), isFalse);
+    expect(plan.jvmArgs.any((a) => a.contains('profileKey')), isFalse);
+    expect(plan.warnings.any((w) => w.contains('关闭离线皮肤注入')), isTrue);
+    // session 合法性仍由 32 位 hex token 保证。
+    final at = plan.gameArgs.indexOf('--accessToken');
+    expect(plan.gameArgs[at + 1], matches(RegExp(r'^[0-9a-f]{32}$')));
+  });
+
+  test('disableProfileKey 开关单独置位时同样禁用 agent（LAN 发现模式）', () {
+    final plan = buildLaunchPlan(
+      LaunchSettings(
+        minecraftDir: tmp.path,
+        versionId: id,
+        javaPath: 'java',
+        skinJarPath: r'C:\data\authlib.jar',
+        skinApiRoot: 'http://127.0.0.1:12345',
+        disableProfileKey: true,
+      ),
+      checkFiles: false,
+    );
+    expect(plan.jvmArgs.any((a) => a.startsWith('-javaagent:')), isFalse);
+    expect(plan.warnings.any((w) => w.contains('关闭离线皮肤注入')), isTrue);
+  });
+
+  test('单人启动时正常注入 agent 换肤', () {
+    final plan = build(jar: r'C:\data\authlib.jar', api: 'http://127.0.0.1:12345');
+    expect(plan.jvmArgs.any((a) => a.startsWith('-javaagent:')), isTrue);
+    expect(plan.jvmArgs.any((a) => a.contains('profileKey')), isFalse);
+  });
+
+  test('离线认证参数无连字符 token + xuid=0，且 accessToken 值不被去重误删', () {
+    final plan = build();
+    final g = plan.gameArgs;
+
+    String val(String flag) {
+      final i = g.indexOf(flag);
+      return i >= 0 && i + 1 < g.length ? g[i + 1] : '';
+    }
+
+    final uuid = val('--uuid');
+    final token = val('--accessToken');
+    // uuid / token 都是无连字符 32 位 hex（MC 26.x session 校验要求）。
+    expect(uuid, matches(RegExp(r'^[0-9a-f]{32}$')));
+    expect(token, uuid);
+    // accessToken 的值必须真的存在，不能被 dedupArgs 当成与 uuid 重复而删掉。
+    // 若被删，g 里会出现 --accessToken 紧跟 --clientId 的错位。
+    final at = g.indexOf('--accessToken');
+    expect(g[at + 1], isNot('--clientId'));
+    // 离线 xuid 必须是非空 '0'，否则 --xuid 后参数整体左移导致 Invalid session。
+    expect(val('--xuid'), '0');
   });
 }

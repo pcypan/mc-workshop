@@ -49,6 +49,10 @@ class LaunchSettings {
   final OsContext os;
   /// 一键加入的服务器地址（host[:port]）。非空时追加 quickPlay / server 参数。
   final String joinAddress;
+  /// 禁用 authlib-injector 的消息签名密钥对（profileKey=disabled）。
+  /// LAN 发现联机路径用：不发 1 字节假签名，避免被原版 LAN 服务端拒绝。
+  /// 默认 false；joinAddress 非空时自动视为 true。
+  final bool disableProfileKey;
   /// 实际使用的 Java 主版本，用于自动 GC / Log4j 参数决策。0 = 未知。
   final int javaMajor;
   /// natives 解压目录的会话后缀：多开时不同会话写不同目录，避免并发覆盖。
@@ -84,6 +88,7 @@ class LaunchSettings {
     this.demo = false,
     this.os = OsContext.windows,
     this.joinAddress = '',
+    this.disableProfileKey = false,
   });
 }
 
@@ -193,11 +198,26 @@ List<String> dedupArgs(
 }) {
   final seen = <String>{};
   final out = <String>[];
+  // 认证参数的值常相同（离线 uuid == accessToken == 32 位 hex），但它们位于
+  // 不同 flag 之后、语义完全不同。只对这些 flag 的「紧随值」跳过去重，
+  // 否则 --uuid x --accessToken x 的第二个 x 会被删，造成参数错位
+  // （--accessToken 后直接跟 --clientId，MC 26.x 报 Invalid session）。
+  const valueFlags = {'--uuid', '--accessToken'};
+  var keepNextValue = false;
   for (final a in args) {
-    // 提取 flag 名（以空格分隔的第一段）用于「保留全部」判断。
+    if (keepNextValue) {
+      out.add(a);
+      keepNextValue = false;
+      continue;
+    }
     final flag = a.trimLeft().split(RegExp(r'\s+')).first;
     if (keepAll.contains(flag)) {
       out.add(a);
+      continue;
+    }
+    if (valueFlags.contains(flag)) {
+      out.add(a);
+      keepNextValue = true;
       continue;
     }
     if (seen.add(a)) out.add(a);
@@ -235,7 +255,11 @@ LaunchPlan buildLaunchPlan(
   final features = <String, bool>{
     'is_demo_user': s.demo,
     'has_custom_resolution': s.width > 0 && s.height > 0,
-    'has_quick_plays_support': quickPlayOk,
+    // MC 26.x 版本 json 的 `--quickPlayPath` 挂在 has_quick_plays_support 上。
+    // 若单人启动也置 true，quickPlayPath 展开成空串 → 孤儿参数 `--quickPlayPath`
+    // 无值 → joptsimple 报 "Option quickPlayPath requires an argument" 直接退出。
+    // 只有真正要 quickPlay 进服时才开启该 feature。
+    'has_quick_plays_support': joining && quickPlayOk,
     'is_quick_play_singleplayer': false,
     'is_quick_play_multiplayer': joining && quickPlayOk,
     'is_quick_play_realms': false,
@@ -308,14 +332,48 @@ LaunchPlan buildLaunchPlan(
   //   根本不请求纹理，皮肤永远是默认 Steve/Alex（agent 日志一切正常但仍不生效）。
   // - 不注入时保持 `legacy`：纯离线账号不触发任何正版会话校验。
   // 官方规范：https://yushijinhun.github.io/authlib-injector/zh/启动器技术规范.html
-  final skinInjected = s.skinJarPath.isNotEmpty && s.skinApiRoot.isNotEmpty;
+  //
+  // 一键联机（MC 1.19+）必须「关闭」离线皮肤注入，这是陶瓦 / HMCL 的标准做法：
+  // - burntnt 的协议分析（2025-11）指出 `Invalid signature for profile public key`
+  //   需 6 个条件同时满足，其中 #1 是房客注入了 authlib-injector、#2 是拿到了
+  //   authlib-injector 塞的 1 字节假签名 `AA==`、#3 是标准离线 UUID、#4 是经
+  //   联机大厅绕过正版验证、#5 房主开 LAN。陶瓦客户端本身纯离线不注入 agent，
+  //   条件 #1 不满足，客户端不发签名、服务端跳过校验，所以能进服；HMCL 开了
+  //   离线换肤注入 agent 才会中招。
+  // - 我们联机时若注入 agent，等于自己制造条件 #1；房主开的是原版 LAN 世界
+  //   （服务端没装 agent，用 jar 内硬编码 Mojang 公钥验签），1 字节签名必被判
+  //   `Bad signature length: got 1 but was expecting 512` 并踢出。
+  // - 实机验证（13:14）：唯一成功组合是「LAN 发现路径 + 不注入 agent」。
+  //   服务端记录 Steve logged in + joined，无 Invalid signature。
+  //   失败组合（均已实测）：quickPlay 直连有无 agent 都失败；LAN 发现 +
+  //   agent + profileKey=disabled 仍被踢（ProfileKeyFilter 的 AA== 假签名
+  //   不受 profileKey 开关控制）。故联机一律不注入 agent。
+  // - MC 26.3 字节码佐证：QuickPlay 写死 ServerData.Type.OTHER（验证失败即断）；
+  //   只有多人列表 LAN 发现构造 Type.LAN（验证失败只 warn 继续）。因此联机
+  //   必须走 LAN 发现 + 用户点击，不能用 quickPlay 直连。
+  // 依据：burningtnt gist + MC 26.3 jar javap -c 反编译 + 实机 harness。
+  final skinConfigured = s.skinJarPath.isNotEmpty && s.skinApiRoot.isNotEmpty;
+  // 联机（含 LAN 发现模式）不注入 agent：纯离线客户端不发 profile key 签名。
+  final joiningLan = joining || s.disableProfileKey;
+  final skinInjected = skinConfigured && !joiningLan;
+  if (skinConfigured && joiningLan) {
+    warnings.add('联机时已关闭离线皮肤注入（避免 profile public key 签名被服务端拒绝）');
+  }
   final vars = <String, String>{
     'auth_player_name': s.username,
-    'auth_uuid': uuid,
-    'auth_access_token': '0',
+    // MC 26.x 的 session 校验要求 --uuid / --accessToken 都是无连字符 32 位 hex。
+    // 陶瓦 / HMCL / PCL CE 离线登录都用这一格式；带连字符的标准 UUID 会在
+    // quickPlay 自动进服时被判 `Invalid session`。
+    'auth_uuid': uuid.replaceAll('-', ''),
+    'auth_access_token': uuid.replaceAll('-', ''),
     'auth_session': '-',
     'clientid': '',
-    'auth_xuid': '',
+    // XUID 必须是非空占位值：模板 `--xuid ${auth_xuid}` 展开成空时，
+    // 空参数会被 Process.start 丢弃，导致后续参数整体左移一位——
+    // `--xuid --versionType release` 里 MC 把 `--versionType` 当成 xuid，
+    // `release` 变孤儿参数，登录阶段报 `Invalid session`（MC 26.x 必现）。
+    // 陶瓦 / HMCL / PCL CE 的离线登录都传 '0'。
+    'auth_xuid': '0',
     'user_type': skinInjected ? 'mojang' : 'legacy',
     'user_properties': '{}',
     'version_name': meta.id.isEmpty ? s.versionId : meta.id,
@@ -328,6 +386,12 @@ LaunchPlan buildLaunchPlan(
     'library_directory': libraryDir,
     'classpath': classpath.join(';'),
     'classpath_separator': ';',
+    // 官方版本 json 的 logging.client.argument 用 ${path} 指向 log4j 配置文件，
+    // 缺失时 subst 会替换成空串 → -Dlog4j.configurationFile= 空路径 → 满屏
+    // "Cannot locate file" / "Reconfiguration failed"，日志系统失效、游戏卡初始化。
+    // 与官方 launcher 一致，指向 assets/log_configs/<file.id>。
+    'path': '$assetsDir${Platform.pathSeparator}log_configs${Platform.pathSeparator}'
+        '${meta.loggingClient?['file']?['id'] ?? 'client-1.21.2.xml'}',
     'launcher_name': kLauncherDisplayName,
     'launcher_version': launcherVersion,
     'resolution_width': '${s.width}',
@@ -392,7 +456,10 @@ LaunchPlan buildLaunchPlan(
   // 下会把每个含空格的参数整体加引号传给 CreateProcess；参数里再内嵌一层引号会被
   // JVM 当成路径字符的一部分，报 "Error opening zip file or JAR manifest missing"
   // （路径带引号）→ agent 加载失败 → VM 初始化失败 → 游戏崩溃。直接传原始路径即可。
-  if (s.skinJarPath.isNotEmpty && s.skinApiRoot.isNotEmpty) {
+  if (skinInjected) {
+    // 联机时 skinInjected 已为 false（见上文 joiningLan），不会走到这里。
+    // profileKey=disabled 开关实测无效（ProfileKeyFilter 的 AA== 假签名不受
+    // 它控制），且联机根本不注入 agent，故不再添加该参数。
     jvm.insertAll(0, [
       '-javaagent:${s.skinJarPath}=${s.skinApiRoot}',
       '-Dauthlibinjector.side=client',

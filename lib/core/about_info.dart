@@ -40,6 +40,17 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.4',
+    date: '2026-12-03',
+    notes:
+        '跨启动器联机升级：一键联机改用 LAN 发现模式，可与陶瓦（Terracotta）等启动器的 26.x 原版世界互通，'
+        '联机时自动关闭离线皮肤注入以规避原版服务端拒绝（联机页常驻提示）。'
+        '房客端新增本机 LAN 广播代理，即使 EasyTier 不转发组播也能在多人列表看到房主世界；'
+        '新增「EasyTier 广播中继」可选开关（建房/加房前设置，需管理员权限）。'
+        '修复 MC 26.x 官方版本的 log4j 配置路径与单人启动参数问题。'
+        '新安装默认外观改为冷灰底色 + 强调蓝（老用户配色不变）。',
+  ),
+  ChangeEntry(
     version: '1.7.3',
     date: '2026-12-03',
     notes:

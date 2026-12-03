@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mc_localizer_flutter/launcher/game_process.dart';
 import 'package:mc_localizer_flutter/launcher/game_scanner.dart';
 import 'package:mc_localizer_flutter/launcher/instance.dart';
 import 'package:mc_localizer_flutter/launcher/java_runtime.dart';
@@ -318,6 +319,18 @@ void main() {
       expect(recommendedJavaMajor('1.20.4'), 17);
       expect(recommendedJavaMajor('1.20.6'), 21);
       expect(recommendedJavaMajor('1.21.1'), 21);
+      // 年份命名版本（26.x 起）要 Java 25，不能落到 21。
+      expect(recommendedJavaMajor('26.1.1'), 25);
+      expect(recommendedJavaMajor('26.3'), 25);
+    });
+
+    test('MC 26.x 的 log4j2 直出日志也能推进到运行阶段', () {
+      // 26.3 实测日志：不再输出 Setting user: / Backend library: 这些老关键词。
+      expect(isGameStartMilestone('2026-12-03T01:20:31.310166300Z main INFO Starting game'), isTrue);
+      expect(isGameStartMilestone('[12:00:00] [main/INFO]: Setting user: Steve'), isTrue);
+      expect(isGameStartMilestone('Loading Minecraft'), isTrue);
+      expect(isGameStartMilestone('2026-12-03T01:20:40Z Download-2 ERROR Failed to fetch'), isFalse);
+      expect(isGameStartMilestone(''), isFalse);
     });
 
     test('优先精确大版本，其次更大版本中最小的', () {

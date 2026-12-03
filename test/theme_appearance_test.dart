@@ -5,8 +5,8 @@ import 'package:mc_localizer_flutter/ui/theme.dart';
 void main() {
   group('界面底色 / 正文色', () {
     test('字符串解析：未知值回退默认，合法值逐项命中', () {
-      expect(mcSurfaceToneFromString(null), McSurfaceTone.natural);
-      expect(mcSurfaceToneFromString('nonsense'), McSurfaceTone.natural);
+      expect(mcSurfaceToneFromString(null), McSurfaceTone.cool);
+      expect(mcSurfaceToneFromString('nonsense'), McSurfaceTone.cool);
       expect(mcSurfaceToneFromString('natural'), McSurfaceTone.natural);
       expect(mcSurfaceToneFromString('cool'), McSurfaceTone.cool);
       expect(mcSurfaceToneFromString('warm'), McSurfaceTone.warm);

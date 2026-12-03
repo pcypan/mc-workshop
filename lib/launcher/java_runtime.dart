@@ -124,6 +124,8 @@ int recommendedJavaMajor(String mcVersion) {
   final major = int.tryParse(m.group(1)!) ?? 1;
   final minor = int.tryParse(m.group(2)!) ?? 0;
   final patch = int.tryParse(m.group(3) ?? '0') ?? 0;
+  // 2026 起 MC 改用年份.序号 命名（26.1、26.3…），这几个版本统一要 Java 25。
+  if (major >= 26) return 25;
   if (major != 1) return 21;
   if (minor >= 21) return 21;
   if (minor == 20 && patch >= 5) return 21;
