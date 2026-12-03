@@ -106,7 +106,16 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   double? _downloadRatio;
   Timer? _poll;
 
+  /// 使用流程卡的展开态。首次使用（没写过标记）默认展开——新用户最先需要
+  /// 的是「我现在该点哪个」；看过一次后收起，把位置让给房间操作。
+  bool _flowOpen = true;
+
   bool get _preparing => _downloading || _installingBundled;
+
+  /// 「已看过流程」标记。放 dataDir 而不是配置文件：纯 UI 偏好，
+  /// 不需要进备份/同步，也避免为它改 AppConfig 的序列化。
+  String get _flowFlagPath =>
+      '${widget.dataDir}${Platform.pathSeparator}mp_flow_seen';
 
   @override
   void initState() {
@@ -114,6 +123,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     _repo = EasyTierBinaryRepo(widget.dataDir);
     _controller = EasyTierController(_repo);
     _lanAddressMode = widget.lanAddressMode;
+    _flowOpen = !File(_flowFlagPath).existsSync();
     _refreshInstall();
   }
 
@@ -221,6 +231,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
         _centerPort = centerPort;
       });
       widget.onLog('已创建联机房间，通用联机中心端口 $centerPort');
+      _collapseFlowAfterAction();
       _startPolling();
       await _copy(room.encode(), '房间码');
     } catch (e) {
@@ -313,6 +324,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
           : code.relayEndpoint.isEmpty
               ? '已加入房间，正在连接房主…'
               : '已加入房间，正在通过房主中继节点连接…');
+      _collapseFlowAfterAction();
       _startPolling();
       if (shared != null) _startScaffoldingDiscovery();
     } catch (e) {
@@ -517,6 +529,28 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     }
   }
 
+  /// 记下「流程已看过」。失败不影响功能，纯 UI 偏好。
+  Future<void> _markFlowSeen() async {
+    try {
+      final f = File(_flowFlagPath);
+      if (!f.existsSync()) await f.writeAsString('1');
+    } catch (_) {}
+  }
+
+  Future<void> _toggleFlow() async {
+    final next = !_flowOpen;
+    setState(() => _flowOpen = next);
+    if (!next) await _markFlowSeen();
+  }
+
+  /// 房间建好后自动收起流程卡：此时用户需要的是房间码和下一步，
+  /// 而不是再看一遍「怎么建房」。
+  void _collapseFlowAfterAction() {
+    if (!_flowOpen) return;
+    setState(() => _flowOpen = false);
+    unawaited(_markFlowSeen());
+  }
+
   Future<void> _copy(String text, String what) async {
     await Clipboard.setData(ClipboardData(text: text));
     if (mounted) widget.onLog('已复制$what到剪贴板');
@@ -543,6 +577,8 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
             style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.45),
           ),
           const SizedBox(height: 8),
+          _usageFlow(c),
+          const SizedBox(height: 10),
           // 联机走 LAN 发现 + 纯离线，注入离线皮肤 agent 会被原版 LAN 服务端
           // 以 Invalid signature for profile public key 拒绝。常驻告知用户，
           // 加入/创建时静默用默认皮肤（不弹窗打断）。
@@ -689,6 +725,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
                       ],
                     ),
                   ],
+                  _nextStepBar(c),
                   const SizedBox(height: 8),
                   Text(
                     '本机虚拟 IP：${_node?.ipv4 ?? '获取中…'}'
@@ -766,6 +803,204 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  /// 使用流程卡：房主 / 房客两条线，各三步。
+  ///
+  /// 联机这件事的难点不在点按钮，而在「游戏里对局域网开放」和「多人列表刷新」
+  /// 这两个游戏内动作——用户找不到就会以为联机坏了。所以流程必须写清游戏内
+  /// 那一步，并且默认展开给第一次用的人看。
+  Widget _usageFlow(McColors c) {
+    return Container(
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const Key('mp_flow_toggle'),
+            borderRadius: BorderRadius.circular(6),
+            onTap: _toggleFlow,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.route_outlined, size: 14, color: c.grass),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '使用流程',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: c.text,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    _flowOpen ? '收起流程' : '展开流程',
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
+                  ),
+                  Icon(
+                    _flowOpen ? Icons.expand_less : Icons.expand_more,
+                    size: 16,
+                    color: c.muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_flowOpen)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(9, 0, 9, 9),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _flowRoleHeader(c, '我是房主（开世界的人）', true),
+                  _flowStep(c, 1, '进游戏创建世界，按 Esc →「对局域网开放」，'
+                      '记下游戏给的端口号（默认 25565）。', c.grass),
+                  _flowStep(c, 2, '回到这里填这个端口，点「创建房间」——'
+                      '房间码会自动复制到剪贴板。', c.grass),
+                  _flowStep(c, 3, '把房间码发给好友（QQ / 微信直接粘贴即可）。'
+                      '好友加入后，你继续在游戏里正常玩，好友会看到你的世界。', c.grass),
+                  const SizedBox(height: 6),
+                  const Divider(height: 1),
+                  const SizedBox(height: 6),
+                  _flowRoleHeader(c, '我是房客（加入的人）', false),
+                  _flowStep(c, 1, '粘贴房主给的房间码，点「加入房间」。', c.diamond),
+                  _flowStep(c, 2, '等「本机虚拟 IP」出现——首次会从安装包装联机组件，'
+                      '大约十几秒，不用联网。', c.diamond),
+                  _flowStep(c, 3, '房主开好局域网后，点「加入房主世界」；'
+                      '若多人列表没刷出来，返回主菜单再进一次。', c.diamond),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: c.card,
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: c.line2),
+                    ),
+                    child: Text(
+                      '开始前确认：双方的 MC 版本与 Mod 必须一致（房间码自带配置指纹，'
+                      '不一致会红字提示）；联机时自动使用默认皮肤，'
+                      '离线皮肤和披风不会生效。',
+                      style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.45),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _flowRoleHeader(McColors c, String text, bool host) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Icon(
+            host ? Icons.wifi_tethering : Icons.login,
+            size: 13,
+            color: host ? c.grass : c.diamond,
+          ),
+          const SizedBox(width: 5),
+          Text(
+            text,
+            style: TextStyle(
+              fontSize: 11,
+              color: c.text,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _flowStep(McColors c, int n, String text, Color accent) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 5),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 15,
+            height: 15,
+            margin: const EdgeInsets.only(top: 1),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.16),
+              shape: BoxShape.circle,
+            ),
+            child: Text(
+              '$n',
+              style: TextStyle(
+                fontSize: 9.5,
+                color: accent,
+                fontWeight: FontWeight.w700,
+                height: 1.1,
+              ),
+            ),
+          ),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 11, color: c.text2, height: 1.45),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 房间里的「下一步该做什么」。按角色和当前进度给一句明确指令，
+  /// 用户不用回头翻流程——这是建房后最容易卡住的地方。
+  String? _nextStepText() {
+    if (_room == null) return null;
+    if (_isHost) {
+      if (_peers.isEmpty) {
+        return '下一步：把房间码发给好友。好友加入后，你再去游戏里「对局域网开放」。';
+      }
+      return '成员已进房间：现在去游戏里「对局域网开放」，让好友点「加入房主世界」。';
+    }
+    if (_isScaffolding && _scaffoldingCenter == null) {
+      return '正在等房主的联机中心上线，通常 10~30 秒，先别退房间。';
+    }
+    return '下一步：房主开好局域网后点「加入房主世界」；列表没刷出来就返回主菜单重进一次。';
+  }
+
+  Widget _nextStepBar(McColors c) {
+    final text = _nextStepText();
+    if (text == null) return const SizedBox.shrink();
+    return Container(
+      key: const Key('mp_next_step'),
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+      decoration: BoxDecoration(
+        color: c.grass.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: c.grass.withValues(alpha: 0.35)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.arrow_forward, size: 13, color: c.grass),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(fontSize: 11, color: c.text2, height: 1.45),
+            ),
+          ),
         ],
       ),
     );
