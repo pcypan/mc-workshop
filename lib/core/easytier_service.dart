@@ -563,6 +563,19 @@ class RoomCode {
   }
 }
 
+/// 剥掉 EasyTier CLI 输出的 CIDR 后缀，只留裸 IP。
+///
+/// easytier-cli 2.6.4 的 `ipv4` / `ipv4_addr` 是 `10.126.126.2/24` 这种
+/// 带掩码的格式。它只能用于显示，不能当连接目标：拼进 `host:port` 后
+/// `parseHostPort` 会把 `10.126.126.2/24` 当 host，`Socket.connect` 与
+/// `ScaffoldingClient` 都会因非法 IP 失败——表现就是「能看到 LAN 房间，
+/// 点进去却连不上房主」。在解析源头统一剥离，避免每个下游各自处理。
+String normalizeEasyTierIpv4(String raw) {
+  final s = raw.trim();
+  final slash = s.indexOf('/');
+  return slash > 0 ? s.substring(0, slash) : s;
+}
+
 /// 节点状态（来自 easytier-cli -o json node）。
 class EasyTierNodeInfo {
   final String ipv4;
@@ -584,7 +597,7 @@ class EasyTierNodeInfo {
       nat = (stun['udp_nat_type'] as num).toInt();
     }
     return EasyTierNodeInfo(
-      ipv4: m['ipv4_addr']?.toString() ?? '',
+      ipv4: normalizeEasyTierIpv4(m['ipv4_addr']?.toString() ?? ''),
       hostname: m['hostname']?.toString() ?? '',
       version: m['version']?.toString() ?? '',
       natType: nat,
@@ -639,7 +652,9 @@ class EasyTierPeerInfo {
       if (item is! Map<String, dynamic>) continue;
       // easytier-cli 2.6.4 的 peer JSON 用 `ipv4`；旧版/部分封装用 `ipv4_addr`。
       // 只认后者会让 Scaffolding 联机中心永远发现不了。
-      final ipv4 = (item['ipv4'] ?? item['ipv4_addr'])?.toString() ?? '';
+      final ipv4 = normalizeEasyTierIpv4(
+        (item['ipv4'] ?? item['ipv4_addr'])?.toString() ?? '',
+      );
       out.add(EasyTierPeerInfo(
         ipv4: ipv4,
         hostname: item['hostname']?.toString() ?? '',

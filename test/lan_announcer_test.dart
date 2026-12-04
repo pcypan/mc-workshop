@@ -22,6 +22,20 @@ void main() {
       expect(p?.port, 25565);
     });
 
+    test('CIDR 后缀被剥离，host 是裸 IP（昨晚日志里的实际地址）', () {
+      final p = parseHostPort('10.126.126.2/24:25565');
+      expect(p?.host, '10.126.126.2');
+      expect(p?.port, 25565);
+    });
+
+    test('CIDR 带空白仍能解析，主机名不受影响', () {
+      final p = parseHostPort('  10.126.126.1/24 : 52642');
+      expect(p?.host, '10.126.126.1');
+      expect(p?.port, 52642);
+      expect(parseHostPort('scaffolding-mc-server-12345:25565')?.host,
+          'scaffolding-mc-server-12345');
+    });
+
     test('非法格式返回 null', () {
       for (final s in ['', '10.0.0.1', ':1234', '10.0.0.1:', '10.0.0.1:x', '10.0.0.1:0', '10.0.0.1:65536']) {
         expect(parseHostPort(s), isNull, reason: s);

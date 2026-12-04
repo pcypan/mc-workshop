@@ -30,11 +30,18 @@ const Duration kLanAnnounceInterval = Duration(milliseconds: 1500);
 
 /// 解析 `host:port` 形式的联机地址（IPv4 / 主机名）。格式非法时返回 null。
 /// 从右侧第一个冒号切分，避免 IPv6 歧义场景误判（当前 EasyTier 仅 IPv4）。
+///
+/// 同时兼容 EasyTier CLI 的 CIDR 写法（`10.126.126.2/24:25565`）：host 部分
+/// 若带 `/`，只取斜杠前的裸 IP。源头已在 easytier_service 统一剥离，这里
+/// 再兜一层，防止手工输入 / 旧缓存地址绕过源头。
 ({String host, int port})? parseHostPort(String address) {
   final s = address.trim();
   final idx = s.lastIndexOf(':');
   if (idx <= 0 || idx == s.length - 1) return null;
-  final host = s.substring(0, idx);
+  final rawHost = s.substring(0, idx).trim();
+  final slash = rawHost.indexOf('/');
+  final host = slash > 0 ? rawHost.substring(0, slash) : rawHost;
+  if (host.isEmpty) return null;
   final port = int.tryParse(s.substring(idx + 1));
   if (port == null || port < 1 || port > 65535) return null;
   return (host: host, port: port);

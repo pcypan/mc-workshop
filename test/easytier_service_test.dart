@@ -210,6 +210,24 @@ void main() {
       expect(info.natType, 6);
     });
 
+    test('node JSON 的 CIDR 地址剥成裸 IP（2.6.4 CLI）', () {
+      final info = EasyTierNodeInfo.fromJson({
+        'ipv4_addr': '10.126.126.1/24',
+        'hostname': 'MY-PC',
+      });
+      expect(info.ipv4, '10.126.126.1');
+    });
+
+    test('peer JSON 的 CIDR 地址剥成裸 IP（含 ipv4_addr 旧字段）', () {
+      final peers = EasyTierPeerInfo.parse('''
+[
+  {"ipv4":"10.126.126.2/24","hostname":"friend","cost":"p2p"},
+  {"ipv4_addr":"10.126.126.3/24","hostname":"old","cost":"relay"}
+]
+''');
+      expect(peers.map((p) => p.ipv4), ['10.126.126.2', '10.126.126.3']);
+    });
+
     test('peer JSON 数组解析直连/中继、延迟、丢包', () {
       const raw = '''
 [
