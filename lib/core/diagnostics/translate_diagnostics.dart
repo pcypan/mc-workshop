@@ -187,12 +187,28 @@ class TranslationLogSink {
   final String path;
   static const int maxLines = 2000;
 
+  /// 超过 [maxLines] 后不立刻压缩，攒到 1.25 倍再截一次。
+  ///
+  /// 旧实现每写一行都要 `readAsLinesSync()` 数行数、超限再读一遍并整篇重写，
+  /// 等于每条日志都做一次 O(文件) 的同步读盘。汉化时一秒能出十几条日志，
+  /// 于是主 isolate 常年泡在同步 IO 里，界面自然一顿一顿——而任务管理器里
+  /// 物理内存还剩一大半，用户看到的却是「内存够却卡」。
+  static int get _compactThreshold => maxLines + maxLines ~/ 4;
+
   TranslationLogSink(this.path);
+
+  /// 当前行数缓存。首次 append 时从磁盘数一次，之后靠自增维护，
+  /// 不再每写一行就把整份日志读回来。
+  int? _lineCount;
+  bool _parentReady = false;
 
   void append(String level, String message, {String? taskId}) {
     try {
       final f = File(path);
-      f.parent.createSync(recursive: true);
+      if (!_parentReady) {
+        f.parent.createSync(recursive: true);
+        _parentReady = true;
+      }
       final line = jsonEncode({
         'time': DateTime.now().toIso8601String(),
         'level': level,
@@ -200,12 +216,28 @@ class TranslationLogSink {
         'taskId': ?taskId,
       });
       f.writeAsStringSync('$line\n', mode: FileMode.append);
-      final length = f.readAsLinesSync().length;
-      if (length > maxLines) {
-        final kept = f.readAsLinesSync().skip(length - maxLines).toList();
+      var count = (_lineCount ??= _countLines(f)) + 1;
+      if (count > _compactThreshold) {
+        final kept = f.readAsLinesSync().skip(count - maxLines).toList();
         f.writeAsStringSync('${kept.join('\n')}\n');
+        count = kept.length;
       }
+      _lineCount = count;
     } catch (_) {}
+  }
+
+  /// 数一次现有行数，失败按 0 处理（下一条日志会把它补正回来）。
+  static int _countLines(File f) {
+    try {
+      if (!f.existsSync()) return 0;
+      var n = 0;
+      for (final _ in f.readAsLinesSync()) {
+        n++;
+      }
+      return n;
+    } catch (_) {
+      return 0;
+    }
   }
 
   /// 最近若干行，格式化为日志页可直接显示的文本（旧在前）。

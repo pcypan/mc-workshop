@@ -44,19 +44,22 @@ class _LogTabState extends State<LogTab> {
         line.contains('异常');
   }
 
-  List<String> _filteredLog() {
+  /// 把整份日志切行（去空行、去行尾空白）。只在 build 里做一次，供过滤与
+  /// 计数共用——旧实现在同一次 build 里 split 了三遍，日志上千行时纯属白费。
+  static List<String> _splitLines(String log) => log
+      .split('\n')
+      .map((l) => l.trimRight())
+      .where((l) => l.trim().isNotEmpty)
+      .toList(growable: false);
+
+  List<String> _filteredLog([List<String>? pre]) {
     final q = _query.trim().toLowerCase();
-    return widget.log
-        .split('\n')
-        .map((l) => l.trimRight())
-        .where((l) => l.trim().isNotEmpty)
-        .where((l) {
-          if (_level == LogLevelFilter.warn && !_isWarn(l)) return false;
-          if (_level == LogLevelFilter.info && _isWarn(l)) return false;
-          if (q.isNotEmpty && !l.toLowerCase().contains(q)) return false;
-          return true;
-        })
-        .toList(growable: false);
+    return (pre ?? _splitLines(widget.log)).where((l) {
+      if (_level == LogLevelFilter.warn && !_isWarn(l)) return false;
+      if (_level == LogLevelFilter.info && _isWarn(l)) return false;
+      if (q.isNotEmpty && !l.toLowerCase().contains(q)) return false;
+      return true;
+    }).toList(growable: false);
   }
 
   List<String> _filteredIssues() {
@@ -113,12 +116,10 @@ class _LogTabState extends State<LogTab> {
   @override
   Widget build(BuildContext context) {
     final c = McColors.of(context);
-    final filtered = _filteredLog();
+    final lines = _splitLines(widget.log);
+    final filtered = _filteredLog(lines);
     final issues = _filteredIssues();
-    final lineCount = widget.log
-        .split('\n')
-        .where((l) => l.trim().isNotEmpty)
-        .length;
+    final lineCount = lines.length;
     final isFiltered = _query.isNotEmpty || _level != LogLevelFilter.all;
 
     return Padding(

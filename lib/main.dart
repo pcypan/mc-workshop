@@ -399,6 +399,20 @@ class _HomePageState extends State<HomePage>
   );
   int _batchCount = 0;
   String _log = '';
+
+  /// 还没并进 [_log] 的日志行（最新在前）。
+  ///
+  /// 流水线一秒能打十几条日志，旧实现每条都 `setState` 一次，整页重建 +
+  /// 一个新字符串拼接整份历史；日志涨到几万行后，单次拼接就是几百 KB 的
+  /// 分配，GC 频繁触发，界面就一顿一顿。现在先进缓冲，120 ms 合并提交一次。
+  String _logPending = '';
+  Timer? _logFlushTimer;
+
+  /// [_log] 只保留最近这么多字符（约 2000 行），防止字符串无限变长。
+  static const int _maxLogChars = 400000;
+
+  /// 「运行提示」最多留这么多条，超出丢最旧的。
+  static const int _maxIssues = 400;
   final List<String> _issues = [];
   late final FailureQueue _failureQueue = FailureQueue(
     '${widget.cfg!.dataDir}${Platform.pathSeparator}failed_translations.json',
@@ -564,6 +578,7 @@ class _HomePageState extends State<HomePage>
             .catchError((_) {}),
       );
     } catch (_) {}
+    _logFlushTimer?.cancel();
     _pageCtrl.dispose();
     super.dispose();
   }
@@ -650,9 +665,44 @@ class _HomePageState extends State<HomePage>
 
   void _logMsg(String s) {
     _translateLog.append('info', s);
-    if (mounted) {
-      setState(() => _log = '${_stamp()} $s\n$_log');
-    }
+    _appendLogLine(s);
+  }
+
+  /// 日志先进缓冲，120 ms 合并提交一次 [_log]。
+  ///
+  /// 直接 `setState(() => _log = '<新行>\n$_log')` 有两个坑：一是每条日志
+  /// 都重建整页；二是字符串不可变，每次拼接都要把整份历史复制一遍，日志越
+  /// 长单次分配越大，几万行后每次都是几百 KB 的短命对象，GC 被迫频繁跑
+  /// major collection，界面就一顿一顿——这跟系统还剩多少物理内存无关。
+  void _appendLogLine(String line) {
+    if (!mounted) return;
+    _logPending = '${_stamp()} $line\n$_logPending';
+    if (_logFlushTimer?.isActive ?? false) return;
+    _logFlushTimer = Timer(const Duration(milliseconds: 120), () {
+      _logFlushTimer = null;
+      if (!mounted) return;
+      setState(() {
+        _log = _trimLog('$_logPending$_log');
+        _logPending = '';
+      });
+    });
+  }
+
+  /// 只保留最近 [_maxLogChars] 个字符（按行对齐），防止字符串无限变长。
+  static String _trimLog(String s) {
+    if (s.length <= _maxLogChars) return s;
+    final cut = s.indexOf('\n', s.length - _maxLogChars);
+    return cut > 0 ? s.substring(0, cut) : s.substring(s.length - _maxLogChars);
+  }
+
+  /// 立即把缓冲并进 [_log]：导出诊断包、复制日志时用，别丢最后几条。
+  String _flushLogNow() {
+    if (_logPending.isEmpty) return _log;
+    _log = _trimLog('$_logPending$_log');
+    _logPending = '';
+    _logFlushTimer?.cancel();
+    _logFlushTimer = null;
+    return _log;
   }
 
   /// 失败队列条数变化时更新侧栏徽标；只在数字真变了才 setState。
@@ -723,8 +773,13 @@ class _HomePageState extends State<HomePage>
     if (mounted) {
       setState(() {
         _issues.insert(0, s);
-        _log = '${_stamp()} ⚠ $s\n$_log';
+        // 提示列表同样封顶：批量失败时几百条全留在内存里，日志页每次
+        // build 还要重新过滤一遍，越用越卡。
+        if (_issues.length > _maxIssues) {
+          _issues.removeRange(_maxIssues, _issues.length);
+        }
       });
+      _appendLogLine('⚠ $s');
       // 失败/警告同时出现在当前界面，不再只藏进「日志」页。
       // 相同文案 2 秒内不重复弹，避免批量失败时刷屏。
       final now = DateTime.now();
@@ -1156,7 +1211,8 @@ class _HomePageState extends State<HomePage>
               onThemeChanged: widget.onThemeChanged,
               onOpenHelp: () => _goTab(24),
               // 打包诊断包时实时取主界面最近日志（_log 最新在前）。
-              recentLogProvider: () => _log
+              // 先 flush 缓冲，否则最近 120 ms 内打的日志会漏进诊断包。
+              recentLogProvider: () => _flushLogNow()
                   .split('\n')
                   .where((s) => s.trim().isNotEmpty)
                   .take(300)
