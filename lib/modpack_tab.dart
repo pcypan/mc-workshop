@@ -12,6 +12,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import 'core/disk_space.dart';
 import 'core/modpack.dart';
 import 'core/modpack_pipeline_steps.dart';
 import 'core/modpack_resources.dart';
@@ -959,6 +960,111 @@ class _ModpackTabState extends State<ModpackTab> {
     });
   }
 
+  /// 打包前检查目标卷剩余空间；不够时把「还差多少」直接写进状态与日志。
+  ///
+  /// 只在能探测到时判定（[freeBytesAvailable] 返回 null 一律放行），
+  /// 避免因为查不到空间把功能锁死。返回 false 表示调用方应放弃本次打包。
+  Future<bool> _checkSpaceForPack(String workDir, String outPath) async {
+    final parent = File(outPath).parent.path;
+    final free = freeBytesAvailable(parent);
+    if (free == null) return true;
+    // 让出一帧：下面的同步遍历在几百 MB 的包上要几百毫秒，
+    // 先让 UI 把「正在检查空间」画出来，才不会看着像卡住。
+    if (mounted) setState(() => _pipelineDetail = '正在检查磁盘剩余空间…');
+    await Future<void>.delayed(Duration.zero);
+    final srcBytes = dirSizeBytes(workDir);
+    final need = estimatePackNeedBytes(srcBytes);
+    if (hasEnoughDiskSpace(freeBytes: free, needBytes: need)) {
+      widget.onLog(
+        '空间预检通过：需要约 ${formatBytes(need)}，剩余 ${formatBytes(free)}',
+      );
+      return true;
+    }
+    final msg = '磁盘空间不足：打包约需 ${formatBytes(need)}，'
+        '$parent 所在盘仅剩 ${formatBytes(free)}。'
+        '请清理空间后重试（可用下方「清理解包缓存」腾出几十 GB）。';
+    if (mounted) setState(() => _status = msg);
+    widget.onWarn(msg);
+    widget.onLog('空间预检未通过：$outPath need=$need free=$free');
+    return false;
+  }
+
+  /// 清理 `modpack_work/` 下除当前包以外的解包缓存。
+  ///
+  /// 保留当前目录：它可能刚补下完、正等着「继续汉化」，删了就白下几百个 Mod。
+  /// 其它包的解包目录只是压缩中间态，删掉不影响已生成的汉化包 / 完整包。
+  Future<void> _cleanWorkCache() async {
+    final base = '${widget.cfg.dataDir}${Platform.pathSeparator}modpack_work';
+    final root = Directory(base);
+    if (!root.existsSync()) {
+      widget.onWarn('没有解包缓存可清理');
+      return;
+    }
+    final keep = _unpackDir?.toLowerCase();
+    final targets = <({Directory dir, int bytes})>[];
+    var total = 0;
+    try {
+      for (final e in root.listSync()) {
+        if (e is! Directory) continue;
+        if (keep != null && e.path.toLowerCase() == keep) continue;
+        final size = dirSizeBytes(e.path);
+        targets.add((dir: e, bytes: size));
+        total += size;
+      }
+    } catch (e) {
+      widget.onWarn('统计解包缓存失败：$e');
+      return;
+    }
+    if (targets.isEmpty) {
+      widget.onWarn('没有可清理的解包缓存'
+          '${keep != null ? '（当前包的目录已保留）' : ''}');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('清理解包缓存'),
+        content: Text(
+          '将删除 ${targets.length} 个解包目录，约 ${formatBytes(total)}。\n\n'
+          '只删中间态文件，已生成的汉化包与完整包不受影响；'
+          '${keep != null ? '当前正在用的包已跳过。' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('删除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    var freed = 0;
+    var failed = 0;
+    for (final t in targets) {
+      try {
+        t.dir.deleteSync(recursive: true);
+        freed += t.bytes;
+      } catch (_) {
+        failed++;
+      }
+    }
+    widget.onLog(
+      '解包缓存清理完成：删除 ${targets.length - failed} 个目录，'
+      '释放约 ${formatBytes(freed)}'
+      '${failed > 0 ? '，$failed 个被占用未删' : ''}',
+    );
+    if (mounted) {
+      setState(() {
+        _status = '已清理解包缓存，释放约 ${formatBytes(freed)}'
+            '${failed > 0 ? '（$failed 个被占用）' : ''}';
+      });
+    }
+  }
+
   /// 把当前工作目录（已按清单补齐）另存为「完整包」zip。
   ///
   /// 两个用途：
@@ -995,6 +1101,8 @@ class _ModpackTabState extends State<ModpackTab> {
       return out;
     }
     _setPipelinePhase(PackPipelinePhase.repack, 0, '正在保存完整包…');
+    // 先查空间再压：GB 级包压到一半才失败，等于让用户白等几分钟。
+    if (!await _checkSpaceForPack(root, out)) return null;
     widget.onLog('保存完整包：$root → $out');
     final (path, msg) = await packModpack(
       root,
@@ -1033,7 +1141,7 @@ class _ModpackTabState extends State<ModpackTab> {
     if (root == null || !isUnpackedWorkDir(root)) return;
     if (!mounted) return;
     setState(() {
-      _pipelineDetail = '正在留存完整包，下次可直接复用…';
+      _pipelineDetail = '正在留存完整包，下次拖进整合包框即可复用…';
       _status = '正在保存完整包（下次不必重新下载）…';
     });
     final pack = _packPath;
@@ -1379,7 +1487,7 @@ class _ModpackTabState extends State<ModpackTab> {
           _pipelinePhase = failedPhase;
           _pipelineDetail = result.error ?? '汉化失败';
           _status = '一键汉化失败：${result.error}'
-              '${_completePackPath != null ? '（已留存完整包，下次可直接复用）' : ''}';
+              '${_completePackPath != null ? '（已留存完整包，下次把它拖进整合包框即可跳过重下）' : ''}';
         });
         widget.onWarn('一键汉化失败：${result.error}');
         return;
@@ -1398,6 +1506,20 @@ class _ModpackTabState extends State<ModpackTab> {
       final cf = info.kind == ModpackKind.curseforge;
       _setPipelinePhase(PackPipelinePhase.repack, 0, '正在重打包…');
       widget.onLog('开始重打包：$root → $out');
+      // 空间不够就别开压：走常规失败分支，已补齐的工作目录仍会尝试留存。
+      if (!await _checkSpaceForPack(root, out)) {
+        final failedPhase = _pipelinePhase;
+        await _saveCompletePackOnFailure(rootForBundle);
+        if (!mounted) return;
+        setState(() {
+          _pipelineFailed = true;
+          _pipelinePhase = failedPhase;
+          _pipelineDetail = '磁盘空间不足，已停止重打包';
+          _status = '重打包未执行：磁盘空间不足'
+              '${_completePackPath != null ? '（已留存完整包，下次把它拖进整合包框即可跳过重下）' : ''}';
+        });
+        return;
+      }
       final (packedPath, msg) = await packModpack(
         root,
         out,
@@ -1452,7 +1574,7 @@ class _ModpackTabState extends State<ModpackTab> {
         _pipelineFailed = true;
         _pipelineDetail = '$e';
         _status = '一键汉化失败：$e'
-            '${_completePackPath != null ? '（已留存完整包，下次可直接复用）' : ''}';
+            '${_completePackPath != null ? '（已留存完整包，下次把它拖进整合包框即可跳过重下）' : ''}';
       });
       widget.onWarn('一键汉化失败：$e');
     } finally {
@@ -2190,13 +2312,27 @@ class _ModpackTabState extends State<ModpackTab> {
                 Tooltip(
                   message: '按整合包清单补齐全 Mod 与 Minecraft / 加载器依赖，'
                       '另存为「原名_完整包.zip」，可直接导入启动器；'
-                      '不翻译、不出汉化包。',
+                      '不翻译、不出汉化包。\n'
+                      '下次要复用它：把这个 _完整包.zip 拖进整合包框当输入，'
+                      '补下会全部跳过、直接进汉化。',
                   child: OutlinedButton.icon(
                     onPressed: _busy
                         ? null
                         : () => _oneClickPipeline(buildCompleteOnly: true),
                     icon: const Icon(Icons.inventory_2_outlined, size: 16),
                     label: const Text('补充为完整包'),
+                  ),
+                ),
+              // 解包缓存清理：每个包会在 modpack_work/ 留一份完整解包目录，
+              // 长期使用能累积几十 GB，用户完全无感知，给一个显式出口。
+              if (!_pipelineRunning)
+                Tooltip(
+                  message: '删除 modpack_work 下其它整合包的解包目录（当前包保留）。'
+                      '只删中间态，已生成的汉化包 / 完整包不受影响。',
+                  child: TextButton.icon(
+                    onPressed: _busy ? null : _cleanWorkCache,
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                    label: const Text('清理解包缓存'),
                   ),
                 ),
               // 解耦：先把 Mod 补下到工作目录（慢），停在那里；之后再单独汉化（快）。
@@ -2219,14 +2355,25 @@ class _ModpackTabState extends State<ModpackTab> {
                   icon: const Icon(Icons.auto_awesome, size: 16),
                   label: const Text('继续汉化（复用已补下目录）'),
                 ),
-              // PCL 式全自动：依赖与 Mod 的补下已内置到「一键汉化」流水线，
-              // 点主按钮即自动执行，无需也不再提供单独的下载按钮；失败后重跑即可。
-              // 打包完整包不可中断（packModpack 无取消点），不显示无效的取消。
-              if (_pipelineRunning && _cancelRequested == false && !_bundleMode)
-                TextButton(
-                  onPressed: () => setState(() => _cancelRequested = true),
-                  child: const Text('取消'),
-                ),
+              // 打包完整包不可中断（packModpack 无取消点），不显示无效的取消；
+              // 汉化模式进入压缩阶段后同理，直接把「不可中断」写在按钮位置，
+              // 免得用户点了没反应以为卡死。
+              if (_pipelineRunning &&
+                  _cancelRequested == false &&
+                  !_bundleMode)
+                _pipelinePhase == PackPipelinePhase.repack
+                    ? const Padding(
+                        padding: EdgeInsets.symmetric(horizontal: 8),
+                        child: Text(
+                          '压缩中，无法中断',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      )
+                    : TextButton(
+                        onPressed: () =>
+                            setState(() => _cancelRequested = true),
+                        child: const Text('取消'),
+                      ),
               if (_repackedPackPath != null && !_pipelineRunning) ...[
                 Icon(Icons.check_circle, size: 18, color: c.grass),
                 // 汉化完成后界面残留的进度卡与产物行可一键手动清除，

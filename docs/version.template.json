@@ -1,9 +1,9 @@
 {
-  "version": "1.7.8",
+  "version": "1.7.9",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.8：修复一键联机「进不去」的两处根因——房客在还没发现房主节点时会误连本机虚拟 IP（等于连自己，必然失败），房主手填端口又与游戏随机端口不一致，导致多人列表点进去连接失败。现在房客只连联机中心或房主节点，房主每 5 秒嗅一次 LAN 广播自动同步真实端口，连接失败会把真实 socket 原因写进运行日志。进入联机页自动检测 EasyTier 组件，缺失直接弹安装引导，装完即可建房。联机组件移除 WinDivert 内核驱动与 Packet.dll，显著降低杀软「风险工具」误报，并随包附首次运行说明。Java 安装目录不可写（errno=5）时自动回退到可写位置，不再启动失败。联机页新增使用流程卡，首次进入自动展开。全量 1979 项测试通过。",
-  "sha256": "7e35b56164604e9f0053b107fd6052f7f97a650e5f3ed92cbe21f0fe9f4a1206",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.8/MCWorkshop_Setup_v1.7.8.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.8/MCWorkshop_Setup_v1.7.8.exe"
+  "notes": "v1.7.9：整合包汉化稳定性重做。重打包改为真流式压缩，边读边压边写，峰值内存不再随包体增长——780 MB 解包 / 1.2 GB 产物的包原来要吃 2.4 GB 以上内存，容易被系统杀掉或长时间未响应；写入改「先写 .part 再改名」，中途失败不留半截大包。「仅补下」改真增量：复用已解包目录只补缺失文件，不再先把已下好的几百个 Mod 全删了重来。新增「补充为完整包」：按清单补齐 Mod 与依赖后另存「原名_完整包.zip」，可直接导入启动器、无需再联网下载。汉化失败自动留存完整包，成功则只留汉化包；连续失败也不会覆盖或误删你手动生成的那份。打包前新增磁盘空间预检，不够会直接告诉你还差多少；新增「清理解包缓存」，释放长期累积的解包目录占用；压缩阶段明确提示「无法中断」。全量 2015 项测试通过。",
+  "sha256": "PENDING",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.9/MCWorkshop_Setup_v1.7.9.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.9/MCWorkshop_Setup_v1.7.9.exe"
 }
