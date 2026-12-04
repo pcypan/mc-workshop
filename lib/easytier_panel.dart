@@ -131,7 +131,11 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   @override
   void initState() {
     super.initState();
-    _repo = EasyTierBinaryRepo(widget.dataDir);
+    // 二进制走纯 ASCII 运行目录：提权启动在中文路径下不稳定，会拉不起 TUN。
+    _repo = EasyTierBinaryRepo(
+      widget.dataDir,
+      runRoot: easyTierRunRoot(dataDir: widget.dataDir),
+    );
     _controller = EasyTierController(_repo);
     _lanAddressMode = widget.lanAddressMode;
     _flowOpen = !File(_flowFlagPath).existsSync();

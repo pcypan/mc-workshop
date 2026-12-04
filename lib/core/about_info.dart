@@ -14,7 +14,7 @@ const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
 const String kAppPositioning = '一个窗口，从装游戏到汉化好直接开玩';
 
 /// 最近一次发布/构建日期（随版本发布手动更新）。
-const String kLastUpdated = '2026-12-03';
+const String kLastUpdated = '2026-12-04';
 
 /// 借鉴业界汉化工具（AiNiee / Crowdin / Aaalice / Glowstone）的七项增强：
 /// 翻译记忆模糊匹配、翻译前预检、上下文提示词、校对反馈闭环、
@@ -40,7 +40,7 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
-    version: '1.7.9',
+    version: '1.7.10',
     date: '2026-12-04',
     notes:
         '整合包汉化稳定性重做：重打包改为真流式压缩，边读边压边写，'

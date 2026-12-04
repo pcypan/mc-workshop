@@ -11,7 +11,7 @@ library;
 
 import 'dart:io';
 
-import 'easytier_service.dart' show EasyTierBinaryRepo;
+import 'easytier_service.dart' show EasyTierBinaryRepo, easyTierRunRoot;
 
 /// 拼装 port-forward 子命令参数。抽成纯函数便于测试。
 List<String> buildPortForwardArgs({
@@ -49,7 +49,8 @@ class EasyTierPortForward {
   /// 仅供测试注入 CLI 执行器；生产保持 null，走 [Process.run]。
   final Future<bool> Function(List<String> args)? runner;
 
-  late final EasyTierBinaryRepo _repo = EasyTierBinaryRepo(dataDir);
+  late final EasyTierBinaryRepo _repo =
+      EasyTierBinaryRepo(dataDir, runRoot: easyTierRunRoot(dataDir: dataDir));
 
   /// 在本机挑空闲端口并映射到房主虚拟 IP:游戏端口。
   /// 成功返回本机监听端口；任何一步失败返回 null（调用方应回退代理模式）。

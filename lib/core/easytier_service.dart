@@ -71,6 +71,45 @@ const List<String> kEasyTierObsoleteFiles = [
   'Packet.dll',
 ];
 
+/// EasyTier 二进制的运行根目录，必须是**纯 ASCII 路径**。
+///
+/// 为什么必须换目录（2026-12-04 实测）：
+/// 二进制放在含中文的 `D:\MC 模组工坊\userdata\easytier\2.6.4\` 时，用
+/// `Start-Process -Verb RunAs` 提权启动 core 会随机失败——进程根本不出现，
+/// 或起来 1~5 秒后消失，且不写日志；`--no-tun` 下却稳定存活。同一份二进制
+/// 复制到纯 ASCII 路径后，提权启动稳定、TUN 网卡创建成功、虚拟 IP 正常下发。
+///
+/// 因为 TUN 网卡必须提权创建，而提权（ShellExecute）对非 ANSI 路径不稳定，
+/// 所以运行目录固定放到 `%LOCALAPPDATA%\MCWorkshop`。中文用户名时
+/// `LOCALAPPDATA` 本身含中文，退到 `%ProgramData%\MCWorkshop`（几乎一定是
+/// ASCII，且默认允许普通用户创建子目录）。都不可用时返回空串，调用方回退
+/// 到原数据目录——宁可保持旧行为，也不要在没有把握时换路径。
+String easyTierRunRoot({String dataDir = '', Map<String, String>? env}) {
+  if (!Platform.isWindows) return '';
+  // 原数据目录本身是纯 ASCII 时不必换：数据都留在安装目录下更好管理，
+  // 也只有「中文安装路径」才会踩到提权不稳的问题。
+  if (dataDir.isNotEmpty && _isAsciiPath(dataDir)) return '';
+  final e = env ?? Platform.environment;
+  final localAppData = e['LOCALAPPDATA'] ?? '';
+  if (localAppData.isNotEmpty) {
+    final c = '$localAppData${Platform.pathSeparator}MCWorkshop';
+    if (_isAsciiPath(c)) return c;
+  }
+  final programData = e['ProgramData'] ?? e['PROGRAMDATA'] ?? '';
+  if (programData.isNotEmpty) {
+    final c = '$programData${Platform.pathSeparator}MCWorkshop';
+    if (_isAsciiPath(c)) return c;
+  }
+  return '';
+}
+
+bool _isAsciiPath(String path) {
+  for (final unit in path.codeUnits) {
+    if (unit > 127) return false;
+  }
+  return true;
+}
+
 /// 二进制安装状态。
 class EasyTierInstallState {
   final bool ready;
@@ -92,15 +131,31 @@ class EasyTierInstallState {
 
 /// 二进制仓库：内置组件优先 → 校验 → 安装；缺失时下载 → 校验 → 解压。
 ///
-/// 安装到 [dataDir]/easytier/[version]/，多版本并存；旧版本不删（和安装包
+/// 安装到 [runRoot]/easytier/[version]/，多版本并存；旧版本不删（和安装包
 /// 版本保留规则一致），但默认只用 [kEasyTierVersion]。
 /// 内置组件位于 exe 同级 `easytier/<version>/`（[bundledRoot] 可覆盖，便于测试）。
+///
+/// [runRoot] 是**运行**二进制的位置，与用户数据目录 [dataDir] 分开：提权启动
+/// 对非 ASCII 路径不稳定（见 [easyTierRunRoot]），所以生产环境把二进制放到
+/// 纯 ASCII 目录，数据/日志仍留在 [dataDir]。测试与旧调用不传 [runRoot] 时
+/// 退化为 [dataDir]，行为与之前完全一致。
 class EasyTierBinaryRepo {
-  EasyTierBinaryRepo(this.dataDir, {String? bundledRoot})
-      : bundledRoot = bundledRoot ?? _defaultBundledRoot();
+  EasyTierBinaryRepo(this.dataDir, {String? bundledRoot, String? runRoot})
+      : bundledRoot = bundledRoot ?? _defaultBundledRoot(),
+        runRoot = runRoot ?? '';
 
   final String dataDir;
   final String bundledRoot;
+
+  /// 二进制与 core 日志的根目录；空串表示沿用 [dataDir]。
+  final String runRoot;
+
+  /// 实际使用的根目录。
+  String get root => runRoot.isEmpty ? dataDir : runRoot;
+
+  /// 旧版本（换目录之前）的安装位置，用于一次性迁移，避免重下 24 MB。
+  String get legacyVersionDir =>
+      '$dataDir${Platform.pathSeparator}easytier${Platform.pathSeparator}$kEasyTierVersion';
 
   static String _defaultBundledRoot() {
     final parts = Platform.resolvedExecutable.split(Platform.pathSeparator);
@@ -109,15 +164,46 @@ class EasyTierBinaryRepo {
   }
 
   String get versionDir =>
-      '$dataDir${Platform.pathSeparator}easytier${Platform.pathSeparator}$kEasyTierVersion';
+      '$root${Platform.pathSeparator}easytier${Platform.pathSeparator}$kEasyTierVersion';
   String get bundledVersionDir =>
       '$bundledRoot${Platform.pathSeparator}easytier${Platform.pathSeparator}$kEasyTierVersion';
   String get corePath =>
       '$versionDir${Platform.pathSeparator}easytier-core.exe';
   String get cliPath => '$versionDir${Platform.pathSeparator}easytier-cli.exe';
   String get zipPath =>
-      '$dataDir${Platform.pathSeparator}easytier${Platform.pathSeparator}'
+      '$root${Platform.pathSeparator}easytier${Platform.pathSeparator}'
       'easytier-windows-x86_64-v$kEasyTierVersion.zip';
+
+  /// core 的文件日志目录。放 [root] 而非 [dataDir]：core 是提权进程，
+  /// 中文路径下连日志都写不出来（实测日志目录一直为空），换到 ASCII 路径后
+  /// 才能拿到崩溃原因。
+  String get logDir =>
+      '$root${Platform.pathSeparator}easytier${Platform.pathSeparator}logs';
+
+  bool _migrateTried = false;
+
+  /// 把旧位置（[dataDir] 下）已装好的组件复制到新 [root]，只做一次。
+  ///
+  /// 只复制 [kEasyTierRequiredFiles]：`WinDivert64.sys` 这类历史残留不搬，
+  /// 正好顺手清掉。复制失败静默——后面还有内置组件/联网兜底，不能因为
+  /// 迁移失败就把联机卡死。
+  void _migrateLegacyIfNeeded() {
+    if (_migrateTried) return;
+    _migrateTried = true;
+    if (root == dataDir) return;
+    if (_allPresent(versionDir)) return;
+    if (!_allPresent(legacyVersionDir)) return;
+    try {
+      final dst = Directory(versionDir);
+      if (!dst.existsSync()) dst.createSync(recursive: true);
+      for (final name in kEasyTierRequiredFiles) {
+        File('$legacyVersionDir${Platform.pathSeparator}$name')
+            .copySync('$versionDir${Platform.pathSeparator}$name');
+      }
+    } catch (_) {
+      // 迁移失败就走正常安装流程（内置组件或联网补下）。
+    }
+  }
 
   /// 安装包是否自带该版本的完整组件。
   bool get hasBundled => _allPresent(bundledVersionDir);
@@ -131,6 +217,7 @@ class EasyTierBinaryRepo {
 
   /// 已安装且文件齐全时返回 ready。
   EasyTierInstallState inspect() {
+    _migrateLegacyIfNeeded();
     if (_allPresent(versionDir)) {
       _pruneObsoleteFiles();
       return EasyTierInstallState(
@@ -687,17 +774,59 @@ class EasyTierController {
         '启动 EasyTier 失败：${result.stderr.toString().trim()}',
       );
     }
+    // Start-Process 只保证「进程创建成功」，感知不到 core 随后崩掉
+    // （提权路径不稳定、杀软拦网卡、端口冲突）。不在这里确认，界面只会停在
+    // 「获取中…」，15 秒后才报一句含糊的「可能被杀软拦住」。主动等 RPC，
+    // 起不来就立刻带日志抛错。
+    if (!await _waitForRpc(rpcPortal)) {
+      _rpcPortal = rpcPortal;
+      try {
+        await stop();
+      } catch (_) {}
+      final tail = logTail();
+      throw EasyTierProcessException(tail.isEmpty
+          ? 'EasyTier 启动后没有响应（进程已退出）。请检查杀毒软件是否拦截'
+              '虚拟网卡，或退出房间重试'
+          : 'EasyTier 启动后没有响应：$tail');
+    }
     _rpcPortal = rpcPortal;
     return rpcPortal;
+  }
+
+  /// 等 core 的 RPC 端口可连。
+  ///
+  /// 首次启动要初始化虚拟网卡与 STUN，实测 6 秒以上才有 RPC；给 15 秒余量。
+  /// 端口串解析不出来时直接放行——那是调用方传错，不该被当成启动失败。
+  Future<bool> _waitForRpc(
+    String portal, {
+    Duration timeout = const Duration(seconds: 15),
+  }) async {
+    final idx = portal.lastIndexOf(':');
+    if (idx <= 0) return true;
+    final host = portal.substring(0, idx);
+    final port = int.tryParse(portal.substring(idx + 1));
+    if (port == null) return true;
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      try {
+        final socket = await Socket.connect(
+          host,
+          port,
+          timeout: const Duration(milliseconds: 500),
+        );
+        socket.destroy();
+        return true;
+      } catch (_) {
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      }
+    }
+    return false;
   }
 
   /// core 的日志目录。建不出来时返回 null —— 没有日志也要能联机。
   String? _ensureLogDir() {
     try {
-      final dir = Directory(
-        '${repo.dataDir}${Platform.pathSeparator}easytier'
-        '${Platform.pathSeparator}logs',
-      );
+      final dir = Directory(repo.logDir);
       if (!dir.existsSync()) dir.createSync(recursive: true);
       return dir.path;
     } catch (_) {
@@ -711,10 +840,7 @@ class EasyTierController {
   /// 原因（TUN 创建被拦、端口冲突、缺 DLL）的通道。
   String logTail({int maxLines = 4}) {
     try {
-      final dir = Directory(
-        '${repo.dataDir}${Platform.pathSeparator}easytier'
-        '${Platform.pathSeparator}logs',
-      );
+      final dir = Directory(repo.logDir);
       if (!dir.existsSync()) return '';
       final files = dir
           .listSync()
@@ -785,9 +911,21 @@ class EasyTierController {
   Future<void> stop() async {
     if (_rpcPortal == null) return;
     _rpcPortal = null;
-    final r = await Process.run('taskkill', [
-      '/IM', 'easytier-core.exe',
-      '/F',
+    // core 是**提权**进程，普通权限的 taskkill 会被拒绝访问
+    // （`无法终止进程 "easytier-core.exe"，其 PID 为 x。原因: 拒绝访问。`）。
+    // 旧实现就是这样：房间显示退出了，core 还占着 11010 端口在跑，下一次
+    // 建房要么端口冲突、要么两个实例打架。这里同样提权杀，并 -Wait 等它退。
+    //
+    // 幂等：进程本来就不存在时 taskkill 返回 128，但那在提权子进程里，
+    // 我们只看 powershell 自身是否成功启动，不把它当失败。
+    const script = 'Start-Process -FilePath taskkill.exe '
+        "-ArgumentList @('/IM', 'easytier-core.exe', '/F') "
+        '-Verb RunAs -Wait -WindowStyle Hidden';
+    final r = await Process.run('powershell', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      script,
     ]);
     if (r.exitCode != 0 && r.stderr.toString().trim().isNotEmpty) {
       throw EasyTierProcessException(
