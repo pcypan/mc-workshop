@@ -1113,8 +1113,8 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
                   const SizedBox(height: 6),
                   _flowRoleHeader(c, '我是房客（加入的人）', false),
                   _flowStep(c, 1, '粘贴房主给的房间码，点「加入房间」。', c.diamond),
-                  _flowStep(c, 2, '等「本机虚拟 IP」出现——首次会从安装包装联机组件，'
-                      '大约十几秒，不用联网。', c.diamond),
+                  _flowStep(c, 2, '等「本机虚拟 IP」出现——首次会从安装包解压联机组件，'
+                      '大约十几秒（这步不用下载）；联机本身需要联网。', c.diamond),
                   _flowStep(c, 3, '房主开好局域网后，点「加入房主世界」；'
                       '若多人列表没刷出来，返回主菜单再进一次。', c.diamond),
                   const SizedBox(height: 8),
@@ -1126,9 +1126,10 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
                       border: Border.all(color: c.line2),
                     ),
                     child: Text(
-                      '开始前确认：双方的 MC 版本与 Mod 必须一致（房间码自带配置指纹，'
-                      '不一致会红字提示）；联机时自动使用默认皮肤，'
-                      '离线皮肤和披风不会生效。',
+                      '开始前确认：① 双方的 MC 版本与 Mod 必须一致（房间码自带配置指纹，'
+                      '不一致会红字提示）；② 两端的游戏昵称必须不同，都叫 Steve 会被踢'
+                      '（报「此名称已被占用」），进游戏前先在设置里改成不同名字；'
+                      '③ 联机时自动使用默认皮肤，离线皮肤和披风不会生效。',
                       style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.45),
                     ),
                   ),
