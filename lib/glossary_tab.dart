@@ -787,8 +787,8 @@ class _GlossaryTabState extends State<GlossaryTab> {
                       style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
                     ),
                     Text(
-                      '残留英文 / 共用译文 / 占位符 / 过长 等提示类问题仅供参考，'
-                      '一键修复不会擅自改动译文内容。',
+                      '残留英文 / 共用译文 / 占位符 / 过长 等提示类问题仅供参考；'
+                      '一键修复会清理空白与非法字符，并把重复词条合并、保留质量最高的译文。',
                       style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
                     ),
                     const SizedBox(height: 4),

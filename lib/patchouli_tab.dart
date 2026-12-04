@@ -296,7 +296,8 @@ class _PatchouliTabState extends State<PatchouliTab> {
       if (!mounted) return;
       setState(() {
         _status = '写回完成：${result.filesWritten} 个 zh_cn 条目 / '
-            '${result.textsWritten} 条文本（原 jar 已存为 .disabled）';
+            '${result.textsWritten} 条文本'
+            '${result.backups.isEmpty ? '（未创建备份）' : '（已备份 ${result.backups.length} 个原文件）'}';
         _selected.clear();
       });
       widget.onLog('Patchouli 写回：${result.textsWritten} 条，'

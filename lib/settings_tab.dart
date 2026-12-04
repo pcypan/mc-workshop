@@ -1541,7 +1541,8 @@ class _SettingsTabState extends State<SettingsTab> {
         // version.json 地址不再暴露给用户：内置官方地址开箱即用，
         // 检查更新 / 打开下载页两个主按钮等宽对齐，避免一行一个按钮参差。
         Text(
-          '已内置官方更新地址，直接检查即可；发现新版本会自动下载安装包、校验 SHA256 并启动安装'
+          '已内置官方更新地址，直接检查即可；发现新版本会自动下载安装包，'
+          '并在官方提供校验值时核对 SHA256，随后启动安装'
           '（可能弹出系统授权，装完重新打开软件即可）。\n'
           '下载链接为官方地址，已锁定不可修改但可选中复制。',
           style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
@@ -2724,7 +2725,7 @@ class _SettingsTabState extends State<SettingsTab> {
               Icon(Icons.cloud_done_outlined, size: 15, color: c.grassDeep),
               const SizedBox(width: 7),
               Text(
-                '所有改动即时自动保存',
+                '配置改动即时自动保存；提示词需点「保存」才生效',
                 style: TextStyle(fontSize: 11.5, color: c.grassDeep),
               ),
             ],

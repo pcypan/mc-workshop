@@ -116,7 +116,7 @@ class SkinTabState extends State<SkinTab> {
     final res = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['png'],
-      dialogTitle: '选择皮肤 PNG（64×64 / 64×128）',
+      dialogTitle: '选择皮肤 PNG（64×32 / 64×64 / 64×128）',
     );
     final path = res?.files.single.path;
     if (path == null) return;

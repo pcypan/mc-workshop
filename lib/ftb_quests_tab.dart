@@ -271,7 +271,8 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
       if (!mounted) return;
       setState(() {
         _status = '写回完成：${result.filesWritten} 个文件 / '
-            '${result.textsWritten} 条文本（原文已存为 .disabled）';
+            '${result.textsWritten} 条文本'
+            '${result.backups.isEmpty ? '（未创建备份）' : '（已备份 ${result.backups.length} 个原文件）'}';
         _selected.clear();
       });
       widget.onLog('FTB Quests 写回：${result.textsWritten} 条，'

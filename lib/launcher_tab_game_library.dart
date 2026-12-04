@@ -899,8 +899,9 @@ extension _LauncherGameLibrary on LauncherTabState {
               ),
               const SizedBox(height: 8),
               const Text(
-                '会复制模组、存档与配置，得到一个完全独立的新版本；'
-                'natives、日志、崩溃报告不复制。',
+                '复制该版本的版本目录（含版本隔离时其中的模组 / 配置 / 存档）；'
+                'natives、日志、崩溃报告不复制。若模组与存档放在共享的游戏根目录，'
+                '需自行手动复制。',
                 style: TextStyle(fontSize: 11, height: 1.5),
               ),
             ],

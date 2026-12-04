@@ -2276,10 +2276,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        '会下载整合包声明的全部 Mod 与资源，并把 overrides 覆盖到下方'
-                        '「安装目录」。默认在安装目录的 .minecraft\\versions 下，'
-                        '与原版版本共用同一个游戏根；可点「更改」自选。'
-                        '请先确认目标版本与加载器已安装。',
+                        '这里只把整合包文件（.mrpack / .zip）下载到下方目录，不会自动解包安装。'
+                        '下载完成后请到「整合包」页导入安装，由它补下 Mod、应用 overrides。'
+                        '可点「更改」自选下载目录。',
                         style: TextStyle(fontSize: 11.5, color: c.muted),
                       ),
                       const SizedBox(height: 10),

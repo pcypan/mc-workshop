@@ -1117,7 +1117,8 @@ class LaunchSettingsPanel extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  '限制所有下载任务的总速度，避免占满带宽；改完立即生效。',
+                  '限制下载管理器中任务的总速度，避免占满带宽；改完立即生效。'
+                  'Java、皮肤等独立下载不受此限制。',
                   style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
                 ),
               ),

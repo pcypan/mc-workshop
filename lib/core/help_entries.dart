@@ -98,7 +98,7 @@ const List<HelpEntry> kHelpEntries = [
     navLabel: '打开 FTB 任务翻译',
     body: '针对 FTB Quests / Better Quests 任务书：选择游戏实例根目录'
         '（含 config/ftbquests/quests），扫描 .snbt 里的 title / description，'
-        '预览编辑后写回，原文件自动备份为 .bak。与 jar 内汉化互不干扰。',
+        '预览编辑后写回，原文件自动备份为 .disabled。与 jar 内汉化互不干扰。',
   ),
   HelpEntry(
     id: 'patchouli',
@@ -145,7 +145,8 @@ const List<HelpEntry> kHelpEntries = [
     icon: 'keyboard',
     keywords: ['Ctrl', 'F1', 'Esc'],
     body: 'Ctrl + 1~9：按左侧菜单顺序快速切换页面。\n'
-        'Ctrl + K：跳到资源下载页搜索；F1：打开帮助中心；Esc：取消当前输入焦点。\n'
+        'Ctrl + K：跳到资源下载页搜索；F1：打开帮助中心；'
+        'Esc：先取消输入焦点，若有任务正在运行会一并全部取消。\n'
         '窗口位置与大小会自动记住，下次打开保持上次的布局。',
   ),
   HelpEntry(

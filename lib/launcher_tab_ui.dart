@@ -509,6 +509,9 @@ extension _LauncherUi on LauncherTabState {
   Widget _launchCard(McColors c, InstanceInfo? inst) {
     final javaOk = _javas.any((j) => j.major >= _requiredJava);
     final ready = inst != null && javaOk && inst.hasClientJar && !_preparing;
+    // 与启动层保持一致：实例单独设置的最大内存优先于全局值。
+    final memoryMb = (inst != null ? _store.overrides[inst.id]?.maxMemoryMb : null) ??
+        _store.maxMemoryMb;
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
       child: Container(
@@ -592,7 +595,7 @@ extension _LauncherUi on LauncherTabState {
                         Text(
                           inst == null
                               ? '先在左侧选一个实例'
-                              : '${inst.modsEnabled} 个模组 · 分配 ${_store.maxMemoryMb} MB · '
+                              : '${inst.modsEnabled} 个模组 · 分配 $memoryMb MB · '
                                     '${_store.minecraftDir.isEmpty ? '未设置目录' : _store.minecraftDir}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
@@ -639,6 +642,9 @@ extension _LauncherUi on LauncherTabState {
   /// 三张指标卡：模组数 / 内存 / Java，关键状态一眼可读。
   Widget _metricCards(McColors c, InstanceInfo? inst) {
     final javaOk = _javas.any((j) => j.major >= _requiredJava);
+    // 与启动层保持一致：实例单独设置的最大内存优先于全局值。
+    final memoryMb = (inst != null ? _store.overrides[inst.id]?.maxMemoryMb : null) ??
+        _store.maxMemoryMb;
     // 区分"本机一个 Java 都没有"和"有 Java 但都低于当前实例要求"，
     // 避免用户明明装了 Java 却看到"缺/未安装"，误以为扫描失败。
     final javaValue = javaOk
@@ -665,7 +671,7 @@ extension _LauncherUi on LauncherTabState {
             child: _metricCard(
               c,
               label: '内存分配',
-              value: '${_store.maxMemoryMb}',
+              value: '$memoryMb',
               note: 'MB',
               valueColor: c.diamond,
             ),

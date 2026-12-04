@@ -311,7 +311,7 @@ extension _LauncherMods on LauncherTabState {
     final ok = await _confirm(
       '更新模组',
       '把 ${m.fileName} 更新到 ${info.latest!.version}？\n'
-      '旧版会移入 mods/.trash/（可找回）。',
+      '若新版文件名不同，旧版会移入 mods/.trash/（可找回）；同名则直接覆盖。',
     );
     if (!ok) return;
     await _doUpdateMod(m, info);
@@ -379,7 +379,7 @@ extension _LauncherMods on LauncherTabState {
       '批量更新 Mod',
       '将更新 ${updatable.length} 个 mod'
       '${skippedLocalized > 0 ? '，跳过 $skippedLocalized 个已汉化 mod' : ''}。\n'
-      '旧版都会移入 mods/.trash/（可找回）。',
+      '文件名变化时旧版会移入 mods/.trash/（可找回），同名则直接覆盖。',
     );
     if (!ok) return;
 
