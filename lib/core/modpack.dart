@@ -13,6 +13,8 @@ import 'dart:isolate';
 import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 
+import 'fs_probe.dart';
+
 import 'retry_unpack.dart' show retryUnpack;
 
 /// 容错解码 zip/jar 中央目录。
@@ -764,6 +766,59 @@ String modpackLocalizedOutputPath(String packPath, ModpackKind kind) {
       .replaceFirst(RegExp(r'\.(mrpack|zip)$', caseSensitive: false), '');
   if (stem.isEmpty) stem = 'modpack';
   return '$dir${Platform.pathSeparator}${stem}_汉化.$ext';
+}
+
+/// 「按配置补充成完整包」的默认输出路径：与原包同目录，名字加 `_完整包`。
+///
+/// 统一出 `.zip`（不是 mrpack）：完整包含全部实际文件（mods / config /
+/// assets 等），导入任何启动器都不需要再联网下载。
+String modpackCompletePackPath(String packPath) {
+  final dir = File(packPath).parent.path;
+  var stem = packPath
+      .split(RegExp(r'[\\/]'))
+      .last
+      .replaceFirst(RegExp(r'\.(mrpack|zip)$', caseSensitive: false), '');
+  if (stem.isEmpty) stem = 'modpack';
+  return '$dir${Platform.pathSeparator}${stem}_完整包.zip';
+}
+
+/// 完整包落盘路径：优先源包同目录；只读卷 / 网盘挂载点不可写时退回数据目录。
+///
+/// [fallbackDir] 传数据目录（`cfg.dataDir`），回退到 `modpack_work/<文件名>`。
+String modpackCompletePackOutputPath(
+  String packPath, {
+  String? fallbackDir,
+}) {
+  final primary = modpackCompletePackPath(packPath);
+  if (isWritableDir(File(primary).parent.path)) return primary;
+  final fb = (fallbackDir ?? '').trim();
+  if (fb.isEmpty) return primary;
+  final name = primary.split(RegExp(r'[\\/]')).last;
+  return '$fb${Platform.pathSeparator}modpack_work'
+      '${Platform.pathSeparator}$name';
+}
+
+/// 已有完整包是否仍然对得上工作目录内容（据此避免每次重打 GB 级包）。
+///
+/// 判据：工作目录里没有比完整包更新的文件。补下过新 Mod、改过 config 都会
+/// 让某个文件变新，此时返回 false 要求重打；完整包缺失或为空也返回 false。
+bool isCompletePackUpToDate(String completePath, String workDir) {
+  final f = File(completePath);
+  if (!f.existsSync()) return false;
+  try {
+    if (f.lengthSync() == 0) return false;
+  } catch (_) {
+    return false;
+  }
+  final packedAt = f.lastModifiedSync();
+  try {
+    for (final ent in Directory(workDir).listSync(recursive: true)) {
+      if (ent is File && ent.lastModifiedSync().isAfter(packedAt)) return false;
+    }
+  } catch (_) {
+    return false;
+  }
+  return true;
 }
 
 bool _copyDir(

@@ -88,10 +88,14 @@ void main() {
     (key.currentState as dynamic).acceptPackPath(zipPath);
     await tester.pumpAndSettle();
     expect(find.text('清除'), findsOneWidget);
+    // 选中包后才有补下 / 完整包入口（未选包时按钮不渲染）。
+    expect(find.text('补充为完整包'), findsOneWidget);
+    expect(find.text('仅补下（不汉化）'), findsOneWidget);
 
     await tester.tap(find.text('清除'));
     await tester.pumpAndSettle();
     expect(find.text('清除'), findsNothing);
+    expect(find.text('补充为完整包'), findsNothing);
     expect(find.textContaining('支持 Modrinth .mrpack'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

@@ -264,6 +264,17 @@ class _ModpackTabState extends State<ModpackTab> {
   // 重打包状态
   String? _repackedPackPath; // 最近一次重打包产物，供「去资源下载页安装」使用
 
+  /// 「按配置补充成完整包」的产物：含全部实际文件、无需再联网下载的 zip。
+  String? _completePackPath;
+
+  /// 该完整包是否为「汉化失败时自动留存」：汉化成功后要删掉，只留汉化包。
+  /// 用户主动点按钮生成的完整包不受此标记影响（不会被自动删）。
+  bool _completePackFromFailure = false;
+
+  /// 当前跑的是「补充为完整包」而非四步汉化流水线：步骤卡文案不适用，
+  /// 改为只显示一条总进度。
+  bool _bundleMode = false;
+
   // 放入即一键汉化流水线状态（解包 → 补下 → 汉化 → 重打包，全自动）
   bool _pipelineRunning = false;
   double? _pipelineProgress; // 0~1 流水线总进度
@@ -318,6 +329,9 @@ class _ModpackTabState extends State<ModpackTab> {
       // 换包后「补下完成待汉化」的中间态必须一起作废，否则会残留一个指向
       // 上一个包工作目录的「继续汉化」按钮，点了只会报「没有可复用目录」。
       _fetchDoneAwaitingLocalize = false;
+      _completePackPath = null;
+      _completePackFromFailure = false;
+      _bundleMode = false;
       _repackedPackPath = null;
       _pipelineProgress = null;
       _pipelinePhase = null;
@@ -369,6 +383,9 @@ class _ModpackTabState extends State<ModpackTab> {
       _pipelineProgress = null;
       _resourceDownloading = '';
       _fetchDoneAwaitingLocalize = false;
+      _completePackPath = null;
+      _completePackFromFailure = false;
+      _bundleMode = false;
       _localManifest = null;
       _incomingManifest = null;
       _incomingZipPath = null;
@@ -402,6 +419,10 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualFtbFiles = 0;
       _manualTextCount = 0;
       _fetchDoneAwaitingLocalize = false;
+      // 只清界面状态，磁盘上的完整包留给用户自己处置。
+      _completePackPath = null;
+      _completePackFromFailure = false;
+      _bundleMode = false;
     });
     widget.onLog('已清除汉化完成状态的界面显示');
   }
@@ -938,13 +959,136 @@ class _ModpackTabState extends State<ModpackTab> {
     });
   }
 
+  /// 把当前工作目录（已按清单补齐）另存为「完整包」zip。
+  ///
+  /// 两个用途：
+  /// 1. 用户点「补充为完整包」：生成可直接导入、无需再联网下载的包；
+  /// 2. 汉化 / 重打包失败时自动留存（[fromFailure]）：下次直接选这个包重跑，
+  ///    不必再下一遍几百个 Mod。
+  ///
+  /// [force] 为 false 时，磁盘上的完整包若不比工作目录旧就直接复用，省一次
+  /// GB 级压缩；[fromFailure] 的包会在汉化成功后按「只留汉化包」清掉。
+  ///
+  /// [outPath] 用于指定非默认落盘位置（失败留存时避免覆盖用户主动生成的包）。
+  Future<String?> _saveCompletePack(
+    String root, {
+    bool force = false,
+    bool fromFailure = false,
+    String? outPath,
+  }) async {
+    final pack = _packPath;
+    if (pack == null) return null;
+    final out = outPath ??
+        modpackCompletePackOutputPath(
+          pack,
+          fallbackDir: widget.cfg.dataDir,
+        );
+    if (!force && isCompletePackUpToDate(out, root)) {
+      if (mounted) {
+        setState(() {
+          _completePackPath = out;
+          // 复用已存在的包时不动来源标记：它可能是用户主动生成的，
+          // 标成「失败留存」会导致下次汉化成功时把它删掉。
+        });
+      }
+      widget.onLog('完整包已是最新，跳过重新打包：$out');
+      return out;
+    }
+    _setPipelinePhase(PackPipelinePhase.repack, 0, '正在保存完整包…');
+    widget.onLog('保存完整包：$root → $out');
+    final (path, msg) = await packModpack(
+      root,
+      out,
+      kind: 'zip',
+      progressCb: (done, total, phase) {
+        _setPipelinePhase(
+          PackPipelinePhase.repack,
+          total > 0 ? done / total : 0.05,
+          '完整包 $phase $done/$total',
+        );
+      },
+    );
+    if (path == null) {
+      widget.onWarn('完整包保存失败：$msg');
+      return null;
+    }
+    if (mounted) {
+      setState(() {
+        _completePackPath = path;
+        _completePackFromFailure = fromFailure;
+        _pipelineProgress = 1;
+      });
+    }
+    widget.onLog('完整包已保存：$path');
+    return path;
+  }
+
+  /// 汉化 / 重打包失败时留存完整包，让已下好的 Mod 不白费。
+  ///
+  /// 用户主动取消时不打包——那是明确要停，不宜再压几分钟 GB 级包。
+  /// 若用户在本次会话已主动生成过完整包，则另存一份「_补下留存」而不是覆盖它：
+  /// 覆盖后一旦下次汉化成功，按「只留汉化包」会把他的产物一起删掉。
+  Future<void> _saveCompletePackOnFailure(String? root) async {
+    if (_cancelRequested) return;
+    if (root == null || !isUnpackedWorkDir(root)) return;
+    if (!mounted) return;
+    setState(() {
+      _pipelineDetail = '正在留存完整包，下次可直接复用…';
+      _status = '正在保存完整包（下次不必重新下载）…';
+    });
+    final pack = _packPath;
+    String? outOverride;
+    final userPack = _completePackPath;
+    if (pack != null &&
+        !_completePackFromFailure &&
+        userPack != null &&
+        File(userPack).existsSync()) {
+      outOverride = userPack.replaceFirst(
+        RegExp(r'\.zip$', caseSensitive: false),
+        '_补下留存.zip',
+      );
+    }
+    await _saveCompletePack(
+      root,
+      force: true,
+      fromFailure: true,
+      outPath: outOverride,
+    );
+  }
+
+  /// 汉化成功后清掉「失败时留存」的完整包，做到成功只留汉化包。
+  ///
+  /// 只删自己自动留的那份；用户主动点按钮生成的完整包不动。
+  Future<void> _dropFailureCompletePack() async {
+    if (!_completePackFromFailure) return;
+    final p = _completePackPath;
+    if (p == null) return;
+    try {
+      final f = File(p);
+      if (f.existsSync()) f.deleteSync();
+      widget.onLog('汉化成功，已清掉失败时留存的完整包：$p');
+    } catch (e) {
+      widget.onLog('完整包清理失败（可手动删除）：$p · $e');
+    }
+    if (mounted) {
+      setState(() {
+        _completePackPath = null;
+        _completePackFromFailure = false;
+      });
+    }
+  }
+
   /// 放入整合包后点一次，全自动走完 ① 解包 → ② 汉化 → ③ 重打包。
   ///
   /// 三个步骤各自有独立进度区间（见 modpack_pipeline_steps.dart），界面上
   /// 逐步显示「等待 / 进行中 / 完成 / 失败」，不再只有一个笼统百分比。
   /// 解包输出目录、重打包保存路径都不再弹窗；最终产物直接落到
   /// 「安装整合包」要用的位置。任一步失败都会停在本步并标红该步骤。
-  Future<void> _oneClickPipeline({bool fetchOnly = false, bool resumeLocalize = false}) async {
+  Future<void> _oneClickPipeline({
+    bool fetchOnly = false,
+    bool resumeLocalize = false,
+    bool buildCompleteOnly = false,
+  }) async {
     // 同步重入守卫：完整包解包耗时长，UI 来不及重建禁用按钮，重复点击会
     // 并发跑两条流水线写同一工作目录，导致状态错乱甚至白屏闪退。
     // 这里在入口立即置位，先于任何 setState / await，确保只跑一条。
@@ -971,7 +1115,12 @@ class _ModpackTabState extends State<ModpackTab> {
       _repackedPackPath = null;
       _cancelRequested = false;
       _fetchDoneAwaitingLocalize = false;
-      _status = fetchOnly ? '仅补下中…' : '一键汉化中…';
+      _bundleMode = buildCompleteOnly;
+      _status = buildCompleteOnly
+          ? '正在按配置补充完整包…'
+          : fetchOnly
+              ? '仅补下中…'
+              : '一键汉化中…';
       // 每次开跑都清空翻译进度，避免上一轮的手册条残留。
       _translateModProgress = null;
       _translateModStage = '';
@@ -982,11 +1131,14 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualTextCount = 0;
     });
     final String root;
+    // 解包成功后即为有效工作目录；失败路径（含 catch）据此决定要不要留存完整包。
+    String? rootForBundle;
     var fetchNote = '';
     try {
       if (resumeLocalize) {
         // 续跑：直接用已补下的工作目录，不删、不解压、不重新下载。
         root = _unpackDir!;
+        rootForBundle = root;
         // 标记补下/解包两步已完成，让步骤条显示正确状态。
         _setPipelinePhase(PackPipelinePhase.unpack, 1, '复用已补下目录');
         _setPipelinePhase(PackPipelinePhase.fetch, 1, '补下已完成（复用）');
@@ -1001,13 +1153,14 @@ class _ModpackTabState extends State<ModpackTab> {
         // 工作目录再重解包，会把上一轮已下好的几百个 jar 连同进度一起删掉重下，
         // 与按钮文案「补下」正好相反（也违背了旁边「重跑会跳过已存在文件」的说明）。
         final reuseForFetch = canReuseWorkDirForFetch(
-          fetchOnly: fetchOnly,
+          // 「补充为完整包」同样是增量：已解包就直接补缺，不重新解压。
+          fetchOnly: fetchOnly || buildCompleteOnly,
           unpackDir: _unpackDir,
         );
         if (reuseForFetch) {
           root = _unpackDir!;
           _setPipelinePhase(PackPipelinePhase.unpack, 1, '复用已解包目录，跳过重新解包');
-          widget.onLog('仅补下：复用已解包目录 $root，只补缺失文件');
+          widget.onLog('复用已解包目录 $root，只补缺失文件');
         } else {
         root = workDir;
         // 重复汉化同一包时先清空旧产物，避免上次残留的 jar 混进来。
@@ -1049,6 +1202,7 @@ class _ModpackTabState extends State<ModpackTab> {
       // 先登记解包目录，再重算缺失资源：这样资源判定走已解包的目录，
       // 不会再为「未解包完整包」同步读一遍 1~2 GB 的 zip 中央目录。
       setState(() => _unpackDir = root);
+      rootForBundle = root;
       _refreshResources();
 
       // ② PCL 式自动补下：解包后立即下载必要依赖与缺失 Mod，点击即执行。
@@ -1096,6 +1250,28 @@ class _ModpackTabState extends State<ModpackTab> {
       final after = _resources;
       if (after != null && after.hasAnyMissing) {
         fetchNote = '（部分资源仍缺，下次一键汉化会继续补下）';
+      }
+
+      // 「按配置补充成完整包」：补下结束就打包落盘，不翻译、不出汉化包。
+      if (buildCompleteOnly) {
+        final out = await _saveCompletePack(root, force: true);
+        if (!mounted) return;
+        final stillMissing = after == null
+            ? 0
+            : after.missingDependencies.length + after.mods.length;
+        setState(() {
+          _pipelineFailed = out == null;
+          if (out != null) {
+            _pipelineProgress = 1;
+            // 目录已按配置补齐，可随时接着汉化，复用同一份文件。
+            _fetchDoneAwaitingLocalize = true;
+          }
+          _status = out == null
+              ? '完整包保存失败，详见日志'
+              : '完整包已保存：$out'
+                  '${stillMissing > 0 ? '（仍缺 $stillMissing 项，可再点一次补齐）' : '（含全部 Mod 与配置，可直接导入启动器）'}';
+        });
+        return;
       }
 
       // 「仅补下」模式：停在这里，保留工作目录供后续单独汉化复用。
@@ -1191,13 +1367,19 @@ class _ModpackTabState extends State<ModpackTab> {
       );
       if (!mounted) return;
       if (!result.ok) {
-        if (mounted) {
-          setState(() {
-            _pipelineFailed = true;
-            _pipelineDetail = result.error ?? '汉化失败';
-            _status = '一键汉化失败：${result.error}';
-          });
-        }
+        // 汉化失败不等于下载白做：先把补齐的工作目录留存成完整包，
+        // 下次直接选它重跑，无需再下几百个 Mod。
+        final failedPhase = _pipelinePhase;
+        await _saveCompletePackOnFailure(rootForBundle);
+        if (!mounted) return;
+        setState(() {
+          _pipelineFailed = true;
+          // 留存动作会把阶段推到 repack，这里还原成真正失败的阶段。
+          _pipelinePhase = failedPhase;
+          _pipelineDetail = result.error ?? '汉化失败';
+          _status = '一键汉化失败：${result.error}'
+              '${_completePackPath != null ? '（已留存完整包，下次可直接复用）' : ''}';
+        });
         widget.onWarn('一键汉化失败：${result.error}');
         return;
       }
@@ -1233,13 +1415,14 @@ class _ModpackTabState extends State<ModpackTab> {
       );
       if (!mounted) return;
       if (packedPath == null) {
-        if (mounted) {
-          setState(() {
-            _pipelineFailed = true;
-            _pipelineDetail = msg;
-            _status = '重打包失败：$msg';
-          });
-        }
+        // 重打包失败：工作目录是完整的（含译文），留存完整包同样能省掉重下。
+        await _saveCompletePackOnFailure(rootForBundle);
+        if (!mounted) return;
+        setState(() {
+          _pipelineFailed = true;
+          _pipelineDetail = msg;
+          _status = '重打包失败：$msg';
+        });
         widget.onWarn('重打包失败：$msg');
         return;
       }
@@ -1259,12 +1442,16 @@ class _ModpackTabState extends State<ModpackTab> {
         '手册 ${result.manualBooks} 本 / 任务书 ${result.manualFtbFiles} 份，'
         '新译 ${result.appliedKeys}，产物 $packedPath',
       );
+      // 成功只留汉化包：把之前失败时自动留存的完整包清掉（用户手动生成的不动）。
+      await _dropFailureCompletePack();
     } catch (e) {
+      await _saveCompletePackOnFailure(rootForBundle);
       if (!mounted) return;
       setState(() {
         _pipelineFailed = true;
         _pipelineDetail = '$e';
-        _status = '一键汉化失败：$e';
+        _status = '一键汉化失败：$e'
+            '${_completePackPath != null ? '（已留存完整包，下次可直接复用）' : ''}';
       });
       widget.onWarn('一键汉化失败：$e');
     } finally {
@@ -1670,6 +1857,74 @@ class _ModpackTabState extends State<ModpackTab> {
 
   /// 一键汉化的三步流程卡：每步一个圆圈序号 + 标题 + 说明 + 独立进度条。
   /// 状态用颜色与图标区分：等待=灰、进行中=草绿+转圈、完成=勾、失败=红叉。
+  /// 「补充为完整包」专用进度卡：只有一条总进度，不套四步汉化流程。
+  ///
+  /// 复用汉化流水线解包 + 补下两段，但不出汉化包，所以步骤卡的「扫描并汉化」
+  /// 「重打包」文案会对不上，改为一条简明进度 + 当前动作。
+  Widget _bundleProgressCard(McColors c) {
+    final pct = ((_pipelineProgress ?? 0) * 100).round();
+    final done = !_pipelineRunning && !_pipelineFailed && _completePackPath != null;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        border: Border.all(color: c.line2),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.inventory_2_outlined, size: 15, color: c.muted),
+              const SizedBox(width: 6),
+              Text(
+                '补充为完整包',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                _pipelineRunning
+                    ? '$pct%'
+                    : _pipelineFailed
+                        ? '失败'
+                        : done
+                            ? '已保存'
+                            : '',
+                style: TextStyle(fontSize: 11, color: c.muted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: _pipelineRunning
+                  ? (_pipelineProgress ?? 0)
+                  : (done ? 1 : 0),
+              minHeight: 5,
+              color: c.grass,
+              backgroundColor: c.line2,
+            ),
+          ),
+          if (_pipelineRunning && _pipelineDetail.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              _pipelineDetail,
+              style: TextStyle(fontSize: 11, color: c.muted),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _pipelineStepsCard(McColors c) {
     final finished = _repackedPackPath != null && !_pipelineRunning;
     final failedPhase = _pipelineFailed ? _pipelinePhase : null;
@@ -1928,6 +2183,21 @@ class _ModpackTabState extends State<ModpackTab> {
                     ? '再次一键汉化'
                     : '一键汉化并打包'),
               ),
+              // 「仅补下」只把文件放进工作目录；这个是额外打成一个可直接导入、
+              // 无需再联网下载的完整 zip —— 汉化失败或换机时不必重下几百个 Mod。
+              if (!_pipelineRunning && hasPack)
+                Tooltip(
+                  message: '按整合包清单补齐全 Mod 与 Minecraft / 加载器依赖，'
+                      '另存为「原名_完整包.zip」，可直接导入启动器；'
+                      '不翻译、不出汉化包。',
+                  child: OutlinedButton.icon(
+                    onPressed: _busy
+                        ? null
+                        : () => _oneClickPipeline(buildCompleteOnly: true),
+                    icon: const Icon(Icons.inventory_2_outlined, size: 16),
+                    label: const Text('补充为完整包'),
+                  ),
+                ),
               // 解耦：先把 Mod 补下到工作目录（慢），停在那里；之后再单独汉化（快）。
               // 下载中断不会丢进度——重跑补下会跳过已存在文件 + 命中直链缓存。
               if (!_pipelineRunning && hasPack)
@@ -1950,7 +2220,8 @@ class _ModpackTabState extends State<ModpackTab> {
                 ),
               // PCL 式全自动：依赖与 Mod 的补下已内置到「一键汉化」流水线，
               // 点主按钮即自动执行，无需也不再提供单独的下载按钮；失败后重跑即可。
-              if (_pipelineRunning && _cancelRequested == false)
+              // 打包完整包不可中断（packModpack 无取消点），不显示无效的取消。
+              if (_pipelineRunning && _cancelRequested == false && !_bundleMode)
                 TextButton(
                   onPressed: () => setState(() => _cancelRequested = true),
                   child: const Text('取消'),
@@ -1967,7 +2238,12 @@ class _ModpackTabState extends State<ModpackTab> {
               ],
             ],
           ),
-          if (_pipelineRunning ||
+          if (_bundleMode) ...[
+            if (_pipelineRunning || _pipelineFailed || _completePackPath != null) ...[
+              const SizedBox(height: 10),
+              _bundleProgressCard(c),
+            ],
+          ] else if (_pipelineRunning ||
               _pipelinePhase != null ||
               _repackedPackPath != null) ...[
             const SizedBox(height: 10),
@@ -2007,6 +2283,27 @@ class _ModpackTabState extends State<ModpackTab> {
                   label: const Text('安装整合包'),
                 ),
               ],
+            ),
+          ],
+          // 完整包产物单独一行：文件名可能很长，Tooltip 里给全路径。
+          if (_completePackPath != null && !_pipelineRunning) ...[
+            const SizedBox(height: 8),
+            Tooltip(
+              message: _completePackPath!,
+              child: Row(
+                children: [
+                  Icon(Icons.inventory_2_outlined, size: 14, color: c.muted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '完整包：${_completePackPath!.split(Platform.pathSeparator).last}'
+                      '${_completePackFromFailure ? '（失败留存，汉化成功后会清掉）' : ''}',
+                      style: TextStyle(fontSize: 11, color: c.muted),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ],
