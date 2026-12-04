@@ -101,7 +101,8 @@ Future<void> main(List<String> args) async {
   }
 
   // ---- 3) EasyTier 联机中心 ----
-  final repo = EasyTierBinaryRepo(_dataDir);
+  final repo = EasyTierBinaryRepo(_dataDir,
+      runRoot: easyTierRunRoot(dataDir: _dataDir));
   final state = repo.inspect();
   _log('EasyTier 组件：${state.ready ? state.version : state.detail}');
   final controller = EasyTierController(repo);

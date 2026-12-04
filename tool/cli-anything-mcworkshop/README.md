@@ -22,6 +22,7 @@ MC 模组工坊（`mc_localizer_flutter`）的 CLI-Anything 风格实机测试 h
 | `ui click/wait/type/hotkey/run/replay` | macrocli | 真机 UI 自动化（视觉锚点点击、坐标宏回放） |
 | `baseline save/list/compare` | Pillow | 截图基线保存与 UI 回归差异检测 |
 | `batch launch` | `launch-smoke` | 多实例批量冒烟（支持 `--dry-run` 预览矩阵） |
+| `mp` | `tool/mp_cli.dart` | **联机测试**：`check` 组件/网卡自检、`peers` 节点列表、`lan` 嗅 LAN 端口、`join` 入网发现联机中心、`host` 起联机中心、`stop` 停 core |
 
 所有命令都支持 `--json`，也可以不带参数进入 REPL。
 
@@ -106,7 +107,31 @@ cli-anything-mcworkshop baseline compare --json --name main --source "E:\mc_loca
 cli-anything-mcworkshop batch launch --json --dry-run \
   --mc-dir "D:\PCL2\蛊真人\电脑端 蛊真人 1.21.1(服务器+懒人包+解压既玩)\.minecraft"
 cli-anything-mcworkshop batch launch --json --instances "1.20.1,1.21.1" --timeout 240
+
+# 联机测试
+cli-anything-mcworkshop mp check --json
+cli-anything-mcworkshop mp join --json --room U/PTKB-W281-NWCH-8RX5 --wait 60
+cli-anything-mcworkshop mp host --port 52642 --seconds 600
+cli-anything-mcworkshop mp peers --json --rpc 127.0.0.1:15888
+cli-anything-mcworkshop mp lan --json --mc-dir "D:\MC 模组工坊\.minecraft"
+cli-anything-mcworkshop mp stop
 ```
+
+## 联机命令说明
+
+`mp` 全部转发给 `tool/mp_cli.dart`，不重写逻辑，只做路径与 dart 可执行文件的解析。
+
+| 子命令 | 判断依据 |
+| --- | --- |
+| `check` | 数据目录 / ASCII 运行目录 / 组件版本 / core PID / 虚拟 IP，退出码 0 才算可用 |
+| `join` | 入网后轮询 RPC 直到拿到虚拟 IP（DHCP 比 RPC 晚 5~20 秒），再按 `scaffolding-mc-server-*` 找联机中心 |
+| `host` | 起 `ScaffoldingServer` + EasyTier，本地用 `ScaffoldingClient` 回连自己的中心校验游戏端口 |
+| `peers` | 排除 `cost=Local` 的自身条目，只数远端节点 |
+
+两个易踩的坑：
+
+- EasyTier 组件现在跑在 ASCII 运行目录（`%LOCALAPPDATA%\MCWorkshop`），旧脚本直接 `EasyTierBinaryRepo(dataDir)` 会找不到组件；`mp_cli.dart` 与三个 `mp_harness_*.dart` 都已改为传 `easyTierRunRoot`。
+- `RPC 端口可连` 不代表 `已拿到虚拟 IP`。`node.ipv4_addr` 在 TUN 网卡建立后还要等 DHCP，查一次就判「联机不可用」会误报；`join`/`host` 现在最多等 25 秒。
 
 ## 输出与退出码
 

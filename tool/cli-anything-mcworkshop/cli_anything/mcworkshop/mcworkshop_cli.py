@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Callable
@@ -793,6 +795,63 @@ def batch_launch_cmd(
     _emit(data, ctx.obj["json"] or json_flag, _print_generic)
     if not data["success"]:
         ctx.exit(1)
+
+
+@cli.command(
+    "mp",
+    context_settings=dict(ignore_unknown_options=True, allow_extra_args=True),
+)
+@click.argument("sub", required=False, default="check")
+@click.argument("rest", nargs=-1, type=click.UNPROCESSED)
+@click.option("--dart", default="dart", show_default=True)
+@click.option("--project-root", default=str(PROJECT_ROOT), show_default=True)
+@click.pass_context
+def mp_cmd(
+    ctx: click.Context,
+    sub: str,
+    rest: tuple[str, ...],
+    dart: str,
+    project_root: str,
+) -> None:
+    """联机测试：check / peers / lan / join / host / stop。
+
+    参数原样透传给 `tool/mp_cli.dart`，示例：
+
+    \b
+      cli-anything-mcworkshop mp check --json
+      cli-anything-mcworkshop mp join --room U/PTKB-W281-NWCH-8RX5 --wait 60
+      cli-anything-mcworkshop mp lan --mc-dir "D:\\MC 模组工坊\\.minecraft"
+      cli-anything-mcworkshop mp host --port 52642 --seconds 600
+      cli-anything-mcworkshop mp stop
+    """
+    args = [sub, *rest]
+    as_json = bool(ctx.obj.get("json")) or "--json" in args
+    if as_json and "--json" not in args:
+        args.append("--json")
+    cmd = [_resolve_dart(dart), "run", "tool/mp_cli.dart", *args]
+    proc = subprocess.run(cmd, cwd=project_root)
+    ctx.exit(proc.returncode)
+
+
+def _resolve_dart(dart: str) -> str:
+    """Windows 上 `dart` 是 .bat 包装，CreateProcess 直接跑会报 WinError 2。
+
+    优先用 Flutter 自带的 dart.exe；找不到再退回 PATH 里的 dart.exe / dart。
+    """
+    if dart and dart != "dart":
+        return dart
+    candidates = [
+        Path("E:/flutter/bin/cache/dart-sdk/bin/dart.exe"),
+        Path("C:/flutter/bin/cache/dart-sdk/bin/dart.exe"),
+    ]
+    for cand in candidates:
+        if cand.exists():
+            return str(cand)
+    for name in ("dart.exe", "dart"):
+        found = shutil.which(name)
+        if found:
+            return found
+    return dart
 
 
 if __name__ == "__main__":

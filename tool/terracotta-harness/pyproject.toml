@@ -1,0 +1,19 @@
+[project]
+name = "terracotta-harness"
+version = "0.1.0"
+description = "PCL.Proto（陶瓦）实机测试 harness：定位、启动、截图、日志与联机房主自检"
+requires-python = ">=3.10"
+dependencies = [
+    "click>=8.0",
+    "pillow>=10.0",
+]
+
+[project.scripts]
+terracotta-harness = "terracotta_harness.cli:cli"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["terracotta_harness*"]

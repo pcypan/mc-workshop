@@ -46,7 +46,8 @@ Future<void> main(List<String> args) async {
   _log('联机中心已监听 0.0.0.0:$centerPort → 游戏端口 $gamePort');
 
   // ---- 2) EasyTier core：加入通用房间，用联机中心端口广播 hostname ----
-  final repo = EasyTierBinaryRepo(_dataDir);
+  final repo = EasyTierBinaryRepo(_dataDir,
+      runRoot: easyTierRunRoot(dataDir: _dataDir));
   final state = repo.inspect();
   if (!state.ready) {
     stderr.writeln('EasyTier 未就绪：${state.detail}');

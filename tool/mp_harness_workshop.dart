@@ -42,7 +42,8 @@ Future<void> main(List<String> args) async {
   _log('房间码=$roomCode 网络=${room.networkName} 密钥=${room.networkSecret}');
 
   // ---- 1) EasyTier 入网 ----
-  final repo = EasyTierBinaryRepo(_dataDir);
+  final repo = EasyTierBinaryRepo(_dataDir,
+      runRoot: easyTierRunRoot(dataDir: _dataDir));
   final state = repo.inspect();
   if (!state.ready) {
     stderr.writeln('EasyTier 未就绪：${state.detail}');
