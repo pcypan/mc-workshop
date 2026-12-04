@@ -982,13 +982,13 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
                     ),
                   ],
                   const SizedBox(height: 6),
-                  if (roomMembers(_peers).isEmpty)
+                  if (roomMembers(_peers, selfIp: _node?.ipv4).isEmpty)
                     Text(
                       '暂无其他成员。把房间码发给好友，等待加入…',
                       style: TextStyle(fontSize: 11, color: c.muted),
                     )
                   else
-                    for (final p in roomMembers(_peers))
+                    for (final p in roomMembers(_peers, selfIp: _node?.ipv4))
                       Padding(
                         padding: const EdgeInsets.only(bottom: 4),
                         child: Row(
@@ -1206,7 +1206,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   String? _nextStepText() {
     if (_room == null) return null;
     if (_isHost) {
-      if (roomMembers(_peers).isEmpty) {
+      if (roomMembers(_peers, selfIp: _node?.ipv4).isEmpty) {
         return '下一步：把房间码发给好友。好友加入后，你再去游戏里「对局域网开放」。';
       }
       return '成员已进房间：现在去游戏里「对局域网开放」，让好友点「加入房主世界」。';
@@ -1468,13 +1468,36 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   }
 }
 
-/// 真正的房间成员：排除自身节点（cost=Local）与公共服务器（PublicServer_*）。
+/// 真正的房间成员：排除自身节点与公共服务器（PublicServer_*）。
 ///
-/// easytier-cli 的 peer 列表里必然带一行自己（机器名、0ms）和至少一行公共
-/// 服务器，直接用 `_peers.isEmpty` 判断「有没有好友加入」会把它们误算成成员，
-/// 刚建好房就显示「成员已进房间」（历史 bug）。
-List<EasyTierPeerInfo> roomMembers(List<EasyTierPeerInfo> peers) =>
-    peers.where((p) => !p.isSelf && !p.isPublicNode).toList();
+/// easytier-cli 的 peer 列表里必然带一行自己和至少一行公共服务器，直接用
+/// `_peers.isEmpty` 判断「有没有好友加入」会把它们误算成成员，刚建好房就
+/// 显示「成员已进房间」（历史 bug）。
+///
+/// 自身识别用两条独立判据，任一命中即排除：
+/// 1. `cost=Local`（[EasyTierPeerInfo.isSelf]）；
+/// 2. peer 的虚拟 IP 等于本机虚拟 IP [selfIp]。
+///
+/// 加第 2 条是因为开启联机中心后本机 hostname 变成
+/// `scaffolding-mc-server-{port}`，不再是机器名，某些 CLI 版本这一行的 cost
+/// 字段可能不是 `Local`；IP 匹配不依赖 hostname / cost 的取值，更稳。
+List<EasyTierPeerInfo> roomMembers(
+  List<EasyTierPeerInfo> peers, {
+  String? selfIp,
+}) {
+  var self = (selfIp ?? '').trim();
+  // 兼容带 /24 后缀的写法（正常路径下 node.ipv4 已 normalize，这里是兜底）。
+  final slash = self.indexOf('/');
+  if (slash > 0) self = self.substring(0, slash);
+  return peers
+      .where(
+        (p) =>
+            !p.isSelf &&
+            !p.isPublicNode &&
+            (self.isEmpty || p.ipv4 != self),
+      )
+      .toList();
+}
 
 /// 决定「加入房主世界」要连哪个地址。
 ///

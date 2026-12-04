@@ -144,6 +144,38 @@ void main() {
       expect(members.single.hostname, 'XCQ');
     });
 
+    test('本机顶着 scaffolding-mc-server- 前缀、cost 非 local 时按 IP 排除自身', () {
+      // 回归 1.7.13 实测：开启联机中心后，本机 hostname 变成
+      // scaffolding-mc-server-51437（不再是机器名）。若某版本 peer 行
+      // cost 不是 Local，仅靠 isSelf 会漏过滤，误报「成员已进房间」。
+      final peers = [
+        EasyTierPeerInfo(
+          ipv4: '10.126.126.1',
+          hostname: 'scaffolding-mc-server-51437',
+          path: 'p2p',
+        ),
+        EasyTierPeerInfo(
+          ipv4: '',
+          hostname: 'PublicServer_Zkitefly-Easytier',
+          path: 'p2p',
+        ),
+      ];
+      expect(roomMembers(peers, selfIp: '10.126.126.1'), isEmpty);
+      // 没传 selfIp 时，cost=p2p 的这行仍会被算成成员——正是加固前的行为。
+      expect(roomMembers(peers), hasLength(1));
+    });
+
+    test('selfIp 带 CIDR 后缀也能排除自身', () {
+      final peers = [
+        EasyTierPeerInfo(
+          ipv4: '10.126.126.1',
+          hostname: 'scaffolding-mc-server-51437',
+          path: 'p2p',
+        ),
+      ];
+      expect(roomMembers(peers, selfIp: '10.126.126.1/24'), isEmpty);
+    });
+
     test('isSelf / isPublicNode 判定大小写不敏感', () {
       expect(
         EasyTierPeerInfo(hostname: 'me', path: 'local').isSelf,
