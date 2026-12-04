@@ -788,8 +788,8 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     return McPanel(
       title: '一键联机（虚拟局域网）',
       note: room == null
-          ? '无需公网 IP / 服务器'
-          : '房间进行中 · ${_peers.length} 个成员',
+          ? '无需公网 IP 或自建服务器'
+          : '房间进行中 · ${roomMembers(_peers, selfIp: _node?.ipv4).length} 个成员',
       icon: Icons.vpn_key_outlined,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
