@@ -40,6 +40,16 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.11',
+    date: '2026-12-04',
+    notes:
+        '修复联机「能看到 LAN 房间、点进去却连不上房主」：EasyTier 2.6.4 输出的虚拟 IP 带 /24 掩码后缀，'
+        '被当成连接目标的一部分拼进地址，导致代理和多人大厅都连不上房主。'
+        '现在在解析源头统一剥掉掩码，手填或旧缓存地址也有兜底。'
+        '此外联机测试工具（工坊 mp 命令、陶瓦 harness）补齐并修正了两处时序与计数问题。'
+        '全量 2032 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.10',
     date: '2026-12-04',
     notes:

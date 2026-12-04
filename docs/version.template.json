@@ -1,9 +1,9 @@
 {
-  "version": "1.7.10",
+  "version": "1.7.11",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.10：联机三处根因修复。一是中文安装路径下拿不到虚拟 IP —— EasyTier 建虚拟网卡需要提权，而装在含中文的路径（如 D:\\MC 模组工坊\\）时 core 会 1~5 秒无声退出，界面看着「房间进行中」却永远没 IP。现在数据目录含非 ASCII 时组件自动改到本机应用数据目录运行，旧组件自动迁移不用重下，安装路径是纯英文则完全不动。二是启动不再假装成功：以前只确认进程创建成功，core 随后崩掉界面会一直停在「获取中」，现在启动后主动等 RPC 应答，连不上就立刻带日志说明是网卡、杀软还是端口问题。三是退出房间真的退出：core 是提权进程，普通权限杀不掉，以前界面显示已退出但 core 还占着 11010 端口，下次建房端口冲突或两个实例打架，现在改提权结束并等它真正退出。全量 2028 项测试通过。",
-  "sha256": "546a5ae859b06926d4e96ee3394b7ac38e671df4552004cf258ed516a5902f0c",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.10/MCWorkshop_Setup_v1.7.10.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.10/MCWorkshop_Setup_v1.7.10.exe"
+  "notes": "v1.7.11：修复联机「能看到 LAN 房间、点进去却连不上房主」。EasyTier 2.6.4 输出的虚拟 IP 带 /24 掩码后缀（如 10.126.126.2/24），被原样拼进连接地址，导致本机 TCP 代理与联机中心都把带掩码的非法地址当目标，连不上房主；多人列表能看到房间是因为 LAN 广播照常发送，但点击加入后走的连接链路失败。现在在 node / peer 解析源头统一剥掉掩码，手工输入或旧缓存地址另有兜底。同时补齐工坊 mp 联机命令与陶瓦 harness 两套测试工具，修正 DHCP 分配 IP 晚于 RPC 就绪的时序误判与自身节点计数。全量 2032 项测试通过。",
+  "sha256": "ada67f33d6f11a919402e599eea0b7b1e7be6137ef3232320cfbb37f16daefae",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.11/MCWorkshop_Setup_v1.7.11.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.11/MCWorkshop_Setup_v1.7.11.exe"
 }
