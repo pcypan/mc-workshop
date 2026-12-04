@@ -315,7 +315,9 @@ class _ModpackTabState extends State<ModpackTab> {
       _packPath = p;
       _info = info;
       _unpackDir = null;
-      // 换了整合包，之前的汉化与重打包结果作废。
+      // 换包后「补下完成待汉化」的中间态必须一起作废，否则会残留一个指向
+      // 上一个包工作目录的「继续汉化」按钮，点了只会报「没有可复用目录」。
+      _fetchDoneAwaitingLocalize = false;
       _repackedPackPath = null;
       _pipelineProgress = null;
       _pipelinePhase = null;
@@ -991,15 +993,23 @@ class _ModpackTabState extends State<ModpackTab> {
         if (mounted) setState(() => _unpackDir = root);
         _refreshResources();
       } else {
-      // ① 自动解包到数据目录下的工作目录（不弹窗）。目录来源直接就地使用。
-      final isDir = Directory(pack).existsSync();
-      if (isDir) {
-        root = pack;
-        _setPipelinePhase(PackPipelinePhase.unpack, 1, '已选目录，直接使用');
-      } else {
-        root = modpackWorkDir(widget.cfg.dataDir, info.name.isNotEmpty
+        final workDir = modpackWorkDir(widget.cfg.dataDir, info.name.isNotEmpty
             ? info.name
             : pack.split(RegExp(r'[\\/]')).last);
+        // 「仅补下」是增量语义：本会话已经为这个包解包过，就直接复用工作目录，
+        // 只补缺的依赖与 Mod。旧实现不区分 fetchOnly，一律先 deleteSync 整个
+        // 工作目录再重解包，会把上一轮已下好的几百个 jar 连同进度一起删掉重下，
+        // 与按钮文案「补下」正好相反（也违背了旁边「重跑会跳过已存在文件」的说明）。
+        final reuseForFetch = canReuseWorkDirForFetch(
+          fetchOnly: fetchOnly,
+          unpackDir: _unpackDir,
+        );
+        if (reuseForFetch) {
+          root = _unpackDir!;
+          _setPipelinePhase(PackPipelinePhase.unpack, 1, '复用已解包目录，跳过重新解包');
+          widget.onLog('仅补下：复用已解包目录 $root，只补缺失文件');
+        } else {
+        root = workDir;
         // 重复汉化同一包时先清空旧产物，避免上次残留的 jar 混进来。
         try {
           final d = Directory(root);
@@ -1034,7 +1044,7 @@ class _ModpackTabState extends State<ModpackTab> {
         }
         if (!mounted) return;
         _setPipelinePhase(PackPipelinePhase.unpack, 1, '解包完成，共 ${stats.files} 个文件');
-      }
+        }
       if (!mounted) return;
       // 先登记解包目录，再重算缺失资源：这样资源判定走已解包的目录，
       // 不会再为「未解包完整包」同步读一遍 1~2 GB 的 zip 中央目录。
@@ -1090,10 +1100,16 @@ class _ModpackTabState extends State<ModpackTab> {
 
       // 「仅补下」模式：停在这里，保留工作目录供后续单独汉化复用。
       if (fetchOnly) {
+        // 仍有缺口时不能只报「已完成」：否则用户以为补下成功，直接继续汉化
+        // 会把缺 Mod 的包打包出去。数字明确写进状态行，失败清单本来也会列。
+        final stillMissing = after == null
+            ? 0
+            : after.missingDependencies.length + after.mods.length;
         setState(() {
           _fetchDoneAwaitingLocalize = true;
-          _status = '仅补下完成：${after?.localModCount ?? 0} 个 Mod 已就绪，'
-              '可点「继续汉化」复用此目录，无需重新下载';
+          _status = '仅补下结束：${after?.localModCount ?? 0} 个 Mod 已就绪'
+              '${stillMissing > 0 ? '，仍缺 $stillMissing 项（可重试补下）' : '，资源已齐'}；'
+              '点「继续汉化」复用此目录，不会重新下载';
         });
         _setPipelinePhase(PackPipelinePhase.fetch, 1, '仅补下完成，待汉化');
         return;
@@ -1894,7 +1910,13 @@ class _ModpackTabState extends State<ModpackTab> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               FilledButton.icon(
-                onPressed: (_busy || !hasPack) ? null : () => _oneClickPipeline(),
+                // 已「仅补下」过就直接复用工作目录：否则再点主按钮会走完整
+                // 分支重解包，把刚补好的文件又删一遍，用户会以为补下白做了。
+                onPressed: (_busy || !hasPack)
+                    ? null
+                    : () => _oneClickPipeline(
+                          resumeLocalize: _fetchDoneAwaitingLocalize,
+                        ),
                 icon: _pipelineRunning
                     ? const SizedBox(
                         width: 15,
@@ -1909,10 +1931,16 @@ class _ModpackTabState extends State<ModpackTab> {
               // 解耦：先把 Mod 补下到工作目录（慢），停在那里；之后再单独汉化（快）。
               // 下载中断不会丢进度——重跑补下会跳过已存在文件 + 命中直链缓存。
               if (!_pipelineRunning && hasPack)
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _oneClickPipeline(fetchOnly: true),
-                  icon: const Icon(Icons.download_done, size: 16),
-                  label: const Text('仅补下（不汉化）'),
+                Tooltip(
+                  // 语义写清楚：它补齐的是「依赖 + Mod」，不是只补 Mod；
+                  // 也不会翻译或重打包。已解包过的目录直接复用，不重新解压。
+                  message: '解包到工作目录并补齐 Minecraft / 加载器与缺失 Mod；'
+                      '不翻译、不重打包。已补下过的目录会直接复用，只下缺的文件。',
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : () => _oneClickPipeline(fetchOnly: true),
+                    icon: const Icon(Icons.download_done, size: 16),
+                    label: const Text('仅补下（不汉化）'),
+                  ),
                 ),
               if (_fetchDoneAwaitingLocalize && !_pipelineRunning)
                 FilledButton.tonalIcon(

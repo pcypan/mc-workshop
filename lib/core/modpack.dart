@@ -723,6 +723,34 @@ String modpackWorkDir(String dataDir, String packName) {
       '${Platform.pathSeparator}$safe';
 }
 
+/// 目录里是否已经有解包内容（用于判定「仅补下」能否复用旧工作目录）。
+///
+/// 只探测几个标志性路径，不遍历整棵树：几百 MB 的包全量 listSync 本身
+/// 就是一次多余的全盘扫描。命中任一即认为解包过。
+bool isUnpackedWorkDir(String dir) {
+  if (!Directory(dir).existsSync()) return false;
+  const probes = <String>[
+    'mods',
+    'config',
+    'manifest.json',
+    'modrinth.index.json',
+    'minecraftinstance.json',
+  ];
+  final sep = Platform.pathSeparator;
+  for (final name in probes) {
+    final path = '$dir$sep$name';
+    if (File(path).existsSync() || Directory(path).existsSync()) return true;
+  }
+  return false;
+}
+
+/// 「仅补下」是否可以复用已有工作目录，从而跳过「删目录 + 重新解包」。
+///
+/// 补下是增量语义：复用后只下缺失的依赖与 Mod。完整一键汉化（fetchOnly=false）
+/// 必须清空重解包，避免上一轮汉化产物 / 中间文件混进新包。
+bool canReuseWorkDirForFetch({required bool fetchOnly, String? unpackDir}) =>
+    fetchOnly && unpackDir != null && isUnpackedWorkDir(unpackDir);
+
 /// 汉化后整合包的默认输出路径（与原始包同目录，名字加 `_汉化`）。
 ///
 /// 用户不必再手选保存位置；重打包产物直接可用于「安装整合包」。
