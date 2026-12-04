@@ -97,4 +97,71 @@ void main() {
       expect(isCompletePackUpToDate(zip.path, work.path), isFalse);
     });
   });
+
+  // 失败留存路径：连续失败时不能把用户手动生成的完整包当成自己的覆盖掉，
+  // 否则汉化成功后的「只留汉化包」会把用户产物一起删掉。
+  group('completePackRetentionPath', () {
+    late Directory tmp;
+
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('mc_retention_');
+    });
+
+    tearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+
+    String base() => '${tmp.path}${sep}pack_完整包.zip';
+
+    test('默认路径不存在 → 用默认路径（这份就是留存产物）', () {
+      expect(
+        completePackRetentionPath(
+          defaultPath: base(),
+          currentIsRetention: false,
+          currentPath: null,
+        ),
+        isNull,
+      );
+    });
+
+    test('默认路径是用户手动生成的 → 另存 _补下留存', () {
+      File(base()).writeAsStringSync('user');
+      expect(
+        completePackRetentionPath(
+          defaultPath: base(),
+          currentIsRetention: false,
+          currentPath: base(),
+        ),
+        '${tmp.path}${sep}pack_完整包_补下留存.zip',
+      );
+    });
+
+    test('连续第二次失败：当前已是留存包 → 仍写 _补下留存，不回退默认路径', () {
+      File(base()).writeAsStringSync('user');
+      final retention = '${tmp.path}${sep}pack_完整包_补下留存.zip';
+      File(retention).writeAsStringSync('ours');
+      expect(
+        completePackRetentionPath(
+          defaultPath: base(),
+          currentIsRetention: true,
+          currentPath: retention,
+        ),
+        retention,
+      );
+    });
+
+    test('默认路径就是自己留的（无人为产物）→ 覆盖自己，不额外膨胀文件', () {
+      File(base()).writeAsStringSync('ours');
+      expect(
+        completePackRetentionPath(
+          defaultPath: base(),
+          currentIsRetention: true,
+          currentPath: base(),
+        ),
+        isNull,
+      );
+    });
+  });
 }

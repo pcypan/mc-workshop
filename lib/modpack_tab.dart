@@ -1038,14 +1038,15 @@ class _ModpackTabState extends State<ModpackTab> {
     });
     final pack = _packPath;
     String? outOverride;
-    final userPack = _completePackPath;
-    if (pack != null &&
-        !_completePackFromFailure &&
-        userPack != null &&
-        File(userPack).existsSync()) {
-      outOverride = userPack.replaceFirst(
-        RegExp(r'\.zip$', caseSensitive: false),
-        '_补下留存.zip',
+    if (pack != null) {
+      final base = modpackCompletePackOutputPath(
+        pack,
+        fallbackDir: widget.cfg.dataDir,
+      );
+      outOverride = completePackRetentionPath(
+        defaultPath: base,
+        currentIsRetention: _completePackFromFailure,
+        currentPath: _completePackPath,
       );
     }
     await _saveCompletePack(

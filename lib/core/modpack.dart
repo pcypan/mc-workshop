@@ -821,6 +821,31 @@ bool isCompletePackUpToDate(String completePath, String workDir) {
   return true;
 }
 
+/// 汉化失败「留存完整包」时该写到哪个路径；返回 null 表示就用默认路径。
+///
+/// 为什么不能直接看当前 `_completePackPath`：连续失败两次时，第一次已经把
+/// 它改成了 `<默认>_补下留存.zip`，第二次若按「当前不是留存包才另存」判断，
+/// 就会退回默认路径**覆盖掉用户手动生成的那份**，随后汉化成功又被
+/// 「成功只留汉化包」删掉。所以判据必须落在默认路径上，而不是当前路径。
+///
+/// - 默认路径不存在 → 直接写默认路径（这份本身就是我们留的）。
+/// - 默认路径存在且已标记为留存产物（`currentIsRetention` 且路径相同）
+///   → 仍是我们的文件，覆盖它。
+/// - 其余情况 → 默认路径归用户，另存 `_补下留存.zip`，绝不覆盖。
+String? completePackRetentionPath({
+  required String defaultPath,
+  required bool currentIsRetention,
+  String? currentPath,
+}) {
+  final f = File(defaultPath);
+  if (!f.existsSync()) return null;
+  if (currentIsRetention && currentPath == defaultPath) return null;
+  return defaultPath.replaceFirst(
+    RegExp(r'\.zip$', caseSensitive: false),
+    '_补下留存.zip',
+  );
+}
+
 bool _copyDir(
   String srcRoot,
   String dstRoot,
