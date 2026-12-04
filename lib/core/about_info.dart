@@ -40,6 +40,16 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.14',
+    date: '2026-12-04',
+    notes:
+        '修复联机页空房间也误显示「成员已进房间」：easyTier-cli 的 peer 列表必带一行本机和'
+        '公共服务器，旧逻辑把它们当成加入的好友。开启联机中心后本机 hostname 变成 scaffolding-mc-server-端口，'
+        '现在用 cost=Local 与本机虚拟 IP 双重判据识别自身、并排除 PublicServer_* 公共节点，'
+        '只有真正的好友加入才显示「成员已进房间」。此修复此前提交晚于 1.7.13 打包，故单独发版。'
+        '全量 2040 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.13',
     date: '2026-12-04',
     notes:
