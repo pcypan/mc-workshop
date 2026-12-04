@@ -1116,6 +1116,9 @@ class _ModpackTabState extends State<ModpackTab> {
         gameVersion: info.mcVersion,
         onStage: (stage) {
           if (!mounted) return;
+          // 阶段留痕：万一进程被系统杀掉（大包重打包内存峰值高），日志能
+          // 直接指出死在哪个阶段，而不是只有一条「上次启动器就绪」。
+          widget.onLog('一键汉化阶段：${modpackLocalizeStageLabel(stage)}');
           // 阶段切换时保留已走过的子进度，只推进到该阶段的起点。
           final start = switch (stage) {
             ModpackLocalizeStage.scanning => 0.0,
@@ -1195,12 +1198,16 @@ class _ModpackTabState extends State<ModpackTab> {
       final out = modpackLocalizedOutputPath(pack, info.kind);
       final cf = info.kind == ModpackKind.curseforge;
       _setPipelinePhase(PackPipelinePhase.repack, 0, '正在重打包…');
+      widget.onLog('开始重打包：$root → $out');
       final (packedPath, msg) = await packModpack(
         root,
         out,
         kind: cf ? 'zip' : (info.kind == ModpackKind.mrpack ? 'mrpack' : 'zip'),
         index: info.index,
         progressCb: (done, total, phase) {
+          if (phase == '收集文件') {
+            widget.onLog('重打包文件数：$total（流式压缩，内存不随包体增长）');
+          }
           _setPipelinePhase(
             PackPipelinePhase.repack,
             total > 0 ? done / total : 0.05,

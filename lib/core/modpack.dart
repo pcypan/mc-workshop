@@ -907,12 +907,29 @@ List<(String, String)> modpackMissingMods(
   return (index, updated, added);
 }
 
+/// 打包时比较路径用：统一分隔符 + Windows 下忽略大小写。
+String _normPath(String p) {
+  var s = p.replaceAll('\\', '/');
+  while (s.endsWith('/') && s.length > 1) {
+    s = s.substring(0, s.length - 1);
+  }
+  return Platform.isWindows ? s.toLowerCase() : s;
+}
+
 /// 把目录重新打包成可导入启动器的整合包。
 /// 返回 (ok, msg, outPath)。
 ///
 /// [progressCb] 用于向 UI 报告打包进度：(已完成文件数, 总文件数, 阶段名)。
-/// 本函数改为 async 并在读取文件循环里分批让出事件循环，让 Flutter 能刷新
-/// 进度条；否则同步长循环会阻塞 UI，进度回调也无法渲染。
+///
+/// 内存策略（重要）：用 [ZipFileEncoder] 的流式模式逐个把文件「从磁盘读进
+/// 压缩流、立刻写出」，全程只保留单个条目的缓冲（约几 MB）；不再像旧实现
+/// 那样把每个文件读成 `ArchiveFile` 攒在内存里再一次性 `encode()`——
+/// 1.2 GB 的整合包在旧实现下峰值要吃 2.5 GB 以上（输入 1.2 G + 输出 1.1 G），
+/// 机器内存紧张时进程会被系统直接杀掉，表现为「汉化到最后一步突然闪退」。
+/// 现在峰值与包体大小无关。
+///
+/// 先写 `<outPath>.part`，成功后原子改名；失败即删临时文件，不会留下半个
+/// 1 GB 的残包，也不会破坏上一次的成品。
 Future<(String?, String)> packModpack(
   String root,
   String outPath, {
@@ -948,12 +965,29 @@ Future<(String?, String)> packModpack(
   }
 
   var errors = 0;
+  final outFile = File(outPath);
+  // 先写 .part，成功后再改名；中途失败不会留下半个大包。
+  final tmpPath = '$outPath.part';
+  final tmpFile = File(tmpPath);
+  final tmpAbs = _normPath(tmpPath);
+  final outAbs = _normPath(outPath);
+  ZipFileEncoder? encoder;
+  var closed = false;
   try {
-    final archive = Archive();
-    if (idxBytes.isNotEmpty) {
-      archive.addFile(ArchiveFile(mrpackIndex, idxBytes.length, idxBytes));
+    outFile.parent.createSync(recursive: true);
+    // 上次异常退出的残包先清掉，避免磁盘上留垃圾。
+    if (tmpFile.existsSync()) {
+      try {
+        tmpFile.deleteSync();
+      } catch (_) {}
     }
-    // 先收集文件列表以得到总数；随后逐个读取，分批让出事件循环刷新进度。
+    final enc = ZipFileEncoder();
+    encoder = enc;
+    enc.create(tmpPath);
+    if (idxBytes.isNotEmpty) {
+      enc.addArchiveFile(ArchiveFile(mrpackIndex, idxBytes.length, idxBytes));
+    }
+    // 先把文件列表列出来（只存路径，不读内容）以便算总数与进度。
     final files = Directory(root)
         .listSync(recursive: true)
         .whereType<File>()
@@ -962,9 +996,14 @@ Future<(String?, String)> packModpack(
           .substring(root.length)
           .replaceAll('\\', '/')
           .replaceAll(RegExp(r'^/'), '');
-      return !(kind == 'mrpack' && rel == mrpackIndex);
+      if (kind == 'mrpack' && rel == mrpackIndex) return false;
+      // 输出文件若正好落在待打包目录里，必须跳过，否则会把自己打进去
+      // （旧实现同样有这个问题，只是没人踩到）。
+      final abs = _normPath(f.path);
+      return abs != outAbs && abs != tmpAbs;
     }).toList();
     final total = files.length;
+    progressCb?.call(0, total, '收集文件');
     var done = 0;
     for (final ent in files) {
       final rel = ent.path
@@ -972,24 +1011,50 @@ Future<(String?, String)> packModpack(
           .replaceAll('\\', '/')
           .replaceAll(RegExp(r'^/'), '');
       try {
-        final bytes = ent.readAsBytesSync();
-        archive.addFile(ArchiveFile(rel, bytes.length, bytes));
+        // addFile 内部用 InputFileStream 边读边压边写，不整体载入内存。
+        await enc.addFile(ent, rel);
       } catch (_) {
         errors++;
       }
       done++;
-      progressCb?.call(done, total, '收集文件');
-      // 每 12 个让出一次：既保证进度可见，又不至于让 yield 开销拖慢打包。
-      if (done % 12 == 0) {
-        await Future<void>.delayed(Duration.zero);
-      }
+      progressCb?.call(done, total, '压缩归档');
+      // 每个文件后都让出一次事件循环：大 JAR 单个压缩也要几百毫秒，
+      // 期间 UI 不能完全冻住（否则会被系统判定「未响应」）。
+      await Future<void>.delayed(Duration.zero);
     }
-    progressCb?.call(total, total, '压缩归档');
-    await Future<void>.delayed(Duration.zero);
-    final out = ZipEncoder().encode(archive);
-    File(outPath).parent.createSync(recursive: true);
-    File(outPath).writeAsBytesSync(out);
+    await enc.close();
+    closed = true;
+    if (outFile.existsSync()) {
+      try {
+        outFile.deleteSync();
+      } catch (_) {}
+    }
+    try {
+      tmpFile.renameSync(outPath);
+    } on FileSystemException {
+      // 目标被占用（资源管理器预览、杀软扫描）时改名会失败。此时退化成
+      // 流式复制，别让刚花几分钟压好的包白费。
+      final sink = outFile.openWrite();
+      try {
+        await tmpFile.openRead().pipe(sink);
+      } finally {
+        try {
+          await sink.close();
+        } catch (_) {}
+      }
+      try {
+        tmpFile.deleteSync();
+      } catch (_) {}
+    }
   } catch (e) {
+    if (encoder != null && !closed) {
+      try {
+        await encoder.close();
+      } catch (_) {}
+    }
+    try {
+      if (tmpFile.existsSync()) tmpFile.deleteSync();
+    } catch (_) {}
     return (null, '打包失败：$e');
   }
   return (

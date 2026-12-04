@@ -178,8 +178,14 @@ Future<WorkshopScanResult> scanWorkshopDirectory(
   final collect = await collectJarsFromDir(inputPath);
   final entries = <WorkshopEntry>[];
   var failed = 0;
+  var index = 0;
 
   for (final jar in collect.jars) {
+    index++;
+    // 提取 JAR 里的语言文件完全是同步 IO + 解析：几百个 Mod 连续跑会把
+    // 事件循环占满，界面长时间不重绘会被系统判成「未响应」。每 8 个让出
+    // 一次，保证进度与窗口消息能处理。
+    if (index % 8 == 0) await Future<void>.delayed(Duration.zero);
     try {
       final prep = prepareLocalization(
         jar,
