@@ -3,7 +3,7 @@
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
   "notes": "v1.7.9：整合包汉化稳定性重做。重打包改为真流式压缩，边读边压边写，峰值内存不再随包体增长——780 MB 解包 / 1.2 GB 产物的包原来要吃 2.4 GB 以上内存，容易被系统杀掉或长时间未响应；写入改「先写 .part 再改名」，中途失败不留半截大包。「仅补下」改真增量：复用已解包目录只补缺失文件，不再先把已下好的几百个 Mod 全删了重来。新增「补充为完整包」：按清单补齐 Mod 与依赖后另存「原名_完整包.zip」，可直接导入启动器、无需再联网下载。汉化失败自动留存完整包，成功则只留汉化包；连续失败也不会覆盖或误删你手动生成的那份。打包前新增磁盘空间预检，不够会直接告诉你还差多少；新增「清理解包缓存」，释放长期累积的解包目录占用；压缩阶段明确提示「无法中断」。全量 2015 项测试通过。",
-  "sha256": "PENDING",
+  "sha256": "795062c462dd4846c7655ef250d17d64fcda918f8319fa38ba0e36ac67ccb648",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.9/MCWorkshop_Setup_v1.7.9.exe",
   "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.9/MCWorkshop_Setup_v1.7.9.exe"
 }
