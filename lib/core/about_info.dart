@@ -40,6 +40,15 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.13',
+    date: '2026-12-04',
+    notes:
+        '修复联机「能看到房间却进不去房主世界」的核心 bug：EasyTier 启动时节点名误用了 -m（--instance-name，'
+        '同机多实例标识），真正设置节点主机名的是 --hostname。房主的联机中心标识 scaffolding-mc-server-端口 '
+        '因此没能写进 hostname，房客按前缀发现不到联机中心，一直提示「还没发现房主节点」。'
+        '改用 --hostname 后房主节点正常广播，房客可发现并进入房主世界。全量 2035 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.12',
     date: '2026-12-04',
     notes:

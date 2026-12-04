@@ -141,6 +141,21 @@ void main() {
       expect(shared, isNot(contains('mc-workshop')));
     });
 
+    test('hostname 必须用 --hostname 而不是 -m（实例名）', () {
+      // 回归：EasyTier 2.6.4 里 `-m` 是 --instance-name，只有 --hostname
+      // 才写进 peer.hostname。用错参数时房主的 scaffolding-mc-server-xxxx
+      // 会变成机器名，房客发现不了联机中心，一直弹「还没发现房主节点」。
+      final cmd = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\et\core.exe',
+        room: RoomCode.create(gamePort: 25565),
+        rpcPortal: '127.0.0.1:15888',
+        hostname: 'scaffolding-mc-server-50071',
+      );
+      expect(cmd, contains("'--hostname', 'scaffolding-mc-server-50071'"));
+      expect(cmd, isNot(contains("'-m'")));
+      expect(cmd, isNot(contains('--instance-name')));
+    });
+
     test('自选节点覆盖房间码默认节点', () {
       final room = RoomCode.create(gamePort: 25565);
       final cmd = EasyTierController.buildEasyTierLaunchCommand(

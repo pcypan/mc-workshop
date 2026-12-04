@@ -701,6 +701,8 @@ class EasyTierController {
   /// [relay] 房主的中继贡献配置；开启后本机同时对外监听，可被其他节点接入。
   /// [hostname] EasyTier 节点名，默认 mc-workshop；开通用房时传
   /// `scaffolding-mc-server-{port}` 让 Scaffolding 客户端能发现联机中心。
+  /// 注意必须用 `--hostname`：`-m` 是 `--instance-name`（同机多实例标识），
+  /// 不会写进节点 hostname，房客按前缀发现联机中心会永远失败（历史 bug）。
   /// [enableBroadcastRelay] 开启 EasyTier 2.6.4 的 UDP 广播中继（仅 Windows，
   /// 需管理员权限，core 本就提权启动）——把本机物理网卡的 UDP 广播转发给
   /// 对等节点，帮助 MC 跨机发现 LAN 世界。默认关闭，与工坊的伪造广播二选一；
@@ -721,7 +723,9 @@ class EasyTierController {
       '--network-name', room.networkName,
       '--network-secret', room.networkSecret,
       '--rpc-portal', rpcPortal,
-      '-m', hostname,
+      // EasyTier 2.6.4：`--hostname` 才是节点名；`-m`/`--instance-name`
+      // 只是同机多实例标识，不会出现在 peer 的 hostname 字段里。
+      '--hostname', hostname,
       for (final node in nodes) ...['-p', node],
       if (relay != null) ...relay.args,
       if (enableBroadcastRelay) ...['--enable-udp-broadcast-relay', 'true'],

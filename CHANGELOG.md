@@ -4,6 +4,14 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.7.13（2026-12-04）
+
+联机「能看到房间、点「加入房主世界」却只弹「还没发现房主节点」进不去」的核心 bug 修复：
+
+- **根因：EasyTier 节点名参数用错**：`buildEasyTierLaunchCommand` 用 `-m` 传节点名，但 EasyTier 2.6.4 的 `-m` 是 `--instance-name`（同一机器上区分多个 VPN 实例的标识），**不会**写进 peer 的 hostname；真正设置节点主机名的是 `--hostname`。房主建房时传给 core 的 `scaffolding-mc-server-{端口}` 因此被当成实例名丢掉，peer 列表里房主的 hostname 显示为机器名（实测 `XCQ`），房客按 `scaffolding-mc-server-` 前缀找联机中心永远找不到，于是反复提示「还没发现房主节点」、无法进入房主世界。实测证据：`easytier-cli peer` 里房主 hostname 是机器名而非 `scaffolding-mc-server-50071`。
+- 改为 `--hostname` 并补一条回归测试（断言命令含 `--hostname` 且不含 `-m` / `--instance-name`）；此前测试只检查命令里「包含 hostname 值」，没校验参数名，bug 一路漏过。
+- 全量 **2035 / 2035** 项测试通过。
+
 ## v1.7.12（2026-12-04）
 
 修复未装 Npcap 的用户机器联机启动崩溃。EasyTier core 2.6.4 的 PE 导入表实际依赖 `Packet.dll`，进程一启动就要加载；此前被误判为「EasyTier 只用纯 Rust pnet_packet、不加载 Npcap」而从组件包删除，导致只有开发机这种装了 Npcap（System32 有 packet.dll 兜底）的环境能跑，普通用户机器启动 core 直接弹「由于找不到 packet.dll，无法继续执行代码」，联机完全不可用。现在 `Packet.dll`（官方 zip 原版，SHA256 c7c03a87…eacac）随安装包与便携版分发并纳入哈希校验，无需用户另装任何驱动；同时补两条回归测试守住文件清单归类与随包组件完整性。全量 2034 项测试通过。
