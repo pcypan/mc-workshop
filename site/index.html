@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 模组工坊 · 启动 · 汉化 · 皮肤，一个窗口搞定</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.7.7 检查更新发现新版后自动下载安装，更新源主备自动回退。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.7.8 检查更新发现新版后自动下载安装，更新源主备自动回退。">
 <meta name="theme-color" content="#1c2419">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -18,7 +18,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 模组工坊</span>
-      <span class="ver">v1.7.7</span>
+      <span class="ver">v1.7.8</span>
     </a>
     <nav aria-label="主导航">
       <a href="#features">能做什么</a>
@@ -38,7 +38,7 @@
         <h1>把游戏、汉化、皮肤<br>收进<span class="mark">同一个窗口</span></h1>
         <p class="lede">找 Mod、装整合包、翻中文、进游戏验证，现在还能挑皮肤、把图片做成自己的皮肤。从下载到开玩，不用在四五个工具之间来回切。</p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.7.7</a>
+          <a class="btn btn-solid" href="#download">下载 v1.7.8</a>
           <a class="btn btn-line" href="#features">看看它能做什么</a>
         </div>
         <p class="hero-foot">Windows 10 / 11 x64 · 安装版与免安装便携版可选 · 内置更新检查</p>
@@ -48,7 +48,7 @@
           <div class="window-bar">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="window-title">皮肤管理</span>
-            <span class="window-tag">v1.7.7</span>
+            <span class="window-tag">v1.7.8</span>
           </div>
           <img src="assets/screenshot-skin-v163.png" alt="皮肤管理界面：当前皮肤、皮肤库、内置皮肤，每张卡片显示穿着小人的正反面预览">
         </div>
@@ -159,15 +159,15 @@
   <section id="download" class="section download-section">
     <div class="wrap download-inner">
       <div class="download-copy">
-        <h2>下载 v1.7.7</h2>
+        <h2>下载 v1.7.8</h2>
         <p class="section-sub">两个文件都在同一个夸克分享页里，按需选一个：</p>
         <ul class="file-list">
-          <li><span class="file-kind">安装版</span><code>MC模组工坊_Setup_v1.7.7.exe</code></li>
-          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.7.7.zip</code><small>解压即用，配置随文件夹走</small></li>
+          <li><span class="file-kind">安装版</span><code>MCWorkshop_Setup_v1.7.8.exe</code></li>
+          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.7.8.zip</code><small>解压即用，配置随文件夹走</small></li>
         </ul>
         <div class="hash">
           <span>安装包 SHA256</span>
-          <code id="sha">454225a9be4dacc4ec2be6654f646c4ae98c3703f8f631f0ffb96b061b6ea0c0</code>
+          <code id="sha">7e35b56164604e9f0053b107fd6052f7f97a650e5f3ed92cbe21f0fe9f4a1206</code>
           <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
         </div>
         <div class="trust-note">
@@ -182,7 +182,7 @@
       </div>
       <div class="download-actions">
         <a class="btn btn-solid large" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘下载</a>
-        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.7" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
+        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.8" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
         <p>打开软件后会自动检查更新，后续新版本会在启动时提示。</p>
       </div>
     </div>
@@ -196,16 +196,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.7.8 <span>2026-12-04</span></div>
+          <p>联机可用性修复：房客在多人列表点进 LAN 世界「连接失败」的两处根因已定位——房客未发现房主节点时会误连本机虚拟 IP，房主手填端口与游戏随机端口不一致。现在房客只连联机中心或房主节点，房主每 5 秒嗅 LAN 广播自动同步真实端口，连接失败会把真实 socket 原因写进运行日志。进入联机页自动检测 EasyTier 组件，缺失直接弹安装引导；组件包移除 WinDivert 内核驱动，降低杀软误报。Java 目录不可写时自动回退到可写位置，不再启动失败。全量 1979 项测试通过。</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.7.7 <span>2026-12-03</span></div>
           <p>整合包目录对齐 PCL：安装进 .minecraft/versions 与版本共用单一游戏根，下载目录仍独立保留在 modpacks；升级自动迁移旧的 installed 包与配置，自定义路径不动。扫描器补上内嵌包根识别，避免整合包在版本管理里消失。崩溃诊断修复 BootstrapLauncher 误报，新增 JPMS 模块冲突识别与可疑 mod jar 扫描定位。修复创建房间时 EasyTier 节点探测参数传递错误导致的建房失败。整合包一键汉化下载优化：去掉永远 0% 的僵尸阶段，进度条不再刷一屏；CurseForge Key 支持填多枚自动轮换，撞 429 换下一枚继续解析，整池限流才止损；镜像限流先等一秒自愈再考虑烧官方额度；失败项标明具体原因。全量 1955 项测试通过。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.7.6 <span>2026-12-03</span></div>
           <p>启动器功能补齐：Mod 更新检查新增 jar 元数据反查兜底——身份表没锁定的 Mod 会读 jar 内 fabric.mod.json / mods.toml / mcmod.info 拿 modId 反查 Modrinth 后再检查更新，单批次限 30 次反查防刷源站，汉化 Mod 仍跳过更新。版本管理栏新增「导入」按钮，本地 jar + json 可直接变成可启动版本，同名默认拒绝覆盖、源文件不动。修复存档页 / Mod 体检页取隔离档没走单版本覆盖的问题。全量 1915 项测试通过。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.7.5 <span>2026-12-03</span></div>
-          <p>联机稳定性升级：EasyTier 公共节点扩充为四节点池，组网前健康探测排序，可达优先、故障降权不删除。联机页新增「地址方案」四模式切换（自动 / ET 映射 / 内置代理 / 仅 LAN），自动模式逐级兜底；映射按需建立并清理。全量 1900 项测试通过。</p>
         </article>
       </div>
     </div>
@@ -232,7 +232,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 模组工坊</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.7.7</p>
+    <p>免费非商业工具 · Windows x64 · v1.7.8</p>
   </div>
 </footer>
 <script>
