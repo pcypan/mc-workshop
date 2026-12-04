@@ -101,4 +101,62 @@ void main() {
       );
     });
   });
+
+  group('房间成员过滤（自身 / 公共节点不算成员）', () {
+    test('仅自身 + 公共服务器时没有成员', () {
+      // 回归：easyTier-cli peer 必带 cost=Local 的自己和 PublicServer_*，
+      // 旧逻辑用 _peers.isEmpty 判断，刚建房就误报「成员已进房间」。
+      final peers = [
+        EasyTierPeerInfo(
+          ipv4: '10.126.126.2',
+          hostname: 'LAPTOP-MUFOIT46',
+          path: 'Local',
+        ),
+        EasyTierPeerInfo(
+          ipv4: '',
+          hostname: 'PublicServer_Zkitefly-Easytier',
+          path: 'p2p',
+        ),
+      ];
+      expect(roomMembers(peers), isEmpty);
+    });
+
+    test('真正的房客保留，自身与公共节点被排除', () {
+      final peers = [
+        EasyTierPeerInfo(
+          ipv4: '10.126.126.2',
+          hostname: 'LAPTOP-MUFOIT46',
+          path: 'Local',
+        ),
+        EasyTierPeerInfo(
+          ipv4: '',
+          hostname: 'PublicServer_Zkitefly-Easytier',
+          path: 'p2p',
+        ),
+        EasyTierPeerInfo(
+          ipv4: '10.126.126.1',
+          hostname: 'XCQ',
+          path: 'p2p',
+        ),
+      ];
+      final members = roomMembers(peers);
+      expect(members, hasLength(1));
+      expect(members.single.hostname, 'XCQ');
+    });
+
+    test('isSelf / isPublicNode 判定大小写不敏感', () {
+      expect(
+        EasyTierPeerInfo(hostname: 'me', path: 'local').isSelf,
+        isTrue,
+      );
+      expect(
+        EasyTierPeerInfo(hostname: 'publicserver_test', path: 'p2p').isPublicNode,
+        isTrue,
+      );
+      expect(
+        EasyTierPeerInfo(hostname: 'XCQ', path: 'p2p').isPublicNode,
+        isFalse,
+      );
+    });
+  });
 }

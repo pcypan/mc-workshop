@@ -629,6 +629,16 @@ class EasyTierPeerInfo {
   /// 是否 P2P 直连：cost 字段是 p2p / Local 时算直连，relay 走中继。
   bool get isDirect => path.toLowerCase() == 'p2p' || path.toLowerCase() == 'local';
 
+  /// 是否为自身节点。easytier-cli 的 peer 列表里会带一行 `cost=Local`
+  /// 的自己（hostname 是机器名、延迟 0ms），它不是房间成员。
+  bool get isSelf => path.toLowerCase() == 'local';
+
+  /// 是否为公共服务器节点（PublicServer_* / 官方中继）。
+  /// 这类节点是组网基础设施，不是加入房间的玩家。
+  bool get isPublicNode =>
+      hostname.startsWith('PublicServer') ||
+      hostname.toLowerCase().startsWith('publicserver');
+
   static List<EasyTierPeerInfo> parse(String raw) {
     Object? data;
     try {
