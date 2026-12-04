@@ -8,6 +8,8 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/easytier_service.dart'
+    show kEasyTierRequiredFiles;
 import 'package:mc_localizer_flutter/easytier_panel.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';
 
@@ -82,11 +84,9 @@ void main() {
       '${tmp.path}${Platform.pathSeparator}easytier'
       '${Platform.pathSeparator}2.6.4',
     )..createSync(recursive: true);
-    for (final name in const [
-      'easytier-core.exe',
-      'easytier-cli.exe',
-      'wintun.dll',
-    ]) {
+    // 用 kEasyTierRequiredFiles 而非写死清单：Packet.dll 是 core 硬依赖，
+    // 组件是否齐全由它决定，清单以后再变也不会漏。
+    for (final name in kEasyTierRequiredFiles) {
       File('${dir.path}${Platform.pathSeparator}$name').writeAsStringSync('');
     }
 

@@ -41,34 +41,37 @@ const List<String> kEasyTierDownloadUrls = [
 
 /// 使用需要的二进制文件名。
 ///
-/// 只保留 `easytier-core.exe` / `easytier-cli.exe` 和 TUN 所需的 `wintun.dll`。
+/// 保留 `easytier-core.exe` / `easytier-cli.exe`、TUN 所需的 `wintun.dll`，
+/// 以及 `Packet.dll`——**它是 core 的硬依赖，不能省**：
+/// 从 2.6.4 的 easytier-core.exe PE 导入表可直接读到 `packet.dll`，Windows
+/// 加载器在进程创建时就要解析它。此前误以为 EasyTier 只用纯 Rust 的
+/// pnet_packet、不加载 Npcap，把它当多余文件删掉，结果只有开发机这种
+/// 装了 Npcap（System32 有 packet.dll）的环境能跑；没装 Npcap 的用户机器
+/// 启动 core 直接弹「由于找不到 packet.dll，无法继续执行代码」，联机全废。
+/// 官方 zip 自带 Packet.dll（SHA256 c7c03a87…eacac），随组件分发即可，
+/// 它只依赖系统 DLL，不引入额外文件。
 ///
-/// 官方 zip 里的两个文件故意不打进来，它们都不是 EasyTier 的主路径依赖：
-/// - `WinDivert64.sys`（+ 配套的 `WinDivert.dll`）是内核级流量拦截驱动。
-///   从 2.6.4 的二进制字符串可以确认它只服务三条可选路径：
-///   `tunnel/fake_tcp/netfilter/windivert.rs`（FakeTCP 传输的包过滤）、
-///   `--proxy-forward-by-system`（系统内核转发子网代理、禁用内置 NAT）、
-///   `instance/windows_udp_broadcast.rs`（UDP 广播中继的抓包）。
-///   本项目三条都不用：隧道走默认的 tcp/udp，转发走 `port-forward`，
-///   LAN 发现走工坊自己伪造广播。而 WinDivert 被 LOLDrivers 收录、
-///   卡巴斯基直接报 `not-a-virus:RiskTool.Multi.WinDivert`，随包带它
-///   等于主动申请杀软误报。
-/// - `Packet.dll`（Npcap）是 libpcap 兼容层。EasyTier 只用纯 Rust 的
-///   `pnet_packet` 解析报文，不加载 Npcap，因此这个文件本来就多余。
-///
-/// 缺 WinDivert 时广播中继开关会禁用并说明原因（见 easytier_panel），
-/// 而不是让 core 带着 relay 参数起不来。
+/// 官方 zip 里的 WinDivert64.sys 故意不打进来，它不是 EasyTier 的主路径依赖：
+/// 从 2.6.4 的二进制字符串可以确认它只服务三条可选路径：
+/// `tunnel/fake_tcp/netfilter/windivert.rs`（FakeTCP 传输的包过滤）、
+/// `--proxy-forward-by-system`（系统内核转发子网代理、禁用内置 NAT）、
+/// `instance/windows_udp_broadcast.rs`（UDP 广播中继的抓包）。
+/// 本项目三条都不用：隧道走默认的 tcp/udp，转发走 `port-forward`，
+/// LAN 发现走工坊自己伪造广播。而 WinDivert 被 LOLDrivers 收录、
+/// 卡巴斯基直接报 `not-a-virus:RiskTool.Multi.WinDivert`，随包带它
+/// 等于主动申请杀软误报。缺 WinDivert 时广播中继开关会禁用并说明原因
+/// （见 easytier_panel），而不是让 core 带着 relay 参数起不来。
 const List<String> kEasyTierRequiredFiles = [
   'easytier-core.exe',
   'easytier-cli.exe',
   'wintun.dll',
+  'Packet.dll',
 ];
 
 /// 旧版本随包分发过、现在不再需要的文件。升级后要主动删掉：Inno 覆盖安装
 /// 只替换同名文件，不会清理这些残留，留着同样会被杀软扫描到。
 const List<String> kEasyTierObsoleteFiles = [
   'WinDivert64.sys',
-  'Packet.dll',
 ];
 
 /// EasyTier 二进制的运行根目录，必须是**纯 ASCII 路径**。

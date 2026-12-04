@@ -6,6 +6,35 @@ import 'package:mc_localizer_flutter/core/easytier_service.dart';
 import 'package:mc_localizer_flutter/core/update_checker.dart' show sha256File;
 
 void main() {
+  group('EasyTier 组件文件清单', () {
+    test('Packet.dll 是 core 硬依赖，必须在必需清单且不在废弃清单', () {
+      expect(kEasyTierRequiredFiles, contains('Packet.dll'));
+      expect(kEasyTierObsoleteFiles, isNot(contains('Packet.dll')));
+      // 官方 zip 自带 Packet.dll（sha256 由 components manifest 校验），
+      // 只把 WinDivert 当废弃文件——它才是可选且会触发杀软误报的驱动。
+      expect(kEasyTierObsoleteFiles, contains('WinDivert64.sys'));
+    });
+
+    test('随包分发的组件目录齐全且与 manifest 哈希一致', () async {
+      // 防止打包时漏文件：Packet.dll 曾因被误判多余而从组件包删除，
+      // 导致没装 Npcap 的用户机器启动 core 报错。这条测试守住随包产物。
+      final dir = Directory('components${Platform.pathSeparator}easytier'
+          '${Platform.pathSeparator}$kEasyTierVersion');
+      expect(dir.existsSync(), isTrue, reason: '内置组件目录缺失：${dir.path}');
+      final manifest = File('${dir.path}${Platform.pathSeparator}manifest.json');
+      expect(manifest.existsSync(), isTrue, reason: 'manifest.json 缺失');
+      final m = jsonDecode(manifest.readAsStringSync()) as Map;
+      final files = m['files'] as Map;
+      for (final name in kEasyTierRequiredFiles) {
+        final f = File('${dir.path}${Platform.pathSeparator}$name');
+        expect(f.existsSync(), isTrue, reason: '随包组件缺文件：$name');
+        final expected = files[name] as String?;
+        expect(expected, isNotNull, reason: 'manifest 未登记 $name 的哈希');
+        expect(await sha256File(f.path), expected);
+      }
+    });
+  });
+
   group('房间码编解码', () {
     test('往返一致：包含端口、指纹、默认节点', () {
       final code = RoomCode.create(
