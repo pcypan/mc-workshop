@@ -40,6 +40,15 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.12',
+    date: '2026-12-04',
+    notes:
+        '修复未装 Npcap 的用户机器联机启动崩溃：EasyTier core 的 PE 导入表实际依赖 Packet.dll，'
+        '此前被误判为多余文件从组件包删除，只有装了 Npcap 的机器能靠系统目录兜底启动。'
+        '现在 Packet.dll 随安装包/便携版分发并纳入哈希校验，无需用户另装任何驱动。'
+        '全量 2034 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.11',
     date: '2026-12-04',
     notes:
