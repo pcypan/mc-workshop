@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 模组工坊 · 启动 · 汉化 · 皮肤，一个窗口搞定</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.7.16 检查更新发现新版后自动下载安装，更新源主备自动回退。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.7.17 检查更新发现新版后自动下载安装，更新源主备自动回退。">
 <meta name="theme-color" content="#1c2419">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -18,7 +18,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 模组工坊</span>
-      <span class="ver">v1.7.16</span>
+      <span class="ver">v1.7.17</span>
     </a>
     <nav aria-label="主导航">
       <a href="#features">能做什么</a>
@@ -38,7 +38,7 @@
         <h1>把游戏、汉化、皮肤<br>收进<span class="mark">同一个窗口</span></h1>
         <p class="lede">找 Mod、装整合包、翻中文、进游戏验证，现在还能挑皮肤、把图片做成自己的皮肤。从下载到开玩，不用在四五个工具之间来回切。</p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.7.16</a>
+          <a class="btn btn-solid" href="#download">下载 v1.7.17</a>
           <a class="btn btn-line" href="#features">看看它能做什么</a>
         </div>
         <p class="hero-foot">Windows 10 / 11 x64 · 安装版与免安装便携版可选 · 内置更新检查</p>
@@ -48,7 +48,7 @@
           <div class="window-bar">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="window-title">皮肤管理</span>
-            <span class="window-tag">v1.7.16</span>
+            <span class="window-tag">v1.7.17</span>
           </div>
           <img src="assets/screenshot-skin-v163.png" alt="皮肤管理界面：当前皮肤、皮肤库、内置皮肤，每张卡片显示穿着小人的正反面预览">
         </div>
@@ -159,11 +159,11 @@
   <section id="download" class="section download-section">
     <div class="wrap download-inner">
       <div class="download-copy">
-        <h2>下载 v1.7.16</h2>
+        <h2>下载 v1.7.17</h2>
         <p class="section-sub">两个文件都在同一个夸克分享页里，按需选一个：</p>
         <ul class="file-list">
-          <li><span class="file-kind">安装版</span><code>MCWorkshop_Setup_v1.7.16.exe</code></li>
-          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.7.16.zip</code><small>解压即用，配置随文件夹走</small></li>
+          <li><span class="file-kind">安装版</span><code>MCWorkshop_Setup_v1.7.17.exe</code></li>
+          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.7.17.zip</code><small>解压即用，配置随文件夹走</small></li>
         </ul>
         <div class="hash">
           <span>安装包 SHA256</span>
@@ -182,7 +182,7 @@
       </div>
       <div class="download-actions">
         <a class="btn btn-solid large" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘下载</a>
-        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.16" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
+        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.17" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
         <p>打开软件后会自动检查更新，后续新版本会在启动时提示。</p>
       </div>
     </div>
@@ -196,16 +196,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.7.17 <span>2026-12-05</span></div>
+          <p>新增外置登录：账号页可在离线与外置登录之间切换，内置 LittleSkin / OakSkin 预设，也支持自定义认证源。登录走标准 Yggdrasil 协议，令牌存系统凭据库、密码不落盘，启动前自动校验并续期。启动参数按账号类型分流，外置登录时注入 authlib-injector 指向第三方认证源，联机到原版 LAN 世界自动降级为离线身份。另带启动自动检查更新并弹窗提示（设置页可关闭）。全量 2084 项测试通过。</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.7.16 <span>2026-12-05</span></div>
           <p>修复「检查升级」永远失败：多源回退把默认取源函数按错误签名调用，主源和备源全部报「不可用」，用户收不到更新提示；现在签名统一、升级检查恢复正常。另修复多开会话「点了关闭却关不掉」：日志页换成带文字的关闭按钮，准备资源或启动中的会话点关闭会排队取消，不再卡住或随后又启动起来。内置词库补充 374 条 CFPA 未收录通用词。全量 2055 项测试通过。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.7.15 <span>2026-12-05</span></div>
           <p>联机稳定性与全面安全复查：退出应用时清理提权 EasyTier core（原来关掉应用后仍在后台占端口，下次建房会连到旧房间）；停止时按真实 PID 定点杀，不再误杀机器上所有 EasyTier。修复空房间误显示成员与 /24 地址兜底遗漏；全新安装的依赖库/资源对象真正走 SHA1 校验；补全与启动的 features 口径统一；恢复版本 json 前真备份当前内容；version.json 派生路径防穿越；离线用户名在存储层清洗；完整包嵌套目录排除与 15 处文案对齐。全量 2050 项测试通过。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.7.14 <span>2026-12-04</span></div>
-          <p>修复联机页空房间也误显示「成员已进房间」：peer 列表必带本机与公共服务器，旧逻辑把它们当成好友。现在用 cost=Local 与本机虚拟 IP 双重判据识别自身并排除公共节点，只有真正的好友加入才提示。</p>
         </article>
       </div>
     </div>
@@ -232,7 +232,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 模组工坊</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.7.16</p>
+    <p>免费非商业工具 · Windows x64 · v1.7.17</p>
   </div>
 </footer>
 <script>

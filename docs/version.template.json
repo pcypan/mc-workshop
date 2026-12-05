@@ -1,9 +1,9 @@
 {
-  "version": "1.7.16",
+  "version": "1.7.17",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.16：修复「检查升级」永远失败——多源回退把默认取源函数按错误签名调用，主源和备源全部报「不可用」，用户收不到更新提示；现在签名统一、升级检查恢复正常。另修复多开会话点了关闭却关不掉（日志页换成带文字的关闭按钮，准备/启动中会话点关闭会排队取消）。内置词库补充 374 条 CFPA 未收录通用词。全量 2055 项测试通过。",
-  "sha256": "9d26a3bb3a68725840bd52a9b77b0caf073171e311c40d2bb2e6343873431b5a",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.16/MCWorkshop_Setup_v1.7.16.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.16/MCWorkshop_Setup_v1.7.16.exe"
+  "notes": "v1.7.17：新增外置登录（Yggdrasil）——账号页可在离线与外置登录之间切换，内置 LittleSkin / OakSkin 预设，令牌存系统凭据库、密码不落盘，启动前自动校验并续期；启动参数按账号类型分流，外置登录注入 authlib-injector 指向第三方认证源，联机到原版 LAN 世界自动降级为离线身份。另带启动自动检查更新并弹窗提示（设置页可关闭）。全量 2084 项测试通过。",
+  "sha256": "45421d93654519f42b83f4d11ee45e38ed4b65227b1332ad61e05dce4ea2e4fb",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.17/MCWorkshop_Setup_v1.7.17.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.17/MCWorkshop_Setup_v1.7.17.exe"
 }
