@@ -14,6 +14,7 @@ import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 
 import 'fs_probe.dart';
+import 'jar_utils.dart' show isDisabledModFileName;
 
 import 'retry_unpack.dart' show retryUnpack;
 
@@ -194,6 +195,18 @@ class ModpackInfo {
   final Map<String, dynamic>? index;
   final String error;
 
+  /// 未解包的 zip 里所有 `.jar` 条目的相对路径（小写、`/` 分隔）。
+  /// 用于「还没解压就判断包内是否已自带某个 Mod」：之前只按解包目录判断，
+  /// 未解包时一律当成缺失，导致选完包就显示「缺失 N 个 Mod」并触发补下。
+  final List<String> archiveJars;
+
+  /// CurseForge 导出包 modlist.html 里的 fileID → 项目 slug 对照。
+  ///
+  /// CF 的 manifest.json 只记 projectID / fileID，没有文件名；modlist.html
+  /// 是导出包时自动生成的，解析它就能在本地把数字 ID 对回 Mod 名字，
+  /// 不必为「这个 Mod 是不是已经在包里」逐个联网查 API。
+  final Map<int, String> cfFileSlugs;
+
   ModpackInfo({
     required this.ok,
     required this.kind,
@@ -207,6 +220,8 @@ class ModpackInfo {
     this.summary = '',
     this.index,
     this.error = '',
+    this.archiveJars = const [],
+    this.cfFileSlugs = const {},
   });
 
   String get kindLabel => switch (kind) {
@@ -484,6 +499,18 @@ ModpackInfo detectModpack(String path) {
       }
     }
   }
+  // CurseForge 导出包自带 modlist.html（fileID → 项目 slug）：解析一次就能
+  // 在「包内是否已自带某 Mod」的判断里对回名字，省掉逐个联网查 API。
+  var cfSlugs = const <int, String>{};
+  if (kind == ModpackKind.curseforge) {
+    final entry = _shortestEntryEndingWith(names, 'modlist.html');
+    if (entry != null) {
+      final html = _zipReadText(path, entry);
+      if (html != null && html.isNotEmpty) {
+        cfSlugs = cfSlugsFromModlist(html);
+      }
+    }
+  }
   return ModpackInfo(
     ok: true,
     kind: kind,
@@ -496,7 +523,59 @@ ModpackInfo detectModpack(String path) {
     modCount: meta['mod_count'] as int? ?? 0,
     summary: meta['summary'] as String? ?? '',
     index: index,
+    archiveJars: _jarEntriesIn(names),
+    cfFileSlugs: cfSlugs,
   );
+}
+
+/// 从 CurseForge 整合包的 modlist.html 提取 fileID → 项目 slug。
+///
+/// 链接形如 `https://www.curseforge.com/minecraft/mc-mods/jei/files/4593542`，
+/// 同一 Mod 会有多个条目（不同版本），都收下无妨：fileID 是唯一键。
+Map<int, String> cfSlugsFromModlist(String html) {
+  final out = <int, String>{};
+  final re = RegExp(
+    r'/mc-mods/([a-z0-9._-]+)/files/(\d+)',
+    caseSensitive: false,
+  );
+  for (final m in re.allMatches(html)) {
+    final slug = m.group(1)!.toLowerCase();
+    final fid = int.tryParse(m.group(2)!);
+    if (fid != null && slug.isNotEmpty) out[fid] = slug;
+  }
+  return out;
+}
+
+/// zip 里以 [suffix] 结尾的最短路径条目（优先根目录，排除 overrides 里的副本）。
+/// 返回原始条目名（保留大小写），以便按名精确读取。
+String? _shortestEntryEndingWith(List<String> names, String suffix) {
+  String? best;
+  var bestLen = 1 << 30;
+  for (final n in names) {
+    final norm = n.replaceAll('\\', '/').toLowerCase();
+    if (!norm.endsWith(suffix)) continue;
+    if (norm.length < bestLen) {
+      best = n;
+      bestLen = norm.length;
+    }
+  }
+  return best;
+}
+
+/// zip 中央目录里的 mod jar 条目（小写、`/` 分隔）：判断包内自带 Mod 用。
+///
+/// 只认位于 `mods/` 目录下的 jar（含 `overrides/mods/`、带一层顶层文件夹
+/// 的 `<包名>/mods/`），其它位置（resourcepacks 等）的 jar 不算。
+List<String> _jarEntriesIn(List<String> names) {
+  final out = <String>[];
+  for (final n in names) {
+    final norm = n.replaceAll('\\', '/').toLowerCase();
+    if (!norm.endsWith('.jar')) continue;
+    if (isDisabledModFileName(norm) || norm.endsWith('_zh_cn.jar')) continue;
+    if (!norm.startsWith('mods/') && !norm.contains('/mods/')) continue;
+    out.add(norm);
+  }
+  return out;
 }
 
 String _manifestNameFor(ModpackKind kind) => switch (kind) {
@@ -519,6 +598,25 @@ Map<String, dynamic>? _zipReadJson(String path, String entry) {
         final obj = jsonDecode(utf8.decode(raw, allowMalformed: true));
         if (obj is Map<String, dynamic>) return obj;
       }
+    }
+  } catch (_) {
+  } finally {
+    try {
+      input?.close();
+    } catch (_) {}
+  }
+  return null;
+}
+
+/// 读 zip 内单个文本条目（modlist.html 等）。失败返回 null。
+String? _zipReadText(String path, String entry) {
+  InputFileStream? input;
+  try {
+    input = InputFileStream(path);
+    final archive = decodeZipTolerant(input);
+    for (final f in archive.files) {
+      if (f.name != entry) continue;
+      return utf8.decode(f.content, allowMalformed: true);
     }
   } catch (_) {
   } finally {

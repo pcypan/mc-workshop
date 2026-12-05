@@ -28,6 +28,11 @@ Future<Directory?> _crossDriveTempDir() async {
 }
 
 void main() {
+  // rootBundle 读内置 asset 需要先初始化 binding。不初始化时 `load` 会抛异常，
+  // 被 _materializeBundledJar 吞掉后降级去联网——测试就变成依赖外网可达，
+  // 网络不畅时会卡到超时（曾出现 90 秒 TimeoutException）。
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   test('parseAuthlibLatest 解析 BMCLAPI 元数据', () {
     final body = jsonEncode({
       'build_number': 56,

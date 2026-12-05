@@ -29,6 +29,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import zipfile
 from pathlib import Path
 
@@ -184,7 +186,9 @@ def main() -> int:
 
     version = args.version or read_version()
     top_dir = f"MC模组工坊_便携版_v{version}"
-    staging = PORTABLE_ROOT / top_dir
+    # staging 用系统临时目录下的唯一子目录：每次打包都是全新路径，
+    # 不必再去删旧的 staging（既避免触发批量删除保护，也保证不带入上一次的残留文件）。
+    staging = Path(tempfile.gettempdir()) / f"mc_portable_{version}_{int(time.time())}"
     zip_path = PORTABLE_ROOT / f"{top_dir}.zip"
 
     print(f"== 便携版 v{version} ==")

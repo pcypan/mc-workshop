@@ -8,9 +8,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:archive/archive.dart';
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/zip_path_guard.dart' show isSafeRelativeZipPath;
+import 'java_runtime.dart'
+    show JavaInfo, findJavaRuntimesInIsolate, recommendedJavaMajor;
 import 'launch_plan.dart' show kLaunchFeaturesForRepair;
 import 'net_engine.dart';
 import 'version_meta.dart';
@@ -755,6 +759,292 @@ String forgeInstallerFailure(String log, int exitCode) {
   return '安装器退出码 $exitCode$hint：$cause';
 }
 
+/// [resolveInstallerJava] 的结果。
+///
+/// 失败时也带上 [need] 与 [found]，报错文案能直接说清「需要几、本机只有几」，
+/// 而不是把「没指定」和「版本不对」混成一句话。
+class InstallerJava {
+  /// 能跑 installer 的 java.exe；空串表示本机没有可用运行时。
+  final String path;
+
+  /// 按 MC 版本推荐的 Java 大版本。
+  final int need;
+
+  /// 本机探测到的版本描述（如 `Java 21.0.5`），仅用于提示。
+  final List<String> found;
+
+  const InstallerJava({
+    required this.path,
+    required this.need,
+    required this.found,
+  });
+
+  bool get ok => path.isNotEmpty;
+}
+
+/// 决定用哪个 Java 跑 Forge/NeoForge installer。
+///
+/// 用户显式指定的路径优先；没指定（或指定文件已被删除）时按 MC 版本推荐的
+/// 大版本自动探测本机运行时。这条兜底必须放在安装链路里：启动流程本来就会
+/// 自己探测 Java，安装流程却要求「先去设置里选」，两边不对称，用户看到的就是
+/// 「游戏能启动，装包却报缺 Java」。
+Future<InstallerJava> resolveInstallerJava(
+  String mcDir,
+  String mcVersion,
+  String javaPath, {
+  /// 测试注入用：默认真实扫描本机。返回的列表按版本倒序。
+  Future<List<JavaInfo>> Function()? probe,
+}) async {
+  final need = recommendedJavaMajor(mcVersion);
+  final given = javaPath.trim();
+  if (given.isNotEmpty && File(given).existsSync()) {
+    return InstallerJava(path: given, need: need, found: const []);
+  }
+
+  List<JavaInfo> javas;
+  try {
+    javas = await (probe ??
+        () => findJavaRuntimesInIsolate(minecraftDir: mcDir))();
+  } catch (_) {
+    // 探测失败按「没有」处理：报错已经能引导用户手动指定。
+    javas = const [];
+  }
+  final found = [for (final j in javas) 'Java ${j.version}'];
+  if (javas.isEmpty) return InstallerJava(path: '', need: need, found: found);
+
+  // ① 精确匹配：1.20.1 → 17、1.16.5 → 8，这是 installer 最稳的组合。
+  for (final j in javas) {
+    if (j.major == need) {
+      return InstallerJava(path: j.path, need: need, found: found);
+    }
+  }
+  // ② 老版本 installer 只认 Java 8。没有 8 就用最小的大版本试一次
+  //    （有 8 的机器在 ① 就返回了），失败时 installer 自身会报清晰错误。
+  if (need <= 8) {
+    final asc = [...javas]..sort((a, b) => a.major.compareTo(b.major));
+    return InstallerJava(path: asc.first.path, need: need, found: found);
+  }
+  // ③ 新版本允许更高的 JDK（用 21 跑 17 的 installer 没问题），取最小的那个，
+  //    避免动辄拉最新大版本。
+  final newer = javas.where((j) => j.major > need).toList()
+    ..sort((a, b) => a.major.compareTo(b.major));
+  if (newer.isNotEmpty) {
+    return InstallerJava(path: newer.first.path, need: need, found: found);
+  }
+  // ④ 只有更老的 JDK：跑 installer 必然崩在字节码版本上，
+  //    不如明确报「版本不满足」，让用户去装对应 JDK。
+  return InstallerJava(path: '', need: need, found: found);
+}
+
+/// 把 Maven 坐标（`group:artifact:version[:classifier][@ext]`）转成仓库内相对路径。
+///
+/// `net.minecraft:client:1.20.1-20230612.114412:mappings@txt`
+/// → `net/minecraft/client/1.20.1-20230612.114412/client-1.20.1-20230612.114412-mappings.txt`
+String mavenRelativePath(String coord) {
+  var s = coord.trim();
+  if (s.isEmpty) return '';
+  if (s.startsWith('[') && s.endsWith(']')) {
+    s = s.substring(1, s.length - 1);
+  }
+  var ext = 'jar';
+  final at = s.indexOf('@');
+  if (at >= 0) {
+    ext = s.substring(at + 1);
+    s = s.substring(0, at);
+  }
+  final parts = s.split(':');
+  if (parts.length < 3) return '';
+  final group = parts[0];
+  final artifact = parts[1];
+  final version = parts[2];
+  final classifier = parts.length > 3 ? parts[3] : '';
+  final fileName = classifier.isEmpty
+      ? '$artifact-$version.$ext'
+      : '$artifact-$version-$classifier.$ext';
+  return '${group.replaceAll('.', '/')}/$artifact/$version/$fileName';
+}
+
+/// 从 `install_profile.json` 取出某一侧的 MOJMAPS 坐标。
+String? mojmapsCoordFromProfile(Map<String, dynamic> profile, String side) {
+  final data = profile['data'];
+  if (data is! Map) return null;
+  final mojmaps = data['MOJMAPS'];
+  if (mojmaps is! Map) return null;
+  final raw = mojmaps[side];
+  if (raw is! String) return null;
+  var s = raw.trim();
+  if (s.startsWith('[') && s.endsWith(']')) {
+    s = s.substring(1, s.length - 1);
+  }
+  return s.isEmpty ? null : s;
+}
+
+/// 预先备好 installer 要用的 Mojang mappings，并让它跳过这一步下载。
+///
+/// 这是整条 Forge 安装链里唯一既不做长度校验、也不重试的下载：
+/// installertools 的 `DownloadMojmaps` 直接
+/// `Files.copy(url.openStream(), output, REPLACE_EXISTING)` 落盘，连接被中途
+/// 切断时只会留下半截文件，随后 `MERGE_MAPPING` 解析崩溃，报
+/// `ArrayIndexOutOfBoundsException: Index 3 out of bounds for length 2` —— 与
+/// Java、与整合包本身都无关。国内网络下 8 MB 的 client mappings 很容易断。
+///
+/// 处理：按清单里的 sha1 自己下稳（镜像 + 校验 + 重试，走 [fetchFile]），
+/// 落到位后再给该 processor 追加官方支持的 `--skipIfExists`
+/// （`DownloadMojmaps` 见到输出文件存在就直接返回），installer 不会再下第二次。
+///
+/// 返回 false 表示没能准备好 —— 此时**不打补丁**，让 installer 走它自己的
+/// 下载路径，行为与改动前一致。
+Future<bool> prepareInstallerMojmaps(
+  String jarPath,
+  String mcDir,
+  String mcVersion, {
+  required DownloadSource source,
+  String side = 'client',
+  String cacheDir = '',
+  void Function(int done, int total)? onBytes,
+  bool Function()? cancel,
+}) async {
+  final sep = Platform.pathSeparator;
+  final Archive archive;
+  final Map<String, dynamic> profile;
+  try {
+    archive = ZipDecoder().decodeBytes(File(jarPath).readAsBytesSync());
+    ArchiveFile? entry;
+    for (final f in archive.files) {
+      if (f.name == 'install_profile.json') {
+        entry = f;
+        break;
+      }
+    }
+    if (entry == null) return false;
+    final decoded = jsonDecode(utf8.decode(entry.content));
+    if (decoded is! Map) return false;
+    profile = Map<String, dynamic>.from(decoded);
+  } catch (_) {
+    return false;
+  }
+
+  final coord = mojmapsCoordFromProfile(profile, side);
+  if (coord == null) return false;
+  final rel = mavenRelativePath(coord);
+  if (rel.isEmpty) return false;
+  final target =
+      '$mcDir${sep}libraries$sep${rel.replaceAll('/', sep)}';
+  // 官方清单给出权威的 url / sha1 / size。
+  String url = '';
+  String wantSha1 = '';
+  var wantSize = 0;
+  try {
+    String? versionUrl;
+    for (final v in await fetchVersionManifest(source, cancel: cancel)) {
+      if (v.id == mcVersion) {
+        versionUrl = v.url;
+        break;
+      }
+    }
+    if (versionUrl == null) return false;
+    final vj = await _getJsonWithFallback(source, versionUrl, cancel: cancel);
+    final downloads = vj['downloads'];
+    if (downloads is Map) {
+      final m = downloads['${side}_mappings'];
+      if (m is Map) {
+        url = '${m['url'] ?? ''}';
+        wantSha1 = '${m['sha1'] ?? ''}';
+        final s = m['size'];
+        if (s is int) wantSize = s;
+      }
+    }
+  } catch (_) {
+    return false;
+  }
+  if (url.isEmpty || wantSha1.isEmpty) return false;
+
+  bool intact(String p) {
+    final f = File(p);
+    if (!f.existsSync()) return false;
+    try {
+      if (wantSize > 0 && f.lengthSync() != wantSize) return false;
+      return sha1.convert(f.readAsBytesSync()).toString() == wantSha1;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  final cache = cacheDir.isNotEmpty
+      ? cacheDir
+      : '$mcDir${sep}launcher_cache';
+  final cachePath =
+      '$cache$sep${coord.replaceAll(':', '_').replaceAll('@', '_')}';
+  if (!intact(cachePath)) {
+    try {
+      await fetchFile(
+        source,
+        url,
+        cachePath,
+        expectSize: wantSize,
+        hash: wantSha1,
+        onBytes: onBytes,
+        cancel: cancel,
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+  if (!intact(cachePath)) return false;
+
+  if (!intact(target)) {
+    try {
+      final tf = File(target);
+      tf.parent.createSync(recursive: true);
+      File(cachePath).copySync(target);
+    } catch (_) {
+      return false;
+    }
+    // 写坏了就别打补丁，否则 installer 会拿坏文件直接崩。
+    if (!intact(target)) return false;
+  }
+
+  // 文件已就位，给 DOWNLOAD_MOJMAPS 追加 --skipIfExists（已打过就跳过）。
+  final processors = profile['processors'];
+  if (processors is! List) return true;
+  var needsPatch = false;
+  for (final p in processors) {
+    if (p is! Map) continue;
+    final args = p['args'];
+    if (args is! List || !args.contains('DOWNLOAD_MOJMAPS')) continue;
+    if (args.contains('--skipIfExists')) return true;
+    args.add('--skipIfExists');
+    needsPatch = true;
+    break;
+  }
+  if (!needsPatch) return true;
+
+  try {
+    final out = Archive();
+    for (final f in archive.files) {
+      if (f.name == 'install_profile.json') {
+        out.addFile(
+          ArchiveFile.bytes(
+            f.name,
+            utf8.encode(jsonEncode(profile)),
+          ),
+        );
+      } else {
+        out.addFile(f);
+      }
+    }
+    final encoded = ZipEncoder().encode(out);
+    if (encoded.isEmpty) return true;
+    // 先写临时文件再原子替换：中途出错不会留下半个 installer。
+    final tmp = File('$jarPath.tmp');
+    tmp.writeAsBytesSync(encoded);
+    tmp.renameSync(jarPath);
+  } catch (_) {
+    // 补丁失败也无妨：mappings 已在本地，installer 重下一次而已。
+  }
+  return true;
+}
+
 /// Forge / NeoForge 安装：下载官方 installer 并用 Java 跑 `--installClient`。
 ///
 /// 这是最稳的做法 —— 安装器会自己生成合并好的 version json 与依赖，
@@ -773,6 +1063,19 @@ Future<String> installForgeLike(
   final sep = Platform.pathSeparator;
   final cacheDir = '$mcDir${sep}launcher_cache';
   Directory(cacheDir).createSync(recursive: true);
+
+  // 先确认有能跑 installer 的 Java 再下载：装包时 Java 往往还没在设置里
+  // 指定（用户只是直接点了安装），下完 20 MB 安装器才发现没有 Java，
+  // 屏幕上是「安装包 100% → 失败」，很容易误读成下载失败。
+  final installerJava = await resolveInstallerJava(mcDir, mcVersion, javaPath);
+  if (!installerJava.ok) {
+    throw Exception(
+      '安装${neoForge ? ' NeoForge' : ' Forge'} 需要 Java ${installerJava.need}，'
+      '本机没探测到可用的运行时'
+      '${installerJava.found.isEmpty ? '' : '（只找到 ${installerJava.found.join('、')}）'}。'
+      '请到「游戏启动 → 设置 → Java」指定 java.exe 后重试。',
+    );
+  }
 
   final info = forgeInstallerInfo(
     mcVersion: mcVersion,
@@ -809,9 +1112,31 @@ Future<String> installForgeLike(
   );
   onProgress?.call(DownloadTaskProgress('安装包', 1, 1, '安装包就绪'));
 
-  if (javaPath.isEmpty) {
-    throw Exception('安装${neoForge ? ' NeoForge' : ' Forge'} 需要 Java，请先在设置里选择');
-  }
+  // installer 下载 Mojang mappings 时不做长度校验（详见 prepareInstallerMojmaps
+  // 的注释），先自己按 sha1 备好并让它跳过这一步，避免半截文件把整条
+  // processor 链带崩。失败不阻断：退回 installer 自己的下载行为。
+  await prepareInstallerMojmaps(
+    jarPath,
+    mcDir,
+    mcVersion,
+    source: source,
+    cacheDir: cacheDir,
+    cancel: cancel,
+    onBytes: (done, total) {
+      onProgress?.call(
+        DownloadTaskProgress(
+          '安装',
+          done,
+          total > 0 ? total : 0,
+          total > 0
+              ? '下载映射文件 ${(done / 1024 / 1024).toStringAsFixed(1)} / '
+                  '${(total / 1024 / 1024).toStringAsFixed(1)} MB'
+              : '下载映射文件 ${(done / 1024).round()} KB',
+        ),
+      );
+    },
+  );
+
   // installer 硬性要求 launcher_profiles.json，缺了就退出码 1。
   // 我们自己的启动器目录没有这个文件，补一份最小兼容配置再运行。
   ensureLauncherProfile(mcDir, mcVersion);
@@ -819,7 +1144,7 @@ Future<String> installForgeLike(
     const DownloadTaskProgress('安装', 0, 1, '运行安装器（可能需要 1–3 分钟）'),
   );
   final r = await Process.run(
-    javaPath,
+    installerJava.path,
     ['-jar', jarPath, '--installClient', mcDir],
     workingDirectory: mcDir,
   );

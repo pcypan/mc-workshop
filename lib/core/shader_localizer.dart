@@ -156,5 +156,5 @@ List<int> buildLocalizedShaderZip(
   );
   out.addFile(ArchiveFile(zhPath, zhBytes.length, zhBytes));
   final encoded = ZipEncoder().encode(out);
-  return encoded ?? <int>[];
+  return encoded;
 }

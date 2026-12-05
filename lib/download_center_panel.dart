@@ -1335,8 +1335,11 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     );
     try {
       // 本地游戏根（含游戏库收录的 root）用于「同版本复制」与依赖校验。
+      // 安装根 target 也要算进来：整合包汉化页补下的 Minecraft 本体就落在
+      // 该目录下，不纳入搜索源会导致装包时把刚下好的原版再下一遍。
       final store = LauncherStore.load(widget.cfg?.dataDir ?? '');
       final roots = <String>{
+        target,
         widget.mcDir,
         store.minecraftDir,
         for (final e in store.gameLibrary) e.root,
@@ -1373,6 +1376,8 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           '${widget.cfg?.dataDir ?? widget.dataDir}${Platform.pathSeparator}cf_link_cache.json',
         ),
         includeOptionalMods: _includeOptionalMods,
+        // 汉化工作目录也纳入 Mod 复用来源，规则与汉化页完全一致。
+        dataDir: widget.cfg?.dataDir ?? widget.dataDir ?? '',
       );
       tracker.finish();
       if (!mounted) return;

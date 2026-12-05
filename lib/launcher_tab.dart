@@ -55,14 +55,18 @@ import 'launcher/csl_skin_service.dart';
 import 'launcher/launch_plan.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/skin_service.dart';
-import 'launcher/yggdrasil_auth.dart';
-import 'launcher/yggdrasil_token_store.dart';
+import 'launcher/msa_auth.dart';
+import 'launcher/msa_token_store.dart';
 import 'launcher/loader_missing_check.dart';
 import 'launcher/loader_version_resolver.dart';
 import 'launcher/mod_center.dart' show downloadCenterFile;
 import 'launcher/mod_manager.dart';
 import 'launcher/jpms_scanner.dart'
-    show JpmsSuspect, scanJpmsSuspectsInIsolate;
+    show
+        JpmsProvider,
+        modulePathJarsFromJvmArgs,
+        scanJpmsProvidersFromArgsInIsolate,
+        scanJpmsProvidersInIsolate;
 import 'launcher/mod_trash.dart';
 import 'launcher/modpack_registry.dart';
 import 'launcher/multiplayer.dart';
@@ -188,6 +192,11 @@ class LauncherTabState extends State<LauncherTab> {
   String _prepMsg = '';
   String? _selectedId;
   String _modsDir = '';
+
+  /// 本次启动实际使用的 JVM 参数。崩溃定位 JPMS 冲突时读它，
+  /// 能直接指出 `-p` 上挂了哪几个 jar，比扫目录准（目录里可能躺着
+  /// 别的整合包遗留的旧版客户端 jar，没进 `-p` 就不会冲突）。
+  List<String> _lastJvmArgs = const [];
   /// 当前子页：0 设置 1 模组 2 日志 3 崩溃 4 联机。
   /// 「安装」与「下载中心」已分别下放到「原版游戏」和「资源下载」，
   /// 游戏中心只留实例相关的设置 / 模组 / 日志 / 崩溃 / 联机。
@@ -254,6 +263,8 @@ class LauncherTabState extends State<LauncherTab> {
   /// 全局 Java 优先级列表；自动选择时按此顺序挑第一个兼容项。
   List<String> get _javaPriority => _store.javaPriority;
 
+  /// 账号在前台被改过（顶栏账号弹窗登录 / 切换 / 退出）：
+  /// 重载 launcher.json，避免启动时仍用旧身份组装参数。
   @override
   void initState() {
     super.initState();

@@ -19,6 +19,134 @@ class CrashCause {
   const CrashCause(this.title, this.detail, this.suggestion);
 }
 
+/// JPMS 冲突里「谁在抢包」的分类，决定该去哪儿找元凶。
+enum JpmsConflictKind {
+  /// 版本 jar（自动模块名 `_1_20_1` 这类）与另一份提供 Minecraft 包的模块
+  /// 同时导出同一个包——两份客户端 jar 重复，与 mod 无关。
+  duplicateClientJar,
+
+  /// 除版本 jar 外，还有 jar 自称 `minecraft` 模块（manifest 声明或内嵌游戏类）。
+  foreignMinecraftModule,
+
+  /// 两个第三方模块（库或 mod）抢同一个包，游戏本体没有参与。
+  thirdParty,
+}
+
+/// 从 `java.lang.module.ResolutionException` 里解析出的冲突双方。
+///
+/// 之前只看「有没有冲突」，一律让人去 mods 里翻；实际最常见的
+/// `Module _1_20_1 and minecraft export package ...` 是两份客户端 jar 重复，
+/// mods 里翻到手软也找不到。这里把双方名字、被争抢的包、读取方都记下来。
+class JpmsConflict {
+  final String moduleA;
+  final String moduleB;
+  final String packageName;
+
+  /// `to module X` 里的 X：谁在读取这个包（如 `jankson`），空 = 日志没给。
+  final String reader;
+  final JpmsConflictKind kind;
+
+  const JpmsConflict({
+    required this.moduleA,
+    required this.moduleB,
+    required this.packageName,
+    this.reader = '',
+    required this.kind,
+  });
+
+  /// 冲突双方的简短写法。
+  String get pair => '$moduleA ↔ $moduleB';
+
+  /// UI 上的一句话结论。
+  String get headline => switch (kind) {
+        JpmsConflictKind.duplicateClientJar =>
+          '两份客户端 jar 同时提供 $packageName',
+        JpmsConflictKind.foreignMinecraftModule =>
+          '有 jar 自称 minecraft 模块，和游戏本体抢 $packageName',
+        JpmsConflictKind.thirdParty =>
+          '两个第三方模块都提供 $packageName，游戏本体未参与',
+      };
+
+  /// 处置方向，按分类给，避免一律让人去翻 mods。
+  String get advice => switch (kind) {
+        JpmsConflictKind.duplicateClientJar =>
+          '两份客户端 jar 重复：版本目录里有一份 <mcVersion>.jar（被 JVM 当成自动模块 '
+              '${_autoModuleHint()}），同时还有另一份提供 Minecraft 包的 jar 进了模块路径'
+              '（Forge / NeoForge 的 client-extra，或整合包额外塞进 versions 的副本）。'
+              '保留一份、删掉多余的即可，与 mod 无关，点「补全游戏文件」也不会好。',
+        JpmsConflictKind.foreignMinecraftModule =>
+          '除版本 jar 外还有 jar 自称 minecraft 模块（通常是整合包把游戏类一起打进了 jar，'
+              '或 jar 的 MANIFEST.MF 写了 Automatic-Module-Name: minecraft）。'
+              '点「定位 JPMS 冲突来源」会直接列出候选文件，换回原版 jar 即可。',
+        JpmsConflictKind.thirdParty =>
+          '两个第三方模块抢同一个包，与游戏本体无关。常见于同一个库被打进多个 mod，'
+              '或 Forge 实例里混进了 Fabric 组件（如 jankson）。'
+              '点「定位 JPMS 冲突来源」按模块名匹配出具体 jar，删掉重复的那一份。',
+      };
+
+  String _autoModuleHint() => moduleA.startsWith('_') ? moduleA : moduleB;
+}
+
+/// 版本 jar 的自动模块名：`1.20.1.jar` → `_1_20_1`。
+/// 数字开头会被加下划线，点号换成下划线，因此形态是「下划线(可选) + 数字段」。
+bool isVersionJarModuleName(String name) {
+  final raw = name.startsWith('_') ? name.substring(1) : name;
+  return RegExp(r'^\d+(?:[_.]\d+)+$').hasMatch(raw);
+}
+
+JpmsConflictKind _classifyJpmsPair(String a, String b) {
+  final aVer = isVersionJarModuleName(a);
+  final bVer = isVersionJarModuleName(b);
+  final aMc = a.toLowerCase() == 'minecraft';
+  final bMc = b.toLowerCase() == 'minecraft';
+  if ((aMc && bVer) || (bMc && aVer)) return JpmsConflictKind.duplicateClientJar;
+  if (aVer && bVer) return JpmsConflictKind.duplicateClientJar;
+  if (aMc || bMc) return JpmsConflictKind.foreignMinecraftModule;
+  return JpmsConflictKind.thirdParty;
+}
+
+/// 解析 JPMS 冲突日志，拿不到模块对时返回 null（不猜）。
+JpmsConflict? parseJpmsConflict(String text) {
+  const name = r'[A-Za-z0-9_.$-]+';
+  // ① ResolutionException 标准写法（用户截图就是这种）：
+  //    Module _1_20_1 and minecraft export package com.mojang.blaze3d.platform to module jankson
+  var m = RegExp(
+    'Modules?\\s+($name)\\s+and\\s+($name)\\s+export\\s+package\\s+([A-Za-z0-9_.\$]+)'
+    '(?:\\s+to\\s+module\\s+($name))?',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (m != null) {
+    final a = m.group(1)!;
+    final b = m.group(2)!;
+    return JpmsConflict(
+      moduleA: a,
+      moduleB: b,
+      packageName: m.group(3)!,
+      reader: m.group(4) ?? '',
+      kind: _classifyJpmsPair(a, b),
+    );
+  }
+  // ② 另一种写法：Module A contains package P, module B exports package P to A
+  m = RegExp(
+    'Modules?\\s+($name)\\s+contains\\s+package\\s+([A-Za-z0-9_.\$]+),?\\s*'
+    'module\\s+($name)\\s+exports\\s+package'
+    '(?:\\s+[A-Za-z0-9_.\$]+\\s+to\\s+($name))?',
+    caseSensitive: false,
+  ).firstMatch(text);
+  if (m != null) {
+    final owner = m.group(1)!;
+    final exporter = m.group(3)!;
+    return JpmsConflict(
+      moduleA: owner,
+      moduleB: exporter,
+      packageName: m.group(2)!,
+      reader: m.group(4) != null && m.group(4) != owner ? m.group(4)! : '',
+      kind: _classifyJpmsPair(owner, exporter),
+    );
+  }
+  return null;
+}
+
 /// 崩溃页可直接点击的修复动作（PCL 的「可操作建议」）。
 enum CrashActionKind {
   raiseMemory,
@@ -48,6 +176,9 @@ class CrashDiagnosis {
   /// JPMS 冲突日志里的模块名（如 `xxx_1.20_1`），供扫描 jar 时加权匹配。
   final List<String> jpmsModules;
 
+  /// JPMS 冲突的双方与分类；未命中或日志没给模块对时为空。
+  final JpmsConflict? jpmsConflict;
+
   /// 可直接执行的修复动作；没有匹配到明确原因时为空。
   final List<CrashAction> actions;
 
@@ -60,6 +191,7 @@ class CrashDiagnosis {
     this.prereq,
     this.missingModIds = const [],
     this.jpmsModules = const [],
+    this.jpmsConflict,
     this.actions = const [],
   });
 
@@ -203,12 +335,21 @@ CrashDiagnosis analyzeCrash({
   // 按优先级降序匹配：内存/Java/前置缺失这类高价值原因排在前面。
   final ordered = [...crashPatterns]
     ..sort((a, b) => b.priority.compareTo(a.priority));
+  // JPMS 冲突先解析双方：命中规则时用它替换掉泛泛的「去 mods 里翻」。
+  final jpmsConflict = parseJpmsConflict(text);
   for (final r in ordered) {
     final m = r.pattern.firstMatch(text);
     if (m == null) continue;
     if (!seen.add(r.id)) continue;
-    final line = _lineAround(text, m.start);
-    causes.add(CrashCause(r.title, line, r.suggestion));
+    var line = _lineAround(text, m.start);
+    var suggestion = r.suggestion;
+    if (r.id == 'jpms_module_conflict' && jpmsConflict != null) {
+      // 结论放在原始日志行之后，用户既能看到证据，也能看到判定。
+      line = '$line\n→ ${jpmsConflict.headline}（${jpmsConflict.pair}'
+          '${jpmsConflict.reader.isEmpty ? '' : '，读取方 ${jpmsConflict.reader}'}）';
+      suggestion = jpmsConflict.advice;
+    }
+    causes.add(CrashCause(r.title, line, suggestion));
   }
 
   final keyLines = <String>[];
@@ -230,6 +371,20 @@ CrashDiagnosis analyzeCrash({
   final missingModIds = extractMissingModIds(text);
   final jpmsModules = extractJpmsModules(text);
   final actions = _actionsFor(causes, text);
+  // 定位动作的文案按冲突类型给：客户端重复时让人「去 mods 里找 Mod」是误导。
+  if (jpmsConflict != null) {
+    final i = actions.indexWhere((a) => a.kind == CrashActionKind.locateMod);
+    if (i >= 0) {
+      actions[i] = CrashAction(
+        CrashActionKind.locateMod,
+        switch (jpmsConflict.kind) {
+          JpmsConflictKind.duplicateClientJar => '定位重复的客户端 jar',
+          JpmsConflictKind.foreignMinecraftModule => '定位冒名的 minecraft 模块',
+          JpmsConflictKind.thirdParty => '定位冲突的模块 jar',
+        },
+      );
+    }
+  }
   final headline = prereq != null
       ? '启动失败：缺少前置组件 ${prereq.component.name}'
       : causes.isEmpty
@@ -245,6 +400,7 @@ CrashDiagnosis analyzeCrash({
     prereq: prereq,
     missingModIds: missingModIds,
     jpmsModules: jpmsModules,
+    jpmsConflict: jpmsConflict,
     actions: actions,
   );
 }

@@ -7,10 +7,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'
     show
+        Clipboard,
+        ClipboardData,
         FilteringTextInputFormatter,
         LengthLimitingTextInputFormatter,
         TextInputFormatter;
 
+import 'core/web_launcher.dart' show openWebUrl;
 import 'launcher/skin_service.dart' show CharacterGender, CharacterGenderX;
 
 import 'launcher/byte_token_bucket.dart' show DownloadLimiter;
@@ -18,12 +21,13 @@ import 'launcher/instance.dart';
 import 'launcher/java_installer.dart';
 import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
-import 'launcher/launch_plan.dart' show kAccountOffline, kAccountYggdrasil;
+import 'launcher/launch_plan.dart' show kAccountMicrosoft, kAccountOffline;
 import 'launcher/memory_recommend.dart';
+import 'launcher/msa_auth.dart';
+import 'launcher/msa_token_store.dart';
 import 'launcher/version_components.dart';
-import 'launcher/yggdrasil_auth.dart';
-import 'launcher/yggdrasil_token_store.dart';
 import 'ui/launcher_common.dart';
+import 'ui/msa_skin_dialog.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
@@ -547,7 +551,7 @@ class LaunchSettingsPanel extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
       children: [
-        _AccountSection(
+        AccountSection(
           c: c,
           store: store,
           onChanged: onChanged,
@@ -1369,12 +1373,16 @@ class LaunchSettingsPanel extends StatelessWidget {
 /// 外置登录复用启动器已有的 authlib-injector 基础设施，这里只负责换取 token：
 /// 登录成功后 token 存系统凭据库，launcher.json 只记录账号类型与认证源地址，
 /// 密码不落盘。
-class _AccountSection extends StatefulWidget {
-  const _AccountSection({
+///
+/// 账号区块：离线 / 正版切换与登录，设置页「账号」分区的唯一实现。
+class AccountSection extends StatefulWidget {
+  const AccountSection({
+    super.key,
     required this.c,
     required this.store,
     required this.onChanged,
     this.onOpenSkinManager,
+    this.tokenStore,
   });
 
   final McColors c;
@@ -1382,56 +1390,76 @@ class _AccountSection extends StatefulWidget {
   final VoidCallback onChanged;
   final VoidCallback? onOpenSkinManager;
 
+  /// 正版凭据存储。生产走系统凭据库；测试注入内存实现，
+  /// 免得依赖平台通道。
+  final MsaTokenStore? tokenStore;
+
   @override
-  State<_AccountSection> createState() => _AccountSectionState();
+  State<AccountSection> createState() => _AccountSectionState();
 }
 
-class _AccountSectionState extends State<_AccountSection> {
-  /// 常用公共皮肤站预设：点选即填 apiRoot，省去用户去网站翻地址。
-  static const List<({String name, String apiRoot})> _presets = [
-    (name: 'LittleSkin', apiRoot: 'https://littleskin.cn/api/yggdrasil'),
-    (name: 'OakSkin', apiRoot: 'https://skin.oak-ms.top/api/yggdrasil'),
-  ];
-  static const String _customName = '自定义';
-
-  final _accountCtrl = TextEditingController();
-  final _passwordCtrl = TextEditingController();
-  final _customCtrl = TextEditingController();
-
+class _AccountSectionState extends State<AccountSection> {
   bool _busy = false;
-  bool _obscure = true;
   String? _error;
-  YggdrasilSession? _session;
-  String _presetName = 'LittleSkin';
+  MsaSession? _session;
+  MsaDeviceCode? _device;
+  bool _cancelled = false;
+
+  /// 已生成的旧版授权页地址。非空表示：授权页已打开，正等用户把
+  /// 回调地址（或授权码）粘回来。
+  String? _legacyAuthUrl;
+  final _codeCtrl = TextEditingController();
+
+  /// 启动器识别码配置卡是否展开。内置了微软公共 ID 做兜底，默认收起；
+  /// 用户想换成自己注册的 Azure 应用时再手动展开。
+  bool _showClientId = false;
+  final _clientIdCtrl = TextEditingController();
+
+  /// 本次生效的启动器识别码：用户自填优先，其次构建期注入。
+  String get _clientId => resolveMsaClientId(widget.store.msaClientId);
+
+  /// 凭据读写统一入口，便于测试替换成内存实现。
+  MsaTokenStore get _tokens =>
+      widget.tokenStore ?? SecureMsaTokenStore();
 
   @override
   void initState() {
     super.initState();
+    _clientIdCtrl.text = widget.store.msaClientId;
     _loadSession();
   }
 
   @override
   void dispose() {
-    _accountCtrl.dispose();
-    _passwordCtrl.dispose();
-    _customCtrl.dispose();
+    // 关闭面板时让轮询循环尽快退出，不留后台请求。
+    _cancelled = true;
+    _clientIdCtrl.dispose();
+    _codeCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _loadSession() async {
-    final s = await SecureYggdrasilTokenStore().read();
+    final s = await _tokens.read();
     if (!mounted) return;
     setState(() => _session = s);
   }
 
-  bool get _isExternal => widget.store.accountType == kAccountYggdrasil;
+  bool get _isMsa => widget.store.accountType == kAccountMicrosoft;
 
-  String get _apiRoot {
-    if (_presetName == _customName) return _customCtrl.text.trim();
-    for (final p in _presets) {
-      if (p.name == _presetName) return p.apiRoot;
-    }
-    return _presets.first.apiRoot;
+  /// 应用 ID 太长，界面上只露头尾，够确认是哪一个即可。
+  String get _clientIdMasked {
+    final id = _clientId;
+    if (id.length <= 13) return id;
+    return '${id.substring(0, 8)}…${id.substring(id.length - 4)}';
+  }
+
+  void _saveClientId(String raw) {
+    final v = raw.trim();
+    if (widget.store.msaClientId == v) return;
+    widget.store.msaClientId = v;
+    saveSettingsSoon(widget.store, 'msaClientId');
+    setState(() => _error = null);
+    widget.onChanged();
   }
 
   void _switchType(String type) {
@@ -1444,27 +1472,94 @@ class _AccountSectionState extends State<_AccountSection> {
 
   Future<void> _login() async {
     if (_busy) return;
+    // 没有应用 ID 就不发请求：微软一定会回 unsupported_response_type / 400。
+    final clientId = _clientId;
+    if (clientId.isEmpty) {
+      setState(() {
+        _showClientId = true;
+        _error = '还差一步：启动器需要在微软登记过才能发起登录。'
+            '请先填入下方的「启动器识别码」（一次性配置，与你的账号无关）';
+      });
+      return;
+    }
+    // 内置的微软公共 ID 只认旧版 Live Connect 授权码流程，
+    // 打到 consumers/oauth2/v2.0/devicecode 会得到 AADSTS700016。
+    if (isLegacyMsaClientId(clientId)) {
+      final url = MsaLegacyAuth.buildAuthorizeUrl(clientId);
+      setState(() {
+        _legacyAuthUrl = url;
+        _device = null;
+        _error = null;
+      });
+      await openWebUrl(url);
+      return;
+    }
+    setState(() {
+      _busy = true;
+      _error = null;
+      _device = null;
+      _legacyAuthUrl = null;
+      _cancelled = false;
+    });
+    try {
+      final session = await MsaAuthService.signInWithDeviceCode(
+        clientId: clientId,
+        onDeviceCode: (code) async {
+          if (!mounted) return;
+          setState(() => _device = code);
+          // 直接放进剪贴板：用户切到浏览器就能粘贴，省一次手抄。
+          await Clipboard.setData(ClipboardData(text: code.userCode));
+        },
+        isCancelled: () => _cancelled || !mounted,
+      );
+      await _tokens.write(session);
+      widget.store.accountType = kAccountMicrosoft;
+      saveSettingsSoon(widget.store, 'accountType');
+      if (!mounted) return;
+      setState(() {
+        _session = session;
+        _device = null;
+      });
+      widget.onChanged();
+    } on MsaException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = '登录失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 旧流程第二步：用用户粘回来的回调地址换 token 并走完后续链路。
+  Future<void> _completeLegacyLogin() async {
+    if (_busy) return;
+    final code = MsaLegacyAuth.extractCode(_codeCtrl.text);
+    if (code.isEmpty) {
+      setState(() => _error = '没找到授权码。请把浏览器地址栏那一整段复制过来，'
+          '形如 https://login.live.com/oauth20_desktop.srf?code=M.R3_BAY...');
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final root = await YggdrasilAuthService.resolveApiRoot(_apiRoot);
-      final session = await YggdrasilAuthService.authenticate(
-        apiRoot: root,
-        username: _accountCtrl.text,
-        password: _passwordCtrl.text,
+      final session = await MsaLegacyAuth.signInWithCode(
+        clientId: _clientId,
+        code: code,
       );
-      await SecureYggdrasilTokenStore().write(session);
-      widget.store.authServer = session.apiRoot;
-      widget.store.accountType = kAccountYggdrasil;
-      saveSettingsSoon(widget.store, 'authServer');
+      await _tokens.write(session);
+      widget.store.accountType = kAccountMicrosoft;
       saveSettingsSoon(widget.store, 'accountType');
-      _passwordCtrl.clear();
       if (!mounted) return;
-      setState(() => _session = session);
+      setState(() {
+        _session = session;
+        _legacyAuthUrl = null;
+        _device = null;
+        _codeCtrl.clear();
+      });
       widget.onChanged();
-    } on YggdrasilException catch (e) {
+    } on MsaException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } catch (e) {
       if (mounted) setState(() => _error = '登录失败：$e');
@@ -1474,21 +1569,24 @@ class _AccountSectionState extends State<_AccountSection> {
   }
 
   Future<void> _logout() async {
-    final s = _session;
     setState(() => _busy = true);
-    if (s != null) await YggdrasilAuthService.signout(s);
-    await SecureYggdrasilTokenStore().clear();
+    await _tokens.clear();
     widget.store.accountType = kAccountOffline;
-    widget.store.authServer = '';
     saveSettingsSoon(widget.store, 'accountType');
-    saveSettingsSoon(widget.store, 'authServer');
     if (!mounted) return;
     setState(() {
       _session = null;
       _busy = false;
       _error = null;
+      _device = null;
     });
     widget.onChanged();
+  }
+
+  /// 取消设备码登录：置标志让轮询循环在下一轮退出，立刻收掉授权码面板。
+  void _cancelLogin() {
+    _cancelled = true;
+    setState(() => _device = null);
   }
 
   @override
@@ -1504,8 +1602,8 @@ class _AccountSectionState extends State<_AccountSection> {
               const McSectionLabel('账号'),
               const Spacer(),
               McPill(
-                _isExternal ? '外置登录' : '离线登录',
-                tone: _isExternal ? McTone.run : McTone.neutral,
+                _isMsa ? '正版登录' : '离线登录',
+                tone: _isMsa ? McTone.run : McTone.neutral,
               ),
             ],
           ),
@@ -1514,19 +1612,19 @@ class _AccountSectionState extends State<_AccountSection> {
             children: [
               ChoiceChip(
                 label: const Text('离线'),
-                selected: !_isExternal,
+                selected: !_isMsa,
                 onSelected: (_) => _switchType(kAccountOffline),
               ),
               const SizedBox(width: 8),
               ChoiceChip(
-                label: const Text('外置登录'),
-                selected: _isExternal,
-                onSelected: (_) => _switchType(kAccountYggdrasil),
+                label: const Text('正版'),
+                selected: _isMsa,
+                onSelected: (_) => _switchType(kAccountMicrosoft),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          if (_isExternal) ..._externalBody(c) else ..._offlineBody(c),
+          if (_isMsa) ..._msaBody(c) else ..._offlineBody(c),
         ],
       ),
     );
@@ -1614,80 +1712,21 @@ class _AccountSectionState extends State<_AccountSection> {
     ];
   }
 
-  List<Widget> _externalBody(McColors c) {
+  List<Widget> _msaBody(McColors c) {
     final session = _session;
-    final loggedIn = session != null && session.isValid;
+    if (session != null && session.isValid) return _msaLoggedIn(c, session);
+
+    final device = _device;
+    final legacyUrl = _legacyAuthUrl;
     return [
-      kvLine(
-        c,
-        '认证源',
-        Wrap(
-          spacing: 8,
-          runSpacing: 6,
-          children: [
-            for (final p in _presets)
-              ChoiceChip(
-                label: Text(p.name),
-                selected: _presetName == p.name,
-                onSelected: (_) => setState(() => _presetName = p.name),
-              ),
-            ChoiceChip(
-              label: const Text(_customName),
-              selected: _presetName == _customName,
-              onSelected: (_) => setState(() => _presetName = _customName),
-            ),
-          ],
-        ),
-      ),
-      if (_presetName == _customName) ...[
-        const SizedBox(height: 4),
-        TextField(
-          controller: _customCtrl,
-          decoration: const InputDecoration(
-            isDense: true,
-            hintText: 'https://站点地址/api/yggdrasil',
-            border: OutlineInputBorder(),
-          ),
-          onChanged: (_) => setState(() {}),
-        ),
-      ],
-      const SizedBox(height: 8),
-      if (loggedIn)
-        ..._loggedInBody(c, session)
-      else ...[
-        TextField(
-          controller: _accountCtrl,
-          decoration: const InputDecoration(
-            isDense: true,
-            hintText: '账号（邮箱或用户名）',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 6),
-        TextField(
-          controller: _passwordCtrl,
-          obscureText: _obscure,
-          decoration: InputDecoration(
-            isDense: true,
-            hintText: '密码',
-            border: const OutlineInputBorder(),
-            suffixIcon: IconButton(
-              icon: Icon(
-                _obscure
-                    ? Icons.visibility_off_outlined
-                    : Icons.visibility_outlined,
-                size: 18,
-              ),
-              onPressed: () => setState(() => _obscure = !_obscure),
-            ),
-          ),
-          onSubmitted: (_) => _login(),
-        ),
-        const SizedBox(height: 8),
+      if (legacyUrl != null) ...[
+        ..._legacyPanel(c, legacyUrl),
+      ] else if (device == null) ...[
+        // 主操作只有一个按钮——和普通登录一样，不需要理解背后的协议。
         Row(
           children: [
             FilledButton.icon(
-              onPressed: _busy ? null : _login,
+              onPressed: (_busy || _clientId.isEmpty) ? null : _login,
               icon: _busy
                   ? const SizedBox(
                       width: 14,
@@ -1695,17 +1734,193 @@ class _AccountSectionState extends State<_AccountSection> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.login, size: 16),
-              label: Text(_busy ? '登录中…' : '登录'),
+              label: Text(_busy ? '请稍候…' : '使用微软账号登录'),
             ),
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                '密码只用于换取登录令牌，不保存',
+                isLegacyMsaClientId(_clientId)
+                    ? '在浏览器登录，回来粘贴一次地址'
+                    : '在浏览器输验证码，不用输密码',
                 style: TextStyle(fontSize: 11, color: c.muted),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          isLegacyMsaClientId(_clientId)
+              ? '登录全程在微软页面完成，启动器不接触你的密码；'
+                  '授权成功后浏览器会跳到空白页，把地址栏复制回来即可。'
+              : '微软不允许其他程序代收账号密码，因此统一走「浏览器授权 + 验证码」，'
+                  'HMCL、PCL、Prism 也是同样做法。',
+          style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.55),
+        ),
+        const SizedBox(height: 10),
+        // 启动器识别码：与「你的账号」彻底分开表述，避免被当成登录框。
+        // 有 ID 时只留一行掩码 + 修改；没有时才展开配置卡。
+        if (_showClientId) ...[
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+            decoration: BoxDecoration(
+              color: c.card2,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: c.line),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '启动器识别码（一次性配置，不是你的微软账号）',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: c.text2,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '启动器要在微软登记过才能发起登录，这里填的是那个登记号'
+                  '（applicationId / client ID）。它与账号、密码、邮箱都无关，'
+                  '也不是商店里的游戏编号。',
+                  style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.55),
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: _clientIdCtrl,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '00000000-0000-0000-0000-000000000000',
+                    hintStyle: TextStyle(fontSize: 11.5),
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: _saveClientId,
+                ),
+                if (_clientId.isNotEmpty)
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () => setState(() => _showClientId = false),
+                      child: const Text('收起'),
+                    ),
+                  ),
+                Text(
+                  '留空则使用内置的微软公共应用，开箱即可登录。'
+                  '换成自己注册的应用更合规，但需向 Mojang 备案后才能换到游戏令牌：'
+                  'portal.azure.com → Microsoft Entra ID → 应用注册 → 新注册；'
+                  '账户类型选「任何组织目录中的账户和 Microsoft 个人账户」→ '
+                  '进「身份验证」把「允许公共客户端流」设为「是」→ '
+                  '复制「应用程序(客户端) ID」填到这里。',
+                  style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.55),
+                ),
+              ],
+            ),
+          ),
+        ] else
+          Row(
+            children: [
+              Icon(Icons.badge_outlined, size: 13, color: c.muted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  isLegacyMsaClientId(_clientId)
+                      ? '启动器识别码：内置（微软公共应用）'
+                      : '启动器识别码：$_clientIdMasked',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(
+                onPressed: () => setState(() => _showClientId = true),
+                child: const Text('修改'),
+              ),
+            ],
+          ),
+      ] else ...[
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: c.card2,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: c.line),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '验证码已复制到剪贴板。打开下面的页面，粘贴验证码并确认登录：',
+                style: TextStyle(fontSize: 11.5, color: c.text2, height: 1.5),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '若卡在「证明你不是机器人」：换 Edge / Chrome 无痕窗口重开，'
+                '或直接用手机（关 WiFi 走流量）打开同一地址完成，通常一次通过。',
+                style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.55),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: SelectableText(
+                      device.userCode,
+                      style: TextStyle(
+                        fontSize: 22,
+                        letterSpacing: 3,
+                        color: c.text,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => Clipboard.setData(
+                        ClipboardData(text: device.userCode)),
+                    icon: const Icon(Icons.copy, size: 14),
+                    label: const Text('复制'),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => openWebUrl(device.verificationUri),
+                      child: Text(
+                        device.verificationUri,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: c.diamond,
+                          decoration: TextDecoration.underline,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => openWebUrl(device.verificationUri),
+                    child: const Text('打开浏览器'),
+                  ),
+                ],
+              ),
+              Row(
+                children: [
+                  const SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '等待你在浏览器里完成授权…',
+                      style: TextStyle(fontSize: 11, color: c.muted),
+                    ),
+                  ),
+                  TextButton(onPressed: _cancelLogin, child: const Text('取消')),
+                ],
+              ),
+            ],
+          ),
         ),
       ],
       if (_error != null) ...[
@@ -1726,14 +1941,108 @@ class _AccountSectionState extends State<_AccountSection> {
       ],
       const SizedBox(height: 6),
       Text(
-        '外置登录适用于接入第三方认证源的服务器；皮肤由皮肤站下发，在皮肤站网站里更换。'
-        '角色名必须与皮肤站里创建的角色一致，否则皮肤不显示。',
+        '正版登录的皮肤与披风由 Mojang 官方下发，多人服务器和 LAN 世界都能正常显示；'
+        '登录后可在本页直接换肤、切换官方披风，不必再去 minecraft.net。',
         style: TextStyle(fontSize: 11, color: c.muted, height: 1.6),
       ),
     ];
   }
 
-  List<Widget> _loggedInBody(McColors c, YggdrasilSession session) {
+  /// 旧版授权码流程的引导卡：开浏览器 → 复制回调地址 → 粘回来。
+  List<Widget> _legacyPanel(McColors c, String authUrl) {
+    return [
+      Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(
+          color: c.card2,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: c.line),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '第 1 步：在刚打开的浏览器里登录，并点「允许访问」',
+              style: TextStyle(fontSize: 11.5, color: c.text2, height: 1.5),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '登录成功后会跳到一个空白页面，这是正常的。'
+              '把那个页面的地址栏整段复制下来（Ctrl+A、Ctrl+C）。',
+              style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.55),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '第 2 步：把地址粘到下面',
+              style: TextStyle(fontSize: 11.5, color: c.text2, height: 1.5),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: _codeCtrl,
+              style: const TextStyle(fontSize: 11.5),
+              minLines: 1,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                isDense: true,
+                hintText: 'https://login.live.com/oauth20_desktop.srf?code=...',
+                hintStyle: TextStyle(fontSize: 11),
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (_) => _completeLegacyLogin(),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: _busy ? null : _completeLegacyLogin,
+                  icon: _busy
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.check, size: 16),
+                  label: Text(_busy ? '登录中…' : '完成登录'),
+                ),
+                TextButton(
+                  onPressed: _busy ? null : () => openWebUrl(authUrl),
+                  child: const Text('重新打开授权页'),
+                ),
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                            _legacyAuthUrl = null;
+                            _codeCtrl.clear();
+                            _error = null;
+                          }),
+                  child: const Text('取消'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  /// 打开正版皮肤面板。面板里可能把 token 续期掉，回来重新读一次，
+  /// 避免界面继续拿着旧凭据。
+  Future<void> _openSkinPanel() async {
+    final s = _session;
+    if (s == null) return;
+    await showMsaSkinDialog(
+      context: context,
+      session: s,
+      dataDir: File(widget.store.path).parent.path,
+    );
+    if (mounted) await _loadSession();
+  }
+
+  List<Widget> _msaLoggedIn(McColors c, MsaSession session) {
     return [
       Row(
         children: [
@@ -1749,7 +2058,7 @@ class _AccountSectionState extends State<_AccountSection> {
                   overflow: TextOverflow.ellipsis,
                 ),
                 Text(
-                  session.apiRoot,
+                  '正版账号 · 皮肤披风由官方下发',
                   style: TextStyle(fontSize: 10.5, color: c.muted),
                   overflow: TextOverflow.ellipsis,
                 ),
@@ -1761,6 +2070,49 @@ class _AccountSectionState extends State<_AccountSection> {
             child: const Text('退出'),
           ),
         ],
+      ),
+      const SizedBox(height: 6),
+      if (session.clientId.isNotEmpty && session.clientId != _clientId) ...[
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.warning_amber_rounded, size: 14, color: c.gold),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '启动器识别码已变更，当前凭据过期后无法续期，建议退出后重新登录。',
+                style: TextStyle(fontSize: 11, color: c.gold, height: 1.5),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+      ],
+      InkWell(
+        onTap: _busy ? null : _openSkinPanel,
+        borderRadius: BorderRadius.circular(6),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+          child: Row(
+            children: [
+              Icon(Icons.checkroom_outlined, size: 16, color: c.grass),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text('皮肤与披风',
+                    style: TextStyle(fontSize: 12, color: c.text)),
+              ),
+              Text('换肤 / 切换披风 / 存进本地库',
+                  style: TextStyle(fontSize: 11, color: c.muted)),
+              const SizedBox(width: 4),
+              Icon(Icons.chevron_right, size: 16, color: c.muted),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 2),
+      Text(
+        '正版账号在 LAN 世界也使用官方会话，房主与房客互相都能看到皮肤和披风。',
+        style: TextStyle(fontSize: 11, color: c.muted, height: 1.6),
       ),
     ];
   }

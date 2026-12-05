@@ -4,6 +4,34 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.7.19（2026-12-05）
+
+- **修复整合包装进自定义实例目录后启动即崩**（`java.lang.module.ResolutionException`）：Forge 版本描述里的 `-DignoreList=...,${version_name}.jar` 本意是忽略客户端 jar，但 `${version_name}` 展开的是**启动版本 id**。整合包被装进 `versions/<包名>/` 后，磁盘上真实的客户端 jar 仍叫 `1.20.1.jar`，展开结果却是 `<包名>.jar` —— 两者对不上，原版 jar 没被忽略，作为自动模块 `_1._20._1` 进入模块路径，与 Forge 的 `minecraft` 模块抢同一个包（`net.minecraft.util.profiling.jfr.event` 等），启动直接失败。现在启动参数流水线最后一步按 `resolveJarId` 找到磁盘上真实的客户端 jar，把真名补进 ignoreList；判定只依赖实际文件，与实例目录叫什么名字无关，PCL 完整懒人包、Modrinth `.mrpack`、CurseForge 包都走同一条路径。
+- **老版 BootstrapLauncher 的 ignoreList 不再误伤无关库**：0.1.17 之前的 BSL 用**子串**匹配 classpath 全路径，`asm`、`forge-`、`client-extra` 这类短 token 会连带命中路径里恰好含该子串的库（例如游戏目录叫 `D:\asm`），整批库被忽略后表现为 `NoClassDefFoundError`。现在按 BSL 版本分代：0.1.17+ 只补真实 jar 名；更早的版本把每个模糊 token 展开成真正命中的具体文件绝对路径，主 jar 始终保留，只忽略实际存在的文件。判定加了 `mainClass == BootstrapLauncher` 的门，不影响原版与 Fabric 实例。
+- 两个分支都有端到端回归：临时目录名带 `asm`，验证「真正命中的库保留、仅路径同名的 `food-1.0.jar` 不被误伤、裸 token 全部消失」，以及新版 BSL 只追加一条真实 jar 名。
+- **修复装整合包报「安装 Forge 需要 Java，请先在设置里选择」**：安装链路只读 `store.javaPath`（用户手动指定值），为空就直接抛错；而启动链路本来就会按版本自己探测本机运行时。两者不对称，用户看到的就是「同一个包 PCL 能启动、工坊连装都装不上」。现在 `installForgeLike` 在下载 installer **之前**先用 `resolveInstallerJava` 解析：显式路径存在则直接用；否则按 `recommendedJavaMajor(mcVersion)` 探测本机（`1.20.1` → 17、`1.16.5` → 8、`1.20.5+` → 21），精确匹配优先，没有精确版本时新版本允许用更高的 JDK 并取最小者，老版本没有 Java 8 则退而取最小大版本；只有「本机 JDK 比需求更老」才判定失败，报错里带出需要的版本与本机已有版本。检查被提到下载前，避免下完 20 MB 安装器才报错、屏幕上显示成「安装包 100% → 失败」的误导。汉化页补下阶段的同一处前置判断也改用这套解析，不再因为「没手动选过 Java」把补下卡死。
+- **修复 Forge installer 在合并映射时崩溃（`ArrayIndexOutOfBoundsException: Index 3 out of bounds for length 2`）**：installertools 的 `DownloadMojmaps` 是整条安装链里唯一既不做长度校验、也不重试的下载 —— 直接 `Files.copy(url.openStream(), output, REPLACE_EXISTING)` 落盘，连接被中途切断时只留下半截文件（实测 8,001,795 字节只写到 4,079,036），随后 `MERGE_MAPPING` 解析到不完整的行就抛数组越界，与 Java、与整合包本身都无关。国内网络下这个 8 MB 的 client mappings 极易断。现在装 Forge 前先按版本清单里的 sha1 自己把 mappings 下稳（镜像优先 + 尺寸/哈希校验 + 重试，实测 18 秒），落到位后再给 `DOWNLOAD_MOJMAPS` 这个 processor 追加官方支持的 `--skipIfExists`（`DownloadMojmaps` 见到输出文件存在即返回），installer 不会再下第二次；预处理失败时不打补丁，退回原行为。补丁写入 jar 用临时文件 + 原子替换，二次调用幂等。
+- 全量 **2198 / 2198** 项测试通过。
+
+## v1.7.18（2026-12-05）
+
+- **新增微软正版登录**：账号页改为「离线 / 正版」两种身份。登录全程在微软页面完成，启动器不接触密码；授权后依次换 XBL → XSTS → Minecraft Services → profile，拿到官方 uuid、accessToken 与 xuid。凭据存 Windows 系统凭据库，token 提前 5 分钟自动续期，密码从不落盘。
+- **两条认证通道，按识别码自动选择**：未填识别码时使用**内置的微软公共应用**，走旧版 Live Connect 授权码流程——浏览器登录后会跳到一个空白页，把地址栏整段粘回启动器即可，**开箱可用、零配置**；填入自己注册的 Azure 应用 ID 时改走**设备码流程**（`microsoft.com/link` 输 9 位短码），体验更顺。后者更合规，但新应用需向 Mojang 备案，否则 `login_with_xbox` 会返回 `403 Invalid app registration`。
+- **登录界面收敛成一个按钮**：正版页不再并排摆「ID / 密码」输入框，主操作只有「使用微软账号登录」，点后在浏览器输验证码。微软对个人账号**不开放**「账号 + 密码」式授权（ROPC），第三方程序代收密码既被禁止也不安全，HMCL、PCL、Prism 同样是浏览器授权；界面里直接写明这一点，避免被误当成登录表单。
+- **启动器识别码可选、可覆盖**：优先级为「用户自填 > 构建期 `--dart-define=MSA_CLIENT_ID` > 内置微软公共应用」，填一次持久化到 `launcher.json`，重启仍在。未填时界面只显示「内置（微软公共应用）」；点「修改」才展开配置卡，并说明它是启动器在微软的登记号，与账号、密码、邮箱以及商店里的游戏编号无关。
+- **换识别码的凭据提示**：refresh_token 与 client_id 绑定，换 ID 后旧凭据续不出来。现在会话里记录签发它的 client ID，续期前就能识别并直接提示「请重新登录」，不再等微软回含糊的 `invalid_grant`。
+- **外置登录（Yggdrasil）整条下线**：移除外置账号实现、认证源预设与相关启动分支；旧 `launcher.json` 中的 `accountType: yggdrasil` 读入后自动降级为离线，不会把失效的第三方 token 带进启动参数。正版登录成为唯一的在线身份。
+- **修复 LAN 联机未真正降级的偏差**：`joinViaLan` 下沉为启动设置的显式字段，`lanMode` 统一按「joinAddress 非空 / LAN 发现 / profileKey 关闭」判定，agent 注入只可能出现在「离线 + 非联机」组合；`user_type` 改为三态（正版 `msa` / 离线注入 `mojang` / 离线不注入 `legacy`），避免正版账号被写成 `mojang` 导致登录失败；`--xuid` 正版用 XSTS 下发的真实值。
+- **修复安装整合包时重复下载原版资源**：一键汉化会先把整合包声明的 Minecraft 版本与加载器补下到「整合包安装目录」，但安装时只在版本管理的 `.minecraft` 和游戏库里找同版本实例，安装目录自己不在搜索源内 —— 于是刚下好的游戏本体被判定「本地没有」，整套原版资源（约 600MB / 3600 个文件）再下一遍。现在安装根也纳入搜索源；同时新增「同 MC 版本、加载器小版本不同」的复用：libraries 与 assets 和加载器无关，直接本地复制，`installVanilla` 见到已存在的库与资源会跳过，只补装加载器。资源中心页的安装入口同步修正。
+- **整合包安装卡片支持拖入**：把 `.mrpack` / 整合包 `.zip` 直接拖到卡片任意位置即可，拖拽时整卡描边高亮并提示「松手即选中此整合包」；与「选择整合包文件…」同口径只做选中，仍可在确认框核对目标目录，误拖可一键清除。
+- **账号入口仍在「设置 → 账号」**：主界面布局不做改动，登录、切换身份与退出都在设置页账号分区完成，避免同一份身份状态在顶栏和设置页各存一份。
+- **正版账号可直接换肤、切换披风**：账号页「已登录」下方新增「皮肤与披风」入口。面板从 Mojang 拉取当前皮肤与拥有的披风，支持「从本地皮肤库上传」（复用离线那套库与预览）、「选择 PNG 文件」、「恢复默认皮肤」、「把官方皮肤披风存回本地皮肤库」（存进去后离线账号也能用同一套外观）。上传走 `POST /minecraft/profile/skins` 的 multipart（2026-10 起 JSON 形式会被防火墙 403，必须传文件字节），披风走 `PUT /minecraft/profile/capes/active` 切换已拥有的官方披风。界面里写明披风不能自制上传，避免空找入口。
+- **正版账号皮肤披风正常显示**：正版路径不注入任何 authlib agent、不走离线皮肤通道，客户端按官方 uuid 向 Mojang 会话服务取 textures，单人、局域网（含房主为离线号）、正版服务器都可见。
+- 修复 `authlib_asset_test` 缺 Flutter binding 导致内置 jar 读取失败后**静默降级联网**、网络不畅时 90 秒超时的问题（加 binding 后纯离线、秒级完成）。
+- **修复「包内已有 Mod 却被判定缺失、继续重复下载」**：Mod 判定原先只认 `<工作目录>/mods`，而且未解包时直接跳过检查，于是三处同时踩坑：① 选完包还没解压就整屏报「缺失 N 个 Mod」；② zip 内带顶层文件夹（`<包名>/mods`）或 `.minecraft/mods` 的包，解包后一个都认不出；③ CurseForge 清单只有 projectID / fileID，从不做本地比对，包内自带的 Mod 全被当成缺失重下。现在未解包也会读 zip 中央目录判断包内自带；解包后按实际结构探测 mods 目录（`mods`、`.minecraft/mods`、`<包名>/mods`、`<包名>/.minecraft/mods`）；CurseForge 用导出包自带的 `modlist.html` 把 fileID 对回项目名，并读 jar 内 `fabric.mod.json` / `mods.toml` 的 modId 兜底（国内整合包常把 jar 改成中文名，文件名认不出但 modId 认得）。补下目标路径同步改为实际 mods 目录，不会再往 `<工作目录>/mods` 多写一份副本 —— 同一 Mod 存在两个版本会直接崩游戏。
+- **JPMS 模块冲突的诊断改准了**：此前只要命中 `ResolutionException` 就让人去 `mods` 里找内嵌 `net/minecraft` 类的 jar，但最常见的 `Module _1_20_1 and minecraft export package ...` 是**两份客户端 jar 重复**，mods 里一个都翻不到。现在先解析报错里的两个模块名与被争抢的包（兼容 `Modules A and B export package P to module X` 与 `Module A contains package P, module B exports package` 两种写法），分成三类处置：① 版本 jar（自动模块名 `_1_20_1`）+ 另一份 `minecraft` → 两份客户端重复；② 除版本 jar 外有 jar 自称 `minecraft` → 冒名或把游戏类打进 jar；③ 两个第三方模块互撞 → 重复的库或 Forge 实例混进 Fabric 组件（如 `jankson`）。扫描顺序也换了：**优先读本次启动实际使用的 `-p`**，直接列出模块路径上提供 Minecraft 包的 jar（`classpath` 里的 jar 属于 unnamed module，不参与解析，因此不算）；取不到启动参数（如导入的旧日志）才回退扫版本目录、`libraries/net/minecraft` 与 mods，并标注 `versions` / `libraries` / `mods` 来源。顺带一个反推：本次启动若没有 `-p`（走 classpath），JPMS 冲突不可能来自这次启动，面板会直接点出「这份日志大概率是别的实例或之前导入的」。
+- 全量 **2167 / 2167** 项测试通过。
+
 ## v1.7.17（2026-12-05）
 
 - **新增外置登录（Yggdrasil）**：账号页可在「离线」与「外置登录」之间切换，内置 LittleSkin / OakSkin 预设，也支持自定义认证源。登录走标准 Yggdrasil 协议（authenticate / refresh / validate / signout），token 存系统凭据库、**密码不落盘**；启动前自动校验并在过期后续期，避免放置十几天后一启动就失败。

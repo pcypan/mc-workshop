@@ -552,4 +552,184 @@ void main() {
       dir.deleteSync(recursive: true);
     });
   });
+
+  group('包内自带的 Mod 不应被判缺失', () {
+    ModpackInfo mrpackInfo(List<Map<String, dynamic>> files) => ModpackInfo(
+          ok: true,
+          kind: ModpackKind.mrpack,
+          path: 'x.mrpack',
+          name: 'P',
+          mcVersion: '1.20.1',
+          loader: 'forge-47.4.6',
+          modCount: files.length,
+          index: {'files': files},
+        );
+
+    Map<String, dynamic> mrFile(String path) => {
+          'path': path,
+          'env': {'client': 'required'},
+          'downloads': ['https://example.com/x.jar'],
+          'fileSize': 3,
+        };
+
+    test('未解包时按 zip 中央目录认出 overrides 里已有的 Mod', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final index = jsonEncode({
+        'files': [mrFile('mods/jei-1.20.1.jar')],
+        'dependencies': {'minecraft': '1.20.1', 'forge': '47.4.6'},
+      });
+      final zip = Archive()
+        ..addFile(ArchiveFile.bytes('modrinth.index.json', utf8.encode(index)))
+        ..addFile(ArchiveFile.bytes('overrides/mods/jei-1.20.1.jar', [1, 2, 3]));
+      final p = '${tmp.path}${Platform.pathSeparator}p.mrpack';
+      File(p).writeAsBytesSync(ZipEncoder().encode(zip)!);
+
+      final info = detectModpack(p);
+      expect(info.archiveJars, contains('overrides/mods/jei-1.20.1.jar'));
+      final res = analyzeModpackResources(info: info, archivePath: p);
+      expect(res.mods, isEmpty, reason: '包内已自带，不该再列成待下载');
+      expect(res.localModCount, 1);
+    });
+
+    test('解包后带一层顶层文件夹也能认出已有 Mod，下载落点跟着走', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final inner = '${tmp.path}${Platform.pathSeparator}P${Platform.pathSeparator}mods';
+      Directory(inner).createSync(recursive: true);
+      File('$inner${Platform.pathSeparator}jei-1.20.1.jar')
+          .writeAsBytesSync([1, 2, 3]);
+
+      final res = analyzeModpackResources(
+        info: mrpackInfo([mrFile('mods/jei-1.20.1.jar')]),
+        unpackDir: tmp.path,
+      );
+      expect(res.mods, isEmpty);
+      expect(res.localModCount, 1);
+      expect(
+        resolvePackModPath(tmp.path, 'mods/new.jar'),
+        '$inner${Platform.pathSeparator}new.jar',
+        reason: '新下载要落到实际的 mods 目录，不能再造一份 <root>/mods',
+      );
+    });
+
+    test('mrpack 真的缺 Mod 时仍然列出（不能把判定放宽成永不缺）', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final res = analyzeModpackResources(
+        info: mrpackInfo([mrFile('mods/other-1.0.jar')]),
+        unpackDir: tmp.path,
+      );
+      expect(res.mods.map((m) => m.label), ['other-1.0.jar']);
+    });
+
+    test('CurseForge：modlist.html 的 slug 对上 zip 内 jar 时不报缺失', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final manifest = jsonEncode({
+        'minecraft': {
+          'version': '1.20.1',
+          'modLoaders': [
+            {'id': 'forge-47.4.6', 'primary': true},
+          ],
+        },
+        'manifestType': 'minecraftModpack',
+        'manifestVersion': 1,
+        'name': 'CFPack',
+        'files': [
+          {'projectID': 238222, 'fileID': 4593542, 'required': true},
+        ],
+      });
+      final zip = Archive()
+        ..addFile(ArchiveFile.bytes('manifest.json', utf8.encode(manifest)))
+        ..addFile(ArchiveFile.bytes(
+          'modlist.html',
+          utf8.encode('<a href="https://www.curseforge.com/minecraft/'
+              'mc-mods/jei/files/4593542">Just Enough Items</a>'),
+        ))
+        ..addFile(ArchiveFile.bytes('overrides/mods/jei-1.20.1.jar', [1, 2, 3]));
+      final p = '${tmp.path}${Platform.pathSeparator}cf.zip';
+      File(p).writeAsBytesSync(ZipEncoder().encode(zip)!);
+
+      final info = detectModpack(p);
+      expect(info.cfFileSlugs[4593542], 'jei');
+      final res = analyzeModpackResources(info: info, archivePath: p);
+      expect(res.mods, isEmpty, reason: '包内已有 jei，不该再联网解析并下载');
+    });
+
+    test('CurseForge：直链缓存里的真实文件名命中本地文件时不报缺失', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final mods = '${tmp.path}${Platform.pathSeparator}mods';
+      Directory(mods).createSync(recursive: true);
+      File('$mods${Platform.pathSeparator}jei-1.20.1-15.2.0.27.jar')
+          .writeAsBytesSync([1, 2, 3]);
+      final info = ModpackInfo(
+        ok: true,
+        kind: ModpackKind.curseforge,
+        path: 'x.zip',
+        name: 'CFPack',
+        mcVersion: '1.20.1',
+        loader: 'forge-47.4.6',
+        modCount: 1,
+        index: {
+          'files': [
+            {'projectID': 238222, 'fileID': 4593542, 'required': true},
+          ],
+        },
+      );
+      final res = analyzeModpackResources(
+        info: info,
+        unpackDir: tmp.path,
+        cfFileNames: const {'238222:4593542': 'jei-1.20.1-15.2.0.27.jar'},
+      );
+      expect(res.mods, isEmpty);
+    });
+
+    test('findModsDirs 兼容 .minecraft/mods 与顶层文件夹两种结构', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final mcMods = '${tmp.path}${Platform.pathSeparator}.minecraft'
+          '${Platform.pathSeparator}mods';
+      Directory(mcMods).createSync(recursive: true);
+      expect(findModsDirs(tmp.path).map((d) => d.path), contains(mcMods));
+
+      final inner = '${tmp.path}${Platform.pathSeparator}Pack${Platform.pathSeparator}mods';
+      Directory(inner).createSync(recursive: true);
+      expect(findModsDirs(tmp.path).map((d) => d.path), contains(inner));
+    });
+
+    test('文件名身份键去掉加载器段，但不合并不同版本', () {
+      expect(
+        modNameKey('jei-1.20.1-forge-15.2.0.27.jar'),
+        modNameKey('jei-1.20.1-15.2.0.27.jar'),
+      );
+      expect(
+        modNameKey('jei-1.20.1-15.2.0.27.jar'),
+        isNot(modNameKey('jei-1.20.1-15.2.0.28.jar')),
+      );
+    });
+
+    test('readSelfModId 能读 fabric.mod.json 与 mods.toml', () {
+      final tmp = _tmp();
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final fabric = Archive()
+        ..addFile(ArchiveFile.bytes(
+          'fabric.mod.json',
+          utf8.encode('{"id":"jei","version":"1.0"}'),
+        ));
+      final p1 = '${tmp.path}${Platform.pathSeparator}f.jar';
+      File(p1).writeAsBytesSync(ZipEncoder().encode(fabric)!);
+      expect(readSelfModId(p1), 'jei');
+
+      final forge = Archive()
+        ..addFile(ArchiveFile.bytes(
+          'META-INF/mods.toml',
+          utf8.encode('modLoader="javafml"\n[[mods]]\nmodId="create"\n'),
+        ));
+      final p2 = '${tmp.path}${Platform.pathSeparator}g.jar';
+      File(p2).writeAsBytesSync(ZipEncoder().encode(forge)!);
+      expect(readSelfModId(p2), 'create');
+    });
+  });
 }

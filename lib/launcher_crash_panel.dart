@@ -117,7 +117,7 @@ class CrashPanel extends StatelessWidget {
                 const SizedBox(height: 4),
                 Text(
                   '部分按钮只跳转到对应设置页并给出提示，需你手动调整；'
-                  '「定位可疑 Mod」「补全游戏文件」会直接执行。',
+                  '定位与补全类按钮会直接执行。',
                   style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
                 ),
                 const SizedBox(height: 8),

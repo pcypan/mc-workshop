@@ -24,6 +24,7 @@ import '../core/modpack.dart'
     show
         decodeZipTolerant,
         manifestIsMcbbs,
+        modpackWorkDir,
         parseFullPackVersionText,
         safeModpackTarget;
 import '../core/modpack_resources.dart' show CfLinkCache, extractLoaderVersion;
@@ -441,6 +442,71 @@ InstanceInfo? findExactInstance(
   return null;
 }
 
+/// 在本地若干游戏根中找「MC 版本相同、加载器可以不同」的可启动实例。
+///
+/// 与 [findExactInstance] 的区别：不要求加载器一致。libraries 与 assets 与
+/// 加载器版本无关，同 MC 版本的资源可以直接复用，只是加载器要另装。
+InstanceInfo? findSameMcInstance(List<String> roots, String mcVersion) {
+  if (mcVersion.trim().isEmpty) return null;
+  for (final root in roots) {
+    if (root.trim().isEmpty) continue;
+    try {
+      if (!Directory(root).existsSync()) continue;
+      for (final inst in scanInstances(root)) {
+        if (!inst.launchable) continue;
+        if (inst.mcVersion != mcVersion) continue;
+        return inst;
+      }
+    } catch (_) {
+      // 单个根不可读不影响其它候选。
+    }
+  }
+  return null;
+}
+
+/// 只复制「与加载器无关」的原版共享资源：`libraries/`、`assets/` 与
+/// `versions/<mcVersion>/`（client.jar + 版本 json）。
+///
+/// 场景：本地已有同 MC 版本、但加载器小版本不同的实例。整棵复制会带进一个
+/// 加载器不匹配的版本目录，所以这里只搬共享部分；之后 [installVanilla] 见到
+/// 已存在的库与资源会直接跳过，不必把 3600 个原版资源再下一遍。
+/// 返回复制的文件数；源目录不可读时返回 0，调用方继续走完整下载。
+int copySharedVanillaRoot(String src, String dst, String mcVersion) {
+  final sep = Platform.pathSeparator;
+  var copied = 0;
+  final jobs = <(String, String)>[
+    ('$src${sep}libraries', '$dst${sep}libraries'),
+    ('$src${sep}assets', '$dst${sep}assets'),
+    if (mcVersion.trim().isNotEmpty)
+      ('$src${sep}versions$sep$mcVersion', '$dst${sep}versions$sep$mcVersion'),
+  ];
+  for (final (s, d) in jobs) {
+    final sd = Directory(s);
+    if (!sd.existsSync()) continue;
+    List<FileSystemEntity> entities;
+    try {
+      entities = sd.listSync(recursive: true);
+    } catch (_) {
+      continue;
+    }
+    for (final entity in entities) {
+      if (entity is! File) continue;
+      final rel = entity.path.substring(s.length);
+      final of = File('$d$rel');
+      try {
+        // 同长度视为同一文件：maven 坐标里的文件不会同名不同内容。
+        if (of.existsSync() && of.lengthSync() == entity.lengthSync()) continue;
+        of.parent.createSync(recursive: true);
+        of.writeAsBytesSync(entity.readAsBytesSync());
+        copied++;
+      } catch (_) {
+        // 单文件被占用 / 无权限：跳过，后续 installVanilla 会补下。
+      }
+    }
+  }
+  return copied;
+}
+
 String _normalizeLoader(String loader) {
   final l = loader.trim().toLowerCase();
   if (l.isEmpty) return 'vanilla';
@@ -623,6 +689,13 @@ Future<SelfContainedResult> installSelfContainedModpack(
   /// 仅补下：跳过游戏本体/加载器准备与版本校验，只把 Mod 与 overrides
   /// 落到目标目录；之后点「继续安装」会复用这些文件，不重复下载。
   bool fetchOnly = false,
+
+  /// 数据目录：用于把「汉化工作目录」加入 Mod 复用来源。
+  ///
+  /// 一键汉化会先把包解开、把整套 Mod 下到 `modpack_work/<包名>`；安装时
+  /// 与汉化共用 [LocalModIndex] 判定，命中就复制过来，不重新下载，也不会
+  /// 覆盖已经汉化过的 jar。为空时只复用目标目录与 [searchRoots]。
+  String dataDir = '',
 }) async {
   final req = await readPackRequirementInIsolate(archivePath);
   final sep = Platform.pathSeparator;
@@ -702,6 +775,23 @@ Future<SelfContainedResult> installSelfContainedModpack(
     if (req.mcVersion.isEmpty) {
       throw Exception('整合包未声明 Minecraft 版本，无法自动准备游戏环境');
     }
+    // ③.5 本地有同 MC 版本、但加载器版本不同：libraries 与 assets 和加载器
+    // 无关，先整棵搬过来。installVanilla 对已存在的库与资源会跳过，于是这里
+    // 从「重下 600MB 原版资源」变成「只补加载器」。
+    // 典型的踩坑场景：同一页上一键汉化刚补下过 1.20.1，安装时却因为加载器
+    // 小版本差一位就整套重下。
+    final sameMc = findSameMcInstance(searchRoots, req.mcVersion);
+    final sameMcVersions = sameMc == null
+        ? -1
+        : sameMc.dir.lastIndexOf('${sep}versions$sep');
+    if (sameMc != null && sameMcVersions > 0) {
+      final rootPath = sameMc.dir.substring(0, sameMcVersions);
+      report('游戏本体', 0, 1, '复用本机 ${sameMc.id} 的原版资源（库与资源文件）');
+      final copied = copySharedVanillaRoot(rootPath, target, req.mcVersion);
+      if (copied > 0) {
+        report('游戏本体', 1, 1, '已复用原版资源 $copied 个文件，无需重新下载');
+      }
+    }
     report('游戏本体', 0, 1, '下载原版 ${req.mcVersion}');
     final versions = await fetchVersionManifest(source, cancel: cancel);
     final rv = versions.firstWhere(
@@ -747,6 +837,14 @@ Future<SelfContainedResult> installSelfContainedModpack(
   }
 
   report('整合包文件', 0, 1, '安装 mods 与 overrides');
+  // Mod 复用来源与汉化页保持一致：目标目录、本地游戏根，以及这个包的
+  // 汉化工作目录（`modpack_work/<包名>`）。汉化时下好的 jar 直接复制，
+  // 已汉化的 jar 也原样保留，不再按清单 hash 重下覆盖。
+  final reuseRoots = <String>{
+    target,
+    ...searchRoots,
+    if (dataDir.trim().isNotEmpty) modpackWorkDir(dataDir, req.name),
+  }..removeWhere((r) => r.trim().isEmpty);
   // 完整包没有 modrinth/manifest 清单，installModpack 会直接拒绝；
   // 这里的 mods/config/资源包都在 .minecraft/ 下，按完整包专用路径落盘。
   final (int count, String name) = req.fullPack
@@ -761,6 +859,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
           target,
           manager: DownloadManager.instance,
           versionRoots: [target, ...searchRoots],
+          reuseModRoots: reuseRoots.toList(),
           onProgress: onProgress,
           cancel: cancel,
           onFailures: onFailures,

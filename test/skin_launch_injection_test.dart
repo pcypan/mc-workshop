@@ -114,7 +114,7 @@ void main() {
     // profileKey=disabled 开关实测也挡不住该假签名。故联机一律禁 agent。
     expect(plan.jvmArgs.any((a) => a.startsWith('-javaagent:')), isFalse);
     expect(plan.jvmArgs.any((a) => a.contains('profileKey')), isFalse);
-    expect(plan.warnings.any((w) => w.contains('关闭离线皮肤注入')), isTrue);
+    expect(plan.warnings.any((w) => w.contains('关闭皮肤注入')), isTrue);
     // session 合法性仍由 32 位 hex token 保证。
     final at = plan.gameArgs.indexOf('--accessToken');
     expect(plan.gameArgs[at + 1], matches(RegExp(r'^[0-9a-f]{32}$')));
@@ -133,7 +133,7 @@ void main() {
       checkFiles: false,
     );
     expect(plan.jvmArgs.any((a) => a.startsWith('-javaagent:')), isFalse);
-    expect(plan.warnings.any((w) => w.contains('关闭离线皮肤注入')), isTrue);
+    expect(plan.warnings.any((w) => w.contains('关闭皮肤注入')), isTrue);
   });
 
   test('单人启动时正常注入 agent 换肤', () {

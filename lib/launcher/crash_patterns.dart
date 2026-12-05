@@ -125,9 +125,11 @@ final List<CrashPattern> crashPatterns = [
     ),
     title: '模组模块（JPMS）冲突',
     suggestion:
-        '某个 mod 的 jar 里带了 net/minecraft/... 的类或 module-info，被 JVM 当成第二个模块，'
-        '和游戏本体导出同一个包（如 net.minecraft.client）。'
-        '在 mods 里找最近汉化过、或 jar 内含 net/minecraft 目录的 mod，换回原版/正确版本；'
+        'JVM 在模块解析阶段发现两个模块提供同一个包，启动在加载 mod 之前就中止了。'
+        '先看报错里的两个模块名：出现 `_1_20_1` 这类下划线数字名，说明版本 jar 进了模块路径'
+        '（实例目录多了一份 <mcVersion>.jar，或 Forge 的 client-extra 同时进了 -p）；'
+        '两个都是库名则多半是同一个库被打进了多个 mod。'
+        '点「定位 JPMS 冲突来源」会读本次启动的 -p 并列出实际文件。'
         '这不是游戏文件缺失，点「补全游戏文件」没用。',
     priority: 97,
     tags: const ['mod', 'java'],

@@ -6,6 +6,7 @@
 library;
 
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:desktop_drop/desktop_drop.dart';
@@ -436,11 +437,26 @@ class _ModpackTabState extends State<ModpackTab> {
       _resources = null;
       return;
     }
+    // CurseForge 清单只有数字 ID，没有文件名。解析过直链的条目已把真实
+    // 文件名写进缓存，这里交给分析逻辑，包内自带的 Mod 就不会再报缺失。
+    var cfNames = const <String, String>{};
+    final dataDir = widget.cfg.dataDir;
+    if (info.kind == ModpackKind.curseforge && dataDir.isNotEmpty) {
+      try {
+        cfNames = CfLinkCache(
+          '$dataDir${Platform.pathSeparator}cf_link_cache.json',
+        ).knownFileNames();
+      } catch (_) {}
+    }
     _resources = analyzeModpackResources(
       info: info,
-      unpackDir: _unpackDir ?? '',
+      // 选的是「整合包目录」时，它本身就是解包后的内容，直接当本地扫描根；
+      // 但不登记成工作目录——汉化会原地改写文件，不能动用户的源目录。
+      unpackDir: _unpackDir ??
+          (info.kind == ModpackKind.directory ? info.path : ''),
       gameRoot: _mcDir,
       archivePath: (_unpackDir == null && _packPath != null) ? _packPath! : '',
+      cfFileNames: cfNames,
     );
   }
 
@@ -642,17 +658,23 @@ class _ModpackTabState extends State<ModpackTab> {
       // ② 加载器：Forge/NeoForge 需要 Java，Fabric/Quilt 不需要。
       if (loaderKind == 'forge' || loaderKind == 'neoforge') {
         final store = LauncherStore.load(widget.cfg.dataDir);
-        final javaPath = store.javaPath;
-        if (javaPath.isEmpty) {
-          widget.onWarn('安装 ${loaderKind.toUpperCase()} 需要先在「游戏启动 → 设置」里指定 Java');
-          tracker.fail('未指定 Java');
+        // 与安装链路共用同一套 Java 解析：用户没在设置里手动指定时按版本
+        // 自动探测本机运行时，不能因为「没选过」就把补下卡死在第一步。
+        final installerJava =
+            await resolveInstallerJava(_mcDir, info.mcVersion, store.javaPath);
+        if (!installerJava.ok) {
+          widget.onWarn(
+            '安装 ${loaderKind.toUpperCase()} 需要 Java ${installerJava.need}，'
+            '本机没探测到可用运行时，请到「游戏启动 → 设置」指定 java.exe',
+          );
+          tracker.fail('缺少 Java ${installerJava.need}');
           return;
         }
         await installForgeLike(
           _mcDir,
           mcVersion: info.mcVersion,
           loaderVersion: loaderVer,
-          javaPath: javaPath,
+          javaPath: installerJava.path,
           neoForge: loaderKind == 'neoforge',
           source: source,
           onProgress: (p) {
@@ -792,15 +814,45 @@ class _ModpackTabState extends State<ModpackTab> {
       var rateLimited = 0;
       // 同一 Mod 只记一次失败，但把原因带上（限流 / 404 / 无下载地址）。
       final failedLabels = <String>{};
+      // 本地已有 Mod：除了按文件名精确比对，还按「去掉加载器段」的身份键
+      // 比对，避免同一 Mod 换个命名就重复下一份（mods 里两份同 Mod 会崩）。
+      final localNames = localModFileNames(rootDir);
+      final localKeys = <String>{for (final n in localNames) modNameKey(n)};
+      // CurseForge 只给数字 ID，被改成中文名的 jar 靠文件名完全认不出来；
+      // 读一遍本地 jar 的 modId，用文件名首段（项目 slug）对一次。
+      final localIds = <String>{};
+      if (toFetch.any((m) => m.needsResolve) && localNames.isNotEmpty) {
+        if (mounted) setState(() => _modStage = '正在核对本地 Mod（读 jar 元数据）…');
+        final paths = localModJarPaths(rootDir);
+        // 几百个 jar 逐个解中央目录，放 isolate 里跑，避免界面卡住。
+        try {
+          localIds.addAll(await Isolate.run(() {
+            final ids = <String>{};
+            for (final p in paths) {
+              final id = readSelfModId(p);
+              if (id.isNotEmpty) ids.add(id);
+            }
+            return ids;
+          }));
+        } catch (_) {}
+      }
+      bool alreadyThere(String fileName) {
+        final base =
+            fileName.replaceAll('\\', '/').split('/').last.toLowerCase();
+        if (localNames.contains(base) || localKeys.contains(modNameKey(base))) {
+          return true;
+        }
+        // 文件名首段就是 CF 的 project slug（`jei-1.20.1-forge-...` → `jei`）。
+        return localIds.contains(modNameKey(base).split('-').first);
+      }
+
       final needResolve = toFetch
-          .where((m) => !m.hasUrl && m.needsResolve &&
-              (safeModpackTarget(rootDir, m.relativePath) == null ||
-                  !File(safeModpackTarget(rootDir, m.relativePath)!).existsSync()))
+          .where((m) => !m.hasUrl && m.needsResolve && !alreadyThere(m.label))
           .length;
       for (final m in toFetch) {
         // 已存在则跳过（幂等，重复点不会重复下载）。
-        final out = safeModpackTarget(root, m.relativePath);
-        if (out == null || File(out).existsSync()) continue;
+        final out = resolvePackModPath(rootDir, m.relativePath);
+        if (alreadyThere(m.relativePath) || File(out).existsSync()) continue;
         if (m.hasUrl) {
           tasks.add(NetFile(
             DlSources.mod(m.urls.first),
@@ -858,9 +910,10 @@ class _ModpackTabState extends State<ModpackTab> {
             }
             continue;
           }
-          // 解析出的真实文件名可能与占位名不同，用真实名重建目标路径。
-          final realOut = safeModpackTarget(root, 'mods/${link.fileName}');
-          if (realOut == null || File(realOut).existsSync()) continue;
+          // 解析出的真实文件名可能与占位名不同，用真实名重建目标路径；
+          // 包内已自带（含只差加载器段的命名变体）就直接跳过，不重复下载。
+          final realOut = resolvePackModPath(rootDir, 'mods/${link.fileName}');
+          if (alreadyThere(link.fileName) || File(realOut).existsSync()) continue;
           tasks.add(NetFile(
             DlSources.mod(link.url),
             realOut,

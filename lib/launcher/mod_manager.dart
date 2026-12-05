@@ -253,7 +253,6 @@ String _text(ArchiveFile f) {
   try {
     final c = f.content;
     return utf8.decode(c, allowMalformed: true);
-    return '';
   } catch (_) {
     return '';
   }

@@ -19,6 +19,7 @@ import 'package:archive/archive_io.dart';
 
 import 'cf_key_pool.dart';
 import 'http_client.dart' show newHttpClient;
+import 'jar_utils.dart' show isDisabledModFileName;
 
 // Key 池的实现独立成文件便于单测；对外仍从本模块取，调用方不必知道拆分。
 export 'cf_key_pool.dart'
@@ -29,8 +30,7 @@ import 'modpack.dart'
         ModpackKind,
         decodeZipTolerant,
         mrpackEnvClient,
-        parseFullPackVersionText,
-        safeModpackTarget;
+        parseFullPackVersionText;
 
 /// 一条必要依赖（游戏运行环境）。
 class MissingDependency {
@@ -306,6 +306,319 @@ Future<bool> zipPackHasEnvironmentInIsolate(
       loaderVersion,
     ));
 
+/// 解包目录里真正存放 Mod 的目录（只探测一层，不做全量遍历）。
+///
+/// 整合包解包后 mods 的位置并不统一，实测至少四种：
+///   `<root>/mods`、`<root>/.minecraft/mods`、
+///   `<root>/<包名>/mods`、`<root>/<包名>/.minecraft/mods`
+/// 最后一种来自「zip 内自带顶层文件夹」的完整包（沉浸战斗即此类）。
+/// 旧实现只认第一种，于是这类包的 Mod 全被判缺失，补下时又往
+/// `<root>/mods` 写一份，同一 Mod 出现两个版本，游戏直接崩。
+List<Directory> findModsDirs(String root) {
+  final out = <Directory>[];
+  final seen = <String>{};
+  void add(String path) {
+    final d = Directory(path);
+    if (!d.existsSync()) return;
+    if (!seen.add(path.toLowerCase())) return;
+    out.add(d);
+  }
+
+  final r = root.trim();
+  if (r.isEmpty) return out;
+  final sep = Platform.pathSeparator;
+  add([r, 'mods'].join(sep));
+  add([r, '.minecraft', 'mods'].join(sep));
+  final rootDir = Directory(r);
+  if (rootDir.existsSync()) {
+    try {
+      for (final e in rootDir.listSync()) {
+        if (e is! Directory) continue;
+        final name = e.path.split(RegExp(r'[\\/]')).last;
+        // 跳过明显的非包目录，省掉无意义的 existsSync。
+        if (name == 'mods' || name == 'libraries' || name == 'assets') continue;
+        add([e.path, 'mods'].join(sep));
+        add([e.path, '.minecraft', 'mods'].join(sep));
+      }
+    } catch (_) {}
+  }
+  return out;
+}
+
+/// 当前该用的 mods 目录：优先 `<root>/mods`，否则第一个探测到的。
+///
+/// 返回 null 表示解包目录里还没有 mods（未解包 / 空目录），调用方按
+/// `<root>/mods` 兜底。
+Directory? primaryModsDir(String root) {
+  final dirs = findModsDirs(root);
+  if (dirs.isEmpty) return null;
+  final sep = Platform.pathSeparator;
+  final standard = '$root$sep${'mods'}'.toLowerCase();
+  for (final d in dirs) {
+    if (d.path.toLowerCase() == standard) return d;
+  }
+  return dirs.first;
+}
+
+/// 把整合包内的相对路径（如 `mods/x.jar`）解析成解包目录下的真实落点。
+///
+/// 包内带顶层文件夹时，Mod 实际在 `<root>/<包名>/mods/x.jar`，直接拼
+/// `<root>/mods/x.jar` 会多写出一份副本。
+String resolvePackModPath(String root, String rel) {
+  final sep = Platform.pathSeparator;
+  final norm = rel.replaceAll('\\', '/');
+  final rest = norm.toLowerCase().startsWith('mods/')
+      ? norm.substring('mods/'.length)
+      : norm;
+  final dir = primaryModsDir(root);
+  if (dir == null) {
+    return '$root$sep${norm.replaceAll('/', sep)}';
+  }
+  return '${dir.path}$sep${rest.replaceAll('/', sep)}';
+}
+
+/// 解包目录里已存在的 Mod 文件名（小写 basename 集合）。
+Set<String> localModFileNames(String root) {
+  final out = <String>{};
+  for (final dir in findModsDirs(root)) {
+    try {
+      for (final f in dir.listSync(recursive: true)) {
+        if (f is! File) continue;
+        final name = f.path.split(RegExp(r'[\\/]')).last.toLowerCase();
+        if (!name.endsWith('.jar')) continue;
+        if (isDisabledModFileName(name)) continue;
+        out.add(name);
+      }
+    } catch (_) {}
+  }
+  return out;
+}
+
+/// Mod 文件名的严格归一化：去掉扩展名与加载器段。
+///
+/// 同一个文件在不同来源里可能写成 `jei-1.20.1-15.2.0.27.jar` 或
+/// `jei-1.20.1-forge-15.2.0.27.jar`，只差一个加载器段；归一化后相同
+/// 即视为同一个 jar。版本段仍参与比较，避免把旧版本误当成新版本跳过。
+String modNameKey(String fileName) {
+  var s = fileName.replaceAll('\\', '/').split('/').last.toLowerCase();
+  if (s.endsWith('.jar')) s = s.substring(0, s.length - 4);
+  s = s.replaceAll(
+    RegExp(r'[-_.](forge|fabric|neoforge|quilt)(?=[-_.]|$)'),
+    '',
+  );
+  return s;
+}
+
+/// slug / 文件名的比较键：只留字母数字，忽略 `-`、`_`、`.` 的差异。
+String _slugKey(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+
+/// 本地 jar 里是否已有 [slug] 对应的 Mod：按文件名首段（项目名）比对。
+///
+/// CurseForge 的文件名一般以项目 slug 开头（`jei-1.20.1-forge-15.2.0.27.jar`），
+/// 首段相同即视为同一个 Mod。`create` 与 `createaddition` 首段不同，
+/// 不会互相误判成「已有」。
+bool _localHasSlug(Set<String> jarNames, String slug) {
+  final target = _slugKey(slug);
+  if (target.isEmpty) return false;
+  for (final n in jarNames) {
+    final head = modNameKey(n).split('-').first;
+    if (_slugKey(head) == target) return true;
+  }
+  return false;
+}
+
+/// 解包目录里已存在的 Mod 文件路径（供读元数据用）。
+List<String> localModJarPaths(String root) {
+  final out = <String>[];
+  for (final dir in findModsDirs(root)) {
+    try {
+      for (final f in dir.listSync(recursive: true)) {
+        if (f is! File) continue;
+        final name = f.path.split(RegExp(r'[\\/]')).last.toLowerCase();
+        if (!name.endsWith('.jar')) continue;
+        if (isDisabledModFileName(name)) continue;
+        out.add(f.path);
+      }
+    } catch (_) {}
+  }
+  return out;
+}
+
+/// 读 jar 自身声明的 modId（fabric.mod.json 的 id / mods.toml 的 modId）。
+///
+/// CurseForge 清单只有数字 ID，国内整合包又常把 jar 改成中文名，
+/// 文件名既对不上 slug 也对不上原名 —— 只有 jar 内部的 modId 是可靠的。
+/// 用流式解码只读中央目录与小体积元数据，几百个 jar 也只需秒级。
+String readSelfModId(String jarPath) {
+  InputFileStream? input;
+  try {
+    input = InputFileStream(jarPath);
+    final zip = decodeZipTolerant(input);
+    // fabric 优先：同一 jar 可能同时带两套元数据，fabric 的 id 更直接。
+    for (final f in zip.files) {
+      if (!f.name.toLowerCase().endsWith('fabric.mod.json')) continue;
+      final m = RegExp(r'"id"\s*:\s*"([^"]+)"')
+          .firstMatch(utf8.decode(f.content, allowMalformed: true));
+      if (m != null) return m.group(1)!.trim().toLowerCase();
+    }
+    for (final f in zip.files) {
+      final lower = f.name.toLowerCase();
+      if (!lower.endsWith('mods.toml')) continue;
+      final m = RegExp(r'modId\s*=\s*"([^"]+)"')
+          .firstMatch(utf8.decode(f.content, allowMalformed: true));
+      if (m != null) return m.group(1)!.trim().toLowerCase();
+    }
+  } catch (_) {
+  } finally {
+    try {
+      input?.close();
+    } catch (_) {}
+  }
+  return '';
+}
+
+/// 本地可复用 Mod 的索引：汉化页判「缺不缺」、安装判「要不要下」，
+/// 两边必须用同一套口径，否则会出现「汉化页说已齐、安装又下一遍」，
+/// 或者同一个 Mod 两个文件名并存导致 modId 冲突。
+///
+/// 判定顺序由强到弱：
+///   1. 完整文件名（basename）相同；
+///   2. 身份键相同（[modNameKey]，忽略 forge / fabric 等加载器段）；
+///   3. CurseForge 项目 slug 与文件名首段相同；
+///   4. jar 内声明的 modId 相同（读元数据，前三级都没命中时才触发）。
+///
+/// [acceptResized] 默认为 true：汉化会改写 jar，大小与清单不再一致，
+/// 但仍是同一个 Mod。重装时应当复用它，而不是按清单 hash 重下把汉化覆盖掉。
+class LocalModIndex {
+  LocalModIndex._(this._byName, this._byKey, this._bySlug, this._jarPaths);
+
+  final Map<String, String> _byName;
+  final Map<String, String> _byKey;
+  final Map<String, String> _bySlug;
+  final List<String> _jarPaths;
+  Map<String, String>? _byModId;
+
+  /// 扫描一组目录。每项可以是游戏根、解包目录，也可以是 mods 目录本身，
+  /// 内部统一用 [findModsDirs] 展开（mods / .minecraft/mods / <包名>/mods）。
+  static LocalModIndex scan(Iterable<String> roots) {
+    final byName = <String, String>{};
+    final byKey = <String, String>{};
+    final bySlug = <String, String>{};
+    final jarPaths = <String>[];
+    final seenDirs = <String>{};
+
+    void addDir(Directory dir) {
+      if (!seenDirs.add(dir.path.toLowerCase())) return;
+      try {
+        for (final f in dir.listSync(recursive: true)) {
+          if (f is! File) continue;
+          final name = f.path.split(RegExp(r'[\\/]')).last.toLowerCase();
+          if (!name.endsWith('.jar')) continue;
+          if (isDisabledModFileName(name)) continue;
+          byName.putIfAbsent(name, () => f.path);
+          final key = modNameKey(name);
+          byKey.putIfAbsent(key, () => f.path);
+          final head = key.split('-').first;
+          if (head.isNotEmpty) {
+            bySlug.putIfAbsent(_slugKey(head), () => f.path);
+          }
+          jarPaths.add(f.path);
+        }
+      } catch (_) {
+        // 单个目录不可读（权限 / 移动盘）不影响其它来源。
+      }
+    }
+
+    for (final root in roots) {
+      final r = root.trim();
+      if (r.isEmpty) continue;
+      final isModsDir =
+          r.split(RegExp(r'[\\/]')).last.toLowerCase() == 'mods';
+      if (isModsDir) {
+        addDir(Directory(r));
+      } else {
+        for (final d in findModsDirs(r)) {
+          addDir(d);
+        }
+      }
+    }
+    return LocalModIndex._(byName, byKey, bySlug, jarPaths);
+  }
+
+  bool get isEmpty => _byName.isEmpty;
+
+  int get count => _byName.length;
+
+  /// 本地已有的 Mod 文件名（小写 basename，不含 .disabled）。
+  Set<String> get fileNames => _byName.keys.toSet();
+
+  /// 本地已有的 jar 绝对路径（供读元数据 / 直接复制）。
+  List<String> get jarPaths => List<String>.unmodifiable(_jarPaths);
+
+  String? _pick(String? path, int size, bool acceptResized) {
+    if (path == null) return null;
+    if (size <= 0 || acceptResized) return path;
+    try {
+      return File(path).lengthSync() == size ? path : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 按清单里的相对路径（`mods/xxx.jar`）找本地可复用的 jar。
+  ///
+  /// [slug] 仅在 CurseForge 清单（没有文件名）时传，用于按项目名首段比对。
+  /// [size] 为清单声明大小；[acceptResized] 为 false 时要求大小一致。
+  String? find(
+    String relPath, {
+    String slug = '',
+    int size = 0,
+    bool acceptResized = true,
+  }) {
+    final base =
+        relPath.replaceAll('\\', '/').split('/').last.trim().toLowerCase();
+    if (base.isEmpty) return null;
+    final exact = _pick(_byName[base], size, acceptResized);
+    if (exact != null) return exact;
+    final byKey = _pick(_byKey[modNameKey(base)], size, acceptResized);
+    if (byKey != null) return byKey;
+    if (slug.isNotEmpty) {
+      final bySlug = _bySlug[_slugKey(slug)];
+      if (bySlug != null) return bySlug;
+    }
+    return null;
+  }
+
+  /// 按 jar 内声明的 modId 找本地文件（文件名被改成中文时的最后一道）。
+  String? findByModId(String modId) {
+    final id = modId.trim().toLowerCase();
+    if (id.isEmpty) return null;
+    _byModId ??= () {
+      final map = <String, String>{};
+      for (final p in _jarPaths) {
+        final self = readSelfModId(p);
+        if (self.isNotEmpty) map.putIfAbsent(self, () => p);
+      }
+      return map;
+    }();
+    return _byModId![id];
+  }
+}
+
+/// 清单里的某个 Mod 是否已随包存在（zip 未解包时也能判断）。
+/// [zipJars] 来自 `ModpackInfo.archiveJars`；`overrides/mods/` 与带顶层
+/// 文件夹的路径用「后缀匹配」覆盖，避免为层级差异各写一套规则。
+bool _zipHasMod(List<String> zipJars, String rel) {
+  final lower = rel.replaceAll('\\', '/').toLowerCase();
+  final base = lower.split('/').last;
+  for (final j in zipJars) {
+    if (j == lower) return true;
+    if (j.endsWith('/$lower')) return true;
+    if (j.endsWith('/$base')) return true;
+  }
+  return false;
+}
+
 /// 扫描游戏目录，返回每条 (mcVersion, loaderKind, 有 client.jar, 版本标识文本)。
 List<(String, String, bool, String)> _scanGameRoot(String gameRoot) {
   if (gameRoot.isEmpty) return const [];
@@ -346,6 +659,7 @@ ModpackResourceReport analyzeModpackResources({
   String unpackDir = '',
   String gameRoot = '',
   String archivePath = '',
+  Map<String, String> cfFileNames = const {},
 }) {
   final deps = <MissingDependency>[];
   final mc = info.mcVersion.trim();
@@ -385,11 +699,21 @@ ModpackResourceReport analyzeModpackResources({
   final optionalMods = <MissingModResource>[];
   final index = info.index;
   final files = index == null ? null : index['files'];
-  var localCount = 0;
-  if (unpackDir.isNotEmpty) {
-    localCount = _jarFilesIn(
-      Directory('$unpackDir${Platform.pathSeparator}mods'),
-    ).length;
+  // 本地已有 Mod：用统一索引（文件名 / 身份键 / slug / modId），
+  // 与整合包安装共用同一套判定，避免两边口径不一致。
+  final local = LocalModIndex.scan([unpackDir]);
+  final localNames = local.fileNames;
+  final zipJars = info.archiveJars;
+  // 解包目录 + zip 内的 jar 名并集：CF 侧只有 slug，按文件名判断时两者都要看。
+  final allJarNames = <String>{
+    ...localNames,
+    for (final j in zipJars) j.split('/').last,
+  };
+  final localCount = allJarNames.length;
+
+  bool alreadyLocal(String rel) {
+    if (local.find(rel) != null) return true;
+    return _zipHasMod(zipJars, rel);
   }
 
   if (info.kind == ModpackKind.mrpack && files is List) {
@@ -399,10 +723,8 @@ ModpackResourceReport analyzeModpackResources({
       // PCL 同款 env 语义：client=unsupported 静默跳过，optional 不自动下载。
       final env = mrpackEnvClient(f);
       if (env == 'unsupported') continue;
-      if (unpackDir.isNotEmpty) {
-        final out = safeModpackTarget(unpackDir, rel);
-        if (out != null && File(out).existsSync()) continue;
-      }
+      // 包内已自带（含 zip 未解包时的 overrides）就不算缺失。
+      if (alreadyLocal(rel)) continue;
       final dl = f['downloads'];
       final urls = dl is List ? dl.whereType<String>().toList() : <String>[];
       final hashes = f['hashes'];
@@ -426,6 +748,17 @@ ModpackResourceReport analyzeModpackResources({
       final pid = (f['projectID'] as num?)?.toInt() ?? 0;
       final fid = (f['fileID'] as num?)?.toInt() ?? 0;
       if (pid == 0 || fid == 0) continue;
+      // CF 清单只有数字 ID，没有文件名。两条来源可判断「包内已自带」：
+      // ① 解析过直链的条目，cf_link_cache 里已有真实文件名；
+      // ② 导出包自带 modlist.html，fileID 能对回项目 slug。
+      final known = cfFileNames['$pid:$fid']?.trim() ?? '';
+      if (known.isNotEmpty && alreadyLocal('mods/$known')) continue;
+      final slug = info.cfFileSlugs[fid];
+      if (slug != null &&
+          (local.find('mods/$slug.jar', slug: slug) != null ||
+              _localHasSlug(allJarNames, slug))) {
+        continue;
+      }
       // PCL 同款语义：required:false 的 Mod 不自动下载，单列供用户选择。
       // 缺省按 required=true 处理（老清单可能没这个字段）。
       final required = f['required'] != false;
@@ -454,15 +787,6 @@ ModpackResourceReport analyzeModpackResources({
     declaredModCount: info.modCount,
     localModCount: localCount,
   );
-}
-
-List<File> _jarFilesIn(Directory dir) {
-  if (!dir.existsSync()) return const [];
-  return dir
-      .listSync(recursive: true)
-      .whereType<File>()
-      .where((f) => f.path.toLowerCase().endsWith('.jar'))
-      .toList();
 }
 
 const String _cfApi = 'https://mod.mcimirror.top/curseforge/v1';
@@ -627,6 +951,23 @@ class CfLinkCache {
   void putSlug(int projectId, String slug) {
     _loadSlugs()['$projectId'] = slug;
     _save();
+  }
+
+  /// 已解析过的 `projectId:fileId → 文件名` 映射。
+  ///
+  /// CF 清单只有数字 ID，本地判断「这个 Mod 是不是已经在包内」必须靠文件名。
+  /// 解析过直链的条目已经带着真实文件名，把它交给分析逻辑就能在下次刷新时
+  /// 直接认出「已有」，不必再联网核对一遍。
+  Map<String, String> knownFileNames() {
+    final out = <String, String>{};
+    for (final entry in _load().entries) {
+      final v = entry.value;
+      if (v is! Map) continue;
+      final name = '${v['fileName'] ?? ''}'.trim();
+      if (name.isEmpty) continue;
+      out[entry.key] = name;
+    }
+    return out;
   }
 }
 

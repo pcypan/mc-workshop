@@ -7,6 +7,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
@@ -86,6 +87,9 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
 
   /// 整合包安装目录（卡片内自选，空 = 用设置页/默认安装路径）。
   String _modpackInstallDir = '';
+
+  /// 拖拽悬停中：整张卡片描边高亮，提示「松手即选中」。
+  bool _over = false;
 
   String get _fetchPendingPath =>
       '${widget.dataDir}${Platform.pathSeparator}modpack_fetch_pending.json';
@@ -200,6 +204,37 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
     }
   }
 
+  /// 接收拖入的整合包。与「选择整合包文件…」同口径：只选中、不自动开装，
+  /// 玩家仍可在确认框里核对目标目录，误拖了也能直接清除。
+  void _acceptDroppedPack(List<String?> rawPaths) {
+    if (_modpackBusy) return;
+    final paths = rawPaths
+        .whereType<String>()
+        .where((p) => p.trim().isNotEmpty)
+        .toList();
+    if (paths.isEmpty) return;
+    final pack = paths.firstWhere(
+      (p) {
+        final lower = p.toLowerCase();
+        return lower.endsWith('.zip') || lower.endsWith('.mrpack');
+      },
+      orElse: () => '',
+    );
+    if (pack.isEmpty) {
+      widget.onWarn('只能拖入 .mrpack 或整合包 .zip（支持单文件，不支持直接拖文件夹）');
+      return;
+    }
+    setState(() {
+      _selectedModpackPath = pack;
+      _modpackMsg = '';
+      _lastMissing = const [];
+      _lastPackPath = '';
+      _modpackCancel = false;
+      _over = false;
+    });
+    widget.onLog('已接收拖入的整合包：${pack.split(Platform.pathSeparator).last}');
+  }
+
   /// 清除已选整合包，回到「还没选择文件」的状态。
   void _clearSelectedModpack() {
     if (_modpackBusy) return;
@@ -310,7 +345,14 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
     try {
       // 本地游戏根：版本管理的 .minecraft + 游戏库里已收录的各 root，用于
       // 「完全相同版本」复制与依赖校验；加载器小版本不同则自动重新下载。
+      //
+      // 必须把安装根（mc）自己也列进去：同一页上一键汉化刚把 Minecraft 本体
+      // 补下到安装根下（`<安装根>/versions/1.20.1`），安装目标却是
+      // `<安装根>/<包名>/`。不把安装根当搜索源的话，刚下好的版本会被判定
+      // 「本地没有」，于是整套原版资源再下一遍。
       final roots = <String>{
+        mc,
+        widget.cfg.modpackInstallRoot(),
         widget.store.minecraftDir,
         for (final e in widget.store.gameLibrary) e.root,
       }..removeWhere((r) => r.trim().isEmpty);
@@ -350,6 +392,9 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         ),
         includeOptionalMods: _includeOptionalMods,
         fetchOnly: fetchOnly,
+        // 汉化工作目录也加入 Mod 复用来源：一键汉化先下好的整套 Mod
+        // 在安装时直接复制，不再重下一遍，也不会覆盖已汉化的 jar。
+        dataDir: widget.cfg.dataDir,
       );
       tracker.finish();
       if (!mounted) return;
@@ -487,6 +532,37 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
   @override
   Widget build(BuildContext context) {
     final c = widget.c;
+    // 整张卡片就是落点：拖入 .mrpack / 整合包 .zip 直接进入「待安装」。
+    return DropTarget(
+      enable: !_modpackBusy,
+      onDragEntered: (_) {
+        if (!_over) setState(() => _over = true);
+      },
+      onDragExited: (_) {
+        if (_over) setState(() => _over = false);
+      },
+      onDragDone: (details) =>
+          _acceptDroppedPack([for (final f in details.files) f.path]),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 120),
+        // 内缩 3：外圈画高亮环，里面的卡片保持原圆角与阴影，不会出现双框。
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color:
+              _over ? c.grassSoft.withValues(alpha: 0.55) : Colors.transparent,
+          border: Border.all(
+            color: _over ? c.grass : Colors.transparent,
+            width: 1.5,
+          ),
+          borderRadius: BorderRadius.circular(McShapeTheme.of(context) + 3),
+        ),
+        child: _buildCard(context),
+      ),
+    );
+  }
+
+  Widget _buildCard(BuildContext context) {
+    final c = widget.c;
     return McCardBox(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       child: Column(
@@ -517,9 +593,27 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
           Text(
             '选择本地整合包（.mrpack / CurseForge .zip）安装到下方目录，'
             '装完自动进入版本管理。默认装进软件安装目录的 .minecraft\\versions，'
-            '与原版版本共用游戏根，每个整合包独立成子目录；可点「更改」自选其它位置。',
+            '与原版版本共用游戏根，每个整合包独立成子目录；可点「更改」自选其它位置。'
+            '也可以把整合包文件直接拖到这张卡片上。',
             style: TextStyle(fontSize: 11, color: c.muted, height: 1.6),
           ),
+          if (_over) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(Icons.file_download_outlined, size: 14, color: c.grassDeep),
+                const SizedBox(width: 6),
+                Text(
+                  '松手即选中此整合包',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.grassDeep,
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 8),
           Row(
             children: [

@@ -64,22 +64,28 @@ Map<String, bool> launchFeaturesForStart(LaunchSettings s, String gameVersion) {
 /// 账号类型：离线用户名。
 const String kAccountOffline = 'offline';
 
-/// 账号类型：外置登录（第三方 Yggdrasil 认证源）。
-const String kAccountYggdrasil = 'yggdrasil';
+/// 账号类型：微软正版登录（OAuth → XBL → XSTS → Minecraft Services）。
+///
+/// 正版账号的 session 校验、皮肤、披风全部由 Mojang 官方下发，
+/// **绝不能**注入 authlib-injector —— 注入会把 session service 劫持到
+/// 第三方源，正版 token 反而通不过，皮肤也会退回默认。
+const String kAccountMicrosoft = 'msa';
 
 /// 用户可调的启动设置（持久化在 launcher.json 里）。
 class LaunchSettings {
   final String minecraftDir;
   final String versionId;
   final String username;
-  /// 账号类型：kAccountOffline / kAccountYggdrasil。
+  /// 账号类型：kAccountOffline / kAccountMicrosoft。
   final String accountType;
-  /// 外置登录的 profile UUID（无连字符 32 位 hex）。离线账号为空。
+  /// 在线账号（正版）的 profile UUID（无连字符 32 位 hex）。离线账号为空。
   final String authUuid;
-  /// 外置登录的 accessToken。离线账号为空。
+  /// 在线账号（正版）的 Minecraft accessToken。离线账号为空。
   final String authAccessToken;
-  /// 外置登录的角色名（第三方认证源分配的 profile 名，可能与 username 不同）。
+  /// 在线账号（正版）的角色名，与 username 无关。
   final String authPlayerName;
+  /// 在线账号（正版）的 XUID（XSTS 下发，可空）。
+  final String authXuid;
   final String javaPath;
   final int maxMemoryMb;
   final int minMemoryMb;
@@ -98,9 +104,12 @@ class LaunchSettings {
   /// 一键加入的服务器地址（host[:port]）。非空时追加 quickPlay / server 参数。
   final String joinAddress;
   /// 禁用 authlib-injector 的消息签名密钥对（profileKey=disabled）。
-  /// LAN 发现联机路径用：不发 1 字节假签名，避免被原版 LAN 服务端拒绝。
-  /// 默认 false；joinAddress 非空时自动视为 true。
+  /// 保留给联机路径的兼容开关；真正决定是否注入的是 [joinViaLan]。
   final bool disableProfileKey;
+  /// 本次启动是否属于「LAN 发现」联机：启动到主菜单，由用户在多人列表点击
+  /// 房主世界加入。此类启动必须保持纯离线身份（不注入 authlib-injector），
+  /// 否则 agent 的 1 字节假签名会被原版 LAN 服务端拒绝并踢出。
+  final bool joinViaLan;
   /// 实际使用的 Java 主版本，用于自动 GC / Log4j 参数决策。0 = 未知。
   final int javaMajor;
   /// natives 解压目录的会话后缀：多开时不同会话写不同目录，避免并发覆盖。
@@ -122,6 +131,7 @@ class LaunchSettings {
     this.authUuid = '',
     this.authAccessToken = '',
     this.authPlayerName = '',
+    this.authXuid = '',
     this.javaPath = '',
     this.javaMajor = 0,
     this.nativesTag = '',
@@ -141,6 +151,7 @@ class LaunchSettings {
     this.os = OsContext.windows,
     this.joinAddress = '',
     this.disableProfileKey = false,
+    this.joinViaLan = false,
   });
 }
 
@@ -277,6 +288,114 @@ List<String> dedupArgs(
   return out;
 }
 
+/// 把真实客户端 jar 名补进 Forge / NeoForge 的 `-DignoreList`。
+///
+/// 版本 json 里写的是 `-DignoreList=...,${version_name}.jar`，本意是让
+/// securejarhandler 忽略客户端 jar。但这个占位符展开的是**启动版本 id**，
+/// 与磁盘上真正的 jar 名不一定相同：整合包装进 `versions/<包名>` 后，
+/// 实例里沿 `inheritsFrom` 找到的客户端 jar 仍叫 `1.20.1.jar`，展开出来
+/// 却是 `<包名>.jar`，于是原版 jar 没被忽略，被当成自动模块 `_1._20._1`，
+/// 和 Forge 从 client-extra 声明出来的 `minecraft` 模块抢同一个包
+/// （`net.minecraft.util.profiling.jfr.event` 等）→ 启动即
+/// `java.lang.module.ResolutionException`。按 [jarId] 补齐即可，与实例
+/// 目录叫什么名字无关。
+List<String> ensureClientJarIgnored(List<String> jvm, String jarId) {
+  final name = '${jarId.trim()}.jar';
+  if (jarId.trim().isEmpty) return jvm;
+  const prefix = '-DignoreList=';
+  for (var i = 0; i < jvm.length; i++) {
+    final a = jvm[i];
+    if (!a.startsWith(prefix)) continue;
+    final entries = a.substring(prefix.length).split(',');
+    if (entries.any((e) => e.trim().toLowerCase() == name.toLowerCase())) {
+      return jvm;
+    }
+    final out = List<String>.of(jvm);
+    out[i] = '$a,$name';
+    return out;
+  }
+  // 老版本 json 没有 ignoreList：不硬造，避免给非 Forge 实例塞未知参数。
+  return jvm;
+}
+
+/// 老版 BootstrapLauncher（< 0.1.17）的 `-DignoreList` 是**子串匹配 classpath
+/// 全路径**，不是 0.1.17+ 的「精确匹配文件名」。这带来两个后果：
+///
+/// 1. `${version_name}.jar` 展开成包名、与真实 jar 不同名时忽略不掉——已由
+///    [ensureClientJarIgnored] 补真实名解决；
+/// 2. `asm`、`forge-`、`client-extra` 这类短 token 会连带命中路径里恰好含该
+///    子串的无关库（例如游戏目录叫 `D:\asm`），把整批库一起忽略，表现为
+///    `NoClassDefFoundError` / `ClassNotFoundException`，很难查。
+///
+/// 所以按 HMCL 的做法，把每个 token 展开成「真正命中的具体 classpath 文件」，
+/// 只保留主 jar 与命中项，丢弃模糊 token 本身。与 [ensureClientJarIgnored]
+/// 互斥使用：本函数已经把主 jar 放进去，不再需要追加。
+List<String> rewriteSubstringIgnoreList(
+  List<String> jvm, {
+  required List<String> classpath,
+  required String clientJar,
+}) {
+  const prefix = '-DignoreList=';
+  final index = jvm.indexWhere((a) => a.startsWith(prefix));
+  if (index < 0) return jvm;
+
+  final tokens = jvm[index]
+      .substring(prefix.length)
+      .split(',')
+      .map((t) => t.trim())
+      .where((t) => t.isNotEmpty)
+      .toList();
+  final entries = <String>[];
+  final seen = <String>{};
+  void add(String p) {
+    if (p.isNotEmpty && seen.add(p.toLowerCase())) entries.add(p);
+  }
+
+  // 主 jar 一定保留：老 BSL 拿它当子串去比全路径，绝对路径能精确命中。
+  add(clientJar);
+  for (final file in classpath) {
+    if (file.toLowerCase() == clientJar.toLowerCase()) continue;
+    final name = _baseName(file);
+    if (tokens.any(name.contains)) add(file);
+  }
+
+  final out = List<String>.of(jvm);
+  out[index] = '$prefix${entries.join(',')}';
+  return out;
+}
+
+/// 取路径最后一段，同时兼容 `\` 与 `/`（classpath 可能混入两种分隔符）。
+String _baseName(String p) {
+  final i = p.lastIndexOf(RegExp(r'[\\/]'));
+  return i < 0 ? p : p.substring(i + 1);
+}
+
+/// 从合并后的库列表里取 BootstrapLauncher 版本，没有则返回 null。
+String? bootstrapLauncherVersion(VersionMeta meta) {
+  for (final lib in meta.libraries) {
+    final parts = lib.name.split(':');
+    if (parts.length >= 3 &&
+        parts[0].toLowerCase() == 'cpw.mods' &&
+        parts[1].toLowerCase() == 'bootstraplauncher') {
+      return parts[2];
+    }
+  }
+  return null;
+}
+
+/// 比较 `0.1.17` 这类点分版本号；缺段按 0 处理，非数字段按 0 处理。
+int compareVersionStrings(String a, String b) {
+  final pa = a.split(RegExp(r'[.+-]'));
+  final pb = b.split(RegExp(r'[.+-]'));
+  final n = pa.length > pb.length ? pa.length : pb.length;
+  for (var i = 0; i < n; i++) {
+    final x = i < pa.length ? (int.tryParse(pa[i]) ?? 0) : 0;
+    final y = i < pb.length ? (int.tryParse(pb[i]) ?? 0) : 0;
+    if (x != y) return x.compareTo(y);
+  }
+  return 0;
+}
+
 /// 构建启动计划。[checkFiles] 为 true 时校验磁盘上文件是否存在。
 LaunchPlan buildLaunchPlan(
   LaunchSettings s, {
@@ -366,79 +485,77 @@ LaunchPlan buildLaunchPlan(
   }
 
   // ---- 4) 占位符 ----
-  // 账号类型分流：外置登录与离线皮肤共用同一条 authlib-injector 注入链路，
-  // 区别只在 apiRoot 指向第三方认证源还是本机临时服务。
-  // - 外置登录必须注入 agent：否则客户端 session 校验仍打 Mojang，
-  //   第三方 token 通不过；联机到原版 LAN 世界时降级为离线身份。
-  // - 离线账号仅在配置了离线皮肤时才注入。
+  // 账号分流只有两条：正版（Mojang 官方会话）与离线（可选本地皮肤服务）。
+  // 注入 authlib-injector 的唯一目的是把离线皮肤塞给客户端，因此它只可能
+  // 出现在「离线 + 非联机」这一种组合里；正版账号永远不注入。
   final agentReady = s.skinJarPath.isNotEmpty && s.skinApiRoot.isNotEmpty;
-  final externalAccount = s.accountType == kAccountYggdrasil &&
+  final onlineAccount = s.accountType == kAccountMicrosoft &&
       s.authAccessToken.isNotEmpty &&
       s.authUuid.isNotEmpty &&
       s.authPlayerName.isNotEmpty;
-  // 联机（含 LAN 发现模式）不注入 agent：纯离线客户端不发 profile key 签名。
-  final joiningLan = joining || s.disableProfileKey;
-  final useExternal = externalAccount && !joiningLan && agentReady;
-  final useOfflineSkin = !externalAccount && agentReady && !joiningLan;
-  final injectAgent = useExternal || useOfflineSkin;
-  if (externalAccount && !agentReady) {
-    warnings.add('外置登录需要 authlib-injector，当前缺失，本次按离线身份启动');
-  } else if (externalAccount && joiningLan) {
-    warnings.add('联机时已按离线身份启动（外置登录不适用于原版 LAN 世界）');
-  } else if (!externalAccount && agentReady && joiningLan) {
-    warnings.add('联机时已关闭离线皮肤注入（避免 profile public key 签名被服务端拒绝）');
+  // 联机的两条路径都要算进来：
+  // - joinAddress 非空：quickPlay 直连；
+  // - joinViaLan：LAN 发现模式，启动到主菜单由用户点 LAN 世界加入。
+  // 历史包袱：LAN 路径为了不触发 quickPlay 会主动清空 joinAddress，只看
+  // joinAddress 就会出现「注释说要降级、代码没降级」的偏差（外置账号被
+  // 注入 agent 后被原版 LAN 服务端以 profile public key 签名问题踢出）。
+  final lanMode = joining || s.joinViaLan || s.disableProfileKey;
+  final useOfflineSkin = !onlineAccount && agentReady && !lanMode;
+  final injectAgent = useOfflineSkin;
+  if (!onlineAccount && agentReady && lanMode) {
+    warnings.add('LAN 联机已关闭皮肤注入（agent 的假签名会被原版 LAN 服务端拒绝）');
   }
-  final playerName = useExternal ? s.authPlayerName : s.username;
-  final uuid = useExternal ? s.authUuid : offlineUuid(playerName);
-  // 离线皮肤：是否注入了 authlib-injector 决定 user_type。
-  // - 注入时必须是 `mojang`：authlib-injector 的 AccountTypeTransformer 只匹配
-  //   `--userType mojang` 并改写成 `msa`，客户端才会走 YggdrasilMinecraftSessionService
-  //   主动请求 profile/{uuid} 拿 textures；传 `legacy` 会用离线 session service，
-  //   根本不请求纹理，皮肤永远是默认 Steve/Alex（agent 日志一切正常但仍不生效）。
-  // - 不注入时保持 `legacy`：纯离线账号不触发任何正版会话校验。
-  // 官方规范：https://yushijinhun.github.io/authlib-injector/zh/启动器技术规范.html
-  //
-  // 一键联机（MC 1.19+）必须「关闭」离线皮肤注入，这是陶瓦 / HMCL 的标准做法：
+  if (onlineAccount && lanMode) {
+    warnings.add('正版账号在 LAN 世界使用官方会话，皮肤与披风正常显示');
+  }
+  final playerName = onlineAccount ? s.authPlayerName : s.username;
+  final uuid = onlineAccount ? s.authUuid : offlineUuid(playerName);
+  // 联机（LAN 发现 / quickPlay 直连）必须「关闭」agent 注入，这是陶瓦 / HMCL
+  // 的标准做法：
   // - burntnt 的协议分析（2025-11）指出 `Invalid signature for profile public key`
   //   需 6 个条件同时满足，其中 #1 是房客注入了 authlib-injector、#2 是拿到了
-  //   authlib-injector 塞的 1 字节假签名 `AA==`、#3 是标准离线 UUID、#4 是经
-  //   联机大厅绕过正版验证、#5 房主开 LAN。陶瓦客户端本身纯离线不注入 agent，
-  //   条件 #1 不满足，客户端不发签名、服务端跳过校验，所以能进服；HMCL 开了
-  //   离线换肤注入 agent 才会中招。
+  //   authlib-injector 塞的 1 字节假签名 AA==、#3 是标准离线 UUID、#4 是经
+  //   联机大厅绕过正版验证、#5 房主开 LAN。陶瓦客户端纯离线不注入 agent，
+  //   条件 #1 不满足，客户端不发签名、服务端跳过校验，所以能进服。
   // - 我们联机时若注入 agent，等于自己制造条件 #1；房主开的是原版 LAN 世界
   //   （服务端没装 agent，用 jar 内硬编码 Mojang 公钥验签），1 字节签名必被判
   //   `Bad signature length: got 1 but was expecting 512` 并踢出。
-  // - 实机验证（13:14）：唯一成功组合是「LAN 发现路径 + 不注入 agent」。
-  //   服务端记录 Steve logged in + joined，无 Invalid signature。
-  //   失败组合（均已实测）：quickPlay 直连有无 agent 都失败；LAN 发现 +
-  //   agent + profileKey=disabled 仍被踢（ProfileKeyFilter 的 AA== 假签名
-  //   不受 profileKey 开关控制）。故联机一律不注入 agent。
+  // - 实机验证：唯一成功组合是「LAN 发现 + 不注入 agent」；quickPlay 直连有无
+  //   agent 都失败；LAN + agent + profileKey=disabled 仍被踢（ProfileKeyFilter
+  //   的 AA== 假签名不受该开关控制）。
   // - MC 26.3 字节码佐证：QuickPlay 写死 ServerData.Type.OTHER（验证失败即断）；
   //   只有多人列表 LAN 发现构造 Type.LAN（验证失败只 warn 继续）。因此联机
   //   必须走 LAN 发现 + 用户点击，不能用 quickPlay 直连。
   // 依据：burningtnt gist + MC 26.3 jar javap -c 反编译 + 实机 harness。
-  // 注入决策（injectAgent / joiningLan / useExternal）已在「4) 占位符」开头
-  // 统一算出，这里不再重复判断，避免两处口径漂移。
+  // 注入决策（injectAgent / lanMode）已在「4) 占位符」开头统一算出，
+  // 这里不再重复判断，避免两处口径漂移。
   final vars = <String, String>{
     'auth_player_name': playerName,
     // MC 26.x 的 session 校验要求 --uuid / --accessToken 都是无连字符 32 位 hex。
     // 陶瓦 / HMCL / PCL CE 离线登录都用这一格式；带连字符的标准 UUID 会在
     // quickPlay 自动进服时被判 `Invalid session`。
     'auth_uuid': uuid.replaceAll('-', ''),
-    // 外置登录用认证源下发的真实 token；离线账号沿用离线 UUID 当占位 token。
+    // 在线账号用官方下发的真实 token；离线账号沿用离线 UUID 当占位 token。
     'auth_access_token':
-        useExternal ? s.authAccessToken : uuid.replaceAll('-', ''),
-    // 旧版模板的 --session 占位符；authlib-injector 规范要求外置登录填
-    // `token:<accessToken>`，离线保持 `-`。
-    'auth_session': useExternal ? 'token:${s.authAccessToken}' : '-',
+        onlineAccount ? s.authAccessToken : uuid.replaceAll('-', ''),
+    // 旧版模板的 --session 占位符；正版按 `token:<accessToken>` 填，离线保持 `-`。
+    'auth_session': onlineAccount ? 'token:${s.authAccessToken}' : '-',
     'clientid': '',
     // XUID 必须是非空占位值：模板 `--xuid ${auth_xuid}` 展开成空时，
     // 空参数会被 Process.start 丢弃，导致后续参数整体左移一位——
     // `--xuid --versionType release` 里 MC 把 `--versionType` 当成 xuid，
     // `release` 变孤儿参数，登录阶段报 `Invalid session`（MC 26.x 必现）。
     // 陶瓦 / HMCL / PCL CE 的离线登录都传 '0'。
-    'auth_xuid': '0',
-    'user_type': injectAgent ? 'mojang' : 'legacy',
+    // 正版用 XSTS 下发的真实 XUID；取不到时与离线一样退回 '0'。
+    'auth_xuid': onlineAccount && s.authXuid.isNotEmpty ? s.authXuid : '0',
+    // user_type 必须和身份一致，写错会直接登录失败：
+    // - 正版：`msa`，客户端走 Mojang 官方 session service；
+    // - 离线 + 注入 agent：必须是 `mojang`（authlib-injector 的
+    //   AccountTypeTransformer 只匹配它并改写成 msa，客户端才会主动请求
+    //   profile/{uuid} 拿 textures；传 legacy 则根本不请求纹理，皮肤永远是
+    //   默认 Steve/Alex，且 agent 日志一切正常）；
+    // - 离线不注入：`legacy`，不触发任何正版会话校验。
+    'user_type': onlineAccount ? 'msa' : (injectAgent ? 'mojang' : 'legacy'),
     'user_properties': '{}',
     'version_name': meta.id.isEmpty ? s.versionId : meta.id,
     'version_type': meta.type,
@@ -521,9 +638,8 @@ LaunchPlan buildLaunchPlan(
   // JVM 当成路径字符的一部分，报 "Error opening zip file or JAR manifest missing"
   // （路径带引号）→ agent 加载失败 → VM 初始化失败 → 游戏崩溃。直接传原始路径即可。
   if (injectAgent) {
-    // 外置登录与离线皮肤共用这条注入：外置时 apiRoot 是第三方认证源，
-    // 离线时是本机临时 Yggdrasil 服务。
-    // 联机时 injectAgent 已为 false（见「4) 占位符」分流），不会走到这里。
+    // 只有「离线 + 非联机 + 配置了离线皮肤」会走到这里：apiRoot 是本机
+    // 临时 Yggdrasil 服务。正版账号与所有联机启动都不会注入（见「4) 占位符」）。
     // profileKey=disabled 开关实测无效（ProfileKeyFilter 的 AA== 假签名不受
     // 它控制），且联机根本不注入 agent，故不再添加该参数。
     jvm.insertAll(0, [
@@ -596,7 +712,22 @@ LaunchPlan buildLaunchPlan(
 
   // 参数流水线最后一步：去重。classpath / natives 前面已单独保序去重，
   // 这里处理 JVM / 游戏参数里因版本继承 + 用户参数叠加产生的重复项。
-  final finalJvm = dedupArgs(jvm);
+  // 随后修 BootstrapLauncher 的 ignoreList（见两个函数的注释）：
+  // 0.1.17+ 只按文件名精确匹配，补真实客户端 jar 名即可；更早的版本是
+  // 子串匹配全路径，还得把模糊 token 展开成具体文件，否则会误伤无关库。
+  final baseJvm = dedupArgs(jvm);
+  final bootstrapVer = bootstrapLauncherVersion(meta);
+  final isBootstrap =
+      mainClass == 'cpw.mods.bootstraplauncher.BootstrapLauncher';
+  final finalJvm = isBootstrap &&
+          bootstrapVer != null &&
+          compareVersionStrings(bootstrapVer, '0.1.17') < 0
+      ? rewriteSubstringIgnoreList(
+          baseJvm,
+          classpath: classpath,
+          clientJar: clientJar,
+        )
+      : ensureClientJarIgnored(baseJvm, jarId);
   final finalGame = dedupArgs(game);
 
   return LaunchPlan(

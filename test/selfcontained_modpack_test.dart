@@ -370,6 +370,88 @@ void main() {
     });
   });
 
+  // 回归：同一页「一键汉化」刚把原版补下到安装根，安装整合包时又整套重下。
+  // 根因是安装只在 store.minecraftDir / 游戏库里找同版本实例，安装根自己
+  // 不在搜索源里；且加载器小版本差一位时连 libraries/assets 也一并重下。
+  group('复用本机原版资源（避免重复下载）', () {
+    Directory makeRoot({
+      required String dir,
+      required String versionId,
+      required String mcVersion,
+      required String loader,
+    }) {
+      final root = Directory(dir);
+      final idDir = Directory('${root.path}${sep}versions$sep$versionId')
+        ..createSync(recursive: true);
+      File('${idDir.path}$sep$versionId.json').writeAsStringSync(jsonEncode({
+        'id': versionId,
+        'clientVersion': mcVersion,
+        'mainClass': 'net.minecraft.client.main.Main',
+        'assets': '5',
+        'libraries': [
+          {'name': loader},
+        ],
+      }));
+      File('${idDir.path}$sep$versionId.jar').writeAsBytesSync([1, 2, 3]);
+      // 真实加载器实例通过 inheritsFrom 指向原版目录，client.jar 在原版版本里。
+      if (mcVersion.isNotEmpty && mcVersion != versionId) {
+        final baseDir = Directory('${root.path}${sep}versions$sep$mcVersion')
+          ..createSync(recursive: true);
+        File('${baseDir.path}$sep$mcVersion.json').writeAsStringSync(
+          jsonEncode({'id': mcVersion, 'assets': '5'}),
+        );
+        File('${baseDir.path}$sep$mcVersion.jar').writeAsBytesSync([9, 9]);
+      }
+      File('${root.path}${sep}libraries${sep}org${sep}foo.jar')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([7, 7, 7]);
+      File('${root.path}${sep}assets${sep}indexes${sep}5.json')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('{}');
+      File('${root.path}${sep}assets${sep}objects${sep}ab${sep}abcdef')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([4, 5, 6]);
+      return root;
+    }
+
+    test('加载器小版本不同也能找到同 MC 版本的实例', () {
+      final game = makeRoot(
+        dir: '${tmp.path}${sep}reuse-game',
+        versionId: '1.20.1-forge-47.4.6',
+        mcVersion: '1.20.1',
+        loader: 'net.minecraftforge:forge:47.4.6',
+      );
+      expect(findSameMcInstance([game.path], '1.20.1'), isNotNull);
+      // 版本不同则仍返回 null，不能把别的 MC 版本当成可复用。
+      expect(findSameMcInstance([game.path], '1.21.1'), isNull);
+    });
+
+    test('只搬共享资源，不带进异版本加载器目录', () {
+      final src = makeRoot(
+        dir: '${tmp.path}${sep}reuse-src',
+        versionId: '1.20.1-forge-47.4.6',
+        mcVersion: '1.20.1',
+        loader: 'net.minecraftforge:forge:47.4.6',
+      ).path;
+      final dst = '${tmp.path}${sep}reuse-dst';
+      final copied = copySharedVanillaRoot(src, dst, '1.20.1');
+      expect(copied, greaterThan(0));
+      expect(File('$dst$sep' 'libraries${sep}org${sep}foo.jar').existsSync(), isTrue);
+      expect(File('$dst$sep' 'assets${sep}objects${sep}ab${sep}abcdef').existsSync(),
+          isTrue);
+      // 原版 client.jar 一并复制（内容与加载器无关）
+      expect(File('$dst$sep' 'versions${sep}1.20.1${sep}1.20.1.jar').existsSync(),
+          isTrue);
+      // 加载器自己的版本目录不搬：它会由 installForgeLike 重新生成。
+      expect(
+        Directory('$dst$sep' 'versions${sep}1.20.1-forge-47.4.6').existsSync(),
+        isFalse,
+      );
+      // 再跑一次：文件都在，不应重复复制。
+      expect(copySharedVanillaRoot(src, dst, '1.20.1'), 0);
+    });
+  });
+
   group('extractBundledGameRoot', () {
     test('完整包 .minecraft/versions 映射到目标 versions 而不是原样保留前缀', () {
       final dst = '${tmp.path}${sep}full-dst';

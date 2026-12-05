@@ -28,6 +28,7 @@ import '../core/modpack_resources.dart'
     show
         CfLinkCache,
         CfModLink,
+        LocalModIndex,
         cfApiKeyPool,
         cfFilePageUrl,
         resolveCfModLink,
@@ -732,6 +733,35 @@ class ModpackMissingFile {
   String toString() => '$path（$reason）';
 }
 
+/// 目标已有、或本地任一来源命中时，把文件复制到目标并返回 true。
+///
+/// 与汉化页共用 [LocalModIndex] 的判定口径：文件名 → 身份键 → slug → modId。
+/// 不按清单 hash 否决——汉化会改写 jar，hash 必然对不上，硬校验等于每次
+/// 重装都把汉化成果覆盖掉。真正下载下来的文件仍由 [FileChecker] 校验。
+bool _reuseLocalMod(
+  LocalModIndex index,
+  String out,
+  String rel, {
+  int size = 0,
+}) {
+  final target = File(out);
+  if (target.existsSync()) return true;
+  // 索引只收 jar；config / 资源包等非 Mod 文件仅做「目标已存在」判断，
+  // 不能拿同名 jar 去顶替。
+  if (!rel.toLowerCase().endsWith('.jar')) return false;
+  final src = index.find(rel, size: size);
+  if (src == null) return false;
+  if (src.toLowerCase() == out.toLowerCase()) return true;
+  try {
+    target.parent.createSync(recursive: true);
+    File(src).copySync(out);
+    return true;
+  } catch (_) {
+    // 源文件被占用 / 跨盘复制失败：退回下载，不影响安装。
+    return false;
+  }
+}
+
 /// 统一整合包安装入口：按压缩包内容识别 Modrinth / CurseForge。
 ///
 /// 整合并包包页签与下载中心到这一个实现：不再靠扩展名判断（改名、
@@ -803,6 +833,14 @@ Future<(int, String)> installModpack(
   /// 装到独立目录，但依赖的 Minecraft 版本在游戏目录里，校验要看这里。
   /// 可传多个（PCL 导入的多个游戏根）。为空时只查 [mcDir]，兼容旧调用。
   List<String> versionRoots = const [],
+
+  /// 本地可复用的 Mod 来源目录（汉化工作目录、游戏库实例等）。
+  ///
+  /// 与汉化页共用 [LocalModIndex] 判定：目标已有同名文件、或本地任一来源
+  /// 命中（文件名 / 身份键 / modId）就不再下载，直接复制或原样保留。
+  /// 汉化会改写 jar，大小与清单 hash 不再一致，这里刻意不按 hash 否决，
+  /// 否则重装会把汉化成果覆盖掉。
+  List<String> reuseModRoots = const [],
 }) async {
   final f = File(archivePath);
   if (!f.existsSync()) {
@@ -831,6 +869,7 @@ Future<(int, String)> installModpack(
       includeOptionalMods: includeOptionalMods,
       requireVersion: requireVersion,
       versionRoots: versionRoots,
+      reuseModRoots: reuseModRoots,
     );
   }
   if (names.containsKey('manifest.json')) {
@@ -847,6 +886,7 @@ Future<(int, String)> installModpack(
       includeOptionalMods: includeOptionalMods,
       requireVersion: requireVersion,
       versionRoots: versionRoots,
+      reuseModRoots: reuseModRoots,
     );
   }
   throw Exception('未识别的整合包：需要 modrinth.index.json 或 manifest.json');
@@ -921,6 +961,7 @@ Future<(int, String)> _installMrpackBytes(
   bool includeOptionalMods = false,
   bool requireVersion = true,
   List<String> versionRoots = const [],
+  List<String> reuseModRoots = const [],
 }) async {
   final zip = ZipDecoder().decodeBytes(bytes);
   ArchiveFile? indexRec;
@@ -931,7 +972,7 @@ Future<(int, String)> _installMrpackBytes(
     }
   }
   if (indexRec == null) throw Exception('不是有效的 .mrpack（缺 modrinth.index.json）');
-  final idx = jsonDecode(utf8.decode(indexRec.content ?? const <int>[]));
+  final idx = jsonDecode(utf8.decode(indexRec.content));
   if (idx is! Map) throw Exception('mrpack 索引格式异常');
   final name = '${idx['name'] ?? 'modpack'}';
   final deps = idx['dependencies'];
@@ -944,6 +985,9 @@ Future<(int, String)> _installMrpackBytes(
   final tasks = <NetFile>[];
   final parseMissing = <ModpackMissingFile>[];
   final optionalMods = <String>[];
+  // 与汉化页共用的本地索引：目标目录 + 汉化工作目录 + 游戏库实例。
+  final localIndex = LocalModIndex.scan([mcDir, ...reuseModRoots]);
+  var reused = 0;
   if (rawFiles is List) {
     for (final e in rawFiles.whereType<Map<String, dynamic>>()) {
       final rel = '${e['path'] ?? ''}'.replaceAll('\\', '/');
@@ -957,6 +1001,15 @@ Future<(int, String)> _installMrpackBytes(
       // 与整合包页签共用同一套白名单校验（release 下 assert 不可靠）。
       final out = rel.isEmpty ? null : safeModpackTarget(mcDir, rel);
       if (out == null) throw Exception('整合包含非法文件路径：$rel');
+      if (_reuseLocalMod(
+        localIndex,
+        out,
+        rel,
+        size: (e['fileSize'] as num?)?.toInt() ?? 0,
+      )) {
+        reused++;
+        continue;
+      }
       final hashes = e['hashes'];
       final sha = hashes is Map ? hashes['sha1'] as String? : null;
       final downloads = e['downloads'];
@@ -1039,12 +1092,17 @@ Future<(int, String)> _installMrpackBytes(
     if (rel == null || rel.isEmpty) continue;
     final out = safeModpackTarget(mcDir, rel);
     if (out == null) throw Exception('整合包 overrides 含非法路径：$rel');
+    // mods 下已存在的 jar（通常是上一轮汉化产物）不被 overrides 覆盖，
+    // 否则重装一次就把汉化抹掉；config 等其它文件照常更新。
+    if (rel.toLowerCase().startsWith('mods/') && File(out).existsSync()) {
+      continue;
+    }
     final parent = Directory(File(out).parent.path);
     if (!parent.existsSync()) parent.createSync(recursive: true);
-    File(out).writeAsBytesSync(f.content ?? const <int>[]);
+    File(out).writeAsBytesSync(f.content);
     copied++;
   }
-  return (tasks.length - failedCount + copied, name);
+  return (tasks.length - failedCount + copied + reused, name);
 }
 
 /// 安装 CurseForge 整合包（manifest.zip）：按 projectID/fileID 解析下载地址。
@@ -1109,6 +1167,7 @@ Future<(int, String)> _installCurseforgeBytes(
   bool includeOptionalMods = false,
   bool requireVersion = true,
   List<String> versionRoots = const [],
+  List<String> reuseModRoots = const [],
 }) async {
   final zip = ZipDecoder().decodeBytes(bytes);
   ArchiveFile? manifestRec;
@@ -1121,7 +1180,7 @@ Future<(int, String)> _installCurseforgeBytes(
   if (manifestRec == null) {
     throw Exception('不是有效的 CurseForge 整合包（缺 manifest.json）');
   }
-  final m = jsonDecode(utf8.decode(manifestRec.content ?? const <int>[]));
+  final m = jsonDecode(utf8.decode(manifestRec.content));
   if (m is! Map) throw Exception('整合包清单格式异常');
   final name = '${m['name'] ?? 'modpack'}';
   final mcVersion = packManifestMcVersion(m);
@@ -1189,11 +1248,19 @@ Future<(int, String)> _installCurseforgeBytes(
     }
   }
   final tasks = <NetFile>[];
+  // 与汉化页共用同一索引：同一 Mod 换个文件名、或已被汉化改写，都按
+  // 身份键命中后直接复用，不再下载第二份（同名两份会让游戏 modId 冲突崩溃）。
+  final localIndex = LocalModIndex.scan([mcDir, ...reuseModRoots]);
+  var reused = 0;
   for (final f in files) {
     final name = f.fileName.split(RegExp(r'[\\/]')).last;
     final out = safeModpackTarget(modsDir, name);
     if (out == null) {
       parseMissing.add(ModpackMissingFile(name, '非法文件名'));
+      continue;
+    }
+    if (_reuseLocalMod(localIndex, out, 'mods/$name', size: f.size)) {
+      reused++;
       continue;
     }
     final urls = DlSources.mod(f.url);
@@ -1255,12 +1322,16 @@ Future<(int, String)> _installCurseforgeBytes(
     if (rel.isEmpty) continue;
     final out = safeModpackTarget(mcDir, rel);
     if (out == null) throw Exception('整合包 overrides 含非法路径：$rel');
+    // mods 下已存在的 jar（通常是上一轮汉化产物）不被 overrides 覆盖。
+    if (rel.toLowerCase().startsWith('mods/') && File(out).existsSync()) {
+      continue;
+    }
     final parent = Directory(File(out).parent.path);
     if (!parent.existsSync()) parent.createSync(recursive: true);
-    File(out).writeAsBytesSync(f.content ?? const <int>[]);
+    File(out).writeAsBytesSync(f.content);
     copied++;
   }
-  return (tasks.length - failedCount + copied, name);
+  return (tasks.length - failedCount + copied + reused, name);
 }
 
 String _mrType(CenterKind k) => switch (k) {

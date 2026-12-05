@@ -12,8 +12,8 @@ import 'instance.dart' show kIsolationAuto;
 import 'java_installer.dart' show JavaFlavor;
 import 'java_runtime.dart' show JavaScope;
 import 'launch_plan.dart';
+import 'msa_auth.dart' show MsaSession;
 import 'version_meta.dart';
-import 'yggdrasil_auth.dart' show YggdrasilSession;
 
 /// 资源索引更新策略（对齐 PCL AssetsIndexExistsBehaviour）。
 const int kAssetIndexNever = 0;
@@ -153,11 +153,16 @@ class LauncherStore {
   String vanillaInstallDir = '';
   String selectedVersion = '';
   String username = 'Steve';
-  /// 账号类型：offline（离线用户名）/ yggdrasil（外置登录）。
+  /// 账号类型：offline（离线用户名）/ msa（微软正版）。
   String accountType = kAccountOffline;
-  /// 外置登录认证源 apiRoot（如 https://littleskin.cn/api/yggdrasil）。
-  /// 非敏感信息，可落盘；accessToken 存系统凭据库，不写进 launcher.json。
+  /// 旧版「外置登录」认证源。外置登录已下线，此字段只用于读取旧配置时
+  /// 判断并降级为离线账号，不再写入也不再被启动流程使用。
   String authServer = '';
+  /// 用户自填的微软应用 ID（Azure 应用注册的客户端 ID）。
+  ///
+  /// 优先级高于构建期 `--dart-define=MSA_CLIENT_ID`：发布版没内置 ID 时，
+  /// 用户自己填一次即可用正版登录，换 ID 也不用等新版本。非敏感信息，可落盘。
+  String msaClientId = '';
   /// 离线角色性别：male = Steve/classic 皮肤，female = Alex/slim 皮肤。
   /// 默认男，与老配置兼容（老 launcher.json 没有此键）。
   String characterGender = 'male';
@@ -257,9 +262,12 @@ class LauncherStore {
         store.selectedVersion = (j['selectedVersion'] as String?) ?? '';
         store.username = sanitizeOfflineUsername((j['username'] as String?) ?? 'Steve');
         final savedType = (j['accountType'] as String?) ?? kAccountOffline;
+        // 旧配置里的 yggdrasil 已随外置登录下线：降级为离线，避免把
+        // 失效的第三方 token 带进启动参数。
         store.accountType =
-            savedType == kAccountYggdrasil ? kAccountYggdrasil : kAccountOffline;
+            savedType == kAccountMicrosoft ? kAccountMicrosoft : kAccountOffline;
         store.authServer = (j['authServer'] as String?) ?? '';
+        store.msaClientId = (j['msaClientId'] as String?) ?? '';
         store.characterGender =
             (j['characterGender'] as String?) ?? 'male';
         store.javaPath = (j['javaPath'] as String?) ?? '';
@@ -364,7 +372,7 @@ class LauncherStore {
           'selectedVersion': selectedVersion,
           'username': username,
           'accountType': accountType,
-          'authServer': authServer,
+          'msaClientId': msaClientId,
           'characterGender': characterGender,
           'javaPath': javaPath,
           'javaScope': javaScope,
@@ -415,26 +423,30 @@ class LauncherStore {
     String skinJarPath = '',
     String skinApiRoot = '',
     String launcherVersion = '',
-    YggdrasilSession? externalSession,
+    MsaSession? msaSession,
   }) {
     final o = overrides[versionId];
-    // 外置登录：agent 必须指向第三方认证源，而不是本机临时服务。
-    final useExternal = accountType == kAccountYggdrasil &&
-        externalSession != null &&
-        externalSession.isValid;
+    // 正版账号：只在会话完整时把它带进启动参数，否则按离线启动（不静默
+    // 用半截 token 去登录，那样游戏只会报 Invalid session）。
+    final useMsa = accountType == kAccountMicrosoft &&
+        msaSession != null &&
+        msaSession.isValid;
     return LaunchSettings(
       minecraftDir: minecraftDir,
       versionId: versionId,
       javaMajor: javaMajor,
       nativesTag: nativesTag,
       launcherVersion: launcherVersion,
-      skinJarPath: skinJarPath,
-      skinApiRoot: useExternal ? externalSession.apiRoot : skinApiRoot,
+      // 正版账号的皮肤由 Mojang 官方下发，不需要任何 agent；这里只在离线
+      // 分支才可能拿到 jar 路径。
+      skinJarPath: useMsa ? '' : skinJarPath,
+      skinApiRoot: useMsa ? '' : skinApiRoot,
       username: sanitizeOfflineUsername(username),
-      accountType: useExternal ? kAccountYggdrasil : kAccountOffline,
-      authUuid: useExternal ? externalSession.uuid : '',
-      authAccessToken: useExternal ? externalSession.accessToken : '',
-      authPlayerName: useExternal ? externalSession.name : '',
+      accountType: useMsa ? kAccountMicrosoft : kAccountOffline,
+      authUuid: useMsa ? msaSession.uuid : '',
+      authAccessToken: useMsa ? msaSession.accessToken : '',
+      authPlayerName: useMsa ? msaSession.name : '',
+      authXuid: useMsa ? msaSession.xuid : '',
       // Java 覆盖在 LauncherTab._resolveJava 里已校验过文件存在，这里直接用解析结果。
       javaPath: resolvedJava,
       maxMemoryMb: o?.maxMemoryMb ?? maxMemoryMb,
@@ -448,6 +460,9 @@ class LauncherStore {
       gameDirectory: gameDirectory,
       os: OsContext.windows,
       joinAddress: pendingJoinAddress,
+      // LAN 发现模式必须让启动计划知道：它是「联机」，不能在房客端注入
+      // authlib-injector，否则假签名会被原版 LAN 服务端拒绝。
+      joinViaLan: pendingJoinViaLan,
     );
   }
 
