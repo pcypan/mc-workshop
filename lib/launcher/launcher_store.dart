@@ -19,6 +19,17 @@ const int kAssetIndexNever = 0;
 const int kAssetIndexDaily = 1;
 const int kAssetIndexAlways = 2;
 
+/// 离线用户名清洗：trim → 去非法字符 → 截断到 16 字符 → 空则回退 Steve。
+///
+/// 输入格式化器只作用于设置页输入框，配置文件导入（launcher.json、
+/// config_backup）会绕过它。在存储层统一再洗一遍，保证皮肤服务与游戏
+/// 命令行用的是同一个名字，也避免非法字符进入存档路径。
+String sanitizeOfflineUsername(String raw) {
+  var s = raw.trim().replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F\x7F]'), '');
+  if (s.length > 16) s = s.substring(0, 16);
+  return s.isEmpty ? 'Steve' : s;
+}
+
 /// 本地日期键（yyyy-MM-dd）：同一天只后台检查一次。
 String assetIndexDayKey(DateTime now) =>
     '${now.year.toString().padLeft(4, '0')}-'
@@ -238,7 +249,7 @@ class LauncherStore {
             (j['legacyInstalledToVersionsMerged'] as bool?) ?? false;
         store.vanillaInstallDir = (j['vanillaInstallDir'] as String?) ?? '';
         store.selectedVersion = (j['selectedVersion'] as String?) ?? '';
-        store.username = (j['username'] as String?) ?? 'Steve';
+        store.username = sanitizeOfflineUsername((j['username'] as String?) ?? 'Steve');
         store.characterGender =
             (j['characterGender'] as String?) ?? 'male';
         store.javaPath = (j['javaPath'] as String?) ?? '';
@@ -402,7 +413,7 @@ class LauncherStore {
       launcherVersion: launcherVersion,
       skinJarPath: skinJarPath,
       skinApiRoot: skinApiRoot,
-      username: username.trim().isEmpty ? 'Steve' : username.trim(),
+      username: sanitizeOfflineUsername(username),
       // Java 覆盖在 LauncherTab._resolveJava 里已校验过文件存在，这里直接用解析结果。
       javaPath: resolvedJava,
       maxMemoryMb: o?.maxMemoryMb ?? maxMemoryMb,

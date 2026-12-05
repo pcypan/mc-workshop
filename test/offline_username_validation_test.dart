@@ -3,6 +3,8 @@ library;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/launcher/launcher_store.dart'
+    show sanitizeOfflineUsername;
 import 'package:mc_localizer_flutter/launcher_settings_panel.dart'
     show offlineUsernameFormatters;
 
@@ -42,6 +44,25 @@ void main() {
       for (final name in ['Steve', 'Alex', '玩家名', 'Player_123', 'a']) {
         expect(applyFormatters(name), name);
       }
+    });
+  });
+
+  group('离线用户名存储层兜底（输入格式化器可被配置导入绕过）', () {
+    test('空串与纯空格回退 Steve', () {
+      expect(sanitizeOfflineUsername(''), 'Steve');
+      expect(sanitizeOfflineUsername('   '), 'Steve');
+    });
+
+    test('导入配置里的非法字符被清洗且截断到 16 字符', () {
+      expect(sanitizeOfflineUsername('Steve/Alex'), 'SteveAlex');
+      expect(sanitizeOfflineUsername('a\n\rb'), 'ab');
+      expect(sanitizeOfflineUsername('12345678901234567890'), '1234567890123456');
+    });
+
+    test('清洗后与游戏命令行 trim 口径一致，皮肤身份不会错位', () {
+      const raw = '  Steve  ';
+      expect(sanitizeOfflineUsername(raw), 'Steve');
+      expect(applyFormatters(raw.trim()), sanitizeOfflineUsername(raw));
     });
   });
 }

@@ -10,6 +10,8 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import '../core/zip_path_guard.dart' show isSafeRelativeZipPath;
+import 'launch_plan.dart' show kLaunchFeaturesForRepair;
 import 'net_engine.dart';
 import 'version_meta.dart';
 
@@ -445,7 +447,16 @@ Future<void> installVanilla(
         libDone++;
         return;
       }
-      await fetchFile(source, url, out, cancel: cancel);
+      // 版本元数据自带 sha1/size，必须传给 FileChecker：此前全新安装只做
+      // 「>1 字节」的最小检查，镜像返回截断/错误内容会被当成成功装进游戏。
+      await fetchFile(
+        source,
+        url,
+        out,
+        expectSize: (lib.artifact?['size'] as num?)?.toInt() ?? 0,
+        hash: lib.artifact?['sha1'] as String?,
+        cancel: cancel,
+      );
       libDone++;
       report('依赖库', libDone, libs.length, '已下载 $libDone/${libs.length}');
     },
@@ -520,6 +531,9 @@ Future<void> installVanilla(
         'https://resources.download.minecraft.net/$sub/$hash',
         out,
         expectSize: size,
+        // 资源索引里的 hash 就是文件内容 SHA1（路径也是由它拼出来的），
+        // 必须传入校验；否则镜像返回错误内容会静默写进 objects 缓存。
+        hash: hash,
         cancel: cancel,
       );
       done++;
@@ -894,7 +908,9 @@ String? _nativeRelativePath(Library lib, String classifier) {
 List<MissingLaunchFile> collectMissingLaunchFiles(
   String mcDir,
   String versionId, {
-  Map<String, bool> features = const {'has_custom_resolution': true},
+  // 与启动计划共用全集：补全宁可多下几个用不到的库，也不能漏掉
+  // feature-gated 的库（否则体检说缺、补全清单却不补，用户反复点补全无效）。
+  Map<String, bool> features = kLaunchFeaturesForRepair,
 }) {
   final sep = Platform.pathSeparator;
   final versionsDir = '$mcDir${sep}versions';
@@ -916,7 +932,7 @@ List<MissingLaunchFile> collectMissingLaunchFiles(
       final rel = entry is Map && entry['path'] is String && entry['path']!.isNotEmpty
           ? entry['path'] as String
           : _nativeRelativePath(lib, cls);
-      if (rel == null) continue;
+      if (rel == null || !isSafeRelativeZipPath(rel)) continue;
       final abs = '$libsDir$sep${rel.replaceAll('/', sep)}';
       if (File(abs).existsSync()) continue;
       final url = entry is Map && entry['url'] is String && entry['url']!.isNotEmpty
@@ -950,6 +966,7 @@ List<MissingLaunchFile> collectMissingLaunchFiles(
 
   // 客户端 jar：与 buildLaunchPlan 共用 resolveJarId，避免检查 A、补全 B。
   final jarId = resolveJarId(mcDir, meta);
+  if (!isSafeRelativeZipPath(jarId)) return out;
   final clientJar = '$versionsDir$sep$jarId$sep$jarId.jar';
   if (!File(clientJar).existsSync()) {
     final d = meta.raw['downloads'];
@@ -969,6 +986,7 @@ List<MissingLaunchFile> collectMissingLaunchFiles(
 
   // 资源索引：旧版完全没补，是「补全后仍缺」的另一大来源。
   final aiId = resolveAssetIndexId(meta);
+  if (!isSafeRelativeZipPath(aiId)) return out;
   final aiPath = '$assetsDir${sep}indexes$sep$aiId.json';
   if (!File(aiPath).existsSync()) {
     final rawAi = meta.raw['assetIndex'];

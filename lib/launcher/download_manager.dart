@@ -214,10 +214,10 @@ class DownloadManager {
     // 单条重试：registry 已把该项置为 queued 并清空 session.cancelled，
     // 这里只需重置它的门（否则取消态门会立即让 net_engine 判失败）再重下。
     Future<void> retryOne(String itemId) async {
-      final f = files.firstWhere(
-        (e) => e.path == itemId,
-        orElse: () => files.first,
-      );
+      // 找不到对应文件时直接返回：旧实现的 orElse: files.first 会静默
+      // 重下第一个文件，用户点 A 的重试却在下 B，且门没重置照样失败。
+      if (!files.any((e) => e.path == itemId)) return;
+      final f = files.firstWhere((e) => e.path == itemId);
       gates[itemId]?.reset();
       await runOne(f);
     }

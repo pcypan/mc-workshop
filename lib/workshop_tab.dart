@@ -674,7 +674,7 @@ class WorkshopTabState extends State<WorkshopTab> {
         return true;
       case BackendKind.openai:
         if (_keyCtl.text.trim().isEmpty) {
-          widget.onWarn('请填写 API Key。密钥只存在本机，不会上传。');
+          widget.onWarn('请填写 API Key。密钥只存在本机，但会随翻译请求发送给上面填写的接口。');
           return false;
         }
         if (_baseCtl.text.trim().isEmpty || _modelCtl.text.trim().isEmpty) {

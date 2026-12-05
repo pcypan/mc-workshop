@@ -14,6 +14,7 @@ import 'core/app_config.dart';
 import 'core/diagnostics/crash_logger.dart';
 import 'core/fs_probe.dart' show isWritableDir;
 import 'core/instance_guard.dart';
+import 'core/easytier_service.dart' show EasyTierController;
 import 'core/modpack_resources.dart' show configureCurseForgeApiKey;
 import 'core/glossary.dart' show kBuiltinEffectiveGlossaryCount;
 import 'core/one_click_flow.dart';
@@ -579,6 +580,9 @@ class _HomePageState extends State<HomePage>
       );
     } catch (_) {}
     _logFlushTimer?.cancel();
+    // 退出时清理提权的 EasyTier core：它是独立进程，父进程退出后不会自动
+    // 结束，残留会占住 RPC 端口与 TUN，下次建房连到上一个房间的僵尸网络。
+    unawaited(EasyTierController.stopAllOnExit());
     _pageCtrl.dispose();
     super.dispose();
   }

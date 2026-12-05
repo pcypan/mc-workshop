@@ -157,7 +157,7 @@ const List<HelpEntry> kHelpEntries = [
     keywords: ['密钥', '凭据', '隐私', '备份'],
     navTab: HelpNav.settings,
     navLabel: '去设置页',
-    body: '从 v2.7 起 API Key 存在 Windows 凭据管理器，不写进 config.json；'
+    body: 'API Key 存在 Windows 凭据管理器，不写进 config.json；'
         '配置里只留占位符。诊断包和配置备份都做了脱敏，可以安全分享或网盘同步。\n'
         '换机恢复备份后需要在设置页重新填一次 Key（凭据库不可跨机迁移）。',
   ),

@@ -189,6 +189,28 @@ void main() {
     expect(File(_childJson).readAsStringSync(), before);
   });
 
+  List<FileSystemEntity> backupPaths() => Directory(File(_childJson).parent.path)
+      .listSync()
+      .where((e) => e.path.contains('.components.bak.'))
+      .toList();
+
+  test('恢复备份会先备份当前内容（兑现弹窗承诺，可二次撤销）', () {
+    final original = File(_childJson).readAsStringSync();
+    final r = addLibraryComponent(_childJson, lib('org.example:tmp:1.0'));
+    final modified = File(_childJson).readAsStringSync();
+    expect(modified, isNot(original));
+    final backupsBefore = backupPaths().length;
+
+    expect(restoreVersionJsonBackup(_childJson, r.backupPath!), isTrue);
+    expect(File(_childJson).readAsStringSync(), original);
+
+    // 恢复前应把「改过的当前内容」再备份一份，用户可反悔重做。
+    expect(backupPaths().length, greaterThan(backupsBefore));
+    final newest = backupPaths()
+      ..sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+    expect(File(newest.first.path).readAsStringSync(), modified);
+  });
+
   test('损坏的 json 不会破坏原文件，操作返回失败', () {
     File(_childJson).writeAsStringSync('{ this is not json');
     final r = addLibraryComponent(_childJson, lib('org.example:x:1'));

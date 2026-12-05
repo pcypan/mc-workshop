@@ -2268,7 +2268,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           McPanel(
             title: '整合包',
             note: widget.onOpenModpackCenter == null
-                ? 'Modrinth .mrpack / CurseForge manifest.zip → 安装到当前实例'
+                ? 'Modrinth .mrpack / CurseForge manifest.zip → 下载文件，另页安装'
                 : '识别 / 解包 / 补下 Mod / 安装 / 重打包 已合并',
             icon: Icons.folder_zip_outlined,
             child: widget.onOpenModpackCenter == null

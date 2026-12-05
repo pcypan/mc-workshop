@@ -694,12 +694,30 @@ class EasyTierProcessException implements Exception {
 /// 管理员权限创建 TUN 设备，调用方应通过 -Verb RunAs 提权启动（见
 /// buildEasyTierLaunchCommand），本类只负责启动已提权的进程与读取状态。
 class EasyTierController {
+  /// 所有启动过 core 的控制器。应用退出时统一清理，避免提权 core 脱离父进程
+  /// 残留、占用固定 RPC 端口与 TUN（下次建房连到僵尸房间、peers 全是旧数据）。
+  /// 不在面板 dispose 里停：切 tab 也会 dispose 面板，那会误杀正在联机的 core。
+  static final Set<EasyTierController> _active = <EasyTierController>{};
+
+  /// 应用退出兜底：停掉所有仍在运行的 core。调用方 unawaited 即可。
+  static Future<void> stopAllOnExit() async {
+    for (final c in List<EasyTierController>.from(_active)) {
+      try {
+        await c.stop();
+      } catch (_) {}
+    }
+  }
+
   EasyTierController(this.repo);
 
   final EasyTierBinaryRepo repo;
 
   /// 提权进程无法直接持有 Process 句柄，用 RPC 地址作为存活标记。
   String? _rpcPortal;
+
+  /// Start-Process -PassThru 返回的真实 PID。停止时按 PID 定点杀，
+  /// 避免 `taskkill /IM easytier-core.exe` 误杀用户机器上其他 EasyTier 实例。
+  int? _corePid;
 
   bool get isRunning => _rpcPortal != null;
 
@@ -821,7 +839,14 @@ class EasyTierController {
               '虚拟网卡，或退出房间重试'
           : 'EasyTier 启动后没有响应：$tail');
     }
+    // -PassThru | ForEach-Object { $_.Id } 的 stdout 就是 PID。留着供 stop()
+    // 定点结束本次启动的 core，不再用 /IM 把机器上所有 EasyTier 一起杀掉。
+    final stdoutLines = result.stdout.toString().trim().split('\n');
+    if (stdoutLines.isNotEmpty) {
+      _corePid = int.tryParse(stdoutLines.last.trim());
+    }
     _rpcPortal = rpcPortal;
+    _active.add(this);
     return rpcPortal;
   }
 
@@ -942,16 +967,26 @@ class EasyTierController {
   /// 停止组网。提权进程用 taskkill 结束；失败时给出明确提示。
   Future<void> stop() async {
     if (_rpcPortal == null) return;
+    final previousPortal = _rpcPortal;
+    final previousPid = _corePid;
     _rpcPortal = null;
+    _corePid = null;
     // core 是**提权**进程，普通权限的 taskkill 会被拒绝访问
     // （`无法终止进程 "easytier-core.exe"，其 PID 为 x。原因: 拒绝访问。`）。
-    // 旧实现就是这样：房间显示退出了，core 还占着 11010 端口在跑，下一次
-    // 建房要么端口冲突、要么两个实例打架。这里同样提权杀，并 -Wait 等它退。
+    // 这里同样提权杀，并 -Wait 等它退。
+    //
+    // 定点杀 vs 按镜像名杀：旧实现用 `/IM easytier-core.exe /F` 会把机器上
+    // **所有** EasyTier 进程一起杀掉——用户自己装的 EasyTier 客户端/其他
+    // 房间的 core 都会被误杀。start() 记录了本次启动的 PID，优先按 PID 杀；
+    // 只有拿不到 PID（老版本进程/异常路径）才退回按镜像名。
     //
     // 幂等：进程本来就不存在时 taskkill 返回 128，但那在提权子进程里，
     // 我们只看 powershell 自身是否成功启动，不把它当失败。
-    const script = 'Start-Process -FilePath taskkill.exe '
-        "-ArgumentList @('/IM', 'easytier-core.exe', '/F') "
+    final killArgs = previousPid != null
+        ? "'/PID', '$previousPid', '/F', '/T'"
+        : "'/IM', 'easytier-core.exe', '/F'";
+    final script = 'Start-Process -FilePath taskkill.exe '
+        "-ArgumentList @($killArgs) "
         '-Verb RunAs -Wait -WindowStyle Hidden';
     final r = await Process.run('powershell', [
       '-NoProfile',
@@ -960,10 +995,15 @@ class EasyTierController {
       script,
     ]);
     if (r.exitCode != 0 && r.stderr.toString().trim().isNotEmpty) {
+      // 状态回滚：杀进程失败就恢复存活标记，否则界面显示「已退出」而 core
+      // 仍在后台占端口，下一次建房端口冲突（历史 bug）。
+      _rpcPortal = previousPortal;
+      _corePid = previousPid;
       throw EasyTierProcessException(
         '停止 EasyTier 失败：${r.stderr.toString().trim()}',
       );
     }
+    _active.remove(this);
   }
 }
 

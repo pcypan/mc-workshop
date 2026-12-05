@@ -1486,16 +1486,15 @@ List<EasyTierPeerInfo> roomMembers(
   List<EasyTierPeerInfo> peers, {
   String? selfIp,
 }) {
-  var self = (selfIp ?? '').trim();
-  // 兼容带 /24 后缀的写法（正常路径下 node.ipv4 已 normalize，这里是兜底）。
-  final slash = self.indexOf('/');
-  if (slash > 0) self = self.substring(0, slash);
+  // 兼容带 /24 后缀的写法（正常路径下 node/peer IP 已 normalize，这里是兜底）：
+  // 两侧都要剥，否则 peer 带后缀而 self 不带时会漏判自身，误报「成员已进房间」。
+  final self = normalizeEasyTierIpv4((selfIp ?? '').trim());
   return peers
       .where(
         (p) =>
             !p.isSelf &&
             !p.isPublicNode &&
-            (self.isEmpty || p.ipv4 != self),
+            (self.isEmpty || normalizeEasyTierIpv4(p.ipv4) != self),
       )
       .toList();
 }
@@ -1516,16 +1515,19 @@ String? resolveJoinAddress({
   required List<EasyTierPeerInfo> peers,
   required int gamePort,
 }) {
-  final self = (selfIp ?? '').trim();
+  // 源头已 normalize，这里仍兜底剥 /24：CIDR 后缀进 host:port 会直接
+  // 导致 Socket.connect 失败，且曾造成「能看到房间但点进去连不上」。
+  final self = normalizeEasyTierIpv4((selfIp ?? '').trim());
   if (isHost) {
     return self.isEmpty ? null : '$self:$gamePort';
   }
-  final center = (centerIp ?? '').trim();
+  final center = normalizeEasyTierIpv4((centerIp ?? '').trim());
   if (center.isNotEmpty && center != self) return '$center:$gamePort';
   for (final p in peers) {
     if (!p.hostname.startsWith(kScaffoldingHostPrefix)) continue;
-    if (p.ipv4.isEmpty || p.ipv4 == self) continue;
-    return '${p.ipv4}:$gamePort';
+    final ip = normalizeEasyTierIpv4(p.ipv4);
+    if (ip.isEmpty || ip == self) continue;
+    return '$ip:$gamePort';
   }
   return null;
 }

@@ -27,6 +27,40 @@ const String kLauncherDisplayName = 'MC模组工坊';
 /// 未显式传入版本时的兜底（正常路径由 [LaunchSettings.launcherVersion] 提供真实值）。
 const String kLauncherVersionFallback = '1.0.0';
 
+/// 版本 json 的库规则过滤条件。启动计划与「补全文件」必须共用这一份，
+/// 否则带 feature 规则的库会出现「体检说缺、补全清单却不补」的死循环。
+///
+/// 这里刻意把所有 feature 都按「启用」处理：补全宁可多下一个用不到的库，
+/// 也不能漏掉启动真正需要的库（漏补会让用户点完补全后仍提示缺文件）。
+/// 启动侧则必须按真实设置传值——quickPlay 相关 feature 误开会往命令行
+/// 塞空的 `--quickPlayPath`，游戏直接退出。
+const Map<String, bool> kLaunchFeaturesForRepair = {
+  'is_demo_user': true,
+  'has_custom_resolution': true,
+  'has_quick_plays_support': true,
+  'is_quick_play_singleplayer': true,
+  'is_quick_play_multiplayer': true,
+  'is_quick_play_realms': true,
+};
+
+Map<String, bool> launchFeaturesForRepair() => kLaunchFeaturesForRepair;
+
+/// 按真实启动设置生成 feature 集合（供 [buildLaunchPlan] 使用）。
+Map<String, bool> launchFeaturesForStart(LaunchSettings s, String gameVersion) {
+  final quickPlayOk = supportsQuickPlay(gameVersion);
+  final joining = s.joinAddress.trim().isNotEmpty;
+  return {
+    'is_demo_user': s.demo,
+    'has_custom_resolution': s.width > 0 && s.height > 0,
+    // MC 26.x 的 --quickPlayPath 挂在这个 feature 上。单人启动时误开会让
+    // quickPlayPath 展开成空串 → 孤儿参数 → joptsimple 报错退出。
+    'has_quick_plays_support': joining && quickPlayOk,
+    'is_quick_play_singleplayer': false,
+    'is_quick_play_multiplayer': joining && quickPlayOk,
+    'is_quick_play_realms': false,
+  };
+}
+
 /// 用户可调的启动设置（持久化在 launcher.json 里）。
 class LaunchSettings {
   final String minecraftDir;
@@ -250,20 +284,10 @@ LaunchPlan buildLaunchPlan(
 
   final gameVersion =
       meta.clientVersion ?? (meta.id.isEmpty ? s.versionId : meta.id);
+  final features = launchFeaturesForStart(s, gameVersion);
+  // 下面的占位符替换还要用到这两个值（只抽过滤用的 features，不抽判断）。
   final quickPlayOk = supportsQuickPlay(gameVersion);
   final joining = s.joinAddress.trim().isNotEmpty;
-  final features = <String, bool>{
-    'is_demo_user': s.demo,
-    'has_custom_resolution': s.width > 0 && s.height > 0,
-    // MC 26.x 版本 json 的 `--quickPlayPath` 挂在 has_quick_plays_support 上。
-    // 若单人启动也置 true，quickPlayPath 展开成空串 → 孤儿参数 `--quickPlayPath`
-    // 无值 → joptsimple 报 "Option quickPlayPath requires an argument" 直接退出。
-    // 只有真正要 quickPlay 进服时才开启该 feature。
-    'has_quick_plays_support': joining && quickPlayOk,
-    'is_quick_play_singleplayer': false,
-    'is_quick_play_multiplayer': joining && quickPlayOk,
-    'is_quick_play_realms': false,
-  };
 
   // ---- 1) 库：过滤规则 → classpath / natives ----
   // classpath 用 Set 保序去重：即使 json 或继承合并再出问题，

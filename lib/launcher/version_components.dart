@@ -120,7 +120,12 @@ String backupVersionJson(String jsonPath) {
   final now = DateTime.now();
   final ts = '${now.year}${_pad2(now.month)}${_pad2(now.day)}-'
       '${_pad2(now.hour)}${_pad2(now.minute)}${_pad2(now.second)}';
-  final backup = '$jsonPath.components.bak.$ts';
+  var backup = '$jsonPath.components.bak.$ts';
+  // 同一秒内连续备份（例如先改组件、再恢复备份）会撞名覆盖，
+  // 导致「恢复前的当前内容」丢失。撞名时追加序号并存多份。
+  for (var i = 2; File(backup).existsSync(); i++) {
+    backup = '$jsonPath.components.bak.$ts-$i';
+  }
   f.copySync(backup);
   return backup;
 }
@@ -356,17 +361,28 @@ ComponentEditResult removeLibraryComponent(
 }
 
 /// 从备份恢复版本 json。返回是否成功。
+///
+/// 与弹窗承诺一致：**先把当前内容备份**，再用备份覆盖。若中途失败，
+/// 从刚才的备份回滚，避免「旧的没了、新的也没写进去」的数据丢失。
 bool restoreVersionJsonBackup(String jsonPath, String backupPath) {
+  String? currentBackup;
   try {
     final content = File(backupPath).readAsStringSync();
     if (jsonDecode(content) is! Map) return false;
+    final original = File(jsonPath);
+    if (original.existsSync()) currentBackup = backupVersionJson(jsonPath);
     final tmp = '$jsonPath.components.restore.tmp';
     File(tmp).writeAsStringSync(content, flush: true);
-    final original = File(jsonPath);
     if (original.existsSync()) original.deleteSync();
     File(tmp).renameSync(jsonPath);
     return true;
   } catch (_) {
+    // 回滚：把刚才备份的当前内容写回去。失败也保留备份文件供手工恢复。
+    if (currentBackup != null) {
+      try {
+        File(currentBackup).copySync(jsonPath);
+      } catch (_) {}
+    }
     return false;
   }
 }

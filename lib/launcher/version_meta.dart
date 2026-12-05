@@ -13,6 +13,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../core/zip_path_guard.dart' show isSafeRelativeZipPath;
+
 /// 运行平台上下文。本软件只发布 Windows x64，默认值即实机环境；
 /// 保留参数是为了单测能模拟 osx / linux / x86。
 class OsContext {
@@ -180,14 +182,20 @@ class Library {
   /// Fabric/Quilt/部分整合包生成的 json 没有 downloads，按 Maven 坐标推导。
   String? get relativePath {
     final p = artifact?['path'];
-    if (p is String && p.isNotEmpty) return p;
+    // version.json 可来自用户导入的整合包。若 path 含 `../` 或盘符，
+    // 直接拼进 libraries/ 会把下载写到游戏目录外（补全/安装都会中招）。
+    // 用统一路径守卫拒绝，返回 null 让调用方跳过这条库。
+    if (p is String && p.isNotEmpty) {
+      return isSafeRelativeZipPath(p) ? p : null;
+    }
     if (group.isEmpty || artifactName.isEmpty || version.isEmpty) return null;
     final dir = group.replaceAll('.', '/');
     final cls = classifier;
     final file = cls == null || cls.isEmpty
         ? '$artifactName-$version.jar'
         : '$artifactName-$version-$cls.jar';
-    return '$dir/$artifactName/$version/$file';
+    final rel = '$dir/$artifactName/$version/$file';
+    return isSafeRelativeZipPath(rel) ? rel : null;
   }
 
   /// 下载地址。没有 downloads.url 时回退到 Maven Central 风格仓库。
@@ -382,6 +390,11 @@ class VersionMeta {
       warnings?.add('版本继承层级过深（可能存在循环）：$id');
       return VersionMeta.fromJson(const {}, fallbackId: id);
     }
+    // 版本 id 来自用户导入的整合包 json 的 inheritsFrom，不能含 `../` 或盘符，
+    // 否则会跳出 versions/ 目录读任意文件（纵深防御）。
+    if (!isSafeRelativeZipPath(id)) {
+      throw VersionJsonMissing('版本 id 不安全：$id');
+    }
     final sep = Platform.pathSeparator;
     final path = '$versionsDir$sep$id$sep$id.json';
     final f = File(path);
@@ -399,6 +412,10 @@ class VersionMeta {
     final self = VersionMeta.fromJson(json, fallbackId: id);
     final parentId = self.inheritsFrom;
     if (parentId == null || parentId.isEmpty || parentId == id) return self;
+    if (!isSafeRelativeZipPath(parentId)) {
+      warnings?.add('父版本 id 不安全（$parentId），忽略继承');
+      return self;
+    }
     final parentPath = '$versionsDir$sep$parentId$sep$parentId.json';
     if (!File(parentPath).existsSync()) {
       warnings?.add('父版本 $parentId 未安装，按扁平 json 直接启动');

@@ -121,6 +121,69 @@ void main() {
       );
     });
 
+    test('补全清单覆盖启动侧所有 feature-gated 库（不再补了仍提示缺）', () {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      _writeVersion(mc);
+      // 补一份带 quickPlay feature 门禁的库：真实启动进服时会被加载，
+      // 旧补全 features 只有 has_custom_resolution，会把它漏掉。
+      final vj = _versionJson();
+      (vj['libraries'] as List).add({
+        'name': 'com.example:quickplay:1.0',
+        'rules': [
+          {'action': 'allow', 'features': {'has_quick_plays_support': true}},
+        ],
+        'downloads': {
+          'artifact': {
+            'path': 'com/example/quickplay/1.0/quickplay-1.0.jar',
+            'url': 'https://example.com/quickplay.jar',
+            'size': 10,
+            'sha1': '3' * 40,
+          },
+        },
+      });
+      File('${mc.path}${_sep}versions${_sep}$_id${_sep}$_id.json')
+          .writeAsStringSync(jsonEncode(vj));
+
+      final missing = collectMissingLaunchFiles(mc.path, _id);
+      expect(
+        missing.any((f) => f.path.contains('quickplay-1.0.jar')),
+        isTrue,
+        reason: 'feature-gated 库必须进补全清单，否则体检说缺、补全却不补',
+      );
+      // 共享的补全 features 必须覆盖启动侧可能开启的全部 feature。
+      for (final k in kLaunchFeaturesForRepair.keys) {
+        expect(kLaunchFeaturesForRepair[k], isTrue);
+      }
+    });
+
+    test('恶意 version.json 的相对路径不生成游戏目录外的补全目标', () {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      _writeVersion(mc);
+      final vj = _versionJson();
+      (vj['libraries'] as List).add({
+        'name': 'evil:traversal:1.0',
+        'downloads': {
+          'artifact': {
+            'path': '../../../../evil.jar',
+            'url': 'https://evil.example/evil.jar',
+            'size': 10,
+            'sha1': '4' * 40,
+          },
+        },
+      });
+      File('${mc.path}${_sep}versions${_sep}$_id${_sep}$_id.json')
+          .writeAsStringSync(jsonEncode(vj));
+
+      final missing = collectMissingLaunchFiles(mc.path, _id);
+      for (final f in missing) {
+        expect(f.path.contains('..'), isFalse,
+            reason: '补全目标不能跳出游戏目录');
+        expect(f.path.startsWith(mc.path), isTrue);
+      }
+    });
+
     test('已存在的库不再列为缺失，补全清单只看磁盘', () {
       final mc = _mcDir();
       addTearDown(() => mc.deleteSync(recursive: true));

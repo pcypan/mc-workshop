@@ -371,7 +371,9 @@ Future<int> _cmdJoin(_Args a) async {
         if (selfIp.isEmpty) {
           // 兜底：从原文里抓任何形如 x.x.x.x/yy 的虚拟地址
           final m = RegExp(r'"(\d+\.\d+\.\d+\.\d+/\d+)"').firstMatch(nodeRaw);
-          if (m != null) selfIp = m.group(1)!;
+          // CLI 的 ipv4 是 10.x.x.x/24，必须剥后缀：self_ip 会进显示层，
+          // 带 /24 会让后续拼接的 host:port 无法连接。
+          if (m != null) selfIp = normalizeEasyTierIpv4(m.group(1)!);
         }
         if (selfIp.isNotEmpty) break;
       }
