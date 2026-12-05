@@ -514,7 +514,7 @@ class _DashboardTabState extends State<DashboardTab> {
     );
   }
 
-  /// 千分位显示，保留完整数值（设计稿里内置词条是 100,036 而非「10万」）。
+  /// 千分位显示，保留完整数值（如内置词条 100,410 而非「10万」）。
   static String _formatCount(int n) {
     final s = n.toString();
     final buf = StringBuffer();

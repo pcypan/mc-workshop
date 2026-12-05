@@ -43,10 +43,10 @@ final Map<String, String> _builtinEffective = Map.unmodifiable({
   ...cfpaBuiltinGlossary,
 });
 
-/// 基础内置 + CFPA 合并去重后的条数（由词库内容生成，2026-11-25 实测 100036）。
+/// 基础内置 + CFPA 合并去重后的条数（由词库内容生成，2026-12-05 实测 100410）。
 /// 启动页只需要显示一个数字，用本常量即可，绝不为计数去实例化 10 万级 Map。
 /// 若更新内置词库内容，必须同步刷新本值（有 test 断言兜底）。
-const int kBuiltinEffectiveGlossaryCount = 100036;
+const int kBuiltinEffectiveGlossaryCount = 100410;
 
 /// 只算「生效词条数」，不构造合并 Map。
 ///

@@ -7,7 +7,19 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/glossary.dart';
 import 'package:mc_localizer_flutter/main.dart';
+
+/// 与 DashboardTab._formatCount 同款千分位显示。
+String _withCommas(int n) {
+  final s = n.toString();
+  final buf = StringBuffer();
+  for (var i = 0; i < s.length; i++) {
+    if (i > 0 && (s.length - i) % 3 == 0) buf.write(',');
+    buf.write(s[i]);
+  }
+  return buf.toString();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -73,7 +85,9 @@ void main() {
 
     // 指标用真实值：内置词条走编译期常量，我的词条走 cfg.glossary。
     expect(find.byKey(const Key('dashboard_metric_内置词条')), findsOneWidget);
-    expect(find.text('100,036'), findsOneWidget);
+    // 用编译期常量动态生成，避免内置词库扩充后测试写死数字而误报。
+    final builtinLabel = _withCommas(kBuiltinEffectiveGlossaryCount);
+    expect(find.text(builtinLabel), findsOneWidget);
     expect(find.byKey(const Key('dashboard_metric_我的词条')), findsOneWidget);
     expect(find.text('1'), findsWidgets);
     expect(find.byKey(const Key('dashboard_metric_后台任务')), findsOneWidget);

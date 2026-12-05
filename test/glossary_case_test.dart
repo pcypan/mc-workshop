@@ -16,6 +16,7 @@ library;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/builtin_glossary.dart';
+import 'package:mc_localizer_flutter/core/cfpa_builtin_glossary.dart';
 import 'package:mc_localizer_flutter/core/glossary.dart';
 import 'package:mc_localizer_flutter/core/mixed_lang.dart';
 import 'package:mc_localizer_flutter/core/placeholders.dart';
@@ -210,6 +211,30 @@ void main() {
       ]) {
         expect(builtinGlossary.containsKey(k), isTrue, reason: '缺少内置词条：$k');
       }
+    });
+
+    test('2026-12-05 从用户词库内置的通用词已落地（防误删）', () {
+      // 这批词在 CFPA 99664 条里作为独立单词出现 >=3 次，确认为跨模组通用词，
+      // 从用户的 116270 条词库筛出后内置，让所有用户开箱即用。
+      const added = {
+        'Half': '一半',
+        'Fire': '火焰',
+        'Ender': '末影',
+        'Metal': '金属',
+        'Structure': '结构',
+        'Width': '宽度',
+        'Wireless': '无线',
+        'Workshop': '工坊',
+      };
+      for (final e in added.entries) {
+        expect(builtinGlossary[e.key], e.value,
+            reason: '缺少内置通用词：${e.key}');
+      }
+    });
+
+    test('合并计数常量与两层内置实际去重结果一致', () {
+      final merged = {...builtinGlossary, ...cfpaBuiltinGlossary};
+      expect(kBuiltinEffectiveGlossaryCount, merged.length);
     });
 
     test('内置条目可被大小写回退命中（覆盖真实场景）', () {
