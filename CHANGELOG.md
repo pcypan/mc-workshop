@@ -4,6 +4,14 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.7.20（2026-12-05）
+
+- **修复重复建房后房客永远进不来（房主明明「已创建房间」，谁连都超时）**：`EasyTierController.start()` 只凭 `_rpcPortal != null` 判断「core 已经在跑就复用」，完全不看这次的组网参数有没有变。而房间码每次建房都会重新随机 networkName / networkSecret，联机中心端口也是系统随机分配、再拼进 hostname。于是第二次建房时：界面和房间码是新的，EasyTier 进程还挂在**上一次**的网络名和 hostname 上 —— 房客拿新码入的是另一张虚拟网络（EasyTier 按 networkName + secret 划分网络），`easytier-cli peer` 里永远只有房主自己和一个公共中转；即使能看见，按 hostname 解析出的联机中心端口也已随旧 server 关闭。现在启动前算一份组网配置指纹（网络名、密钥、hostname、RPC 端口、节点列表、中继参数、广播中继开关），一致才复用，不一致先 `stop()` 掉旧 core 再按新配置启动；拿不到指纹的老进程一律按「不一致」处理，宁可重启一次也不赌它挂在对的网络上。
+- **指纹刻意不含游戏端口**：房主每次「对局域网开放」的端口都不同，这是常态而非配置变更。若把 `gamePort` 纳入比对，房子每次开店都会重启 core，房客集体被踢下线；端口变化只更新联机中心里的 `gamePort`，让房客按新端口连接即可。Mod 清单指纹同理不参与比对。
+- **重复建房不再泄漏联机中心端口**：`_createRoom` 原先直接 `_server = ScaffoldingServer(...)` 覆盖字段，上一轮的 `ServerSocket` 没人 `close` —— 端口一直占着，且旧 socket 仍按旧端口响应，写进 hostname 的端口号与新 server 随机到的端口对不上。现在建房前先 `await _server?.stop()`。
+- 新增 15 项回归测试：指纹对网络名/密钥/hostname/RPC/节点/中继/广播开关敏感，对游戏端口与 Mod 指纹不敏感；复用判定覆盖「在跑且一致 / 在跑但不一致 / 没在跑 / 老进程无指纹」四种组合。
+- 全量 **2213 / 2213** 项测试通过。
+
 ## v1.7.19（2026-12-05）
 
 - **修复整合包装进自定义实例目录后启动即崩**（`java.lang.module.ResolutionException`）：Forge 版本描述里的 `-DignoreList=...,${version_name}.jar` 本意是忽略客户端 jar，但 `${version_name}` 展开的是**启动版本 id**。整合包被装进 `versions/<包名>/` 后，磁盘上真实的客户端 jar 仍叫 `1.20.1.jar`，展开结果却是 `<包名>.jar` —— 两者对不上，原版 jar 没被忽略，作为自动模块 `_1._20._1` 进入模块路径，与 Forge 的 `minecraft` 模块抢同一个包（`net.minecraft.util.profiling.jfr.event` 等），启动直接失败。现在启动参数流水线最后一步按 `resolveJarId` 找到磁盘上真实的客户端 jar，把真名补进 ignoreList；判定只依赖实际文件，与实例目录叫什么名字无关，PCL 完整懒人包、Modrinth `.mrpack`、CurseForge 包都走同一条路径。

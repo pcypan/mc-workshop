@@ -715,6 +715,15 @@ class EasyTierController {
   /// 提权进程无法直接持有 Process 句柄，用 RPC 地址作为存活标记。
   String? _rpcPortal;
 
+  /// 当前 core 启动时用的组网配置指纹。
+  ///
+  /// 只凭 [_rpcPortal] 判断「已在跑就复用」是不够的：房间码每次建房都会换
+  /// networkName/secret，联机中心端口也会换 hostname。复用旧 core 的结果是
+  /// 界面显示新房间，实际 core 还挂在旧网络上——房客拿新码入的是另一张网，
+  /// peers 永远看不到房主，表现就是「房主建了房但谁也进不来」。启动前比对
+  /// 指纹，变了先停旧 core 再按新配置起。
+  String? _activeFingerprint;
+
   /// Start-Process -PassThru 返回的真实 PID。停止时按 PID 定点杀，
   /// 避免 `taskkill /IM easytier-core.exe` 误杀用户机器上其他 EasyTier 实例。
   int? _corePid;
@@ -778,6 +787,51 @@ class EasyTierController {
 
   static String _psQuote(String s) => "'${s.replaceAll("'", "''")}'";
 
+  /// 组网配置指纹：只有真正改变 core 启动参数的因素才纳入。
+  ///
+  /// 刻意**不含 gamePort**：房主每次「对局域网开放」端口都会变，嗅探到新
+  /// 端口只该更新联机中心里的 gamePort，绝不能因此重启 core 把房客全踢掉。
+  /// 同理不含 [RoomCode.modFingerprint]——Mod 清单一变就断线是反效果。
+  ///
+  /// 用 `\u0001` 而非 `|` 分隔：节点地址、中继端点里可能出现竖线，
+  /// 用可见字符会让不同配置拼出同一串，指纹就失效了。
+  static String easyTierConfigFingerprint({
+    required RoomCode room,
+    String rpcPortal = '127.0.0.1:15888',
+    List<String>? extraNodes,
+    EasyTierRelayConfig? relay,
+    String hostname = 'mc-workshop',
+    bool enableBroadcastRelay = false,
+  }) {
+    final nodes = (extraNodes ?? room.nodes).join('\u0001');
+    final relayArgs = relay?.args.join('\u0001') ?? '';
+    return [
+      room.networkName,
+      room.networkSecret,
+      hostname,
+      rpcPortal,
+      nodes,
+      relayArgs,
+      enableBroadcastRelay ? '1' : '0',
+    ].join('\u0001');
+  }
+
+  /// 是否可以复用正在跑的 core。
+  ///
+  /// 三个条件缺一不可：core 确实在跑、上次启动记录了指纹、指纹完全一致。
+  /// 老进程或异常路径没有指纹时宁可按「不一致」处理（重启一次），
+  /// 也不要赌它挂的是对的网络。
+  static bool canReuseCore({
+    String? runningFingerprint,
+    required String nextFingerprint,
+    required bool isRunning,
+  }) {
+    if (!isRunning) return false;
+    final active = runningFingerprint;
+    if (active == null || active.isEmpty) return false;
+    return active == nextFingerprint;
+  }
+
   /// 启动 core 进程。返回 RPC 端口，供状态查询使用。
   ///
   /// 提权后进程脱离当前进程树，Dart 拿不到 Process 句柄；这里返回的
@@ -790,7 +844,27 @@ class EasyTierController {
     String hostname = 'mc-workshop',
     bool enableBroadcastRelay = false,
   }) async {
-    if (_rpcPortal != null) return _rpcPortal!;
+    final fingerprint = easyTierConfigFingerprint(
+      room: room,
+      rpcPortal: rpcPortal,
+      extraNodes: extraNodes,
+      relay: relay,
+      hostname: hostname,
+      enableBroadcastRelay: enableBroadcastRelay,
+    );
+    if (canReuseCore(
+      runningFingerprint: _activeFingerprint,
+      nextFingerprint: fingerprint,
+      isRunning: _rpcPortal != null,
+    )) {
+      return _rpcPortal!;
+    }
+    if (_rpcPortal != null) {
+      // 配置变了：旧 core 还在按旧网络名/旧 hostname 跑，必须先停。
+      // stop() 失败会回滚存活标记并抛错，让界面明确报「创建房间失败」，
+      // 而不是留着一个连不上的房间假装成功。
+      await stop();
+    }
     final state = repo.inspect();
     if (!state.ready) {
       throw EasyTierProcessException('EasyTier 尚未安装：${state.detail}');
@@ -846,6 +920,7 @@ class EasyTierController {
       _corePid = int.tryParse(stdoutLines.last.trim());
     }
     _rpcPortal = rpcPortal;
+    _activeFingerprint = fingerprint;
     _active.add(this);
     return rpcPortal;
   }
@@ -969,8 +1044,10 @@ class EasyTierController {
     if (_rpcPortal == null) return;
     final previousPortal = _rpcPortal;
     final previousPid = _corePid;
+    final previousFingerprint = _activeFingerprint;
     _rpcPortal = null;
     _corePid = null;
+    _activeFingerprint = null;
     // core 是**提权**进程，普通权限的 taskkill 会被拒绝访问
     // （`无法终止进程 "easytier-core.exe"，其 PID 为 x。原因: 拒绝访问。`）。
     // 这里同样提权杀，并 -Wait 等它退。
@@ -999,6 +1076,7 @@ class EasyTierController {
       // 仍在后台占端口，下一次建房端口冲突（历史 bug）。
       _rpcPortal = previousPortal;
       _corePid = previousPid;
+      _activeFingerprint = previousFingerprint;
       throw EasyTierProcessException(
         '停止 EasyTier 失败：${r.stderr.toString().trim()}',
       );

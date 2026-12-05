@@ -1,9 +1,9 @@
 {
-  "version": "1.7.19",
+  "version": "1.7.20",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.19：修复整合包装进自定义实例目录后启动即崩（java.lang.module.ResolutionException）——按磁盘真实客户端 jar 名重算 ignoreList，并把老版 BootstrapLauncher 的子串匹配展开成精确路径，不再误伤路径含 asm/forge 的库；修复装整合包误报「安装 Forge 需要 Java」，改为按 MC 版本自动探测本机 JDK；修复 Forge installer 合并映射崩溃，装前先按官方 sha1 把 client mappings 下稳，installer 不再重复下载。全量 2198 项测试通过。",
-  "sha256": "34634467bd5ffa336358a22b97a875fee7551c8143adaa26e42e7851eb7dac53",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.19/MCWorkshop_Setup_v1.7.19.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.19/MCWorkshop_Setup_v1.7.19.exe"
+  "notes": "v1.7.20：修复重复建房后房客永远进不来——EasyTier 进程此前只要在跑就直接复用，而房间码每次建房都会重新随机网络名/密钥、联机中心端口也随系统分配，于是第二次建房时界面是新房间、进程还挂在上一张虚拟网络上，房客拿新码入的是另一张网。现在启动前比对组网配置指纹（网络名、密钥、hostname、RPC 端口、节点列表、中继参数、广播开关），不一致先停旧进程再起；指纹刻意不含游戏端口与 Mod 清单，避免每次开放局域网都重启组网把房客踢下线；顺带修掉重复建房时旧联机中心端口不释放。全量 2213 项测试通过。",
+  "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.20/MCWorkshop_Setup_v1.7.20.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.20/MCWorkshop_Setup_v1.7.20.exe"
 }

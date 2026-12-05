@@ -333,6 +333,11 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
       );
       _sharedRoom = shared;
 
+      // 重复建房：旧联机中心的 TCP 端口必须先释放。直接 new 一个 server
+      // 会覆盖字段，旧 socket 没人 close —— 端口一直占着，且上一轮写进
+      // EasyTier hostname 的端口号会和新 server 随机到的端口对不上。
+      await _server?.stop();
+      _server = null;
       // 先起联机中心拿到端口，再把它写进 EasyTier hostname 让房客发现。
       _server = ScaffoldingServer(
         hostName: _playerName(),
