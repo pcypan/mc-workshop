@@ -40,6 +40,16 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.17',
+    date: '2026-12-05',
+    notes:
+        '新增外置登录（Yggdrasil）：账号页可在离线与外置登录之间切换，内置 '
+        'LittleSkin / OakSkin 预设，token 存系统凭据库、密码不落盘，启动前自动'
+        '校验并在过期后续期。启动参数按账号类型分流，外置登录注入 authlib-injector '
+        '指向第三方认证源，联机到原版 LAN 世界时自动降级为离线身份。'
+        '另带启动自动检查更新并弹窗提示（设置页可关闭）。全量 2084 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.16',
     date: '2026-12-05',
     notes:

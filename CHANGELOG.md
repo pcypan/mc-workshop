@@ -4,7 +4,7 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
-## 未发布
+## v1.7.17（2026-12-05）
 
 - **新增外置登录（Yggdrasil）**：账号页可在「离线」与「外置登录」之间切换，内置 LittleSkin / OakSkin 预设，也支持自定义认证源。登录走标准 Yggdrasil 协议（authenticate / refresh / validate / signout），token 存系统凭据库、**密码不落盘**；启动前自动校验并在过期后续期，避免放置十几天后一启动就失败。
 - **启动参数按账号类型分流**：外置登录时注入 authlib-injector 指向第三方认证源、使用认证源下发的 uuid 与 token、`userType=mojang`；联机到原版 LAN 世界时自动降级为离线身份（LAN 世界不认第三方认证源）并给出提示。离线账号行为完全不变。
