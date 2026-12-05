@@ -14,7 +14,7 @@ const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
 const String kAppPositioning = '一个窗口，从装游戏到汉化好直接开玩';
 
 /// 最近一次发布/构建日期（随版本发布手动更新）。
-const String kLastUpdated = '2026-12-04';
+const String kLastUpdated = '2026-12-05';
 
 /// 借鉴业界汉化工具（AiNiee / Crowdin / Aaalice / Glowstone）的七项增强：
 /// 翻译记忆模糊匹配、翻译前预检、上下文提示词、校对反馈闭环、
@@ -39,6 +39,15 @@ class ChangeEntry {
 
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
+  ChangeEntry(
+    version: '1.7.15',
+    date: '2026-12-05',
+    notes:
+        '联机稳定性与全面安全复查：退出应用清理提权 EasyTier core、停止时按 PID 定点杀（不再误杀机器上所有 EasyTier）；'
+        '成员数与 /24 地址兜底统一；全新安装时依赖库/资源对象的 SHA1 真正参与校验；补全与启动的 features 口径统一；'
+        '恢复版本 json 前真备份当前内容；version.json 派生路径防穿越；离线用户名在存储层清洗；'
+        '完整包嵌套目录排除与 15 处 UI 文案对齐。全量 2050 项测试通过。',
+  ),
   ChangeEntry(
     version: '1.7.14',
     date: '2026-12-04',
