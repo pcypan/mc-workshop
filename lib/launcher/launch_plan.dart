@@ -61,11 +61,25 @@ Map<String, bool> launchFeaturesForStart(LaunchSettings s, String gameVersion) {
   };
 }
 
+/// 账号类型：离线用户名。
+const String kAccountOffline = 'offline';
+
+/// 账号类型：外置登录（第三方 Yggdrasil 认证源）。
+const String kAccountYggdrasil = 'yggdrasil';
+
 /// 用户可调的启动设置（持久化在 launcher.json 里）。
 class LaunchSettings {
   final String minecraftDir;
   final String versionId;
   final String username;
+  /// 账号类型：kAccountOffline / kAccountYggdrasil。
+  final String accountType;
+  /// 外置登录的 profile UUID（无连字符 32 位 hex）。离线账号为空。
+  final String authUuid;
+  /// 外置登录的 accessToken。离线账号为空。
+  final String authAccessToken;
+  /// 外置登录的角色名（第三方认证源分配的 profile 名，可能与 username 不同）。
+  final String authPlayerName;
   final String javaPath;
   final int maxMemoryMb;
   final int minMemoryMb;
@@ -104,6 +118,10 @@ class LaunchSettings {
     required this.minecraftDir,
     required this.versionId,
     this.username = 'Steve',
+    this.accountType = kAccountOffline,
+    this.authUuid = '',
+    this.authAccessToken = '',
+    this.authPlayerName = '',
     this.javaPath = '',
     this.javaMajor = 0,
     this.nativesTag = '',
@@ -348,7 +366,30 @@ LaunchPlan buildLaunchPlan(
   }
 
   // ---- 4) 占位符 ----
-  final uuid = offlineUuid(s.username);
+  // 账号类型分流：外置登录与离线皮肤共用同一条 authlib-injector 注入链路，
+  // 区别只在 apiRoot 指向第三方认证源还是本机临时服务。
+  // - 外置登录必须注入 agent：否则客户端 session 校验仍打 Mojang，
+  //   第三方 token 通不过；联机到原版 LAN 世界时降级为离线身份。
+  // - 离线账号仅在配置了离线皮肤时才注入。
+  final agentReady = s.skinJarPath.isNotEmpty && s.skinApiRoot.isNotEmpty;
+  final externalAccount = s.accountType == kAccountYggdrasil &&
+      s.authAccessToken.isNotEmpty &&
+      s.authUuid.isNotEmpty &&
+      s.authPlayerName.isNotEmpty;
+  // 联机（含 LAN 发现模式）不注入 agent：纯离线客户端不发 profile key 签名。
+  final joiningLan = joining || s.disableProfileKey;
+  final useExternal = externalAccount && !joiningLan && agentReady;
+  final useOfflineSkin = !externalAccount && agentReady && !joiningLan;
+  final injectAgent = useExternal || useOfflineSkin;
+  if (externalAccount && !agentReady) {
+    warnings.add('外置登录需要 authlib-injector，当前缺失，本次按离线身份启动');
+  } else if (externalAccount && joiningLan) {
+    warnings.add('联机时已按离线身份启动（外置登录不适用于原版 LAN 世界）');
+  } else if (!externalAccount && agentReady && joiningLan) {
+    warnings.add('联机时已关闭离线皮肤注入（避免 profile public key 签名被服务端拒绝）');
+  }
+  final playerName = useExternal ? s.authPlayerName : s.username;
+  final uuid = useExternal ? s.authUuid : offlineUuid(playerName);
   // 离线皮肤：是否注入了 authlib-injector 决定 user_type。
   // - 注入时必须是 `mojang`：authlib-injector 的 AccountTypeTransformer 只匹配
   //   `--userType mojang` 并改写成 `msa`，客户端才会走 YggdrasilMinecraftSessionService
@@ -376,21 +417,20 @@ LaunchPlan buildLaunchPlan(
   //   只有多人列表 LAN 发现构造 Type.LAN（验证失败只 warn 继续）。因此联机
   //   必须走 LAN 发现 + 用户点击，不能用 quickPlay 直连。
   // 依据：burningtnt gist + MC 26.3 jar javap -c 反编译 + 实机 harness。
-  final skinConfigured = s.skinJarPath.isNotEmpty && s.skinApiRoot.isNotEmpty;
-  // 联机（含 LAN 发现模式）不注入 agent：纯离线客户端不发 profile key 签名。
-  final joiningLan = joining || s.disableProfileKey;
-  final skinInjected = skinConfigured && !joiningLan;
-  if (skinConfigured && joiningLan) {
-    warnings.add('联机时已关闭离线皮肤注入（避免 profile public key 签名被服务端拒绝）');
-  }
+  // 注入决策（injectAgent / joiningLan / useExternal）已在「4) 占位符」开头
+  // 统一算出，这里不再重复判断，避免两处口径漂移。
   final vars = <String, String>{
-    'auth_player_name': s.username,
+    'auth_player_name': playerName,
     // MC 26.x 的 session 校验要求 --uuid / --accessToken 都是无连字符 32 位 hex。
     // 陶瓦 / HMCL / PCL CE 离线登录都用这一格式；带连字符的标准 UUID 会在
     // quickPlay 自动进服时被判 `Invalid session`。
     'auth_uuid': uuid.replaceAll('-', ''),
-    'auth_access_token': uuid.replaceAll('-', ''),
-    'auth_session': '-',
+    // 外置登录用认证源下发的真实 token；离线账号沿用离线 UUID 当占位 token。
+    'auth_access_token':
+        useExternal ? s.authAccessToken : uuid.replaceAll('-', ''),
+    // 旧版模板的 --session 占位符；authlib-injector 规范要求外置登录填
+    // `token:<accessToken>`，离线保持 `-`。
+    'auth_session': useExternal ? 'token:${s.authAccessToken}' : '-',
     'clientid': '',
     // XUID 必须是非空占位值：模板 `--xuid ${auth_xuid}` 展开成空时，
     // 空参数会被 Process.start 丢弃，导致后续参数整体左移一位——
@@ -398,7 +438,7 @@ LaunchPlan buildLaunchPlan(
     // `release` 变孤儿参数，登录阶段报 `Invalid session`（MC 26.x 必现）。
     // 陶瓦 / HMCL / PCL CE 的离线登录都传 '0'。
     'auth_xuid': '0',
-    'user_type': skinInjected ? 'mojang' : 'legacy',
+    'user_type': injectAgent ? 'mojang' : 'legacy',
     'user_properties': '{}',
     'version_name': meta.id.isEmpty ? s.versionId : meta.id,
     'version_type': meta.type,
@@ -480,8 +520,10 @@ LaunchPlan buildLaunchPlan(
   // 下会把每个含空格的参数整体加引号传给 CreateProcess；参数里再内嵌一层引号会被
   // JVM 当成路径字符的一部分，报 "Error opening zip file or JAR manifest missing"
   // （路径带引号）→ agent 加载失败 → VM 初始化失败 → 游戏崩溃。直接传原始路径即可。
-  if (skinInjected) {
-    // 联机时 skinInjected 已为 false（见上文 joiningLan），不会走到这里。
+  if (injectAgent) {
+    // 外置登录与离线皮肤共用这条注入：外置时 apiRoot 是第三方认证源，
+    // 离线时是本机临时 Yggdrasil 服务。
+    // 联机时 injectAgent 已为 false（见「4) 占位符」分流），不会走到这里。
     // profileKey=disabled 开关实测无效（ProfileKeyFilter 的 AA== 假签名不受
     // 它控制），且联机根本不注入 agent，故不再添加该参数。
     jvm.insertAll(0, [

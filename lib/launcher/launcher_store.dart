@@ -13,6 +13,7 @@ import 'java_installer.dart' show JavaFlavor;
 import 'java_runtime.dart' show JavaScope;
 import 'launch_plan.dart';
 import 'version_meta.dart';
+import 'yggdrasil_auth.dart' show YggdrasilSession;
 
 /// 资源索引更新策略（对齐 PCL AssetsIndexExistsBehaviour）。
 const int kAssetIndexNever = 0;
@@ -152,6 +153,11 @@ class LauncherStore {
   String vanillaInstallDir = '';
   String selectedVersion = '';
   String username = 'Steve';
+  /// 账号类型：offline（离线用户名）/ yggdrasil（外置登录）。
+  String accountType = kAccountOffline;
+  /// 外置登录认证源 apiRoot（如 https://littleskin.cn/api/yggdrasil）。
+  /// 非敏感信息，可落盘；accessToken 存系统凭据库，不写进 launcher.json。
+  String authServer = '';
   /// 离线角色性别：male = Steve/classic 皮肤，female = Alex/slim 皮肤。
   /// 默认男，与老配置兼容（老 launcher.json 没有此键）。
   String characterGender = 'male';
@@ -250,6 +256,10 @@ class LauncherStore {
         store.vanillaInstallDir = (j['vanillaInstallDir'] as String?) ?? '';
         store.selectedVersion = (j['selectedVersion'] as String?) ?? '';
         store.username = sanitizeOfflineUsername((j['username'] as String?) ?? 'Steve');
+        final savedType = (j['accountType'] as String?) ?? kAccountOffline;
+        store.accountType =
+            savedType == kAccountYggdrasil ? kAccountYggdrasil : kAccountOffline;
+        store.authServer = (j['authServer'] as String?) ?? '';
         store.characterGender =
             (j['characterGender'] as String?) ?? 'male';
         store.javaPath = (j['javaPath'] as String?) ?? '';
@@ -353,6 +363,8 @@ class LauncherStore {
           'vanillaInstallDir': vanillaInstallDir,
           'selectedVersion': selectedVersion,
           'username': username,
+          'accountType': accountType,
+          'authServer': authServer,
           'characterGender': characterGender,
           'javaPath': javaPath,
           'javaScope': javaScope,
@@ -403,8 +415,13 @@ class LauncherStore {
     String skinJarPath = '',
     String skinApiRoot = '',
     String launcherVersion = '',
+    YggdrasilSession? externalSession,
   }) {
     final o = overrides[versionId];
+    // 外置登录：agent 必须指向第三方认证源，而不是本机临时服务。
+    final useExternal = accountType == kAccountYggdrasil &&
+        externalSession != null &&
+        externalSession.isValid;
     return LaunchSettings(
       minecraftDir: minecraftDir,
       versionId: versionId,
@@ -412,8 +429,12 @@ class LauncherStore {
       nativesTag: nativesTag,
       launcherVersion: launcherVersion,
       skinJarPath: skinJarPath,
-      skinApiRoot: skinApiRoot,
+      skinApiRoot: useExternal ? externalSession.apiRoot : skinApiRoot,
       username: sanitizeOfflineUsername(username),
+      accountType: useExternal ? kAccountYggdrasil : kAccountOffline,
+      authUuid: useExternal ? externalSession.uuid : '',
+      authAccessToken: useExternal ? externalSession.accessToken : '',
+      authPlayerName: useExternal ? externalSession.name : '',
       // Java 覆盖在 LauncherTab._resolveJava 里已校验过文件存在，这里直接用解析结果。
       javaPath: resolvedJava,
       maxMemoryMb: o?.maxMemoryMb ?? maxMemoryMb,

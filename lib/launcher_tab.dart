@@ -55,6 +55,8 @@ import 'launcher/csl_skin_service.dart';
 import 'launcher/launch_plan.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/skin_service.dart';
+import 'launcher/yggdrasil_auth.dart';
+import 'launcher/yggdrasil_token_store.dart';
 import 'launcher/loader_missing_check.dart';
 import 'launcher/loader_version_resolver.dart';
 import 'launcher/mod_center.dart' show downloadCenterFile;

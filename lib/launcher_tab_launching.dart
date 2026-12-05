@@ -259,6 +259,40 @@ extension _LauncherLaunching on LauncherTabState {
       // 离线皮肤准备：按角色性别决定生效皮肤（男 Steve / 女 Alex）。
       String skinJarPath = '';
       String skinApiRoot = '';
+      // 外置登录：认证源由第三方提供，agent 直接指向它，不启动本机 Yggdrasil。
+      YggdrasilSession? externalSession;
+      if (_store.accountType == kAccountYggdrasil) {
+        externalSession = await SecureYggdrasilTokenStore().read();
+        if (externalSession == null || !externalSession.isValid) {
+          widget.onWarn('外置登录凭据已失效，本次按离线身份启动（可在账号页重新登录）');
+        } else if (_store.authServer.isNotEmpty &&
+            externalSession.apiRoot != _store.authServer) {
+          // 认证源被换过，旧 token 属于别的站，直接用会登录失败。
+          externalSession = null;
+          widget.onWarn('认证源已变更，请重新登录外置账号');
+        } else {
+          // 启动前校验令牌：过期就用 clientToken 续一次，避免放置十几天后
+          // 一启动就失败。超时设短，断网时不至于把启动拖住。
+          try {
+            final valid = await YggdrasilAuthService.validate(
+              externalSession,
+              timeout: const Duration(seconds: 5),
+            );
+            if (!valid) {
+              externalSession = await YggdrasilAuthService.refresh(
+                externalSession,
+                timeout: const Duration(seconds: 8),
+              );
+              await SecureYggdrasilTokenStore().write(externalSession);
+              widget.onLog('外置登录令牌已自动续期');
+            }
+          } catch (_) {
+            // 网络不通或令牌被撤销：仍用旧令牌尝试，真失败时游戏会明确报错。
+            widget.onWarn('外置登录令牌校验未通过，仍按原令牌启动；若进不去请重新登录');
+          }
+        }
+      }
+      final useExternalAuth = externalSession != null && externalSession.isValid;
       final skinLib = SkinLibrary.shared(widget.cfg.dataDir);
       await skinLib.load();
       final gender =
@@ -285,10 +319,25 @@ extension _LauncherLaunching on LauncherTabState {
           skinLib.current != null ||
           hasCape;
       final needsSkinInjection = skinWouldInject && !_store.pendingJoinViaLan;
-      if (_store.pendingJoinViaLan && skinWouldInject) {
+      if (!useExternalAuth && _store.pendingJoinViaLan && skinWouldInject) {
         widget.onWarn('LAN 联机本次使用默认皮肤（离线皮肤注入会导致被服务器拒绝）');
       }
-      if (needsSkinInjection) {
+      if (useExternalAuth) {
+        // 外置登录：只需要 authlib-injector jar，apiRoot 用第三方认证源。
+        setState(() => _prepMsg = '准备外置登录…');
+        try {
+          skinJarPath = await ensureAuthlibJar(
+              '${widget.cfg.dataDir}${Platform.pathSeparator}authlib');
+          skinApiRoot = externalSession.apiRoot;
+          widget.onLog(
+              '外置登录：${externalSession.name}（${externalSession.apiRoot}）');
+        } catch (e) {
+          // jar 拿不到时降级为离线身份，不拦住启动。
+          skinJarPath = '';
+          skinApiRoot = '';
+          widget.onWarn('外置登录准备失败，本次按离线身份启动：$e');
+        }
+      } else if (needsSkinInjection) {
         try {
           setState(() => _prepMsg = '准备离线皮肤…');
           // 整合包自带 CustomSkinLoader 时会劫持皮肤加载、绕过 authlib-injector；
@@ -359,7 +408,8 @@ extension _LauncherLaunching on LauncherTabState {
       var plan = buildLaunchPlan(
         _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
             skinJarPath: skinJarPath, skinApiRoot: skinApiRoot,
-            launcherVersion: kAppVersionShort),
+            launcherVersion: kAppVersionShort,
+            externalSession: useExternalAuth ? externalSession : null),
       );
       if (plan.missingFiles.isNotEmpty) {
         final choice = await _confirmFilesMissing(
@@ -387,7 +437,8 @@ extension _LauncherLaunching on LauncherTabState {
           plan = buildLaunchPlan(
             _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
                 skinJarPath: skinJarPath, skinApiRoot: skinApiRoot,
-                launcherVersion: kAppVersionShort),
+                launcherVersion: kAppVersionShort,
+                externalSession: useExternalAuth ? externalSession : null),
           );
           if (plan.missingFiles.isNotEmpty) {
             // 补不全也照常启动，只把真实原因作为警告记录，绝不阻断。
@@ -503,6 +554,20 @@ extension _LauncherLaunching on LauncherTabState {
       final gameDir = gameDirectoryFor(_store.minecraftDir, inst, isolation);
       final sessionId = _sessions.nextId(inst.id);
       final tag = sessionId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      // 多开也沿用外置登录身份，否则新建会话会退回离线 uuid、变成另一个玩家。
+      YggdrasilSession? externalSession;
+      String externalJar = '';
+      if (_store.accountType == kAccountYggdrasil) {
+        externalSession = await SecureYggdrasilTokenStore().read();
+        if (externalSession != null && externalSession.isValid) {
+          try {
+            externalJar = await ensureAuthlibJar(
+                '${widget.cfg.dataDir}${Platform.pathSeparator}authlib');
+          } catch (_) {
+            externalSession = null;
+          }
+        }
+      }
       var plan = buildLaunchPlan(
         _store.toSettings(
           inst.id,
@@ -510,7 +575,10 @@ extension _LauncherLaunching on LauncherTabState {
           gameDirectory: gameDir,
           javaMajor: java.major,
           nativesTag: tag,
+          skinJarPath: externalJar,
+          skinApiRoot: externalSession?.apiRoot ?? '',
           launcherVersion: kAppVersionShort,
+          externalSession: externalSession,
         ),
       );
       if (plan.missingFiles.isNotEmpty) {

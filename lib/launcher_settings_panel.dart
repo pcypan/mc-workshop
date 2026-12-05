@@ -18,8 +18,11 @@ import 'launcher/instance.dart';
 import 'launcher/java_installer.dart';
 import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
+import 'launcher/launch_plan.dart' show kAccountOffline, kAccountYggdrasil;
 import 'launcher/memory_recommend.dart';
 import 'launcher/version_components.dart';
+import 'launcher/yggdrasil_auth.dart';
+import 'launcher/yggdrasil_token_store.dart';
 import 'ui/launcher_common.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -544,98 +547,11 @@ class LaunchSettingsPanel extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
       children: [
-        McCardBox(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const McSectionLabel('账号'),
-                  const Spacer(),
-                  McPill('仅离线登录', tone: McTone.neutral),
-                ],
-              ),
-              const SizedBox(height: 8),
-              kvLine(
-                c,
-                '玩家名',
-                TextFormField(
-                  initialValue: store.username,
-                  inputFormatters: offlineUsernameFormatters(),
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    hintText: '离线模式用户名（1–16 字符）',
-                    border: OutlineInputBorder(),
-                  ),
-                  onChanged: (v) {
-                    store.username = v;
-                    saveSettingsSoon(store, 'username');
-                    onChanged();
-                  },
-                ),
-              ),
-              const SizedBox(height: 4),
-              kvLine(
-                c,
-                '角色性别',
-                Row(
-                  children: [
-                    for (final g in CharacterGender.values) ...[
-                      ChoiceChip(
-                        label: Text(g.label),
-                        selected:
-                            CharacterGenderX.fromWire(store.characterGender) == g,
-                        onSelected: (_) {
-                          store.characterGender = g.wire;
-                          saveSettingsSoon(store, 'characterGender');
-                          onChanged();
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    Expanded(
-                      child: Text(
-                        '男 = Steve 皮肤 · 女 = Alex 皮肤',
-                        style: TextStyle(fontSize: 11, color: c.muted),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '离线 UUID 由用户名 MD5 生成，和 PCL 一致；换名字等于换玩家身份，'
-                '旧存档里的物品会留在原玩家名下。',
-                style: TextStyle(fontSize: 11, color: c.muted, height: 1.6),
-              ),
-              if (onOpenSkinManager != null) ...[
-                const SizedBox(height: 8),
-                InkWell(
-                  onTap: onOpenSkinManager,
-                  borderRadius: BorderRadius.circular(6),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-                    child: Row(
-                      children: [
-                        Icon(Icons.checkroom_outlined, size: 16, color: c.grass),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text('皮肤管理',
-                              style: TextStyle(fontSize: 12, color: c.text)),
-                        ),
-                        Text('导入 / 下载 / 安装皮肤',
-                            style: TextStyle(fontSize: 11, color: c.muted)),
-                        const SizedBox(width: 4),
-                        Icon(Icons.chevron_right, size: 16, color: c.muted),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
+        _AccountSection(
+          c: c,
+          store: store,
+          onChanged: onChanged,
+          onOpenSkinManager: onOpenSkinManager,
         ),
         const SizedBox(height: 10),
         McCardBox(
@@ -1445,5 +1361,407 @@ class LaunchSettingsPanel extends StatelessWidget {
     try {
       Process.start('explorer', [path]);
     } catch (_) {}
+  }
+}
+
+/// 账号区块：离线用户名 / 外置登录切换。
+///
+/// 外置登录复用启动器已有的 authlib-injector 基础设施，这里只负责换取 token：
+/// 登录成功后 token 存系统凭据库，launcher.json 只记录账号类型与认证源地址，
+/// 密码不落盘。
+class _AccountSection extends StatefulWidget {
+  const _AccountSection({
+    required this.c,
+    required this.store,
+    required this.onChanged,
+    this.onOpenSkinManager,
+  });
+
+  final McColors c;
+  final LauncherStore store;
+  final VoidCallback onChanged;
+  final VoidCallback? onOpenSkinManager;
+
+  @override
+  State<_AccountSection> createState() => _AccountSectionState();
+}
+
+class _AccountSectionState extends State<_AccountSection> {
+  /// 常用公共皮肤站预设：点选即填 apiRoot，省去用户去网站翻地址。
+  static const List<({String name, String apiRoot})> _presets = [
+    (name: 'LittleSkin', apiRoot: 'https://littleskin.cn/api/yggdrasil'),
+    (name: 'OakSkin', apiRoot: 'https://skin.oak-ms.top/api/yggdrasil'),
+  ];
+  static const String _customName = '自定义';
+
+  final _accountCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  final _customCtrl = TextEditingController();
+
+  bool _busy = false;
+  bool _obscure = true;
+  String? _error;
+  YggdrasilSession? _session;
+  String _presetName = 'LittleSkin';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSession();
+  }
+
+  @override
+  void dispose() {
+    _accountCtrl.dispose();
+    _passwordCtrl.dispose();
+    _customCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadSession() async {
+    final s = await SecureYggdrasilTokenStore().read();
+    if (!mounted) return;
+    setState(() => _session = s);
+  }
+
+  bool get _isExternal => widget.store.accountType == kAccountYggdrasil;
+
+  String get _apiRoot {
+    if (_presetName == _customName) return _customCtrl.text.trim();
+    for (final p in _presets) {
+      if (p.name == _presetName) return p.apiRoot;
+    }
+    return _presets.first.apiRoot;
+  }
+
+  void _switchType(String type) {
+    if (widget.store.accountType == type) return;
+    widget.store.accountType = type;
+    saveSettingsSoon(widget.store, 'accountType');
+    setState(() => _error = null);
+    widget.onChanged();
+  }
+
+  Future<void> _login() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final root = await YggdrasilAuthService.resolveApiRoot(_apiRoot);
+      final session = await YggdrasilAuthService.authenticate(
+        apiRoot: root,
+        username: _accountCtrl.text,
+        password: _passwordCtrl.text,
+      );
+      await SecureYggdrasilTokenStore().write(session);
+      widget.store.authServer = session.apiRoot;
+      widget.store.accountType = kAccountYggdrasil;
+      saveSettingsSoon(widget.store, 'authServer');
+      saveSettingsSoon(widget.store, 'accountType');
+      _passwordCtrl.clear();
+      if (!mounted) return;
+      setState(() => _session = session);
+      widget.onChanged();
+    } on YggdrasilException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } catch (e) {
+      if (mounted) setState(() => _error = '登录失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _logout() async {
+    final s = _session;
+    setState(() => _busy = true);
+    if (s != null) await YggdrasilAuthService.signout(s);
+    await SecureYggdrasilTokenStore().clear();
+    widget.store.accountType = kAccountOffline;
+    widget.store.authServer = '';
+    saveSettingsSoon(widget.store, 'accountType');
+    saveSettingsSoon(widget.store, 'authServer');
+    if (!mounted) return;
+    setState(() {
+      _session = null;
+      _busy = false;
+      _error = null;
+    });
+    widget.onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.c;
+    return McCardBox(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const McSectionLabel('账号'),
+              const Spacer(),
+              McPill(
+                _isExternal ? '外置登录' : '离线登录',
+                tone: _isExternal ? McTone.run : McTone.neutral,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              ChoiceChip(
+                label: const Text('离线'),
+                selected: !_isExternal,
+                onSelected: (_) => _switchType(kAccountOffline),
+              ),
+              const SizedBox(width: 8),
+              ChoiceChip(
+                label: const Text('外置登录'),
+                selected: _isExternal,
+                onSelected: (_) => _switchType(kAccountYggdrasil),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (_isExternal) ..._externalBody(c) else ..._offlineBody(c),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _offlineBody(McColors c) {
+    final store = widget.store;
+    return [
+      kvLine(
+        c,
+        '玩家名',
+        TextFormField(
+          initialValue: store.username,
+          inputFormatters: offlineUsernameFormatters(),
+          decoration: const InputDecoration(
+            isDense: true,
+            hintText: '离线模式用户名（1–16 字符）',
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (v) {
+            store.username = v;
+            saveSettingsSoon(store, 'username');
+            widget.onChanged();
+          },
+        ),
+      ),
+      const SizedBox(height: 4),
+      kvLine(
+        c,
+        '角色性别',
+        Row(
+          children: [
+            for (final g in CharacterGender.values) ...[
+              ChoiceChip(
+                label: Text(g.label),
+                selected: CharacterGenderX.fromWire(store.characterGender) == g,
+                onSelected: (_) {
+                  store.characterGender = g.wire;
+                  saveSettingsSoon(store, 'characterGender');
+                  widget.onChanged();
+                },
+              ),
+              const SizedBox(width: 8),
+            ],
+            Expanded(
+              child: Text(
+                '男 = Steve 皮肤 · 女 = Alex 皮肤',
+                style: TextStyle(fontSize: 11, color: c.muted),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        '离线 UUID 由用户名 MD5 生成，和 PCL 一致；换名字等于换玩家身份，'
+        '旧存档里的物品会留在原玩家名下。',
+        style: TextStyle(fontSize: 11, color: c.muted, height: 1.6),
+      ),
+      if (widget.onOpenSkinManager != null) ...[
+        const SizedBox(height: 8),
+        InkWell(
+          onTap: widget.onOpenSkinManager,
+          borderRadius: BorderRadius.circular(6),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+            child: Row(
+              children: [
+                Icon(Icons.checkroom_outlined, size: 16, color: c.grass),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text('皮肤管理',
+                      style: TextStyle(fontSize: 12, color: c.text)),
+                ),
+                Text('导入 / 下载 / 安装皮肤',
+                    style: TextStyle(fontSize: 11, color: c.muted)),
+                const SizedBox(width: 4),
+                Icon(Icons.chevron_right, size: 16, color: c.muted),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ];
+  }
+
+  List<Widget> _externalBody(McColors c) {
+    final session = _session;
+    final loggedIn = session != null && session.isValid;
+    return [
+      kvLine(
+        c,
+        '认证源',
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            for (final p in _presets)
+              ChoiceChip(
+                label: Text(p.name),
+                selected: _presetName == p.name,
+                onSelected: (_) => setState(() => _presetName = p.name),
+              ),
+            ChoiceChip(
+              label: const Text(_customName),
+              selected: _presetName == _customName,
+              onSelected: (_) => setState(() => _presetName = _customName),
+            ),
+          ],
+        ),
+      ),
+      if (_presetName == _customName) ...[
+        const SizedBox(height: 4),
+        TextField(
+          controller: _customCtrl,
+          decoration: const InputDecoration(
+            isDense: true,
+            hintText: 'https://站点地址/api/yggdrasil',
+            border: OutlineInputBorder(),
+          ),
+          onChanged: (_) => setState(() {}),
+        ),
+      ],
+      const SizedBox(height: 8),
+      if (loggedIn)
+        ..._loggedInBody(c, session)
+      else ...[
+        TextField(
+          controller: _accountCtrl,
+          decoration: const InputDecoration(
+            isDense: true,
+            hintText: '账号（邮箱或用户名）',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: _passwordCtrl,
+          obscureText: _obscure,
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: '密码',
+            border: const OutlineInputBorder(),
+            suffixIcon: IconButton(
+              icon: Icon(
+                _obscure
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+                size: 18,
+              ),
+              onPressed: () => setState(() => _obscure = !_obscure),
+            ),
+          ),
+          onSubmitted: (_) => _login(),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            FilledButton.icon(
+              onPressed: _busy ? null : _login,
+              icon: _busy
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.login, size: 16),
+              label: Text(_busy ? '登录中…' : '登录'),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '密码只用于换取登录令牌，不保存',
+                style: TextStyle(fontSize: 11, color: c.muted),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
+        ),
+      ],
+      if (_error != null) ...[
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.error_outline, size: 14, color: c.red),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                _error!,
+                style: TextStyle(fontSize: 11.5, color: c.red, height: 1.5),
+              ),
+            ),
+          ],
+        ),
+      ],
+      const SizedBox(height: 6),
+      Text(
+        '外置登录适用于接入第三方认证源的服务器；皮肤由皮肤站下发，在皮肤站网站里更换。'
+        '角色名必须与皮肤站里创建的角色一致，否则皮肤不显示。',
+        style: TextStyle(fontSize: 11, color: c.muted, height: 1.6),
+      ),
+    ];
+  }
+
+  List<Widget> _loggedInBody(McColors c, YggdrasilSession session) {
+    return [
+      Row(
+        children: [
+          Icon(Icons.verified_user_outlined, size: 16, color: c.grass),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '已登录：${session.name}',
+                  style: TextStyle(fontSize: 12.5, color: c.text),
+                  overflow: TextOverflow.ellipsis,
+                ),
+                Text(
+                  session.apiRoot,
+                  style: TextStyle(fontSize: 10.5, color: c.muted),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: _busy ? null : _logout,
+            child: const Text('退出'),
+          ),
+        ],
+      ),
+    ];
   }
 }
