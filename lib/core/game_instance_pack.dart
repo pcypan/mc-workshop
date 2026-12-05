@@ -373,10 +373,10 @@ Future<InstancePackResult> exportFullInstancePack({
         if (base.isEmpty || base.startsWith('.')) continue;
         if (e is Directory) {
           final low = base.toLowerCase();
-          if (depth == 0) {
-            if (kFullPackExcludedDirs.contains(low)) continue;
-            if (!includeSaves && low == 'saves') continue;
-          }
+          // 排除目录在所有层级生效：versions/<id>/logs、screenshots/2026
+          // 这类嵌套目录同样是日志 / 隐私，不能打进完整包。
+          if (kFullPackExcludedDirs.contains(low)) continue;
+          if (!includeSaves && low == 'saves') continue;
           scan(e, depth + 1);
         } else if (e is File) {
           if (isExcludedFullPackFile(base)) continue;

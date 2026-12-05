@@ -1556,6 +1556,17 @@ extension _LauncherGameLibrary on LauncherTabState {
                 '${versionFolderName(e)} · 检查目录 ${e.root}',
                 style: const TextStyle(fontSize: 11.5, height: 1.5),
               ),
+              const SizedBox(height: 6),
+              Text(
+                '仅补缺失的启动依赖（库 / native / 客户端 jar / 资源索引）；'
+                '只按文件是否存在判断，已损坏或版本不符的文件不会被补——'
+                '这种情况请先删除该文件再点补全。Mod、存档、配置不在补全范围内。',
+                style: TextStyle(
+                  fontSize: 11,
+                  height: 1.5,
+                  color: McColors.of(ctx).muted,
+                ),
+              ),
               const SizedBox(height: 8),
               ConstrainedBox(
                 constraints: const BoxConstraints(maxHeight: 320),

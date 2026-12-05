@@ -113,7 +113,13 @@ class CrashPanel extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const McSectionLabel('一键修复'),
+                const McSectionLabel('处理建议'),
+                const SizedBox(height: 4),
+                Text(
+                  '部分按钮只跳转到对应设置页并给出提示，需你手动调整；'
+                  '「定位可疑 Mod」「补全游戏文件」会直接执行。',
+                  style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+                ),
                 const SizedBox(height: 8),
                 Wrap(
                   spacing: 8,

@@ -376,6 +376,39 @@ void main() {
       expect(names.any((n) => n.startsWith('saves/')), isFalse);
     });
 
+    test('嵌套目录下的日志 / 截图 / 崩溃报告同样排除', () async {
+      // 真 bug 回归：旧版排除规则只在 depth==0 生效，
+      // versions/<id>/logs、screenshots/2026 这类嵌套隐私目录会漏进包。
+      final nestedRoot = '${mc.path}${sep}versions${sep}1.21.1';
+      void wn(String rel, String content) {
+        final f = File('$nestedRoot${sep}${rel.replaceAll('/', sep)}');
+        f.parent.createSync(recursive: true);
+        f.writeAsStringSync(content);
+      }
+
+      wn('logs/debug.log', 'nested log');
+      wn('crash-reports/crash-2026.txt', 'nested crash');
+      wn('screenshots/2026/shot.png', 'nested shot');
+      wn('client.jar', 'client');
+
+      final out = '${mc.path}${sep}full_nested.zip';
+      final r = await exportFullInstancePack(
+        instanceRoot: mc.path,
+        outputPath: out,
+        name: 'x',
+      );
+      expect(r.ok, isTrue, reason: r.message);
+      final names = ZipDecoder()
+          .decodeBytes(File(out).readAsBytesSync())
+          .files
+          .map((e) => e.name)
+          .toSet();
+      expect(names, contains('versions/1.21.1/client.jar'));
+      expect(names.any((n) => n.contains('/logs/')), isFalse);
+      expect(names.any((n) => n.contains('/crash-reports/')), isFalse);
+      expect(names.any((n) => n.contains('/screenshots/')), isFalse);
+    });
+
     test('勾选存档时包含 saves', () async {
       final out = '${mc.path}${sep}full2.zip';
       final r = await exportFullInstancePack(

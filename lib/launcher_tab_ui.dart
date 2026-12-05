@@ -559,7 +559,11 @@ extension _LauncherUi on LauncherTabState {
                             else if (_running)
                               _statusPill(c, '运行中', c.diamond)
                             else if (ready)
-                              _statusPill(c, '已就绪', c.grass)
+                              Tooltip(
+                                message: '已就绪 = 有实例、Java 匹配、客户端 jar 齐全。'
+                                    '依赖库是否齐全在启动时体检，缺文件会自动提示补全。',
+                                child: _statusPill(c, '已就绪', c.grass),
+                              )
                             else
                               _statusPill(c, '待配置', c.gold),
                           ],

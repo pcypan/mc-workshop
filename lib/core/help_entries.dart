@@ -144,7 +144,7 @@ const List<HelpEntry> kHelpEntries = [
     category: HelpCategory.gettingStarted,
     icon: 'keyboard',
     keywords: ['Ctrl', 'F1', 'Esc'],
-    body: 'Ctrl + 1~9：按左侧菜单顺序快速切换页面。\n'
+    body: 'Ctrl + 1~9：快速切换到 9 个常用页面（固定一组，不是按菜单顺序逐个排列）。\n'
         'Ctrl + K：跳到资源下载页搜索；F1：打开帮助中心；'
         'Esc：先取消输入焦点，若有任务正在运行会一并全部取消。\n'
         '窗口位置与大小会自动记住，下次打开保持上次的布局。',

@@ -721,7 +721,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           ),
           const SizedBox(height: 12),
           Text(
-            '本地皮肤只有自己能看到（单机可见），联机时其他玩家看到的仍是默认皮肤。皮肤版权归原作者，请仅个人使用。',
+            '本地皮肤单机可见；普通启动联机时其他玩家也能看到，但工坊「一键 LAN 联机」会强制用默认皮肤。皮肤版权归原作者，请仅个人使用。',
             style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
           ),
         ],

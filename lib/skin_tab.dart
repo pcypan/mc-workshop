@@ -433,7 +433,8 @@ class SkinTabState extends State<SkinTab> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    '本地皮肤只有自己能看到（单机可见），联机时其他玩家看到的仍是默认皮肤。',
+                    '本地皮肤单机可见；普通启动联机时其他玩家也能看到，'
+                    '但工坊「一键 LAN 联机」会强制用默认皮肤（避免被服务端拒绝）。',
                     style: TextStyle(fontSize: 12, color: c.text, height: 1.5),
                   ),
                 ),

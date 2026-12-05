@@ -5,6 +5,11 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart'
+    show
+        FilteringTextInputFormatter,
+        LengthLimitingTextInputFormatter,
+        TextInputFormatter;
 
 import 'launcher/skin_service.dart' show CharacterGender, CharacterGenderX;
 
@@ -18,6 +23,16 @@ import 'launcher/version_components.dart';
 import 'ui/launcher_common.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
+
+/// 离线用户名的输入限制：1–16 字符，且不含路径 / 控制类非法字符。
+///
+/// 与 UI 提示「离线模式用户名（1–16 字符）」对齐——此前只有提示没有校验，
+/// 超长或带 `\ / : * ? " < > |` 的名字会写进 launcher.json，导致换名后
+/// 存档身份错乱、皮肤同步路径越界。用 inputFormatters 从源头拦住。
+List<TextInputFormatter> offlineUsernameFormatters() => [
+  LengthLimitingTextInputFormatter(16),
+  FilteringTextInputFormatter.deny(RegExp(r'[\\/:*?"<>|\r\n\t]')),
+];
 
 class ComponentManagerDialog extends StatefulWidget {
   const ComponentManagerDialog({
@@ -547,6 +562,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                 '玩家名',
                 TextFormField(
                   initialValue: store.username,
+                  inputFormatters: offlineUsernameFormatters(),
                   decoration: const InputDecoration(
                     isDense: true,
                     hintText: '离线模式用户名（1–16 字符）',

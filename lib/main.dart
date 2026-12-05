@@ -67,8 +67,8 @@ const List<LocalizationsDelegate<dynamic>> kLocDelegates = [
 ];
 const List<Locale> kSupportedLocales = [Locale('zh', 'CN')];
 
-/// 全局快捷键：Ctrl+1~9 依次切到导航前 9 个主入口。
-/// 数组顺序按抽屉分组从上到下排列；值是内部 tab 索引，因此并不连续。
+/// 全局快捷键：Ctrl+1~9 切到 9 个常用页面（固定精选，不是抽屉里的前 9 项）。
+/// 数组顺序与抽屉分组不完全一致；值是内部 tab 索引，因此并不连续。
 const List<int> kShortcutTabs = [9, 11, 3, 10, 15, 16, 17, 7, 8];
 
 /// 抽屉导航的分组定义：迷你栏一个小图标对应一组，点开后抽屉列出该组入口。
