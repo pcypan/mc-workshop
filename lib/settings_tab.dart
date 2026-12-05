@@ -260,6 +260,12 @@ class _SettingsTabState extends State<SettingsTab> {
     widget.onLog(value ? '已开启匿名使用统计' : '已关闭匿名使用统计');
   }
 
+  void _toggleAutoCheckUpdate(bool value) {
+    setState(() => widget.cfg.autoCheckUpdate = value);
+    widget.cfg.saveConfig();
+    widget.onLog(value ? '已开启启动自动检查更新' : '已关闭启动自动检查更新');
+  }
+
   void _refreshSnapshotPlan() {
     try {
       _snapPlan = planSnapshotCleanup(widget.cfg.dataDir);
@@ -1533,9 +1539,25 @@ class _SettingsTabState extends State<SettingsTab> {
         const Divider(height: 20),
         _guideBlock(context),
         const Divider(height: 20),
-        const Text(
-          '检查更新',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        SizedBox(
+          height: 24, // 与原标题行等高，避免推动下方控件（UI 测试对高度敏感）
+          child: Row(
+            children: [
+              const Text(
+                '检查更新',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+              ),
+              const Spacer(),
+              const Text('启动自动检查', style: TextStyle(fontSize: 12)),
+              Transform.scale(
+                scale: 0.8,
+                child: Switch(
+                  value: widget.cfg.autoCheckUpdate,
+                  onChanged: _toggleAutoCheckUpdate,
+                ),
+              ),
+            ],
+          ),
         ),
         const SizedBox(height: 4),
         // version.json 地址不再暴露给用户：内置官方地址开箱即用，

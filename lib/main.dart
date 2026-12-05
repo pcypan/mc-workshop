@@ -17,6 +17,9 @@ import 'core/instance_guard.dart';
 import 'core/easytier_service.dart' show EasyTierController;
 import 'core/modpack_resources.dart' show configureCurseForgeApiKey;
 import 'core/glossary.dart' show kBuiltinEffectiveGlossaryCount;
+import 'core/update_checker.dart' show checkForUpdateWithFallback;
+import 'core/update_prompt.dart' show decideStartupUpdatePrompt;
+import 'update_dialog.dart' show showUpdateDialog;
 import 'core/one_click_flow.dart';
 import 'core/backup/snapshot_manager.dart';
 import 'core/task_registry.dart';
@@ -536,7 +539,60 @@ class _HomePageState extends State<HomePage>
         _warnMsg(w);
       }
       _maybeShowWelcome();
+      _scheduleStartupUpdateCheck();
     });
+  }
+
+  /// 启动后延迟检查更新：不阻塞首屏，网络失败静默（只记运行日志）。
+  ///
+  /// 与首次启动引导错开 3 秒，避免两个弹窗叠在一起。
+  void _scheduleStartupUpdateCheck() {
+    if (!_cfg.autoCheckUpdate) return;
+    _updateCheckTimer?.cancel();
+    _updateCheckTimer = Timer(const Duration(seconds: 3), _checkStartupUpdate);
+  }
+
+  Future<void> _checkStartupUpdate() async {
+    if (!mounted) return;
+    try {
+      final info = await checkForUpdateWithFallback(
+        _cfg.updateUrl,
+        kAppVersionShort,
+      );
+      if (!mounted) return;
+      final decision = decideStartupUpdatePrompt(
+        autoCheckEnabled: _cfg.autoCheckUpdate,
+        currentVersion: kAppVersionShort,
+        ignoredVersion: _cfg.ignoredUpdateVersion,
+        info: info,
+      );
+      if (!decision.shouldPrompt || info == null) {
+        _logMsg('启动更新检查：${decision.reason}');
+        return;
+      }
+      // 首次启动引导还没关时不要叠弹窗；下次启动还会再检查。
+      if (Navigator.of(context).canPop()) {
+        _logMsg('启动更新检查：跳过（已有引导弹窗未关闭）');
+        return;
+      }
+      await showUpdateDialog(
+        context: context,
+        info: info,
+        currentVersion: kAppVersionShort,
+        dataDir: _cfg.dataDir,
+        onLog: _logMsg,
+        onIgnoreVersion: (version) async {
+          _cfg
+            ..ignoredUpdateVersion = version
+            ..saveConfig();
+          _logMsg('已忽略更新提醒：v$version');
+        },
+      );
+    } catch (e) {
+      // 启动期网络失败很常见（离线、公司防火墙、CDN 抖动），静默处理，
+      // 只在运行日志留痕，不弹窗打扰。用户仍可在设置页手动检查。
+      _logMsg('启动更新检查跳过：${e.toString()}');
+    }
   }
 
   Future<void> _maybeShowWelcome() async {
@@ -561,6 +617,7 @@ class _HomePageState extends State<HomePage>
   void dispose() {
     windowManager.removeListener(this);
     _watchdogTimer?.cancel();
+    _updateCheckTimer?.cancel();
     // 退出前把待落盘的窗口状态写入，避免最后一次拖拽丢失。
     _windowSaveTimer?.cancel();
     try {
@@ -631,6 +688,7 @@ class _HomePageState extends State<HomePage>
 
   Timer? _windowSaveTimer;
   Timer? _watchdogTimer;
+  Timer? _updateCheckTimer;
 
   /// 窗口拖拽/缩放会高频触发，防抖 600ms 后再写入配置。
   void _scheduleWindowSave() {

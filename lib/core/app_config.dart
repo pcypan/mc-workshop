@@ -84,6 +84,13 @@ class AppConfig {
   /// 检查更新用的 version.json 地址（内置默认值开箱即用，用户可覆盖）。
   String updateUrl = kDefaultUpdateUrl;
 
+  /// 启动时自动检查更新并弹窗提示（默认开）。网络失败静默，不打扰启动。
+  bool autoCheckUpdate = true;
+
+  /// 用户选择「不再提醒此版本」时记下的版本号；同一版本不再弹窗。
+  /// 出新版本后自动恢复提示。
+  String ignoredUpdateVersion = '';
+
   /// 下载页地址（如夸克分享链接），有更新时可跳转；内置默认 + 用户可覆盖。
   String downloadUrl = kDefaultDownloadUrl;
 
@@ -661,6 +668,8 @@ class AppConfig {
         // 空值回退到内置默认地址，保证开箱即用；用户填过自定义地址则沿用。
         final savedUrl = _str(data, 'updateUrl').trim();
         cfg.updateUrl = savedUrl.isEmpty ? kDefaultUpdateUrl : savedUrl;
+        cfg.autoCheckUpdate = _bool(data, 'autoCheckUpdate', true);
+        cfg.ignoredUpdateVersion = _str(data, 'ignoredUpdateVersion').trim();
         final savedDownload = _str(data, 'downloadUrl').trim();
         cfg.downloadUrl = savedDownload.isEmpty
             ? kDefaultDownloadUrl
@@ -805,6 +814,8 @@ class AppConfig {
         'uiTextScale': uiTextScale,
         'uiCardRadius': uiCardRadius,
         'updateUrl': updateUrl,
+        'autoCheckUpdate': autoCheckUpdate,
+        'ignoredUpdateVersion': ignoredUpdateVersion,
         'downloadUrl': downloadUrl,
         'usageStatsEnabled': usageStatsEnabled,
         'workshopInputDir': workshopInputDir,

@@ -185,6 +185,31 @@ void main() {
     expect(AppConfig.loadFrom(tmp.path).updateUrl, kDefaultUpdateUrl);
   });
 
+  test('autoCheckUpdate / ignoredUpdateVersion 持久化与缺省回退', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    // 默认开、忽略版本为空。
+    expect(cfg.autoCheckUpdate, isTrue);
+    expect(cfg.ignoredUpdateVersion, isEmpty);
+    cfg
+      ..autoCheckUpdate = false
+      ..ignoredUpdateVersion = '1.7.16';
+    cfg.saveConfig();
+    final loaded = AppConfig.loadFrom(tmp.path);
+    expect(loaded.autoCheckUpdate, isFalse);
+    expect(loaded.ignoredUpdateVersion, '1.7.16');
+
+    // 老配置缺字段时回退到默认（开 / 空）。
+    final data = jsonDecode(
+      File(cfg.configPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    data.remove('autoCheckUpdate');
+    data.remove('ignoredUpdateVersion');
+    File(cfg.configPath).writeAsStringSync(jsonEncode(data));
+    final old = AppConfig.loadFrom(tmp.path);
+    expect(old.autoCheckUpdate, isTrue);
+    expect(old.ignoredUpdateVersion, isEmpty);
+  });
+
   test('downloadUrl 自定义值保留、空值回退内置默认', () {
     final cfg = AppConfig(dataDir: tmp.path);
     cfg.downloadUrl = 'https://pan.quark.cn/s/abc123';
