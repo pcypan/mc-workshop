@@ -931,12 +931,14 @@ extension _LauncherUi on LauncherTabState {
                             style: TextStyle(fontSize: 11, color: c.text2),
                           ),
                           const SizedBox(width: 6),
-                          InkWell(
-                            onTap: () => _stopSession(s.id),
-                            child: Icon(
-                              Icons.stop_circle_outlined,
-                              size: 15,
-                              color: c.red,
+                          Tooltip(
+                            message: '结束会话 ${s.id}（未保存的进度会丢失）',
+                            child: smallBtn(
+                              context,
+                              label: '关闭',
+                              icon: Icons.stop_circle_outlined,
+                              danger: true,
+                              onTap: () => _stopSession(s.id),
                             ),
                           ),
                         ],

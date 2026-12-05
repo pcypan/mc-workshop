@@ -68,9 +68,73 @@ class GameRunner {
   GamePhase _phase = GamePhase.idle;
   DateTime? _startedAt;
   bool _stopping = false;
+  // 用户点了停止，但进程可能还没创建（准备资源 / Process.start 期间）。
+  // 这个标志让停止请求「排队」，launch() 在拿到进程前后都会检查它。
+  bool _stopRequested = false;
   bool _menuLogged = false;
 
   static const int _maxLines = 4000;
+
+  /// 进程启动钩子。默认走真实 Process.start；测试可注入假实现，
+  /// 验证「停止请求在准备阶段/启动竞态下也能取消会话」。
+  final Future<Process> Function(
+    String executable,
+    List<String> arguments, {
+    required String workingDirectory,
+    required Map<String, String> environment,
+  }) _startProcess;
+
+  /// 进程终止钩子。默认走 taskkill / kill；测试注入假实现避免误杀进程。
+  /// 返回是否真的由我们结束了进程（用于判定 stoppedByUser）。
+  final Future<bool> Function(Process p) _terminateProcess;
+
+  GameRunner({
+    Future<Process> Function(
+      String executable,
+      List<String> arguments, {
+      required String workingDirectory,
+      required Map<String, String> environment,
+    })?
+    startProcess,
+    Future<bool> Function(Process p)? terminateProcess,
+  })  : _startProcess = startProcess ?? _defaultStartProcess,
+        _terminateProcess = terminateProcess ?? _defaultTerminateProcess;
+
+  static Future<Process> _defaultStartProcess(
+    String executable,
+    List<String> arguments, {
+    required String workingDirectory,
+    required Map<String, String> environment,
+  }) =>
+      Process.start(
+        executable,
+        arguments,
+        workingDirectory: workingDirectory,
+        runInShell: false,
+        environment: environment,
+      );
+
+  static Future<bool> _defaultTerminateProcess(Process p) async {
+    var killed = false;
+    try {
+      if (Platform.isWindows) {
+        final r = await Process.run(
+          'taskkill',
+          ['/PID', '${p.pid}', '/T', '/F'],
+        );
+        // 进程已经自行退出时 taskkill 会失败。此时不能标记「用户停止」，
+        // 否则恰好发生在点击停止前的真实崩溃会被吞掉诊断。
+        killed = r.exitCode == 0;
+      } else {
+        killed = p.kill(ProcessSignal.sigterm);
+      }
+    } catch (_) {
+      try {
+        killed = p.kill();
+      } catch (_) {}
+    }
+    return killed;
+  }
 
   GamePhase get phase => _phase;
   bool get running => _process != null;
@@ -102,6 +166,8 @@ class GameRunner {
     if (running) throw StateError('游戏已在运行');
     if (plan.javaPath.isEmpty) throw StateError('未指定 Java 运行时');
     _stopping = false;
+    // 新一次启动：清掉上一轮残留的停止请求，否则会被误取消。
+    _stopRequested = false;
     _menuLogged = false;
     _startedAt = DateTime.now();
     _setPhase(GamePhase.preparing);
@@ -110,6 +176,21 @@ class GameRunner {
     final (_, nativeErrors) = await extractNatives(plan);
     for (final e in nativeErrors) {
       _emit('[启动器] $e');
+    }
+
+    // 准备资源耗时较长，用户可能已经在此时点了关闭：别再启动进程。
+    if (_stopRequested) {
+      _setPhase(GamePhase.exited);
+      onPhase?.call(_phase);
+      _emit('[启动器] 启动已取消（用户关闭会话）');
+      return GameResult(
+        exitCode: 0,
+        duration: DateTime.now().difference(_startedAt ?? DateTime.now()),
+        crashed: false,
+        stoppedByUser: true,
+        crashReportPath: null,
+        tail: lines.join('\n'),
+      );
     }
 
     _setPhase(GamePhase.starting);
@@ -122,11 +203,10 @@ class GameRunner {
     final args = plan.commandLine.sublist(1);
     final Process p;
     try {
-      p = await Process.start(
+      p = await _startProcess(
         plan.javaPath,
         args,
         workingDirectory: plan.workingDir,
-        runInShell: false,
         environment: ({
           ...Platform.environment,
         }..remove('JAVA_TOOL_OPTIONS')
@@ -153,6 +233,14 @@ class GameRunner {
         .transform(const Utf8Decoder(allowMalformed: true))
         .transform(const LineSplitter())
         .listen(_onStdoutLine);
+
+    // 竞态：用户在 Process.start() 等待期间点了关闭。此时 _process 原本为
+    // null，stop() 只记下请求就返回了；进程刚起来必须立刻杀掉，否则会话
+    // 会出现「点了关闭却反而开起来」。
+    if (_stopRequested) {
+      _emit('[启动器] 启动已取消（用户关闭会话），正在结束刚启动的进程');
+      await _killCurrentProcess();
+    }
 
     final code = await p.exitCode;
     await phaseSub.cancel();
@@ -203,27 +291,19 @@ class GameRunner {
   }
 
   /// 停止游戏：优先走 taskkill 结束进程树（Windows 上 java 会派生子进程）。
+  ///
+  /// 进程可能还没创建（准备资源 / Process.start 之间），这时先记下请求：
+  /// [launch] 在启动前和拿到进程后都会检查 [_stopRequested]，不会漏掉。
   Future<void> stop() async {
+    _stopRequested = true;
+    await _killCurrentProcess();
+  }
+
+  /// 结束当前进程并等它真正退出。stop() 与「启动竞态取消」共用。
+  Future<void> _killCurrentProcess() async {
     final p = _process;
     if (p == null) return;
-    var killed = false;
-    try {
-      if (Platform.isWindows) {
-        final r = await Process.run(
-          'taskkill',
-          ['/PID', '${p.pid}', '/T', '/F'],
-        );
-        // 进程已经自行退出时 taskkill 会失败。此时不能标记「用户停止」，
-        // 否则恰好发生在点击停止前的真实崩溃会被吞掉诊断。
-        killed = r.exitCode == 0;
-      } else {
-        killed = p.kill(ProcessSignal.sigterm);
-      }
-    } catch (_) {
-      try {
-        killed = p.kill();
-      } catch (_) {}
-    }
+    final killed = await _terminateProcess(p);
     if (killed) _stopping = true;
     // 等到进程确实退出再返回，调用方 stop() 后立刻 launch() 不会撞上
     // 「游戏已在运行」的状态检查。
