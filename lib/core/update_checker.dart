@@ -231,7 +231,7 @@ Future<UpdateInfo?> checkForUpdateWithFallback(
   String currentVersion, {
   List<String> fallbacks = kFallbackUpdateUrls,
   Duration timeout = const Duration(seconds: 20),
-  Future<String> Function(String url, Duration timeout)? fetch,
+  Future<String> Function(String url, {Duration timeout})? fetch,
 }) async {
   final getter = fetch ?? fetchVersionJson;
   final urls = <String>[primaryUrl, ...fallbacks];
@@ -239,7 +239,7 @@ Future<UpdateInfo?> checkForUpdateWithFallback(
   for (final url in urls) {
     if (url.trim().isEmpty) continue;
     try {
-      final body = await getter(url, timeout);
+      final body = await getter(url, timeout: timeout);
       final info = UpdateInfo.tryParse(body);
       if (info == null) {
         throw const FormatException('version.json 格式不对（缺 version 字段）');

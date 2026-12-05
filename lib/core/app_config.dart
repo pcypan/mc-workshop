@@ -19,7 +19,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.15';
+const String kAppVersionShort = '1.7.16';
 
 class AppConfig {
   final String dataDir;

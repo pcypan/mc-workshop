@@ -3,7 +3,7 @@
 ; 注意: 只包含中文语言（本机无 English.isl）
 
 #define MyAppName "MC 模组工坊"
-#define MyAppVersion "1.7.15"
+#define MyAppVersion "1.7.16"
 #define MyAppPublisher "MC 模组工坊"
 #define MyAppExeName "mc_localizer_flutter.exe"
 ; 合法 GUID（豆包 C2：旧值含非 hex 字符且末段 13 位，无法被系统识别）

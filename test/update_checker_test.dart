@@ -226,7 +226,7 @@ void main() {
         'https://primary/version.json',
         '1.0.0',
         fallbacks: const ['https://backup/version.json'],
-        fetch: (url, timeout) async {
+        fetch: (url, {Duration timeout = const Duration(seconds: 20)}) async {
           called.add(url);
           if (url.contains('primary')) throw StateError('primary down');
           return '{"version":"1.1.0"}';
@@ -246,7 +246,7 @@ void main() {
         'https://primary/version.json',
         '1.0.0',
         fallbacks: const ['https://backup/version.json'],
-        fetch: (url, timeout) async {
+        fetch: (url, {Duration timeout = const Duration(seconds: 20)}) async {
           called.add(url);
           return '{"version":"1.0.0"}';
         },
@@ -261,7 +261,7 @@ void main() {
           'https://a/version.json',
           '1.0.0',
           fallbacks: const ['https://b/version.json'],
-          fetch: (url, timeout) async => throw StateError('down'),
+          fetch: (url, {Duration timeout = const Duration(seconds: 20)}) async => throw StateError('down'),
         );
         fail('应当抛出异常');
       } catch (e) {
@@ -269,6 +269,31 @@ void main() {
         expect(e.toString(), contains('https://a/version.json'));
         expect(e.toString(), contains('https://b/version.json'));
       }
+    });
+
+    test('不注入 fetch 时走默认 fetchVersionJson，不再参数签名错配', () async {
+      // 线上「检查升级」正是这条路径。此前 fetch 声明为位置参数
+      // Function(String, Duration)，而 fetchVersionJson 是命名参数
+      // {Duration timeout}，默认调用必然 NoSuchMethodError。
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() async {
+        await server.close(force: true);
+      });
+      server.listen((req) async {
+        req.response
+          ..headers.contentType = ContentType.json
+          ..write('{"version":"9.9.9"}');
+        await req.response.close();
+      });
+
+      final url = 'http://127.0.0.1:${server.port}/version.json';
+      final info = await checkForUpdateWithFallback(
+        url,
+        '1.0.0',
+        fallbacks: const [],
+      );
+      expect(info, isNotNull);
+      expect(info!.version, '9.9.9');
     });
   });
 
