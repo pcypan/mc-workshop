@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 模组工坊 · 启动 · 汉化 · 皮肤，一个窗口搞定</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.7.12 检查更新发现新版后自动下载安装，更新源主备自动回退。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏与 Java、下载 Mod/整合包、汉化模组与任务书，v1.7.15 检查更新发现新版后自动下载安装，更新源主备自动回退。">
 <meta name="theme-color" content="#1c2419">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -18,7 +18,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 模组工坊</span>
-      <span class="ver">v1.7.12</span>
+      <span class="ver">v1.7.15</span>
     </a>
     <nav aria-label="主导航">
       <a href="#features">能做什么</a>
@@ -38,7 +38,7 @@
         <h1>把游戏、汉化、皮肤<br>收进<span class="mark">同一个窗口</span></h1>
         <p class="lede">找 Mod、装整合包、翻中文、进游戏验证，现在还能挑皮肤、把图片做成自己的皮肤。从下载到开玩，不用在四五个工具之间来回切。</p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.7.12</a>
+          <a class="btn btn-solid" href="#download">下载 v1.7.15</a>
           <a class="btn btn-line" href="#features">看看它能做什么</a>
         </div>
         <p class="hero-foot">Windows 10 / 11 x64 · 安装版与免安装便携版可选 · 内置更新检查</p>
@@ -48,7 +48,7 @@
           <div class="window-bar">
             <span class="dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="window-title">皮肤管理</span>
-            <span class="window-tag">v1.7.12</span>
+            <span class="window-tag">v1.7.15</span>
           </div>
           <img src="assets/screenshot-skin-v163.png" alt="皮肤管理界面：当前皮肤、皮肤库、内置皮肤，每张卡片显示穿着小人的正反面预览">
         </div>
@@ -159,15 +159,15 @@
   <section id="download" class="section download-section">
     <div class="wrap download-inner">
       <div class="download-copy">
-        <h2>下载 v1.7.12</h2>
+        <h2>下载 v1.7.15</h2>
         <p class="section-sub">两个文件都在同一个夸克分享页里，按需选一个：</p>
         <ul class="file-list">
-          <li><span class="file-kind">安装版</span><code>MCWorkshop_Setup_v1.7.12.exe</code></li>
-          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.7.12.zip</code><small>解压即用，配置随文件夹走</small></li>
+          <li><span class="file-kind">安装版</span><code>MCWorkshop_Setup_v1.7.15.exe</code></li>
+          <li><span class="file-kind">便携版</span><code>MC模组工坊_便携版_v1.7.15.zip</code><small>解压即用，配置随文件夹走</small></li>
         </ul>
         <div class="hash">
           <span>安装包 SHA256</span>
-          <code id="sha">35b0a5c271221f1fcf617b41f1eac36af32f259c56c831655f1f62875f726934</code>
+          <code id="sha">a06fae73471e43bbd885cf69df9defa7982ef62cc682f1ce4a33e307a22bb57f</code>
           <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
         </div>
         <div class="trust-note">
@@ -182,7 +182,7 @@
       </div>
       <div class="download-actions">
         <a class="btn btn-solid large" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘下载</a>
-        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.12" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
+        <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.15" target="_blank" rel="noopener">GitHub Release 说明与校验值</a>
         <p>打开软件后会自动检查更新，后续新版本会在启动时提示。</p>
       </div>
     </div>
@@ -196,16 +196,16 @@
       </div>
       <div class="logs">
         <article class="log">
-          <div class="log-v">v1.7.12 <span>2026-12-04</span></div>
-          <p>修复未装 Npcap 的用户机器联机启动崩溃：EasyTier core 2.6.4 的 PE 导入表实际依赖 Packet.dll，进程一启动就要加载；此前被误判为多余文件从组件包删除，只有装了 Npcap 的机器能靠系统目录兜底启动，普通用户机器启动 core 直接弹「找不到 packet.dll」，联机完全不可用。现在 Packet.dll 随安装包与便携版分发并纳入哈希校验，无需用户另装任何驱动。全量 2034 项测试通过。</p>
+          <div class="log-v">v1.7.15 <span>2026-12-05</span></div>
+          <p>联机稳定性与全面安全复查：退出应用时清理提权 EasyTier core（原来关掉应用后仍在后台占端口，下次建房会连到旧房间）；停止时按真实 PID 定点杀，不再误杀机器上所有 EasyTier。修复空房间误显示成员与 /24 地址兜底遗漏；全新安装的依赖库/资源对象真正走 SHA1 校验；补全与启动的 features 口径统一；恢复版本 json 前真备份当前内容；version.json 派生路径防穿越；离线用户名在存储层清洗；完整包嵌套目录排除与 15 处文案对齐。全量 2050 项测试通过。</p>
         </article>
         <article class="log">
-          <div class="log-v">v1.7.11 <span>2026-12-04</span></div>
-          <p>修复联机「能看到 LAN 房间、点进去却连不上房主」：EasyTier 2.6.4 输出的虚拟 IP 带 /24 掩码后缀（如 10.126.126.2/24），被原样拼进连接地址，连本机 TCP 代理与联机中心都把带掩码的非法地址当目标；多人列表能看到房间是因为 LAN 广播照常发送，但点进去后连接链路失败。现在在 node / peer 解析源头统一剥掉掩码，手工输入或旧缓存地址另有兜底。同时补齐工坊 mp 联机命令与陶瓦 harness 两套测试工具，修正 DHCP 分配 IP 晚于 RPC 就绪的时序误判与自身节点计数。全量 2032 项测试通过。</p>
+          <div class="log-v">v1.7.14 <span>2026-12-04</span></div>
+          <p>修复联机页空房间也误显示「成员已进房间」：peer 列表必带本机与公共服务器，旧逻辑把它们当成好友。现在用 cost=Local 与本机虚拟 IP 双重判据识别自身并排除公共节点，只有真正的好友加入才提示。</p>
         </article>
         <article class="log">
-          <div class="log-v">v1.7.10 <span>2026-12-04</span></div>
-          <p>联机三处根因修复。一是中文安装路径下拿不到虚拟 IP：EasyTier 建虚拟网卡要提权，装在含中文的路径下 core 会 1~5 秒无声退出，界面看着「房间进行中」却没有 IP。现在数据目录含非 ASCII 时组件自动改到本机应用数据目录运行，旧组件自动迁移不用重下，安装路径是纯英文则完全不动。二是启动不再假装成功：以前只确认进程创建成功，core 随后崩掉界面会一直停在「获取中」；现在启动后主动等 RPC 应答，连不上立刻带日志说明是网卡、杀软还是端口问题。三是退出房间真的退出：core 是提权进程，普通权限杀不掉，以前显示已退出但 core 还占着 11010 端口，下次建房会端口冲突或两个实例打架，现在改提权结束并等它真正退出。全量 2028 项测试通过。</p>
+          <div class="log-v">v1.7.13 <span>2026-12-04</span></div>
+          <p>修复联机「能看到房间却进不去房主世界」：EasyTier 节点名误用 -m（--instance-name），真正设置主机名的是 --hostname，导致房主的联机中心标识没写进 hostname、房客发现不到。改用 --hostname 后恢复正常。全量 2035 项测试通过。</p>
         </article>
       </div>
     </div>
@@ -232,7 +232,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 模组工坊</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.7.12</p>
+    <p>免费非商业工具 · Windows x64 · v1.7.15</p>
   </div>
 </footer>
 <script>
