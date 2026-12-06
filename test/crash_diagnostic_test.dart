@@ -27,7 +27,7 @@ java.lang.OutOfMemoryError: Java heap space
         javaMajor: 21,
         maxMemoryMb: 4096,
       );
-      expect(text, contains('MC 模组工坊 · 崩溃诊断信息'));
+      expect(text, contains('MC 汉化启动器 · 崩溃诊断信息'));
       expect(text, contains('时间: 2026-11-19 18:00:00'));
       expect(text, contains('启动器版本: v1.2'));
       expect(text, contains('游戏版本: 1.21.1'));

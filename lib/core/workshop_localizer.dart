@@ -438,7 +438,7 @@ int workshopPackFormatForVersion(String version) {
 
 String defaultWorkshopPackName(String dataDir) =>
     '$dataDir${Platform.pathSeparator}workshop${Platform.pathSeparator}'
-    'MC模组工坊汉化包.zip';
+    'MC汉化启动器汉化包.zip';
 
 /// 导出标准汉化资源包 zip。
 ///
@@ -447,8 +447,8 @@ Future<WorkshopExportResult> exportWorkshopResourcePack(
   List<WorkshopEntry> entries,
   String outputPath, {
   required int packFormat,
-  String packName = 'MC 模组工坊汉化包',
-  String description = '由 MC 模组工坊 · 汉化工坊生成',
+  String packName = 'MC 汉化启动器汉化包',
+  String description = '由 MC 汉化启动器 · 汉化工坊生成',
 
   /// 附加资源包条目（entryName → 字节），例如 Patchouli 手册的 zh_cn JSON。
   /// 与语言文件共用同一 zip，且同样参与路径冲突去重。

@@ -390,7 +390,7 @@ class WorkshopTabState extends State<WorkshopTab> {
       dialogTitle: '选择资源包导出目录',
     );
     if (dir == null || !mounted) return;
-    setState(() => _outCtl.text = '$dir${Platform.pathSeparator}MC模组工坊汉化包.zip');
+    setState(() => _outCtl.text = '$dir${Platform.pathSeparator}MC汉化启动器汉化包.zip');
     _persist();
   }
 

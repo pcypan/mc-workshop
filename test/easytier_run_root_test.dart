@@ -56,7 +56,7 @@ void main() {
     test('数据目录含中文时才换到 ASCII 路径', () {
       const env = {'LOCALAPPDATA': r'C:\Users\asus\AppData\Local'};
       expect(
-        easyTierRunRoot(dataDir: 'D:\\MC 模组工坊\\userdata', env: env),
+        easyTierRunRoot(dataDir: 'D:\\MC 汉化启动器\\userdata', env: env),
         r'C:\Users\asus\AppData\Local\MCWorkshop',
       );
     });

@@ -203,14 +203,14 @@ DiagnosticBundleResult buildDiagnosticBundle(
         '${cfg.dataDir}${Platform.pathSeparator}diagnostics';
     Directory(outDir).createSync(recursive: true);
     final path = '$outDir${Platform.pathSeparator}'
-        'MC模组工坊_诊断包_$stamp.zip';
+        'MC汉化启动器_诊断包_$stamp.zip';
 
     final mcDir = options.minecraftDir ?? _readMinecraftDir(cfg.dataDir);
     final archive = Archive();
     _addText(
       archive,
       'README.txt',
-      'MC 模组工坊 · 诊断包\n'
+      'MC 汉化启动器 · 诊断包\n'
       '========================\n'
       '生成时间: $stamp\n'
       '本包用于反馈问题时提供给开发者。\n'

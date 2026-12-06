@@ -86,7 +86,7 @@ void main() {
     );
     expect(result.ok, isTrue, reason: result.message);
     expect(File(result.path).existsSync(), isTrue);
-    expect(result.path, contains('MC模组工坊_诊断包_20260102_030405.zip'));
+    expect(result.path, contains('MC汉化启动器_诊断包_20260102_030405.zip'));
 
     final archive = ZipDecoder().decodeBytes(File(result.path).readAsBytesSync());
     final names = archive.files.map((f) => f.name).toList();

@@ -301,7 +301,7 @@ String signTextures(String value) {
 /// 构造 API root 元数据 JSON（prefetched 与 GET / 共用）。
 String buildApiRootMetadata() => jsonEncode({
       'meta': {
-        'serverName': 'MC 模组工坊',
+        'serverName': 'MC 汉化启动器',
         'implementationName': 'MCWorkshopOfflineSkin',
         'implementationVersion': '1.0',
         'feature': {'non_email_login': true},

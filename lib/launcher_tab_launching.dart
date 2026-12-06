@@ -87,7 +87,7 @@ extension _LauncherLaunching on LauncherTabState {
     // 添加失败时联机页会回退（不传 forwardPort），这里自动落到内置代理。
     final viaEasyTier = forwardPort != null;
     final announcer = LanWorldAnnouncer(
-      motd: 'MC模组工坊 · 房主世界',
+      motd: 'MC汉化启动器 · 房主世界',
       targetHost: parsed.host,
       targetPort: parsed.port,
       useBuiltInProxy: !viaEasyTier,
@@ -105,7 +105,7 @@ extension _LauncherLaunching on LauncherTabState {
       widget.onLog(viaEasyTier
           ? 'LAN 广播已启用：EasyTier 映射本机 $localPort → 房主 $address'
           : 'LAN 广播代理已启动：本机 $localPort → 房主 $address');
-      widget.onLog('多人列表点「MC模组工坊 · 房主世界」加入');
+      widget.onLog('多人列表点「MC汉化启动器 · 房主世界」加入');
     } catch (e) {
       widget.onWarn('LAN 广播代理启动失败：$e');
       // start 成功后 onStop 才生效；start 本身失败时需在这里兜底清理映射。

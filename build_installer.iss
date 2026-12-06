@@ -1,12 +1,13 @@
-; MC 模组工坊 - Inno Setup 打包脚本
+﻿; MC 汉化启动器 - Inno Setup 打包脚本
 ; 用法: ISCC.exe build_installer.iss
 ; 注意: 只包含中文语言（本机无 English.isl）
 
-#define MyAppName "MC 模组工坊"
-#define MyAppVersion "1.7.26"
-#define MyAppPublisher "MC 模组工坊"
+#define MyAppName "MC 汉化启动器"
+#define MyAppVersion "1.7.27"
+#define MyAppPublisher "MC 汉化启动器"
 #define MyAppExeName "mc_localizer_flutter.exe"
 ; 合法 GUID（豆包 C2：旧值含非 hex 字符且末段 13 位，无法被系统识别）
+; AppId 保持不变：升级安装沿用同一卸载标识，不产生重复条目。
 #define MyAppId "8E7C1B4A-2F5D-4A6B-9C3E-1B2C3D4E5F6A"
 
 [Setup]
@@ -18,7 +19,10 @@ AppPublisher={#MyAppPublisher}
 AppVerName={#MyAppName} {#MyAppVersion}
 UninstallDisplayName={#MyAppName}
 ; 免管理员安装：默认装到用户目录，不触发 UAC（豆包 C2）
-DefaultDirName={localappdata}\{#MyAppName}
+; 安装目录固定用纯英文品牌名 MCWorkshop（产品更名「MC 汉化启动器」），
+; 避免中文安装路径在 Java/启动脚本/驱动层面的兼容性隐患。
+; 老用户覆盖安装时 Inno 会沿用注册表里记录的旧目录（UsePreviousAppDir），不受影响。
+DefaultDirName={localappdata}\MCWorkshop
 PrivilegesRequired=lowest
 ; 仅 x64 架构（豆包 C2）
 ArchitecturesAllowed=x64compatible
@@ -83,3 +87,47 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// 路径体检：安装目录含中文/空格/特殊字符时给予提醒（可继续，不强阻）。
+// 中文路径在游戏链路里偶发兼容性问题（Java 参数、启动脚本、驱动安装等）。
+function PathNeedsAttention(const P: String): Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  for I := 1 to Length(P) do
+    if (Ord(P[I]) > 127) or (P[I] = ' ') or (P[I] = #9) then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := True;
+  if CurPageID = wpSelectDir then
+  begin
+    if PathNeedsAttention(WizardDirValue) then
+    begin
+      if MsgBox(
+        '检测到安装路径包含中文、空格或其他特殊字符：' + #13#10#13#10 +
+        WizardDirValue + #13#10#13#10 +
+        '建议使用纯英文、不含空格的安装路径。含中文/空格的路径可能导致游戏启动脚本、' +
+        'Java 参数或联机组件出现兼容性问题。' + #13#10#13#10 +
+        '仍要继续安装到该路径吗？',
+        mbConfirmation, MB_YESNO) = IDNO then
+        Result := False;
+    end;
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if CurPageID = wpFinished then
+    WizardForm.FinishedLabel.Caption :=
+      WizardForm.FinishedLabel.Caption + #13#10#13#10 +
+      '提醒：游戏实例与整合包也请安装到纯英文路径（不含中文、空格与特殊字符），' +
+      '以免影响启动、汉化安装与联机功能。';
+end;

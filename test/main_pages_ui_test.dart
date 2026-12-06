@@ -105,7 +105,7 @@ void main() {
         isTrue,
       );
       // 速赢项 2/3：关于区块（品牌 + 一站式 + 持续维护信号 + 更新日志）
-      expect(find.text('MC 模组工坊'), findsWidgets);
+      expect(find.text('MC 汉化启动器'), findsWidgets);
       expect(find.textContaining('一站式').evaluate().isNotEmpty, isTrue);
       expect(find.textContaining('最后更新').evaluate().isNotEmpty, isTrue);
       expect(find.text('更新日志'), findsOneWidget);

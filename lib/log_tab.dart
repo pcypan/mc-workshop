@@ -94,7 +94,7 @@ class _LogTabState extends State<LogTab> {
     try {
       final dest = await FilePicker.platform.saveFile(
         dialogTitle: '导出运行日志',
-        fileName: 'MC模组工坊_运行日志.txt',
+        fileName: 'MC汉化启动器_运行日志.txt',
       );
       if (dest == null) return;
       final f = File(dest);

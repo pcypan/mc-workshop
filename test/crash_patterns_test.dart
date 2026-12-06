@@ -74,7 +74,7 @@ void main() {
     const launcherEcho =
         '[启动器] Java: C:\\Program Files\\Java\\jdk-17\\bin\\java.exe\n'
         '[启动器] 主类: cpw.mods.bootstraplauncher.BootstrapLauncher\n'
-        '[启动器] 游戏目录: D:\\MC\\MC模组工坊\\.minecraft\\installed\\受害者';
+        '[启动器] 游戏目录: D:\\MC\\MC汉化启动器\\.minecraft\\installed\\受害者';
     const jpmsLine =
         'Exception in thread "main" java.lang.module.ResolutionException: '
         'Module minecraft contains package net.minecraft.client, '

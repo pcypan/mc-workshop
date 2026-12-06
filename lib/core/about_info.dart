@@ -9,7 +9,7 @@ const String kCommunityCredits =
     '词条来自 CFPAOrg/Minecraft-Mod-Language-Package，采用 CC BY-NC-SA 4.0 协议，'
     '按相同方式共享；本软件为免费非商业工具。鸣谢 CFPA 全体译者与贡献者。';
 
-const String kAppName = 'MC 模组工坊';
+const String kAppName = 'MC 汉化启动器';
 const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
 const String kAppPositioning = '一个窗口，从装游戏到汉化好直接开玩';
 
@@ -40,7 +40,7 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
-    version: '1.7.26',
+    version: '1.7.27',
     date: '2026-12-06',
     notes:
         '修复一键汉化后的 CF 格式整合包在第三方启动器里「汉化全丢」的问题。'

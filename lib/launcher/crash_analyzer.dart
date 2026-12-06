@@ -513,7 +513,7 @@ String buildDiagnosticReport(
   List<String> recentLog = const [],
 }) {
   final b = StringBuffer()
-    ..writeln('===== MC 模组工坊 · 崩溃诊断信息 =====');
+    ..writeln('===== MC 汉化启动器 · 崩溃诊断信息 =====');
   if (timestamp.isNotEmpty) b.writeln('时间: $timestamp');
   b
     ..writeln('启动器版本: ${appVersion.isEmpty ? '未知' : 'v$appVersion'}')

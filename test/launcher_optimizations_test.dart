@@ -286,10 +286,10 @@ void main() {
       final fp = buildFingerprint(
         null,
         a.path,
-        launcherName: 'MC模组工坊',
+        launcherName: 'MC汉化启动器',
         launcherVersion: '1.7.6',
       );
-      expect(fp.shareText, contains('MC模组工坊 v1.7.6'));
+      expect(fp.shareText, contains('MC汉化启动器 v1.7.6'));
     });
 
     test('清单解析容忍列表前缀、路径与序号', () {

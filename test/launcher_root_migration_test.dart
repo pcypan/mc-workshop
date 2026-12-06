@@ -97,7 +97,7 @@ void main() {
   });
 
   testWidgets('广播：安装目录本身也算标准游戏根，与隔离判定同口径', (tester) async {
-    // isMinecraftRoot 以前只看目录名，安装目录（比如 D:\\MC 模组工坊）
+    // isMinecraftRoot 以前只看目录名，安装目录（比如 D:\\MC 汉化启动器）
     // 会被当成自包含整合包根：界面标「共享」、启动却按隔离走。
     final install = Directory.systemTemp.createTempSync('install_root');
     addTearDown(() {

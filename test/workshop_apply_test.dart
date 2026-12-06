@@ -13,7 +13,7 @@ String _instance(String name) {
   return dir.path;
 }
 
-File _pack([String name = 'MC模组工坊汉化包.zip', List<int>? bytes]) {
+File _pack([String name = 'MC汉化启动器汉化包.zip', List<int>? bytes]) {
   final f = File('${tmp.path}$sep$name')
     ..writeAsBytesSync(bytes ?? const [1, 2, 3, 4]);
   return f;

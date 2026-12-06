@@ -174,7 +174,7 @@ void main() async {
     minimumSize: Size(960, 640),
     center: true,
     backgroundColor: Colors.transparent,
-    title: 'MC 模组工坊',
+    title: 'MC 汉化启动器',
     titleBarStyle: TitleBarStyle.hidden,
   );
   await windowManager.waitUntilReadyToShow(windowOptions, () async {
@@ -316,7 +316,7 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
       _ => ThemeMode.system,
     };
     return MaterialApp(
-      title: 'MC 模组工坊',
+      title: 'MC 汉化启动器',
       debugShowCheckedModeBanner: false,
       locale: const Locale('zh', 'CN'),
       localizationsDelegates: kLocDelegates,
@@ -1094,7 +1094,7 @@ class _HomePageState extends State<HomePage>
                   const McBrandMark(),
                   const SizedBox(width: 9),
                   Text(
-                    'MC 模组工坊',
+                    'MC 汉化启动器',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -1450,7 +1450,7 @@ class _HomePageState extends State<HomePage>
       c: McColors.of(context),
       mcDir: mcDir,
       modsDir: modsDir,
-      // 资源获取页：默认下载到 MC 模组工坊安装路径下对应子目录。
+      // 资源获取页：默认下载到 MC 汉化启动器安装路径下对应子目录。
       downloadScope: 'resource',
       // Mod 下载跟随当前实例的版本/加载器，其余分类留空不筛选。
       gameVersion: kind == CenterKind.mod ? (instance?.mcVersion ?? '') : '',

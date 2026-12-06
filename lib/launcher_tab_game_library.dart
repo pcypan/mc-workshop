@@ -1477,13 +1477,13 @@ extension _LauncherGameLibrary on LauncherTabState {
             name: versionFolderName(e),
             includeSaves: includeSaves,
             readmeText:
-                'MC 模组工坊 · 完整整合包（解压即玩）\n'
+                'MC 汉化启动器 · 完整整合包（解压即玩）\n'
                 '================================\n'
                 '实例：${versionFolderName(e)}\n'
                 'Minecraft ${e.mcVersion} · ${e.loader}\n\n'
                 '使用方法：\n'
                 '1. 把整个压缩包解压到任意目录（路径建议不含特殊符号）。\n'
-                '2. 用 PCL / HMCL / MC 模组工坊，把「游戏目录」指向解压出来的文件夹。\n'
+                '2. 用 PCL / HMCL / MC 汉化启动器，把「游戏目录」指向解压出来的文件夹。\n'
                 '3. 直接启动即可，Mod 与配置都已就位。\n\n'
                 '说明：已自动排除日志、崩溃报告、截图、账号凭据与启动器私有配置。\n'
                 '${includeSaves ? '已包含存档（saves）。' : '未包含存档（saves）。'}',

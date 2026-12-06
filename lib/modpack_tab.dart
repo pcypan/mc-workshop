@@ -292,7 +292,7 @@ class _ModpackTabState extends State<ModpackTab> {
   @override
   void initState() {
     super.initState();
-    // 整合包默认安装到 MC 模组工坊安装路径下；玩家可自行改成任意目录。
+    // 整合包默认安装到 MC 汉化启动器安装路径下；玩家可自行改成任意目录。
     _mcDir = widget.cfg.modpackInstallRoot();
     _mcCtl.text = _mcDir;
     // 首次懒加载时若已带入路径，等首帧后再识别，避免 initState 里 setState。
@@ -525,7 +525,7 @@ class _ModpackTabState extends State<ModpackTab> {
     _refreshResources();
   }
 
-  /// 恢复为默认安装路径（MC 模组工坊安装路径/.minecraft/versions，可在设置页改）。
+  /// 恢复为默认安装路径（MC 汉化启动器安装路径/.minecraft/versions，可在设置页改）。
   void _useDefaultDir() {
     setState(() {
       _mcDir = widget.cfg.modpackInstallRoot();
@@ -1748,7 +1748,7 @@ class _ModpackTabState extends State<ModpackTab> {
       mode: ModpackExportMode.modrinth,
       includeConfig: _includeConfig,
       hosted: hosted,
-      description: '由 MC 模组工坊导出的 Modrinth 整合包',
+      description: '由 MC 汉化启动器导出的 Modrinth 整合包',
     ));
     if (mounted) setState(() => _sharingBusy = false);
     if (res.ok) {
@@ -1770,7 +1770,7 @@ class _ModpackTabState extends State<ModpackTab> {
     if (path == null || path.isEmpty) return;
     final manifest = readShareManifest(path);
     if (manifest == null) {
-      widget.onWarn('这个文件不是「MC 模组工坊」导出的分享包，无法增量对比');
+      widget.onWarn('这个文件不是「MC 汉化启动器」导出的分享包，无法增量对比');
       return;
     }
     final modsDir = '$_mcDir${Platform.pathSeparator}mods';

@@ -19,7 +19,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.26';
+const String kAppVersionShort = '1.7.27';
 
 class AppConfig {
   final String dataDir;
@@ -168,10 +168,10 @@ class AppConfig {
   /// 游戏中心下载根目录：留空时按「该游戏版本目录」推导（版本隔离优先）。
   String gameCenterDownloadDir = '';
 
-  /// 资源获取页下载根目录：留空时为 `<MC模组工坊安装路径>/downloads`。
+  /// 资源获取页下载根目录：留空时为 `<MC汉化启动器安装路径>/downloads`。
   String resourceDownloadDir = '';
 
-  /// 整合包安装根目录：留空时为 `<MC模组工坊安装路径>/.minecraft/versions`。
+  /// 整合包安装根目录：留空时为 `<MC汉化启动器安装路径>/.minecraft/versions`。
   /// 与 PCL 一致，整合包和原版共用同一个游戏根，按 versions/<包名> 隔离。
   String modpackInstallDir = '';
 
@@ -290,11 +290,11 @@ class AppConfig {
   ///
   /// path_provider_windows 的 `getApplicationSupportDirectory()` 会按 exe 的
   /// VersionInfo 里 **CompanyName\ProductName** 拼目录；Runner.rc 修好中文
-  /// 版本资源后，目录会从 `com.example\mc_localizer_flutter` 变成
-  /// `MC 模组工坊\MC 模组工坊`，老用户的词库/配置/缓存会静默读不到
+  /// 版本资源后，目录会跟着品牌名变，老用户的词库/配置/缓存会静默读不到
   /// （豆包第三次复测 P0）。这里把数据目录与 PE 版本信息彻底解耦：
-  /// 优先复用任何一处已有数据的历史目录（只判断、不搬移、不删除），
-  /// 都没有（全新安装）则固定用历史路径。
+  /// 优先复用任何一处已有数据的历史目录（只判断、不搬移、不删除）；
+  /// 都没有（全新安装）则用纯英文品牌目录 `%APPDATA%\MCWorkshop`
+  /// （品牌更名「MC 汉化启动器」后，新装默认路径不再含中文）。
   ///
   /// [exeDir] 可注入以便单测；缺省用当前 exe 所在目录。
   /// 返回空串表示交给调用方用 path_provider 兜底（非 Windows / 无 APPDATA）。
@@ -313,15 +313,16 @@ class AppConfig {
       }
     }
 
-    // ② 历史 APPDATA 目录。
+    // ② 历史 APPDATA 目录：优先复用任何一处已有数据的目录。
     final appData = e['APPDATA'];
     if (appData == null || appData.isEmpty) return '';
     final candidates = <String>[
       '$appData${sep}com.example${sep}mc_localizer_flutter', // 老用户主路径
       '$appData${sep}mc_localizer_flutter', // 版本资源读不到时的回退路径
-      // 品牌名路径：改名前的旧目录也要认，否则老用户升级后读不到数据。
+      // 历史品牌名路径（改名前）：这些目录必须保留旧品牌名原样，
+      // 否则老用户升级后读不到词库/配置/缓存。
       '$appData${sep}MC 模组汉化器${sep}MC 模组汉化器',
-      '$appData${sep}MC 模组工坊${sep}MC 模组工坊', // 现用品牌名路径
+      '$appData${sep}MC 模组工坊${sep}MC 模组工坊',
     ];
     for (final c in candidates) {
       if (File('$c${sep}config.json').existsSync() ||
@@ -329,7 +330,9 @@ class AppConfig {
         return c;
       }
     }
-    return candidates.first;
+    // 全新安装：默认落到纯英文品牌目录 `%APPDATA%\MCWorkshop`，
+    // 规避中文 APPDATA 路径在游戏链路（Java/脚本/驱动）里的兼容性隐患。
+    return '$appData${sep}MCWorkshop';
   }
 
   /// 当前可执行文件所在目录（失败返回空串）。
@@ -341,7 +344,7 @@ class AppConfig {
     }
   }
 
-  /// MC 模组工坊安装路径（exe 所在目录；便携版即解压根目录）。
+  /// MC 汉化启动器安装路径（exe 所在目录；便携版即解压根目录）。
   /// [exeDir] 可注入以便单测。
   static String appInstallDir([String? exeDir]) => exeDir ?? _exeDir();
 

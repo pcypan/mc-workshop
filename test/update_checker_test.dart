@@ -138,7 +138,7 @@ void main() {
     test('url 本身是 exe 直链时直接用', () {
       final info = UpdateInfo(
         version: '1.0.0',
-        url: 'https://cdn.example.com/MC模组工坊_Setup_v1.0.0.exe?sign=1#frag',
+        url: 'https://cdn.example.com/MC汉化启动器_Setup_v1.0.0.exe?sign=1#frag',
       );
       expect(info.installerDownloadUrl, startsWith('https://cdn.example.com/'));
       expect(info.installerDownloadUrl, contains('.exe'));

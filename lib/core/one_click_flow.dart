@@ -361,13 +361,13 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
     // 内置到解包根的 resourcepacks/（解包时 overrides 已提升到根，
     // 重打包会把整个目录打回去，因此这里放根下即可随包分发）。
     final rpDir = '$unpackDir${Platform.pathSeparator}resourcepacks';
-    const packName = 'MC模组工坊_整合包汉化包.zip';
+    const packName = 'MC汉化启动器_整合包汉化包.zip';
     final out = '$rpDir${Platform.pathSeparator}$packName';
     final exported = await exportWorkshopResourcePack(
       usable,
       out,
       packFormat: workshopPackFormatForVersion(gameVersion),
-      packName: 'MC 模组工坊汉化包 · 整合包内置',
+      packName: 'MC 汉化启动器汉化包 · 整合包内置',
       extraEntries: appliedManuals.resourcePackEntries,
     );
 

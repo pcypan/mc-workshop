@@ -118,7 +118,7 @@ void main() {
         });
 
     test('root 末段是整合包文件夹 + id 是纯版本号：包名进副标签', () {
-      final e = fromStore({'root': 'D:/MC 模组工坊/installed/the fps pack'});
+      final e = fromStore({'root': 'D:/MC 汉化启动器/installed/the fps pack'});
       expect(e.displayFolder, 'the fps pack');
       expect(e.packLabel, 'the fps pack');
       // 标题仍是版本文件夹名：同一个包里的多个版本各占一行，不能同名。

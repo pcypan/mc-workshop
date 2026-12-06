@@ -333,16 +333,24 @@ void main() {
       expect(AppConfig.resolveDataDir({'APPDATA': base}, ''), mid.path);
     });
 
-    test('全新安装 → 固定到历史路径且自动创建目录', () {
+    test('全新安装 → 固定到纯英文品牌目录 MCWorkshop 且自动创建目录', () {
       final base = tmp.path;
       final got = AppConfig.resolveDataDir({'APPDATA': base}, '');
-      expect(
-        got,
-        '$base${Platform.pathSeparator}com.example'
-        '${Platform.pathSeparator}mc_localizer_flutter',
-      );
+      expect(got, '$base${Platform.pathSeparator}MCWorkshop');
       AppConfig.ensureDataDir(got);
       expect(Directory(got).existsSync(), isTrue);
+    });
+
+    test('旧品牌名目录（MC 模组工坊）有数据 → 升级后仍复用，不丢数据', () {
+      final base = tmp.path;
+      final legacy = Directory(
+        '$base${Platform.pathSeparator}MC 模组工坊'
+        '${Platform.pathSeparator}MC 模组工坊',
+      )..createSync(recursive: true);
+      File('${legacy.path}${Platform.pathSeparator}config.json')
+          .writeAsStringSync('{}');
+      final got = AppConfig.resolveDataDir({'APPDATA': base}, '');
+      expect(got, legacy.path);
     });
 
     test('无 APPDATA → 返回空串交给 path_provider 兜底', () {

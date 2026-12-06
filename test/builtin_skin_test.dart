@@ -28,7 +28,7 @@ void main() {
       SkinModel.slim,
     );
     expect(list.where((s) => s.source == 'MC Seed Maps').length, 58);
-    expect(list.where((s) => s.source == 'MC 模组工坊').length, 56);
+    expect(list.where((s) => s.source == 'MC 汉化启动器').length, 56);
     // v9 标准新作的 14 张必须都在清单里。
     for (final file in const [
       'nova-captain.png',

@@ -425,7 +425,7 @@ Future<InstancePackResult> exportGameInstancePack({
       'game': 'minecraft',
       'versionId': packVersion,
       'name': name,
-      'summary': '由 MC 模组工坊导出的游戏实例整合包',
+      'summary': '由 MC 汉化启动器导出的游戏实例整合包',
       'files': const [],
       'dependencies': _dependencies(loader, mcVersion, loaderVersion),
     };

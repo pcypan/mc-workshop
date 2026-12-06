@@ -132,7 +132,7 @@ ConfigBackupResult exportConfigBackup(
     final path =
         options.outputPath ??
         '$outDir${Platform.pathSeparator}'
-            'MC模组工坊_配置备份_$stamp.zip';
+            'MC汉化启动器_配置备份_$stamp.zip';
     Directory(File(path).parent.path).createSync(recursive: true);
 
     final archive = Archive();
@@ -165,7 +165,7 @@ ConfigBackupResult exportConfigBackup(
     _addText(
       archive,
       'README.txt',
-      'MC 模组工坊 · 配置备份\n'
+      'MC 汉化启动器 · 配置备份\n'
           '========================\n'
           '版本: v$kAppVersionShort\n'
           '生成时间: $stamp\n'

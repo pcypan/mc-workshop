@@ -503,7 +503,7 @@ class _SettingsTabState extends State<SettingsTab> {
     try {
       final dest = await FilePicker.platform.saveFile(
         dialogTitle: '导出崩溃日志',
-        fileName: 'MC模组工坊_崩溃日志.txt',
+        fileName: 'MC汉化启动器_崩溃日志.txt',
       );
       if (dest == null) return;
       await File(logPath).copy(dest);
@@ -553,7 +553,7 @@ class _SettingsTabState extends State<SettingsTab> {
         '${two(now.hour)}${two(now.minute)}${two(now.second)}';
     final dest = await FilePicker.platform.saveFile(
       dialogTitle: '备份配置（API Key 已脱敏，可安全分享）',
-      fileName: 'MC模组工坊_配置备份_$stamp.zip',
+      fileName: 'MC汉化启动器_配置备份_$stamp.zip',
       type: FileType.custom,
       allowedExtensions: ['zip'],
     );

@@ -77,7 +77,7 @@ const List<String> kEasyTierObsoleteFiles = [
 /// EasyTier 二进制的运行根目录，必须是**纯 ASCII 路径**。
 ///
 /// 为什么必须换目录（2026-12-04 实测）：
-/// 二进制放在含中文的 `D:\MC 模组工坊\userdata\easytier\2.6.4\` 时，用
+/// 二进制放在含中文的 `D:\MC 汉化启动器\userdata\easytier\2.6.4\` 时，用
 /// `Start-Process -Verb RunAs` 提权启动 core 会随机失败——进程根本不出现，
 /// 或起来 1~5 秒后消失，且不写日志；`--no-tun` 下却稳定存活。同一份二进制
 /// 复制到纯 ASCII 路径后，提权启动稳定、TUN 网卡创建成功、虚拟 IP 正常下发。

@@ -112,7 +112,7 @@ class CockpitSidebar extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'MC 模组工坊',
+                  'MC 汉化启动器',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

@@ -26,7 +26,7 @@ void main() {
     })));
     await tester.tap(find.text('show'));
     await tester.pumpAndSettle();
-    expect(find.text('欢迎来到 MC 模组工坊'), findsOneWidget);
+    expect(find.text('欢迎来到 MC 汉化启动器'), findsOneWidget);
     expect(find.text('跳过'), findsOneWidget);
 
     await tester.tap(find.text('跳过'));

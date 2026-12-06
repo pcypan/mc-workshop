@@ -17,7 +17,7 @@ class WorkshopApplyResult {
   /// 实际放进实例 resourcepacks 的 zip 路径。
   final String packPath;
 
-  /// MC 资源包 ID，形如 `file/MC模组工坊汉化包.zip`。
+  /// MC 资源包 ID，形如 `file/MC汉化启动器汉化包.zip`。
   final String packId;
 
   /// 本次是否真的复制了 zip（内容相同则跳过）。

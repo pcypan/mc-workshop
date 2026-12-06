@@ -24,7 +24,7 @@ const String kInstanceLockFileName = 'mc_localizer_single_instance.lock';
 /// windows/runner/main.cpp 里 window.Create 使用的窗口标题。
 /// 注意：C++ 层创建窗口时就已经用了这个标题，所以第二实例自己的
 /// runner 窗口也会匹配；置前时必须再用 IsWindowVisible 过滤掉它。
-const String kAppWindowTitle = 'MC 模组工坊';
+const String kAppWindowTitle = 'MC 汉化启动器';
 
 /// 持有到进程结束的锁。全局引用，避免 GC 回收导致文件关闭、锁提前释放。
 RandomAccessFile? _instanceLockFile;
@@ -145,7 +145,7 @@ typedef _SetForegroundWindowDart = int Function(int hWnd);
 /// 尽力把已在运行的实例窗口置前（审阅意见 P1）。
 ///
 /// 不能用 FindWindowW 按标题一次命中：C++ runner 创建窗口时就带了
-/// 「MC 模组工坊」标题，第二实例自己那个尚未 show 的窗口会抢先匹配。
+/// 「MC 汉化启动器」标题，第二实例自己那个尚未 show 的窗口会抢先匹配。
 /// 这里用 FindWindowExW 逐个枚举同标题顶层窗口，取第一个 visible 的，
 /// 先 SW_RESTORE 恢复（最小化时 SetForegroundWindow 无效）再置前。
 /// 全部失败也无所谓，调用方随后仍会弹置顶提示框。
@@ -211,11 +211,11 @@ void showAlreadyRunningDialog() {
       'MessageBoxW',
     );
     final text = win32.TEXT(
-      'MC 模组工坊已在运行，请切换到已打开的窗口。\n'
+      'MC 汉化启动器已在运行，请切换到已打开的窗口。\n'
       '若反复出现此提示，请检查单实例锁文件：\n'
       '%TEMP%\\$kInstanceLockFileName',
     );
-    final caption = win32.TEXT('MC 模组工坊');
+    final caption = win32.TEXT('MC 汉化启动器');
     // MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST
     msgBox(0, text, caption, 0x00050040);
     win32.free(text);

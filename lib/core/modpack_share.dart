@@ -174,7 +174,7 @@ ShareExportResult exportSharePack(
       packVersion: packVersion,
       mcVersion: mcVersion,
       loader: loader,
-      description: '由 MC 模组工坊导出',
+      description: '由 MC 汉化启动器导出',
     );
     if (manifest.files.isEmpty) {
       return const ShareExportResult(ok: false, message: 'mods 目录没有可分享的 .jar');

@@ -22,7 +22,7 @@ import 'version_meta.dart';
 /// 最终出现在游戏内 F3 调试屏、崩溃报告和服务器插件记录里。
 /// 用 ASCII 缩写做 brand（各平台日志都安全），中文全名给 launcher_name。
 const String kLauncherBrand = 'MCWorkshop';
-const String kLauncherDisplayName = 'MC模组工坊';
+const String kLauncherDisplayName = 'MC汉化启动器';
 
 /// 未显式传入版本时的兜底（正常路径由 [LaunchSettings.launcherVersion] 提供真实值）。
 const String kLauncherVersionFallback = '1.0.0';

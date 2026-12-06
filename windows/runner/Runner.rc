@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "080404b0"
         BEGIN
-            VALUE "CompanyName", "MC 模组工坊" "\0"
-            VALUE "FileDescription", "MC 模组工坊 - Minecraft 模组汉化 / 启动 / 下载工具" "\0"
+            VALUE "CompanyName", "MC 汉化启动器" "\0"
+            VALUE "FileDescription", "MC 汉化启动器 - Minecraft 模组汉化 / 启动 / 下载工具" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "mc_localizer_flutter" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 MC 模组工坊. All rights reserved." "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 MC 汉化启动器. All rights reserved." "\0"
             VALUE "OriginalFilename", "mc_localizer_flutter.exe" "\0"
-            VALUE "ProductName", "MC 模组工坊" "\0"
+            VALUE "ProductName", "MC 汉化启动器" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

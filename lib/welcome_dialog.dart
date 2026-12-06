@@ -42,7 +42,7 @@ class _WelcomeDialogState extends State<_WelcomeDialog> {
   static const _steps = <_Step>[
     _Step(
       icon: Icons.videogame_asset_outlined,
-      title: '欢迎来到 MC 模组工坊',
+      title: '欢迎来到 MC 汉化启动器',
       body: '一个窗口，从装游戏到汉化好直接开玩。\n'
           '启动 · 下载 · 整合包 · 汉化，一站式搞定。',
     ),

@@ -740,7 +740,7 @@ void main() {
 
     test('自包含整合包包根不隔离：mods 与游戏目录都留在包根', () {
       final modded = makeInst(loader: 'Forge', type: 'release');
-      const root = 'D:/MC 模组工坊/installed/某整合包';
+      const root = 'D:/MC 汉化启动器/installed/某整合包';
       expect(isStandardMinecraftRoot(root), isFalse);
       expect(isStandardMinecraftRoot('D:/PCL2/.minecraft'), isTrue);
       // 纯规则上仍判为可隔离，但包根是独立游戏根，不能真隔离。

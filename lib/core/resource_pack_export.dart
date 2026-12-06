@@ -70,8 +70,8 @@ Future<ResourcePackExportOutcome> exportTranslationResourcePack(
   required int packFormat,
   Map<String, String> glossary = const {},
   bool mergeBackToGlossary = true,
-  String packName = 'MC 模组工坊汉化包',
-  String description = '由 MC 模组工坊生成 · 标准资源包，原 JAR 未改动',
+  String packName = 'MC 汉化启动器汉化包',
+  String description = '由 MC 汉化启动器生成 · 标准资源包，原 JAR 未改动',
 }) async {
   final entries = <WorkshopEntry>[];
   var totalKeys = 0;
@@ -136,9 +136,9 @@ Future<ResourcePackExportOutcome> exportTranslationResourcePack(
 /// 单文件导出位置：与汉化工坊共用 workshop 目录，避免散落在 mods 目录。
 String defaultSinglePackPath(String dataDir) =>
     '$dataDir${Platform.pathSeparator}workshop${Platform.pathSeparator}'
-    'MC模组工坊_单文件汉化包.zip';
+    'MC汉化启动器_单文件汉化包.zip';
 
 /// 批量导出位置。
 String defaultBatchPackPath(String dataDir) =>
     '$dataDir${Platform.pathSeparator}workshop${Platform.pathSeparator}'
-    'MC模组工坊_批量汉化包.zip';
+    'MC汉化启动器_批量汉化包.zip';

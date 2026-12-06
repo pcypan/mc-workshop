@@ -4,6 +4,14 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.7.27（2026-12-06，未发版）
+
+- **品牌更名：「MC 模组工坊」→「MC 汉化启动器」**（约 40 处 UI 文案、导出文件名、窗口标题、崩溃诊断头、皮肤服务、LAN 房间 motd 等同步更新）。
+- **安装目录改用纯英文**：Inno 安装目录从 `{localappdata}\MC 模组工坊` 改为 `{localappdata}\MCWorkshop`（老用户覆盖安装沿用 Inno 注册表记录的旧目录，不受影响）；全新安装的 APPDATA 数据目录默认改为 `%APPDATA%\MCWorkshop`，历史目录（`com.example\…`、`MC 模组汉化器`、`MC 模组工坊`）继续保留探测，老用户数据零迁移。
+- **安装时路径提醒**：安装向导在「选择目标位置」点下一步时，若路径含中文/空格/特殊字符弹窗提醒（可继续不强阻）；完成页追加提醒「游戏实例与整合包也请安装到纯英文路径」。
+- **延续 v1.7.26 的 CF 清单裁剪修复**：重打包 CF 汉化包时剔除与 `overrides/` 内同名文件的 `files[]` 条目（DeceasedCraft_Beta 实测 317→1，第三方安装后 305 个汉化 jar 零覆盖零缺失），杜绝 PCL 等启动器按清单下载原版 Mod 覆盖汉化。
+- **测试**：新增 `test/cf_manifest_prune_test.dart`（8 项）与 `resolveDataDir` 新装默认目录/旧品牌目录兼容用例；全量测试见发布时报告。
+
 ## v1.7.26（2026-12-06）
 
 - **修复一键汉化后的 CF 格式整合包在第三方启动器里「汉化全丢」**：CurseForge 格式的重打包产物此前把 `config` / `kubejs` / `tacz` / `customnpcs` 全摊在压缩包**根目录**，而 `manifest.json` 的 `overrides` 字段虽仍写着 `"overrides"`，包里却根本没有那个目录。
