@@ -4,6 +4,7 @@
 /// 移植自 Python 版 mc_localizer_core.py 的 translate_* 系列函数。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -699,6 +700,12 @@ class GoogleEngine extends TranslateEngine {
   final EngineConfig cfg;
   GoogleEngine(this.cfg);
 
+  /// 连续网络类失败的次数。国内网络直连 translate.googleapis.com 必然超时，
+  /// 若不加熔断，一批 163 个 mod 会每条都等满 10 秒超时，整轮跑不完。
+  int _netErrors = 0;
+  bool _breakerOpen = false;
+  static const int _breakerThreshold = 3;
+
   @override
   TranslateEngineKind get kind => TranslateEngineKind.google;
   @override
@@ -706,31 +713,49 @@ class GoogleEngine extends TranslateEngine {
   @override
   bool get isConfigured => true;
   @override
-  String get configHint => 'Google 免费通道（无需 Key）';
+  String get configHint => 'Google 免费通道（无需 Key；国内网络通常不可达，需代理）';
 
   Future<String> _callOne(String text) async {
-    final resp = await http
-        .get(
-          Uri.parse(
-            '$_googleGtxBase${googleTargetCode(cfg.targetLanguage)}'
-            '&q=${Uri.encodeQueryComponent(text)}',
-          ),
-          headers: {'User-Agent': 'Mozilla/5.0'},
-        )
-        .timeout(Duration(seconds: _freeEngineTimeoutSeconds));
-    if (resp.statusCode != 200) {
-      throw Exception('Google HTTP ${resp.statusCode}');
+    if (_breakerOpen) {
+      throw Exception('Google 通道已熔断（连续 $_breakerThreshold 次不可达）');
     }
-    final obj = jsonDecode(utf8.decode(resp.bodyBytes)) as List?;
-    final parts = (obj != null && obj.isNotEmpty ? obj.first : null) as List?;
-    if (parts == null) return '';
-    final buf = StringBuffer();
-    for (final p in parts) {
-      if (p is List && p.isNotEmpty && p.first != null) {
-        buf.write(p.first.toString());
+    try {
+      final resp = await http
+          .get(
+            Uri.parse(
+              '$_googleGtxBase${googleTargetCode(cfg.targetLanguage)}'
+              '&q=${Uri.encodeQueryComponent(text)}',
+            ),
+            headers: {'User-Agent': 'Mozilla/5.0'},
+          )
+          .timeout(Duration(seconds: _freeEngineTimeoutSeconds));
+      if (resp.statusCode != 200) {
+        throw Exception('Google HTTP ${resp.statusCode}');
       }
+      final obj = jsonDecode(utf8.decode(resp.bodyBytes)) as List?;
+      final parts = (obj != null && obj.isNotEmpty ? obj.first : null) as List?;
+      if (parts == null) return '';
+      final buf = StringBuffer();
+      for (final p in parts) {
+        if (p is List && p.isNotEmpty && p.first != null) {
+          buf.write(p.first.toString());
+        }
+      }
+      _netErrors = 0;
+      return buf.toString();
+    } on TimeoutException {
+      _noteNetError();
+      rethrow;
+    } on http.ClientException {
+      _noteNetError();
+      rethrow;
     }
-    return buf.toString();
+  }
+
+  /// 只有「连不上 / 超时」才计数；HTTP 4xx/5xx 通常是限频，不该被熔断。
+  void _noteNetError() {
+    _netErrors++;
+    if (_netErrors >= _breakerThreshold) _breakerOpen = true;
   }
 
   @override
@@ -796,7 +821,19 @@ class GoogleEngine extends TranslateEngine {
       }
     });
     if (failCount > 0) {
-      warnings.add('Google 有 $failCount 条翻译失败（不可达/超时），已保留原文');
+      // 全部唯一文本都失败，说明不是个别词条的问题，而是整条通道不可达：
+      // 给出可执行的判断，而不是让用户以为软件坏了。
+      if (failCount >= textToKeys.length) {
+        warnings.add(
+          _breakerOpen
+              ? 'Google 通道不可达（连续超时已熔断），本次 $failCount 条全部保留原文。'
+                  '国内网络需代理才能用 Google，建议改用 MyMemory 或大模型后端。'
+              : 'Google 通道不可达，本次 $failCount 条全部保留原文。'
+                  '国内网络需代理才能用 Google，建议改用 MyMemory 或大模型后端。',
+        );
+      } else {
+        warnings.add('Google 有 $failCount 条翻译失败（不可达/超时），已保留原文');
+      }
     }
     return (translations, warnings);
   }

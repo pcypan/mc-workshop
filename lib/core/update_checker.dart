@@ -222,10 +222,15 @@ Future<UpdateInfo?> checkForUpdate(
   return isNewer(currentVersion, info.version) ? info : null;
 }
 
-/// 多源检查：主地址失败时依次尝试[kFallbackUpdateUrls]，任一成功即返回。
+/// 多源检查：主地址优先，其余地址作为兜底与**交叉校验**。
+///
+/// 规则：
+/// - 任一源报告「有新版」即返回该新版（省掉后续请求）；
+/// - 某个源返回的版本不比当前新时**不立即下结论**，继续查备源——主源可能是
+///   CDN 旧缓存（GitHub raw 常见），只信它一个会漏掉真正的新版本；
+/// - 所有源解析成功但都没有新版，返回 null；全部失败才抛汇总异常。
 ///
 /// [fetch] 可注入以便单测覆盖「主源失败、备源成功」；默认走 fetchVersionJson。
-/// 全部失败时抛出汇总异常，调用方按原样展示即可。
 Future<UpdateInfo?> checkForUpdateWithFallback(
   String primaryUrl,
   String currentVersion, {
@@ -234,21 +239,25 @@ Future<UpdateInfo?> checkForUpdateWithFallback(
   Future<String> Function(String url, {Duration timeout})? fetch,
 }) async {
   final getter = fetch ?? fetchVersionJson;
-  final urls = <String>[primaryUrl, ...fallbacks];
+  final urls = <String>[primaryUrl, ...fallbacks]
+      .where((u) => u.trim().isNotEmpty)
+      .toList();
   final errors = <String>[];
+  var parsed = 0;
   for (final url in urls) {
-    if (url.trim().isEmpty) continue;
     try {
       final body = await getter(url, timeout: timeout);
       final info = UpdateInfo.tryParse(body);
       if (info == null) {
         throw const FormatException('version.json 格式不对（缺 version 字段）');
       }
-      return isNewer(currentVersion, info.version) ? info : null;
+      parsed++;
+      if (isNewer(currentVersion, info.version)) return info;
     } catch (e) {
       errors.add('$url → $e');
     }
   }
+  if (parsed > 0) return null;
   throw Exception('所有更新地址均不可用：${errors.join('；')}');
 }
 

@@ -240,7 +240,29 @@ void main() {
       ]);
     });
 
-    test('主源返回「已是最新」时不继续尝试备源', () async {
+    test('主源返回「已是最新」时继续查备源，避免 CDN 旧缓存漏更新', () async {
+      final called = <String>[];
+      final info = await checkForUpdateWithFallback(
+        'https://primary/version.json',
+        '1.0.0',
+        fallbacks: const ['https://backup/version.json'],
+        fetch: (url, {Duration timeout = const Duration(seconds: 20)}) async {
+          called.add(url);
+          // 主源是旧 CDN 缓存，备源才是真版本。
+          return url.contains('primary')
+              ? '{"version":"1.0.0"}'
+              : '{"version":"1.1.0"}';
+        },
+      );
+      expect(info, isNotNull);
+      expect(info!.version, '1.1.0');
+      expect(called, [
+        'https://primary/version.json',
+        'https://backup/version.json',
+      ]);
+    });
+
+    test('所有源都返回「已是最新」时返回 null', () async {
       final called = <String>[];
       final info = await checkForUpdateWithFallback(
         'https://primary/version.json',
@@ -252,7 +274,10 @@ void main() {
         },
       );
       expect(info, isNull);
-      expect(called, ['https://primary/version.json']);
+      expect(called, [
+        'https://primary/version.json',
+        'https://backup/version.json',
+      ]);
     });
 
     test('所有地址失败时抛出汇总异常', () async {
