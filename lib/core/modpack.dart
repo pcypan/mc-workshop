@@ -1151,11 +1151,111 @@ String _normPath(String p) {
 ///   什么都装不上。
 /// - `zip`：扁平根目录。用于「完整包」——它没有清单文件，是给
 ///   PCL「解压即用」准备的形态，不走任何规范。
+
+/// CF 清单裁剪结果：重写后的 manifest.json 字节 + 被剔除的条目数。
+class CfManifestPruneResult {
+  final List<int> bytes;
+  final int removed;
+  final int kept;
+
+  const CfManifestPruneResult(this.bytes, this.removed, this.kept);
+}
+
+/// 剔除 CF manifest.json 里「包内已有同名文件」的 files[] 条目。
+///
+/// 背景（详见 [packModpack] 里 kind == 'curseforge' 分支的注释）：
+/// CF 清单的 files[] 指向 CDN 上的**原版** Mod，而汉化包 `overrides/mods/`
+/// 里是**汉化版** jar，两者文件名完全相同。第三方启动器装包时先按 files[]
+/// 联网下载原版，再解 overrides/，谁最后写谁赢 —— PCL 会用 hash 校验判定
+/// 「本地文件不是这个 Mod」从而**覆盖掉汉化版**，汉化成果直接归零。
+///
+/// 修法：包内已有同名文件的条目从 files[] 移除，第三方便只解压 overrides/
+/// 不再下载原版；包内确实没有的条目保留在清单里，由第三方照常下载补齐。
+///
+/// [cfFileNames] 是 `projectID:fileID → 真实文件名` 的映射，来自
+/// [CfLinkCache.knownFileNames]。CF 清单本身只有数字 ID，没有文件名，
+/// 拿不到映射时**不动清单**（宁可不改，也不能错删导致第三方少装 Mod）。
+///
+/// 返回 null 表示「无需处理」（清单不存在 / 不是 CF 包 / 无从判断），
+/// 调用方应保持原样。
+///
+/// 裁剪结果**同时写回工作目录的 manifest.json** —— 打包时清单从目录读取，
+/// 不写回的话包里仍是旧清单，裁剪等于没做。
+CfManifestPruneResult? pruneCfManifestFiles(
+  String root,
+  Map<String, String> cfFileNames,
+) {
+  if (cfFileNames.isEmpty) return null;
+  final manifestPath = '$root${Platform.pathSeparator}$cfManifest';
+  final file = File(manifestPath);
+  if (!file.existsSync()) return null;
+
+  Map<String, dynamic> manifest;
+  try {
+    final decoded = jsonDecode(utf8.decode(file.readAsBytesSync()));
+    if (decoded is! Map) return null;
+    manifest = decoded.map((k, v) => MapEntry('$k', v));
+  } catch (_) {
+    return null;
+  }
+
+  final rawFiles = manifest['files'];
+  if (rawFiles is! List || rawFiles.isEmpty) return null;
+
+  // 收集包内已有的文件名（mods / resourcepacks / shaderpacks 都可能命中
+  // CF 清单里的条目 —— CF 清单里资源包、光影包与 Mod 混在一起）。
+  final present = <String>{};
+  for (final sub in const ['mods', 'resourcepacks', 'shaderpacks']) {
+    final dir = Directory('$root${Platform.pathSeparator}$sub');
+    if (!dir.existsSync()) continue;
+    try {
+      for (final e in dir.listSync()) {
+        if (e is! File) continue;
+        present.add(e.path.split(RegExp(r'[\\/]')).last.toLowerCase());
+      }
+    } catch (_) {}
+  }
+  if (present.isEmpty) return null;
+
+  final kept = <dynamic>[];
+  var removed = 0;
+  for (final entry in rawFiles) {
+    if (entry is! Map) {
+      kept.add(entry);
+      continue;
+    }
+    final pid = (entry['projectID'] as num?)?.toInt() ??
+        int.tryParse('${entry['projectID'] ?? ''}');
+    final fid = (entry['fileID'] as num?)?.toInt() ??
+        int.tryParse('${entry['fileID'] ?? ''}');
+    final name = (pid != null && fid != null)
+        ? (cfFileNames['$pid:$fid'] ?? '').trim()
+        : '';
+    if (name.isNotEmpty && present.contains(name.toLowerCase())) {
+      removed++;
+      continue;
+    }
+    kept.add(entry);
+  }
+
+  if (removed == 0) return null;
+
+  manifest['files'] = kept;
+  final bytes = utf8.encode(
+    const JsonEncoder.withIndent('  ').convert(manifest),
+  );
+  // 写回工作目录：打包时清单从目录读取，不写回等于没裁。
+  try {
+    file.writeAsBytesSync(bytes);
+  } catch (_) {}
+  return CfManifestPruneResult(bytes, removed, kept.length);
+}
 Future<(String?, String)> packModpack(
   String root,
   String outPath, {
   String kind = 'mrpack',
   Map<String, dynamic>? index,
+  Map<String, String> cfFileNames = const {},
   void Function(int done, int total, String phase)? progressCb,
 }) async {
   final idxBytes = <int>[];
@@ -1183,8 +1283,36 @@ Future<(String?, String)> packModpack(
       File('$root${Platform.pathSeparator}$mrpackIndex')
           .writeAsBytesSync(idxBytes);
     } catch (_) {}
+  } else if (kind == 'curseforge') {
+    // CF 格式：汉化包自带的是**汉化版** Mod，而 manifest.json 的 files[]
+    // 指向 CurseForge CDN 上的**原版** Mod（projectID/fileID）。
+    //
+    // 第三方启动器（PrismLauncher / CF 客户端 / HMCL / PCL）装包时都会
+    // 先按 files[] 联网下载原版 Mod，再解 overrides/。汉化 jar 与原版 jar
+    // **文件名完全相同**（汉化是原地改写 jar，不改名），于是：
+    //   · PCL   —— 下载前用 FileChecker 校验 hash，汉化版对不上原版 hash
+    //               → 判定「本地不是这个文件」→ 重新下载并**覆盖**汉化版；
+    //   · HMCL  —— CurseCompletionTask 先下载原版，ModpackInstallTask 再用
+    //               setReplaceExistentFile(true) 覆盖解压 overrides/ → 汉化版赢；
+    //   · 顺序随实现而变，谁最后写谁赢 —— 结果不确定。
+    //
+    // 实测 DeceasedCraft_Beta：317 条 files[] 里 316 条的 fileName 与包内
+    // 汉化版 jar 完全同名，只有 1 条（Corgilib）包内确实没有。
+    //
+    // 修法：把**包内已存在同名文件**的 files[] 条目剔除，让第三方只解压
+    // overrides/，不再下载原版。包内没有的条目保留在清单里，第三方照常
+    // 下载补齐 —— 这样既保住汉化成果，又不丢 Mod。
+    //
+    // 剔除依据是 fileName：CF 清单只有数字 ID，文件名要从 CfLinkCache
+    // （汉化时解析过直链，缓存里带真实文件名）取。
+    final pruned = pruneCfManifestFiles(root, cfFileNames);
+    if (pruned != null) {
+      try {
+        File('$root${Platform.pathSeparator}$cfManifest')
+            .writeAsBytesSync(pruned.bytes);
+      } catch (_) {}
+    }
   }
-
   var errors = 0;
   final outFile = File(outPath);
   // 先写 .part，成功后再改名；中途失败不会留下半个大包。

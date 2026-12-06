@@ -1583,6 +1583,14 @@ class _ModpackTabState extends State<ModpackTab> {
             ? 'curseforge'
             : (info.kind == ModpackKind.mrpack ? 'mrpack' : 'zip'),
         index: info.index,
+        // CF 清单裁剪用：projectID:fileID → 真实文件名。
+        // 清单里的 files[] 指向 CDN 原版 Mod，而 overrides/mods/ 里是同名
+        // 汉化版 jar；不裁剪的话第三方会下载原版覆盖汉化（PCL 尤其如此）。
+        cfFileNames: cf
+            ? CfLinkCache(
+                '${widget.cfg.dataDir}${Platform.pathSeparator}cf_link_cache.json',
+              ).knownFileNames()
+            : const {},
         progressCb: (done, total, phase) {
           if (phase == '收集文件') {
             widget.onLog('重打包文件数：$total（流式压缩，内存不随包体增长）');
