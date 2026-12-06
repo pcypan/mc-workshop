@@ -122,7 +122,10 @@ class _DashboardLayoutDialogState extends State<DashboardLayoutDialog> {
                         ),
                       ),
                       trailing: SizedBox(
-                        width: 92,
+                        // 两个图标按钮各 30（主题 minimumSize）但 Flutter 会把
+                        // 点击热区补足到 48，加 Checkbox 48 共 144；原来的 92
+                        // 溢出 52px，右侧勾选框会被裁掉。
+                        width: 144,
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [

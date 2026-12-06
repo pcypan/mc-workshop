@@ -10,6 +10,11 @@
 ///
 /// 用法：
 ///   dart run tool/e2e_chain_verify.dart
+///
+/// CI 覆盖：阶段 1–3 的**离线子集**已搬进 `test/instance_pack_roundtrip_test.dart`
+/// （构造假实例 → 导出 → 第三方口径安装 → 逐目录比对），每次 `flutter test` 都会跑。
+/// 本脚本只剩「真实例 + 真实启动」这类 runner 上做不了的部分，改了打包/安装口径时
+/// 两边都要同步改。
 library;
 
 import 'dart:convert';
