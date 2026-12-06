@@ -9,7 +9,7 @@
 /// 产物结构（标准 mrpack，本工具与 HMCL / PCL CE / Modrinth App 均可安装）：
 ///   modrinth.index.json          标准索引（files 空，文件全在 overrides）
 ///   mcworkshop-share.json        本工具私有清单（指纹，供分享增量比对）
-///   overrides/mods/*.jar         Mod（含 .jar.disabled，保留禁用态）
+///   overrides/mods/*            Mod（含 .jar.disabled 保留禁用态；含 .zip）
 ///   overrides/config/**          配置（可选）
 ///   overrides/resourcepacks/**   资源包（可选）
 ///   overrides/shaderpacks/**     光影（可选）
@@ -205,6 +205,45 @@ Future<int> _addDirectory({
   return count;
 }
 
+/// 实例 `mods/` 目录里**算内容**的文件扩展名。
+///
+/// `.jar` / `.jar.disabled` 是 Mod 本体（含禁用态）。
+///
+/// `.zip` 也要收：整合包常把资源包 / 光影直接放在 `mods/` 下——
+/// CurseForge 官方整合包就是这么分的（DeceasedCraft 官方包 317 条
+/// manifest `files[]`，实例 `mods/` 顶层正好 317 个 jar+zip），
+/// 而工坊的汉化重打包产物（`DeceasedCraft_Beta-5.10.17_汉化.zip`）
+/// 同样把这 11 个 zip 原样带在 `mods/` 里。只收 `.jar` 会让打包
+/// 产物比原实例少 11 个文件，接收方的界面 / 材质与原版不一致。
+const List<String> kInstancePackModExtensions = [
+  '.jar',
+  '.jar.disabled',
+  '.zip',
+];
+
+/// 实例 `mods/` 下**属于运行时缓存**、不该进包的目录。
+///
+/// `.connector/` 是 Sinytra Connector 的转换缓存（放的是重映射后的
+/// srg 版 jar + `.input` 记录），随启动重新生成；带上它会让接收方
+/// 拿到一份与本地环境不匹配的缓存。同理 `.fabric/` 等隐藏目录。
+bool isInstancePackIgnoredModDir(String name) {
+  final n = name.trim();
+  if (n.isEmpty) return true;
+  return n.startsWith('.');
+}
+
+/// `mods/` 下的文件名是否属于**不该进包**的杂项。
+///
+/// 复用完整包导出的同一份排除名单（[isExcludedFullPackFile]），
+/// 避免两个出口口径不一致：`mods.zip`（mods 目录的整包备份）虽然
+/// 以 .zip 结尾，但它是重复内容，带进包会让体积翻倍且接收方装出
+/// 一个多余的备份文件。
+bool isInstancePackExcludedModFile(String name) {
+  final n = name.toLowerCase();
+  if (n == 'mods.zip') return true;
+  return isExcludedFullPackFile(n);
+}
+
 /// 把一个游戏实例打包成标准 mrpack。
 ///
 /// [modsDir] 必填且必须存在 `.jar`；其余目录按 [options] 决定。
@@ -236,14 +275,31 @@ Future<InstancePackResult> exportGameInstancePack({
     if (!mods.existsSync()) {
       return const InstancePackResult(ok: false, message: '找不到 mods 目录');
     }
-    final jarFiles = mods
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where(
-          (f) => f.path.toLowerCase().endsWith('.jar') ||
-              f.path.toLowerCase().endsWith('.jar.disabled'),
-        )
-        .toList();
+    // 收集 mods 下的内容文件：.jar / .jar.disabled / .zip。
+    // 跳过 .connector 等运行时缓存目录（隐藏目录）。
+    final jarFiles = <File>[];
+    for (final ent in mods.listSync(recursive: true)) {
+      if (ent is! File) continue;
+      final rel = ent.path
+          .substring(mods.path.length)
+          .replaceAll('\\', '/')
+          .replaceAll(RegExp(r'^[/\\]+'), '');
+      if (rel.isEmpty) continue;
+      // 任一层级目录名以 . 开头（.connector / .fabric …）→ 整棵跳过。
+      // 目录段 = 相对路径去掉最后一段文件名。
+      final segs = rel.split('/');
+      if (segs.length > 1 &&
+          segs.take(segs.length - 1).any(isInstancePackIgnoredModDir)) {
+        continue;
+      }
+      final lower = ent.path.toLowerCase();
+      if (!kInstancePackModExtensions.any(lower.endsWith)) continue;
+      // mods.zip 这类重复内容 / 备份不进包（与完整包导出同一份名单）。
+      if (isInstancePackExcludedModFile(ent.path.split(Platform.pathSeparator).last)) {
+        continue;
+      }
+      jarFiles.add(ent);
+    }
     if (jarFiles.isEmpty) {
       return const InstancePackResult(
         ok: false,

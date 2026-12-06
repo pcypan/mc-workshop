@@ -40,6 +40,26 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.25',
+    date: '2026-12-06',
+    notes:
+        '修复「打包成整合包」漏掉整合包放在 mods/ 下的资源包：'
+        '此前打包只收 .jar，mods/ 里的 .zip 被整体丢弃。'
+        '整合包常把资源包与光影直接放在 mods/ 下——'
+        'DeceasedCraft 官方包的 manifest files[] 共 317 条，'
+        '实例 mods/ 顶层正好 317 个 jar+zip，其中 11 个是 zip；'
+        '工坊自己的汉化重打包产物也原样带着这 11 个 zip。'
+        '只收 .jar 会让打包产物比原实例少 11 个文件，接收方的界面与材质跟原版对不上。'
+        '现在 .jar / .jar.disabled / .zip 一并收进 overrides/mods/，'
+        '并按实例真实落点保持子目录层级。'
+        '同时排除 .connector 等运行时缓存目录（Sinytra Connector 的转换产物，'
+        '真正加载的是顶层原版 jar），以及 mods.zip 这类重复备份。'
+        '用真实实例跑完整链路验证：打包 → 按第三方启动器规则解压还原 → '
+        '逐目录比对，mods 317、config 693、kubejs 163、defaultconfigs 28、'
+        'customnpcs 193、tacz 4786 与源实例完全一致。'
+        '全量 2259 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.24',
     date: '2026-12-06',
     notes:

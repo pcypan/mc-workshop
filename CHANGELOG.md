@@ -4,6 +4,16 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.7.25（2026-12-06）
+
+- **修复「打包成整合包」漏掉整合包放在 `mods/` 下的资源包**：导出端此前只收 `.jar` 与 `.jar.disabled`，`mods/` 目录里的 `.zip` 被整体丢弃。
+  - 整合包常把资源包与光影**直接放在 `mods/` 下**——DeceasedCraft 官方包 `manifest.json` 的 `files[]` 共 **317 条**，而实例 `mods/` 顶层恰好是 **317 个 jar+zip**（其中 11 个是 `.zip`）；工坊自己产出的汉化重打包产物 `DeceasedCraft_Beta-5.10.17_汉化.zip` 也原样带着这 11 个 zip。证据链闭合，说明这些 zip 是整合包的正式成员，不是垃圾文件。
+  - 只收 `.jar` 会让打包产物比原实例**少 11 个文件**，接收方装出来的界面、材质、光影跟原版对不上——整合包「看着不一样」。
+  - 现在 `.jar` / `.jar.disabled` / `.zip` 一并收进 `overrides/mods/`，并按实例真实落点保持子目录层级。
+- **排除运行时缓存与重复备份**：`.connector/`（Sinytra Connector 的转换缓存，放的是重映射后的 srg 版 jar + `.input` 记录；`modlist.txt` 证实真正加载的是顶层原版 jar）与其它隐藏目录不进包；`mods.zip` 这类 mods 目录整包备份同样排除——它虽以 `.zip` 结尾，但属于重复内容，带进包会让体积翻倍。排除名单复用完整包导出的同一份，两处口径不再各写一套。
+- 实机验证（DeceasedCraft_Beta，真实实例）：打包 → **按第三方启动器规则**（只解 `overrides/` 与 `client-overrides/`）还原 → 逐目录比对，`mods` 317 / 317、`config` 693 / 693、`kubejs` 163 / 163、`defaultconfigs` 28 / 28、`customnpcs` 193 / 193、`tacz` 4786 / 4786、`resourcepacks` 3 / 3、`shaderpacks` 2 / 2，**全部一致，无差异**；顶层 jar+zip 数与 CF manifest `files[]` 精确对齐。
+- 新增 6 项回归测试（`.zip` 必须入包 / `.jar.disabled` 保留禁用态 / 跳过 `.connector` / 子目录层级 / 非内容文件不进包），全量 **2259 / 2259** 通过。
+
 ## v1.7.24（2026-12-06）
 
 - **修复「一键汉化」重打包产物在第三方启动器里装成空实例**：重打包时把 Mod 与配置按工作目录的相对路径直接写进压缩包**根目录**（`mods/xxx.jar`），但 mrpack 规范与四方启动器只解压 `overrides/` 与 `client-overrides/`——HMCL 的 `ModrinthInstallTask` 里写死 `subDirectories = ["/client-overrides", "/overrides"]`，且 `ModrinthCompletionTask` 对 `downloads` 为空的条目直接 `continue`（汉化流水线的本地文件本来就不联网下载）。两者叠加的结果是：接收方用 HMCL / PCL / PrismLauncher 装这个包，游戏本体和加载器到位，几百个 Mod 与 config / kubejs **全部丢失**，装出来是空实例。工坊自己能装是因为解包时会把根目录文件一并收下，恰好掩盖了这个问题。现在 `kind == 'mrpack'` 的重打包按规范写入 `overrides/`；`kind == 'zip'`（完整包 / 汉化包）保持扁平根目录不变。

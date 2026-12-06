@@ -541,4 +541,77 @@ void main() {
       expect(lastTotal, 4);
     });
   });
+
+  // 回归：1.7.25 修复——打包端此前只收 .jar，把整合包放在 mods/ 下的
+  // .zip（资源包 / 光影）全丢了。真实证据：DeceasedCraft 官方整合包
+  // manifest files[] 共 317 条，实例 mods/ 顶层恰好 317 个 jar+zip，
+  // 其中 11 个是 zip。只收 .jar 会让产物比原实例少 11 个文件。
+  group('mods 目录收集口径', () {
+    test('mods 下的 .zip 资源包必须一起打包', () async {
+      File('$modsDir${Platform.pathSeparator}pack.zip')
+          .writeAsBytesSync(List<int>.filled(50, 2));
+      final r = await pack();
+      expect(r.ok, isTrue, reason: r.message);
+      final names = zipNames();
+      expect(names, contains('overrides/mods/jei.jar'));
+      expect(names, contains('overrides/mods/pack.zip'),
+          reason: '整合包放在 mods/ 下的 .zip（资源包/光影）不能丢');
+    });
+
+    test('.jar.disabled 保留禁用态', () async {
+      File('$modsDir${Platform.pathSeparator}off.jar.disabled')
+          .writeAsBytesSync(List<int>.filled(30, 3));
+      final r = await pack();
+      expect(r.ok, isTrue, reason: r.message);
+      expect(zipNames(), contains('overrides/mods/off.jar.disabled'));
+    });
+
+    test('跳过 .connector 等运行时缓存目录', () async {
+      final conn = Directory(
+          '$modsDir${Platform.pathSeparator}.connector')
+        ..createSync(recursive: true);
+      File('${conn.path}${Platform.pathSeparator}cached.jar')
+          .writeAsBytesSync(List<int>.filled(10, 4));
+      File('${conn.path}${Platform.pathSeparator}cached.jar.input')
+          .writeAsStringSync('meta');
+      final r = await pack();
+      expect(r.ok, isTrue, reason: r.message);
+      final names = zipNames();
+      expect(names.any((n) => n.contains('.connector')), isFalse,
+          reason: '.connector 是 Sinytra Connector 的转换缓存，不该进包');
+      expect(names, contains('overrides/mods/jei.jar'));
+    });
+
+    test('子目录里的 .zip 也要带上（相对路径保持层级）', () async {
+      final sub = Directory('${modsDir}${Platform.pathSeparator}sub')
+        ..createSync(recursive: true);
+      File('${sub.path}${Platform.pathSeparator}inner.zip')
+          .writeAsBytesSync(List<int>.filled(20, 5));
+      final r = await pack();
+      expect(r.ok, isTrue, reason: r.message);
+      expect(zipNames(), contains('overrides/mods/sub/inner.zip'));
+    });
+
+    test('普通子目录里的 jar 仍走层级路径', () async {
+      final sub = Directory('${modsDir}${Platform.pathSeparator}sub')
+        ..createSync(recursive: true);
+      File('${sub.path}${Platform.pathSeparator}inner.jar')
+          .writeAsBytesSync(List<int>.filled(20, 6));
+      final r = await pack();
+      expect(r.ok, isTrue, reason: r.message);
+      expect(zipNames(), contains('overrides/mods/sub/inner.jar'));
+    });
+
+    test('非内容文件（txt / log / 旧备份）不进包', () async {
+      File('$modsDir${Platform.pathSeparator}readme.txt')
+          .writeAsStringSync('hello');
+      File('$modsDir${Platform.pathSeparator}mods.zip')
+          .writeAsBytesSync(List<int>.filled(9, 7));
+      final r = await pack();
+      expect(r.ok, isTrue, reason: r.message);
+      final names = zipNames();
+      expect(names.any((n) => n.endsWith('readme.txt')), isFalse);
+      expect(names.any((n) => n.endsWith('mods.zip')), isFalse);
+    });
+  });
 }
