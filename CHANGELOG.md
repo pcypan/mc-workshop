@@ -4,16 +4,23 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.7.24（2026-12-06）
+
+- **修复「一键汉化」重打包产物在第三方启动器里装成空实例**：重打包时把 Mod 与配置按工作目录的相对路径直接写进压缩包**根目录**（`mods/xxx.jar`），但 mrpack 规范与四方启动器只解压 `overrides/` 与 `client-overrides/`——HMCL 的 `ModrinthInstallTask` 里写死 `subDirectories = ["/client-overrides", "/overrides"]`，且 `ModrinthCompletionTask` 对 `downloads` 为空的条目直接 `continue`（汉化流水线的本地文件本来就不联网下载）。两者叠加的结果是：接收方用 HMCL / PCL / PrismLauncher 装这个包，游戏本体和加载器到位，几百个 Mod 与 config / kubejs **全部丢失**，装出来是空实例。工坊自己能装是因为解包时会把根目录文件一并收下，恰好掩盖了这个问题。现在 `kind == 'mrpack'` 的重打包按规范写入 `overrides/`；`kind == 'zip'`（完整包 / 汉化包）保持扁平根目录不变。
+- **移除 `modrinth.toml`**：对照 Modrinth 官方 mrpack 规范与 HMCL、PCL、PrismLauncher、Modrinth App 四方源码，`modrinth.toml` **全部零命中**——规范只要求 `modrinth.index.json` 加可选的 `overrides/`，四方启动器也只认 `modrinth.index.json`。同名文件在 Modrinth 生态里指的是「单个 mod 项目的发布清单」（`project = "slug"` + `[metadata]` / `[version]` 段），与整合包无关，写进去只会误导。v1.7.23 更新说明里「缺它会被判定这不是有效整合包」的说法有误，一并更正。
+- **规范核验结论（其余项均合规）**：`formatVersion`（number 1）、`game`、`versionId`、`name`、`summary`、`dependencies` 的 loader 键名（`forge` / `neoforge` / `fabric-loader` / `quilt-loader`，与 HMCL 解析表逐项对齐）、ZIP 的 UTF-8 文件名标志位（bit 11 已置，中文 mod 名不乱码）、`.mrpack` 扩展名，全部通过。`files` 数组为空是刻意为之：本工具导出的是「全量自带」整合包，Mod 全部随 `overrides/mods` 携带，接收方无需联网。
+- 新增 `test/mrpack_spec_conformance_test.dart` 5 项规范回归（mrpack 文件落在 overrides/ / 索引 dependencies 必带 minecraft / 产物不含 modrinth.toml / zip 形态保持扁平 / 工坊自身能装回）。
+
 ## v1.7.23（2026-12-06）
 
 - **修复「打包成整合包」漏带整合包数据（标准 mrpack）**：导出只写 `overrides/mods` 与 `overrides/config`，而实例里的 `kubejs`（KubeJS 脚本，整合包玩法逻辑的核心载体）、`defaultconfigs`（Forge 默认配置，mod 首次启动据此生成 config）、`customnpcs`、`tacz`、`data`、`patchouli_books`、`schematics`、`fancymenu_data` 全部没进包——接收方装完游戏能进，整合包自己的玩法却全没了；`defaultconfigs` 缺失还会直接改变 mod 行为。
   - 根因是**同一份清单两端不对齐**：安装端 `_slimPackBytes` 的展平包白名单早就认了 `kubejs` / `defaultconfigs` / `customnpcs` / `tacz`，导出端却产不出来。
   - 现在新增 `kInstancePackAutoDirs` 清单，调用方按 `resourceDirForPacking` 的真实落点解析后传入，导出端自动携带，不做勾选项——这些属于「包能不能用」，不该由用户勾选决定。
-- **补上 mrpack 规范要求的 `modrinth.toml`**：`modrinth.index.json` 只是索引，Modrinth App 等工具还要读 `modrinth.toml` 才能识别包类型；缺这个文件，部分启动器会判定「这不是有效的 mrpack」。
 - **整包改成流式写入**：标准包此前用 `ZipEncoder().encode(archive)` 一次性编码进内存，几百 MB 的整合包内存峰值会顶到三倍以上，低配机器直接 OOM。改用 `ZipFileEncoder` 流式写入，sha1 改为分块计算。
 - **打包进度按真实文件数统计**：此前每算一个目录只加 1，配置多的整合包会长期停在「正在打包 Mod」不动；现在按目录内实际文件数统计。
 - 实机验证（DeceasedCraft_Beta，306 Mod）：产物由 **1013 个文件 / 515.9 MB** 增至 **6186 个文件 / 607.5 MB**，`kubejs` / `defaultconfigs` / `customnpcs` / `tacz` / `data` / `fancymenu_data` 全部带上；导出后用工坊安装端装回，`kubejs/server_scripts/story.js` 与 `defaultconfigs/forge.toml` 均正确落地。
-- 新增 5 项回归测试（附加目录入包 / 不存在目录忽略 / 自动清单口径 / modrinth.toml / 进度总数），全量 **2248 / 2248** 通过。
+- 新增 5 项回归测试（附加目录入包 / 不存在目录忽略 / 自动清单口径 / 进度总数），全量 **2248 / 2248** 通过。
+- ⚠️ v1.7.24 更正：本版曾写入 `modrinth.toml`，该文件不属于 mrpack 规范，四方启动器源码均不读取，已在 v1.7.24 移除。
 
 ## v1.7.22（2026-12-06）
 

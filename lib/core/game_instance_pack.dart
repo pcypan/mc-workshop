@@ -8,7 +8,6 @@
 ///
 /// 产物结构（标准 mrpack，本工具与 HMCL / PCL CE / Modrinth App 均可安装）：
 ///   modrinth.index.json          标准索引（files 空，文件全在 overrides）
-///   modrinth.toml                mrpack 规范要求的包描述文件
 ///   mcworkshop-share.json        本工具私有清单（指纹，供分享增量比对）
 ///   overrides/mods/*.jar         Mod（含 .jar.disabled，保留禁用态）
 ///   overrides/config/**          配置（可选）
@@ -16,6 +15,12 @@
 ///   overrides/shaderpacks/**     光影（可选）
 ///   overrides/saves/**           存档（可选，默认不含）
 ///   overrides/<整合包数据>/**    KubeJS / 默认配置 / 整合包数据（自动携带）
+///
+/// 注意：规范里**没有** `modrinth.toml` 这个文件。Modrinth 官方的 mrpack
+/// 规范只要求 `modrinth.index.json` 加可选的 `overrides/`；
+/// HMCL、PCL、PrismLauncher、Modrinth App 四方的源码里搜 `modrinth.toml`
+/// 全部零命中——它们只认 `modrinth.index.json`。同名文件在 Modrinth 生态里
+/// 指的是「单个 mod 项目的发布清单」，与整合包无关，写进去只会误导。
 library;
 
 import 'dart:convert';
@@ -25,7 +30,7 @@ import 'package:archive/archive.dart';
 import 'package:archive/archive_io.dart' show ZipFileEncoder;
 import 'package:crypto/crypto.dart' show sha1, Digest;
 
-import 'modpack.dart' show mrpackIndex, mrpackToml;
+import 'modpack.dart' show mrpackIndex;
 import 'modpack_share.dart'
     show ModFingerprint, ShareManifest, shareManifestName;
 import 'zip_path_guard.dart' show isSafeRelativeZipPath;
@@ -117,21 +122,6 @@ class _DigestCollector implements Sink<Digest> {
   @override
   void close() {}
 }
-
-/// TOML 基本字符串转义（`modrinth.toml` 用）。
-String _tomlEscape(String s) =>
-    s.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', ' ');
-
-/// 生成 mrpack 规范要求的 `modrinth.toml`。
-///
-/// `modrinth.index.json` 是索引，但 Modrinth App 等工具还要读
-/// `modrinth.toml` 才能识别包的名称 / 版本 / 游戏类型；缺这个文件，
-/// 部分启动器会判定「这不是有效的 mrpack」。
-String _mrpackToml(String name, String packVersion) =>
-    'formatVersion = 1\n'
-    'name = "${_tomlEscape(name)}"\n'
-    'version = "${_tomlEscape(packVersion)}"\n'
-    'game = "minecraft"\n';
 
 /// mrpack 的 `dependencies`：**必须写真实版本**。
 ///
@@ -385,12 +375,6 @@ Future<InstancePackResult> exportGameInstancePack({
     };
     final idxBytes = utf8.encode(const JsonEncoder.withIndent('  ').convert(idx));
     zip.addArchiveFile(ArchiveFile(mrpackIndex, idxBytes.length, idxBytes));
-
-    // mrpack 规范要求的包描述文件：Modrinth App 等工具靠它识别包类型。
-    final tomlBytes = utf8.encode(_mrpackToml(name, packVersion));
-    zip.addArchiveFile(
-      ArchiveFile(mrpackToml, tomlBytes.length, tomlBytes),
-    );
 
     final manifest = ShareManifest(
       name: name,

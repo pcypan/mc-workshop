@@ -10,7 +10,7 @@ import 'package:mc_localizer_flutter/core/game_instance_pack.dart';
 import 'package:mc_localizer_flutter/core/game_instance_pack.dart'
     show kInstancePackAutoDirs;
 import 'package:mc_localizer_flutter/core/modpack.dart'
-    show mrpackIndex, mrpackToml;
+    show mrpackIndex;
 import 'package:mc_localizer_flutter/core/modpack_share.dart'
     show ShareManifest, shareManifestName;
 import 'package:mc_localizer_flutter/launcher/instance.dart'
@@ -506,18 +506,16 @@ void main() {
       expect(kInstancePackAutoDirs, isNot(contains('saves')));
     });
 
-    test('生成 modrinth.toml（mrpack 规范要求）', () async {
+    test('产物不含 modrinth.toml（规范里没有这个文件）', () async {
       final r = await pack();
       expect(r.ok, isTrue, reason: r.message);
       final names = zipNames();
-      expect(names, contains(mrpackToml));
-      final archive = ZipDecoder().decodeBytes(File(outPath).readAsBytesSync());
-      final e = archive.files.firstWhere((f) => f.name == mrpackToml);
-      final toml = utf8.decode(e.content as List<int>);
-      expect(toml, contains('formatVersion = 1'));
-      expect(toml, contains('name = "测试实例"'));
-      expect(toml, contains('version = "1.0.0"'));
-      expect(toml, contains('game = "minecraft"'));
+      // mrpack 规范只要求 modrinth.index.json + 可选 overrides/。
+      // HMCL / PCL / PrismLauncher / Modrinth App 四方源码搜 modrinth.toml
+      // 全部零命中；同名文件在 Modrinth 生态里指单个 mod 项目的发布清单，
+      // 与整合包无关，写进去只会误导。
+      expect(names, isNot(contains('modrinth.toml')));
+      expect(names, contains(mrpackIndex));
     });
 
     test('进度总数按真实文件数统计（不再是「目录个数」）', () async {

@@ -53,8 +53,6 @@ bool looksLikeZip(String path) {
 
 /// 索引文件名
 const String mrpackIndex = 'modrinth.index.json';
-/// mrpack 规范要求的包描述文件名（Modrinth App 等工具靠它识别包类型）。
-const String mrpackToml = 'modrinth.toml';
 const String cfManifest = 'manifest.json';
 const String mcbbsPackmeta = 'mcbbs.packmeta';
 const String mmcPackJson = 'mmc-pack.json';
@@ -1219,8 +1217,17 @@ Future<(String?, String)> packModpack(
           .replaceAll('\\', '/')
           .replaceAll(RegExp(r'^/'), '');
       try {
+        // mrpack 规范里，实例文件必须放在 overrides/ 下：
+        // HMCL / PCL / PrismLauncher 都只解压 /overrides 与 /client-overrides，
+        // 放在 zip 根目录的文件它们根本看不到 —— 装出来是空实例（只有游戏本体
+        // 和加载器，Mod / config / kubejs 全丢）。而 files[] 里的条目在汉化
+        // 流水线里 downloads 为空（本地文件不联网下），第三方启动器同样跳过。
+        //
+        // 扁平根目录只保留给 kind == 'zip'（完整包 / 汉化包）：那是给工坊自己
+        // 或 PCL「解压即用」准备的形态，不走 mrpack 规范。
+        final arcPath = kind == 'mrpack' ? 'overrides/$rel' : rel;
         // addFile 内部用 InputFileStream 边读边压边写，不整体载入内存。
-        await enc.addFile(ent, rel);
+        await enc.addFile(ent, arcPath);
       } catch (_) {
         errors++;
       }

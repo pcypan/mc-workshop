@@ -91,7 +91,10 @@ void main() {
       isTrue,
       reason: '内置汉化包未随整合包打包：$names',
     );
-    expect(names, contains('mods/demo.jar'));
+    // mrpack 规范要求实例文件落在 overrides/ 下：HMCL / PCL / PrismLauncher
+    // 都只解压 /overrides 与 /client-overrides，放在根目录它们看不到，
+    // 而 files[] 里 downloads 为空的条目会被跳过 → 装出来是空实例。
+    expect(names, contains('overrides/mods/demo.jar'));
     expect(names, contains(mrpackIndex));
   });
 }

@@ -40,6 +40,23 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.24',
+    date: '2026-12-06',
+    notes:
+        '对照 Modrinth 官方 mrpack 规范与 HMCL / PCL / PrismLauncher / '
+        'Modrinth App 四方源码逐项核验，修掉两个规范问题。'
+        '① 一键汉化重打包出的 mrpack 此前把 Mod 与配置放在压缩包根目录，'
+        '而规范与四方启动器只解压 overrides/ 与 client-overrides/，'
+        '装出来是空实例——只剩游戏本体和加载器，几百个 Mod 与配置全丢；'
+        '工坊自己能装是因为解包时会把根目录文件一并收下，掩盖了问题。'
+        '现在重打包按规范写入 overrides/。'
+        '② 移除 modrinth.toml：mrpack 规范里根本没有这个文件，'
+        '四方启动器源码搜索全部零命中，同名文件在 Modrinth 生态里'
+        '指的是单个 mod 项目的发布清单，与整合包无关；'
+        '1.7.23 更新说明里「缺它会被判定无效」的说法有误，一并更正。'
+        '标准 mrpack 的目录清单、依赖键名、文件哈希与中文名编码均已核验合规。',
+  ),
+  ChangeEntry(
     version: '1.7.23',
     date: '2026-12-06',
     notes:
@@ -47,8 +64,6 @@ const List<ChangeEntry> kChangelog = [
         'KubeJS 脚本、Forge 默认配置、自定义 NPC、枪械数据、数据包、附魔书、'
         '投影文件全部没进包——接收方装完游戏能进，整合包自己的玩法却全没了。'
         '这些目录现在按实例真实落点自动携带，不用手动勾选。'
-        '同时补上 mrpack 规范要求的 modrinth.toml，'
-        'Modrinth App 等工具不再判定「这不是有效的整合包」；'
         '整包改成流式写入，几百 MB 的整合包不再把内存峰值顶到三倍；'
         '打包进度也改成按真实文件数统计，不再长时间卡在「正在打包 Mod」。'
         '实测 DeceasedCraft_Beta 导出由 1013 个文件增至 6186 个，'
