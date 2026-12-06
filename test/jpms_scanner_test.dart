@@ -16,7 +16,16 @@ void main() {
   });
 
   tearDown(() {
-    if (dir.existsSync()) dir.deleteSync(recursive: true);
+    // Windows CI 上刚写出的 jar 偶尔还被 Defender 扫着，删目录会抛
+    // PathAccessException(errno 32)；重试几次即可，别让清理失败把整轮测试判红。
+    for (var i = 0; i < 6; i++) {
+      try {
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+        return;
+      } on FileSystemException {
+        sleep(const Duration(milliseconds: 120));
+      }
+    }
   });
 
   void writeJar(String name, List<String> entries) {
