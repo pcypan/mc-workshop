@@ -1,9 +1,9 @@
 {
-  "version": "1.7.25",
+  "version": "1.7.26",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.25：修复「打包成整合包」漏掉整合包放在 mods/ 下的资源包。打包端此前只收 .jar 与 .jar.disabled，mods/ 目录里的 .zip 被整体丢弃。整合包常把资源包与光影直接放在 mods/ 下——DeceasedCraft 官方包 manifest files[] 共 317 条，实例 mods/ 顶层恰好 317 个 jar+zip（其中 11 个是 zip）；工坊自己产出的汉化重打包产物也原样带着这 11 个 zip。证据链闭合，说明这些 zip 是整合包的正式成员。只收 .jar 会让打包产物比原实例少 11 个文件，接收方装出来的界面、材质、光影跟原版对不上。现在 .jar / .jar.disabled / .zip 一并收进 overrides/mods/，并按实例真实落点保持子目录层级。同时排除 .connector 等运行时缓存目录（Sinytra Connector 的转换缓存，modlist.txt 证实真正加载的是顶层原版 jar）与 mods.zip 这类重复备份，排除名单复用完整包导出的同一份，两处口径不再各写一套。实机验证 DeceasedCraft_Beta：打包 → 按第三方启动器规则（只解 overrides/ 与 client-overrides/）还原 → 逐目录比对，mods 317/317、config 693/693、kubejs 163/163、defaultconfigs 28/28、customnpcs 193/193、tacz 4786/4786、resourcepacks 3/3、shaderpacks 2/2，全部一致；顶层 jar+zip 数与 CF manifest files[] 精确对齐。mrpack 结构核验通过：产物 6187 个条目中 6185 个在 overrides/ 下，根目录只剩 modrinth.index.json 与私有指纹清单，不含 modrinth.toml，索引 dependencies 为 {minecraft: 1.20.1, forge: 47.4.0}。新增 6 项回归测试，全量 2259 项测试通过。",
-  "sha256": "80ffa7969769bdac80c84d982d29f0bce915c89704155439e33e2a9886a69207",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.25/MCWorkshop_Setup_v1.7.25.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.25/MCWorkshop_Setup_v1.7.25.exe"
+  "notes": "v1.7.26：修复一键汉化后的 CF 格式整合包在第三方启动器里「汉化全丢」。CurseForge 格式的重打包产物此前把 config / kubejs / tacz / customnpcs 全摊在压缩包根目录，而 manifest.json 的 overrides 字段虽仍写着 \"overrides\"，包里却根本没有那个目录。PrismLauncher、CF 客户端、HMCL 的 CurseModpackProvider 一律只从 manifest 声明的目录提取内容——从这种包里能取到 0 个文件，装出来的实例只有清单里联网下载的原版 Mod，6198 个汉化成果文件全部丢失。工坊自己装反而正常，因为安装端为兼容早期展平包加了 flattened 特判，所以这个缺陷只在「把汉化包分享给朋友、用第三方启动器装」时才暴露，而这正是汉化包的核心用途。规范依据：CurseForge 官方要求 manifest.json 里 overrides 字段声明的目录必须存在、内容放在该目录下；官方原版 DeceasedCraft_Beta-5.10.17.zip 的 6447 个条目全在 overrides/ 下，工坊产物是 0 个。现在 CurseForge 格式按官方规范重打包：内容落进 overrides/，清单（manifest.json / modlist.html）留在包根；Modrinth 格式与完整包行为不变。真实实例验证（DeceasedCraft_Beta 汉化工作目录）：重打包后 6201 个文件全部在 overrides/ 下（修复前第三方能取到 0 个），按第三方规则安装后 config 706 / kubejs 163 / defaultconfigs 28 / customnpcs 193 / tacz 4786 / mods 316 与源目录完全一致，118 个汉化 jar 全部落位。同时补齐真实安装与启动验证：打包 → 工坊真实安装器 installSelfContainedModpack 安装 → 真实启动到 DeceasedCraft 自定义主菜单（FancyMenu 渲染纹理 + KubeJS「Client resource reload complete!」），307 个 Mod 全部加载成功、无崩溃报告。判定口径修正：MC 1.20.1 离线启动时 Sound engine started / Backend library 不进 stdout，脚本改用 FancyMenu 渲染 + KubeJS client.log 作主菜单就绪信号；DeceasedCraft 需 Java 17 + 至少 8GB 堆。新增 5 项 overrides 一致性回归测试，全量 2264 项测试通过。",
+  "sha256": "ecdd8b2b482484421d4251924bef953a64adcf401d8f9cd6607145b5509e9538",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.26/MCWorkshop_Setup_v1.7.26.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.26/MCWorkshop_Setup_v1.7.26.exe"
 }
