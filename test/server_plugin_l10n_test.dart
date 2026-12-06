@@ -326,6 +326,75 @@ commands:
       expect(scan.scan.texts, isEmpty);
       expect(applyServerPluginTextsToJar(f.path, scan.scan.texts).changed, isFalse);
     });
+
+    test('BungeeCord：bungee.yml 的 description 能被抽到并写回', () {
+      final scan = extractServerPluginTexts({
+        'bungee.yml': '''
+name: LiteBans
+main: litebans.Bungee
+version: 2.0
+description: A lightweight punishment system for proxies
+''',
+      });
+      expect(scan.texts.length, 1);
+      expect(scan.texts.single.path, 'description');
+      scan.texts.single.translation = '轻量的代理处罚系统';
+      final out = applyServerPluginTranslations(
+        {
+          'bungee.yml': '''
+name: LiteBans
+main: litebans.Bungee
+version: 2.0
+description: A lightweight punishment system for proxies
+''',
+        },
+        scan.texts,
+      );
+      expect(out['bungee.yml'], contains('description: 轻量的代理处罚系统'));
+      expect(out['bungee.yml'], contains('name: LiteBans'));
+    });
+
+    test('Velocity：velocity-plugin.json 只翻 description，id/version 不动', () {
+      final json = const JsonEncoder.withIndent('  ').convert({
+        'id': 'luckperms',
+        'name': 'LuckPerms',
+        'version': '5.4.0',
+        'description': 'A permissions plugin for proxies',
+        'authors': ['Luck'],
+      });
+      final scan = extractServerPluginTexts({'velocity-plugin.json': json});
+      expect(scan.texts.length, 1);
+      expect(scan.texts.single.json, isTrue);
+      scan.texts.single.translation = '代理服务器的权限插件';
+
+      final out = applyServerPluginTranslations(
+        {'velocity-plugin.json': json},
+        scan.texts,
+      );
+      final decoded =
+          jsonDecode(out['velocity-plugin.json']!) as Map<String, dynamic>;
+      expect(decoded['description'], '代理服务器的权限插件');
+      expect(decoded['id'], 'luckperms');
+      expect(decoded['version'], '5.4.0');
+      expect(decoded['authors'], ['Luck']);
+    });
+
+    test('jar 里只有 velocity-plugin.json 也算插件', () {
+      final out = Archive();
+      final text = utf8.encode(const JsonEncoder.withIndent('  ').convert({
+        'id': 'demo',
+        'name': 'Demo',
+        'version': '1.0',
+        'description': 'A demo proxy plugin',
+      }));
+      out.addFile(ArchiveFile('velocity-plugin.json', text.length, text));
+      final f = File('${tmp.path}${Platform.pathSeparator}DemoVelocity.jar');
+      f.writeAsBytesSync(ZipEncoder().encode(out));
+
+      final scan = scanServerPluginJar(f.path);
+      expect(scan.looksLikePlugin, isTrue);
+      expect(scan.scan.texts.single.source, 'A demo proxy plugin');
+    });
   });
 }
 

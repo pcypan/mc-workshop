@@ -1,8 +1,9 @@
-/// Bukkit / Spigot / Paper 服务器插件文案汉化。
+/// Bukkit / Spigot / Paper / BungeeCord / Velocity 服务器插件文案汉化。
 ///
 /// 服务器插件不像 Mod 有 `lang/en_us.json` 这套标准：文案散在
-/// `plugin.yml`（插件描述、命令说明/用法、权限说明）和 `config.yml` /
-/// `messages*.yml` 这类 YAML 里。本模块只做两件事：
+/// `plugin.yml`（插件描述、命令说明/用法、权限说明）、BungeeCord 的
+/// `bungee.yml`、Velocity 的 `velocity-plugin.json`（描述字段），
+/// 以及 `config.yml` / `messages*.yml` 这类 YAML 里。本模块只做两件事：
 ///
 /// 1. [extractServerPluginTexts]：从「jar 内相对路径 → 文本内容」的映射里
 ///    挑出值得翻译的字符串，带上它在文件里的**行号**；
@@ -32,6 +33,7 @@ class ServerPluginText {
     required this.line,
     required this.source,
     this.translation = '',
+    this.json = false,
   });
 
   /// jar 内相对路径，如 `plugin.yml`、`messages.yml`。
@@ -40,7 +42,7 @@ class ServerPluginText {
   /// YAML 键路径，如 `commands.home.description`。
   final String path;
 
-  /// 1 起始的行号。
+  /// 1 起始的行号（JSON 描述文件为 0）。
   final int line;
 
   /// 原文（已去掉引号与行内注释）。
@@ -48,6 +50,9 @@ class ServerPluginText {
 
   /// 译文；为空表示还没翻。
   String translation;
+
+  /// 是否来自 `velocity-plugin.json` 这类 JSON 描述文件。
+  final bool json;
 
   bool get isEmpty => translation.trim().isEmpty;
 
@@ -87,11 +92,18 @@ const Set<String> _messageFileStems = {
   'en',
 };
 
-/// 该文件是否属于「消息类」YAML（含 plugin.yml）。
+/// 该文件是否属于「消息类」YAML（含 plugin.yml / bungee.yml），
+/// 或 Velocity 的 `velocity-plugin.json`。
 bool isServerPluginMessageFile(String relPath) {
   final p = relPath.replaceAll('\\', '/');
   final lower = p.toLowerCase();
-  if (lower == 'plugin.yml' || lower == 'plugin.yaml') return true;
+  if (lower == 'plugin.yml' ||
+      lower == 'plugin.yaml' ||
+      lower == 'bungee.yml' ||
+      lower == 'bungee.yaml') {
+    return true;
+  }
+  if (lower == 'velocity-plugin.json') return true;
   if (!lower.endsWith('.yml') && !lower.endsWith('.yaml')) return false;
   final segs = lower.split('/');
   final name = segs.last;
@@ -140,11 +152,56 @@ ServerPluginScanResult extractServerPluginTexts(Map<String, String> files) {
     final content = files[rel] ?? '';
     if (content.isEmpty) continue;
     scanned.add(rel);
-    final isPluginYml = rel.replaceAll('\\', '/').toLowerCase().endsWith('plugin.yml') ||
-        rel.replaceAll('\\', '/').toLowerCase().endsWith('plugin.yaml');
-    _scanFile(rel, content, texts, pluginYml: isPluginYml);
+    final lower = rel.replaceAll('\\', '/').toLowerCase();
+    if (lower == 'velocity-plugin.json') {
+      _scanVelocityJson(rel, content, texts);
+      continue;
+    }
+    final isDescriptorYml = lower.endsWith('plugin.yml') ||
+        lower.endsWith('plugin.yaml') ||
+        lower.endsWith('bungee.yml') ||
+        lower.endsWith('bungee.yaml');
+    _scanFile(rel, content, texts, pluginYml: isDescriptorYml);
   }
   return ServerPluginScanResult(scanned, texts);
+}
+
+/// Velocity 的 `velocity-plugin.json`：只取 `description`（字符串或字符串数组）。
+///
+/// 其它字段（id / name / version / authors / dependencies）都是标识或人名，
+/// 翻它们会让插件依赖解析失败。
+void _scanVelocityJson(
+  String rel,
+  String content,
+  List<ServerPluginText> out,
+) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(content);
+  } catch (_) {
+    return;
+  }
+  if (decoded is! Map) return;
+  final d = decoded['description'];
+  if (d is String && looksLikeServerPluginText(d)) {
+    out.add(ServerPluginText(
+        file: rel, path: 'description', line: 0, source: d, json: true));
+    return;
+  }
+  if (d is List) {
+    for (var i = 0; i < d.length; i++) {
+      final v = d[i];
+      if (v is String && looksLikeServerPluginText(v)) {
+        out.add(ServerPluginText(
+          file: rel,
+          path: 'description[$i]',
+          line: 0,
+          source: v,
+          json: true,
+        ));
+      }
+    }
+  }
 }
 
 void _scanFile(
@@ -260,6 +317,7 @@ Map<String, String> applyServerPluginTranslations(
   void Function(String reason)? onSkip,
 }) {
   final byFile = <String, List<ServerPluginText>>{};
+  final jsonByFile = <String, List<ServerPluginText>>{};
   for (final t in texts) {
     if (t.translation.trim().isEmpty) continue;
     if (countPlaceholders(t.translation) != countPlaceholders(t.source)) {
@@ -270,9 +328,15 @@ Map<String, String> applyServerPluginTranslations(
       onSkip?.call('译文不含中文：${t.file}:${t.line} ${t.path}');
       continue;
     }
-    byFile.putIfAbsent(t.file, () => []).add(t);
+    if (t.json) {
+      jsonByFile.putIfAbsent(t.file, () => []).add(t);
+    } else {
+      byFile.putIfAbsent(t.file, () => []).add(t);
+    }
   }
-  if (byFile.isEmpty) return Map<String, String>.from(files);
+  if (byFile.isEmpty && jsonByFile.isEmpty) {
+    return Map<String, String>.from(files);
+  }
 
   final out = Map<String, String>.from(files);
   byFile.forEach((rel, items) {
@@ -286,6 +350,30 @@ Map<String, String> applyServerPluginTranslations(
       if (replaced != null) lines[idx] = replaced;
     }
     out[rel] = lines.join('\n');
+  });
+  jsonByFile.forEach((rel, items) {
+    final content = out[rel];
+    if (content == null) return;
+    try {
+      final decoded = jsonDecode(content);
+      if (decoded is! Map) return;
+      for (final t in items) {
+        final zh = t.translation.trim();
+        if (t.path == 'description') {
+          decoded['description'] = zh;
+          continue;
+        }
+        final m = RegExp(r'^description\[(\d+)\]$').firstMatch(t.path);
+        if (m == null) continue;
+        final list = decoded['description'];
+        if (list is! List) continue;
+        final i = int.parse(m.group(1)!);
+        if (i < list.length) list[i] = zh;
+      }
+      out[rel] = const JsonEncoder.withIndent('  ').convert(decoded);
+    } catch (_) {
+      // 坏 JSON 原样保留，绝不写坏插件描述。
+    }
   });
   return out;
 }
@@ -373,10 +461,14 @@ class ServerPluginJarScan {
 
   final ServerPluginScanResult scan;
 
-  /// 根目录有 plugin.yml 才算「像个服务器插件」。
+  /// 根目录有 plugin.yml / bungee.yml / velocity-plugin.json 才算「像个服务器插件」。
   bool get looksLikePlugin => files.keys.any((k) {
         final n = k.replaceAll('\\', '/').toLowerCase();
-        return n == 'plugin.yml' || n == 'plugin.yaml';
+        return n == 'plugin.yml' ||
+            n == 'plugin.yaml' ||
+            n == 'bungee.yml' ||
+            n == 'bungee.yaml' ||
+            n == 'velocity-plugin.json';
       });
 }
 

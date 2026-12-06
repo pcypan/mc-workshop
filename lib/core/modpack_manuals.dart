@@ -23,6 +23,7 @@ import 'ftb_quests.dart';
 import 'glossary.dart' show applyGlossaryFuzzy;
 import 'glossary_audit.dart' show GlossaryTermType;
 import 'jar_collect.dart' show collectJarsFromDir;
+import 'lang_parser.dart' show serializeLangZh;
 import 'patchouli_books.dart';
 import 'placeholders.dart' show checkTranslationKeepsPlaceholders;
 import 'shader_localizer.dart';
@@ -53,20 +54,27 @@ class ModpackManualText {
   });
 }
 
-/// 整合包里的一个光影包（zip 形态；目录形态不在整包流水线处理）。
+/// 整合包里的一个光影包（zip 或未压缩目录两种形态）。
 class ModpackShaderPack {
   final String path;
   final ShaderLangFile lang;
 
+  /// true 表示 `shaderpacks/<name>/` 目录形态，否则是单个 zip。
+  final bool isDir;
+
   /// 本次翻译得到的 {langKey: 中文}，写回时与已有 zh 合并。
   final Map<String, String> translations = {};
 
-  ModpackShaderPack({required this.path, required this.lang});
+  ModpackShaderPack({
+    required this.path,
+    required this.lang,
+    this.isDir = false,
+  });
 
   String get name => path.split(RegExp(r'[\\/]')).last;
 }
 
-/// 扫 `shaderpacks/*.zip`，只收带 en_us 语言文件、且有缺口的包。
+/// 扫 `shaderpacks/`，只收带 en_us 语言文件、且有缺口的包（zip + 目录）。
 ///
 /// 没有 `shaders/lang/en_us.lang` 的光影包直接跳过——绝不能去翻 GLSL。
 List<ModpackShaderPack> scanShaderPacks(String unpackDir) {
@@ -74,15 +82,19 @@ List<ModpackShaderPack> scanShaderPacks(String unpackDir) {
   if (!dir.existsSync()) return const [];
   final out = <ModpackShaderPack>[];
   for (final e in dir.listSync(followLinks: false)) {
-    if (e is! File) continue;
-    final lower = e.path.toLowerCase();
-    if (!lower.endsWith('.zip')) continue; // 排除 .zip.disabled 等备份
     try {
-      final lang = scanShaderLangFromZip(e.readAsBytesSync());
-      if (lang == null || lang.remaining.isEmpty) continue;
-      out.add(ModpackShaderPack(path: e.path, lang: lang));
+      if (e is File) {
+        if (!e.path.toLowerCase().endsWith('.zip')) continue;
+        final lang = scanShaderLangFromZip(e.readAsBytesSync());
+        if (lang == null || lang.remaining.isEmpty) continue;
+        out.add(ModpackShaderPack(path: e.path, lang: lang));
+      } else if (e is Directory) {
+        final lang = scanShaderLangFromDir(e.path);
+        if (lang == null || lang.remaining.isEmpty) continue;
+        out.add(ModpackShaderPack(path: e.path, lang: lang, isDir: true));
+      }
     } catch (_) {
-      // 坏 zip 跳过，不打断整包流水线。
+      // 坏 zip / 读不了的目录跳过，不打断整包流水线。
     }
   }
   out.sort((a, b) => a.path.compareTo(b.path));
@@ -475,17 +487,33 @@ Future<ModpackManualApplyResult> applyModpackManuals(
   var shaderTexts = 0;
   for (final pack in scan.shaders) {
     if (pack.translations.isEmpty) continue;
-    final file = File(pack.path);
+    final merged = <String, String>{
+      ...pack.lang.prefilled,
+      ...pack.translations,
+    };
     try {
-      final original = file.readAsBytesSync();
-      final merged = <String, String>{
-        ...pack.lang.prefilled,
-        ...pack.translations,
-      };
-      final rebuilt = buildLocalizedShaderZip(original, pack.lang, merged);
-      final bak = File('${pack.path}.disabled');
-      if (!bak.existsSync()) bak.writeAsBytesSync(original);
-      file.writeAsBytesSync(rebuilt);
+      if (pack.isDir) {
+        final zhFile = File(
+            '${pack.path}/${zhLangPath(pack.lang.path).replaceAll('\\', '/')}');
+        zhFile.parent.createSync(recursive: true);
+        if (zhFile.existsSync()) {
+          final bak = File('${zhFile.path}.bak');
+          if (!bak.existsSync()) bak.writeAsBytesSync(zhFile.readAsBytesSync());
+        }
+        final bytes = serializeLangZh(
+          pack.lang.parsed.flat,
+          pack.lang.parsed.meta,
+          merged,
+        );
+        zhFile.writeAsBytesSync(bytes);
+      } else {
+        final file = File(pack.path);
+        final original = file.readAsBytesSync();
+        final rebuilt = buildLocalizedShaderZip(original, pack.lang, merged);
+        final bak = File('${pack.path}.disabled');
+        if (!bak.existsSync()) bak.writeAsBytesSync(original);
+        file.writeAsBytesSync(rebuilt);
+      }
       shaderPacks++;
       shaderTexts += pack.translations.length;
     } catch (e) {

@@ -287,6 +287,43 @@ void main() {
     expect(frag, contains('#define CLOUDS 1'));
   });
 
+  test('光影包（目录形态）：写 zh_CN.lang 进目录，GLSL 不动', () async {
+    final sep = Platform.pathSeparator;
+    final packDir = Directory('${tmp.path}${sep}shaderpacks${sep}DirPack${sep}shaders${sep}lang')
+      ..createSync(recursive: true);
+    File('${packDir.path}${sep}en_US.lang')
+        .writeAsStringSync('option.CLOUDS=Clouds\noption.WATER=Water Quality\n');
+    final fragDir = Directory('${tmp.path}${sep}shaderpacks${sep}DirPack${sep}shaders')
+        .path;
+    final frag = File('$fragDir${sep}composite.frag')
+      ..writeAsStringSync('#version 120\n// do not touch\n');
+
+    final scan = await scanModpackManuals(tmp.path);
+    expect(scan.shaderPackCount, 1);
+    final texts = scan.buildTexts()
+        .where((t) => t.kind == ModpackManualKind.shader)
+        .toList();
+    expect(texts.length, 2);
+
+    await translateModpackManuals(
+      scan,
+      (flat) async => (
+        flat.map((k, v) => MapEntry(k, v == 'Clouds' ? '云层' : '水体质量')),
+        const <String>[],
+      ),
+      glossary: const {},
+    );
+    final applied = await applyModpackManuals(scan);
+    expect(applied.shaderPacksWritten, 1);
+
+    final zh = File(
+        '${tmp.path}${sep}shaderpacks${sep}DirPack${sep}shaders${sep}lang${sep}zh_CN.lang');
+    expect(zh.existsSync(), isTrue);
+    expect(zh.readAsStringSync(), contains('云层'));
+    expect(frag.readAsStringSync(), contains('do not touch'));
+    expect(frag.readAsStringSync(), isNot(contains('云层')));
+  });
+
   test('端到端：一键汉化把手册一起带上，且 FTB SNBT 在解包目录被汉化', () async {
     final sep = Platform.pathSeparator;
     final unpack = Directory('${tmp.path}${sep}unpacked')

@@ -187,7 +187,7 @@ class _ServerPluginTabState extends State<ServerPluginTab> {
         children: [
           const McPageHead(
             title: '服务器插件汉化',
-            desc: 'plugin.yml 描述 / 命令说明 / 权限说明 + config、messages 里的提示文案',
+            desc: 'plugin.yml / bungee.yml / velocity-plugin.json 描述 + 命令、权限说明 + config、messages 提示文案',
           ),
           const SizedBox(height: 12),
           McPanel(
