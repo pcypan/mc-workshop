@@ -8,10 +8,15 @@
 ///   资源包覆盖不到 config，写回解包副本（带 .disabled 备份），重打包随包分发。
 /// - BetterQuesting / HQM 任务书：解包目录 `config/betterquesting/DefaultQuests.json`、
 ///   `config/hqm/*.json` 等 JSON 任务书，同样写回解包副本（带 .bak 备份）。
+/// - 光影包（shaderpack zip）：解包目录 `shaderpacks/*.zip` 内的
+///   `shaders/lang/en_us.lang`；重打包时把 zh_CN 语言文件写进 zip 本身（带 .disabled 备份）。
+///   **绝不触碰 GLSL**。
 ///
-/// 三种文本在这里汇总成一次 backend 调用，共享术语表预填、宏保护与占位符校验；
+/// 各类文本在这里汇总成一次 backend 调用，共享术语表预填、宏保护与占位符校验；
 /// 翻译结果再按各自的唯一 key 回填到原 span。
 library;
+
+import 'dart:io';
 
 import 'bq_quests.dart';
 import 'ftb_quests.dart';
@@ -20,10 +25,11 @@ import 'glossary_audit.dart' show GlossaryTermType;
 import 'jar_collect.dart' show collectJarsFromDir;
 import 'patchouli_books.dart';
 import 'placeholders.dart' show checkTranslationKeepsPlaceholders;
+import 'shader_localizer.dart';
 import 'workshop_localizer.dart' show WorkshopTranslateBackend;
 
 /// 手册待译项来源。
-enum ModpackManualKind { patchouli, ftbQuests, bqQuests }
+enum ModpackManualKind { patchouli, ftbQuests, bqQuests, shader }
 
 /// 一条汇总后的手册待译文本。
 class ModpackManualText {
@@ -47,6 +53,42 @@ class ModpackManualText {
   });
 }
 
+/// 整合包里的一个光影包（zip 形态；目录形态不在整包流水线处理）。
+class ModpackShaderPack {
+  final String path;
+  final ShaderLangFile lang;
+
+  /// 本次翻译得到的 {langKey: 中文}，写回时与已有 zh 合并。
+  final Map<String, String> translations = {};
+
+  ModpackShaderPack({required this.path, required this.lang});
+
+  String get name => path.split(RegExp(r'[\\/]')).last;
+}
+
+/// 扫 `shaderpacks/*.zip`，只收带 en_us 语言文件、且有缺口的包。
+///
+/// 没有 `shaders/lang/en_us.lang` 的光影包直接跳过——绝不能去翻 GLSL。
+List<ModpackShaderPack> scanShaderPacks(String unpackDir) {
+  final dir = Directory('$unpackDir${Platform.pathSeparator}shaderpacks');
+  if (!dir.existsSync()) return const [];
+  final out = <ModpackShaderPack>[];
+  for (final e in dir.listSync(followLinks: false)) {
+    if (e is! File) continue;
+    final lower = e.path.toLowerCase();
+    if (!lower.endsWith('.zip')) continue; // 排除 .zip.disabled 等备份
+    try {
+      final lang = scanShaderLangFromZip(e.readAsBytesSync());
+      if (lang == null || lang.remaining.isEmpty) continue;
+      out.add(ModpackShaderPack(path: e.path, lang: lang));
+    } catch (_) {
+      // 坏 zip 跳过，不打断整包流水线。
+    }
+  }
+  out.sort((a, b) => a.path.compareTo(b.path));
+  return out;
+}
+
 /// 手册类扫描汇总：一次把各类数量交给 UI，避免回调参数越加越长。
 class ModpackManualSummary {
   /// Patchouli 手册本数。
@@ -58,21 +100,25 @@ class ModpackManualSummary {
   /// BetterQuesting / HQM 任务书文件数。
   final int bqFiles;
 
-  /// 待译文本总数（三类合计）。
+  /// 光影包个数。
+  final int shaders;
+
+  /// 待译文本总数（各类合计）。
   final int texts;
 
   const ModpackManualSummary({
     required this.books,
     required this.ftbFiles,
     required this.bqFiles,
+    this.shaders = 0,
     required this.texts,
   });
 
   int get questFiles => ftbFiles + bqFiles;
 
-  bool get isEmpty => books == 0 && questFiles == 0;
+  bool get isEmpty => books == 0 && questFiles == 0 && shaders == 0;
 
-  /// 「Patchouli 2 本 · 任务书 3 份（FTB 2 · BQ 1）」这类一句话摘要。
+  /// 「Patchouli 2 本 · 任务书 3 份（FTB 2 · BQ 1） · 光影 1 个」这类一句话摘要。
   String get label {
     final parts = <String>[];
     if (books > 0) parts.add('Patchouli $books 本');
@@ -83,6 +129,7 @@ class ModpackManualSummary {
       ].join(' · ');
       parts.add('任务书 $questFiles 份${detail.isEmpty ? '' : '（$detail）'}');
     }
+    if (shaders > 0) parts.add('光影 $shaders 个');
     return parts.isEmpty ? '无手册类' : parts.join(' · ');
   }
 }
@@ -95,17 +142,21 @@ class ModpackManualScanResult {
   /// BetterQuesting / HQM 的 JSON 任务书（已抽取文案）。
   final List<BqQuestFileScan> bq;
 
+  /// `shaderpacks/*.zip` 里带 en_us 语言文件的光影包。
+  final List<ModpackShaderPack> shaders;
+
   const ModpackManualScanResult({
     required this.patchouli,
     required this.ftb,
     this.bq = const [],
+    this.shaders = const [],
   });
 
   int get bookCount => patchouli.bookIds.length;
 
-  /// 涉及的文件数（Patchouli JSON + FTB SNBT + BQ JSON）。
+  /// 涉及的文件数（Patchouli JSON + FTB SNBT + BQ JSON + 光影 zip）。
   int get fileCount =>
-      patchouli.files.length + ftb.files.length + bq.length;
+      patchouli.files.length + ftb.files.length + bq.length + shaders.length;
 
   /// Patchouli 手册条目数（按书统计，供 UI 显示）。
   int get patchouliFileCount => patchouli.files.length;
@@ -115,6 +166,9 @@ class ModpackManualScanResult {
 
   /// BetterQuesting / HQM 任务书文件数。
   int get bqFileCount => bq.length;
+
+  /// 光影包个数。
+  int get shaderPackCount => shaders.length;
 
   /// 任务书文件总数（FTB + BQ），供 UI 合并显示。
   int get questFileCount => ftbFileCount + bqFileCount;
@@ -159,6 +213,16 @@ class ModpackManualScanResult {
         ));
       }
     }
+    for (final pack in shaders) {
+      for (final e in pack.lang.remaining.entries) {
+        out.add(ModpackManualText(
+          key: 's|${pack.path}|${e.key}',
+          kind: ModpackManualKind.shader,
+          owner: pack.name,
+          source: e.value,
+        ));
+      }
+    }
     return out;
   }
 }
@@ -180,6 +244,7 @@ Future<ModpackManualScanResult> scanModpackManuals(String unpackDir) async {
     patchouli: PatchouliScanResult(files: files, bookIds: bookIds),
     ftb: scanFtbQuests(unpackDir),
     bq: scanBqQuestsDir(unpackDir),
+    shaders: scanShaderPacks(unpackDir),
   );
 }
 
@@ -309,7 +374,24 @@ Future<ModpackManualTranslateResult> translateModpackManuals(
       continue;
     }
     final q = bqByKey[e.key];
-    if (q != null) q.translation = zh;
+    if (q != null) {
+      q.translation = zh;
+      continue;
+    }
+    // 光影：key 形如 `s|<zipPath>|<langKey>`，回填到对应包的 translations。
+    if (e.key.startsWith('s|')) {
+      final body = e.key.substring(2);
+      final sep = body.indexOf('|');
+      if (sep <= 0) continue;
+      final packPath = body.substring(0, sep);
+      final langKey = body.substring(sep + 1);
+      for (final pack in scan.shaders) {
+        if (pack.path == packPath) {
+          pack.translations[langKey] = zh;
+          break;
+        }
+      }
+    }
   }
 
   return ModpackManualTranslateResult(
@@ -335,6 +417,10 @@ class ModpackManualApplyResult {
   final int bqFilesWritten;
   final int bqTextsWritten;
 
+  /// 光影包写回的个数与文本数。
+  final int shaderPacksWritten;
+  final int shaderTextsWritten;
+
   final List<String> warnings;
 
   const ModpackManualApplyResult({
@@ -343,6 +429,8 @@ class ModpackManualApplyResult {
     this.ftbTextsWritten = 0,
     this.bqFilesWritten = 0,
     this.bqTextsWritten = 0,
+    this.shaderPacksWritten = 0,
+    this.shaderTextsWritten = 0,
     this.warnings = const [],
   });
 }
@@ -383,12 +471,36 @@ Future<ModpackManualApplyResult> applyModpackManuals(
     }
   }
 
+  var shaderPacks = 0;
+  var shaderTexts = 0;
+  for (final pack in scan.shaders) {
+    if (pack.translations.isEmpty) continue;
+    final file = File(pack.path);
+    try {
+      final original = file.readAsBytesSync();
+      final merged = <String, String>{
+        ...pack.lang.prefilled,
+        ...pack.translations,
+      };
+      final rebuilt = buildLocalizedShaderZip(original, pack.lang, merged);
+      final bak = File('${pack.path}.disabled');
+      if (!bak.existsSync()) bak.writeAsBytesSync(original);
+      file.writeAsBytesSync(rebuilt);
+      shaderPacks++;
+      shaderTexts += pack.translations.length;
+    } catch (e) {
+      warnings.add('光影包写回失败（${pack.name}）：$e');
+    }
+  }
+
   return ModpackManualApplyResult(
     resourcePackEntries: entries,
     ftbFilesWritten: ftb.filesWritten,
     ftbTextsWritten: ftb.textsWritten,
     bqFilesWritten: bqFiles,
     bqTextsWritten: bqTexts,
+    shaderPacksWritten: shaderPacks,
+    shaderTextsWritten: shaderTexts,
     warnings: warnings,
   );
 }

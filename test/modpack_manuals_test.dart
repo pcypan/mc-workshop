@@ -237,6 +237,56 @@ void main() {
     expect(scan.isEmpty, isFalse);
   });
 
+  test('光影包：只汉化 shaders/lang，zh_CN 写回 zip 且留 .disabled', () async {
+    final sep = Platform.pathSeparator;
+    final zipPath = '${tmp.path}${sep}shaderpacks${sep}BLS.zip';
+    _writeJar(zipPath, {
+      'shaders/lang/en_US.lang': utf8.encode(
+        'option.CLOUDS=Clouds\noption.SHADOW=Shadow Quality\n',
+      ),
+      'shaders/composite.frag': utf8.encode(
+        '// this comment must stay\n#define CLOUDS 1\n',
+      ),
+    });
+
+    final scan = await scanModpackManuals(tmp.path);
+    expect(scan.shaderPackCount, 1);
+    final texts = scan.buildTexts();
+    final shaderTexts =
+        texts.where((t) => t.kind == ModpackManualKind.shader).toList();
+    expect(shaderTexts.length, 2);
+    expect(shaderTexts.map((t) => t.source), contains('Clouds'));
+
+    final tr = await translateModpackManuals(
+      scan,
+      (flat) async => (
+        flat.map((k, v) => MapEntry(k, v == 'Clouds' ? '云层' : '阴影质量')),
+        const <String>[],
+      ),
+      glossary: const {},
+    );
+    expect(tr.appliedTexts, 2);
+
+    final applied = await applyModpackManuals(scan);
+    expect(applied.shaderPacksWritten, 1);
+    expect(applied.shaderTextsWritten, 2);
+    expect(File('$zipPath.disabled').existsSync(), isTrue);
+
+    final out = ZipDecoder().decodeBytes(File(zipPath).readAsBytesSync());
+    final names = out.files.map((f) => f.name).toList();
+    expect(names, contains('shaders/lang/zh_CN.lang'));
+    final zh = utf8.decode(
+      out.files.firstWhere((f) => f.name == 'shaders/lang/zh_CN.lang').content,
+    );
+    expect(zh, contains('云层'));
+    // GLSL 源码一字不动
+    final frag = utf8.decode(
+      out.files.firstWhere((f) => f.name == 'shaders/composite.frag').content,
+    );
+    expect(frag, contains('this comment must stay'));
+    expect(frag, contains('#define CLOUDS 1'));
+  });
+
   test('端到端：一键汉化把手册一起带上，且 FTB SNBT 在解包目录被汉化', () async {
     final sep = Platform.pathSeparator;
     final unpack = Directory('${tmp.path}${sep}unpacked')
