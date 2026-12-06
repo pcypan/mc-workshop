@@ -13,6 +13,8 @@ import 'package:mc_localizer_flutter/core/http_client.dart'
 import 'package:mc_localizer_flutter/core/modpack.dart';
 import 'package:mc_localizer_flutter/core/modpack_resources.dart';
 
+import 'support/temp_cleanup.dart';
+
 class _FakeClient extends http.BaseClient {
   final http.Response Function(http.BaseRequest) handler;
   _FakeClient(this.handler);
@@ -126,7 +128,7 @@ void main() {
   group('必要依赖判定', () {
     test('目标目录无实例时 MC 与加载器都报缺失', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final info = ModpackInfo(
         ok: true,
         kind: ModpackKind.curseforge,
@@ -147,7 +149,7 @@ void main() {
 
     test('目标目录有匹配的可启动实例时依赖判为已安装', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       _writeVersions(tmp.path, id: 'forge-1.20.1-47.4.6', mcVersion: '1.20.1');
       final info = ModpackInfo(
         ok: true,
@@ -165,7 +167,7 @@ void main() {
 
     test('PCL/HMCL 完整包自带版本环境时不再报缺必要依赖', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final unpack = '${tmp.path}${Platform.pathSeparator}unpacked';
       _writeFullPackVersion(
         unpack,
@@ -193,7 +195,7 @@ void main() {
 
     test('完整包解包后多一层顶层目录仍能识别自带环境', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       // 真实工作目录是 modpack_work/<包名>/<包名>/.minecraft/versions：
       // _unpackDir 是外层，版本 json 在内层同名文件夹里。
       final inner = '${tmp.path}${Platform.pathSeparator}沉浸战斗v4.1完整包';
@@ -227,7 +229,7 @@ void main() {
 
     test('未解包的完整包 zip：选中文件后不误报缺 Forge', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final zipPath = _writeFullPackZip(tmp.path);
       final info = ModpackInfo(
         ok: true,
@@ -253,7 +255,7 @@ void main() {
 
     test('普通 zip 没有版本 json 时不误判为自带环境', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final archive = Archive()
         ..addFile(ArchiveFile.bytes('mods/a.jar', <int>[1, 2, 3]));
       final zipPath = '${tmp.path}${Platform.pathSeparator}plain.zip';
@@ -266,7 +268,7 @@ void main() {
 
     test('MC 版本不同即使有实例也算缺失', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       _writeVersions(tmp.path, id: 'forge-1.20.1-47.4.6', mcVersion: '1.20.1');
       final info = ModpackInfo(
         ok: true,
@@ -285,7 +287,7 @@ void main() {
   group('Mod 文件分类', () {
     test('mrpack：解包后本地已有的 jar 不再列为缺失', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final modsDir = Directory('${tmp.path}${Platform.pathSeparator}mods');
       modsDir.createSync(recursive: true);
       File('${modsDir.path}${Platform.pathSeparator}jei.jar')
@@ -549,7 +551,7 @@ void main() {
         'epic-fight-indestructible/files/7125700',
       );
       expect(cfFilePageUrl(915201, 7125700), contains('search=915201'));
-      dir.deleteSync(recursive: true);
+      deleteTempDirQuietly(dir);
     });
   });
 
@@ -574,7 +576,7 @@ void main() {
 
     test('未解包时按 zip 中央目录认出 overrides 里已有的 Mod', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final index = jsonEncode({
         'files': [mrFile('mods/jei-1.20.1.jar')],
         'dependencies': {'minecraft': '1.20.1', 'forge': '47.4.6'},
@@ -594,7 +596,7 @@ void main() {
 
     test('解包后带一层顶层文件夹也能认出已有 Mod，下载落点跟着走', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final inner = '${tmp.path}${Platform.pathSeparator}P${Platform.pathSeparator}mods';
       Directory(inner).createSync(recursive: true);
       File('$inner${Platform.pathSeparator}jei-1.20.1.jar')
@@ -615,7 +617,7 @@ void main() {
 
     test('mrpack 真的缺 Mod 时仍然列出（不能把判定放宽成永不缺）', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final res = analyzeModpackResources(
         info: mrpackInfo([mrFile('mods/other-1.0.jar')]),
         unpackDir: tmp.path,
@@ -625,7 +627,7 @@ void main() {
 
     test('CurseForge：modlist.html 的 slug 对上 zip 内 jar 时不报缺失', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final manifest = jsonEncode({
         'minecraft': {
           'version': '1.20.1',
@@ -659,7 +661,7 @@ void main() {
 
     test('CurseForge：直链缓存里的真实文件名命中本地文件时不报缺失', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final mods = '${tmp.path}${Platform.pathSeparator}mods';
       Directory(mods).createSync(recursive: true);
       File('$mods${Platform.pathSeparator}jei-1.20.1-15.2.0.27.jar')
@@ -688,7 +690,7 @@ void main() {
 
     test('findModsDirs 兼容 .minecraft/mods 与顶层文件夹两种结构', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final mcMods = '${tmp.path}${Platform.pathSeparator}.minecraft'
           '${Platform.pathSeparator}mods';
       Directory(mcMods).createSync(recursive: true);
@@ -712,7 +714,7 @@ void main() {
 
     test('readSelfModId 能读 fabric.mod.json 与 mods.toml', () {
       final tmp = _tmp();
-      addTearDown(() => tmp.deleteSync(recursive: true));
+      addTearDown(() => deleteTempDirQuietly(tmp));
       final fabric = Archive()
         ..addFile(ArchiveFile.bytes(
           'fabric.mod.json',

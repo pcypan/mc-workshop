@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/launcher/crash_analyzer.dart';
 import 'package:mc_localizer_flutter/launcher/jpms_scanner.dart';
 
+import 'support/temp_cleanup.dart';
+
 /// 造一个最小可读的 jar：任意条目 + 可选 manifest。
 void _writeJar(
   String path,
@@ -167,7 +169,7 @@ void main() {
     });
 
     tearDown(() {
-      if (root.existsSync()) root.deleteSync(recursive: true);
+      deleteTempDirQuietly(root);
     });
 
     test('实例目录、原版目录、libraries 各一份时全部列出并标注来源', () {

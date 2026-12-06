@@ -4,6 +4,12 @@ on:
   push:
   pull_request:
 
+# 同一分支只保留最新一次：连推几个 commit 时，旧的运行直接取消，
+# 既省 runner 也避免「前一次还在跑、后一次排队」导致的长时间 in_progress。
+concurrency:
+  group: quality-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: windows-latest
