@@ -324,6 +324,43 @@ void main() {
     expect(frag.readAsStringSync(), isNot(contains('云层')));
   });
 
+  test('KubeJS 脚本：抽到显示文本，写回解包副本并留 .bak', () async {
+    final sep = Platform.pathSeparator;
+    final jsPath = '${tmp.path}${sep}kubejs${sep}server_scripts${sep}greet.js';
+    File(jsPath)
+      ..parent.createSync(recursive: true)
+      ..writeAsStringSync('''
+PlayerEvents.loggedIn(event => {
+  event.player.tell(Component.literal("Welcome to the server"))
+  event.player.tell(Component.literal("minecraft:stone"))
+})
+''');
+
+    final scan = await scanModpackManuals(tmp.path);
+    expect(scan.scriptFileCount, 1);
+    final texts = scan.buildTexts()
+        .where((t) => t.kind == ModpackManualKind.script)
+        .toList();
+    expect(texts.length, 1);
+    expect(texts.single.source, 'Welcome to the server');
+
+    await translateModpackManuals(
+      scan,
+      (flat) async => (
+        flat.map((k, v) => MapEntry(k, '欢迎来到服务器')),
+        const <String>[],
+      ),
+      glossary: const {},
+    );
+    final applied = await applyModpackManuals(scan);
+    expect(applied.scriptFilesWritten, 1);
+    expect(applied.scriptTextsWritten, 1);
+    final out = File(jsPath).readAsStringSync();
+    expect(out, contains('Component.literal("欢迎来到服务器")'));
+    expect(out, contains('Component.literal("minecraft:stone")'));
+    expect(File('$jsPath.bak').existsSync(), isTrue);
+  });
+
   test('端到端：一键汉化把手册一起带上，且 FTB SNBT 在解包目录被汉化', () async {
     final sep = Platform.pathSeparator;
     final unpack = Directory('${tmp.path}${sep}unpacked')

@@ -257,6 +257,7 @@ class _ModpackTabState extends State<ModpackTab> {
   int _manualFtbFiles = 0;
   int _manualBqFiles = 0;
   int _manualShaders = 0;
+  int _manualScripts = 0;
   int _manualTextCount = 0;
 
   // 一键汉化状态（分步流程：解包 → 汉化 → 重打包）
@@ -380,6 +381,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualFtbFiles = 0;
       _manualBqFiles = 0;
       _manualShaders = 0;
+      _manualScripts = 0;
       _manualTextCount = 0;
       _pipelinePhase = null;
       _pipelineDetail = '';
@@ -425,6 +427,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualFtbFiles = 0;
       _manualBqFiles = 0;
       _manualShaders = 0;
+      _manualScripts = 0;
       _manualTextCount = 0;
       _fetchDoneAwaitingLocalize = false;
       // 只清界面状态，磁盘上的完整包留给用户自己处置。
@@ -1298,6 +1301,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualFtbFiles = 0;
       _manualBqFiles = 0;
       _manualShaders = 0;
+      _manualScripts = 0;
       _manualTextCount = 0;
     });
     final String root;
@@ -1501,6 +1505,7 @@ class _ModpackTabState extends State<ModpackTab> {
             _manualFtbFiles = summary.ftbFiles;
             _manualBqFiles = summary.bqFiles;
             _manualShaders = summary.shaders;
+            _manualScripts = summary.scripts;
             _manualTextCount = summary.texts;
             _translateManualProgress = 0;
             _translateManualStage = '待译 ${summary.texts} 条';
@@ -1633,10 +1638,15 @@ class _ModpackTabState extends State<ModpackTab> {
         final shaderNote = result.manualShaders > 0
             ? ' / 光影 ${result.manualShaders} 个'
             : '';
+        final scriptNote = result.manualScriptFiles > 0
+            ? ' / 脚本 ${result.manualScriptFiles} 个'
+            : '';
         final manualNote = result.manualBooks > 0 ||
                 questFiles > 0 ||
-                result.manualShaders > 0
-            ? '，手册 ${result.manualBooks} 本 / 任务书 $questFiles 份$shaderNote'
+                result.manualShaders > 0 ||
+                result.manualScriptFiles > 0
+            ? '，手册 ${result.manualBooks} 本 / 任务书 $questFiles 份'
+                '$shaderNote$scriptNote'
             : '';
         _status = '$fetchNote一键汉化并打包完成：${result.modCount} 个 Mod'
             '$manualNote，新译 ${result.appliedKeys} 条 · $packedPath';
@@ -1646,7 +1656,8 @@ class _ModpackTabState extends State<ModpackTab> {
         '手册 ${result.manualBooks} 本 / 任务书 '
         '${result.manualFtbFiles + result.manualBqFiles} 份'
         '（FTB ${result.manualFtbFiles} · BQ ${result.manualBqFiles}）'
-        '${result.manualShaders > 0 ? ' / 光影 ${result.manualShaders} 个' : ''}，'
+        '${result.manualShaders > 0 ? ' / 光影 ${result.manualShaders} 个' : ''}'
+        '${result.manualScriptFiles > 0 ? ' / 脚本 ${result.manualScriptFiles} 个' : ''}，'
         '新译 ${result.appliedKeys}，产物 $packedPath',
       );
       // 成功只留汉化包：把之前失败时自动留存的完整包清掉（用户手动生成的不动）。
@@ -2325,9 +2336,10 @@ class _ModpackTabState extends State<ModpackTab> {
               '（FTB $_manualFtbFiles · BQ $_manualBqFiles）'
           : '';
       final shaders = _manualShaders > 0 ? '，光影 $_manualShaders 个' : '';
+      final scripts = _manualScripts > 0 ? '，脚本 $_manualScripts 个' : '';
       final texts = _manualTextCount > 0 ? '，$_manualTextCount 条' : '';
       parts.add(withStage(
-        '手册 ${pct(_translateManualProgress)}$books$ftb$shaders$texts',
+        '手册 ${pct(_translateManualProgress)}$books$ftb$shaders$scripts$texts',
         _translateManualStage,
       ));
     }

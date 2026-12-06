@@ -10,6 +10,7 @@ import 'package:win32/win32.dart' as win32;
 
 import 'batch_tab.dart';
 import 'bq_quest_tab.dart';
+import 'script_tab.dart';
 import 'core/api_key_store.dart';
 import 'core/app_config.dart';
 import 'core/diagnostics/crash_logger.dart';
@@ -1447,6 +1448,13 @@ class _HomePageState extends State<HomePage>
               onLog: _logMsg,
               onWarn: _warnMsg,
             ),
+            // 索引 28：脚本汉化（KubeJS .js / CraftTweaker .zs 的显示文本）。
+            ScriptTab(
+              key: const ValueKey('script'),
+              cfg: _cfg,
+              onLog: _logMsg,
+              onWarn: _warnMsg,
+            ),
           ], _builtTabs),
         ),
       ),
@@ -1639,6 +1647,8 @@ class _HomePageState extends State<HomePage>
                 label: '服务器插件', tab: 26, icon: Icons.extension_outlined),
             CockpitNavItem(
                 label: '任务书', tab: 27, icon: Icons.menu_book_outlined),
+            CockpitNavItem(
+                label: '脚本', tab: 28, icon: Icons.code_outlined),
             CockpitNavItem(
                 label: '术语表', tab: 2, icon: Icons.language_outlined),
             CockpitNavItem(

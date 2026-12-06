@@ -11,6 +11,8 @@
 /// - 光影包（shaderpack zip）：解包目录 `shaderpacks/*.zip` 内的
 ///   `shaders/lang/en_us.lang`；重打包时把 zh_CN 语言文件写进 zip 本身（带 .disabled 备份）。
 ///   **绝不触碰 GLSL**。
+/// - KubeJS / CraftTweaker 脚本：解包目录 `kubejs/**/*.js`、`scripts/**/*.zs` 里
+///   显示文本类方法的字面量；按字面量区间替换，写回原脚本（带 .bak 备份）。
 ///
 /// 各类文本在这里汇总成一次 backend 调用，共享术语表预填、宏保护与占位符校验；
 /// 翻译结果再按各自的唯一 key 回填到原 span。
@@ -26,11 +28,12 @@ import 'jar_collect.dart' show collectJarsFromDir;
 import 'lang_parser.dart' show serializeLangZh;
 import 'patchouli_books.dart';
 import 'placeholders.dart' show checkTranslationKeepsPlaceholders;
+import 'script_localizer.dart';
 import 'shader_localizer.dart';
 import 'workshop_localizer.dart' show WorkshopTranslateBackend;
 
 /// 手册待译项来源。
-enum ModpackManualKind { patchouli, ftbQuests, bqQuests, shader }
+enum ModpackManualKind { patchouli, ftbQuests, bqQuests, shader, script }
 
 /// 一条汇总后的手册待译文本。
 class ModpackManualText {
@@ -115,6 +118,9 @@ class ModpackManualSummary {
   /// 光影包个数。
   final int shaders;
 
+  /// 脚本文件个数。
+  final int scripts;
+
   /// 待译文本总数（各类合计）。
   final int texts;
 
@@ -123,14 +129,16 @@ class ModpackManualSummary {
     required this.ftbFiles,
     required this.bqFiles,
     this.shaders = 0,
+    this.scripts = 0,
     required this.texts,
   });
 
   int get questFiles => ftbFiles + bqFiles;
 
-  bool get isEmpty => books == 0 && questFiles == 0 && shaders == 0;
+  bool get isEmpty =>
+      books == 0 && questFiles == 0 && shaders == 0 && scripts == 0;
 
-  /// 「Patchouli 2 本 · 任务书 3 份（FTB 2 · BQ 1） · 光影 1 个」这类一句话摘要。
+  /// 「Patchouli 2 本 · 任务书 3 份（FTB 2 · BQ 1） · 光影 1 个 · 脚本 12 个」摘要。
   String get label {
     final parts = <String>[];
     if (books > 0) parts.add('Patchouli $books 本');
@@ -142,6 +150,7 @@ class ModpackManualSummary {
       parts.add('任务书 $questFiles 份${detail.isEmpty ? '' : '（$detail）'}');
     }
     if (shaders > 0) parts.add('光影 $shaders 个');
+    if (scripts > 0) parts.add('脚本 $scripts 个');
     return parts.isEmpty ? '无手册类' : parts.join(' · ');
   }
 }
@@ -157,18 +166,26 @@ class ModpackManualScanResult {
   /// `shaderpacks/*.zip` 里带 en_us 语言文件的光影包。
   final List<ModpackShaderPack> shaders;
 
+  /// `kubejs/` / `scripts/` 里有命中文案的脚本文件。
+  final List<ScriptFileScan> scripts;
+
   const ModpackManualScanResult({
     required this.patchouli,
     required this.ftb,
     this.bq = const [],
     this.shaders = const [],
+    this.scripts = const [],
   });
 
   int get bookCount => patchouli.bookIds.length;
 
-  /// 涉及的文件数（Patchouli JSON + FTB SNBT + BQ JSON + 光影 zip）。
+  /// 涉及的文件数（Patchouli JSON + FTB SNBT + BQ JSON + 光影 zip + 脚本）。
   int get fileCount =>
-      patchouli.files.length + ftb.files.length + bq.length + shaders.length;
+      patchouli.files.length +
+      ftb.files.length +
+      bq.length +
+      shaders.length +
+      scripts.length;
 
   /// Patchouli 手册条目数（按书统计，供 UI 显示）。
   int get patchouliFileCount => patchouli.files.length;
@@ -181,6 +198,9 @@ class ModpackManualScanResult {
 
   /// 光影包个数。
   int get shaderPackCount => shaders.length;
+
+  /// 脚本文件个数。
+  int get scriptFileCount => scripts.length;
 
   /// 任务书文件总数（FTB + BQ），供 UI 合并显示。
   int get questFileCount => ftbFileCount + bqFileCount;
@@ -235,6 +255,17 @@ class ModpackManualScanResult {
         ));
       }
     }
+    for (final file in scripts) {
+      for (final h in file.hits) {
+        if (!h.isEmpty) continue;
+        out.add(ModpackManualText(
+          key: 'j|${file.path}|${h.start}',
+          kind: ModpackManualKind.script,
+          owner: file.path,
+          source: h.source,
+        ));
+      }
+    }
     return out;
   }
 }
@@ -257,6 +288,7 @@ Future<ModpackManualScanResult> scanModpackManuals(String unpackDir) async {
     ftb: scanFtbQuests(unpackDir),
     bq: scanBqQuestsDir(unpackDir),
     shaders: scanShaderPacks(unpackDir),
+    scripts: scanScriptDir(unpackDir),
   );
 }
 
@@ -403,6 +435,26 @@ Future<ModpackManualTranslateResult> translateModpackManuals(
           break;
         }
       }
+      continue;
+    }
+    // 脚本：key 形如 `j|<file>|<start>`，按字面量起点回填。
+    if (e.key.startsWith('j|')) {
+      final body = e.key.substring(2);
+      final sep = body.lastIndexOf('|');
+      if (sep <= 0) continue;
+      final filePath = body.substring(0, sep);
+      final start = int.tryParse(body.substring(sep + 1));
+      if (start == null) continue;
+      for (final file in scan.scripts) {
+        if (file.path != filePath) continue;
+        for (final h in file.hits) {
+          if (h.start == start) {
+            h.translation = zh;
+            break;
+          }
+        }
+        break;
+      }
     }
   }
 
@@ -433,6 +485,10 @@ class ModpackManualApplyResult {
   final int shaderPacksWritten;
   final int shaderTextsWritten;
 
+  /// 脚本写回的文件数与文本数。
+  final int scriptFilesWritten;
+  final int scriptTextsWritten;
+
   final List<String> warnings;
 
   const ModpackManualApplyResult({
@@ -443,6 +499,8 @@ class ModpackManualApplyResult {
     this.bqTextsWritten = 0,
     this.shaderPacksWritten = 0,
     this.shaderTextsWritten = 0,
+    this.scriptFilesWritten = 0,
+    this.scriptTextsWritten = 0,
     this.warnings = const [],
   });
 }
@@ -521,6 +579,22 @@ Future<ModpackManualApplyResult> applyModpackManuals(
     }
   }
 
+  var scriptFiles = 0;
+  var scriptTexts = 0;
+  for (final file in scan.scripts) {
+    if (file.hits.every((h) => h.isEmpty)) continue;
+    try {
+      final res = applyScriptTextsToFile(file.path, file.hits);
+      if (res.changed) {
+        scriptFiles += res.filesWritten;
+        scriptTexts += res.textsWritten;
+      }
+      warnings.addAll(res.skipped.take(5));
+    } catch (e) {
+      warnings.add('脚本写回失败（${file.path}）：$e');
+    }
+  }
+
   return ModpackManualApplyResult(
     resourcePackEntries: entries,
     ftbFilesWritten: ftb.filesWritten,
@@ -529,6 +603,8 @@ Future<ModpackManualApplyResult> applyModpackManuals(
     bqTextsWritten: bqTexts,
     shaderPacksWritten: shaderPacks,
     shaderTextsWritten: shaderTexts,
+    scriptFilesWritten: scriptFiles,
+    scriptTextsWritten: scriptTexts,
     warnings: warnings,
   );
 }

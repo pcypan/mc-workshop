@@ -224,11 +224,12 @@ class ModpackLocalizeResult {
   final ModpackLocalizeStage stage;
 
   /// 手册类统计：Patchouli 本数 / FTB 任务文件数 / BQ 任务书文件数 /
-  /// 光影包个数 / 手册新译条数。
+  /// 光影包个数 / 脚本文件数 / 手册新译条数。
   final int manualBooks;
   final int manualFtbFiles;
   final int manualBqFiles;
   final int manualShaders;
+  final int manualScriptFiles;
   final int manualTexts;
 
   const ModpackLocalizeResult._({
@@ -244,6 +245,7 @@ class ModpackLocalizeResult {
     this.manualFtbFiles = 0,
     this.manualBqFiles = 0,
     this.manualShaders = 0,
+    this.manualScriptFiles = 0,
     this.manualTexts = 0,
   });
 
@@ -257,6 +259,7 @@ class ModpackLocalizeResult {
     int manualFtbFiles = 0,
     int manualBqFiles = 0,
     int manualShaders = 0,
+    int manualScriptFiles = 0,
     int manualTexts = 0,
   }) =>
       ModpackLocalizeResult._(
@@ -271,6 +274,7 @@ class ModpackLocalizeResult {
         manualFtbFiles: manualFtbFiles,
         manualBqFiles: manualBqFiles,
         manualShaders: manualShaders,
+        manualScriptFiles: manualScriptFiles,
         manualTexts: manualTexts,
       );
 
@@ -333,6 +337,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
         ftbFiles: manuals.ftbFileCount,
         bqFiles: manuals.bqFileCount,
         shaders: manuals.shaderPackCount,
+        scripts: manuals.scriptFileCount,
         texts: manualTexts.length,
       ));
     }
@@ -397,6 +402,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       manualFtbFiles: appliedManuals.ftbFilesWritten,
       manualBqFiles: appliedManuals.bqFilesWritten,
       manualShaders: appliedManuals.shaderPacksWritten,
+      manualScriptFiles: appliedManuals.scriptFilesWritten,
       manualTexts: manualResult.appliedTexts,
     );
   } catch (e) {
