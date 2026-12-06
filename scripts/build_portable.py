@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""生成 MC 模组工坊「免安装便携版」zip（解压即用，配置随文件夹走）。
+"""生成 MC 汉化启动器「免安装便携版」zip（解压即用，配置随文件夹走）。
 
 和 Inno Setup 安装包的区别：
   - 安装包：程序装到 %LOCALAPPDATA%，数据写 %APPDATA%，卸载留 userdata。
@@ -8,7 +8,7 @@
     数据靠 exe 同级 userdata/config.json 这个「火种」触发 AppConfig 的便携判定。
 
 产物约定（遵守项目长期规则）：
-  - 输出 Output/portable/MC模组工坊_便携版_vX.Y.zip；不同版本并存保留，
+  - 输出 Output/portable/MC汉化启动器_便携版_vX.Y.zip；不同版本并存保留，
     只有同一版本重新构建才覆盖同名 zip。
   - 绝不删除、改写用户现有的 userdata：脚本只在自己生成的 staging 目录里
     创建最小 config.json 火种；已有文件一律保留。
@@ -41,7 +41,7 @@ EXE_NAME = "mc_localizer_flutter.exe"
 ATL_PATCH = ROOT / "scripts" / "patch_secure_storage_atl.py"
 
 SEED_CONFIG = "{}"
-README = """MC 模组工坊 · 便携版
+README = """MC 汉化启动器 · 便携版
 ====================
 
 直接双击 mc_localizer_flutter.exe 即可运行，无需安装。
@@ -178,14 +178,14 @@ def make_zip(staging: Path, zip_path: Path, top_dir: str):
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="生成 MC 模组工坊免安装便携版 zip")
+    ap = argparse.ArgumentParser(description="生成 MC 汉化启动器免安装便携版 zip")
     ap.add_argument("--version", help="版本号，缺省读 pubspec.yaml")
     ap.add_argument("--skip-build", action="store_true", help="复用现有 Release 产物")
     ap.add_argument("--no-patch", action="store_true", help="跳过 ATL shim 补丁")
     args = ap.parse_args()
 
     version = args.version or read_version()
-    top_dir = f"MC模组工坊_便携版_v{version}"
+    top_dir = f"MC汉化启动器_便携版_v{version}"
     # staging 用系统临时目录下的唯一子目录：每次打包都是全新路径，
     # 不必再去删旧的 staging（既避免触发批量删除保护，也保证不带入上一次的残留文件）。
     staging = Path(tempfile.gettempdir()) / f"mc_portable_{version}_{int(time.time())}"

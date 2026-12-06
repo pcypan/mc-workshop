@@ -4,13 +4,15 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
-## v1.7.27（2026-12-06，未发版）
+## v1.7.27（2026-12-06）
 
 - **品牌更名：「MC 模组工坊」→「MC 汉化启动器」**（约 40 处 UI 文案、导出文件名、窗口标题、崩溃诊断头、皮肤服务、LAN 房间 motd 等同步更新）。
 - **安装目录改用纯英文**：Inno 安装目录从 `{localappdata}\MC 模组工坊` 改为 `{localappdata}\MCWorkshop`（老用户覆盖安装沿用 Inno 注册表记录的旧目录，不受影响）；全新安装的 APPDATA 数据目录默认改为 `%APPDATA%\MCWorkshop`，历史目录（`com.example\…`、`MC 模组汉化器`、`MC 模组工坊`）继续保留探测，老用户数据零迁移。
 - **安装时路径提醒**：安装向导在「选择目标位置」点下一步时，若路径含中文/空格/特殊字符弹窗提醒（可继续不强阻）；完成页追加提醒「游戏实例与整合包也请安装到纯英文路径」。
 - **延续 v1.7.26 的 CF 清单裁剪修复**：重打包 CF 汉化包时剔除与 `overrides/` 内同名文件的 `files[]` 条目（DeceasedCraft_Beta 实测 317→1，第三方安装后 305 个汉化 jar 零覆盖零缺失），杜绝 PCL 等启动器按清单下载原版 Mod 覆盖汉化。
-- **测试**：新增 `test/cf_manifest_prune_test.dart`（8 项）与 `resolveDataDir` 新装默认目录/旧品牌目录兼容用例；全量测试见发布时报告。
+- **便携版同步更名**：`scripts/build_portable.py` 包名与包内 README 一并改为「MC汉化启动器_便携版_v1.7.27.zip」（此前脚本漏在更名范围外）。
+- **测试**：新增 `test/cf_manifest_prune_test.dart`（8 项）与 `resolveDataDir` 新装默认目录/旧品牌目录兼容用例；全量 **2273 / 2273** 通过。
+- **产物**：`MCWorkshop_Setup_v1.7.27.exe`（23,935,372 B，sha256 `dfbb2ee0…f3f126c`）、`MC汉化启动器_便携版_v1.7.27.zip`（35,999,578 B，sha256 `00fd3ccf…0f9a07`）。
 
 ## v1.7.26（2026-12-06）
 
