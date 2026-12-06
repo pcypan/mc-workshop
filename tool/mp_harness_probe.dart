@@ -70,7 +70,9 @@ Future<void> main(List<String> args) async {
     if (line.contains('logged in with entity id')) joined = true;
     if (line.contains('Invalid session') ||
         line.contains('Invalid signature') ||
-        line.contains('lost connection')) kicked = line;
+        line.contains('lost connection')) {
+      kicked = line;
+    }
   });
   final r = await runner.launch(finalPlan).timeout(
     Duration(seconds: wait),

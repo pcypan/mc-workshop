@@ -43,7 +43,7 @@ void main() {
     final root = Directory(p(name))..createSync(recursive: true);
     if (withManifest) {
       File('${root.path}${Platform.pathSeparator}manifest.json')
-        ..writeAsStringSync(
+        .writeAsStringSync(
           '{"minecraft":{"version":"1.20.1"},'
           '"manifestType":"minecraftModpack","manifestVersion":1,'
           '"name":"TestPack","version":"1.0.0","author":"t",'

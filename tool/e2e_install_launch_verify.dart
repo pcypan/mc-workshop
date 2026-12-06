@@ -67,7 +67,7 @@ Future<void> main(List<String> args) async {
   print('  自动携带 : ${extraDirs.keys.join(", ")}');
 
   final tmp = Directory.systemTemp.createTempSync('mcws_e2e_');
-  final outMrpack = '${tmp.path}${sep}${instId}_e2e.mrpack';
+  final outMrpack = '${tmp.path}$sep${instId}_e2e.mrpack';
   if (reuseArg != null) {
     // 复用模式：不需要重打包，产物已存在。
     print('  跳过打包（复用模式）');
@@ -198,8 +198,8 @@ Future<void> main(List<String> args) async {
     'tacz',
     'resourcepacks',
   ]) {
-    final a = countAll('$instRoot${sep}$sub');
-    final b = countAll('$target${sep}$sub');
+    final a = countAll('$instRoot$sep$sub');
+    final b = countAll('$target$sep$sub');
     print('  ${a == b ? "OK " : "差异"} $sub: 原 $a / 装完 $b');
   }
   // shaderpacks 单独比：游戏首次运行会把整合包里的光影**解压**到

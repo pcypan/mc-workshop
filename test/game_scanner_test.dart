@@ -27,11 +27,11 @@ String _makeRoot(String base, String name, List<String> versions) {
 /// 造一个 1.7.7 布局的自包含整合包包根：`.minecraft/versions/<包名>/versions/<id>/<id>.json`。
 String _makePack(String gameRoot, String packName, String id) {
   final sep = Platform.pathSeparator;
-  final pack = Directory('$gameRoot${sep}versions${sep}$packName')
+  final pack = Directory('$gameRoot${sep}versions$sep$packName')
     ..createSync(recursive: true);
-  final v = Directory('${pack.path}${sep}versions${sep}$id')
+  final v = Directory('${pack.path}${sep}versions$sep$id')
     ..createSync(recursive: true);
-  File('${v.path}${sep}$id.json').writeAsStringSync('{}');
+  File('${v.path}$sep$id.json').writeAsStringSync('{}');
   return pack.path;
 }
 
@@ -61,7 +61,7 @@ void main() {
     final mc = _makeRoot(base.path, '.minecraft', ['1.21.1']);
     final plain = '$mc${Platform.pathSeparator}versions'
         '${Platform.pathSeparator}1.20.1-forge';
-    final plainDir = Directory(plain)..createSync(recursive: true);
+    Directory(plain).createSync(recursive: true);
     File('$plain${Platform.pathSeparator}1.20.1-forge.json')
         .writeAsStringSync('{}');
 

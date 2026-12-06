@@ -26,20 +26,6 @@ const String mcDir = r'D:\MC 模组工坊\.minecraft';
 const String instId = 'DeceasedCraft_Beta';
 const String workDir = r'D:\MC 模组工坊\userdata\modpack_work';
 
-int _countFiles(String dir, {bool recursive = true}) {
-  try {
-    final d = Directory(dir);
-    if (!d.existsSync()) return 0;
-    return d
-        .listSync(recursive: recursive)
-        .whereType<File>()
-        .where((f) => f.path.contains(RegExp(r'\.jar(\.disabled)?$')))
-        .length;
-  } catch (_) {
-    return 0;
-  }
-}
-
 int _countAll(String dir) {
   try {
     final d = Directory(dir);
@@ -99,7 +85,7 @@ Future<void> main() async {
   print('  config    : $configDir');
   print('  自动携带  : ${extraDirs.keys.join(', ')}');
 
-  final outMrpack = '${tmp.path}${sep}${instId}_e2e.mrpack';
+  final outMrpack = '${tmp.path}$sep${instId}_e2e.mrpack';
   final res = await exportGameInstancePack(
     modsDir: modsDir,
     outputPath: outMrpack,
@@ -155,10 +141,10 @@ Future<void> main() async {
   var bad = 0;
   void cmp(String label, String sub) {
     final a = _countAll('$instRoot$sep$sub');
-    final b = _countAll('$installed${sep}$sub');
+    final b = _countAll('$installed$sep$sub');
     // mods 下 .connector 是运行时缓存（Sinytra Connector 转换产物），不参与比对。
     final aReal = sub == 'mods'
-        ? a - _countAll('$instRoot${sep}mods${sep}.connector')
+        ? a - _countAll('$instRoot${sep}mods$sep.connector')
         : a;
     final ok = aReal == b;
     if (!ok) bad++;
@@ -179,7 +165,7 @@ Future<void> main() async {
   final origJars = Directory('$instRoot${sep}mods')
       .listSync(recursive: true)
       .whereType<File>()
-      .where((f) => !f.path.contains('${sep}.connector${sep}'))
+      .where((f) => !f.path.contains('$sep.connector$sep'))
       .map((f) => f.path.split(sep).last.toLowerCase())
       .toSet();
   final instJars = Directory('$installed${sep}mods')
@@ -196,7 +182,7 @@ Future<void> main() async {
   if (missing.isNotEmpty) bad++;
 
   // 顶层 jar+zip 计数应与 CurseForge manifest 的 files[] 条数一致
-  final cfManifest = '$workDir${sep}$instId${sep}manifest.json';
+  final cfManifest = '$workDir$sep$instId${sep}manifest.json';
   if (File(cfManifest).existsSync()) {
     final m = jsonDecode(File(cfManifest).readAsStringSync()) as Map<String, dynamic>;
     final cfCount = (m['files'] as List).length;
@@ -228,7 +214,7 @@ Future<void> main() async {
 
   // ---------- 阶段 5：汉化工作目录 → 重打包 → 第三方安装 ----------
   print('\n=== 阶段 5：汉化工作目录重打包 → 第三方规则安装 ===');
-  final zhWork = '$workDir${sep}$instId';
+  final zhWork = '$workDir$sep$instId';
   if (!Directory(zhWork).existsSync()) {
     print('  跳过：汉化工作目录不存在');
   } else {

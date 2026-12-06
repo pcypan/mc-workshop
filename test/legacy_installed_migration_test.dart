@@ -19,7 +19,7 @@ void main() {
   setUp(() {
     tmp = Directory.systemTemp.createTempSync('legacy_installed');
     install = '${tmp.path}${sep}app';
-    root = '$install${sep}.minecraft';
+    root = '$install$sep.minecraft';
     Directory(install).createSync(recursive: true);
   });
 
@@ -37,14 +37,14 @@ void main() {
     String id = '1.20.1',
     String sub = 'installed',
   }) {
-    final pack = Directory('$base${sep}$sub${sep}$name')
+    final pack = Directory('$base$sep$sub$sep$name')
       ..createSync(recursive: true);
-    final ver = Directory('${pack.path}${sep}versions${sep}$id')
+    final ver = Directory('${pack.path}${sep}versions$sep$id')
       ..createSync(recursive: true);
-    File('${ver.path}${sep}$id.json').writeAsStringSync('{"id":"$id"}');
-    File('${ver.path}${sep}$id.jar').writeAsStringSync('jar-$name');
+    File('${ver.path}$sep$id.json').writeAsStringSync('{"id":"$id"}');
+    File('${ver.path}$sep$id.jar').writeAsStringSync('jar-$name');
     final mods = Directory('${pack.path}${sep}mods')..createSync();
-    File('${mods.path}${sep}$name.jar').writeAsStringSync('mod-$name');
+    File('${mods.path}$sep$name.jar').writeAsStringSync('mod-$name');
   }
 
   test('整个包根搬进 .minecraft/versions，包内结构不动', () {
@@ -59,19 +59,19 @@ void main() {
     // 包根是整体 rename 的：versions 和 mods 都还在原位（相对包根）。
     expect(
       File(
-        '$root${sep}versions${sep}整合包A${sep}versions${sep}1.20.1'
+        '$root${sep}versions$sep整合包A${sep}versions${sep}1.20.1'
         '${sep}1.20.1.json',
       ).existsSync(),
       isTrue,
     );
     expect(
-      File('$root${sep}versions${sep}整合包A${sep}mods${sep}整合包A.jar')
+      File('$root${sep}versions$sep整合包A${sep}mods$sep整合包A.jar')
           .existsSync(),
       isTrue,
     );
     expect(
       File(
-        '$root${sep}versions${sep}整合包B${sep}versions${sep}1.21.1'
+        '$root${sep}versions$sep整合包B${sep}versions${sep}1.21.1'
         '${sep}1.21.1.jar',
       ).existsSync(),
       isTrue,
@@ -83,7 +83,7 @@ void main() {
   test('目标已有同名包时跳过，保留现役那份', () {
     makePack(install, '同名包');
     makePack(root, '同名包', sub: 'versions');
-    File('$root${sep}versions${sep}同名包${sep}mods${sep}同名包.jar')
+    File('$root${sep}versions$sep同名包${sep}mods$sep同名包.jar')
         .writeAsStringSync('current');
 
     final r = migrateLegacyInstalledDir(installDir: install, newRoot: root);
@@ -92,12 +92,12 @@ void main() {
     expect(r.failed, 0);
 
     expect(
-      File('$root${sep}versions${sep}同名包${sep}mods${sep}同名包.jar')
+      File('$root${sep}versions$sep同名包${sep}mods$sep同名包.jar')
           .readAsStringSync(),
       'current',
     );
     // 被跳过的那份留在原地，等用户自己决定。
-    expect(Directory('$install${sep}installed${sep}同名包').existsSync(), isTrue);
+    expect(Directory('$install${sep}installed$sep同名包').existsSync(), isTrue);
     expect(Directory('$install${sep}installed').existsSync(), isTrue);
   });
 
@@ -122,7 +122,7 @@ void main() {
     expect(r.moved, 1);
     expect(r.failed, 0);
     expect(
-      File('$root${sep}versions${sep}整合包C${sep}versions${sep}1.20.1'
+      File('$root${sep}versions$sep整合包C${sep}versions${sep}1.20.1'
               '${sep}1.20.1.json')
           .existsSync(),
       isTrue,
@@ -136,7 +136,7 @@ void main() {
     expect(r.failed, 0);
     expect(
       File(
-        '$root${sep}versions${sep}旧包${sep}versions${sep}1.20.1'
+        '$root${sep}versions$sep旧包${sep}versions${sep}1.20.1'
         '${sep}1.20.1.json',
       ).existsSync(),
       isTrue,
@@ -149,7 +149,7 @@ void main() {
     final dataDir = '${tmp.path}${sep}data';
     Directory(dataDir).createSync();
 
-    final legacyRoot = '$install${sep}installed${sep}整合包A';
+    final legacyRoot = '$install${sep}installed$sep整合包A';
     File('$dataDir${sep}launcher.json').writeAsStringSync(
       jsonEncode({
         'minecraftDir': install,
@@ -188,7 +188,7 @@ void main() {
 
     // 旧路径条目已清掉，新位置有一条可启动的包条目。
     final lib = (saved['gameLibrary'] as List).cast<Map<String, dynamic>>();
-    final expectRoot = '$root${sep}versions${sep}整合包A'
+    final expectRoot = '$root${sep}versions$sep整合包A'
         .replaceAll('\\', '/')
         .toLowerCase();
     expect(
@@ -247,7 +247,7 @@ void main() {
     expect(r.failed, 0);
     expect(
       File(
-        '$root${sep}versions${sep}旧包${sep}versions${sep}1.20.1'
+        '$root${sep}versions$sep旧包${sep}versions${sep}1.20.1'
         '${sep}1.20.1.json',
       ).existsSync(),
       isTrue,

@@ -142,7 +142,7 @@ void main() {
           },
         },
       });
-      File('${mc.path}${_sep}versions${_sep}$_id${_sep}$_id.json')
+      File('${mc.path}${_sep}versions$_sep$_id$_sep$_id.json')
           .writeAsStringSync(jsonEncode(vj));
 
       final missing = collectMissingLaunchFiles(mc.path, _id);
@@ -173,7 +173,7 @@ void main() {
           },
         },
       });
-      File('${mc.path}${_sep}versions${_sep}$_id${_sep}$_id.json')
+      File('${mc.path}${_sep}versions$_sep$_id$_sep$_id.json')
           .writeAsStringSync(jsonEncode(vj));
 
       final missing = collectMissingLaunchFiles(mc.path, _id);

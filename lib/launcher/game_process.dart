@@ -391,7 +391,7 @@ String readCrashEvidence(
   final sep = Platform.pathSeparator;
   final floor = since?.subtract(const Duration(seconds: 2));
 
-  File? _newestIn(String dir, bool Function(String path) accept) {
+  File? newestIn(String dir, bool Function(String path) accept) {
     final d = Directory(dir);
     if (!d.existsSync()) return null;
     File? best;
@@ -413,7 +413,7 @@ String readCrashEvidence(
 
   final parts = <String>[];
   // ① JVM 致命错误日志：直接放在游戏工作目录。
-  final hsErr = _newestIn(
+  final hsErr = newestIn(
     gameDir,
     (p) => p
         .split(sep)
@@ -430,7 +430,7 @@ String readCrashEvidence(
     } catch (_) {}
   }
   // ② 游戏自己的 crash-reports。
-  final crash = _newestIn(
+  final crash = newestIn(
     '$gameDir${sep}crash-reports',
     (p) => p.toLowerCase().endsWith('.txt'),
   );

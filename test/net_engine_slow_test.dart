@@ -198,15 +198,6 @@ class FakeClock implements Stopwatch {
   }
 
   @override
-  void restart() {
-    _micros = 0;
-    _running = true;
-  }
-
-  @override
-  void pause() => _running = false;
-
-  @override
   int get elapsedTicks => _micros;
 
   @override

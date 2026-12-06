@@ -583,7 +583,7 @@ void main() {
         ..addFile(ArchiveFile.bytes('modrinth.index.json', utf8.encode(index)))
         ..addFile(ArchiveFile.bytes('overrides/mods/jei-1.20.1.jar', [1, 2, 3]));
       final p = '${tmp.path}${Platform.pathSeparator}p.mrpack';
-      File(p).writeAsBytesSync(ZipEncoder().encode(zip)!);
+      File(p).writeAsBytesSync(ZipEncoder().encode(zip));
 
       final info = detectModpack(p);
       expect(info.archiveJars, contains('overrides/mods/jei-1.20.1.jar'));
@@ -649,7 +649,7 @@ void main() {
         ))
         ..addFile(ArchiveFile.bytes('overrides/mods/jei-1.20.1.jar', [1, 2, 3]));
       final p = '${tmp.path}${Platform.pathSeparator}cf.zip';
-      File(p).writeAsBytesSync(ZipEncoder().encode(zip)!);
+      File(p).writeAsBytesSync(ZipEncoder().encode(zip));
 
       final info = detectModpack(p);
       expect(info.cfFileSlugs[4593542], 'jei');
@@ -719,7 +719,7 @@ void main() {
           utf8.encode('{"id":"jei","version":"1.0"}'),
         ));
       final p1 = '${tmp.path}${Platform.pathSeparator}f.jar';
-      File(p1).writeAsBytesSync(ZipEncoder().encode(fabric)!);
+      File(p1).writeAsBytesSync(ZipEncoder().encode(fabric));
       expect(readSelfModId(p1), 'jei');
 
       final forge = Archive()
@@ -728,7 +728,7 @@ void main() {
           utf8.encode('modLoader="javafml"\n[[mods]]\nmodId="create"\n'),
         ));
       final p2 = '${tmp.path}${Platform.pathSeparator}g.jar';
-      File(p2).writeAsBytesSync(ZipEncoder().encode(forge)!);
+      File(p2).writeAsBytesSync(ZipEncoder().encode(forge));
       expect(readSelfModId(p2), 'create');
     });
   });

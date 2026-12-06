@@ -62,7 +62,7 @@ void main() {
   /// PCL/HMCL 完整包：无 modrinth/manifest 清单，版本信息藏在
   /// `.minecraft/versions/<名字>/<名字>.json` 的 libraries 里。
   String fullPack() {
-    final p = tmp.path + sep + '沉浸战斗v4.1完整包.zip';
+    final p = '${tmp.path}$sep沉浸战斗v4.1完整包.zip';
     final top = '沉浸战斗v4.1完整包/.minecraft';
     final ver = '$top/versions/Immersive Fight 4.1';
     _writeZip(p, {

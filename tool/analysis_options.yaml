@@ -1,0 +1,4 @@
+# tool/ 下都是命令行验证脚本，print 就是它们的输出手段，不是产品代码。
+analyzer:
+  errors:
+    avoid_print: ignore

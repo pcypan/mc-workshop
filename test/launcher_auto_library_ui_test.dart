@@ -28,7 +28,7 @@ void main() {
       } catch (_) {}
     });
     final sep = Platform.pathSeparator;
-    final root = '${tmp.path}${sep}.minecraft';
+    final root = '${tmp.path}$sep.minecraft';
 
     // 原版 1.21.1
     final vanilla = Directory('$root${sep}versions${sep}1.21.1')

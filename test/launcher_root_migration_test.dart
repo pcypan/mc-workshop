@@ -32,7 +32,7 @@ void main() {
     });
     final sep = Platform.pathSeparator;
     // 老用户的游戏目录：放在别处（PCL 的实例目录那种）。
-    final oldRoot = '${tmp.path}${sep}pcl${sep}.minecraft';
+    final oldRoot = '${tmp.path}${sep}pcl$sep.minecraft';
     final ver = Directory('$oldRoot${sep}versions${sep}1.20.1')
       ..createSync(recursive: true);
     File('${ver.path}${sep}1.20.1.json').writeAsStringSync(

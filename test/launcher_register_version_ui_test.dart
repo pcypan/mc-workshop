@@ -45,7 +45,7 @@ void main() {
 
     // 原版刚装出来的版本：落在 <安装目录>/.minecraft/versions 下。
     final install = Directory('${tmp.path}${sep}app')..createSync();
-    final mcRoot = Directory('${install.path}${sep}.minecraft')
+    final mcRoot = Directory('${install.path}$sep.minecraft')
       ..createSync(recursive: true);
     final newVer = Directory('${mcRoot.path}${sep}versions${sep}1.21.1');
     newVer.createSync(recursive: true);

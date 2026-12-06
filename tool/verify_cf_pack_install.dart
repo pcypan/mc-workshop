@@ -4,12 +4,10 @@
 //
 // 修���前 CF 汉化包把内容摊在根目录，工坊靠特判能装上，但第三方一个文件都
 // 取不到。修复后包内有 overrides/，两边行为应该完全一致。
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:mc_localizer_flutter/core/modpack.dart';
-import 'package:mc_localizer_flutter/launcher/selfcontained_modpack.dart';
 
 const workDir = r'D:\MC 模组工坊\userdata\modpack_work\DeceasedCraft_Beta';
 

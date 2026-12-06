@@ -8,10 +8,10 @@ void _putVersion(String root, String id, {bool withMods = false}) {
   final sep = Platform.pathSeparator;
   final dir = Directory('$root${sep}versions$sep$id')
     ..createSync(recursive: true);
-  File('${dir.path}${sep}$id.json').writeAsStringSync(
+  File('${dir.path}$sep$id.json').writeAsStringSync(
     '{"id":"$id","type":"release","assets":"5","assetIndex":{"id":"5"}}',
   );
-  File('${dir.path}${sep}$id.jar').writeAsStringSync('x');
+  File('${dir.path}$sep$id.jar').writeAsStringSync('x');
   if (withMods) {
     Directory('${dir.path}${sep}mods').createSync();
     File('${dir.path}${sep}mods${sep}a.jar').writeAsStringSync('x');
@@ -37,7 +37,7 @@ void main() {
 
   test('自包含包根：包内原版底包与加载器版各一条（PCL 实例边界）', () {
     final sep = Platform.pathSeparator;
-    final root = '${tmp.path}${sep}installed${sep}我的整合包';
+    final root = '${tmp.path}${sep}installed$sep我的整合包';
     _putAssets(root);
     Directory('$root${sep}mods').createSync(recursive: true);
     File('$root${sep}mods${sep}a.jar').writeAsStringSync('x');
@@ -55,7 +55,7 @@ void main() {
 
   test('标准 .minecraft 根：每个版本各一条，包标签为空', () {
     final sep = Platform.pathSeparator;
-    final root = '${tmp.path}${sep}.minecraft';
+    final root = '${tmp.path}$sep.minecraft';
     _putAssets(root);
     _putVersion(root, '1.20.1');
     _putVersion(root, '1.20.1-forge-47.2.0');
@@ -69,7 +69,7 @@ void main() {
   test('自定义多版本目录（不在 installed、无 PCL.ini）：全部保留', () {
     final sep = Platform.pathSeparator;
     // 玩家自己改名的游戏目录：不是 .minecraft，也不是整合包根。
-    final root = '${tmp.path}${sep}我的游戏';
+    final root = '${tmp.path}$sep我的游戏';
     _putAssets(root);
     _putVersion(root, '1.20.1');
     _putVersion(root, '1.18.2-forge-40.3.0');
@@ -84,7 +84,7 @@ void main() {
 
   test('带 PCL.ini 的包根：逐版本列出，标题不取包名', () {
     final sep = Platform.pathSeparator;
-    final root = '${tmp.path}${sep}某整合包';
+    final root = '${tmp.path}$sep某整合包';
     _putAssets(root);
     File('$root${sep}PCL.ini').writeAsStringSync('[Setup]');
     _putVersion(root, '1.20.1');
@@ -120,7 +120,7 @@ void main() {
 
   test('包根：mods 在版本目录里 → 隔离且按版本目录计数', () {
     final sep = Platform.pathSeparator;
-    final root = '${tmp.path}${sep}installed${sep}沉浸战斗';
+    final root = '${tmp.path}${sep}installed$sep沉浸战斗';
     _putAssets(root);
     Directory('$root${sep}mods').createSync(recursive: true); // 包根是空的
     _putVersion(root, 'Immersive Fight 4.1', withMods: true);
@@ -133,7 +133,7 @@ void main() {
 
   test('包根：mods 在包根 → 共享，按包根计数', () {
     final sep = Platform.pathSeparator;
-    final root = '${tmp.path}${sep}installed${sep}共享包';
+    final root = '${tmp.path}${sep}installed$sep共享包';
     _putAssets(root);
     final mods = Directory('$root${sep}mods')..createSync(recursive: true);
     File('${mods.path}${sep}a.jar').writeAsStringSync('x');
@@ -149,7 +149,7 @@ void main() {
 
   test('包根里两个版本共用包根 mods：数字相同是真实的共享', () {
     final sep = Platform.pathSeparator;
-    final root = '${tmp.path}${sep}installed${sep}共用包';
+    final root = '${tmp.path}${sep}installed$sep共用包';
     _putAssets(root);
     final mods = Directory('$root${sep}mods')..createSync(recursive: true);
     File('${mods.path}${sep}a.jar').writeAsStringSync('x');
@@ -167,8 +167,8 @@ void main() {
 
   test('skipRoots：解包临时目录不算游戏', () {
     final sep = Platform.pathSeparator;
-    final work = '${tmp.path}${sep}modpack_work${sep}某包';
-    final root = '$work${sep}.minecraft';
+    final work = '${tmp.path}${sep}modpack_work$sep某包';
+    final root = '$work$sep.minecraft';
     _putAssets(root);
     _putVersion(root, '1.20.1');
 

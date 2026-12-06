@@ -7,8 +7,6 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/game_instance_pack.dart';
-import 'package:mc_localizer_flutter/core/game_instance_pack.dart'
-    show kInstancePackAutoDirs;
 import 'package:mc_localizer_flutter/core/modpack.dart'
     show mrpackIndex;
 import 'package:mc_localizer_flutter/core/modpack_share.dart'
@@ -323,7 +321,7 @@ void main() {
     setUp(() {
       mc = Directory.systemTemp.createTempSync('full_pack_test');
       void w(String rel, String content) {
-        final f = File('${mc.path}${sep}${rel.replaceAll('/', sep)}');
+        final f = File('${mc.path}$sep${rel.replaceAll('/', sep)}');
         f.parent.createSync(recursive: true);
         f.writeAsStringSync(content);
       }
@@ -384,7 +382,7 @@ void main() {
       // versions/<id>/logs、screenshots/2026 这类嵌套隐私目录会漏进包。
       final nestedRoot = '${mc.path}${sep}versions${sep}1.21.1';
       void wn(String rel, String content) {
-        final f = File('$nestedRoot${sep}${rel.replaceAll('/', sep)}');
+        final f = File('$nestedRoot$sep${rel.replaceAll('/', sep)}');
         f.parent.createSync(recursive: true);
         f.writeAsStringSync(content);
       }
@@ -583,7 +581,7 @@ void main() {
     });
 
     test('子目录里的 .zip 也要带上（相对路径保持层级）', () async {
-      final sub = Directory('${modsDir}${Platform.pathSeparator}sub')
+      final sub = Directory('$modsDir${Platform.pathSeparator}sub')
         ..createSync(recursive: true);
       File('${sub.path}${Platform.pathSeparator}inner.zip')
           .writeAsBytesSync(List<int>.filled(20, 5));
@@ -593,7 +591,7 @@ void main() {
     });
 
     test('普通子目录里的 jar 仍走层级路径', () async {
-      final sub = Directory('${modsDir}${Platform.pathSeparator}sub')
+      final sub = Directory('$modsDir${Platform.pathSeparator}sub')
         ..createSync(recursive: true);
       File('${sub.path}${Platform.pathSeparator}inner.jar')
           .writeAsBytesSync(List<int>.filled(20, 6));

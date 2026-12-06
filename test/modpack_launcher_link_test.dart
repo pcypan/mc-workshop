@@ -9,7 +9,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/download_center_panel.dart';
 import 'package:mc_localizer_flutter/launcher/launcher_store.dart';
-import 'package:mc_localizer_flutter/launcher_panels.dart';
 import 'package:mc_localizer_flutter/modpack_install_card.dart';
 import 'package:mc_localizer_flutter/modpack_tab.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';

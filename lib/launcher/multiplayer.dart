@@ -265,7 +265,7 @@ class MpFingerprint {
         ? ''
         : '${launcherVersion.isEmpty ? launcherName : '$launcherName v$launcherVersion'} · ';
     return '联机配置：MC $mcVersion · $loader · $modCount 个模组\n'
-        '${who}指纹 $hash';
+        '$who指纹 $hash';
   }
 
   @override

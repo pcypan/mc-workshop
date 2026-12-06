@@ -17,11 +17,10 @@ List<int> _makeGbkZip() {
   const gbkBytes = <int>[0xB3, 0xC7, 0xBD, 0xFC]; // 沉浸
 
   final ar = Archive();
-  final lang = utf8.encode('{"block.demo.stone":"Stone"}');
   ar.addFile(ArchiveFile.bytes('mods/demo.jar', _tinyJar()));
   ar.addFile(ArchiveFile.bytes('manifest.json', utf8.encode('{"name":"GBK包","files":[]}')));
   ar.addFile(ArchiveFile.bytes(asciiName, utf8.encode('hello')));
-  final bytes = ZipEncoder().encode(ar)!;
+  final bytes = ZipEncoder().encode(ar);
 
   // 在字节流里找到所有 ASCII 名字出现的位置并替换为 GBK 字节（local + central）。
   final nameAscii = asciiCodeUnits;
@@ -48,7 +47,7 @@ List<int> _tinyJar() {
   final ar = Archive();
   final bytes = utf8.encode('{"block.demo.stone":"Stone"}');
   ar.addFile(ArchiveFile.bytes('assets/demo/lang/en_us.json', bytes));
-  return ZipEncoder().encode(ar)!;
+  return ZipEncoder().encode(ar);
 }
 
 void main() {

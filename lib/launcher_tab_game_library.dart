@@ -397,7 +397,7 @@ extension _LauncherGameLibrary on LauncherTabState {
       final javaRootHint = readJavaRootHint(widget.cfg.dataDir);
       final extraRoots = <String>[
         '${widget.cfg.dataDir}${Platform.pathSeparator}java',
-        if (javaRootHint != null) javaRootHint,
+        ?javaRootHint,
       ];
       final javas = await findJavaRuntimesInIsolate(
         minecraftDir: mcDir,

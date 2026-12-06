@@ -13,7 +13,7 @@ List<int> _zip(Map<String, String> files) {
     final bytes = utf8.encode(content);
     a.addFile(ArchiveFile(name, bytes.length, bytes));
   });
-  return ZipEncoder().encode(a) ?? <int>[];
+  return ZipEncoder().encode(a);
 }
 
 Map<String, String> _unzip(List<int> bytes) {

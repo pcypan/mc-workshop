@@ -51,7 +51,7 @@ void main() {
         ..writeAsStringSync('translated-$m');
     }
     File('${root.path}${Platform.pathSeparator}manifest.json')
-      ..writeAsStringSync(
+      .writeAsStringSync(
         jsonEncode({
           'minecraft': {'version': '1.20.1'},
           'manifestType': 'minecraftModpack',
