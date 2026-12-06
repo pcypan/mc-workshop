@@ -2,9 +2,12 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/bq_quests.dart';
+
+import 'support/temp_cleanup.dart';
 
 const String _sample = '''
 {
@@ -164,6 +167,56 @@ void main() {
     test('非 JSON 对象（顶层是数组/标量）安全返回原文', () {
       expect(applyBqQuestTextsToString('[1,2,3]', const []), '[1,2,3]');
       expect(extractBqQuestTextsFromString('[1,2,3]'), isEmpty);
+    });
+  });
+
+  group('文件级', () {
+    test('扫描 → 写回 → 备份 → 还原', () {
+      final dir = Directory.systemTemp.createTempSync('bq_file_');
+      addTearDown(() => deleteTempDirQuietly(dir));
+      final file = File('${dir.path}${Platform.pathSeparator}DefaultQuests.json')
+        ..writeAsStringSync(_sample);
+
+      final scan = scanBqQuestsFile(file.path);
+      expect(scan.texts.length, 4);
+      expect(scan.looksLikeQuests, isTrue);
+      expect(scan.pendingTexts, 4);
+
+      final t = scan.texts.firstWhere((x) => x.source == 'Getting Started');
+      t.translation = '入门';
+      final res = applyBqQuestTextsToFile(file.path, [t]);
+      expect(res.changed, isTrue);
+      expect(res.textsWritten, 1);
+      expect(res.backupPath, endsWith('DefaultQuests.json.bak'));
+      expect(file.readAsStringSync(), contains('入门'));
+
+      // 二次写回不覆盖第一份备份
+      final bakBefore = File('${file.path}.bak').readAsStringSync();
+      applyBqQuestTextsToFile(file.path, [t]);
+      expect(File('${file.path}.bak').readAsStringSync(), bakBefore);
+
+      final (ok, msg) = restoreBqQuestsBackup(file.path);
+      expect(ok, isTrue, reason: msg);
+      expect(file.readAsStringSync(), contains('Getting Started'));
+      expect(file.readAsStringSync(), isNot(contains('入门')));
+    });
+
+    test('无备份时还原给出失败原因', () {
+      final dir = Directory.systemTemp.createTempSync('bq_restore_');
+      addTearDown(() => deleteTempDirQuietly(dir));
+      final file = File('${dir.path}${Platform.pathSeparator}q.json')
+        ..writeAsStringSync('{}');
+      final (ok, msg) = restoreBqQuestsBackup(file.path);
+      expect(ok, isFalse);
+      expect(msg, contains('.bak'));
+    });
+
+    test('非法 JSON 抛 FormatException，交给 UI 提示', () {
+      final dir = Directory.systemTemp.createTempSync('bq_bad_');
+      addTearDown(() => deleteTempDirQuietly(dir));
+      final file = File('${dir.path}${Platform.pathSeparator}DefaultQuests.json')
+        ..writeAsStringSync('{ not json');
+      expect(() => scanBqQuestsFile(file.path), throwsFormatException);
     });
   });
 }

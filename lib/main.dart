@@ -9,6 +9,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:win32/win32.dart' as win32;
 
 import 'batch_tab.dart';
+import 'bq_quest_tab.dart';
 import 'core/api_key_store.dart';
 import 'core/app_config.dart';
 import 'core/diagnostics/crash_logger.dart';
@@ -1439,6 +1440,13 @@ class _HomePageState extends State<HomePage>
               onLog: _logMsg,
               onWarn: _warnMsg,
             ),
+            // 索引 27：任务书汉化（BetterQuesting / HQM 的 JSON 任务文案）。
+            BqQuestTab(
+              key: const ValueKey('bq_quest'),
+              cfg: _cfg,
+              onLog: _logMsg,
+              onWarn: _warnMsg,
+            ),
           ], _builtTabs),
         ),
       ),
@@ -1629,6 +1637,8 @@ class _HomePageState extends State<HomePage>
                 label: '光影包汉化', tab: 20, icon: Icons.auto_awesome_outlined),
             CockpitNavItem(
                 label: '服务器插件', tab: 26, icon: Icons.extension_outlined),
+            CockpitNavItem(
+                label: '任务书', tab: 27, icon: Icons.menu_book_outlined),
             CockpitNavItem(
                 label: '术语表', tab: 2, icon: Icons.language_outlined),
             CockpitNavItem(

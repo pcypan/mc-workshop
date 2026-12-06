@@ -15,6 +15,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 
 import 'placeholders.dart';
 
@@ -185,4 +186,118 @@ String applyBqQuestTextsToString(
     onSkip: onSkip,
   );
   return const JsonEncoder.withIndent('  ').convert(updated);
+}
+
+/// 单个任务书 JSON 的扫描结果。
+class BqQuestFileScan {
+  BqQuestFileScan({
+    required this.path,
+    required this.texts,
+    required this.sizeBytes,
+  });
+
+  final String path;
+  final List<BqQuestText> texts;
+  final int sizeBytes;
+
+  int get pendingTexts => texts.where((t) => t.isEmpty).length;
+
+  /// 文件名/内容像不像任务书：`DefaultQuests.json`、`hqm` 目录，
+  /// 或者 JSON 里带 `questDatabase` / `quests` 顶层键。
+  bool get looksLikeQuests {
+    final name = path.split(RegExp(r'[\\/]')).last.toLowerCase();
+    if (name == 'defaultquests.json') return true;
+    final lower = path.toLowerCase();
+    if (lower.contains('betterquesting') || lower.contains('hqm')) return true;
+    return false;
+  }
+}
+
+/// 读一个任务书 JSON 并抽取文案；不是合法 JSON 时抛异常交给调用方提示。
+BqQuestFileScan scanBqQuestsFile(String path) {
+  final f = File(path);
+  final text = f.readAsStringSync();
+  final decoded = jsonDecode(text);
+  final texts = decoded is Map
+      ? extractBqQuestTexts(Map<String, dynamic>.from(decoded))
+      : <BqQuestText>[];
+  return BqQuestFileScan(
+    path: path,
+    texts: texts,
+    sizeBytes: f.lengthSync(),
+  );
+}
+
+class BqQuestApplyResult {
+  BqQuestApplyResult({
+    required this.textsWritten,
+    required this.backupPath,
+    required this.skipped,
+    required this.changed,
+    required this.sizeBefore,
+    required this.sizeAfter,
+  });
+
+  final int textsWritten;
+  final String? backupPath;
+  final List<String> skipped;
+  final bool changed;
+  final int sizeBefore;
+  final int sizeAfter;
+}
+
+/// 把译文写回任务书文件，首次写入前留一份 `xxx.json.bak`。
+///
+/// 备份只在不存在时创建，避免反复汉化把原版覆盖成半成品。
+BqQuestApplyResult applyBqQuestTextsToFile(
+  String path,
+  Iterable<BqQuestText> texts, {
+  void Function(String reason)? onSkip,
+}) {
+  final f = File(path);
+  final before = f.readAsStringSync();
+  final skipped = <String>[];
+  final out = applyBqQuestTextsToString(
+    before,
+    texts,
+    onSkip: (r) {
+      skipped.add(r);
+      onSkip?.call(r);
+    },
+  );
+  final changed = out != before;
+  String? backupPath;
+  if (changed) {
+    final bak = File('$path.bak');
+    if (!bak.existsSync()) {
+      bak.writeAsStringSync(before);
+      backupPath = bak.path;
+    } else {
+      backupPath = bak.path;
+    }
+    f.writeAsStringSync(out);
+  }
+  final written = changed
+      ? texts.where((t) => !t.isEmpty && out.contains(t.translation.trim())).length
+      : 0;
+  return BqQuestApplyResult(
+    textsWritten: written,
+    backupPath: backupPath,
+    skipped: skipped,
+    changed: changed,
+    sizeBefore: before.length,
+    sizeAfter: changed ? out.length : before.length,
+  );
+}
+
+/// 用 `.bak` 还原任务书；没有备份时返回失败原因。
+(bool, String) restoreBqQuestsBackup(String path) {
+  final bak = File('$path.bak');
+  if (!bak.existsSync()) return (false, '没有找到 $path.bak');
+  try {
+    bak.copySync(path);
+    return (true, '已还原 ${path.split(RegExp(r'[\\/]')).last}（备份保留）');
+  } catch (e) {
+    return (false, '$e');
+  }
 }
