@@ -1,9 +1,9 @@
 {
-  "version": "1.7.24",
+  "version": "1.7.25",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.24：对照 Modrinth 官方 mrpack 规范与 HMCL / PCL / PrismLauncher / Modrinth App 四方源码逐项核验，修掉两个规范问题。① 一键汉化重打包出的 mrpack 此前把 Mod 与配置放在压缩包根目录，但规范与四方启动器只解压 overrides/ 与 client-overrides/（HMCL 源码写死 subDirectories = [/client-overrides, /overrides]，且对 downloads 为空的条目直接 continue），接收方装出来是空实例——只剩游戏本体和加载器，几百个 Mod 与 config / kubejs 全丢；工坊自己能装是因为解包时把根目录文件一并收下，恰好掩盖了问题。现按规范写入 overrides/。② 移除 modrinth.toml：mrpack 规范里根本没有这个文件，四方启动器源码搜索全部零命中，同名文件在 Modrinth 生态里指的是单个 mod 项目的发布清单，与整合包无关；v1.7.23 更新说明里「缺它会被判定无效」的说法有误，一并更正。其余项均核验合规：formatVersion / game / versionId / name / summary、dependencies 的 loader 键名（forge / neoforge / fabric-loader / quilt-loader）、ZIP 的 UTF-8 文件名标志位、.mrpack 扩展名。实机验证 DeceasedCraft_Beta（307 Mod）：产物 10168 个条目中 10167 个在 overrides/ 下，根目录只剩索引；按第三方解压规则还原后 Mod 数与源实例完全一致，config 706 个、kubejs 163 个。全量 2253 项测试通过。",
-  "sha256": "4ee25d85e57c0043f2745f7581b261d9bc21af820366eff877bc423df702a995",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.24/MCWorkshop_Setup_v1.7.24.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.24/MCWorkshop_Setup_v1.7.24.exe"
+  "notes": "v1.7.25：修复「打包成整合包」漏掉整合包放在 mods/ 下的资源包。打包端此前只收 .jar 与 .jar.disabled，mods/ 目录里的 .zip 被整体丢弃。整合包常把资源包与光影直接放在 mods/ 下——DeceasedCraft 官方包 manifest files[] 共 317 条，实例 mods/ 顶层恰好 317 个 jar+zip（其中 11 个是 zip）；工坊自己产出的汉化重打包产物也原样带着这 11 个 zip。证据链闭合，说明这些 zip 是整合包的正式成员。只收 .jar 会让打包产物比原实例少 11 个文件，接收方装出来的界面、材质、光影跟原版对不上。现在 .jar / .jar.disabled / .zip 一并收进 overrides/mods/，并按实例真实落点保持子目录层级。同时排除 .connector 等运行时缓存目录（Sinytra Connector 的转换缓存，modlist.txt 证实真正加载的是顶层原版 jar）与 mods.zip 这类重复备份，排除名单复用完整包导出的同一份，两处口径不再各写一套。实机验证 DeceasedCraft_Beta：打包 → 按第三方启动器规则（只解 overrides/ 与 client-overrides/）还原 → 逐目录比对，mods 317/317、config 693/693、kubejs 163/163、defaultconfigs 28/28、customnpcs 193/193、tacz 4786/4786、resourcepacks 3/3、shaderpacks 2/2，全部一致；顶层 jar+zip 数与 CF manifest files[] 精确对齐。mrpack 结构核验通过：产物 6187 个条目中 6185 个在 overrides/ 下，根目录只剩 modrinth.index.json 与私有指纹清单，不含 modrinth.toml，索引 dependencies 为 {minecraft: 1.20.1, forge: 47.4.0}。新增 6 项回归测试，全量 2259 项测试通过。",
+  "sha256": "80ffa7969769bdac80c84d982d29f0bce915c89704155439e33e2a9886a69207",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.25/MCWorkshop_Setup_v1.7.25.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.25/MCWorkshop_Setup_v1.7.25.exe"
 }
