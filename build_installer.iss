@@ -76,6 +76,15 @@ Source: "components\easytier\*"; DestDir: "{app}\easytier"; Flags: ignoreversion
 ; 首次运行说明：SmartScreen / 杀软误报的处理步骤，装在根目录方便找到
 Source: "components\首次运行说明.txt"; DestDir: "{app}"; Flags: ignoreversion
 
+[InstallDelete]
+; 覆盖安装时清掉旧品牌遗留的快捷方式：Inno 升级会沿用上次的开始菜单组名，
+; 旧名 lnk 不会被自动移除，桌面上会出现「新名 + 旧名」两个并存的入口。
+; 只删本产品历史上用过的名字，不动用户自己建的快捷方式。
+Type: files; Name: "{autodesktop}\MC 模组工坊.lnk"
+Type: files; Name: "{group}\MC 模组工坊.lnk"
+Type: files; Name: "{autodesktop}\MC 模组汉化器.lnk"
+Type: files; Name: "{group}\MC 模组汉化器.lnk"
+
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
