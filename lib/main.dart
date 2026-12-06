@@ -41,6 +41,7 @@ import 'launcher/mod_center.dart';
 import 'ftb_quests_tab.dart';
 import 'patchouli_tab.dart';
 import 'shader_tab.dart';
+import 'server_plugin_tab.dart';
 import 'hardcoded_tab.dart';
 import 'launcher_tab.dart';
 import 'log_tab.dart';
@@ -1431,6 +1432,13 @@ class _HomePageState extends State<HomePage>
               onLog: _logMsg,
               onWarn: _warnMsg,
             ),
+            // 索引 26：服务器插件汉化（plugin.yml / config / messages 里的文案）。
+            ServerPluginTab(
+              key: const ValueKey('server_plugin'),
+              cfg: _cfg,
+              onLog: _logMsg,
+              onWarn: _warnMsg,
+            ),
           ], _builtTabs),
         ),
       ),
@@ -1619,6 +1627,8 @@ class _HomePageState extends State<HomePage>
                 label: 'Patchouli 手册', tab: 19, icon: Icons.menu_book_outlined),
             CockpitNavItem(
                 label: '光影包汉化', tab: 20, icon: Icons.auto_awesome_outlined),
+            CockpitNavItem(
+                label: '服务器插件', tab: 26, icon: Icons.extension_outlined),
             CockpitNavItem(
                 label: '术语表', tab: 2, icon: Icons.language_outlined),
             CockpitNavItem(
