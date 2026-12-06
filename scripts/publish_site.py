@@ -5,11 +5,13 @@
 
 功能：
 1. 若仓库 <username>/mc-workshop-site 不存在则创建（公开、含初始 README）；
-2. 上传 site/ 下 index.html、style.css、assets/*（二进制用 base64）；
+2. 用 Git Data API 一次性提交 site/ 下全部文件（单 commit、单次 Pages 构建）：
+   建 blob → 建 tree（base_tree 上覆盖，本地已删除的文件置 sha=null 一并删除）→ 建 commit → 移动分支；
 3. 启用 GitHub Pages（main 分支根目录）；
 4. 打印 Pages 地址。所需权限：classic PAT 勾选 public_repo。
 
-重复运行会更新同名文件（GitHub Contents API 需要带原文件 sha）。
+历史教训：早先逐文件走 Contents API，9 个文件 = 9 个 commit，Pages 每次 push 都触发构建，
+并发排队时中间那几次会以「Page build failed」告终，日志里看着像站点坏了。现在只有一个 commit。
 """
 
 import base64
@@ -69,7 +71,7 @@ def main() -> None:
         status, repo = req("POST", "/user/repos", {
             "name": REPO,
             "private": False,
-            "description": "MC模组工坊 项目主页（GitHub Pages 静态站）",
+            "description": "MC 汉化启动器 项目主页（GitHub Pages 静态站）",
             "auto_init": True,
         })
         if status not in (200, 201):
@@ -79,25 +81,83 @@ def main() -> None:
     else:
         die(f"查询仓库失败 HTTP {status}: {repo}")
 
-    files = [SITE / "index.html", SITE / "style.css"]
-    files += sorted((SITE / "assets").glob("*"))
     if not (SITE / "index.html").exists():
         die(f"找不到 {SITE / 'index.html'}")
 
-    for path in files:
-        rel = path.relative_to(SITE).as_posix()
-        payload = {
-            "message": f"Publish site: {rel}",
+    files = [SITE / "index.html", SITE / "style.css"]
+    files += sorted((SITE / "assets").glob("*"))
+    files = [p for p in files if p.is_file()]
+    local = {p.relative_to(SITE).as_posix(): p for p in files}
+
+    # 1) 取当前分支头，拿到 base tree
+    status, ref = req("GET", f"/repos/{user}/{REPO}/git/ref/heads/{branch}")
+    base_tree = None
+    parent = None
+    if status == 200:
+        parent = ref["object"]["sha"]
+        status, commit = req("GET", f"/repos/{user}/{REPO}/git/commits/{parent}")
+        if status != 200:
+            die(f"读取父提交失败 HTTP {status}: {commit}")
+        base_tree = commit["tree"]["sha"]
+        print(f"[ok] 当前分支 {branch} @ {parent[:7]}")
+    elif status == 404:
+        print("[..] 分支还是空的，本次将创建首个提交")
+    else:
+        die(f"读取分支失败 HTTP {status}: {ref}")
+
+    # 2) 每个文件建 blob
+    entries = []
+    for rel, path in local.items():
+        status, blob = req("POST", f"/repos/{user}/{REPO}/git/blobs", {
             "content": base64.b64encode(path.read_bytes()).decode("ascii"),
-            "branch": branch,
-        }
-        status, existing = req("GET", f"/repos/{user}/{REPO}/contents/{rel}?ref={branch}")
-        if status == 200 and isinstance(existing, dict):
-            payload["sha"] = existing.get("sha")
-        status, result = req("PUT", f"/repos/{user}/{REPO}/contents/{rel}", payload)
+            "encoding": "base64",
+        })
         if status not in (200, 201):
-            die(f"上传 {rel} 失败 HTTP {status}: {result}")
-        print(f"[ok] 已上传 {rel} ({path.stat().st_size} bytes)")
+            die(f"建 blob 失败 {rel} HTTP {status}: {blob}")
+        entries.append({"path": rel, "mode": "100644", "type": "blob", "sha": blob["sha"]})
+        print(f"[ok] {rel} ({path.stat().st_size} bytes)")
+
+    # 3) 远端有、本地没有的文件一并删掉，保证仓库就是 site/ 的镜像
+    if base_tree:
+        status, tree = req("GET", f"/repos/{user}/{REPO}/git/trees/{base_tree}?recursive=1")
+        if status == 200 and isinstance(tree, dict):
+            for item in tree.get("tree", []):
+                p = item.get("path", "")
+                if item.get("type") != "blob" or p.startswith(".") or p == "README.md":
+                    continue
+                if p not in local:
+                    entries.append({"path": p, "mode": "100644", "type": "blob", "sha": None})
+                    print(f"[del] {p}")
+
+    payload = {"tree": entries}
+    if base_tree:
+        payload["base_tree"] = base_tree
+    status, new_tree = req("POST", f"/repos/{user}/{REPO}/git/trees", payload)
+    if status not in (200, 201):
+        die(f"建 tree 失败 HTTP {status}: {new_tree}")
+
+    commit_body = {
+        "message": f"Publish site ({len(local)} files)",
+        "tree": new_tree["sha"],
+    }
+    if parent:
+        commit_body["parents"] = [parent]
+    status, new_commit = req("POST", f"/repos/{user}/{REPO}/git/commits", commit_body)
+    if status not in (200, 201):
+        die(f"建 commit 失败 HTTP {status}: {new_commit}")
+
+    if parent:
+        status, moved = req("PATCH", f"/repos/{user}/{REPO}/git/refs/heads/{branch}",
+                            {"sha": new_commit["sha"], "force": False})
+        if status not in (200, 201):
+            die(f"移动分支失败 HTTP {status}: {moved}")
+    else:
+        status, created = req("POST", f"/repos/{user}/{REPO}/git/refs",
+                              {"ref": f"refs/heads/{branch}", "sha": new_commit["sha"]})
+        if status not in (200, 201):
+            die(f"创建分支失败 HTTP {status}: {created}")
+
+    print(f"[ok] 已提交 {new_commit['sha'][:7]}（{len(local)} 个文件，1 次构建）")
 
     status, pages = req("GET", f"/repos/{user}/{REPO}/pages")
     if status == 200:
