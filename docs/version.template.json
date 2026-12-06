@@ -1,9 +1,9 @@
 {
-  "version": "1.7.22",
+  "version": "1.7.23",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.22：修复汉化整合包安装后无法启动。① 撤销 1.7.19 对 Forge installer 的 --skipIfExists 补丁——它是签名 jar，改写 install_profile.json 后签名校验失败，只报一句「A problem installing was detected」；mappings 仍按 sha1 预置防断流，但 jar 不动。② 自动识别并强制重下旧版打坏的 installer 缓存。③ 兼容展平的 CurseForge 包：一键汉化重打包产物没有 overrides/ 前缀，此前安装器一个配置文件都取不到，现在顶层 mods/config/kubejs 也能正确落盘。全量 2243 项测试通过。",
-  "sha256": "1765a8d1b08708bb0254b1b2722b7bf71c5798b36704d44a0616b3e28bd96f42",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.22/MCWorkshop_Setup_v1.7.22.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.22/MCWorkshop_Setup_v1.7.22.exe"
+  "notes": "v1.7.23：修复「打包成整合包」漏带整合包数据。① 标准 mrpack 此前只写 Mod 与配置，kubejs（KubeJS 脚本，整合包玩法核心）、defaultconfigs（Forge 默认配置，缺失会改变 mod 行为）、customnpcs、tacz、data、patchouli_books、schematics、fancymenu_data 全部没进包——接收方装完游戏能进，整合包自己的玩法却全没了。根因是同一份清单两端不对齐：安装端早已认这些目录，导出端产不出来。现新增 kInstancePackAutoDirs 清单，按实例真实落点自动携带，不做勾选项。② 补上 mrpack 规范要求的 modrinth.toml，Modrinth App 等工具不再判定「这不是有效的整合包」。③ 整包改流式写入 + sha1 分块计算，几百 MB 的整合包不再把内存峰值顶到三倍。④ 打包进度改按真实文件数统计。实测 DeceasedCraft_Beta 导出由 1013 个文件增至 6186 个，装回后 KubeJS 脚本与默认配置均正确落地。全量 2248 项测试通过。",
+  "sha256": "0753746eb1853798f895ccc6e56acc9375663741b33508e5733ec17be55cb700",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.23/MCWorkshop_Setup_v1.7.23.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.23/MCWorkshop_Setup_v1.7.23.exe"
 }

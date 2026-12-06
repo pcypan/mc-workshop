@@ -53,6 +53,8 @@ bool looksLikeZip(String path) {
 
 /// 索引文件名
 const String mrpackIndex = 'modrinth.index.json';
+/// mrpack 规范要求的包描述文件名（Modrinth App 等工具靠它识别包类型）。
+const String mrpackToml = 'modrinth.toml';
 const String cfManifest = 'manifest.json';
 const String mcbbsPackmeta = 'mcbbs.packmeta';
 const String mmcPackJson = 'mmc-pack.json';

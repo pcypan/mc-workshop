@@ -40,6 +40,22 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.23',
+    date: '2026-12-06',
+    notes:
+        '修复「打包成整合包」漏带整合包数据：此前标准 mrpack 只写 Mod 与配置，'
+        'KubeJS 脚本、Forge 默认配置、自定义 NPC、枪械数据、数据包、附魔书、'
+        '投影文件全部没进包——接收方装完游戏能进，整合包自己的玩法却全没了。'
+        '这些目录现在按实例真实落点自动携带，不用手动勾选。'
+        '同时补上 mrpack 规范要求的 modrinth.toml，'
+        'Modrinth App 等工具不再判定「这不是有效的整合包」；'
+        '整包改成流式写入，几百 MB 的整合包不再把内存峰值顶到三倍；'
+        '打包进度也改成按真实文件数统计，不再长时间卡在「正在打包 Mod」。'
+        '实测 DeceasedCraft_Beta 导出由 1013 个文件增至 6186 个，'
+        '装回后 KubeJS 脚本与默认配置均正确落地。'
+        '全量 2248 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.22',
     date: '2026-12-06',
     notes:

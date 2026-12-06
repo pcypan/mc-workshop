@@ -27,7 +27,8 @@ import 'core/lan_announcer.dart'
     show LanWorldAnnouncer, parseHostPort, detectReachableLanBroadcast;
 import 'core/lan_session_notice.dart';
 import 'core/game_instance_pack.dart'
-    show InstancePackOptions, exportFullInstancePack, exportGameInstancePack;
+    show InstancePackOptions, exportFullInstancePack, exportGameInstancePack,
+        kInstancePackAutoDirs;
 import 'core/mod_names.dart'
     show ModNameRecord, kModNameSourceMcmod, kResourceNamesFileName,
         kModsNameFileName;

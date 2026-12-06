@@ -8,12 +8,14 @@
 ///
 /// 产物结构（标准 mrpack，本工具与 HMCL / PCL CE / Modrinth App 均可安装）：
 ///   modrinth.index.json          标准索引（files 空，文件全在 overrides）
+///   modrinth.toml                mrpack 规范要求的包描述文件
 ///   mcworkshop-share.json        本工具私有清单（指纹，供分享增量比对）
 ///   overrides/mods/*.jar         Mod（含 .jar.disabled，保留禁用态）
 ///   overrides/config/**          配置（可选）
 ///   overrides/resourcepacks/**   资源包（可选）
 ///   overrides/shaderpacks/**     光影（可选）
 ///   overrides/saves/**           存档（可选，默认不含）
+///   overrides/<整合包数据>/**    KubeJS / 默认配置 / 整合包数据（自动携带）
 library;
 
 import 'dart:convert';
@@ -21,9 +23,9 @@ import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:archive/archive_io.dart' show ZipFileEncoder;
-import 'package:crypto/crypto.dart' show sha1;
+import 'package:crypto/crypto.dart' show sha1, Digest;
 
-import 'modpack.dart' show mrpackIndex;
+import 'modpack.dart' show mrpackIndex, mrpackToml;
 import 'modpack_share.dart'
     show ModFingerprint, ShareManifest, shareManifestName;
 import 'zip_path_guard.dart' show isSafeRelativeZipPath;
@@ -42,6 +44,33 @@ class InstancePackOptions {
   final bool includeShaderPacks;
   final bool includeSaves;
 }
+
+/// 标准 mrpack **自动携带**的整合包数据目录（实例内子目录名）。
+///
+/// 这些目录是整合包的组成部分，漏掉会让接收方的游戏功能残缺：
+/// - `kubejs`：KubeJS 脚本，整合包玩法逻辑的核心载体（缺了游戏能进，
+///   但整合包自定义机制全部失效）；
+/// - `defaultconfigs`：Forge 默认配置，mod 首次启动据此生成 config，
+///   缺了会直接改变 mod 行为；
+/// - `customnpcs` / `tacz`：自定义 NPC 与枪械数据；
+/// - `data` / `datapacks` / `global_packs`：数据包与全局资源包；
+/// - `patchouli_books`：附魔书；`schematics`：投影文件；
+/// - `fancymenu_data`：菜单布局数据。
+///
+/// 口径与安装端 `_slimPackBytes` 的展平包白名单保持一致：安装端认这些
+/// 目录，导出端却产不出来，属于同一份清单的两端不对齐。
+const List<String> kInstancePackAutoDirs = [
+  'kubejs',
+  'defaultconfigs',
+  'customnpcs',
+  'tacz',
+  'data',
+  'datapacks',
+  'global_packs',
+  'patchouli_books',
+  'schematics',
+  'fancymenu_data',
+];
 
 /// 导出结果。
 class InstancePackResult {
@@ -62,7 +91,47 @@ class InstancePackResult {
   final int sizeBytes;
 }
 
-String _sha1(List<int> bytes) => sha1.convert(bytes).toString();
+/// 分块计算文件 sha1：整包可达数百 MB，逐文件读进内存再哈希会顶到
+/// 内存峰值（mods + config 一起时尤其明显）。这里按流读取、算完即释放。
+Future<String> _sha1OfFile(File f) async {
+  final sink = _DigestCollector();
+  final chunked = sha1.startChunkedConversion(sink);
+  try {
+    await for (final chunk in f.openRead()) {
+      chunked.add(chunk);
+    }
+    chunked.close();
+  } catch (_) {
+    return '';
+  }
+  return sink.value?.toString() ?? '';
+}
+
+class _DigestCollector implements Sink<Digest> {
+  Digest? value;
+  @override
+  void add(Digest data) {
+    value = data;
+  }
+
+  @override
+  void close() {}
+}
+
+/// TOML 基本字符串转义（`modrinth.toml` 用）。
+String _tomlEscape(String s) =>
+    s.replaceAll('\\', '\\\\').replaceAll('"', '\\"').replaceAll('\n', ' ');
+
+/// 生成 mrpack 规范要求的 `modrinth.toml`。
+///
+/// `modrinth.index.json` 是索引，但 Modrinth App 等工具还要读
+/// `modrinth.toml` 才能识别包的名称 / 版本 / 游戏类型；缺这个文件，
+/// 部分启动器会判定「这不是有效的 mrpack」。
+String _mrpackToml(String name, String packVersion) =>
+    'formatVersion = 1\n'
+    'name = "${_tomlEscape(name)}"\n'
+    'version = "${_tomlEscape(packVersion)}"\n'
+    'game = "minecraft"\n';
 
 /// mrpack 的 `dependencies`：**必须写真实版本**。
 ///
@@ -95,25 +164,28 @@ Map<String, String> _dependencies(
   return deps;
 }
 
-/// 把 [dir] 下的普通文件加入 [archive]，路径前缀为 `overrides/<sub>/`。
+/// 把 [dir] 下的普通文件加入压缩包，路径前缀为 `overrides/<sub>/`。
 ///
 /// 返回加入的文件数。[fingerprints] 非空时同时记录 mod 指纹（相对 mods 目录）。
 /// 跳过点文件（`.DS_Store` 等）与不安全路径（zip-slip 防御）。
-int _addDirectory({
-  required Archive archive,
+///
+/// 用 [ZipFileEncoder] 流式写入：整包体积可达数百 MB，一次性编码进内存
+/// 会让峰值内存翻三倍以上，低配机器直接 OOM。
+Future<int> _addDirectory({
+  required ZipFileEncoder encoder,
   required String dir,
   required String sub,
   List<ModFingerprint>? fingerprints,
-}) {
+}) async {
   final root = Directory(dir);
   if (!root.existsSync()) return 0;
-  var count = 0;
   List<FileSystemEntity> entries;
   try {
     entries = root.listSync(recursive: true);
   } catch (_) {
     return 0;
   }
+  var count = 0;
   for (final e in entries) {
     if (e is! File) continue;
     final name = e.uri.pathSegments.isEmpty ? '' : e.uri.pathSegments.last;
@@ -124,19 +196,21 @@ int _addDirectory({
         .replaceAll(RegExp(r'^[/\\]+'), '');
     if (!isSafeRelativeZipPath(rel)) continue;
     try {
-      final bytes = e.readAsBytesSync();
-      archive.addFile(
-        ArchiveFile('overrides/$sub/$rel', bytes.length, bytes),
-      );
       if (fingerprints != null) {
+        final digest = await _sha1OfFile(e);
+        encoder.addFileSync(e, 'overrides/$sub/$rel');
         fingerprints.add(
-          ModFingerprint(path: rel, sha1: _sha1(bytes), size: bytes.length),
+          ModFingerprint(path: rel, sha1: digest, size: e.lengthSync()),
         );
+      } else {
+        encoder.addFileSync(e, 'overrides/$sub/$rel');
       }
       count++;
     } catch (_) {
       // 单个文件读失败（占用 / 权限）不中断整包导出。
     }
+    // 让出事件循环，避免大目录时界面卡住。
+    await Future<void>.delayed(Duration.zero);
   }
   return count;
 }
@@ -145,6 +219,10 @@ int _addDirectory({
 ///
 /// [modsDir] 必填且必须存在 `.jar`；其余目录按 [options] 决定。
 /// [versionId] 写进索引的 `versionId`，[name] / [packVersion] 用于展示。
+///
+/// [extraDirs] 是额外要携带的目录（键 = 实例内子目录名，值 = 真实路径），
+/// 落盘到 `overrides/<键>/`。调用方通常传 [kInstancePackAutoDirs] 的解析结果，
+/// 把 KubeJS 脚本、Forge 默认配置、整合包数据一起带走。
 Future<InstancePackResult> exportGameInstancePack({
   required String modsDir,
   required String outputPath,
@@ -158,9 +236,11 @@ Future<InstancePackResult> exportGameInstancePack({
   String resourcePacksDir = '',
   String shaderPacksDir = '',
   String savesDir = '',
+  Map<String, String> extraDirs = const {},
   InstancePackOptions options = const InstancePackOptions(),
   void Function(int done, int total, String phase)? progressCb,
 }) async {
+  ZipFileEncoder? encoder;
   try {
     final mods = Directory(modsDir);
     if (!mods.existsSync()) {
@@ -181,14 +261,47 @@ Future<InstancePackResult> exportGameInstancePack({
       );
     }
 
-    final archive = Archive();
+    // 待打包的附加目录：(子目录名 → 真实路径)。不存在或为空则跳过。
+    final extras = <String, String>{};
+    for (final entry in extraDirs.entries) {
+      final sub = entry.key.trim();
+      final path = entry.value.trim();
+      if (sub.isEmpty || path.isEmpty) continue;
+      if (!Directory(path).existsSync()) continue;
+      extras[sub] = path;
+    }
+
+    // 进度总数按真实文件数统计：目录里有多少文件就算多少，
+    // 否则进度条会长期停在「Mod 打包中」不动。
+    var total = jarFiles.length;
+    for (final path in extras.values) {
+      try {
+        total += Directory(path)
+            .listSync(recursive: true)
+            .whereType<File>()
+            .length;
+      } catch (_) {}
+    }
+    if (options.includeConfig && configDir.trim().isNotEmpty) {
+      total += _countFiles(configDir);
+    }
+    if (options.includeResourcePacks && resourcePacksDir.trim().isNotEmpty) {
+      total += _countFiles(resourcePacksDir);
+    }
+    if (options.includeShaderPacks && shaderPacksDir.trim().isNotEmpty) {
+      total += _countFiles(shaderPacksDir);
+    }
+    if (options.includeSaves && savesDir.trim().isNotEmpty) {
+      total += _countFiles(savesDir);
+    }
+
+    final outFile = File(outputPath);
+    outFile.parent.createSync(recursive: true);
+    final zip = ZipFileEncoder()..create(outputPath, level: 6);
+    encoder = zip;
+
     final fingerprints = <ModFingerprint>[];
     var fileCount = 0;
-    final total = jarFiles.length +
-        (options.includeConfig ? 1 : 0) +
-        (options.includeResourcePacks ? 1 : 0) +
-        (options.includeShaderPacks ? 1 : 0) +
-        (options.includeSaves ? 1 : 0);
 
     progressCb?.call(0, total, '正在打包 Mod');
     for (var i = 0; i < jarFiles.length; i++) {
@@ -199,12 +312,10 @@ Future<InstancePackResult> exportGameInstancePack({
           .replaceAll(RegExp(r'^[/\\]+'), '');
       if (!isSafeRelativeZipPath(rel)) continue;
       try {
-        final bytes = e.readAsBytesSync();
-        archive.addFile(
-          ArchiveFile('overrides/mods/$rel', bytes.length, bytes),
-        );
+        final digest = await _sha1OfFile(e);
+        zip.addFileSync(e, 'overrides/mods/$rel');
         fingerprints.add(
-          ModFingerprint(path: rel, sha1: _sha1(bytes), size: bytes.length),
+          ModFingerprint(path: rel, sha1: digest, size: e.lengthSync()),
         );
         fileCount++;
       } catch (_) {}
@@ -215,37 +326,52 @@ Future<InstancePackResult> exportGameInstancePack({
     }
     progressCb?.call(jarFiles.length, total, '正在打包 Mod');
 
-    var step = 1;
+    var done = jarFiles.length;
     if (options.includeConfig && configDir.trim().isNotEmpty) {
-      progressCb?.call(jarFiles.length, total, '正在打包配置');
-      fileCount += _addDirectory(
-        archive: archive,
+      progressCb?.call(done, total, '正在打包配置');
+      fileCount += await _addDirectory(
+        encoder: zip,
         dir: configDir,
         sub: 'config',
       );
-      step++;
+      done = fileCount;
     }
     if (options.includeResourcePacks && resourcePacksDir.trim().isNotEmpty) {
-      progressCb?.call(jarFiles.length + step, total, '正在打包资源包');
-      fileCount += _addDirectory(
-        archive: archive,
+      progressCb?.call(done, total, '正在打包资源包');
+      fileCount += await _addDirectory(
+        encoder: zip,
         dir: resourcePacksDir,
         sub: 'resourcepacks',
       );
-      step++;
+      done = fileCount;
     }
     if (options.includeShaderPacks && shaderPacksDir.trim().isNotEmpty) {
-      progressCb?.call(jarFiles.length + step, total, '正在打包光影');
-      fileCount += _addDirectory(
-        archive: archive,
+      progressCb?.call(done, total, '正在打包光影');
+      fileCount += await _addDirectory(
+        encoder: zip,
         dir: shaderPacksDir,
         sub: 'shaderpacks',
       );
-      step++;
+      done = fileCount;
     }
     if (options.includeSaves && savesDir.trim().isNotEmpty) {
-      progressCb?.call(jarFiles.length + step, total, '正在打包存档');
-      fileCount += _addDirectory(archive: archive, dir: savesDir, sub: 'saves');
+      progressCb?.call(done, total, '正在打包存档');
+      fileCount += await _addDirectory(
+        encoder: zip,
+        dir: savesDir,
+        sub: 'saves',
+      );
+      done = fileCount;
+    }
+    // 整合包数据目录（KubeJS / 默认配置 / 整合包数据…）。
+    for (final e in extras.entries) {
+      progressCb?.call(done, total, '正在打包 ${e.key}');
+      fileCount += await _addDirectory(
+        encoder: zip,
+        dir: e.value,
+        sub: e.key,
+      );
+      done = fileCount;
     }
 
     final idx = <String, dynamic>{
@@ -258,7 +384,13 @@ Future<InstancePackResult> exportGameInstancePack({
       'dependencies': _dependencies(loader, mcVersion, loaderVersion),
     };
     final idxBytes = utf8.encode(const JsonEncoder.withIndent('  ').convert(idx));
-    archive.addFile(ArchiveFile(mrpackIndex, idxBytes.length, idxBytes));
+    zip.addArchiveFile(ArchiveFile(mrpackIndex, idxBytes.length, idxBytes));
+
+    // mrpack 规范要求的包描述文件：Modrinth App 等工具靠它识别包类型。
+    final tomlBytes = utf8.encode(_mrpackToml(name, packVersion));
+    zip.addArchiveFile(
+      ArchiveFile(mrpackToml, tomlBytes.length, tomlBytes),
+    );
 
     final manifest = ShareManifest(
       name: name,
@@ -272,24 +404,41 @@ Future<InstancePackResult> exportGameInstancePack({
     final mBytes = utf8.encode(
       const JsonEncoder.withIndent('  ').convert(manifest.toJson()),
     );
-    archive.addFile(ArchiveFile(shareManifestName, mBytes.length, mBytes));
+    zip.addArchiveFile(ArchiveFile(shareManifestName, mBytes.length, mBytes));
 
     progressCb?.call(total, total, '正在写入压缩包');
-    final encoded = ZipEncoder().encode(archive);
-    File(outputPath).parent.createSync(recursive: true);
-    await File(outputPath).writeAsBytes(encoded);
+    await zip.close();
+    encoder = null;
 
+    final size = outFile.existsSync() ? outFile.lengthSync() : 0;
     return InstancePackResult(
       ok: true,
       message: '已导出 $fileCount 个文件'
-          '（${(encoded.length / 1024 / 1024).toStringAsFixed(1)} MB）',
+          '（${(size / 1024 / 1024).toStringAsFixed(1)} MB）',
       path: outputPath,
       modCount: fingerprints.length,
       fileCount: fileCount,
-      sizeBytes: encoded.length,
+      sizeBytes: size,
     );
   } catch (e) {
     return InstancePackResult(ok: false, message: '打包失败：$e');
+  } finally {
+    if (encoder != null) {
+      try {
+        await encoder.close();
+      } catch (_) {}
+    }
+  }
+}
+
+/// 统计目录下的普通文件数（忽略读取失败）。
+int _countFiles(String dir) {
+  try {
+    final d = Directory(dir);
+    if (!d.existsSync()) return 0;
+    return d.listSync(recursive: true).whereType<File>().length;
+  } catch (_) {
+    return 0;
   }
 }
 

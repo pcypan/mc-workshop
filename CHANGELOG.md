@@ -4,6 +4,17 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.7.23（2026-12-06）
+
+- **修复「打包成整合包」漏带整合包数据（标准 mrpack）**：导出只写 `overrides/mods` 与 `overrides/config`，而实例里的 `kubejs`（KubeJS 脚本，整合包玩法逻辑的核心载体）、`defaultconfigs`（Forge 默认配置，mod 首次启动据此生成 config）、`customnpcs`、`tacz`、`data`、`patchouli_books`、`schematics`、`fancymenu_data` 全部没进包——接收方装完游戏能进，整合包自己的玩法却全没了；`defaultconfigs` 缺失还会直接改变 mod 行为。
+  - 根因是**同一份清单两端不对齐**：安装端 `_slimPackBytes` 的展平包白名单早就认了 `kubejs` / `defaultconfigs` / `customnpcs` / `tacz`，导出端却产不出来。
+  - 现在新增 `kInstancePackAutoDirs` 清单，调用方按 `resourceDirForPacking` 的真实落点解析后传入，导出端自动携带，不做勾选项——这些属于「包能不能用」，不该由用户勾选决定。
+- **补上 mrpack 规范要求的 `modrinth.toml`**：`modrinth.index.json` 只是索引，Modrinth App 等工具还要读 `modrinth.toml` 才能识别包类型；缺这个文件，部分启动器会判定「这不是有效的 mrpack」。
+- **整包改成流式写入**：标准包此前用 `ZipEncoder().encode(archive)` 一次性编码进内存，几百 MB 的整合包内存峰值会顶到三倍以上，低配机器直接 OOM。改用 `ZipFileEncoder` 流式写入，sha1 改为分块计算。
+- **打包进度按真实文件数统计**：此前每算一个目录只加 1，配置多的整合包会长期停在「正在打包 Mod」不动；现在按目录内实际文件数统计。
+- 实机验证（DeceasedCraft_Beta，306 Mod）：产物由 **1013 个文件 / 515.9 MB** 增至 **6186 个文件 / 607.5 MB**，`kubejs` / `defaultconfigs` / `customnpcs` / `tacz` / `data` / `fancymenu_data` 全部带上；导出后用工坊安装端装回，`kubejs/server_scripts/story.js` 与 `defaultconfigs/forge.toml` 均正确落地。
+- 新增 5 项回归测试（附加目录入包 / 不存在目录忽略 / 自动清单口径 / modrinth.toml / 进度总数），全量 **2248 / 2248** 通过。
+
 ## v1.7.22（2026-12-06）
 
 - **修复汉化整合包安装后无法启动（Forge 安装器签名被自己打坏）**：1.7.19 为防止 Mojang mappings 断流，给 Forge installer 的 `install_profile.json` 追加了 `--skipIfExists`，并把 jar 重新压缩写回。但 Forge installer 是**签名 jar**（`META-INF/FORGE.SF` + `FORGE.RSA`）——改写任何条目后签名校验失败，JVM 直接拒绝执行，只在控制台打印一句无信息的 `A problem installing was detected, install cannot continue`。现场用原始 installer 在同一目录一次安装成功，打过补丁的同一个 jar 必失败，证实补丁才是根因。现在不再重写 installer：mappings 仍按 sha1 预置到 installer 自己要求的仓库路径（断流防护保留），但 jar 一个字节都不动。

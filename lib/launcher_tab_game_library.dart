@@ -1275,6 +1275,16 @@ extension _LauncherGameLibrary on LauncherTabState {
     final rpDir = resourceDirForPacking(mcDir, e.id, 'resourcepacks');
     final spDir = resourceDirForPacking(mcDir, e.id, 'shaderpacks');
     final savesDir = resourceDirForPacking(mcDir, e.id, 'saves');
+    // 整合包数据目录（KubeJS 脚本 / Forge 默认配置 / 自定义 NPC / 枪械数据…）。
+    // 这些是整合包的组成部分，不该因为用户没勾某个开关就丢掉——勾选框只管
+    // 「可选内容」，而它们属于「包能不能用」。
+    final extraDirs = <String, String>{};
+    for (final sub in kInstancePackAutoDirs) {
+      final p = resourceDirForPacking(mcDir, e.id, sub);
+      if (p.isEmpty) continue;
+      if (!Directory(p).existsSync()) continue;
+      extraDirs[sub] = p;
+    }
     final modCount = Directory(modsDir).existsSync()
         ? Directory(modsDir)
             .listSync(recursive: true)
@@ -1388,7 +1398,9 @@ extension _LauncherGameLibrary on LauncherTabState {
                   Text(
                     isFullPack
                         ? '完整包会自动排除日志、崩溃报告、截图、账号凭据与启动器私有配置。'
-                        : '产物为标准 mrpack，可被本工具 / HMCL / PCL 等启动器直接安装。',
+                        : '产物为标准 mrpack，可被本工具 / HMCL / PCL 等启动器直接安装。\n'
+                            '自动携带整合包数据：'
+                            '${extraDirs.keys.isEmpty ? '（本实例无）' : extraDirs.keys.join(' / ')}。',
                     style: const TextStyle(fontSize: 11, color: Color(0xFF888888)),
                   ),
                 ],
@@ -1491,6 +1503,7 @@ extension _LauncherGameLibrary on LauncherTabState {
             resourcePacksDir: rpDir,
             shaderPacksDir: spDir,
             savesDir: savesDir,
+            extraDirs: extraDirs,
             options: InstancePackOptions(
               includeConfig: includeConfig,
               includeResourcePacks: includeRp,

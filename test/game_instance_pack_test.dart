@@ -7,7 +7,10 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/game_instance_pack.dart';
-import 'package:mc_localizer_flutter/core/modpack.dart' show mrpackIndex;
+import 'package:mc_localizer_flutter/core/game_instance_pack.dart'
+    show kInstancePackAutoDirs;
+import 'package:mc_localizer_flutter/core/modpack.dart'
+    show mrpackIndex, mrpackToml;
 import 'package:mc_localizer_flutter/core/modpack_share.dart'
     show ShareManifest, shareManifestName;
 import 'package:mc_localizer_flutter/launcher/instance.dart'
@@ -433,6 +436,111 @@ void main() {
         name: 'x',
       );
       expect(r.ok, isFalse);
+    });
+  });
+
+  group('整合包数据目录随包携带（回归）', () {
+    late String kubeDir;
+    late String defCfgDir;
+
+    setUp(() {
+      // 传入的是「实例内的子目录根」，其下的相对路径原样进包。
+      kubeDir = '${tmp.path}${Platform.pathSeparator}kubejs';
+      final scripts =
+          '$kubeDir${Platform.pathSeparator}server_scripts';
+      File('$scripts${Platform.pathSeparator}story.js')
+          .createSync(recursive: true);
+      File('$scripts${Platform.pathSeparator}story.js')
+          .writeAsStringSync('// 整合包脚本');
+      defCfgDir = '${tmp.path}${Platform.pathSeparator}defaultconfigs';
+      File('$defCfgDir${Platform.pathSeparator}forge.toml')
+          .createSync(recursive: true);
+      File('$defCfgDir${Platform.pathSeparator}forge.toml')
+          .writeAsStringSync('x = 1');
+    });
+
+    test('KubeJS / 默认配置等目录进入 overrides', () async {
+      final r = await exportGameInstancePack(
+        modsDir: modsDir,
+        outputPath: outPath,
+        name: 'x',
+        packVersion: '1.0.0',
+        mcVersion: '1.20.1',
+        loader: 'forge',
+        extraDirs: {
+          'kubejs': kubeDir,
+          'defaultconfigs': defCfgDir,
+        },
+      );
+      expect(r.ok, isTrue, reason: r.message);
+      final names = zipNames();
+      expect(names, contains('overrides/kubejs/server_scripts/story.js'));
+      expect(names, contains('overrides/defaultconfigs/forge.toml'));
+    });
+
+    test('不存在的附加目录被忽略，不产生空目录条目', () async {
+      final r = await exportGameInstancePack(
+        modsDir: modsDir,
+        outputPath: outPath,
+        name: 'x',
+        packVersion: '1.0.0',
+        mcVersion: '1.20.1',
+        loader: 'forge',
+        extraDirs: {
+          'kubejs': kubeDir,
+          'notexist': '${tmp.path}${Platform.pathSeparator}没有这个目录',
+        },
+      );
+      expect(r.ok, isTrue, reason: r.message);
+      final names = zipNames();
+      expect(names.any((n) => n.startsWith('overrides/notexist')), isFalse);
+      expect(names, contains('overrides/kubejs/server_scripts/story.js'));
+    });
+
+    test('自动携带目录清单覆盖 KubeJS 与 Forge 默认配置', () {
+      expect(kInstancePackAutoDirs, contains('kubejs'));
+      expect(kInstancePackAutoDirs, contains('defaultconfigs'));
+      expect(kInstancePackAutoDirs, contains('customnpcs'));
+      expect(kInstancePackAutoDirs, contains('tacz'));
+      // 存档仍由用户勾选决定，不进自动清单。
+      expect(kInstancePackAutoDirs, isNot(contains('saves')));
+    });
+
+    test('生成 modrinth.toml（mrpack 规范要求）', () async {
+      final r = await pack();
+      expect(r.ok, isTrue, reason: r.message);
+      final names = zipNames();
+      expect(names, contains(mrpackToml));
+      final archive = ZipDecoder().decodeBytes(File(outPath).readAsBytesSync());
+      final e = archive.files.firstWhere((f) => f.name == mrpackToml);
+      final toml = utf8.decode(e.content as List<int>);
+      expect(toml, contains('formatVersion = 1'));
+      expect(toml, contains('name = "测试实例"'));
+      expect(toml, contains('version = "1.0.0"'));
+      expect(toml, contains('game = "minecraft"'));
+    });
+
+    test('进度总数按真实文件数统计（不再是「目录个数」）', () async {
+      final cfg = '${tmp.path}${Platform.pathSeparator}config';
+      for (var i = 0; i < 3; i++) {
+        File('$cfg${Platform.pathSeparator}f$i.txt')
+            .createSync(recursive: true);
+        File('$cfg${Platform.pathSeparator}f$i.txt').writeAsStringSync('x');
+      }
+      var lastTotal = 0;
+      final r = await exportGameInstancePack(
+        modsDir: modsDir,
+        outputPath: outPath,
+        name: 'x',
+        packVersion: '1.0.0',
+        mcVersion: '1.20.1',
+        loader: 'forge',
+        configDir: cfg,
+        progressCb: (done, total, phase) => lastTotal = total,
+      );
+      expect(r.ok, isTrue, reason: r.message);
+      // 1 个 mod + 3 个 config 文件 = 4（此前 config 目录只按 1 计）。
+      expect(lastTotal, 4);
     });
   });
 }
