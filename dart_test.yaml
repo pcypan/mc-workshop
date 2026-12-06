@@ -1,0 +1,10 @@
+# Windows 上跑测试的兜底配置。
+#
+# Defender 与搜索索引器会在测试刚写完临时文件时短暂持有句柄，tearDown 里
+# `deleteSync(recursive: true)` 于是偶发 `PathAccessException … errno = 32`，
+# 一条用例连带整轮 2274 项判红；本地往往复现不出来，CI 上十次能撞上一两次
+# （jpms_conflict、modpack_resources、modpack_install_reuse 都中过）。
+#
+# 已知点位改用 test/support/temp_cleanup.dart 做退避重试删除；
+# 这里再留整用例重试，覆盖其余同类瞬时占用。真实缺陷会连失败三次，不会被放过。
+retry: 2

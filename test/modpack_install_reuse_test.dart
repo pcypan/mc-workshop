@@ -14,13 +14,15 @@ import 'package:mc_localizer_flutter/core/modpack_resources.dart'
     show CfLinkCache;
 import 'package:mc_localizer_flutter/launcher/mod_center.dart';
 
+import 'support/temp_cleanup.dart';
+
 const _sha1 = '0123456789abcdef0123456789abcdef01234567';
 
 void main() {
   late Directory tmp;
 
   setUp(() => tmp = Directory.systemTemp.createTempSync('pack_reuse_'));
-  tearDown(() => tmp.deleteSync(recursive: true));
+  tearDown(() => deleteTempDirQuietly(tmp));
 
   String write(String name, List<int> bytes) {
     final f = File('${tmp.path}${Platform.pathSeparator}$name');
