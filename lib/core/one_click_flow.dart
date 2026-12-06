@@ -223,9 +223,10 @@ class ModpackLocalizeResult {
   final String? error;
   final ModpackLocalizeStage stage;
 
-  /// 手册类统计：Patchouli 本数 / FTB 任务文件数 / 手册新译条数。
+  /// 手册类统计：Patchouli 本数 / FTB 任务文件数 / BQ 任务书文件数 / 手册新译条数。
   final int manualBooks;
   final int manualFtbFiles;
+  final int manualBqFiles;
   final int manualTexts;
 
   const ModpackLocalizeResult._({
@@ -239,6 +240,7 @@ class ModpackLocalizeResult {
     required this.stage,
     this.manualBooks = 0,
     this.manualFtbFiles = 0,
+    this.manualBqFiles = 0,
     this.manualTexts = 0,
   });
 
@@ -250,6 +252,7 @@ class ModpackLocalizeResult {
     required List<String> warnings,
     int manualBooks = 0,
     int manualFtbFiles = 0,
+    int manualBqFiles = 0,
     int manualTexts = 0,
   }) =>
       ModpackLocalizeResult._(
@@ -262,6 +265,7 @@ class ModpackLocalizeResult {
         stage: ModpackLocalizeStage.done,
         manualBooks: manualBooks,
         manualFtbFiles: manualFtbFiles,
+        manualBqFiles: manualBqFiles,
         manualTexts: manualTexts,
       );
 
@@ -293,9 +297,9 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
   /// 与 [onProgress] 分开上报，UI 才能把 Mod 与手册显示成两条独立进度条。
   void Function(int done, int total)? onManualProgress,
 
-  /// 扫描到手册类时的提示：(手册本数, FTB 任务文件数, 待译文本数)。
+  /// 扫描到手册类时的提示：一次给出 Patchouli 本数、FTB / BQ 任务书文件数与待译条数。
   /// UI 据此显示「手册类翻译」进度条与数量，让手册翻译不再无提示。
-  void Function(int books, int ftbFiles, int texts)? onManualScan,
+  void Function(ModpackManualSummary summary)? onManualScan,
 }) async {
   try {
     onStage?.call(ModpackLocalizeStage.scanning);
@@ -306,7 +310,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       termTypes: cfg.fuzzyTermTypes,
     );
     final usable = scan.entries.where((e) => e.prep != null).toList();
-    // 手册类扫描：Patchouli（jar 内）+ FTB Quests（config 内）。
+    // 手册类扫描：Patchouli（jar 内）+ FTB / BQ 任务书（config 内）。
     final manuals = await scanModpackManuals(unpackDir);
     if (usable.isEmpty && manuals.isEmpty) {
       return ModpackLocalizeResult.failure(
@@ -319,11 +323,12 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
     final manualTexts = manuals.buildTexts();
     // 扫描到手册类就上报数量，UI 在翻译阶段显示独立的「手册类翻译」进度条。
     if (manualTexts.isNotEmpty) {
-      onManualScan?.call(
-        manuals.bookCount,
-        manuals.ftbFileCount,
-        manualTexts.length,
-      );
+      onManualScan?.call(ModpackManualSummary(
+        books: manuals.bookCount,
+        ftbFiles: manuals.ftbFileCount,
+        bqFiles: manuals.bqFileCount,
+        texts: manualTexts.length,
+      ));
     }
 
     onStage?.call(ModpackLocalizeStage.translating);
@@ -384,6 +389,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       ],
       manualBooks: manuals.bookCount,
       manualFtbFiles: appliedManuals.ftbFilesWritten,
+      manualBqFiles: appliedManuals.bqFilesWritten,
       manualTexts: manualResult.appliedTexts,
     );
   } catch (e) {

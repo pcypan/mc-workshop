@@ -247,7 +247,7 @@ class _ModpackTabState extends State<ModpackTab> {
   /// 补下已完成、等待单独汉化（工作目录可复用，不再解包/下载）。
   bool _fetchDoneAwaitingLocalize = false;
 
-  /// 翻译阶段两条独立进度：Mod 词条 / 手册类（Patchouli + FTB Quests）。
+  /// 翻译阶段两条独立进度：Mod 词条 / 手册类（Patchouli + FTB / BQ 任务书）。
   /// 旧版把手册进度并进 Mod 进度里，界面只显示一条，手册翻译没有可见反馈。
   double? _translateModProgress;
   String _translateModStage = '';
@@ -255,6 +255,7 @@ class _ModpackTabState extends State<ModpackTab> {
   String _translateManualStage = '';
   int _manualBookCount = 0;
   int _manualFtbFiles = 0;
+  int _manualBqFiles = 0;
   int _manualTextCount = 0;
 
   // 一键汉化状态（分步流程：解包 → 汉化 → 重打包）
@@ -376,6 +377,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _translateManualStage = '';
       _manualBookCount = 0;
       _manualFtbFiles = 0;
+      _manualBqFiles = 0;
       _manualTextCount = 0;
       _pipelinePhase = null;
       _pipelineDetail = '';
@@ -419,6 +421,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _translateManualStage = '';
       _manualBookCount = 0;
       _manualFtbFiles = 0;
+      _manualBqFiles = 0;
       _manualTextCount = 0;
       _fetchDoneAwaitingLocalize = false;
       // 只清界面状态，磁盘上的完整包留给用户自己处置。
@@ -1290,6 +1293,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _translateManualStage = '';
       _manualBookCount = 0;
       _manualFtbFiles = 0;
+      _manualBqFiles = 0;
       _manualTextCount = 0;
     });
     final String root;
@@ -1486,17 +1490,18 @@ class _ModpackTabState extends State<ModpackTab> {
             modpackLocalizeStageLabel(stage),
           );
         },
-        onManualScan: (books, ftbFiles, texts) {
+        onManualScan: (summary) {
           if (!mounted) return;
           setState(() {
-            _manualBookCount = books;
-            _manualFtbFiles = ftbFiles;
-            _manualTextCount = texts;
+            _manualBookCount = summary.books;
+            _manualFtbFiles = summary.ftbFiles;
+            _manualBqFiles = summary.bqFiles;
+            _manualTextCount = summary.texts;
             _translateManualProgress = 0;
-            _translateManualStage = '待译 $texts 条';
+            _translateManualStage = '待译 ${summary.texts} 条';
           });
-          widget.onLog('扫描到手册类：Patchouli $books 本 · '
-              'FTB 任务 $ftbFiles 份 · 待译 $texts 条');
+          widget.onLog('扫描到手册类：${summary.label} · '
+              '待译 ${summary.texts} 条');
         },
         onProgress: (done, total) {
           if (!mounted) return;
@@ -1619,16 +1624,18 @@ class _ModpackTabState extends State<ModpackTab> {
       setState(() {
         _pipelineProgress = 1;
         _repackedPackPath = packedPath;
-        final manualNote =
-            result.manualBooks > 0 || result.manualFtbFiles > 0
-                ? '，手册 ${result.manualBooks} 本 / 任务书 ${result.manualFtbFiles} 份'
-                : '';
+        final questFiles = result.manualFtbFiles + result.manualBqFiles;
+        final manualNote = result.manualBooks > 0 || questFiles > 0
+            ? '，手册 ${result.manualBooks} 本 / 任务书 $questFiles 份'
+            : '';
         _status = '$fetchNote一键汉化并打包完成：${result.modCount} 个 Mod'
             '$manualNote，新译 ${result.appliedKeys} 条 · $packedPath';
       });
       widget.onLog(
         '整合包一键汉化流水线完成：${result.modCount} mods，'
-        '手册 ${result.manualBooks} 本 / 任务书 ${result.manualFtbFiles} 份，'
+        '手册 ${result.manualBooks} 本 / 任务书 '
+        '${result.manualFtbFiles + result.manualBqFiles} 份'
+        '（FTB ${result.manualFtbFiles} · BQ ${result.manualBqFiles}），'
         '新译 ${result.appliedKeys}，产物 $packedPath',
       );
       // 成功只留汉化包：把之前失败时自动留存的完整包清掉（用户手动生成的不动）。
@@ -2301,7 +2308,11 @@ class _ModpackTabState extends State<ModpackTab> {
     }
     if (_translateManualProgress != null) {
       final books = _manualBookCount > 0 ? '，$_manualBookCount 本' : '';
-      final ftb = _manualFtbFiles > 0 ? '，$_manualFtbFiles 任务文件' : '';
+      final quests = _manualFtbFiles + _manualBqFiles;
+      final ftb = quests > 0
+          ? '，$quests 任务文件'
+              '（FTB $_manualFtbFiles · BQ $_manualBqFiles）'
+          : '';
       final texts = _manualTextCount > 0 ? '，$_manualTextCount 条' : '';
       parts.add(withStage(
         '手册 ${pct(_translateManualProgress)}$books$ftb$texts',

@@ -322,8 +322,8 @@ Future<void> main(List<String> args) async {
         total > 0 ? 0.1 + done / total * 0.8 : 0.1,
         'Mod 词条 $done/$total',
       ),
-      onManualScan: (books, ftbFiles, texts) =>
-          _phase('localize', 0.08, '手册 $books 本 / 任务书 $ftbFiles 份 / 待译 $texts 条'),
+      onManualScan: (s) => _phase('localize', 0.08,
+          '${s.label} / 待译 ${s.texts} 条'),
       onManualProgress: (done, total) =>
           _phase('localize', total > 0 ? 0.1 + done / total * 0.8 : 0.1,
               '手册词条 $done/$total'),

@@ -164,6 +164,79 @@ void main() {
     );
   });
 
+  test('扫描解包目录：BetterQuesting / HQM 的 JSON 任务书一起进来', () async {
+    final sep = Platform.pathSeparator;
+    final bqDir = Directory('${tmp.path}${sep}config${sep}betterquesting')
+      ..createSync(recursive: true);
+    File('${bqDir.path}${sep}DefaultQuests.json').writeAsStringSync(jsonEncode({
+      'questDatabase:9': {
+        '0:10': {
+          'properties:10': {
+            'betterquesting:10': {
+              'name:8': 'Getting Started',
+              'desc:8': 'Craft a wooden pickaxe.',
+            },
+          },
+        },
+      },
+    }));
+    final hqmDir = Directory('${tmp.path}${sep}config${sep}hqm')
+      ..createSync(recursive: true);
+    File('${hqmDir.path}${sep}quests.json').writeAsStringSync(jsonEncode({
+      'quests': [
+        {'name': 'The First Night', 'desc': 'Survive until dawn'},
+      ],
+    }));
+
+    final scan = await scanModpackManuals(tmp.path);
+    expect(scan.bqFileCount, 2);
+    expect(scan.questFileCount, 2);
+    final texts = scan.buildTexts();
+    expect(
+      texts.where((t) => t.kind == ModpackManualKind.bqQuests).length,
+      4,
+    );
+
+    final tr = await translateModpackManuals(
+      scan,
+      (flat) async => (
+        flat.map((k, v) => MapEntry(k, '译：$v')),
+        const <String>[],
+      ),
+      glossary: const {},
+    );
+    expect(tr.rejectedTexts, 0);
+    expect(tr.appliedTexts, 4);
+
+    final applied = await applyModpackManuals(scan);
+    expect(applied.bqFilesWritten, 2);
+    expect(applied.bqTextsWritten, 4);
+    expect(
+      File('${hqmDir.path}${sep}quests.json').readAsStringSync(),
+      contains('译：The First Night'),
+    );
+    expect(
+      File('${hqmDir.path}${sep}quests.json.bak').existsSync(),
+      isTrue,
+      reason: 'JSON 任务书写回前必须留 .bak',
+    );
+  });
+
+  test('坏掉的任务书 JSON 不拖垮整包扫描', () async {
+    final sep = Platform.pathSeparator;
+    final bqDir = Directory('${tmp.path}${sep}config${sep}betterquesting')
+      ..createSync(recursive: true);
+    File('${bqDir.path}${sep}DefaultQuests.json')
+        .writeAsStringSync('{ broken json');
+    File('${bqDir.path}${sep}QuestSettings.json')
+        .writeAsStringSync(jsonEncode({'name': 'Settings'}));
+
+    final scan = await scanModpackManuals(tmp.path);
+    // 坏文件跳过；QuestSettings 虽有 name 但不像任务书文案，能抽到也无妨。
+    expect(scan.bqFileCount, lessThanOrEqualTo(1));
+    expect(scan.isEmpty, isFalse);
+  });
+
   test('端到端：一键汉化把手册一起带上，且 FTB SNBT 在解包目录被汉化', () async {
     final sep = Platform.pathSeparator;
     final unpack = Directory('${tmp.path}${sep}unpacked')
@@ -189,8 +262,7 @@ void main() {
       cfg: cfg,
       unpackDir: unpack.path,
       gameVersion: '1.20.4',
-      onManualScan: (books, ftbFiles, texts) =>
-          manualScans.add((books, ftbFiles, texts)),
+      onManualScan: (s) => manualScans.add((s.books, s.ftbFiles, s.texts)),
       onManualProgress: (done, total) => manualProgress.add((done, total)),
       onProgress: (done, total) => modProgress.add((done, total)),
       backend: (flat) async => (

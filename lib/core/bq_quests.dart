@@ -301,3 +301,35 @@ BqQuestApplyResult applyBqQuestTextsToFile(
     return (false, '$e');
   }
 }
+
+/// 该路径像不像任务书：`DefaultQuests.json`，或位于
+/// `config/betterquesting/`、`config/hqm/` 下的任意 `.json`。
+bool looksLikeBqQuestPath(String path) {
+  final lower = path.toLowerCase().replaceAll('\\', '/');
+  if (!lower.endsWith('.json')) return false;
+  final name = lower.split('/').last;
+  if (name == 'defaultquests.json') return true;
+  return lower.contains('/config/betterquesting/') ||
+      lower.contains('/config/hqm/');
+}
+
+/// 扫整合包解包目录里的全部任务书 JSON。
+///
+/// 单个文件坏掉（半截 JSON、权限问题）只跳过，不打断整包流水线。
+List<BqQuestFileScan> scanBqQuestsDir(String root) {
+  final dir = Directory(root);
+  if (!dir.existsSync()) return const [];
+  final out = <BqQuestFileScan>[];
+  for (final e in dir.listSync(recursive: true, followLinks: false)) {
+    if (e is! File) continue;
+    if (!looksLikeBqQuestPath(e.path)) continue;
+    try {
+      final scan = scanBqQuestsFile(e.path);
+      if (scan.texts.isNotEmpty) out.add(scan);
+    } catch (_) {
+      // 坏文件跳过：整包流水线不能因为一个 quest JSON 停下。
+    }
+  }
+  out.sort((a, b) => a.path.compareTo(b.path));
+  return out;
+}
