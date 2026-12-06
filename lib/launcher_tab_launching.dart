@@ -134,6 +134,10 @@ extension _LauncherLaunching on LauncherTabState {
     final inst = _instance;
     if (inst == null) {
       widget.onWarn('还没有可启动的实例，先去「原版游戏」装一个版本');
+      if (_store.pendingJoinViaLan) {
+        LanSessionNotice.instance
+            .report('联机失败：还没有可启动的实例，请先装一个游戏版本');
+      }
       widget.onNavigate?.call(11);
       return;
     }
@@ -490,11 +494,21 @@ extension _LauncherLaunching on LauncherTabState {
       });
       if (diag.crashed) {
         widget.onWarn('游戏异常退出：${diag.headline}');
+        // 从联机页发起的那一局崩了，用户在联机页看不到启动页的日志，
+        // 只会觉得「联机还是连不上」。把原因顶到联机页。
+        if (_store.pendingJoinViaLan) {
+          LanSessionNotice.instance
+              .report('游戏启动后崩溃：${diag.headline}');
+        }
       } else {
         widget.onLog('游戏正常退出（${result.duration.inSeconds} 秒）');
       }
     } catch (e) {
       widget.onWarn('启动失败：$e');
+      // 同上：联机启动的失败原因必须回流到联机页，否则表现为「点了没反应」。
+      if (_store.pendingJoinViaLan) {
+        LanSessionNotice.instance.report('联机启动失败：$e');
+      }
     } finally {
       // 兜底：任何路径退出都关掉本地皮肤服务（正常退出路径已在上面关过，这里幂等）。
       await _skinServer?.stop();

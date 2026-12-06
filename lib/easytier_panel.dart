@@ -16,6 +16,8 @@ import 'package:flutter/services.dart';
 import 'core/easytier_port_forward.dart';
 import 'core/easytier_service.dart';
 import 'core/lan_announcer.dart' show parseHostPort, sniffLocalLanPort;
+import 'core/lan_direct_access.dart';
+import 'core/lan_session_notice.dart';
 import 'core/scaffolding.dart';
 import 'launcher/multiplayer.dart' show MpFingerprint, fingerprintMatches;
 import 'launcher_panels.dart' show smallBtn;
@@ -34,6 +36,7 @@ class EasyTierPanel extends StatefulWidget {
     required this.onWarn,
     this.lanAddressMode = 'auto',
     this.onLanAddressModeChanged,
+    this.modsDir = '',
   });
 
   final McColors c;
@@ -50,6 +53,9 @@ class EasyTierPanel extends StatefulWidget {
   /// 地址方案：auto / proxy / easytier / lan（来自 AppConfig）。
   final String lanAddressMode;
   final ValueChanged<String>? onLanAddressModeChanged;
+
+  /// 当前实例的 mods 目录，用于检测 FancyMenu 是否接管多人界面。
+  final String modsDir;
 
   @override
   State<EasyTierPanel> createState() => _EasyTierPanelState();
@@ -107,6 +113,27 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   List<EasyTierPeerInfo> _peers = const [];
   String? _fingerprintWarning;
   String? _scaffoldingStatus;
+
+  /// 进页面时探测到的遗留 core PID。升级 / 崩溃重启后旧进程仍占着 RPC
+  /// 端口，但 _rpcPortal 只存在旧进程内存里，新工坊看不见它。
+  int? _orphanPid;
+
+  /// 当前实例是否会被 Mod 改掉多人列表（命中时建议走直连）。
+  late final LanDirectHint _lanHint;
+
+  /// 供「直接连接」用的房主虚拟 IP + 游戏端口。与房间码里的端口一致，
+  /// 不依赖联机中心查询——那一步失效时直连仍然可用。
+  String? get _directAddress {
+    final room = _room;
+    if (room == null) return null;
+    return resolveJoinAddress(
+      isHost: _isHost,
+      selfIp: _node?.ipv4,
+      centerIp: _scaffoldingCenter?.ipv4,
+      peers: _peers,
+      gamePort: room.gamePort,
+    );
+  }
   bool _busy = false;
   bool _downloading = false;
   bool _installingBundled = false;
@@ -138,10 +165,41 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     );
     _controller = EasyTierController(_repo);
     _lanAddressMode = widget.lanAddressMode;
+    _lanHint = detectLanDirectHint(widget.modsDir);
     _flowOpen = !File(_flowFlagPath).existsSync();
     // 一进联机页就查组件：装好的人无感，没装的人立刻看到安装引导，而不是
     // 先看到一排灰按钮再自己猜为什么点不动。
     _refreshInstall(promptIfMissing: true);
+    // 不等建房失败才发现孤儿 core：一进页面就查，让用户在点任何按钮前
+    // 就知道「上次遗留的联机进程」会破坏这次组网。
+    unawaited(_checkOrphanOnOpen());
+  }
+
+  /// 进页面时只探测、不清理：清理需要提权弹 UAC，不该在用户刚打开页面时
+  /// 突然弹窗。把决定权交给提示条上的「清理」按钮。
+  Future<void> _checkOrphanOnOpen() async {
+    final pid = await _controller.findCorePid('127.0.0.1:15888');
+    if (!mounted || pid == null) return;
+    setState(() => _orphanPid = pid);
+    widget.onLog('检测到上次遗留的联机进程（PID $pid），'
+        '点联机页顶部的「清理」后再建房/入房');
+  }
+
+  Future<void> _cleanOrphan() async {
+    final pid = _orphanPid;
+    if (pid == null || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await _controller.killOrphanCore('127.0.0.1:15888');
+      if (!mounted) return;
+      setState(() => _orphanPid = null);
+      _flushCleanupNotice();
+      widget.onLog('遗留联机进程已清理（PID $pid），现在可以正常建房/入房');
+    } catch (e) {
+      widget.onWarn('清理遗留联机进程失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -307,6 +365,56 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     }
   }
 
+  /// 显示 core 启动时顺手清掉的遗留进程（升级 / 崩溃重启场景）。
+  /// start() 内部清理，UI 这里读一次并清空，避免同一条日志反复出现。
+  void _flushCleanupNotice() {
+    final notice = _controller.lastCleanupNotice;
+    if (notice == null) return;
+    _controller.lastCleanupNotice = null;
+    // start() 已清掉孤儿 core：顶部探测提示随之作废，别让同一件事提示两次。
+    if (_orphanPid != null && mounted) setState(() => _orphanPid = null);
+    widget.onLog(notice);
+  }
+
+  /// 遗留 core 提示条。只在未建房、且探测到 PID 时出现。
+  Widget _orphanNotice(McColors c) {
+    final pid = _orphanPid;
+    if (pid == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(9, 7, 7, 7),
+        decoration: BoxDecoration(
+          color: c.card2,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: c.red.withValues(alpha: 0.5)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.warning_amber_outlined, size: 14, color: c.red),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '检测到上次遗留的联机进程（PID $pid）：它占着联机端口，'
+                '新建的房间会「假启动」，房客拿新码也进不来。建议先清理。',
+                style: TextStyle(fontSize: 11, color: c.red, height: 1.45),
+              ),
+            ),
+            const SizedBox(width: 8),
+            smallBtn(
+              context,
+              label: '清理',
+              icon: Icons.delete_outline,
+              primary: true,
+              onTap: _busy ? null : _cleanOrphan,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _createRoom() async {
     final port = int.tryParse(_portCtl.text.trim());
     if (port == null || port <= 0 || port > 65535) {
@@ -353,6 +461,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
         hostname: hostname,
         enableBroadcastRelay: _broadcastRelay,
       );
+      _flushCleanupNotice();
       if (!mounted) return;
       setState(() {
         _room = room;
@@ -442,6 +551,7 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
         extraNodes: joinNodes,
         enableBroadcastRelay: _broadcastRelay,
       );
+      _flushCleanupNotice();
       if (!mounted) return;
       setState(() {
         _room = code;
@@ -663,6 +773,8 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   Future<void> _joinGame() async {
     final room = _room;
     if (room == null || _busy) return;
+    // 新一次尝试开始：清掉上一轮留在顶部的启动失败/崩溃提示。
+    LanSessionNotice.instance.clear();
     // 端口映射是异步的，期间必须锁住按钮，否则连点会添加多条映射规则。
     setState(() => _busy = true);
     try {
@@ -714,13 +826,23 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
         return;
       }
 
-      // 启动前先 TCP 摸一下房主端口：不通时立刻说明是「没开局域网」还是
-      // 「虚拟网络没通」，而不是让用户在多人列表里等连接超时。
+      // 启动前先 TCP 摸一下房主端口：不通时先问一句再决定启动。
+      //
+      // 不能直接拦死：游戏「对局域网开放」后服务端有几秒空窗，房主刚点完
+      // 就试的用户会被误判。所以给一个显式的「仍然加入」出口 —— LAN 广播
+      // 会持续发，房主开放后回本页再点一次即可。
       final probe = parseHostPort(address);
       if (probe != null && !await _probeTcp(probe.host, probe.port)) {
-        widget.onWarn(
-          '连不上 $address：房主可能还没在游戏里「对局域网开放」，'
-          '或双方的虚拟网络还没连通。已继续启动游戏，进游戏后可再试一次。',
+        final go = await _confirmHostNotOpen(address);
+        if (!go) {
+          widget.onLog('已暂停加入：$address 暂未开放，'
+              '等房主在游戏里「对局域网开放」后再点');
+          return;
+        }
+        LanSessionNotice.instance.report(
+          '房主端口 $address 暂未开放，已按你的选择继续启动；'
+          '进游戏后多人列表里没有世界，等房主开放再回本页点一次。',
+          isError: false,
         );
       }
 
@@ -756,6 +878,125 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     } catch (_) {
       return false;
     }
+  }
+
+  /// 房主端口探测不通时的确认框，返回 true 表示用户选择「仍然加入」。
+  ///
+  /// 默认（取消 / 点遮罩关闭）不启动：让用户先去催房主开局域网，比让他在
+  /// 多人列表里对着一个连不上的条目反复点入要清楚得多。
+  Future<bool> _confirmHostNotOpen(String address) async {
+    final c = McColors.of(context);
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: c.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        titlePadding: const EdgeInsets.fromLTRB(18, 16, 18, 0),
+        contentPadding: const EdgeInsets.fromLTRB(18, 10, 18, 0),
+        actionsPadding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
+        title: Row(
+          children: [
+            Icon(Icons.wifi_tethering_off, size: 18, color: c.gold),
+            const SizedBox(width: 8),
+            Text(
+              '房主还没有开放世界',
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: FontWeight.w600,
+                color: c.text,
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '连不上 $address。',
+                style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.55),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '最常见的原因是房主还没在游戏里点「对局域网开放」，'
+                '其次是房主的端口与房间码里的 $address 不一致（「对局域网开放」'
+                '每次的端口都是随机的），或双方的虚拟网络还没连通。',
+                style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.55),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '建议让房主开放好，再回来点「加入房主世界」。',
+                style: TextStyle(fontSize: 12.5, color: c.grass, height: 1.55),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('等房主开放'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('仍然加入'),
+          ),
+        ],
+      ),
+    );
+    return go ?? false;
+  }
+
+  /// 联机会话结果条：启动失败、崩溃原因、房主端口未开放等跨页消息。
+  Widget _sessionNotice(McColors c) {
+    final notice = LanSessionNotice.instance;
+    return AnimatedBuilder(
+      animation: notice,
+      builder: (context, _) {
+        final msg = notice.message;
+        if (msg == null) return const SizedBox.shrink();
+        final tone = notice.isError ? c.red : c.gold;
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(9, 7, 5, 7),
+            decoration: BoxDecoration(
+              color: c.card2,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: tone.withValues(alpha: 0.5)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  notice.isError
+                      ? Icons.error_outline
+                      : Icons.info_outline,
+                  size: 14,
+                  color: tone,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    msg,
+                    style: TextStyle(fontSize: 11, color: tone, height: 1.45),
+                  ),
+                ),
+                InkWell(
+                  onTap: notice.clear,
+                  borderRadius: BorderRadius.circular(4),
+                  child: Padding(
+                    padding: const EdgeInsets.all(3),
+                    child: Icon(Icons.close, size: 13, color: c.muted),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   /// 记下「流程已看过」。失败不影响功能，纯 UI 偏好。
@@ -808,6 +1049,35 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
           const SizedBox(height: 8),
           _usageFlow(c),
           const SizedBox(height: 10),
+          _sessionNotice(c),
+          _orphanNotice(c),
+          if (_lanHint.shouldSuggestDirect)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(9, 7, 7, 7),
+                decoration: BoxDecoration(
+                  color: c.card2,
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: c.gold.withValues(alpha: 0.5)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.playlist_remove_outlined, size: 14, color: c.gold),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '当前实例带 FancyMenu 且接管了多人游戏界面：局域网世界'
+                        '可能收得到广播却不显示。列表里看不到时，用下面'
+                        '「复制直连地址」在游戏里点「直接连接」粘贴即可。',
+                        style: TextStyle(fontSize: 11, color: c.gold, height: 1.45),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           // 联机走 LAN 发现 + 纯离线，注入离线皮肤 agent 会被原版 LAN 服务端
           // 以 Invalid signature for profile public key 拒绝。常驻告知用户，
           // 加入/创建时静默用默认皮肤（不弹窗打断）。
@@ -976,6 +1246,26 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
                     '${_isHost && _centerPort != null ? ' · 联机中心端口 $_centerPort' : ''}',
                     style: TextStyle(fontSize: 11.5, color: c.text),
                   ),
+                  if (_directAddress != null) ...[
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '直连地址：$_directAddress',
+                            style: TextStyle(fontSize: 11, color: c.text2),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        smallBtn(
+                          context,
+                          label: '复制直连地址',
+                          icon: Icons.content_copy,
+                          onTap: () => _copy(_directAddress!, '直连地址'),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (_isScaffolding && _scaffoldingStatus != null) ...[
                     const SizedBox(height: 6),
                     Text(

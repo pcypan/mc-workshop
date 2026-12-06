@@ -250,6 +250,13 @@ void main() {
         vendor: 'mc-workshop',
       );
     });
+
+    test('默认超时 1.5 秒，失效中心不让界面白等 5 秒', () {
+      // 房主的 hostname 端口过期（重复建房后很常见）时必然超时，
+      // 5 秒的默认值会让联机页干等，且有房间码端口兜底，早失败早回退。
+      final client = ScaffoldingClient(InternetAddress.loopbackIPv4.address, 1);
+      expect(client.timeout, const Duration(milliseconds: 1500));
+    });
   });
 }
 

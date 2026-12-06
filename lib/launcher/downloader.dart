@@ -1000,49 +1000,53 @@ Future<bool> prepareInstallerMojmaps(
     } catch (_) {
       return false;
     }
-    // 写坏了就别打补丁，否则 installer 会拿坏文件直接崩。
     if (!intact(target)) return false;
   }
 
-  // 文件已就位，给 DOWNLOAD_MOJMAPS 追加 --skipIfExists（已打过就跳过）。
-  final processors = profile['processors'];
-  if (processors is! List) return true;
-  var needsPatch = false;
-  for (final p in processors) {
-    if (p is! Map) continue;
-    final args = p['args'];
-    if (args is! List || !args.contains('DOWNLOAD_MOJMAPS')) continue;
-    if (args.contains('--skipIfExists')) return true;
-    args.add('--skipIfExists');
-    needsPatch = true;
-    break;
-  }
-  if (!needsPatch) return true;
+  // 注意：**绝不能重写 installer jar 去追加 --skipIfExists**。
+  // Forge installer 是签名 jar（META-INF/FORGE.SF + FORGE.RSA），改写
+  // install_profile.json 后签名校验失败，JVM 直接拒绝执行，只打印一句
+  // "A problem installing was detected, install cannot continue" —— 实测
+  // 原始 jar 一次装成功，打过补丁的同一个 jar 必失败。
+  // mappings 已经按 sha1 放到 installer 自己要的仓库路径，DownloadMojmaps
+  // 命中本地文件即可，不需要任何命令行补丁。
+  return true;
+}
 
+/// 检测缓存里的 installer 是否被旧版本打过 `--skipIfExists` 补丁。
+///
+/// 1.7.19 曾改写 install_profile.json 想跳过 mappings 下载，但 Forge
+/// installer 是签名 jar（META-INF/FORGE.SF + FORGE.RSA），改写后 JVM 签名
+/// 校验失败，只输出 "A problem installing was detected"。这类 jar 必须
+/// 重新下载，否则新版本怎么修都还是会复用坏缓存。
+///
+/// 读不到 / 不是 zip 时返回 false，交给后续正常安装流程报错，不在这里阻断。
+bool installerJarWasPatched(String path) {
+  final f = File(path);
+  if (!f.existsSync()) return false;
   try {
-    final out = Archive();
-    for (final f in archive.files) {
-      if (f.name == 'install_profile.json') {
-        out.addFile(
-          ArchiveFile.bytes(
-            f.name,
-            utf8.encode(jsonEncode(profile)),
-          ),
-        );
-      } else {
-        out.addFile(f);
+    final archive = ZipDecoder().decodeBytes(f.readAsBytesSync());
+    ArchiveFile? entry;
+    for (final e in archive.files) {
+      if (e.name == 'install_profile.json') {
+        entry = e;
+        break;
       }
     }
-    final encoded = ZipEncoder().encode(out);
-    if (encoded.isEmpty) return true;
-    // 先写临时文件再原子替换：中途出错不会留下半个 installer。
-    final tmp = File('$jarPath.tmp');
-    tmp.writeAsBytesSync(encoded);
-    tmp.renameSync(jarPath);
+    if (entry == null) return false;
+    final decoded = jsonDecode(utf8.decode(entry.content));
+    if (decoded is! Map) return false;
+    final processors = decoded['processors'];
+    if (processors is! List) return false;
+    for (final p in processors) {
+      if (p is! Map) continue;
+      final args = p['args'];
+      if (args is List && args.contains('--skipIfExists')) return true;
+    }
+    return false;
   } catch (_) {
-    // 补丁失败也无妨：mappings 已在本地，installer 重下一次而已。
+    return false;
   }
-  return true;
 }
 
 /// Forge / NeoForge 安装：下载官方 installer 并用 Java 跑 `--installClient`。
@@ -1083,6 +1087,15 @@ Future<String> installForgeLike(
     neoForge: neoForge,
   );
   final jarPath = '$cacheDir$sep${info.jarName}';
+  // 1.7.19 打过补丁的 jar 签名已经坏了，留在缓存里会被 fetchFile 直接复用，
+  // 必须先删掉强制重下，否则本次修复等于没做。
+  if (installerJarWasPatched(jarPath)) {
+    try {
+      File(jarPath).deleteSync();
+    } catch (_) {
+      // 删不掉时后面下载会覆盖或报错，由 fetchFile 给出明确原因。
+    }
+  }
   onProgress?.call(
     DownloadTaskProgress(
       '安装包',

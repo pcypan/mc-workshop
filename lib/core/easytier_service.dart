@@ -730,6 +730,124 @@ class EasyTierController {
 
   bool get isRunning => _rpcPortal != null;
 
+  /// start() 清掉遗留 core 后写下的说明，调用方读一次后应清空。
+  /// 升级 / 崩溃重启后旧进程还占着 RPC 端口，用户需要知道发生了什么。
+  String? lastCleanupNotice;
+
+  /// 命令行是否指定了给定 RPC 端口。
+  ///
+  /// 只认 `--rpc-portal <值>`（允许值带引号）。`-m` / instance-name 之类
+  /// 都不能作为判据，否则会把用户自己装的 EasyTier 实例误认成工坊的。
+  static bool commandLineUsesRpcPortal(String cmd, String rpcPortal) {
+    final m = RegExp(r'--rpc-portal\s+("?)([^\s"]+)\1').firstMatch(cmd);
+    if (m == null) return false;
+    return m.group(2) == rpcPortal;
+  }
+
+  /// 命令行是否带工坊自己启动的 core 特征。
+  ///
+  /// EasyTier 默认 RPC 端口恰好也是 15888，只靠端口认进程会误杀用户自己
+  /// 开的 EasyTier。工坊启动的 core 一定带以下特征之一：
+  /// - network-name / hostname 用 `scaffolding-mc-` 或 `mc-workshop` 前缀；
+  /// - core 可执行文件位于工坊自己的运行目录（MCWorkshop）。
+  static bool isWorkshopCoreCommandLine(String cmd) {
+    final lower = cmd.toLowerCase();
+    return lower.contains('scaffolding-mc-') ||
+        lower.contains('mc-workshop') ||
+        lower.contains('mcworkshop');
+  }
+
+  /// 从 PowerShell `Get-CimInstance Win32_Process | ConvertTo-Json` 的输出里
+  /// 找出占用指定 RPC 端口的 easytier-core PID。
+  ///
+  /// 抽成纯函数便于回归：单个进程时 ConvertTo-Json 输出对象而不是数组，
+  /// 命令行里其它参数也可能含冒号数字，必须同时核对镜像名与 --rpc-portal。
+  /// [requireWorkshopFeature] 为真时还要求命令行带工坊特征，防止把用户自己
+  /// 开的 EasyTier（同样用 15888）当成孤儿进程杀掉。
+  static int? findCorePidInProcessJson(
+    String raw,
+    String rpcPortal, {
+    bool requireWorkshopFeature = false,
+  }) {
+    try {
+      final decoded = jsonDecode(raw);
+      final list = decoded is List ? decoded : <dynamic>[decoded];
+      for (final item in list) {
+        if (item is! Map) continue;
+        final name = (item['Name'] as String? ?? '').toLowerCase();
+        if (name != 'easytier-core.exe') continue;
+        final cmd = item['CommandLine'] as String? ?? '';
+        if (!commandLineUsesRpcPortal(cmd, rpcPortal)) continue;
+        if (requireWorkshopFeature && !isWorkshopCoreCommandLine(cmd)) continue;
+        final pid = item['ProcessId'];
+        if (pid is int) return pid;
+        if (pid is String) return int.tryParse(pid);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  /// 查当前机器上是否还有用同一 RPC 端口的 core 进程。
+  Future<int?> findCorePid(
+    String rpcPortal, {
+    bool requireWorkshopFeature = true,
+  }) async {
+    try {
+      final r = await Process.run('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Get-CimInstance Win32_Process -Filter "Name=\'easytier-core.exe\'" '
+            '| Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress',
+      ]);
+      if (r.exitCode != 0) return null;
+      return findCorePidInProcessJson(
+        r.stdout.toString(),
+        rpcPortal,
+        requireWorkshopFeature: requireWorkshopFeature,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 定点清掉升级 / 崩溃后遗留的 core。
+  ///
+  /// 必须按 PID 杀：按镜像名 `taskkill /IM easytier-core.exe` 会连用户自己
+  /// 装的 EasyTier 客户端一起杀掉。返回是否真的清掉了一个进程。
+  Future<bool> killOrphanCore(String rpcPortal) async {
+    final pid = await findCorePid(rpcPortal);
+    if (pid == null) return false;
+    final r = await Process.run('powershell', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      'Start-Process -FilePath taskkill.exe '
+          "-ArgumentList @('/PID', '$pid', '/F', '/T') "
+          '-Verb RunAs -Wait -WindowStyle Hidden',
+    ]);
+    if (r.exitCode != 0) {
+      throw EasyTierProcessException(
+        '清理遗留联机进程（PID $pid）失败：${r.stderr.toString().trim()}。'
+        '可另开命令行执行 taskkill /F /T /PID $pid 后重试。',
+      );
+    }
+    // taskkill 命令返回不等于端口已释放。紧接着启动新 core 仍可能撞上旧
+    // 端口、被 _waitForRpc 误判成「启动成功」，所以轮询到进程真的消失为止。
+    for (var i = 0; i < 10; i++) {
+      if (await findCorePid(rpcPortal) == null) break;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    if (await findCorePid(rpcPortal) != null) {
+      throw EasyTierProcessException(
+        '遗留联机进程（PID $pid）仍未退出，请另开命令行执行 '
+        'taskkill /F /T /PID $pid 后重试。',
+      );
+    }
+    lastCleanupNotice = '已清理上次遗留的联机进程（PID $pid），按当前房间重新组网';
+    return true;
+  }
+
   /// 生成提权启动命令。和 auto_updater 的做法一致：直接 Process.start(exe)
   /// 遇到 manifest 请求提权会报 740，必须走 PowerShell Start-Process -Verb RunAs。
   ///
@@ -865,6 +983,12 @@ class EasyTierController {
       // 而不是留着一个连不上的房间假装成功。
       await stop();
     }
+    // _rpcPortal 只在本进程内有效：升级 / 崩溃重启后新进程看不到旧 core，
+    // 但旧进程仍占着 15888。此时新起的 core 会因端口冲突立刻退出，而
+    // _waitForRpc 连到旧 core 误判「启动成功」—— 界面显示新房间，hostname
+    // 和网络却是旧的，房客拿新码根本进不来（实测升级后就踩了这个坑）。
+    // 因此按命令行里的 --rpc-portal 定点清掉遗留进程，再起新的。
+    await killOrphanCore(rpcPortal);
     final state = repo.inspect();
     if (!state.ready) {
       throw EasyTierProcessException('EasyTier 尚未安装：${state.detail}');

@@ -181,7 +181,14 @@ class ScaffoldingException implements Exception {
 ///
 /// 状态 0 为成功；[32,64) 为协议错误；255 为未知错误（体为 UTF8 详情）。
 class ScaffoldingClient {
-  ScaffoldingClient(this.host, this.port, {this.timeout = const Duration(seconds: 5)});
+  ScaffoldingClient(
+    this.host,
+    this.port, {
+    // 1.5 秒而不是 5 秒：虚拟网络内的 TCP 握手是几十毫秒级（实测 P2P 直连
+    // 78 ms），5 秒只会让「房主的联机中心端口已失效」这种很常见的情况在界面
+    // 上白等 5 秒才打出红字。失败本来就有房间码端口兜底，早失败早回退。
+    this.timeout = const Duration(milliseconds: 1500),
+  });
 
   final String host;
   final int port;

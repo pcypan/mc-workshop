@@ -781,6 +781,12 @@ List<int> _slimPackBytes(String archivePath) {
   try {
     zip = decodeZipTolerant(input);
     final slim = Archive();
+    // 是否存在 overrides/ 条目决定要不要保留顶层游戏目录：标准 mrpack /
+    // CF 包有 overrides，顶层 mods/ 是无关内容；一键汉化的展平包没有
+    // overrides，config/mods 直接躺在顶层，必须留下。
+    final hasOverridePrefix = zip.files.any(
+      (f) => f.name.replaceAll('\\', '/').toLowerCase().startsWith('overrides/'),
+    );
     for (final f in zip.files) {
       final n = f.name.replaceAll('\\', '/');
       final low = n.toLowerCase();
@@ -791,7 +797,29 @@ List<int> _slimPackBytes(String archivePath) {
               (low.endsWith('/$mrpackIndex') || low.endsWith('/manifest.json')));
       final isOverride = low.startsWith('overrides/') ||
           low.startsWith('client-overrides/');
-      if (!isManifest && !isOverride) continue;
+      // 一键汉化重打包产物是「展平」的 CF 包：config/mods/kubejs 直接在
+      // 顶层，没有 overrides/ 前缀。若在这里丢掉，下游根本判断不出它是
+      // 展平包（看不到任何可复制内容），装出来只剩从 CF 下载的 Mod。
+      // 只保留游戏目录里已知会用到的顶层目录与根级配置文件，避免把
+      // 整个大包（可能有几百 MB 素材）重新读进内存。
+      final top = low.split('/').first;
+      final isFlattenedContent = !hasOverridePrefix && const <String>{
+        'mods',
+        'config',
+        'defaultconfigs',
+        'kubejs',
+        'resourcepacks',
+        'shaderpacks',
+        'saves',
+        'customnpcs',
+        'tacz',
+        'local',
+      }.contains(top);
+      final isRootFile = low.split('/').length == 1 &&
+          (low.endsWith('.txt') || low.endsWith('.json') || low.endsWith('.properties'));
+      if (!isManifest && !isOverride && !isFlattenedContent && !isRootFile) {
+        continue;
+      }
       final content = f.content;
       slim.addFile(ArchiveFile(n, content.length, content));
     }
@@ -1312,13 +1340,35 @@ Future<(int, String)> _installCurseforgeBytes(
       .split('/')
       .where((s) => s.isNotEmpty && s != '.' && s != '..')
       .toList();
-  final prefix = '${ovParts.isEmpty ? 'overrides' : ovParts.join('/')}/';
+  var prefix = '${ovParts.isEmpty ? 'overrides' : ovParts.join('/')}/';
+
+  // 兼容「展平的 CurseForge 包」：一键汉化的重打包产物把 overrides 内容
+  // 提到了 zip 根（mods/、config/、kubejs/ 直接位于顶层），但 manifest 的
+  // overrides 字段还写着 "overrides"。严格按前缀匹配会一个文件都取不到，
+  // 装出来的实例只有从 CF 下的 Mod，没有配置/资源包，游戏起来就是一堆
+  // 默认配置。若包内没有任何该前缀条目，就按「已展平」处理——把整包当
+  // overrides 读，同时排除 manifest / modlist 这些根级清单文件。
   final prefixLow = prefix.toLowerCase();
+  final hasPrefixed = zip.files.any(
+    (f) => f.name.replaceAll('\\', '/').toLowerCase().startsWith(prefixLow),
+  );
+  final flattened = !hasPrefixed;
+  if (flattened) prefix = '';
+  final rootMeta = <String>{
+    'manifest.json',
+    'modlist.html',
+    'modrinth.index.json',
+  };
   var copied = 0;
   for (final f in zip.files) {
     final n = f.name.replaceAll('\\', '/');
-    if (n.endsWith('/') || !n.toLowerCase().startsWith(prefixLow)) continue;
-    final rel = n.substring(prefix.length);
+    if (n.endsWith('/')) continue;
+    if (flattened) {
+      if (rootMeta.contains(n.toLowerCase())) continue;
+    } else if (!n.toLowerCase().startsWith(prefixLow)) {
+      continue;
+    }
+    final rel = flattened ? n : n.substring(prefix.length);
     if (rel.isEmpty) continue;
     final out = safeModpackTarget(mcDir, rel);
     if (out == null) throw Exception('整合包 overrides 含非法路径：$rel');

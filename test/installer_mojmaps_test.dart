@@ -118,4 +118,42 @@ void main() {
       );
     });
   });
+
+  group('签名 jar 不被改写', () {
+    test('installerJarWasPatched 认出旧的 --skipIfExists 补丁', () {
+      final f = _fakeInstaller({
+        'processors': [
+          {
+            'args': [
+              '--task',
+              'DOWNLOAD_MOJMAPS',
+              '--skipIfExists',
+            ],
+          },
+        ],
+      });
+      expect(installerJarWasPatched(f.path), isTrue);
+    });
+
+    test('原始 installer 不被误判', () {
+      final f = _fakeInstaller({
+        'processors': [
+          {
+            'args': ['--task', 'DOWNLOAD_MOJMAPS'],
+          },
+        ],
+      });
+      expect(installerJarWasPatched(f.path), isFalse);
+    });
+
+    test('文件不存在或坏 zip 时静默返回 false', () {
+      final dir = Directory.systemTemp.createTempSync('bad_installer');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      expect(installerJarWasPatched('${dir.path}${Platform.pathSeparator}none.jar'),
+          isFalse);
+      final bad = File('${dir.path}${Platform.pathSeparator}bad.jar')
+        ..writeAsStringSync('not a zip');
+      expect(installerJarWasPatched(bad.path), isFalse);
+    });
+  });
 }

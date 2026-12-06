@@ -180,6 +180,7 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
             onWarn: widget.onWarn,
             lanAddressMode: widget.lanAddressMode,
             onLanAddressModeChanged: widget.onLanAddressModeChanged,
+            modsDir: widget.modsDir,
           ),
         const SizedBox(height: 12),
         _serverPanel(c),

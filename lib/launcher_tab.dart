@@ -25,6 +25,7 @@ import 'core/java_root.dart'
 import 'core/easytier_port_forward.dart';
 import 'core/lan_announcer.dart'
     show LanWorldAnnouncer, parseHostPort, detectReachableLanBroadcast;
+import 'core/lan_session_notice.dart';
 import 'core/game_instance_pack.dart'
     show InstancePackOptions, exportFullInstancePack, exportGameInstancePack;
 import 'core/mod_names.dart'

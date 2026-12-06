@@ -257,5 +257,62 @@ void main() {
       expect(out.existsSync(), isTrue);
       expect(out.readAsBytesSync(), [4, 4, 4]);
     });
+
+    test('展平的 CF 包（汉化重打包产物）顶层文件也能安装', () async {
+      final mc = Directory('${tmp.path}${Platform.pathSeparator}game')
+        ..createSync(recursive: true);
+      final manifest = jsonEncode({
+        'name': 'FlattenedPack',
+        'version': '1.0.0',
+        'minecraft': {
+          'version': '1.20.1',
+          'modLoaders': [
+            {'id': 'forge-47.4.0', 'primary': true}
+          ],
+        },
+        'files': <dynamic>[],
+        'overrides': 'overrides',
+      });
+      final zip = Archive()
+        ..addFile(ArchiveFile(
+          'manifest.json',
+          utf8.encode(manifest).length,
+          utf8.encode(manifest),
+        ))
+        ..addFile(ArchiveFile(
+          'config/a.cfg',
+          3,
+          utf8.encode('abc'),
+        ))
+        ..addFile(ArchiveFile(
+          'kubejs/startup.js',
+          4,
+          utf8.encode('test'),
+        ))
+        ..addFile(ArchiveFile(
+          'mods/translated.jar',
+          5,
+          utf8.encode('jar!!'),
+        ));
+      final pack = write('flat.zip', ZipEncoder().encode(zip));
+
+      await installModpack(pack, mc.path, requireVersion: false);
+
+      expect(
+        File('${mc.path}${Platform.pathSeparator}config${Platform.pathSeparator}a.cfg')
+            .readAsStringSync(),
+        'abc',
+      );
+      expect(
+        File('${mc.path}${Platform.pathSeparator}kubejs${Platform.pathSeparator}startup.js')
+            .readAsStringSync(),
+        'test',
+      );
+      expect(
+        File('${mc.path}${Platform.pathSeparator}mods${Platform.pathSeparator}translated.jar')
+            .readAsStringSync(),
+        'jar!!',
+      );
+    });
   });
 }
