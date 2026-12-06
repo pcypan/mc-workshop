@@ -13,7 +13,7 @@
 ## 顺序
 
 1. 改 `pubspec.yaml` 版本号，更新 `CHANGELOG.md`。
-2. 构建：Release exe → Inno 安装包 → 便携版 zip，记下安装包的 sha256。
+2. 构建：Release exe → Inno 安装包 → 便携版 zip，记下安装包的 sha256。安装包已带 `[InstallDelete]`，覆盖安装会自动清掉旧品牌残留的桌面/开始菜单快捷方式，不需要手动删。
 3. 更新 `docs/version.template.json`（version / sha256 / directUrl / portableUrl / notes）。
 4. 传夸克（两个文件进 `/MC模组汉化器/`）。
 5. 提交 + 打 tag + 推送，跑 `upload_release.py` 建 Release 并传两个附件。
