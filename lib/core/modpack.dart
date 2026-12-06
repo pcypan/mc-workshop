@@ -1136,6 +1136,21 @@ String _normPath(String p) {
 ///
 /// 先写 `<outPath>.part`，成功后原子改名；失败即删临时文件，不会留下半个
 /// 1 GB 的残包，也不会破坏上一次的成品。
+/// 把工作目录打包成整合包。
+///
+/// [kind] 决定包内结构，三种形态对应三类消费者：
+///
+/// - `mrpack`：Modrinth 规范。文件落在 `overrides/`，索引写
+///   `modrinth.index.json`。HMCL / PCL / PrismLauncher / Modrinth App
+///   四方的 mrpack 安装器**只**解压 `overrides/` 与 `client-overrides/`，
+///   放在根目录的文件它们看不到。
+/// - `curseforge`：CurseForge 规范。文件同样落在 `overrides/`
+///   ——CF 官方要求「manifest.json 里 `overrides` 字段声明的目录必须存在，
+///   内容放在该目录下」。第三方启动器（PrismLauncher / CF 客户端 / HMCL
+///   的 CurseModpackProvider）只从 `overrides/` 提取，摊在根目录等于
+///   什么都装不上。
+/// - `zip`：扁平根目录。用于「完整包」——它没有清单文件，是给
+///   PCL「解压即用」准备的形态，不走任何规范。
 Future<(String?, String)> packModpack(
   String root,
   String outPath, {
@@ -1223,9 +1238,29 @@ Future<(String?, String)> packModpack(
         // 和加载器，Mod / config / kubejs 全丢）。而 files[] 里的条目在汉化
         // 流水线里 downloads 为空（本地文件不联网下），第三方启动器同样跳过。
         //
-        // 扁平根目录只保留给 kind == 'zip'（完整包 / 汉化包）：那是给工坊自己
-        // 或 PCL「解压即用」准备的形态，不走 mrpack 规范。
-        final arcPath = kind == 'mrpack' ? 'overrides/$rel' : rel;
+        // CurseForge 规范同理：manifest.json 的 `overrides` 字段声明了
+        // 目录名，第三方启动器只从该目录提取内容。摊在根目录时，PrismLauncher
+        // / CF 客户端 / HMCL 的 CurseModpackProvider 一个文件都取不到，
+        // 装出来只有 CF 清单里的原版 Mod —— 汉化成果（config / kubejs /
+        // tacz / customnpcs）全部丢失。
+        //
+        // 只有 kind == 'zip'（完整包）保持扁平根目录：它没有清单文件，
+        // 是给 PCL「解压即用」准备的形态，不走任何规范。
+        //
+        // 清单文件（manifest.json / modlist.html / modrinth.index.json）
+        // 必须留在包根目录 —— CF 与 Modrinth 都要求清单在包根，
+        // 塞进 overrides/ 会被当成实例内容解压出去。
+        final isRootMeta = rel == 'manifest.json' ||
+            rel == 'modlist.html' ||
+            rel == 'modrinth.index.json';
+        String arcPath;
+        if (kind == 'mrpack') {
+          arcPath = isRootMeta ? rel : 'overrides/$rel';
+        } else if (kind == 'curseforge') {
+          arcPath = isRootMeta ? rel : 'overrides/$rel';
+        } else {
+          arcPath = rel;
+        }
         // addFile 内部用 InputFileStream 边读边压边写，不整体载入内存。
         await enc.addFile(ent, arcPath);
       } catch (_) {

@@ -4,6 +4,19 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.7.26（2026-12-06）
+
+- **修复一键汉化后的 CF 格式整合包在第三方启动器里「汉化全丢」**：CurseForge 格式的重打包产物此前把 `config` / `kubejs` / `tacz` / `customnpcs` 全摊在压缩包**根目录**，而 `manifest.json` 的 `overrides` 字段虽仍写着 `"overrides"`，包里却根本没有那个目录。
+  - PrismLauncher、CF 客户端、HMCL 的 `CurseModpackProvider` 一律只从 manifest 声明的目录提取内容 —— 从这种包里**能取到 0 个文件**，装出来的实例只有清单里联网下载的原版 Mod，**6198 个汉化成果文件全部丢失**。
+  - 工坊自己装反而正常：安装端为兼容早期展平包加了 `flattened` 特判。所以这个缺陷只在「把汉化包分享给朋友、用第三方启动器装」时才暴露 —— 而这正是汉化包的核心用途（`modpack_tab.dart`：「产物安装后自带汉化，可直接分享给朋友」）。
+  - 规范依据：CurseForge 官方要求「manifest.json 里 `overrides` 字段声明的目录必须存在，内容放在该目录下」。官方原版 `DeceasedCraft_Beta-5.10.17.zip` 的 6447 个条目中 **6447 个都在 `overrides/` 下**，工坊产物则是 0 个。
+- **改动**：`packModpack` 新增 `curseforge` 模式 —— 内容落进 `overrides/`，清单（`manifest.json` / `modlist.html`）留在包根；`mrpack` 与完整包（`zip`）行为不变。
+- **真实实例验证**：DeceasedCraft_Beta 汉化工作目录重打包后 6201 个文件全部在 `overrides/` 下（修复前第三方能取到 0 个）；按第三方规则安装后 `config` 706 / `kubejs` 163 / `defaultconfigs` 28 / `customnpcs` 193 / `tacz` 4786 / `mods` 316 与源目录**完全一致**，118 个汉化 jar 全部落位。
+- **补齐真实安装与启动验证**：打包 → 工坊真实安装器 `installSelfContainedModpack` 安装 → 真实启动到 DeceasedCraft 自定义主菜单（FancyMenu 渲染纹理 + KubeJS「Client resource reload complete!」），307 个 Mod 全部加载成功、无崩溃报告。
+  - 判定口径修正：MC 1.20.1 离线启动时 `Sound engine started` / `Backend library:` 不进 stdout，脚本改用 FancyMenu 渲染 + KubeJS 客户端日志作主菜单就绪信号。
+  - DeceasedCraft 需 **Java 17 + 至少 8GB 堆**（Java 21 + 4GB 会起 Mod 但起不到主菜单）。
+- **测试**：新增 `test/modpack_overrides_conformance_test.dart`（5 项，覆盖 CF / mrpack / zip 三种模式），全量 **2264 / 2264** 通过。
+
 ## v1.7.25（2026-12-06）
 
 - **修复「打包成整合包」漏掉整合包放在 `mods/` 下的资源包**：导出端此前只收 `.jar` 与 `.jar.disabled`，`mods/` 目录里的 `.zip` 被整体丢弃。

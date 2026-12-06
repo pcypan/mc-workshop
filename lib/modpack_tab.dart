@@ -1576,7 +1576,12 @@ class _ModpackTabState extends State<ModpackTab> {
       final (packedPath, msg) = await packModpack(
         root,
         out,
-        kind: cf ? 'zip' : (info.kind == ModpackKind.mrpack ? 'mrpack' : 'zip'),
+        // CF 包按 CF 规范走 overrides/（第三方启动器只认这个目录）；
+        // mrpack 按 Modrinth 规范走 overrides/；其余（自建包 / 完整包）
+        // 保持扁平根目录。
+        kind: cf
+            ? 'curseforge'
+            : (info.kind == ModpackKind.mrpack ? 'mrpack' : 'zip'),
         index: info.index,
         progressCb: (done, total, phase) {
           if (phase == '收集文件') {

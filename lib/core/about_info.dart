@@ -40,6 +40,31 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.26',
+    date: '2026-12-06',
+    notes:
+        '修复一键汉化后的 CF 格式整合包在第三方启动器里「汉化全丢」的问题。'
+        '此前 CurseForge 格式的重打包产物把 config / kubejs / tacz / customnpcs '
+        '全摊在压缩包根目录，而 manifest.json 的 overrides 字段虽仍写着 '
+        '"overrides"，包里却根本没有那个目录。'
+        'PrismLauncher、CF 客户端、HMCL 的 CurseModpackProvider 一律只从 '
+        'manifest 声明的目录提取内容——从这种包里能取到 0 个文件，'
+        '装出来的实例只有清单里联网下载的原版 Mod，6198 个汉化成果文件全部丢失。'
+        '工坊自己装反而正常，因为安装端为兼容早期展平包加了特判，'
+        '所以这个缺陷只在「把汉化包分享给朋友、用第三方启动器装」时才暴露，'
+        '而这正是汉化包的核心用途。'
+        '现在 CurseForge 格式按 CF 官方规范重打包：内容落进 overrides/，'
+        '清单留在包根；Modrinth 格式与完整包的行为保持不变。'
+        '真实实例验证：DeceasedCraft_Beta 汉化工作目录重打包后 6201 个文件'
+        '全部在 overrides/ 下，按第三方规则安装后 config 706、kubejs 163、'
+        'defaultconfigs 28、customnpcs 193、tacz 4786、mods 316 与源目录完全一致，'
+        '118 个汉化 jar 全部落位。'
+        '同时补齐真实安装与启动验证：打包 → 工坊真实安装器安装 → '
+        '真实启动到 DeceasedCraft 自定义主菜单（FancyMenu 渲染、'
+        'KubeJS 客户端资源重载完成），307 个 Mod 全部加载成功。'
+        '全量 2264 项测试通过。',
+  ),
+  ChangeEntry(
     version: '1.7.25',
     date: '2026-12-06',
     notes:
