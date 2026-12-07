@@ -254,7 +254,13 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
     // 老版本把整合包安装目录物化成了 <安装目录>/installed 或
     // <安装目录>/.minecraft/installed，先迁到统一游戏根的 versions（只迁移旧默认值）。
     final migrated = cfg.migrateLegacyModpackInstallDir(null);
-    if (cfg.materializeEmptyDownloadPaths(null, gameRoot) > 0 || migrated) {
+    // 换过安装目录（如 MC 模组工坊 → MCWorkshop）后，配置里物化的绝对路径还指着
+    // 旧根；旧目录常已被搬空，于是界面显示旧路径、下载落空。命中旧品牌目录名的
+    // 项整体搬到当前安装根，玩家自选的其他路径不动。
+    final relocated = cfg.relocateLegacyRootPaths(null);
+    if (cfg.materializeEmptyDownloadPaths(null, gameRoot) > 0 ||
+        migrated ||
+        relocated > 0) {
       cfg.saveConfig();
     }
     // 安装/首次启动时把默认下载目录建好：安装路径/downloads/<类型>、modpacks、

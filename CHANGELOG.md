@@ -8,6 +8,12 @@
 
 （无）
 
+## v1.7.35（2026-12-08）
+
+- **换安装目录后，配置里的旧绝对路径自动跟上**：默认下载目录在一键安装完成时就写成了实际绝对路径（`materializeEmptyDownloadPaths` 只填空值，不校验既有值是否还属于当前安装），便携模式下更是整份沿用旧 `userdata`。于是程序装到 `D:\MCWorkshop` 后，配置里仍留着 `D:\MC 模组工坊\downloads`、`...\.minecraft\versions` 这类指向旧安装根的路径，下载与安装分散到两个目录。新增 `AppConfig.relocateLegacyRootPaths()`：启动时对 `resourceDownloadDir`、`modpackDownloadDir`、`modpackInstallDir`、`gameCenterDownloadDir`、`workshopOutputDir` 五项逐个检查，命中历史品牌根（`MC 模组工坊` / `MC 模组汉化器`，大小写不敏感、要求后面紧跟分隔符或结束）就把前缀换成当前安装根，其余子路径原样保留；改完立即 `saveConfig()`，只在 `lib/main.dart` 启动流程调用一次。
+- **不误伤玩家自己的目录**：只替换「旧品牌根 + 子路径」这一种形态，选在 `E:\my-downloads` 等其它盘的自定义路径原样保留；名字只是长得像的目录（如 `D:\MC 模组工坊备份\modpacks`）不当成旧根；当前安装根本身含旧品牌名时直接跳过，避免出现 `D:\MC 模组工坊\D:\MC 模组工坊` 式自我拼接。
+- **测试**：`test/download_paths_test.dart` 新增 4 项（五项搬迁并幂等、自选路径与相似名不误伤、安装根含旧品牌名时不搬、`MC 模组汉化器` 同样搬迁且空值跳过），全量 2437 项通过。
+
 ## v1.7.34（2026-12-07）
 
 - **服务器插件汉化并入整包流水线**：此前「服务器插件」只能在独立页（导航 26）里翻，解开整合包一键汉化时完全不会碰 `plugins/`。现在 `scanModpackManuals` 会扫任意层级名为 `plugins` 的目录（含 `server/plugins/`），只认根目录带 `plugin.yml` / `bungee.yml` / `velocity-plugin.json` 的 jar，`mods/` 里的普通 Mod 不会被误当插件；插件文案与 Patchouli、任务书、光影、脚本合并进同一次后端调用，共享术语表预填和占位符校验，写回 jar 时留 `.disabled` 备份。手册进度摘要多出「插件 N 个」。

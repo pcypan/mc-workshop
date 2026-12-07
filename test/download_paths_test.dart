@@ -388,4 +388,56 @@ void main() {
       expect(errors.first, contains('无法创建目录'));
     });
   });
+
+  group('换安装目录后搬迁旧品牌绝对路径', () {
+    test('旧根 MC 模组工坊 的下载/安装/输出路径整体搬到新根', () {
+      final cfg = newCfg()
+        ..resourceDownloadDir = 'D:${sep}MC 模组工坊${sep}downloads'
+        ..modpackDownloadDir = 'D:${sep}MC 模组工坊${sep}modpacks'
+        ..modpackInstallDir =
+            'D:${sep}MC 模组工坊$sep.minecraft${sep}versions'
+        ..gameCenterDownloadDir = 'D:${sep}MC 模组工坊$sep.minecraft'
+        ..workshopOutputDir =
+            'D:${sep}MC 模组工坊${sep}userdata${sep}workshop$sep包.zip';
+      final newRoot = 'D:${sep}MCWorkshop';
+      expect(cfg.relocateLegacyRootPaths(newRoot), 5);
+      expect(cfg.resourceDownloadDir, '$newRoot${sep}downloads');
+      expect(cfg.modpackDownloadDir, '$newRoot${sep}modpacks');
+      expect(cfg.modpackInstallDir, '$newRoot$sep.minecraft${sep}versions');
+      expect(cfg.gameCenterDownloadDir, '$newRoot$sep.minecraft');
+      expect(
+        cfg.workshopOutputDir,
+        '$newRoot${sep}userdata${sep}workshop$sep包.zip',
+      );
+      // 幂等：已经在当前根下，再跑不改。
+      expect(cfg.relocateLegacyRootPaths(newRoot), 0);
+    });
+
+    test('玩家自选的其它路径不动，旧品牌名的相似目录不误伤', () {
+      final cfg = newCfg()
+        ..resourceDownloadDir = 'E:${sep}my-downloads'
+        ..modpackDownloadDir = 'D:${sep}MC 模组工坊备份${sep}modpacks'
+        ..modpackInstallDir = 'F:${sep}games$sep.minecraft${sep}versions';
+      expect(cfg.relocateLegacyRootPaths('D:${sep}MCWorkshop'), 0);
+      expect(cfg.resourceDownloadDir, 'E:${sep}my-downloads');
+      expect(cfg.modpackDownloadDir, 'D:${sep}MC 模组工坊备份${sep}modpacks');
+      expect(cfg.modpackInstallDir, 'F:${sep}games$sep.minecraft${sep}versions');
+    });
+
+    test('当前安装根本身带旧品牌名时不做搬迁，避免自我拼接', () {
+      final cfg = newCfg()
+        ..resourceDownloadDir = 'D:${sep}MC 模组工坊${sep}downloads';
+      expect(cfg.relocateLegacyRootPaths('D:${sep}MC 模组工坊'), 0);
+      expect(cfg.resourceDownloadDir, 'D:${sep}MC 模组工坊${sep}downloads');
+    });
+
+    test('旧品牌名 MC 模组汉化器 同样搬迁；空值不处理', () {
+      final cfg = newCfg()
+        ..resourceDownloadDir = 'D:${sep}MC 模组汉化器${sep}downloads'
+        ..modpackDownloadDir = '';
+      expect(cfg.relocateLegacyRootPaths('D:${sep}MCWorkshop'), 1);
+      expect(cfg.resourceDownloadDir, 'D:${sep}MCWorkshop${sep}downloads');
+      expect(cfg.modpackDownloadDir, isEmpty);
+    });
+  });
 }

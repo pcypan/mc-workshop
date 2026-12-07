@@ -20,7 +20,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.34';
+const String kAppVersionShort = '1.7.35';
 
 class AppConfig {
   final String dataDir;
@@ -471,6 +471,63 @@ class AppConfig {
       return true;
     }
     return false;
+  }
+
+  /// 旧品牌安装根目录名（改名前用过）：配置里物化的绝对路径可能还指着它们。
+  static const List<String> legacyBrandTokens = ['MC 模组工坊', 'MC 模组汉化器'];
+
+  /// 把「旧安装根下的绝对路径」整体搬到当前安装根。
+  ///
+  /// 场景：用户把程序从 `D:\MC 模组工坊` 搬到 `D:\MCWorkshop`（或重装到新目录），
+  /// 配置里物化过的下载/安装/输出路径仍是旧绝对路径，而旧目录往往已被搬空——
+  /// 界面显示旧名字、点下载落进空目录、整合包版本列表空白。
+  ///
+  /// 只处理**路径里含旧品牌目录名**的项：把该前缀换成当前安装根，其余子路径原样
+  /// 保留；玩家自己选到别的盘符、不含旧品牌名的路径一律不动。返回改动条数。
+  int relocateLegacyRootPaths([String? installDir]) {
+    final base = appInstallDir(installDir).trim();
+    if (base.isEmpty) return 0;
+    // 当前安装根自己就带旧品牌名时不做替换，否则会无限自我拼接。
+    final lowerBase = base.toLowerCase();
+    if (legacyBrandTokens.any((t) => lowerBase.contains(t.toLowerCase()))) {
+      return 0;
+    }
+    var changed = 0;
+    void fix(String current, void Function(String) assign) {
+      final next = _relocateLegacyRoot(current, base);
+      if (next != null && next != current) {
+        assign(next);
+        changed++;
+      }
+    }
+
+    fix(resourceDownloadDir, (v) => resourceDownloadDir = v);
+    fix(modpackDownloadDir, (v) => modpackDownloadDir = v);
+    fix(modpackInstallDir, (v) => modpackInstallDir = v);
+    fix(gameCenterDownloadDir, (v) => gameCenterDownloadDir = v);
+    fix(workshopOutputDir, (v) => workshopOutputDir = v);
+    return changed;
+  }
+
+  /// 单个路径的搬迁：命中旧品牌目录名才返回新值，否则返回 null。
+  static String? _relocateLegacyRoot(String value, String base) {
+    final v = value.trim();
+    if (v.isEmpty) return null;
+    final lower = v.toLowerCase();
+    for (final token in legacyBrandTokens) {
+      final idx = lower.indexOf(token.toLowerCase());
+      if (idx < 0) continue;
+      final sep = Platform.pathSeparator;
+      final root = v.substring(0, idx + token.length);
+      // 旧根之后必须紧跟分隔符或就此结束，避免把 `MC 模组工坊备份` 误当旧根。
+      final rest = v.substring(idx + token.length);
+      if (rest.isNotEmpty && !rest.startsWith('/') && !rest.startsWith(sep)) {
+        return null;
+      }
+      if (_samePath(root, base)) return null;
+      return '$base$rest';
+    }
+    return null;
   }
 
   /// 路径等价比较：忽略尾部斜杠与大小写（Windows 路径不区分大小写）。
