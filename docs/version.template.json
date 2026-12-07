@@ -3,7 +3,7 @@
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
   "notes": "v1.7.34：服务器插件汉化并入「一键汉化整包」流水线——plugins/*.jar 里的 plugin.yml 与消息文案现在和模组手册、任务书、光影包、KubeJS/CraftTweaker 脚本一样参与扫描、翻译与写回（带 .disabled 备份），摘要显示「服务器插件 N 个」。整合包安装入口收成一处：游戏中心、汉化页、资源下载统一弹「安装整合包」窗口，资源下载页只负责下载。启动崩溃加固：main() 在取实例锁前自检 data/app.so、icudtl.dat 与 data/build_info.json 的版本一致性，不成对就弹中文说明并退出，不再静默闪退；窗口恢复加尺寸与坐标范围校验；安装向导默认不再自动拉起程序。测试：新增 install_integrity 9 项，全量 2433 项通过。",
-  "sha256": "5cead60f15e3715184012f3d9b23c761f12bc2866d93de3ec10cd5f72142526f",
+  "sha256": "29ac6631d1dd3f45920e182bf4cacdb084630eda943f0fd430494abc04b6d94a",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.34/MCWorkshop_Setup_v1.7.34.exe",
   "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.34/MCWorkshop_Setup_v1.7.34.exe"
 }

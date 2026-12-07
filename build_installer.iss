@@ -67,16 +67,28 @@ Name: "{app}\modpacks"
 Name: "{app}\installed"
 
 [Files]
-Source: "build\windows\x64\runner\Release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+; 不用 ignoreversion：覆盖安装时只替换真正变了的文件。
+; 教训（1.7.34 实测）：所有条目都 ignoreversion 时，未变的 dll 也会被强行改名替换，
+; 只要有一个 dll 被扫描/杀软/残留句柄短暂占用，Inno 就报
+; 「MoveFile 失败；错误代码 183 -> 回滚」，用户看到的是装一半、exe 与 data 不同批，
+; 随后启动即 0xc0000005 闪退。改为默认比较时间戳/大小后，未变文件直接跳过。
+; 注意：同一版本重装不会覆盖已有文件，修复安装请先卸载或换目录用便携版。
+Source: "build\windows\x64\runner\Release\{#MyAppExeName}"; DestDir: "{app}"
 ; 通配收全所有插件 DLL（desktop_drop 等），避免新增插件时漏打
-Source: "build\windows\x64\runner\Release\*.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "build\windows\x64\runner\Release\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "build\windows\x64\runner\Release\*.dll"; DestDir: "{app}"
+Source: "build\windows\x64\runner\Release\data\*"; DestDir: "{app}\data"; Flags: recursesubdirs createallsubdirs
 ; 一键联机组件（EasyTier core/cli/虚拟网卡驱动）内置：首次联机不再联网下载
-Source: "components\easytier\*"; DestDir: "{app}\easytier"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "components\easytier\*"; DestDir: "{app}\easytier"; Flags: recursesubdirs createallsubdirs
 ; 首次运行说明：SmartScreen / 杀软误报的处理步骤，装在根目录方便找到
-Source: "components\首次运行说明.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "components\首次运行说明.txt"; DestDir: "{app}"
 
 [InstallDelete]
+; 只清历次安装中断留下的 Inno 临时文件（is-*.tmp）。
+; 不要在这里删 dll / data 目录再让安装重写：本机实测覆盖安装会撞
+; 「MoveFile 失败；错误代码 183」并整体回滚，而回滚无法把已删的程序文件还回来，
+; 结果比不删更糟（目录被清空、exe 与 data 不同批 → 启动 0xc0000005 闪退）。
+Type: files; Name: "{app}\is-*.tmp"
+Type: files; Name: "{app}\data\is-*.tmp"
 ; 覆盖安装时清掉旧品牌遗留的快捷方式：Inno 升级会沿用上次的开始菜单组名，
 ; 旧名 lnk 不会被自动移除，桌面上会出现「新名 + 旧名」两个并存的入口。
 ; 只删本产品历史上用过的名字，不动用户自己建的快捷方式。
