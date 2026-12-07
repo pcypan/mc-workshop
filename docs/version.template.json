@@ -1,9 +1,9 @@
 {
-  "version": "1.7.35",
+  "version": "1.7.36",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.35：换安装目录后配置里的老路径自己跟上——启动时检查下载、整合包下载、整合包安装、游戏中心、汉化输出这五处绝对路径，凡指向 MC 模组工坊 / MC 模组汉化器 历史目录的自动改到当前安装目录，子路径原样保留，只执行一次；你手动选到别的盘、或名字只是长得像的目录（如 MC 模组工坊备份）一律不动。测试：新增 4 项，全量 2437 项通过。",
-  "sha256": "5badf0446d24f04789f141fb53eea3a546fef3fa6d24102b283089caa5a79126",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.35/MCWorkshop_Setup_v1.7.35.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.35/MCWorkshop_Setup_v1.7.35.exe"
+  "notes": "v1.7.36：默认目录真正跟着程序走——下载、整合包下载、整合包安装、游戏中心这四处不再把默认路径写死进 config.json，留空即按当前安装目录现算，便携包换盘/换机/复制多份都不用改设置；老配置里能被确认只是默认值的物化项启动时自动还原，玩家手选到别的盘的路径一律不动；设置页照旧显示当前生效的完整路径，改任何其它设置也不会再把默认值写回去。测试：新增/改写 8 项，全量 2441 项通过。",
+  "sha256": "aaed2a68183f2205c4a515aecb25e50d64142092ba9154b7eb134350e97d3c58",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.36/MCWorkshop_Setup_v1.7.36.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.36/MCWorkshop_Setup_v1.7.36.exe"
 }

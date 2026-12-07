@@ -398,7 +398,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       _category = prefs.centerCategory;
       _version = prefs.centerVersion.isEmpty ? null : prefs.centerVersion;
       _loader = prefs.centerLoader.isEmpty ? null : prefs.centerLoader;
-      _modpackDownloadDir = prefs.modpackDownloadDir;
+      _modpackDownloadDir = prefs.modpackDownloadRoot();
     }
     // 生产入口：没有 seed 时应用初始分类（显式入口优先于持久化偏好）。
     if (widget.seed == null && widget.initialKind != null) {
@@ -562,7 +562,13 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       ..centerVersion = _version ?? ''
       ..centerLoader = _loader ?? ''
       ..centerSort = _sort.name
-      ..modpackDownloadDir = _modpackDownloadDir;
+      // 输入框里仍是默认目录时存空串，保持「留空 = 跟随安装目录」。
+      ..modpackDownloadDir = AppConfig.samePath(
+        _modpackDownloadDir.trim(),
+        AppConfig.modpackDownloadDefault(),
+      )
+          ? ''
+          : _modpackDownloadDir;
     prefs.saveConfig();
   }
 

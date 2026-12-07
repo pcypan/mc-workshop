@@ -244,9 +244,8 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
     } catch (_) {
       // 台账只是加速与兜底，初始化失败不影响启动。
     }
-    // 首次启动时把四项默认路径写进配置，让设置页输入框直接显示默认目录，
-    // 而不是一片空白。游戏中心填游戏根目录（其下仍按版本隔离），其余填安装
-    // 路径下的固定子目录。只填空值，玩家改过的路径不动；失败也不影响启动。
+    // 默认路径不再物化成绝对路径：字段留空，取值时按当前安装目录现算，
+    // 换目录（含便携包换盘、换机）自动跟随；设置页输入框用默认值提示显示。
     final launcher = LauncherStore.load(dir);
     final gameRoot = launcher.minecraftDir.isNotEmpty
         ? launcher.minecraftDir
@@ -258,9 +257,10 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
     // 旧根；旧目录常已被搬空，于是界面显示旧路径、下载落空。命中旧品牌目录名的
     // 项整体搬到当前安装根，玩家自选的其他路径不动。
     final relocated = cfg.relocateLegacyRootPaths(null);
-    if (cfg.materializeEmptyDownloadPaths(null, gameRoot) > 0 ||
-        migrated ||
-        relocated > 0) {
+    // 再把手上有据可查「其实只是默认值」的物化项清空（等于当前安装根推导值，
+    // 或指向另一个还留着本程序的安装根），彻底回到「留空 = 跟随」。
+    final dropped = cfg.dropMaterializedDefaults(gameDir: gameRoot);
+    if (migrated || relocated > 0 || dropped > 0) {
       cfg.saveConfig();
     }
     // 安装/首次启动时把默认下载目录建好：安装路径/downloads/<类型>、modpacks、

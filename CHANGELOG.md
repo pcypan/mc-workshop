@@ -8,6 +8,14 @@
 
 （无）
 
+## v1.7.36（2026-12-08）
+
+- **默认目录真正跟随安装目录**：此前首次启动会把空字段物化成当时的绝对路径写盘（`materializeEmptyDownloadPaths`，为的是设置页输入框不空白），从此换安装目录就跟不上——1.7.35 只能救「旧品牌目录 → 新根」这一种。现在彻底取消物化：`resourceDownloadDir`、`modpackDownloadDir`、`modpackInstallDir`、`gameCenterDownloadDir` 四项留空即「按当前安装目录现算」，便携包换盘、换机、复制多份都不用改设置。
+- **老配置能自动还原**：新增 `AppConfig.dropMaterializedDefaults()`，启动时清掉两种可确认是默认值的物化项——① 值恰好等于当前安装目录推导出的默认值；② 值是「另一个安装根 + 标准子路径」，且那个根下确实还留着本程序（`mc_localizer_flutter.exe` 或 `userdata/config.json`）。玩家手选到 `E:\my-downloads`、`F:\games\.minecraft\versions` 等路径不满足任何一条，原样保留。
+- **改设置不再把默认值写死**：设置页与整合包安装卡在选择目录时用 `AppConfig.samePath()` 比对，输入框里仍是默认值就存空串；否则此前只要动一下任何设置项，`_syncFields` 就会把默认路径重新物化回配置。设置页输入框照旧显示当前生效的完整路径（`resourceDownloadRoot()` 等），不会变空白。
+- **游戏中心补 `gameCenterRoot()`**：此前这一项没有 getter，只能靠物化时被填值；现在留空即回落游戏根（`gameDir` 注入，取不到用 `<安装目录>/.minecraft`）。
+- **测试**：`test/download_paths_test.dart` 把「首次安装物化默认路径」组改为「留空即跟随安装目录」，新增「把已物化的默认路径还原成留空」4 项（含指向另一安装根、玩家自选不动、游戏中心等于探测游戏根），全量 2441 项通过。
+
 ## v1.7.35（2026-12-08）
 
 - **换安装目录后，配置里的旧绝对路径自动跟上**：默认下载目录在一键安装完成时就写成了实际绝对路径（`materializeEmptyDownloadPaths` 只填空值，不校验既有值是否还属于当前安装），便携模式下更是整份沿用旧 `userdata`。于是程序装到 `D:\MCWorkshop` 后，配置里仍留着 `D:\MC 模组工坊\downloads`、`...\.minecraft\versions` 这类指向旧安装根的路径，下载与安装分散到两个目录。新增 `AppConfig.relocateLegacyRootPaths()`：启动时对 `resourceDownloadDir`、`modpackDownloadDir`、`modpackInstallDir`、`gameCenterDownloadDir`、`workshopOutputDir` 五项逐个检查，命中历史品牌根（`MC 模组工坊` / `MC 模组汉化器`，大小写不敏感、要求后面紧跟分隔符或结束）就把前缀换成当前安装根，其余子路径原样保留；改完立即 `saveConfig()`，只在 `lib/main.dart` 启动流程调用一次。

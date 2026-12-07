@@ -99,7 +99,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
   @override
   void initState() {
     super.initState();
-    _modpackInstallDir = widget.cfg.modpackInstallDir;
+    _modpackInstallDir = widget.cfg.modpackInstallRoot();
     _selectedModpackPath = widget.pendingModpackPath ?? '';
     _loadFetchPending();
   }
@@ -176,8 +176,10 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
       );
       if (dir == null || !mounted) return;
       setState(() => _modpackInstallDir = dir);
-      // 与新选路径立即持久化，下次打开仍在。
-      widget.cfg.modpackInstallDir = dir;
+      // 与新选路径立即持久化，下次打开仍在；选回默认值时存空串，
+      // 继续跟随安装目录而不是钉死在这台机器的绝对路径上。
+      widget.cfg.modpackInstallDir =
+          AppConfig.samePath(dir, AppConfig.modpackInstallDefault()) ? '' : dir;
       widget.cfg.saveConfig();
     } catch (e) {
       widget.onWarn('选择安装目录失败：$e');

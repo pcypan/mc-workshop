@@ -56,53 +56,116 @@ void main() {
     expect(cfg.modpackInstallRoot(''), isEmpty);
   });
 
-  group('首次安装物化默认路径', () {
-    test('空配置填成实际路径，四项都非空', () {
+  group('留空即跟随安装目录', () {
+    test('字段留空时取值按当前安装目录现算，换目录自动跟随', () {
       final cfg = newCfg();
-      final gameRoot = '${tmp.path}${sep}mc';
-      expect(cfg.materializeEmptyDownloadPaths(fakeInstall, gameRoot), 4);
-      expect(cfg.gameCenterDownloadDir, gameRoot);
-      expect(cfg.resourceDownloadDir, '$fakeInstall${sep}downloads');
-      expect(cfg.modpackDownloadDir, '$fakeInstall${sep}modpacks');
-      expect(cfg.modpackInstallDir, '$fakeInstall$sep.minecraft${sep}versions');
-    });
-
-    test('只填空值，玩家改过的路径不动', () {
-      final cfg = newCfg()
-        ..gameCenterDownloadDir = 'D:/my-game'
-        ..resourceDownloadDir = 'D:/my-downloads';
+      expect(cfg.resourceDownloadRoot(fakeInstall), '$fakeInstall${sep}downloads');
+      expect(cfg.modpackDownloadRoot(fakeInstall), '$fakeInstall${sep}modpacks');
       expect(
-        cfg.materializeEmptyDownloadPaths(fakeInstall, '${tmp.path}${sep}mc'),
-        2,
+        cfg.modpackInstallRoot(fakeInstall),
+        '$fakeInstall$sep.minecraft${sep}versions',
       );
-      expect(cfg.gameCenterDownloadDir, 'D:/my-game');
-      expect(cfg.resourceDownloadDir, 'D:/my-downloads');
-      expect(cfg.modpackDownloadDir, '$fakeInstall${sep}modpacks');
-      expect(cfg.modpackInstallDir, '$fakeInstall$sep.minecraft${sep}versions');
+      // 同一份配置换到别的安装根，取值跟着变，配置本身不动。
+      const other = 'D:/other-app';
+      expect(cfg.resourceDownloadRoot(other), 'D:/other-app${sep}downloads');
+      expect(cfg.modpackDownloadRoot(other), 'D:/other-app${sep}modpacks');
+      expect(cfg.modpackInstallRoot(other), 'D:/other-app$sep.minecraft${sep}versions');
+      expect(cfg.resourceDownloadDir, isEmpty);
+      expect(cfg.modpackDownloadDir, isEmpty);
+      expect(cfg.modpackInstallDir, isEmpty);
     });
 
-    test('重复物化幂等，安装路径取不到时不写相对路径', () {
+    test('玩家改过的路径优先，不再跟随安装目录', () {
+      final cfg = newCfg()
+        ..resourceDownloadDir = 'D:/my-downloads'
+        ..modpackDownloadDir = 'D:/my-packs'
+        ..modpackInstallDir = 'D:/my-installed';
+      expect(cfg.resourceDownloadRoot(fakeInstall), 'D:/my-downloads');
+      expect(cfg.modpackDownloadRoot(fakeInstall), 'D:/my-packs');
+      expect(cfg.modpackInstallRoot(fakeInstall), 'D:/my-installed');
+    });
+
+    test('游戏中心留空时回落游戏根，配置里不落绝对路径', () {
       final cfg = newCfg();
-      expect(cfg.materializeEmptyDownloadPaths(fakeInstall, 'D:/mc'), 4);
-      expect(cfg.materializeEmptyDownloadPaths(fakeInstall, 'D:/mc'), 0);
-
-      final cfg2 = newCfg();
-      expect(cfg2.materializeEmptyDownloadPaths('', ''), 0);
-      expect(cfg2.resourceDownloadDir, isEmpty);
-      expect(cfg2.modpackDownloadDir, isEmpty);
-      expect(cfg2.modpackInstallDir, isEmpty);
+      expect(cfg.gameCenterRoot('${tmp.path}${sep}mc'), '${tmp.path}${sep}mc');
+      expect(cfg.gameCenterDownloadDir, isEmpty);
     });
 
-    test('物化后重载保持一致（写入 config.json）', () {
+    test('空配置保存重载后仍为空，下次取值继续跟随', () {
       final cfg = AppConfig(dataDir: tmp.path);
-      cfg.materializeEmptyDownloadPaths(fakeInstall, 'D:/mc');
       expect(cfg.saveConfig(), isTrue);
-
       final reloaded = AppConfig.loadFrom(tmp.path);
-      expect(reloaded.gameCenterDownloadDir, 'D:/mc');
-      expect(reloaded.resourceDownloadDir, '$fakeInstall${sep}downloads');
-      expect(reloaded.modpackDownloadDir, '$fakeInstall${sep}modpacks');
-      expect(reloaded.modpackInstallDir, '$fakeInstall$sep.minecraft${sep}versions');
+      expect(reloaded.resourceDownloadDir, isEmpty);
+      expect(reloaded.modpackDownloadDir, isEmpty);
+      expect(reloaded.modpackInstallDir, isEmpty);
+      expect(
+        reloaded.modpackInstallRoot(fakeInstall),
+        '$fakeInstall$sep.minecraft${sep}versions',
+      );
+    });
+  });
+
+  group('把已物化的默认路径还原成留空', () {
+    test('等于当前安装根推导默认值的四项被清空，取值不变', () {
+      final cfg = newCfg()
+        ..resourceDownloadDir = '$fakeInstall${sep}downloads'
+        ..modpackDownloadDir = '$fakeInstall${sep}modpacks'
+        ..modpackInstallDir = '$fakeInstall$sep.minecraft${sep}versions'
+        ..gameCenterDownloadDir = '$fakeInstall$sep.minecraft';
+      expect(cfg.dropMaterializedDefaults(installDir: fakeInstall), 4);
+      expect(cfg.resourceDownloadDir, isEmpty);
+      expect(cfg.modpackDownloadDir, isEmpty);
+      expect(cfg.modpackInstallDir, isEmpty);
+      expect(cfg.gameCenterDownloadDir, isEmpty);
+      // 清空只是换回「现算」，实际落点一模一样。
+      expect(cfg.resourceDownloadRoot(fakeInstall), '$fakeInstall${sep}downloads');
+      expect(
+        cfg.modpackInstallRoot(fakeInstall),
+        '$fakeInstall$sep.minecraft${sep}versions',
+      );
+      // 幂等。
+      expect(cfg.dropMaterializedDefaults(installDir: fakeInstall), 0);
+    });
+
+    test('指向另一个还留着本程序的安装根时也清空（换目录场景）', () {
+      final oldRoot = '${tmp.path}${sep}old-app';
+      Directory(oldRoot).createSync(recursive: true);
+      File('$oldRoot${sep}mc_localizer_flutter.exe').writeAsStringSync('x');
+      final cfg = newCfg()
+        ..resourceDownloadDir = '$oldRoot${sep}downloads'
+        ..modpackInstallDir = '$oldRoot$sep.minecraft${sep}versions';
+      expect(cfg.dropMaterializedDefaults(installDir: fakeInstall), 2);
+      expect(cfg.resourceDownloadRoot(fakeInstall), '$fakeInstall${sep}downloads');
+      expect(
+        cfg.modpackInstallRoot(fakeInstall),
+        '$fakeInstall$sep.minecraft${sep}versions',
+      );
+    });
+
+    test('玩家自选目录与形似目录不动', () {
+      final cfg = newCfg()
+        ..resourceDownloadDir = 'E:/my-downloads'
+        ..modpackDownloadDir = '$fakeInstall${sep}modpacks-extra'
+        ..modpackInstallDir = 'F:/games$sep.minecraft${sep}versions';
+      expect(cfg.dropMaterializedDefaults(installDir: 'G:/other-app'), 0);
+      expect(cfg.resourceDownloadDir, 'E:/my-downloads');
+      expect(cfg.modpackDownloadDir, '$fakeInstall${sep}modpacks-extra');
+      expect(cfg.modpackInstallDir, 'F:/games$sep.minecraft${sep}versions');
+    });
+
+    test('游戏中心等于探测到的游戏根时清空', () {
+      final cfg = newCfg()
+        ..gameCenterDownloadDir = 'D:/pcl/.minecraft'
+        ..resourceDownloadDir = 'E:/keep-me';
+      expect(
+        cfg.dropMaterializedDefaults(
+          installDir: fakeInstall,
+          gameDir: 'D:/pcl/.minecraft',
+        ),
+        1,
+      );
+      expect(cfg.gameCenterDownloadDir, isEmpty);
+      expect(cfg.resourceDownloadDir, 'E:/keep-me');
     });
   });
 
@@ -153,13 +216,12 @@ void main() {
       }
     });
 
-    test('留空不迁移，交给新默认值处理', () {
+    test('留空不迁移，取值交给默认值', () {
       final cfg = newCfg();
       expect(cfg.migrateLegacyModpackInstallDir(fakeInstall), isFalse);
       expect(cfg.modpackInstallDir, isEmpty);
-      expect(cfg.materializeEmptyDownloadPaths(fakeInstall, 'D:/mc'), greaterThan(0));
       expect(
-        cfg.modpackInstallDir,
+        cfg.modpackInstallRoot(fakeInstall),
         '$fakeInstall$sep.minecraft${sep}versions',
       );
     });

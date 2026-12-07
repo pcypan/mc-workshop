@@ -20,7 +20,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.35';
+const String kAppVersionShort = '1.7.36';
 
 class AppConfig {
   final String dataDir;
@@ -400,45 +400,113 @@ class AppConfig {
     return modpackInstallDefault(installDir);
   }
 
-  /// 把「留空 = 默认」的下载路径物化成实际路径写回配置，让设置页输入框
-  /// 安装后直接显示默认目录，而不是一片空白。
+  /// 游戏中心默认落点：游戏根（`.minecraft`），其下仍按版本隔离。
   ///
-  /// 四个路径都物化：游戏中心填游戏根目录（其下仍按版本隔离），其余三个
-  /// 填安装路径下的固定子目录。只在字段为空时填，玩家改过的值一律不动。
-  ///
-  /// [installDir] 可注入以便单测；取不到安装路径时不填，避免写相对路径。
-  /// [gameDir] 为游戏根目录（.minecraft）；留空时不填游戏中心项。
-  /// 返回本次填了几项。
-  int materializeEmptyDownloadPaths([String? installDir, String? gameDir]) {
-    var filled = 0;
-    if (gameCenterDownloadDir.trim().isEmpty &&
-        (gameDir ?? '').trim().isNotEmpty) {
-      gameCenterDownloadDir = gameDir!.trim();
-      filled++;
-    }
-    if (resourceDownloadDir.trim().isEmpty) {
-      final v = _defaultUnderInstall('downloads', installDir);
-      if (v.isNotEmpty) {
-        resourceDownloadDir = v;
-        filled++;
-      }
-    }
-    if (modpackDownloadDir.trim().isEmpty) {
-      final v = _defaultUnderInstall('modpacks', installDir);
-      if (v.isNotEmpty) {
-        modpackDownloadDir = v;
-        filled++;
-      }
-    }
-    if (modpackInstallDir.trim().isEmpty) {
-      final base = appInstallDir(installDir);
-      if (base.isNotEmpty) {
-        modpackInstallDir = modpackInstallDefault(installDir);
-        filled++;
-      }
-    }
-    return filled;
+  /// 字段留空时按当前安装目录现算，指望「换安装目录后自动跟随」；
+  /// [gameDir] 可注入已探测到的游戏根，取不到就回落 `<安装目录>/.minecraft`。
+  String gameCenterRoot([String? gameDir]) {
+    final t = gameCenterDownloadDir.trim();
+    if (t.isNotEmpty) return t;
+    return gameCenterDefault(gameDir);
   }
+
+  /// 不读配置字段的游戏中心默认值（留空时实际生效的那条）。
+  static String gameCenterDefault([String? gameDir]) {
+    final g = (gameDir ?? '').trim();
+    if (g.isNotEmpty) return g;
+    return defaultMinecraftRoot(null);
+  }
+
+  /// 不读配置字段的资源下载默认根（`<安装目录>/downloads`）。
+  static String resourceDownloadDefault([String? installDir]) =>
+      _defaultUnderInstall('downloads', installDir);
+
+  /// 不读配置字段的整合包下载默认根（`<安装目录>/modpacks`）。
+  static String modpackDownloadDefault([String? installDir]) =>
+      _defaultUnderInstall('modpacks', installDir);
+
+  /// 把「已被物化成绝对路径、其实只是默认值」的项还原成空，恢复「留空即跟随」。
+  ///
+  /// 1.7.35 及更早：首次启动会把空字段填成当时的绝对路径写盘（为了设置页输入框
+  /// 不空白），换安装目录后这些值就永远指着旧目录。这里只清两种可以确定是默认值的：
+  /// 1. 值恰好等于当前安装目录推导出的默认值；
+  /// 2. 值是「另一个安装根 + 标准子路径」，且那个根下确实还留着本程序
+  ///    （`mc_localizer_flutter.exe` 或 `userdata/config.json`）。
+  ///
+  /// 玩家手选到别处的路径不满足任何一条，原样保留。返回被清空的项数。
+  int dropMaterializedDefaults({String? installDir, String? gameDir}) {
+    final cur = appInstallDir(installDir).trim();
+    var dropped = 0;
+
+    void drop(String current, void Function(String) assign, List<String> tail) {
+      final v = current.trim();
+      if (v.isEmpty) return;
+      final root = _installRootOfDefault(v, tail);
+      if (root == null) return;
+      if ((cur.isNotEmpty && _samePath(root, cur)) || _hasProgramSignature(root)) {
+        assign('');
+        dropped++;
+      }
+    }
+
+    drop(resourceDownloadDir, (v) => resourceDownloadDir = v, ['downloads']);
+    drop(modpackDownloadDir, (v) => modpackDownloadDir = v, ['modpacks']);
+    drop(modpackInstallDir, (v) => modpackInstallDir = v, [
+      '.minecraft',
+      'versions',
+    ]);
+
+    // 游戏中心存的是游戏根本身，尾巴是 `.minecraft`；等于探测到的游戏根也算默认。
+    final gc = gameCenterDownloadDir.trim();
+    if (gc.isNotEmpty) {
+      final g = (gameDir ?? '').trim();
+      final isDetected = g.isNotEmpty && _samePath(gc, g);
+      final isDefaultHere = _samePath(gc, defaultMinecraftRoot(installDir));
+      if (isDetected || isDefaultHere) {
+        gameCenterDownloadDir = '';
+        dropped++;
+      } else {
+        drop(gameCenterDownloadDir, (v) => gameCenterDownloadDir = v, [
+          '.minecraft',
+        ]);
+      }
+    }
+    return dropped;
+  }
+
+  /// 值是「某安装根 + 标准子路径」时，返回那个根；否则 null。
+  ///
+  /// 只认尾部恰好等于 [tail] 的形态，`E:\my-downloads` 这类自选目录不会命中。
+  static String? _installRootOfDefault(String value, List<String> tail) {
+    var raw = value.trim();
+    final sep = Platform.pathSeparator;
+    while (raw.length > 1 && (raw.endsWith('/') || raw.endsWith(sep))) {
+      raw = raw.substring(0, raw.length - 1);
+    }
+    final norm = raw.replaceAll('\\', '/').toLowerCase();
+    final suffix = '/${tail.join('/').toLowerCase()}';
+    if (!norm.endsWith(suffix)) return null;
+    var root = raw.substring(0, raw.length - suffix.length);
+    while (root.length > 1 && (root.endsWith('/') || root.endsWith(sep))) {
+      root = root.substring(0, root.length - 1);
+    }
+    return root.isEmpty ? null : root;
+  }
+
+  /// 该目录是否还留着本程序的痕迹（用来区分「别的安装根」与玩家自选目录）。
+  static bool _hasProgramSignature(String root) {
+    final sep = Platform.pathSeparator;
+    try {
+      if (File('$root${sep}mc_localizer_flutter.exe').existsSync()) return true;
+      if (File('$root${sep}userdata${sep}config.json').existsSync()) return true;
+    } catch (_) {
+      // 权限不足等异常一律当作没有痕迹，宁可不动配置。
+    }
+    return false;
+  }
+
+  /// 路径等价比较（忽略尾斜杠与大小写），供 UI 判断「输入框里还是默认值」。
+  static bool samePath(String a, String b) => _samePath(a, b);
 
   /// 把旧版物化进配置的整合包安装路径迁到 PCL 式统一游戏根。
   ///

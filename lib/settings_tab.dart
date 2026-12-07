@@ -216,13 +216,11 @@ class _SettingsTabState extends State<SettingsTab> {
     _surfaceCustomCtl = TextEditingController(
       text: widget.cfg.surfaceCustomHex,
     );
-    // 输入框直接显示解析后的实际路径：即使没经过 main 的物化（如测试或
-    // 老配置），也不会是一片空白；玩家看到的就是当前生效的默认值。
+    // 输入框直接显示解析后的实际路径：字段留空（= 跟随安装目录）时显示的
+    // 就是当前生效的默认值；玩家看到的就是不会错的那条路径。
     final cfg = widget.cfg;
     _gameCenterDirCtl = TextEditingController(
-      text: cfg.gameCenterDownloadDir.trim().isEmpty
-          ? '${cfg.dataDir}${Platform.pathSeparator}.minecraft'
-          : cfg.gameCenterDownloadDir,
+      text: cfg.gameCenterRoot(_defaultGameRoot()),
     );
     _resourceDirCtl = TextEditingController(
       text: cfg.resourceDownloadRoot(),
@@ -736,10 +734,36 @@ class _SettingsTabState extends State<SettingsTab> {
         ? kDefaultUpdateUrl
         : _updateUrlCtl.text.trim();
     widget.cfg.downloadUrl = _downloadUrlCtl.text.trim();
-    widget.cfg.gameCenterDownloadDir = _gameCenterDirCtl.text.trim();
-    widget.cfg.resourceDownloadDir = _resourceDirCtl.text.trim();
-    widget.cfg.modpackDownloadDir = _modpackDownloadDirCtl.text.trim();
-    widget.cfg.modpackInstallDir = _modpackInstallDirCtl.text.trim();
+    // 路径项：输入框里还是默认值时存空串，保持「留空 = 跟随安装目录」，
+    // 否则每动一次设置就把默认路径物化成绝对路径，换目录又跟不上了。
+    // 比较基线必须是「不读字段」的纯默认值，否则玩家自定义的路径会被当成默认清掉。
+    widget.cfg.gameCenterDownloadDir = _storeOrEmpty(
+      _gameCenterDirCtl.text,
+      _defaultGameRoot(),
+    );
+    widget.cfg.resourceDownloadDir = _storeOrEmpty(
+      _resourceDirCtl.text,
+      AppConfig.resourceDownloadDefault(),
+    );
+    widget.cfg.modpackDownloadDir = _storeOrEmpty(
+      _modpackDownloadDirCtl.text,
+      AppConfig.modpackDownloadDefault(),
+    );
+    widget.cfg.modpackInstallDir = _storeOrEmpty(
+      _modpackInstallDirCtl.text,
+      AppConfig.modpackInstallDefault(),
+    );
+  }
+
+  /// 数据目录下的默认游戏根（探测不到 launcher 记录时的兜底，与 main 一致）。
+  String _defaultGameRoot() =>
+      '${widget.cfg.dataDir}${Platform.pathSeparator}.minecraft';
+
+  /// 输入值与默认值等价时存空串，让该项继续跟随安装目录。
+  String _storeOrEmpty(String text, String defaultValue) {
+    final t = text.trim();
+    if (t.isEmpty) return '';
+    return AppConfig.samePath(t, defaultValue) ? '' : t;
   }
 
   Timer? _saveDebounce;
@@ -965,9 +989,7 @@ class _SettingsTabState extends State<SettingsTab> {
   Widget _downloadPathsBlock() {
     final cfg = widget.cfg;
     // 游戏中心恢复默认 = 物化时填的游戏根目录；被清空则回退到数据目录下 .minecraft。
-    final gameRootDefault = cfg.gameCenterDownloadDir.trim().isEmpty
-        ? '${cfg.dataDir}${Platform.pathSeparator}.minecraft'
-        : cfg.gameCenterDownloadDir;
+    final gameRootDefault = _defaultGameRoot();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -988,28 +1010,37 @@ class _SettingsTabState extends State<SettingsTab> {
           _gameCenterDirCtl,
           '游戏中心下载根目录',
           '游戏根目录下按版本隔离',
-          (v) => cfg.gameCenterDownloadDir = v.trim(),
+          (v) => cfg.gameCenterDownloadDir = _storeOrEmpty(v, _defaultGameRoot()),
           defaultValue: gameRootDefault,
         ),
         _pathRow(
           _resourceDirCtl,
           '资源获取下载根目录',
           cfg.resourceDownloadRoot(),
-          (v) => cfg.resourceDownloadDir = v.trim(),
+          (v) => cfg.resourceDownloadDir = _storeOrEmpty(
+            v,
+            AppConfig.resourceDownloadDefault(),
+          ),
           defaultValue: cfg.resourceDownloadRoot(),
         ),
         _pathRow(
           _modpackDownloadDirCtl,
           '整合包下载目录',
           cfg.modpackDownloadRoot(),
-          (v) => cfg.modpackDownloadDir = v.trim(),
+          (v) => cfg.modpackDownloadDir = _storeOrEmpty(
+            v,
+            AppConfig.modpackDownloadDefault(),
+          ),
           defaultValue: cfg.modpackDownloadRoot(),
         ),
         _pathRow(
           _modpackInstallDirCtl,
           '整合包安装目录',
           cfg.modpackInstallRoot(),
-          (v) => cfg.modpackInstallDir = v.trim(),
+          (v) => cfg.modpackInstallDir = _storeOrEmpty(
+            v,
+            AppConfig.modpackInstallDefault(),
+          ),
           defaultValue: cfg.modpackInstallRoot(),
         ),
       ],
