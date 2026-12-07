@@ -490,34 +490,85 @@ InstanceInfo _inspectInstance(
   // （如「等价无尽机械」），id 里也没有 "forge" 字样。必须靠 mainClass + 这些
   // 特征库识别，否则会被误判成原版，启动时弹「mod 不会生效」的假提醒。
   final mainClass = (json['mainClass'] as String?) ?? '';
+  final mainLower = mainClass.toLowerCase();
+  bool hasLib(String prefix) => libNames.any((n) => n.startsWith(prefix));
   final isBootstrapForge =
-      mainClass.toLowerCase().contains('bootstraplauncher') ||
-      libNames.any((n) => n.startsWith('net.minecraftforge:fmlloader:')) ||
-      libNames.any((n) => n.startsWith('cpw.mods:bootstraplauncher:')) ||
-      libNames.any((n) => n.startsWith('net.minecraftforge:JarJarSelector:'));
+      mainLower.contains('bootstraplauncher') ||
+      hasLib('net.minecraftforge:fmlloader:') ||
+      hasLib('cpw.mods:bootstraplauncher:') ||
+      hasLib('net.minecraftforge:JarJarSelector:');
 
-  if (lowerId.contains('neoforge') || libNames.any((n) => n.startsWith('net.neoforged'))) {
+  if (lowerId.contains('neoforge') || hasLib('net.neoforged')) {
     loader = 'NeoForge';
     loaderVersion =
         libVersionWhere('net.neoforged:neoforge:', const ['neoforge']) ??
             _tailVersion(id, 'NeoForge');
+  } else if (lowerId.contains('cleanroom') ||
+      hasLib('com.cleanroommc:') ||
+      mainLower.contains('cleanroom')) {
+    // Cleanroom：1.12.2 的 Forge 分支（CleanroomMC），有自己的启动主类。
+    // 必须排在 Forge 之前——它的 json 常同时带着 net.minecraftforge 痕迹。
+    loader = 'Cleanroom';
+    loaderVersion =
+        _versionOfOrNull(libNames, 'com.cleanroommc:cleanroom:') ??
+            _versionOfOrNull(libNames, 'com.cleanroommc:loader:') ??
+            _tailVersion(id, 'cleanroom');
   } else if (lowerId.contains('forge') ||
-      libNames.any((n) => n.startsWith('net.minecraftforge:forge:')) ||
+      hasLib('net.minecraftforge:forge:') ||
       isBootstrapForge) {
     loader = 'Forge';
     loaderVersion =
         libVersionWhere('net.minecraftforge:forge:', const ['forge']) ??
         libVersionWhere('net.minecraftforge:fmlloader:', const ['fmlloader']) ??
         _tailVersion(id, 'Forge');
-  } else if (lowerId.contains('quilt') || libNames.any((n) => n.startsWith('org.quiltmc'))) {
+  } else if (lowerId.contains('liteloader') ||
+      hasLib('com.mumfrey:liteloader:') ||
+      mainLower.contains('liteloader')) {
+    // LiteLoader：1.7.10 / 1.12.2 时代的老加载器，常与 Forge 共存。
+    // 共存时上面已判成 Forge（Forge 是主加载器），这里只在纯 LiteLoader 时命中。
+    loader = 'LiteLoader';
+    loaderVersion =
+        _versionOfOrNull(libNames, 'com.mumfrey:liteloader:') ??
+            _tailVersion(id, 'LiteLoader');
+  } else if (lowerId.contains('legacyfabric') ||
+      lowerId.contains('legacy-fabric') ||
+      lowerId.contains('legacy_fabric') ||
+      hasLib('net.legacyfabric:')) {
+    // Legacy Fabric：1.8.9～1.13.2 的 Fabric 分支，id 或库坐标带 legacy。
+    loader = 'Legacy Fabric';
+    loaderVersion =
+        _versionOfOrNull(libNames, 'net.legacyfabric:fabric-loader:') ??
+            _versionOfOrNull(libNames, 'net.fabricmc:fabric-loader:') ??
+            '';
+  } else if (lowerId.contains('ornithe') || hasLib('net.ornithemc:')) {
+    // Ornithe：老版本（b1.7.3～1.14）的 Fabric 分支。
+    loader = 'Ornithe';
+    loaderVersion =
+        _versionOfOrNull(libNames, 'net.ornithemc:ornithe-loader:') ??
+            _versionOfOrNull(libNames, 'net.ornithemc:calibrated-loader:') ??
+            _versionOfOrNull(libNames, 'net.fabricmc:fabric-loader:') ??
+            '';
+  } else if (lowerId.contains('babric')) {
+    // Babric：Better than Adventure 的 Fabric 分支，库坐标仍是 fabric-loader。
+    loader = 'Babric';
+    loaderVersion = _versionOf(libNames, 'net.fabricmc:fabric-loader:');
+  } else if (lowerId.contains('quilt') || hasLib('org.quiltmc')) {
     loader = 'Quilt';
     loaderVersion = _versionOf(libNames, 'org.quiltmc:quilt-loader:');
-  } else if (lowerId.contains('fabric') || libNames.any((n) => n.startsWith('net.fabricmc'))) {
+  } else if (lowerId.contains('fabric') || hasLib('net.fabricmc')) {
     loader = 'Fabric';
     loaderVersion = _versionOf(libNames, 'net.fabricmc:fabric-loader:');
-  } else if (lowerId.contains('optifine')) {
+  } else if (lowerId.contains('optifine') || mainLower.contains('optifine')) {
     loader = 'OptiFine';
-    loaderVersion = _tailVersion(id, 'OptiFine');
+    loaderVersion =
+        _versionOfOrNull(libNames, 'optifine:OptiFine:') ??
+            _versionOfOrNull(libNames, 'optifine:launcher:') ??
+            _tailVersion(id, 'OptiFine');
+  } else if (mainLower.contains('riftloader') ||
+      lowerId.endsWith('-rift') ||
+      lowerId.startsWith('rift-')) {
+    // Rift：1.13 时代的短命加载器，只在 mainClass 或 id 明确带 rift 时认。
+    loader = 'Rift';
   }
 
   // ---- 原版版本号：clientVersion 最可靠，其次从 id 里抠 x.y[.z] ----
@@ -611,7 +662,7 @@ InstanceInfo _inspectInstance(
   );
 }
 
-/// 从 `group:artifact:version` 形式的库坐标里取 version。
+/// 从 `group:artifact:version` 形式的库坐标里取 version；没有返回空串。
 String _versionOf(List<String> names, String prefix) {
   for (final n in names) {
     if (!n.startsWith(prefix)) continue;
@@ -619,6 +670,12 @@ String _versionOf(List<String> names, String prefix) {
     if (parts.length > 2) return parts[2];
   }
   return '';
+}
+
+/// 同上，但「没有」时返回 null，便于用 `??` 依次回退多个候选坐标。
+String? _versionOfOrNull(List<String> names, String prefix) {
+  final v = _versionOf(names, prefix);
+  return v.isEmpty ? null : v;
 }
 
 String _tailVersion(String id, String marker) {

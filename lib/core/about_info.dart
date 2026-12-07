@@ -40,6 +40,17 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.33',
+    date: '2026-12-07',
+    notes:
+        '版本列表更好找、加载器认得更多。'
+        '① 整合包分组不再折叠，包内版本直接列出，单版本包不套多余标题；'
+        '② 包里已有 Forge / NeoForge / Fabric / Quilt 版时，不再显示纯原版底包'
+        '（点它必然缺加载器），选中的是底包时会自动跟随到加载器版；'
+        '③ 加载器识别从 5 种扩到 11 种：新增 LiteLoader、Cleanroom、'
+        'Legacy Fabric、Ornithe、Babric、Rift，中文名整合包也能认出来。',
+  ),
+  ChangeEntry(
     version: '1.7.32',
     date: '2026-12-07',
     notes:

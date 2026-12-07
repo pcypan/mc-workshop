@@ -405,6 +405,90 @@ void main() {
       expect(inst.mcVersion, '1.18.2');
     });
 
+    test('扩展加载器识别：Cleanroom / LiteLoader / Legacy Fabric / Ornithe / Babric / Rift / OptiFine', () {
+      final tmp = Directory.systemTemp.createTempSync('mc_loaders_ext');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final mc = tmp.path;
+      final sep = Platform.pathSeparator;
+      void put(String id, Map<String, dynamic> json) {
+        final d = Directory('$mc${sep}versions$sep$id')..createSync(recursive: true);
+        File('${d.path}$sep$id.json')
+            .writeAsStringSync(jsonEncode({'id': id, ...json}));
+        File('${d.path}$sep$id.jar').writeAsBytesSync([0]);
+      }
+
+      put('1.12.2-cleanroom', {
+        'clientVersion': '1.12.2',
+        'mainClass': 'com.cleanroommc.boot.Main',
+        'libraries': [
+          {'name': 'com.cleanroommc:cleanroom:0.2.4'},
+        ],
+      });
+      put('1.12.2-LiteLoader', {
+        'clientVersion': '1.12.2',
+        'mainClass': 'com.mumfrey.liteloader.launch.LiteLoaderTweaker',
+        'libraries': [
+          {'name': 'com.mumfrey:liteloader:1.12.2'},
+        ],
+      });
+      put('1.8.9-legacy-fabric', {
+        'clientVersion': '1.8.9',
+        'libraries': [
+          {'name': 'net.legacyfabric:fabric-loader:0.14.22'},
+        ],
+      });
+      put('b1.7.3-ornithe', {
+        'clientVersion': 'b1.7.3',
+        'libraries': [
+          {'name': 'net.ornithemc:ornithe-loader:0.14.1'},
+        ],
+      });
+      put('b1.7.3-babric', {
+        'clientVersion': 'b1.7.3',
+        'libraries': [
+          {'name': 'net.fabricmc:fabric-loader:0.15.0'},
+        ],
+      });
+      put('1.13.2-rift', {
+        'clientVersion': '1.13.2',
+        'mainClass': 'org.dimdev.riftloader.launch.RiftLoaderClient',
+      });
+      put('1.8.9-optifine-x', {
+        'clientVersion': '1.8.9',
+        'mainClass': 'optifine.OptiFineTweaker',
+        'libraries': [
+          {'name': 'optifine:OptiFine:1.8.9_HD_U_M5'},
+        ],
+      });
+      // Forge 与 LiteLoader 共存：Forge 是主加载器，不能降级成 LiteLoader。
+      put('1.12.2-forge-lit', {
+        'clientVersion': '1.12.2',
+        'libraries': [
+          {'name': 'net.minecraftforge:forge:1.12.2-14.23.5.2860'},
+          {'name': 'com.mumfrey:liteloader:1.12.2'},
+        ],
+      });
+
+      final byId = {for (final i in scanInstances(mc)) i.id: i};
+      expect(byId['1.12.2-cleanroom']!.loader, 'Cleanroom');
+      expect(byId['1.12.2-cleanroom']!.loaderVersion, '0.2.4');
+      expect(byId['1.12.2-LiteLoader']!.loader, 'LiteLoader');
+      expect(byId['1.12.2-LiteLoader']!.loaderVersion, '1.12.2');
+      expect(byId['1.8.9-legacy-fabric']!.loader, 'Legacy Fabric');
+      expect(byId['1.8.9-legacy-fabric']!.loaderVersion, '0.14.22');
+      expect(byId['b1.7.3-ornithe']!.loader, 'Ornithe');
+      expect(byId['b1.7.3-ornithe']!.loaderVersion, '0.14.1');
+      expect(byId['b1.7.3-babric']!.loader, 'Babric');
+      expect(byId['1.13.2-rift']!.loader, 'Rift');
+      expect(byId['1.8.9-optifine-x']!.loader, 'OptiFine');
+      expect(byId['1.8.9-optifine-x']!.loaderVersion, '1.8.9_HD_U_M5');
+      expect(byId['1.12.2-forge-lit']!.loader, 'Forge');
+    });
+
     test('Fabric 子版本通过 inheritsFrom 继承原版的 MC 版本与关键文件', () {
       final tmp = Directory.systemTemp.createTempSync('mc_fabric_inherit');
       addTearDown(() {

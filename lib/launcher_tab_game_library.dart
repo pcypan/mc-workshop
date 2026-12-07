@@ -144,7 +144,40 @@ extension _LauncherGameLibrary on LauncherTabState {
     // 否则右边有实例、左边还是 0/0；顺带用最新口径覆盖模组数与隔离标记。
     _syncLibraryWithInstances();
     _store.save();
+    // 选中项若是不再显示的原版底包（同包已有加载器版），跟着切过去。
+    final beforeSel = _selectedId;
+    _ensureSelectedHasLoader();
+    if (mounted && _selectedId != beforeSel) setState(() {});
     await Future.wait([_probeJava(), _loadMods()]);
+  }
+
+  /// 选中的若是「同一个整合包里的原版底包」，而包内已有加载器版，
+  /// 自动跟随到加载器版。
+  ///
+  /// 侧栏按「有加载器就屏蔽原版」的规则不再列出底包，如果仍拿它启动，
+  /// 就会出现「列表里没有任何高亮、实际启动的却是那个隐形版本」的错位，
+  /// 而且它没有加载器，进游戏后 300 个 Mod 全不生效。
+  void _ensureSelectedHasLoader() {
+    final cur = _instance;
+    if (cur == null || !isVanillaLoaderName(cur.loader)) return;
+    final pack = displayFolderForRoot(cur.gameRoot);
+    if (pack.isEmpty) return;
+    InstanceInfo? sibling;
+    for (final e in _instances) {
+      if (identical(e, cur) || (e.id == cur.id && e.gameRoot == cur.gameRoot)) {
+        continue;
+      }
+      if (displayFolderForRoot(e.gameRoot) != pack) continue;
+      if (isVanillaLoaderName(e.loader)) continue;
+      if (e.mcVersion != cur.mcVersion || !e.launchable) continue;
+      final newer = sibling == null ||
+          (e.lastModified?.isAfter(sibling.lastModified ?? DateTime(0)) ?? false);
+      if (newer) sibling = e;
+    }
+    if (sibling == null) return;
+    _selectedId = sibling.id;
+    _store.selectedVersion = sibling.id;
+    _store.save();
   }
 
   /// 把某个游戏根下的实例批量收进版本管理（不切当前目录）。

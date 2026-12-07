@@ -352,7 +352,7 @@ void main() {
       launchable: true,
     );
 
-    test('同一整合包的版本收在一条分组标题下', () {
+    test('同一整合包的版本收在一条分组标题下，且默认就全部展开', () {
       final rows = groupLibraryRows([
         entry('1.20.1'),
         entry('26.3'),
@@ -369,6 +369,8 @@ void main() {
       expect(g.count, 2);
       expect((rows[3] as EntryRow).entry.id, 'Immersive Fight 4.1');
       expect((rows[4] as EntryRow).entry.id, '1.20.1-forge');
+      // 不再折叠：可见行与完整行序列一致。
+      expect(visibleLibraryRows(rows).length, rows.length);
     });
 
     test('没有整合包标签时原样输出，顺序不变', () {
@@ -377,31 +379,19 @@ void main() {
       expect(rows.map((r) => (r as EntryRow).entry.id).toList(), ['a', 'b']);
     });
 
-    test('多版本整合包默认折叠：只留一行标题，包内版本不出现', () {
+    test('多版本整合包不再折叠：标题与包内版本一起出现', () {
       final rows = groupLibraryRows([
         entry('26.3'),
         entry('Immersive Fight 4.1', pack: '沉浸战斗'),
         entry('1.20.1-forge', pack: '沉浸战斗'),
       ]);
       final shown = visibleLibraryRows(rows);
-      // 1 条普通版本 + 1 条包标题。
-      expect(shown.length, 2);
+      expect(shown.length, 4);
       expect((shown[0] as EntryRow).entry.id, '26.3');
       expect(shown[1], isA<PackGroupRow>());
       expect((shown[1] as PackGroupRow).count, 2);
-    });
-
-    test('展开后标题与包内版本一起出现，再收起又只剩标题', () {
-      final rows = groupLibraryRows([
-        entry('Immersive Fight 4.1', pack: '沉浸战斗'),
-        entry('1.20.1-forge', pack: '沉浸战斗'),
-      ]);
-      final open = visibleLibraryRows(rows, expandedPacks: {'沉浸战斗'});
-      expect(open.length, 3);
-      expect(open[0], isA<PackGroupRow>());
-      expect((open[1] as EntryRow).entry.id, 'Immersive Fight 4.1');
-      expect((open[2] as EntryRow).entry.id, '1.20.1-forge');
-      expect(visibleLibraryRows(rows).length, 1);
+      expect((shown[2] as EntryRow).entry.id, 'Immersive Fight 4.1');
+      expect((shown[3] as EntryRow).entry.id, '1.20.1-forge');
     });
 
     test('单版本整合包不套标题，直接就是那一条', () {
@@ -410,6 +400,54 @@ void main() {
       expect(shown.length, 1);
       expect(shown.single, isA<EntryRow>());
       expect((shown.single as EntryRow).entry.id, '1.21.1-NeoForge_21.1.119');
+    });
+  });
+
+  group('preferLoaderVersions', () {
+    GameScanEntry e(String id, String loader, {String pack = ''}) => GameScanEntry(
+      key: 'r|$id',
+      root: 'r',
+      id: id,
+      displayName: id,
+      displayFolder: pack,
+      mcVersion: '1.20.1',
+      loader: loader,
+      modsCount: 0,
+      launchable: true,
+    );
+
+    test('包里有加载器版时隐藏原版底包', () {
+      final out = preferLoaderVersions([
+        e('1.20.1', 'vanilla', pack: 'DeceasedCraft'),
+        e('1.20.1-forge-47.4.0', 'Forge', pack: 'DeceasedCraft'),
+      ]);
+      expect(out.map((x) => x.id).toList(), ['1.20.1-forge-47.4.0']);
+    });
+
+    test('包里只有原版时照常显示原版', () {
+      final out = preferLoaderVersions([
+        e('1.20.1', 'vanilla', pack: '某原版包'),
+      ]);
+      expect(out.map((x) => x.id).toList(), ['1.20.1']);
+    });
+
+    test('包外的独立原版版本不受影响', () {
+      final out = preferLoaderVersions([
+        e('1.21.1', 'vanilla'),
+        e('1.20.1-forge', 'Forge', pack: 'P'),
+      ]);
+      expect(out.map((x) => x.id).toList(), ['1.21.1', '1.20.1-forge']);
+    });
+
+    test('原版判定：空值与 vanilla 等价，unknown 保留', () {
+      expect(isVanillaLoaderName(''), isTrue);
+      expect(isVanillaLoaderName('Vanilla'), isTrue);
+      expect(isVanillaLoaderName('Forge'), isFalse);
+      final out = preferLoaderVersions([
+        e('bad', 'unknown', pack: 'P'),
+        e('1.20.1-forge', 'Forge', pack: 'P'),
+      ]);
+      expect(out.map((x) => x.id).toList(), ['bad', '1.20.1-forge']);
     });
   });
 }

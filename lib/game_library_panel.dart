@@ -79,7 +79,9 @@ class _GameLibraryPanelState extends State<GameLibraryPanel> {
     final vanilla = <GameScanEntry>[];
     final broken = <GameScanEntry>[];
 
-    for (final e in widget.entries) {
+    // 与侧栏同一口径：包里已经有加载器版时，原版底包不再单独占一行。
+    // 原版底包没有加载器，点它进不去整合包，列出来只会被误点。
+    for (final e in preferLoaderVersions(widget.entries)) {
       if (e.isStar) {
         star.add(e);
         continue;

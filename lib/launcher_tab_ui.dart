@@ -37,9 +37,16 @@ extension _LauncherUi on LauncherTabState {
   Widget _gameLibrarySidebar(McColors c) {
     final lib = _store.gameLibrary;
     // PCL 式分组过滤 + 排序：隐藏项只出现在「隐藏」分组。
-    final visible = sortGameLibrary(lib.where((e) => _libGroup < 0
-        ? !e.hidden
-        : categoryOf(e) == VersionCategory.values[_libGroup]));
+    // 然后再按「先看加载器版、没有再退回原版」过滤：包里已经有 Forge /
+    // NeoForge / Fabric 版时，纯原版底包（1.20.1 这种）不再占一行——
+    // 点它必然缺加载器，属于会把人带坑里的条目。
+    final visible = preferLoaderVersions(
+      sortGameLibrary(
+        lib.where((e) => _libGroup < 0
+            ? !e.hidden
+            : categoryOf(e) == VersionCategory.values[_libGroup]),
+      ),
+    );
     // 合并多个游戏根扫描后会有同名版本（都叫 1.20.1）：同名时标题补根目录，
     // 否则列表里两行一模一样、模组数还不同，看着就像隔离串了。
     final nameCount = <String, int>{};
@@ -51,13 +58,9 @@ extension _LauncherUi on LauncherTabState {
     // 同一个整合包解出来的多个版本收拢到一条分组标题下：每个版本仍是独立
     // 实例（PCL 口径，启动定位要用各自的 id），但列表上不再像「凭空多出
     // 好几个实例」——这正是一个包 = 一棵游戏根、内含 N 个版本时的观感问题。
-    // 再多走一步折叠：多版本的包默认只占一行标题，点开才列出包内版本；
-    // 单版本包不套标题，直接就是那一行。
+    // 1.7.32 起侧栏不再折叠：标题只作分组标签，包内版本直接全部列出。
     final rows = groupLibraryRows(visible);
-    final displayRows = visibleLibraryRows(
-      rows,
-      expandedPacks: _expandedPacks,
-    );
+    final displayRows = visibleLibraryRows(rows);
     return Container(
       width: 232,
       color: c.card2,
@@ -181,19 +184,14 @@ extension _LauncherUi on LauncherTabState {
                             final current = members
                                 .where((e) => e.key == selectedKey)
                                 .toList();
-                            final expanded = _expandedPacks.contains(row.pack);
+                            // 不折叠：标题只是分组标签，不带展开/收起动作。
                             return _packGroupHeader(
                               c,
                               row,
-                              expanded: expanded,
+                              expanded: true,
                               selectedTitle: current.isEmpty
                                   ? ''
                                   : versionFolderName(current.first),
-                              onTap: () => setState(() {
-                                if (!_expandedPacks.add(row.pack)) {
-                                  _expandedPacks.remove(row.pack);
-                                }
-                              }),
                             );
                           }
                           final e = (row as EntryRow).entry;
@@ -359,7 +357,7 @@ extension _LauncherUi on LauncherTabState {
     PackGroupRow g, {
     required bool expanded,
     required String selectedTitle,
-    required VoidCallback onTap,
+    VoidCallback? onTap,
   }) {
     final active = selectedTitle.isNotEmpty;
     return InkWell(
@@ -375,8 +373,13 @@ extension _LauncherUi on LauncherTabState {
         ),
         child: Row(
           children: [
+            // 折叠已取消：分组标签只做归属指示，不画可点的三角。
             Icon(
-              expanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_right,
+              onTap == null
+                  ? Icons.subdirectory_arrow_right
+                  : (expanded
+                      ? Icons.keyboard_arrow_down
+                      : Icons.keyboard_arrow_right),
               size: 14,
               color: c.gold,
             ),

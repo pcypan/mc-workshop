@@ -127,39 +127,57 @@ List<LibraryRow> groupLibraryRows(Iterable<GameScanEntry> entries) {
     }
     if (!seen.add(pack)) continue;
     final members = list.where((x) => x.packLabel == pack).toList();
-    out.add(PackGroupRow(pack, members.length));
+    // 单版本的包不套标题：那一条本身就是「一个包一行」，多一层标题
+    // 在不再折叠的侧栏里只是白占一行。
+    if (members.length > 1) out.add(PackGroupRow(pack, members.length));
     out.addAll(members.map(EntryRow.new));
   }
   return out;
 }
 
+/// 按「先看加载器版、没有再退回原版」过滤：同一个整合包里只要存在
+/// 带加载器的版本（Forge / NeoForge / Fabric / Quilt），就把原版底包
+/// （`1.20.1` 这种纯版本号）藏起来。
+///
+/// 依据：原版底包不是给玩家点的——它没有加载器，装了 300 个 Mod 也进不去；
+/// 列在加载器版旁边只会让人点错、然后得到一个「缺加载器」的启动失败。
+///
+/// 只藏明确判成 `vanilla` 的条目：`unknown`（json 损坏）保留，
+/// 否则坏实例会静默消失，玩家反而看不到问题。
+List<GameScanEntry> preferLoaderVersions(Iterable<GameScanEntry> entries) {
+  final list = entries.toList();
+  final withLoader = <String>{};
+  for (final e in list) {
+    final pack = e.packLabel;
+    if (pack.isEmpty) continue;
+    if (!isVanillaLoaderName(e.loader)) withLoader.add(pack);
+  }
+  if (withLoader.isEmpty) return list;
+  return list
+      .where(
+        (e) =>
+            e.packLabel.isEmpty ||
+            !withLoader.contains(e.packLabel) ||
+            !isVanillaLoaderName(e.loader),
+      )
+      .toList();
+}
+
+/// 加载器名是否等价于「原版」（空 / vanilla / 纯版本号写法）。
+bool isVanillaLoaderName(String loader) {
+  final l = loader.trim().toLowerCase();
+  return l.isEmpty || l == 'vanilla' || l == '原版';
+}
+
 /// 按「已展开的整合包」过滤行序列，供侧栏折叠展示。
 ///
-/// 规则：
-/// - 只有 1 个版本的包**不套标题**——那一条本身就是「一个包一行」，
-///   多套一层标题会让用户点两下才能启动；
-/// - 多版本的包默认折叠，只留 [PackGroupRow] 标题（带版本数）；
-/// - [expandedPacks] 里的包展开，标题 + 包内版本一起返回；
-/// - 非包条目（`packLabel` 为空）原样保留。
-List<LibraryRow> visibleLibraryRows(
-  List<LibraryRow> rows, {
-  Set<String> expandedPacks = const {},
-}) {
+/// 1.7.32 起不再折叠：多版本的包照样保留一条 [PackGroupRow] 作为分组标签，
+/// 但包内版本紧接着全部列出——侧栏本来就窄，折叠后每次都要多点一下，
+/// 而玩家真正需要的是「进包就有东西可点」。
+List<LibraryRow> visibleLibraryRows(List<LibraryRow> rows) {
   final out = <LibraryRow>[];
-  String? pack;
-  var count = 0;
   for (final row in rows) {
-    if (row is PackGroupRow) {
-      pack = row.pack;
-      count = row.count;
-      if (count > 1) out.add(row);
-      continue;
-    }
-    final entry = (row as EntryRow).entry;
-    if (pack != null && count > 1 && !expandedPacks.contains(pack)) {
-      continue;
-    }
-    out.add(EntryRow(entry));
+    out.add(row);
   }
   return out;
 }

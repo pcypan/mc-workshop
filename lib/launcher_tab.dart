@@ -226,9 +226,6 @@ class LauncherTabState extends State<LauncherTab> {
   /// 版本管理分组筛选：-1 = 全部（隐藏项除外），其余对应 VersionCategory。
   int _libGroup = -1;
 
-  /// 已展开的整合包（按包名）：默认全折叠，一个包在侧栏只占一行标题，
-  /// 点标题才露出包内的各个版本。仅 UI 状态，不落盘。
-  final Set<String> _expandedPacks = <String>{};
   GamePhase _phase = GamePhase.idle;
 
   /// 版本管理：扫描状态与消息（扫描放 isolate，主线程只更新进度文案）。
