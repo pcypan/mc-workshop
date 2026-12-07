@@ -1,9 +1,9 @@
-﻿; MC 汉化启动器 - Inno Setup 打包脚本
+; MC 汉化启动器 - Inno Setup 打包脚本
 ; 用法: ISCC.exe build_installer.iss
 ; 注意: 只包含中文语言（本机无 English.isl）
 
 #define MyAppName "MC 汉化启动器"
-#define MyAppVersion "1.7.27"
+#define MyAppVersion "1.7.29"
 #define MyAppPublisher "MC 汉化启动器"
 #define MyAppExeName "mc_localizer_flutter.exe"
 ; 合法 GUID（豆包 C2：旧值含非 hex 字符且末段 13 位，无法被系统识别）

@@ -481,4 +481,53 @@ void main() {
       expect(File('$dst${sep}config${sep}foo.cfg').existsSync(), isFalse);
     });
   });
+
+  group('installFullPackClientFiles', () {
+    test('版本隔离的完整包：versions/<id>/mods 与 config 要跟着装进去', () {
+      final p = '${tmp.path}${sep}isolated.zip';
+      const id = 'Immersive Fight 4.1';
+      _writeZip(p, {
+        '包名/.minecraft/versions/$id/$id.json': utf8.encode('{}'),
+        '包名/.minecraft/versions/$id/mods/a.jar': [1, 2],
+        '包名/.minecraft/versions/$id/config/b.toml': utf8.encode('x'),
+        '包名/.minecraft/mods/shared.jar': [3],
+      });
+      final dst = '${tmp.path}${sep}isolatedout';
+      final n = installFullPackClientFiles(p, dst);
+      expect(n, 3);
+      final inst = [dst, 'versions', id].join(sep);
+      expect(File([inst, 'mods', 'a.jar'].join(sep)).existsSync(), isTrue);
+      expect(File([inst, 'config', 'b.toml'].join(sep)).existsSync(), isTrue);
+      // 版本本体 json 仍归 extractBundledGameRoot 管，这里不该重复写。
+      expect(File([inst, '$id.json'].join(sep)).existsSync(), isFalse);
+      expect(File([dst, 'mods', 'shared.jar'].join(sep)).existsSync(), isTrue);
+    });
+  });
+
+  group('installRootProblem', () {
+    test('versions 父目录是合法安装根（1.7.7 的包根布局）', () {
+      final root = [tmp.path, '.minecraft', 'versions'].join(sep);
+      Directory(root).createSync(recursive: true);
+      expect(installRootProblem(root), isNull);
+    });
+
+    test('选成某个版本目录会被拦下', () {
+      final root = [tmp.path, '.minecraft', 'versions', '1.20.1'].join(sep);
+      Directory(root).createSync(recursive: true);
+      File([root, '1.20.1.json'].join(sep)).writeAsStringSync('{}');
+      expect(installRootProblem(root), contains('版本目录'));
+    });
+
+    test('选成已有整合包包根会被拦下', () {
+      final root = [tmp.path, 'packs', '某个包'].join(sep);
+      final inner = [root, 'versions', '1.20.1'].join(sep);
+      Directory(inner).createSync(recursive: true);
+      File([inner, '1.20.1.json'].join(sep)).writeAsStringSync('{}');
+      expect(installRootProblem(root), contains('整合包'));
+    });
+
+    test('空路径直接报错', () {
+      expect(installRootProblem('   '), isNotNull);
+    });
+  });
 }

@@ -48,6 +48,16 @@ extension _LauncherUi on LauncherTabState {
       nameCount[n] = (nameCount[n] ?? 0) + 1;
     }
     final selectedKey = gameKey(_store.minecraftDir, _store.selectedVersion);
+    // 同一个整合包解出来的多个版本收拢到一条分组标题下：每个版本仍是独立
+    // 实例（PCL 口径，启动定位要用各自的 id），但列表上不再像「凭空多出
+    // 好几个实例」——这正是一个包 = 一棵游戏根、内含 N 个版本时的观感问题。
+    // 再多走一步折叠：多版本的包默认只占一行标题，点开才列出包内版本；
+    // 单版本包不套标题，直接就是那一行。
+    final rows = groupLibraryRows(visible);
+    final displayRows = visibleLibraryRows(
+      rows,
+      expandedPacks: _expandedPacks,
+    );
     return Container(
       width: 232,
       color: c.card2,
@@ -162,13 +172,38 @@ extension _LauncherUi on LauncherTabState {
                       )
                     : ListView.builder(
                         padding: const EdgeInsets.only(bottom: 8),
-                        itemCount: visible.length,
-                        itemBuilder: (ctx, i) => _gameLibraryTile(
-                          c,
-                          visible[i],
-                          visible[i].key == selectedKey,
-                          dup: (nameCount[versionFolderName(visible[i])] ?? 0) > 1,
-                        ),
+                        itemCount: displayRows.length,
+                        itemBuilder: (ctx, i) {
+                          final row = displayRows[i];
+                          if (row is PackGroupRow) {
+                            final members =
+                                visible.where((e) => e.packLabel == row.pack).toList();
+                            final current = members
+                                .where((e) => e.key == selectedKey)
+                                .toList();
+                            final expanded = _expandedPacks.contains(row.pack);
+                            return _packGroupHeader(
+                              c,
+                              row,
+                              expanded: expanded,
+                              selectedTitle: current.isEmpty
+                                  ? ''
+                                  : versionFolderName(current.first),
+                              onTap: () => setState(() {
+                                if (!_expandedPacks.add(row.pack)) {
+                                  _expandedPacks.remove(row.pack);
+                                }
+                              }),
+                            );
+                          }
+                          final e = (row as EntryRow).entry;
+                          return _gameLibraryTile(
+                            c,
+                            e,
+                            e.key == selectedKey,
+                            dup: (nameCount[versionFolderName(e)] ?? 0) > 1,
+                          );
+                        },
                       ),
           ),
           Divider(height: 1, color: c.line2),
@@ -307,6 +342,74 @@ extension _LauncherUi on LauncherTabState {
                   ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 整合包分组标题：同包的多行实例收在它下面，说明这些行来自同一个包，
+  /// 不是一个包被装了好几遍。
+  /// 整合包折叠标题：一个包在侧栏只占这一行。
+  ///
+  /// 点一下展开包内版本，再点收起；[selectedTitle] 非空表示当前启动的就是
+  /// 这个包里的某个版本——收起状态也能看见是哪一个，不会"看不到自己选的版本"。
+  Widget _packGroupHeader(
+    McColors c,
+    PackGroupRow g, {
+    required bool expanded,
+    required String selectedTitle,
+    required VoidCallback onTap,
+  }) {
+    final active = selectedTitle.isNotEmpty;
+    return InkWell(
+      onTap: onTap,
+      hoverColor: c.gold.withValues(alpha: 0.12),
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(8, 3, 8, 2),
+        padding: const EdgeInsets.fromLTRB(6, 6, 8, 6),
+        decoration: BoxDecoration(
+          color: active ? c.gold.withValues(alpha: 0.12) : Colors.transparent,
+          border: Border.all(color: active ? c.gold : Colors.transparent),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              expanded ? Icons.keyboard_arrow_down : Icons.keyboard_arrow_right,
+              size: 14,
+              color: c.gold,
+            ),
+            const SizedBox(width: 2),
+            Icon(Icons.inventory_2_outlined, size: 12, color: c.gold),
+            const SizedBox(width: 5),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '整合包 · ${g.pack}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      letterSpacing: 0.4,
+                      color: c.gold,
+                    ),
+                  ),
+                  if (active)
+                    Text(
+                      '当前 · $selectedTitle',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 9.5, color: c.grass),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(expanded ? '收起' : '${g.count} 个版本',
+                style: TextStyle(fontSize: 9.5, color: c.muted)),
           ],
         ),
       ),

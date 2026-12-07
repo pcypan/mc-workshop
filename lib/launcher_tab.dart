@@ -16,6 +16,12 @@ import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'core/app_config.dart';
+import 'core/backend_factory.dart';
+import 'core/localizer.dart' show localizeSingleJar;
+import 'core/mod_identity_service.dart'
+    show captureModIdentitiesBeforeTranslation;
+import 'core/openai_translate.dart' show TranslateCache;
+import 'core/safe_fs.dart';
 import 'core/java_root.dart'
     show
         JavaRootCandidate,
@@ -61,7 +67,7 @@ import 'launcher/msa_auth.dart';
 import 'launcher/msa_token_store.dart';
 import 'launcher/loader_missing_check.dart';
 import 'launcher/loader_version_resolver.dart';
-import 'launcher/mod_center.dart' show downloadCenterFile;
+import 'launcher/mod_center.dart' show downloadCenterFile, isFileCompatible;
 import 'launcher/mod_manager.dart';
 import 'launcher/jpms_scanner.dart'
     show
@@ -218,6 +224,10 @@ class LauncherTabState extends State<LauncherTab> {
 
   /// 版本管理分组筛选：-1 = 全部（隐藏项除外），其余对应 VersionCategory。
   int _libGroup = -1;
+
+  /// 已展开的整合包（按包名）：默认全折叠，一个包在侧栏只占一行标题，
+  /// 点标题才露出包内的各个版本。仅 UI 状态，不落盘。
+  final Set<String> _expandedPacks = <String>{};
   GamePhase _phase = GamePhase.idle;
 
   /// 版本管理：扫描状态与消息（扫描放 isolate，主线程只更新进度文案）。

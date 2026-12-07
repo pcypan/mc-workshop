@@ -13,6 +13,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import '../core/safe_fs.dart';
+
 import 'version_meta.dart' show Library, OsContext;
 
 /// 组件在合并视图中的状态。
@@ -139,7 +141,12 @@ String _writeJsonWithBackup(String path, Map<String, dynamic> doc) {
   tf.writeAsStringSync(content, flush: true);
   final original = File(path);
   try {
-    if (original.existsSync()) original.deleteSync();
+    // 原文件必须先真正消失，rename 才能落位。删除可能被安全软件静默吞掉，
+    // 此时不能硬 rename（会失败并走入回滚），要报明确原因。
+    if (original.existsSync() &&
+        deleteFileVerified(path) == DeleteOutcome.blocked) {
+      throw const FileSystemException('原版本 json 删不掉，已放弃写入以免丢数据');
+    }
     tf.renameSync(path);
   } catch (e) {
     try {
@@ -373,7 +380,10 @@ bool restoreVersionJsonBackup(String jsonPath, String backupPath) {
     if (original.existsSync()) currentBackup = backupVersionJson(jsonPath);
     final tmp = '$jsonPath.components.restore.tmp';
     File(tmp).writeAsStringSync(content, flush: true);
-    if (original.existsSync()) original.deleteSync();
+    if (original.existsSync() &&
+        deleteFileVerified(jsonPath) == DeleteOutcome.blocked) {
+      return false;
+    }
     File(tmp).renameSync(jsonPath);
     return true;
   } catch (_) {

@@ -14,6 +14,8 @@ import 'package:archive/archive_io.dart';
 import 'package:crypto/crypto.dart';
 
 import 'fs_probe.dart';
+import 'game_instance_pack.dart'
+    show kFullPackExcludedDirs, isExcludedFullPackFile;
 import 'jar_utils.dart' show isDisabledModFileName;
 
 import 'retry_unpack.dart' show retryUnpack;
@@ -1250,6 +1252,39 @@ CfManifestPruneResult? pruneCfManifestFiles(
   } catch (_) {}
   return CfManifestPruneResult(bytes, removed, kept.length);
 }
+
+/// 打包分享包时跳过的**顶层目录名**（小写）。
+///
+/// 口径与完整包导出 [kFullPackExcludedDirs] 一致（日志、崩溃报告、截图、
+/// 账号缓存、下载缓存等），另加 `saves`：玩家的存档不属于整合包内容，
+/// 分享出去既侵权也泄隐私。
+///
+/// 只在**顶层**判定：这些目录都挂在游戏根下，若在所有层级生效，
+/// `config/<mod>/local/` 这类正常目录会被误伤。
+bool isPackPublishExcludedDir(String name) {
+  final n = name.toLowerCase();
+  return kFullPackExcludedDirs.contains(n) || n == 'saves';
+}
+
+/// 打包分享包时跳过的**文件名**（小写），在任意层级生效。
+///
+/// 与 [isExcludedFullPackFile] 同口径（账号凭据、服务器列表、玩家缓存、
+/// `matches.log` 等），再加汉化流水线自己的中间产物：
+/// - `*.bak`：手册 / 任务书 / 脚本汉化前的原文件备份；
+/// - `*.disabled`：光影语言文件改写前的禁用备份；
+/// - `*.tmp_ds`：jar 原地改写的临时件（正常流程会 rename 掉，失败才残留）。
+///
+/// 这些后缀加载器一律不读，留在包里不影响运行，只是让接收方多出成百上千
+/// 个无用文件、体积虚高。
+bool isPackPublishExcludedFile(String name) {
+  final n = name.toLowerCase();
+  if (isExcludedFullPackFile(n)) return true;
+  if (n.endsWith('.bak')) return true;
+  if (n.endsWith('.disabled')) return true;
+  if (n.endsWith('.tmp_ds')) return true;
+  return false;
+}
+
 Future<(String?, String)> packModpack(
   String root,
   String outPath, {
@@ -1314,6 +1349,7 @@ Future<(String?, String)> packModpack(
     }
   }
   var errors = 0;
+  var skipped = 0;
   final outFile = File(outPath);
   // 先写 .part，成功后再改名；中途失败不会留下半个大包。
   final tmpPath = '$outPath.part';
@@ -1336,23 +1372,36 @@ Future<(String?, String)> packModpack(
     if (idxBytes.isNotEmpty) {
       enc.addArchiveFile(ArchiveFile(mrpackIndex, idxBytes.length, idxBytes));
     }
-    // 先把文件列表列出来（只存路径，不读内容）以便算总数与进度。
-    final files = Directory(root)
-        .listSync(recursive: true)
-        .whereType<File>()
-        .where((f) {
+    // 先把文件列表列出来（只存路径，不读内容）以便算总数与进度；
+    // 中间产物与隐私文件在这一步就剔掉，不参与压缩、也不计入总数。
+    final files = <File>[];
+    for (final f in Directory(root).listSync(recursive: true).whereType<File>()) {
       final rel = f.path
           .substring(root.length)
           .replaceAll('\\', '/')
           .replaceAll(RegExp(r'^/'), '');
-      if (kind == 'mrpack' && rel == mrpackIndex) return false;
+      if (kind == 'mrpack' && rel == mrpackIndex) continue;
       // 输出文件若正好落在待打包目录里，必须跳过，否则会把自己打进去
       // （旧实现同样有这个问题，只是没人踩到）。
       final abs = _normPath(f.path);
-      return abs != outAbs && abs != tmpAbs;
-    }).toList();
+      if (abs == outAbs || abs == tmpAbs) continue;
+      final segs = rel.split('/');
+      if (segs.length > 1 && isPackPublishExcludedDir(segs.first)) {
+        skipped++;
+        continue;
+      }
+      if (isPackPublishExcludedFile(segs.last)) {
+        skipped++;
+        continue;
+      }
+      files.add(f);
+    }
     final total = files.length;
-    progressCb?.call(0, total, '收集文件');
+    progressCb?.call(
+      0,
+      total,
+      skipped > 0 ? '收集文件（已跳过 $skipped 个中间产物）' : '收集文件',
+    );
     var done = 0;
     for (final ent in files) {
       final rel = ent.path
@@ -1435,9 +1484,19 @@ Future<(String?, String)> packModpack(
     } catch (_) {}
     return (null, '打包失败：$e');
   }
+  // 写操作后置校验：rename / 流式复制都可能被安全软件静默拦下，
+  // 此时不复查就会报「已打包」而磁盘上没有可用产物。
+  if (!outFile.existsSync() || outFile.lengthSync() <= 0) {
+    return (
+      null,
+      '打包输出校验失败：$outPath 不存在或为空文件，'
+          '通常是安全软件拦截写盘，请关闭文档保护后重试',
+    );
+  }
   return (
     outPath,
     '已打包：$outPath'
+        '${skipped > 0 ? '（已跳过 $skipped 个中间产物）' : ''}'
         '${errors > 0 ? '（$errors 个文件打包失败，详见日志）' : ''}',
   );
 }

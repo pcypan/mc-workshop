@@ -266,6 +266,45 @@ List<MinecraftDirProbe> discoverMinecraftDirs({String preferred = ''}) {
   return out;
 }
 
+/// 路径是否就是某个游戏根的 `versions` 目录。
+///
+/// `modpackInstallRoot()` 的默认值是 `<安装目录>/.minecraft/versions`：它是
+/// **放各个整合包包根的父目录**，既不是游戏根，也不是某个实例。拿它当游戏根
+/// 去装原版/加载器，会在里面再长出 `assets`、`libraries`、`versions` 三份孤儿
+/// 目录；拿它当实例目录去读 `mods`，则永远读到空。
+bool isVersionsDirPath(String path) {
+  final parts = path
+      .replaceAll('\\', '/')
+      .split('/')
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.isEmpty) return false;
+  return parts.last.toLowerCase() == 'versions';
+}
+
+/// 「补依赖 / 导出」默认用的工作目录：当前实例 → 游戏根 → [fallback]。
+///
+/// 绝不会返回某个游戏根的 `versions` 父目录（见 [isVersionsDirPath]）：那里
+/// 是各个整合包包根的容器，把原版/加载器装进去会生成 `assets`、`libraries`、
+/// `versions` 三份孤儿目录，读 `mods` 也永远读空。
+String defaultWorkDirFor(
+  String minecraftDir,
+  String selectedVersion, {
+  String fallback = '',
+}) {
+  final sep = Platform.pathSeparator;
+  final root = minecraftDir.trim();
+  if (root.isNotEmpty) {
+    final sel = selectedVersion.trim();
+    if (sel.isNotEmpty) {
+      final inst = '$root$sep''versions$sep$sel';
+      if (Directory(inst).existsSync()) return inst;
+    }
+    return root;
+  }
+  return fallback;
+}
+
 /// 扫描 versions/ 下所有可识别实例，按最后修改时间倒序。
 ///
 /// [isolation] 是版本隔离模式（PCL 五档，默认 auto = PCL 默认档）：

@@ -286,22 +286,71 @@ class _ModsPanelState extends State<ModsPanel> {
                     label: '一键禁用',
                     onTap: () => _batchEnable(false),
                   ),
+                // 「一键更新」是新增入口：不用逐个勾选，直接把列表里所有
+                // 有更新的（含已汉化需重译的）一起处理；下面原有的「批量更新」
+                // 保持不变，仍只处理勾选项。两者语义不同，各留一个。
                 if (widget.onBatchUpdate != null)
-                  smallBtn(
-                    context,
-                    label: '批量更新',
-                    icon: Icons.system_update_alt,
-                    primary: true,
-                    onTap: () {
-                      final picked = _selectedMods;
-                      if (picked.isEmpty) return;
-                      widget.onBatchUpdate!.call(picked);
-                      setState(() {
-                        _multi = false;
-                        _selected.clear();
-                      });
-                    },
-                  ),
+                  Builder(builder: (context) {
+                    final updatable = widget.mods.where((m) {
+                      final u = widget.updateInfos[m.path];
+                      return u != null &&
+                          u.latest != null &&
+                          (u.canUpdate || u.needsRetranslate);
+                    }).toList();
+                    return Tooltip(
+                      message: updatable.isEmpty
+                          ? '列表里没有可用更新，先点「检查更新」'
+                          : '更新全部 ${updatable.length} 个有更新的 mod'
+                              '（含已汉化的会自动重译）',
+                      child: smallBtn(
+                        context,
+                        label: updatable.isEmpty
+                            ? '一键更新'
+                            : '一键更新 ${updatable.length}',
+                        icon: Icons.bolt,
+                        primary: updatable.isNotEmpty,
+                        onTap: updatable.isEmpty
+                            ? null
+                            : () {
+                                widget.onBatchUpdate!.call(updatable);
+                                setState(() {
+                                  _multi = false;
+                                  _selected.clear();
+                                });
+                              },
+                      ),
+                    );
+                  }),
+                if (widget.onBatchUpdate != null)
+                  Builder(builder: (context) {
+                    // 勾选的批量更新：选中项里有可更新的才亮，否则置灰并说清原因。
+                    final updatable = _selectedMods.where((m) {
+                      final u = widget.updateInfos[m.path];
+                      return u != null &&
+                          u.latest != null &&
+                          (u.canUpdate || u.needsRetranslate);
+                    }).length;
+                    return Tooltip(
+                      message: updatable > 0
+                          ? '只更新勾选的 $updatable 个 mod'
+                          : '勾选的 mod 没有可用更新，先点「检查更新」',
+                      child: smallBtn(
+                        context,
+                        label: '批量更新',
+                        icon: Icons.system_update_alt,
+                        onTap: updatable == 0
+                            ? null
+                            : () {
+                                final picked = _selectedMods;
+                                widget.onBatchUpdate!.call(picked);
+                                setState(() {
+                                  _multi = false;
+                                  _selected.clear();
+                                });
+                              },
+                      ),
+                    );
+                  }),
                 if (widget.onBatchTrash != null)
                   smallBtn(
                     context,
@@ -319,6 +368,11 @@ class _ModsPanelState extends State<ModsPanel> {
   Widget _modRow(BuildContext context, ModEntry m) {
     final selected = _selected.contains(m.path);
     final update = widget.updateInfos[m.path];
+    // 已汉化的 mod 也允许更新，但按钮文案改为「更新并重译」：
+    // 宿主会先把旧汉化版移入回收站，下载新版原版后重跑一遍翻译。
+    final canRetranslate =
+        update != null && update.needsRetranslate && update.latest != null;
+    final canUpdatePlain = update != null && update.canUpdate;
     return InkWell(
       onTap: _multi ? () => _toggleSelected(m) : null,
       child: Padding(
@@ -389,6 +443,13 @@ class _ModsPanelState extends State<ModsPanel> {
                         const SizedBox(width: 6),
                         McPill('已汉化·需重译', tone: McTone.warn),
                       ],
+                      // 检查过但远端没有同版本/同加载器的：明确告诉用户
+                      // 「不是没更新，是不能装」，避免他去别处乱下跨版本包。
+                      if (update != null &&
+                          update.status == ModUpdateStatus.noCompatible) ...[
+                        const SizedBox(width: 6),
+                        McPill('无适配版本', tone: McTone.neutral),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 2),
@@ -405,6 +466,20 @@ class _ModsPanelState extends State<ModsPanel> {
             ),
             if (!_multi) ...[
               const SizedBox(width: 8),
+              // 更新按钮排在「禁用」之前：有新版是可以立刻处理的事，
+              // 启用/禁用是日常开关，移除最危险放最后。
+              // 没有新版就不渲染按钮，不给用户「点了没反应」的空位。
+              if ((canUpdatePlain || canRetranslate) &&
+                  widget.onUpdateMod != null) ...[
+                smallBtn(
+                  context,
+                  label: canRetranslate ? '更新·重译' : '更新',
+                  icon: Icons.system_update_alt,
+                  primary: true,
+                  onTap: () => widget.onUpdateMod!(m, update),
+                ),
+                const SizedBox(width: 6),
+              ],
               smallBtn(
                 context,
                 label: m.enabled ? '禁用' : '启用',
@@ -417,15 +492,6 @@ class _ModsPanelState extends State<ModsPanel> {
                 danger: true,
                 onTap: () => widget.onTrash(m),
               ),
-              if (update != null && update.canUpdate && widget.onUpdateMod != null) ...[
-                const SizedBox(width: 6),
-                smallBtn(
-                  context,
-                  label: '更新',
-                  primary: true,
-                  onTap: () => widget.onUpdateMod!(m, update),
-                ),
-              ],
             ],
           ],
         ),

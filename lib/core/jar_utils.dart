@@ -9,6 +9,8 @@ import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 
+import 'safe_fs.dart';
+
 /// Minecraft 语言文件固定位于 assets/`modid`/lang/ 目录下
 const String langMarker = '/lang/';
 
@@ -456,9 +458,7 @@ List<String> backupCandidates(String jarPath) {
       }
       File(backup).renameSync(jarPath);
       if (staged != null) {
-        try {
-          staged.deleteSync();
-        } catch (_) {
+        if (deleteFileVerified(staged.path) != DeleteOutcome.deleted) {
           cleanupWarning =
               '（临时文件 ${staged.uri.pathSegments.last} 未能清理，请手动删除）';
         }
@@ -477,7 +477,7 @@ List<String> backupCandidates(String jarPath) {
           if (!target.existsSync()) {
             staged.renameSync(jarPath);
           } else {
-            staged.deleteSync();
+            deleteFileVerified(staged.path);
           }
         } catch (_) {
           lastError = '$lastError；暂存文件 ${staged.path} 需手动处理';
@@ -686,7 +686,16 @@ bool modsTargetExists(String srcPath, String modsDir) {
           // 只删启用的原版 xxx.jar。.disabled 是翻译时保留的原版备份
           // （PCL 里显示为「已禁用」，也可用「还原备份」恢复），绝不删除。
           if (hasEnabled) {
-            originalJar.deleteSync();
+            // 删除必须复查：安全软件会让 deleteSync 静默成功而 jar 仍在，
+            // 接着写汉化版就会同名冲突，表现为「汉化失败」却查不出原因。
+            if (deleteFileVerified(originalJar.path) ==
+                DeleteOutcome.blocked) {
+              return (
+                false,
+                '$originalTarget（启用中的原版删不掉，被系统拦截；'
+                    '请关闭安全软件的文件保护后重试）'
+              );
+            }
             deletedEnabledOriginal = true;
           }
         } else {
@@ -723,8 +732,13 @@ bool modsTargetExists(String srcPath, String modsDir) {
     // 2) 目标同名冲突（非汉化文件重装）
     final existed = File(target).existsSync();
     if (existed && removeOriginal) {
-      File(target).deleteSync();
+      // 删除失败不必中断：copySync 是覆盖式写入，删不掉也能落盘。
+      // 但落盘后必须复查，避免「报成功、文件还是旧的」。
+      deleteFileVerified(target);
       File(srcPath).copySync(target);
+      if (!File(target).existsSync()) {
+        return (false, '$target（写入被系统拦截，替换未生效）');
+      }
       return (true, '$target（已替换原版）');
     }
     if (existed) {

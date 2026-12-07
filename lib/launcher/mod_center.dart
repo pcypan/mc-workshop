@@ -633,14 +633,63 @@ Future<List<CenterFile>> fetchCenterFiles(
   return out;
 }
 
+/// 判断远端文件是否适配当前实例（MC 版本 + 加载器）。
+///
+/// 用于「自动/一键更新」这类会直接替换玩家文件的场景：宁可不更新，也不能
+/// 把一个 1.21 的 jar 塞进 1.20.1 的 mods 里——那会让游戏直接启动失败，
+/// 而玩家看不出是哪一步出的错。
+///
+/// 放宽规则（避免过度严格导致「全都无适配」）：
+/// - 上游只给主版本号（`1.20`）时按前缀视为兼容 `1.20.x`，反之亦然；
+/// - `quilt` 实例接受 `fabric` 文件（Quilt 兼容 Fabric API），反之不成立；
+/// - 任一参数为空时不作该项限制。
+bool isFileCompatible(
+  CenterFile f, {
+  String gameVersion = '',
+  String loader = '',
+}) {
+  if (gameVersion.isNotEmpty && f.gameVersions.isNotEmpty) {
+    final ok = f.gameVersions.any(
+      (v) =>
+          v == gameVersion ||
+          gameVersion.startsWith('$v.') ||
+          v.startsWith('$gameVersion.'),
+    );
+    if (!ok) return false;
+  }
+  if (loader.isNotEmpty) {
+    final l = loader.toLowerCase();
+    var ok = f.loaders.any((x) => x.toLowerCase() == l) ||
+        f.gameVersions.any((x) => x.toLowerCase() == l);
+    if (!ok && l == 'quilt') {
+      ok = f.loaders.any((x) => x.toLowerCase() == 'fabric');
+    }
+    // 文件没标注任何 loader 时无法判断，按兼容处理（交给用户/后续校验）。
+    if (!ok && f.loaders.isNotEmpty) return false;
+  }
+  return true;
+}
+
 /// 从版本列表里挑最合适的一个：优先版本匹配 + loader 匹配 + release。
+///
+/// [requireCompatible] 为 true 时先做硬过滤（[isFileCompatible]），
+/// 过滤后为空就返回 null——「不更新」比「装错版本」安全。资源下载页那种
+/// 用户自己挑的场景保持默认 false 的宽松打分。
 CenterFile? pickCenterFile(
   List<CenterFile> files, {
   String gameVersion = '',
   String loader = '',
   bool preferRelease = true,
+  bool requireCompatible = false,
 }) {
   if (files.isEmpty) return null;
+  final pool = requireCompatible
+      ? files
+          .where((f) =>
+              isFileCompatible(f, gameVersion: gameVersion, loader: loader))
+          .toList()
+      : files;
+  if (pool.isEmpty) return null;
   int score(CenterFile f) {
     var s = 0;
     if (gameVersion.isNotEmpty && f.gameVersions.contains(gameVersion)) s += 8;
@@ -655,9 +704,9 @@ CenterFile? pickCenterFile(
     return s;
   }
 
-  var best = files.first;
+  var best = pool.first;
   var bestScore = score(best);
-  for (final f in files.skip(1)) {
+  for (final f in pool.skip(1)) {
     final sc = score(f);
     if (sc > bestScore) {
       best = f;

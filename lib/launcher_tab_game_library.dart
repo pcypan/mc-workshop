@@ -839,10 +839,22 @@ extension _LauncherGameLibrary on LauncherTabState {
     try {
       final f = File(p);
       if (e.hidden) {
-        if (f.existsSync()) f.deleteSync();
+        // 取消隐藏＝删掉标志文件。删不掉就会「点了没反应」，
+        // 因为列表仍按标志文件判隐藏，所以必须复查。
+        if (f.existsSync() &&
+            deleteFileVerified(p) == DeleteOutcome.blocked) {
+          widget.onWarn('取消隐藏失败：标志文件删不掉（$p），'
+              '通常是安全软件拦截删除，请手动删除该文件');
+          return;
+        }
       } else {
         f.parent.createSync(recursive: true);
         if (!f.existsSync()) f.writeAsStringSync('');
+        // 写入也可能被拦：写不成功就不改状态，避免假成功。
+        if (!f.existsSync()) {
+          widget.onWarn('隐藏失败：无法写入标志文件 $p（可能被安全软件拦截）');
+          return;
+        }
       }
     } catch (err) {
       widget.onWarn('${e.hidden ? '取消隐藏' : '隐藏'}版本失败：$err');
@@ -945,9 +957,11 @@ extension _LauncherGameLibrary on LauncherTabState {
       widget.onLog('已复制版本：$safe（模组与存档已一并复制）');
     } catch (err) {
       // 复制到一半失败：清掉半成品，避免留下一个「待补全」的僵尸目录。
-      try {
-        if (Directory(dst).existsSync()) Directory(dst).deleteSync(recursive: true);
-      } catch (_) {}
+      // 删不掉也要说清楚——否则用户会以为目录已清、下次又看到一个空版本。
+      if (Directory(dst).existsSync() &&
+          deleteTreeVerified(dst) == DeleteOutcome.blocked) {
+        widget.onWarn('复制失败，且半成品目录删不掉：$dst（请手动删除）');
+      }
       widget.onWarn('复制版本失败：$err');
     }
   }
@@ -991,7 +1005,7 @@ extension _LauncherGameLibrary on LauncherTabState {
           if ((m['jar'] as String?) == oldId) m['jar'] = newId;
           File('$dir$sep$newId.json')
               .writeAsStringSync(const JsonEncoder.withIndent('  ').convert(m));
-          if (newId != oldId) json.deleteSync();
+          if (newId != oldId) deleteFileVerified(json.path);
         } else {
           json.renameSync('$dir$sep$newId.json');
         }
@@ -1131,8 +1145,18 @@ extension _LauncherGameLibrary on LauncherTabState {
       ),
     );
     if (confirmed != true || !mounted) return;
-    final freed = cleanItems(targets);
-    widget.onLog('已清理 ${targets.length} 项，释放 ${formatBytes(freed)}');
+    final blocked = <String>[];
+    final freed = cleanItems(targets, blockedOut: blocked);
+    final done = targets.length - blocked.length;
+    widget.onLog('已清理 $done/${targets.length} 项，释放 ${formatBytes(freed)}'
+        '${blocked.isNotEmpty ? '；${blocked.length} 项被系统拦截未删' : ''}');
+    if (blocked.isNotEmpty) {
+      widget.onWarn(
+        '有 ${blocked.length} 项删不掉：删除请求被系统静默拦截，'
+        '通常是安全软件的文档保护所致。已改名隔离（.deleted- 前缀），'
+        '关闭防护或重启后可手动清理。',
+      );
+    }
   }
 
   /// PCL 同款「改版本名」: 只改列表显示名，不动 `versions/<id>` 目录，
@@ -1777,6 +1801,16 @@ extension _LauncherGameLibrary on LauncherTabState {
         throw Exception('${result.stderr}'.trim().isEmpty
             ? '退出码 ${result.exitCode}'
             : '${result.stderr}'.trim());
+      }
+      // SendToRecycleBin 也可能「返回成功但目录还在」（安全软件的文档保护
+      // 会静默拦截），不复查就会把列表清空、磁盘却毫无变化。
+      if (Directory(dir).existsSync()) {
+        widget.onWarn(
+          '删除版本未生效：目录仍在 $dir\n'
+          '删除请求被系统静默拦截，通常是安全软件的文档保护所致。'
+          '请关闭后重试，或手动删除该目录。',
+        );
+        return;
       }
       if (!mounted) return;
       setState(() => _store.gameLibrary.removeWhere((x) => x.key == e.key));

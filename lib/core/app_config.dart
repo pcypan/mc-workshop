@@ -15,11 +15,12 @@ import 'engines.dart';
 import 'glossary.dart';
 import 'glossary_audit.dart';
 import 'jar_utils.dart' show JarBackupMode;
+import 'safe_fs.dart';
 import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.27';
+const String kAppVersionShort = '1.7.29';
 
 class AppConfig {
   final String dataDir;
@@ -571,13 +572,9 @@ class AppConfig {
   /// 清空当前配置分区的翻译缓存（设置页「清除翻译缓存」入口调用）。
   /// 返回是否成功删除（文件本就不存在也算成功）。
   bool clearTranslationCache() {
-    try {
-      final f = File(cachePath);
-      if (f.existsSync()) f.deleteSync();
-      return true;
-    } catch (_) {
-      return false;
-    }
+    if (!File(cachePath).existsSync()) return true;
+    // 删不掉不能报成功：用户会以为缓存已清，实际下一轮还在命中旧译文。
+    return deleteFileVerified(cachePath) == DeleteOutcome.deleted;
   }
 
   /// 翻译时实际生效的术语表（内置 + 用户，去掉忽略）。
@@ -895,18 +892,22 @@ class AppConfig {
       try {
         tmp.writeAsStringSync(content);
         // Windows 上 rename 到已存在文件会失败，先删目标再改名为兜底。
-        if (target.existsSync()) target.deleteSync();
-        tmp.renameSync(configPath);
-        return true;
-      } catch (_) {
-        // 原子替换失败则退回直接写入，尽量保住用户设置。
-        try {
-          target.writeAsStringSync(content);
-          if (tmp.existsSync()) tmp.deleteSync();
-          return true;
-        } catch (_) {
-          return false;
+        // 删除可能被安全软件静默吞掉——那就直接走下面的覆盖写分支，
+        // 不在这里硬 rename（会失败并丢失「已写入 tmp」的机会）。
+        if (target.existsSync()) deleteFileVerified(configPath);
+        if (!target.existsSync()) {
+          tmp.renameSync(configPath);
+          // 改名也要复查：确认不了就不算成功。
+          if (target.existsSync()) return true;
         }
+      } catch (_) {}
+      // 原子替换失败则退回直接写入，尽量保住用户设置。
+      try {
+        target.writeAsStringSync(content);
+        deleteFileVerified('$configPath.tmp');
+        return target.existsSync();
+      } catch (_) {
+        return false;
       }
     } catch (_) {
       return false;

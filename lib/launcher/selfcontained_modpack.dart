@@ -101,6 +101,60 @@ String safePackFolderName(String name) {
   return reserved.hasMatch(result) ? '_$result' : result;
 }
 
+/// 安装根选错时抛的异常：`toString()` 直接是中文提示，UI 不必再剥
+/// `Exception: ` 前缀。
+class InstallRootException implements Exception {
+  final String message;
+  const InstallRootException(this.message);
+
+  @override
+  String toString() => message;
+}
+
+/// 检查玩家给的「整合包安装根」是否选错层级。
+///
+/// 安装目标是 `<installRoot>/<包名>/`，所以 [installRoot] 必须是**放包的父目录**
+/// （`<.minecraft>/versions`、某个磁盘目录都行）。两种常见的选错：
+/// - 选成了某个版本目录 `versions/<id>`（同目录有同名 json）→ 会装出
+///   `versions/<id>/<包名>` 这种三层残骸，PCL 和本程序都认不出来；
+/// - 选成了某个整合包包根（内部还有一层 `versions/<id>/<id>.json`）→ 包中套包。
+///
+/// 返回中文提示；没问题返回 null。
+String? installRootProblem(String installRoot) {
+  final root = installRoot.trim();
+  if (root.isEmpty) return '整合包安装目录不能为空';
+  final sep = Platform.pathSeparator;
+  final parts = root
+      .replaceAll('\\', '/')
+      .split('/')
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.isEmpty) return null;
+  final name = parts.last;
+  // 版本目录：同名 json 就在旁边。
+  if (File('$root$sep$name.json').existsSync()) {
+    return '「$root」本身是一个游戏版本目录，整合包会装进它里面，'
+        '变成 versions/<版本>/<包名> 的三层结构。请把安装目录改成它的上一级。';
+  }
+  // 整合包包根：内部再嵌一层 versions/<id>/<id>.json。
+  try {
+    final nested = Directory('$root$sep''versions');
+    if (nested.existsSync()) {
+      for (final e in nested.listSync()) {
+        if (e is! Directory) continue;
+        final id = e.path.split(sep).last;
+        if (File('${e.path}$sep$id.json').existsSync()) {
+          return '「$root」已经是某个整合包的根目录，不能在里面再装一个包。'
+              '请把安装目录改成它的上一级。';
+        }
+      }
+    }
+  } catch (_) {
+    // 读不到就交给后续流程，别因探测失败挡住安装。
+  }
+  return null;
+}
+
 /// 读压缩包，解析整合包依赖需求。纯文件操作，不发网络请求。
 ///
 /// 支持 Modrinth(.mrpack)、CurseForge(manifest.json)、MCBBS(mcbbs.packmeta)、
@@ -645,8 +699,18 @@ int installFullPackClientFiles(String archivePath, String dst) {
           rel = parts.sublist(1).join('/');
         }
       }
-      final first = rel.split('/').first.toLowerCase();
-      if (_kGameRootDirs.contains(first)) continue;
+      final relParts = rel.split('/');
+      final first = relParts.first.toLowerCase();
+      if (_kGameRootDirs.contains(first)) {
+        // `versions/<id>/mods|config|资源包…` 是「按版本隔离」的完整包：
+        // 客户端文件就放在版本目录里。只跳过版本本体（json/jar/assets）与
+        // 顶层 libraries/assets，不能把这一层也当游戏根整段丢掉——否则装完
+        // 有 versions/assets/libraries，却一个 mod 都没有。
+        final versionLocal = first == 'versions' &&
+            relParts.length >= 4 &&
+            _kClientRootDirs.contains(relParts[2].toLowerCase());
+        if (!versionLocal) continue;
+      }
       final out = safeModpackTarget(dst, rel);
       if (out == null) throw Exception('整合包含非法文件路径：$rel');
       final bytes = f.content;
@@ -698,6 +762,8 @@ Future<SelfContainedResult> installSelfContainedModpack(
   String dataDir = '',
 }) async {
   final req = await readPackRequirementInIsolate(archivePath);
+  final rootProblem = installRootProblem(installRoot);
+  if (rootProblem != null) throw InstallRootException(rootProblem);
   final sep = Platform.pathSeparator;
   final target = safeModpackTarget(
     installRoot,

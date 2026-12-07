@@ -101,7 +101,18 @@ void main() {
     setHttpClientFactoryForTesting(() => mock);
     addTearDown(resetHttpClientFactory);
     addTearDown(() async {
-      if (cacheDir.existsSync()) cacheDir.deleteSync(recursive: true);
+      // 本机 D 盘根的 ACL 只给 Authenticated Users Modify（没有删除子项权限），
+      // 普通权限删这个跨盘缓存目录会抛「目录不是空的」；清理失败属于环境
+      // 限制，不该把用例判红，重试几次后放行。
+      for (var i = 0; i < 3; i++) {
+        if (!cacheDir.existsSync()) return;
+        try {
+          cacheDir.deleteSync(recursive: true);
+          return;
+        } catch (_) {
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
+      }
     });
 
     // 禁用内置资源，强制走网络下载分支；断言结果落盘 + 无 .tmp 残留。

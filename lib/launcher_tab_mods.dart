@@ -208,8 +208,15 @@ extension _LauncherMods on LauncherTabState {
                                   );
                                   if (!sure) return;
                                   try {
-                                    deleteTrashEntry(e);
-                                    widget.onLog('已彻底删除：${e.displayName}');
+                                    if (deleteTrashEntry(e)) {
+                                      widget.onLog('已彻底删除：${e.displayName}');
+                                    } else {
+                                      widget.onWarn(
+                                        '「${e.displayName}」删不掉：删除请求被系统'
+                                        '静默拦截（通常是安全软件的文件保护）。'
+                                        '已改名隔离，重启后可手动清理。',
+                                      );
+                                    }
                                     refresh();
                                   } catch (err) {
                                     widget.onWarn('删除失败：$err');
@@ -299,34 +306,68 @@ extension _LauncherMods on LauncherTabState {
     }
   }
 
-  /// 更新一个普通 mod：下载新版覆盖 + 旧版移入回收站（可回滚）。
+  /// 更新一个 mod：下载新版覆盖 + 旧版移入回收站（可回滚）。
   ///
-  /// 汉化 mod 不会走到这里（UI 不显示更新按钮）；双保险再挡一次。
+  /// 已汉化的 mod 走「更新并重译」：旧汉化版先入回收站，新原版下载后立刻
+  /// 重跑一遍单文件汉化，避免「更新完中文全没了」。
   Future<void> _updateMod(ModEntry m, ModUpdateInfo info) async {
-    if (!info.canUpdate || info.latest == null) return;
-    if (info.status == ModUpdateStatus.localizedNeedRetranslate) {
-      widget.onWarn('该 mod 已汉化，直接更新会丢失中文，请重新汉化新版');
-      return;
-    }
+    final retrans = info.needsRetranslate || info.localized;
+    if (!retrans && !info.canUpdate) return;
+    if (info.latest == null) return;
+    final target = info.latest!;
+    final inst = _instance;
+    final mc = inst?.mcVersion ?? '';
+    final ld = inst?.loader.toLowerCase() ?? '';
     final ok = await _confirm(
-      '更新模组',
-      '把 ${m.fileName} 更新到 ${info.latest!.version}？\n'
-      '若新版文件名不同，旧版会移入 mods/.trash/（可找回）；同名则直接覆盖。',
+      retrans ? '更新并重新汉化？' : '更新这个模组？',
+      '${m.fileName}\n'
+      '${info.currentVersion.isEmpty ? '' : 'v${info.currentVersion} → '}'
+      'v${target.version}（${target.name}）\n\n'
+      '【兼容范围】只在适配 $mc${ld.isEmpty ? '' : ' / $ld'} 的文件里更新；'
+      '远端没有适配版本会直接跳过，不会跨版本安装。\n\n'
+      '【风险】\n'
+      '· 有前置依赖的 mod（Fabric API、GeckoLib 等）可能需要一起升级，'
+      '否则启动会报缺依赖\n'
+      '· 大版本更新可能改动存档/配置文件格式，重要存档建议先备份\n'
+      '· 同名旧版会先移入 mods/.trash/ 回收站，出问题可还原\n'
+      '${retrans ? '\n【重译】该 mod 已汉化，更新后会自动重新汉化'
+          '（新版原版留 .disabled 备份）；需联网，词条多时要等几十秒' : ''}',
     );
     if (!ok) return;
-    await _doUpdateMod(m, info);
+    final err = await _doUpdateMod(m, info, retranslate: retrans);
+    if (err != null) {
+      widget.onWarn('更新失败：$err');
+    } else if (retrans) {
+      widget.onLog('已更新并重译：${m.fileName}');
+    }
     await _loadMods();
   }
 
   /// 执行单个 mod 的实际下载与旧版回收，不做确认、不刷新列表。
-  /// 返回 null = 成功（返回新版文件名），否则为错误信息。
+  /// 返回 null = 成功，否则为错误信息。
   /// 批量更新复用它，避免两条代码路径行为漂移。
-  Future<String?> _doUpdateMod(ModEntry m, ModUpdateInfo info) async {
-    if (!info.canUpdate || info.latest == null) {
+  ///
+  /// [retranslate] 为 true 时（已汉化的 mod）：先把旧汉化版移入回收站，
+  /// 下载新版原版后立刻重跑单文件汉化，再重载列表。
+  Future<String?> _doUpdateMod(
+    ModEntry m,
+    ModUpdateInfo info, {
+    bool retranslate = false,
+  }) async {
+    if (info.latest == null) {
       return '没有可用更新';
     }
-    if (info.status == ModUpdateStatus.localizedNeedRetranslate) {
-      return '已汉化，需重译（跳过以保护中文）';
+    if (!retranslate && !info.canUpdate) {
+      return '没有可用更新';
+    }
+    // 第二道兼容闸：检查结果可能因切换实例而过期，下载前再核对一次
+    // MC 版本与加载器。宁可报错也不把错版本的 jar 塞进 mods。
+    final inst = _instance;
+    final mc = inst?.mcVersion ?? '';
+    final ld = inst?.loader.toLowerCase() ?? '';
+    if (!isFileCompatible(info.latest!, gameVersion: mc, loader: ld)) {
+      return '目标版本 v${info.latest!.version} 不适配当前实例'
+          '（MC $mc${ld.isEmpty ? '' : ' / $ld'}），已阻止更新';
     }
     final target = m.path;
     final dir = File(target).parent.path;
@@ -334,16 +375,35 @@ extension _LauncherMods on LauncherTabState {
     final dst = '$dir${Platform.pathSeparator}$dstName';
     try {
       widget.onLog('正在下载 ${m.fileName} → ${info.latest!.version}…');
+      if (retranslate && File(target).existsSync()) {
+        // 必须先移走旧汉化版：同名的下载会直接覆盖它，中文成果就没了。
+        final trashed = trashMod(m);
+        widget.onLog('旧汉化版已移入回收站：$trashed');
+      }
       await downloadCenterFile(
         info.latest!,
         dir,
         manager: DownloadManager.instance,
       );
-      // 下载成功后旧版才移入回收站；文件名可能变化（新版文件名不同）。
-      if (File(target).existsSync() &&
+      // 普通更新：下载成功后旧版才移入回收站；文件名可能变化。
+      if (!retranslate &&
+          File(target).existsSync() &&
           File(target).path.toLowerCase() != dst.toLowerCase()) {
         final trashed = trashMod(m);
         widget.onLog('旧版已移入回收站：$trashed');
+      }
+      if (retranslate) {
+        final err = await _relocalizeUpdatedJar(dst);
+        if (err != null) {
+          if (mounted) {
+            setState(() {
+              _mods = _mods.where((x) => x.path != target).toList();
+              _modUpdateInfos = Map.of(_modUpdateInfos)..remove(target);
+            });
+          }
+          return '新版已下载为原版（$dstName），但重译失败：$err\n'
+              '可到「批量汉化」页单独汉化这个文件';
+        }
       }
       if (mounted) {
         setState(() {
@@ -357,47 +417,106 @@ extension _LauncherMods on LauncherTabState {
     }
   }
 
-  /// 批量更新：对选中的 mod 逐个下载，汉化 mod 一律跳过。
-  /// 结果汇总成一条日志，避免逐个弹确认打断流程。
+  /// 对刚下载的新版 jar 重跑单文件汉化（就地写回，原版留 .disabled 备份）。
+  ///
+  /// 顺序有讲究：**先**把新原版的 sha1 记进身份表，再汉化。否则下次检查更新
+  /// 拿到的是汉化后哈希，与 originalSha1 对不上，会把汉化版误判成「用户改过」。
+  /// 返回 null = 成功，否则为错误信息。
+  Future<String?> _relocalizeUpdatedJar(String jarPath) async {
+    if (!File(jarPath).existsSync()) return '新版文件不存在：$jarPath';
+    try {
+      widget.onLog('正在为新版重新汉化：${jarPath.split(Platform.pathSeparator).last}…');
+      final tablePath =
+          '${widget.cfg.dataDir}${Platform.pathSeparator}$kModsNameFileName';
+      try {
+        await captureModIdentitiesBeforeTranslation(
+          [jarPath],
+          tablePath: tablePath,
+        );
+      } catch (_) {
+        // 身份表锁定失败不阻断汉化本身，只是下次判「是否已汉化」会退化。
+      }
+      final engine = buildEngine(widget.cfg.backend, widget.cfg.engine);
+      final backend = engineToBackend(
+        engine,
+        widget.cfg.engine,
+        cache: TranslateCache(widget.cfg.cachePath),
+        useCache: widget.cfg.useCache,
+      );
+      final result = await localizeSingleJar(
+        jarPath,
+        backend: backend,
+        glossary: widget.cfg.effectiveGlossary,
+        mergeBackToGlossary: widget.cfg.mergeBack,
+        backupMode: widget.cfg.jarBackupMode,
+        inPlace: true,
+      );
+      if (result.mergedGlossary != null) {
+        final added = widget.cfg.mergeBackGlossary(result.mergedGlossary!);
+        if (added > 0) widget.cfg.persistGlossary();
+      }
+      widget.onLog('重译完成：${result.totalKeys} 条词目，'
+          '新译 ${result.translatedKeys} 条'
+          '${result.untranslated.isNotEmpty ? '，${result.untranslated.length} 条仍为原文' : ''}');
+      return null;
+    } catch (e) {
+      return '$e';
+    }
+  }
+
+  /// 批量更新：对传入的 mod 逐个下载，汉化 mod 更新后自动重译。
+  ///
+  /// 两个入口共用：多选工具条的「批量更新」传勾选项，「一键更新」传全部
+  /// 有更新的项。结果汇总成一条日志，避免逐个弹确认打断流程。
   Future<void> _batchUpdateMods(List<ModEntry> picked) async {
     final updatable = picked.where((m) {
       final info = _modUpdateInfos[m.path];
-      return info != null && info.canUpdate &&
-          info.status != ModUpdateStatus.localizedNeedRetranslate;
-    }).toList();
-    final skippedLocalized = picked.where((m) {
-      final info = _modUpdateInfos[m.path];
       return info != null &&
-          info.status == ModUpdateStatus.localizedNeedRetranslate;
-    }).length;
+          info.latest != null &&
+          (info.canUpdate || info.needsRetranslate || info.localized);
+    }).toList();
+    final retransCount =
+        updatable.where((m) => _modUpdateInfos[m.path]!.localized).length;
     if (updatable.isEmpty) {
-      widget.onWarn('选中的 mod 里没有可更新的普通 mod'
-          '${skippedLocalized > 0 ? '（$skippedLocalized 个已汉化，需重译）' : ''}');
+      widget.onWarn('没有可更新的 mod（选中的项都已是最新，或远端无适配版本）');
       return;
     }
+    final inst = _instance;
+    final mc = inst?.mcVersion ?? '';
+    final ld = inst?.loader.toLowerCase() ?? '';
     final ok = await _confirm(
-      '批量更新 Mod',
-      '将更新 ${updatable.length} 个 mod'
-      '${skippedLocalized > 0 ? '，跳过 $skippedLocalized 个已汉化 mod' : ''}。\n'
-      '文件名变化时旧版会移入 mods/.trash/（可找回），同名则直接覆盖。',
+      '更新 ${updatable.length} 个模组',
+      '${updatable.take(5).map((m) => '· ${m.fileName}').join('\n')}'
+      '${updatable.length > 5 ? '\n…共 ${updatable.length} 个' : ''}\n\n'
+      '【兼容范围】只在适配 $mc${ld.isEmpty ? '' : ' / $ld'} 的文件里更新，'
+      '远端没有适配版本会逐个跳过，不会跨版本安装。\n\n'
+      '【风险】\n'
+      '· 有前置依赖的 mod（Fabric API、GeckoLib 等）可能需要一起升级\n'
+      '· 大版本更新可能改动存档/配置格式，重要存档建议先备份\n'
+      '· 同名旧版会先移入回收站，出问题可逐个还原'
+      '${retransCount > 0 ? '\n· $retransCount 个已汉化，更新后会自动重新汉化（需联网）' : ''}',
     );
     if (!ok) return;
 
     var done = 0;
+    var retransDone = 0;
     final failures = <String>[];
     for (final m in updatable) {
       final info = _modUpdateInfos[m.path];
       if (info == null) continue;
-      final err = await _doUpdateMod(m, info);
+      final retrans = info.localized || info.needsRetranslate;
+      final err =
+          await _doUpdateMod(m, info, retranslate: retrans);
       if (err == null) {
         done++;
+        if (retrans) retransDone++;
       } else {
         failures.add('${m.fileName}: $err');
       }
     }
     await _loadMods();
     final msg = '批量更新完成：成功 $done / ${updatable.length}'
-        '${skippedLocalized > 0 ? '，跳过 $skippedLocalized 个已汉化' : ''}';
+        '${retransDone > 0 ? '（含重译 $retransDone 个）' : ''}';
     if (failures.isEmpty) {
       widget.onLog(msg);
     } else {

@@ -43,6 +43,9 @@ enum ModUpdateStatus {
   /// 没有身份信息（身份表无记录 / 无法反查项目）：无法检查。
   noIdentity,
 
+  /// 远端有版本，但没有适配当前 MC 版本 / 加载器的：跳过，绝不跨版本更新。
+  noCompatible,
+
   /// 检查过程出错（网络失败等），不影响其它 mod。
   error,
 }
@@ -61,6 +64,13 @@ class ModUpdateInfo {
   /// 面向用户的说明（为什么是这个状态 / 该怎么办）。
   final String note;
 
+  /// 该文件是否已被汉化（改写）。
+  ///
+  /// 判定口径与内部跳转一致：优先 originalSha1 与当前哈希比对；没有身份
+  /// 记录时退化为「存在 .disabled 伴生」的启发式。UI 用它决定更新按钮
+  /// 是「更新」还是「更新并重译」——更新后必须重跑一遍翻译才不会丢中文。
+  final bool localized;
+
   const ModUpdateInfo({
     required this.filePath,
     required this.fileName,
@@ -68,6 +78,7 @@ class ModUpdateInfo {
     this.currentVersion = '',
     this.latest,
     this.note = '',
+    this.localized = false,
   });
 
   bool get canUpdate => status == ModUpdateStatus.hasUpdate && latest != null;
@@ -81,6 +92,7 @@ class ModUpdateInfo {
         'currentVersion': currentVersion,
         'latestVersion': latest?.version ?? '',
         'note': note,
+        'localized': localized,
       };
 
   factory ModUpdateInfo.fromJson(Map<String, dynamic> j) => ModUpdateInfo(
@@ -92,6 +104,10 @@ class ModUpdateInfo {
         ),
         currentVersion: '${j['currentVersion'] ?? ''}',
         note: '${j['note'] ?? ''}',
+        // 旧缓存没有 localized 字段：localizedNeedRetranslate 状态本身就
+        // 意味着已汉化，据此兜底，否则升级后旧结果会显示成普通可更新。
+        localized: j['localized'] == true ||
+            j['status'] == ModUpdateStatus.localizedNeedRetranslate.name,
       );
 }
 
@@ -267,6 +283,7 @@ Future<ModUpdateInfo> _checkOne(
       fileName: m.fileName,
       status: ModUpdateStatus.noIdentity,
       currentVersion: m.modVersion,
+      localized: localized,
       note: localized
           ? '未锁定项目身份且疑似已汉化（存在 .disabled 备份），跳过更新'
           : '未锁定项目身份，无法检查更新（jar 内元数据也没反查到项目）',
@@ -285,21 +302,30 @@ Future<ModUpdateInfo> _checkOne(
         fileName: m.fileName,
         status: ModUpdateStatus.error,
         currentVersion: m.modVersion,
+        localized: localized,
         note: '远端未返回可用版本',
       );
     }
+    // 硬过滤：只接受同一 MC 版本 + 同一加载器的文件。
+    // 打分制（pickCenterFile 默认行为）在「远端只剩新版本」时会退而求其次，
+    // 把 1.21 的 jar 装进 1.20.1 的实例，结局是游戏启动即崩。这里宁可不更新。
     final latest = pickCenterFile(
       files,
       gameVersion: gameVersion,
       loader: loader,
+      requireCompatible: true,
     );
     if (latest == null) {
       return ModUpdateInfo(
         filePath: m.path,
         fileName: m.fileName,
-        status: ModUpdateStatus.error,
+        status: ModUpdateStatus.noCompatible,
         currentVersion: m.modVersion,
-        note: '版本列表为空',
+        localized: localized,
+        note: '远端 ${files.length} 个文件里没有适配 '
+            '${gameVersion.isEmpty ? '当前版本' : 'MC $gameVersion'}'
+            '${loader.isEmpty ? '' : ' / $loader'} 的，已跳过（不会跨版本更新）。'
+            '需要新版请手动核对后安装。',
       );
     }
 
@@ -319,6 +345,7 @@ Future<ModUpdateInfo> _checkOne(
         fileName: m.fileName,
         status: ModUpdateStatus.upToDate,
         currentVersion: m.modVersion,
+      localized: localized,
         latest: latest,
         note: '已是最新版本',
       );
@@ -331,6 +358,7 @@ Future<ModUpdateInfo> _checkOne(
         fileName: m.fileName,
         status: ModUpdateStatus.localizedNeedRetranslate,
         currentVersion: m.modVersion,
+      localized: localized,
         latest: latest,
         note: '检测到已汉化（文件已被改写）。直接更新会丢失中文，'
             '请下载新版原版后重新汉化，勿直接覆盖。',
@@ -342,6 +370,7 @@ Future<ModUpdateInfo> _checkOne(
       fileName: m.fileName,
       status: ModUpdateStatus.hasUpdate,
       currentVersion: m.modVersion,
+      localized: localized,
       latest: latest,
       note: '可更新到 ${latest.version}',
     );
@@ -351,6 +380,7 @@ Future<ModUpdateInfo> _checkOne(
       fileName: m.fileName,
       status: ModUpdateStatus.error,
       currentVersion: m.modVersion,
+      localized: localized,
       note: '检查失败：$e',
     );
   }

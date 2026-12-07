@@ -21,10 +21,13 @@ import 'core/modpack_share.dart';
 import 'core/modrinth_hash_lookup.dart' show lookupModrinthVersions;
 import 'core/modrinth_pack_export.dart';
 import 'core/one_click_flow.dart';
+import 'core/safe_fs.dart';
 import 'core/stats/stats.dart';
 import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/download_registry.dart' show DownloadItemStatus;
 import 'launcher/downloader.dart';
+import 'launcher/instance.dart'
+    show defaultWorkDirFor, isVersionsDirPath;
 import 'launcher/launcher_store.dart';
 import 'launcher/net_engine.dart' show DlSources, FileChecker, NetFile;
 import 'main.dart';
@@ -295,12 +298,43 @@ class _ModpackTabState extends State<ModpackTab> {
   @override
   void initState() {
     super.initState();
-    // 整合包默认安装到 MC 汉化启动器安装路径下；玩家可自行改成任意目录。
-    _mcDir = widget.cfg.modpackInstallRoot();
+    // 补依赖 / 导出都以「一台实例」为单位，默认落到当前实例；绝不取
+    // modpackInstallRoot()（= <.minecraft>/versions，那是放包根的父目录，
+    // 拿它当游戏根会把 assets/libraries/versions 写进 versions 里）。
+    _mcDir = _defaultWorkDir();
     _mcCtl.text = _mcDir;
     // 首次懒加载时若已带入路径，等首帧后再识别，避免 initState 里 setState。
     WidgetsBinding.instance
         .addPostFrameCallback((_) => _maybeAcceptPendingPack());
+  }
+
+  /// 「补依赖 / 导出」用的当前实例目录：启动器里有当前实例就用它，否则用
+  /// 游戏根（`<安装目录>/.minecraft`）。两者都是能直接读 `mods/` 的目录。
+  String _defaultWorkDir() {
+    try {
+      final store = LauncherStore.load(widget.cfg.dataDir);
+      return defaultWorkDirFor(
+        store.minecraftDir,
+        store.selectedVersion,
+        fallback: AppConfig.defaultMinecraftRoot(),
+      );
+    } catch (_) {
+      // 读启动器配置失败就退回游戏根，不影响本页其它功能。
+      return AppConfig.defaultMinecraftRoot();
+    }
+  }
+
+  /// 当前实例目录能不能用来补依赖 / 导出。
+  ///
+  /// 主要挡「`…/versions`」这种包根父目录：它既不是游戏根也不是实例，
+  /// 往里装原版会生成一批孤儿目录，往里读 mods 永远读空。
+  String _workDirProblem() {
+    if (_mcDir.trim().isEmpty) return '请先设置实例目录';
+    if (isVersionsDirPath(_mcDir)) {
+      return '「$_mcDir」是游戏根的 versions 目录（里面放的是各个整合包/版本），'
+          '不能当实例目录用。请改选 .minecraft 本身，或某个 versions/<实例>。';
+    }
+    return '';
   }
 
   @override
@@ -534,10 +568,10 @@ class _ModpackTabState extends State<ModpackTab> {
     _refreshResources();
   }
 
-  /// 恢复为默认安装路径（MC 汉化启动器安装路径/.minecraft/versions，可在设置页改）。
+  /// 恢复为默认实例目录（当前实例 → 游戏根，可在设置页改游戏目录）。
   void _useDefaultDir() {
     setState(() {
-      _mcDir = widget.cfg.modpackInstallRoot();
+      _mcDir = _defaultWorkDir();
       _mcCtl.text = _mcDir;
     });
     _refreshResources();
@@ -573,7 +607,12 @@ class _ModpackTabState extends State<ModpackTab> {
       return;
     }
     if (_mcDir.trim().isEmpty) {
-      widget.onWarn('请先设置整合包安装目录');
+      widget.onWarn('请先设置实例目录');
+      return;
+    }
+    final workProblem = _workDirProblem();
+    if (workProblem.isNotEmpty) {
+      widget.onWarn(workProblem);
       return;
     }
     final loaderKind = normalizeLoaderKind(info.loader);
@@ -1107,23 +1146,31 @@ class _ModpackTabState extends State<ModpackTab> {
     var freed = 0;
     var failed = 0;
     for (final t in targets) {
-      try {
-        t.dir.deleteSync(recursive: true);
-        freed += t.bytes;
-      } catch (_) {
+      // 删除要复查：安全软件的文档保护会让 deleteSync 静默成功但文件仍在，
+      // 不校验就会报「已释放 N GB」而磁盘毫无变化。
+      final outcome = deleteTreeVerified(t.dir.path);
+      if (outcome == DeleteOutcome.blocked) {
         failed++;
+      } else {
+        freed += t.bytes;
       }
     }
     widget.onLog(
       '解包缓存清理完成：删除 ${targets.length - failed} 个目录，'
       '释放约 ${formatBytes(freed)}'
-      '${failed > 0 ? '，$failed 个被占用未删' : ''}',
+      '${failed > 0 ? '，$failed 个被系统拦截未删（请关闭安全软件的文件保护后重试）' : ''}',
     );
     if (mounted) {
       setState(() {
         _status = '已清理解包缓存，释放约 ${formatBytes(freed)}'
-            '${failed > 0 ? '（$failed 个被占用）' : ''}';
+            '${failed > 0 ? '（$failed 个被系统拦截）' : ''}';
       });
+      if (failed > 0) {
+        widget.onWarn(
+          '有 $failed 个解包目录无法删除：删除请求被系统静默拦截，'
+          '通常是安全软件的文档保护所致。已改名隔离，重启后可手动清理。',
+        );
+      }
     }
   }
 
@@ -1236,7 +1283,13 @@ class _ModpackTabState extends State<ModpackTab> {
     if (p == null) return;
     try {
       final f = File(p);
-      if (f.existsSync()) f.deleteSync();
+      if (f.existsSync()) {
+        final outcome = deleteFileVerified(p);
+        if (outcome == DeleteOutcome.blocked) {
+          widget.onWarn('完整包删除被系统拦截（文件仍在）：$p');
+          return;
+        }
+      }
       widget.onLog('汉化成功，已清掉失败时留存的完整包：$p');
     } catch (e) {
       widget.onLog('完整包清理失败（可手动删除）：$p · $e');
@@ -1338,10 +1391,23 @@ class _ModpackTabState extends State<ModpackTab> {
         } else {
         root = workDir;
         // 重复汉化同一包时先清空旧产物，避免上次残留的 jar 混进来。
-        try {
-          final d = Directory(root);
-          if (d.existsSync()) d.deleteSync(recursive: true);
-        } catch (_) {}
+        // 清不掉就别继续：残留文件会被打进新包，必须让用户知道。
+        final cleared = deleteTreeVerified(root);
+        if (cleared == DeleteOutcome.blocked) {
+          widget.onWarn(
+            '上一轮的解包目录删不掉（删除被系统静默拦截）：$root\n'
+            '请关闭安全软件的文件保护，或手动删除该目录后重试。',
+          );
+          if (mounted) {
+            setState(() {
+              _pipelineFailed = true;
+              _pipelinePhase = PackPipelinePhase.unpack;
+              _pipelineDetail = '解包目录无法清理';
+              _status = '解包目录无法清理，已停止：$root';
+            });
+          }
+          return;
+        }
         // 解包放到后台 isolate：1~2 GB 完整包同步解压会卡死主线程，
         // 表现为点击后长时间无响应、按钮来不及禁用被重复点 → 白屏闪退。
         // isolate 无法实时回传逐文件进度，改为阶段式提示，完成后一次性刷新。
@@ -1393,10 +1459,10 @@ class _ModpackTabState extends State<ModpackTab> {
         widget.onLog('一键汉化自动补下：$parts');
       }
 
-      // ②-a 必要依赖（Minecraft + 加载器）：装进玩家选的整合包安装目录。
+      // ②-a 必要依赖（Minecraft + 加载器）：装进玩家选的实例/游戏目录。
       if (_mcDir.trim().isEmpty) {
-        // 未设安装目录时退回默认路径，保证一键流程不中断。
-        _mcDir = widget.cfg.modpackInstallRoot();
+        // 未设目录时退回当前实例/游戏根，保证一键流程不中断。
+        _mcDir = _defaultWorkDir();
         _mcCtl.text = _mcDir;
         _refreshResources();
       }
@@ -1685,6 +1751,11 @@ class _ModpackTabState extends State<ModpackTab> {
       widget.onWarn('请先在「分享与增量更新」里设置有效的实例目录');
       return;
     }
+    final problem = _workDirProblem();
+    if (problem.isNotEmpty) {
+      widget.onWarn(problem);
+      return;
+    }
     final out = await FilePicker.platform.saveFile(
       dialogTitle: '导出整合包分享文件',
       fileName: 'shared_modpack.mrpack',
@@ -1731,6 +1802,11 @@ class _ModpackTabState extends State<ModpackTab> {
   Future<void> _exportUpload() async {
     if (_mcDir.isEmpty || !Directory(_mcDir).existsSync()) {
       widget.onWarn('请先在「分享与增量更新」里设置有效的实例目录');
+      return;
+    }
+    final problem = _workDirProblem();
+    if (problem.isNotEmpty) {
+      widget.onWarn(problem);
       return;
     }
     final out = await FilePicker.platform.saveFile(

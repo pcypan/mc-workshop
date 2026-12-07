@@ -72,8 +72,37 @@ void main() {
       expect(results.first.status, ModUpdateStatus.localizedNeedRetranslate);
       expect(results.first.canUpdate, isFalse); // 关键：不可直接更新
       expect(results.first.needsRetranslate, isTrue);
+      // localized 是给 UI 用的独立标记：更新按钮据此改成「更新并重译」。
+      expect(results.first.localized, isTrue);
       expect(results.first.latest?.version, '2.0.0');
       expect(results.first.note, contains('丢失中文'));
+    });
+
+    test('localized 参与序列化；旧缓存缺字段时按状态兜底', () {
+      const info = ModUpdateInfo(
+        filePath: 'C:/mods/a.jar',
+        fileName: 'a.jar',
+        status: ModUpdateStatus.localizedNeedRetranslate,
+        localized: true,
+      );
+      final back = ModUpdateInfo.fromJson(info.toJson());
+      expect(back.localized, isTrue);
+
+      // 1.7.28 之前的缓存没有 localized 字段，只能看状态推断。
+      final legacy = ModUpdateInfo.fromJson(const {
+        'filePath': 'C:/mods/b.jar',
+        'fileName': 'b.jar',
+        'status': 'localizedNeedRetranslate',
+      });
+      expect(legacy.localized, isTrue);
+
+      // 普通可更新不该被误判成已汉化。
+      final plain = ModUpdateInfo.fromJson(const {
+        'filePath': 'C:/mods/c.jar',
+        'fileName': 'c.jar',
+        'status': 'hasUpdate',
+      });
+      expect(plain.localized, isFalse);
     });
 
     test('哈希一致（未被汉化）且远端更新 → 普通可更新', () async {
@@ -95,6 +124,74 @@ void main() {
 
       expect(results.first.status, ModUpdateStatus.hasUpdate);
       expect(results.first.canUpdate, isTrue);
+    });
+
+    test('远端只剩其它 MC 版本 → noCompatible，不给更新入口', () async {
+      final table = ModNameTable();
+      table.put('demo.jar', const ModNameRecord(
+        english: 'Demo',
+        projectId: 'demoProject',
+        originalSha1: 'same_hash',
+        source: kModNameSourceModrinth,
+      ));
+      expect(table.save(tablePath), isTrue);
+
+      // 远端只有 1.21.1 的文件，实例是 1.20.1：绝不能降级挑一个新版本装进去。
+      final onlyNewer = CenterFile(
+        name: 'demo-2.0.0.jar',
+        url: 'https://example.com/demo-2.0.0.jar',
+        size: 100,
+        sha1: 'sha-new',
+        version: '2.0.0',
+        releaseType: 'release',
+        gameVersions: const ['1.21.1'],
+        loaders: const ['forge'],
+      );
+      final results = await checkModUpdates(
+        [view(modVersion: '1.0.0')],
+        identityTablePath: tablePath,
+        gameVersion: '1.20.1',
+        loader: 'forge',
+        hashOf: (_) async => 'same_hash',
+        fetchFiles: fakeFetch([onlyNewer]),
+      );
+
+      expect(results.first.status, ModUpdateStatus.noCompatible);
+      expect(results.first.canUpdate, isFalse);
+      expect(results.first.note, contains('不会跨版本更新'));
+    });
+
+    test('同版本但加载器不符（fabric 文件 + forge 实例）→ noCompatible', () async {
+      final table = ModNameTable();
+      table.put('demo.jar', const ModNameRecord(
+        english: 'Demo',
+        projectId: 'demoProject',
+        originalSha1: 'same_hash',
+        source: kModNameSourceModrinth,
+      ));
+      expect(table.save(tablePath), isTrue);
+
+      final fabricOnly = CenterFile(
+        name: 'demo-2.0.0-fabric.jar',
+        url: 'https://example.com/demo-2.0.0-fabric.jar',
+        size: 100,
+        sha1: 'sha-f',
+        version: '2.0.0',
+        releaseType: 'release',
+        gameVersions: const ['1.20.1'],
+        loaders: const ['fabric'],
+      );
+      final results = await checkModUpdates(
+        [view(modVersion: '1.0.0')],
+        identityTablePath: tablePath,
+        gameVersion: '1.20.1',
+        loader: 'forge',
+        hashOf: (_) async => 'same_hash',
+        fetchFiles: fakeFetch([fabricOnly]),
+      );
+
+      expect(results.first.status, ModUpdateStatus.noCompatible);
+      expect(results.first.canUpdate, isFalse);
     });
 
     test('无身份记录 + .disabled 伴生 → 保守跳过（疑似汉化/禁用）', () async {

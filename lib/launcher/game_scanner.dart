@@ -92,6 +92,78 @@ bool isSelfContainedPackRoot(String root) {
   return false;
 }
 
+/// 版本管理列表的一行：要么是整合包分组标题，要么是一个具体版本条目。
+sealed class LibraryRow {
+  const LibraryRow();
+}
+
+/// 整合包分组标题：同一个包解出来的多个版本都挂在它下面。
+class PackGroupRow extends LibraryRow {
+  final String pack;
+  final int count;
+  const PackGroupRow(this.pack, this.count);
+}
+
+/// 一个版本条目。
+class EntryRow extends LibraryRow {
+  final GameScanEntry entry;
+  const EntryRow(this.entry);
+}
+
+/// 把平铺的版本条目录成「整合包分组 + 包内版本」的行序列。
+///
+/// 自包含整合包是「一棵游戏根里带 N 个版本」，按 PCL 口径每个版本各占一行；
+/// 平铺展示时看起来就像同一个包被装了好几遍。这里把同一个 [packLabel] 的
+/// 条目收拢到一条 [PackGroupRow] 下面，非包条目保持原有顺序。
+List<LibraryRow> groupLibraryRows(Iterable<GameScanEntry> entries) {
+  final list = entries.toList();
+  final out = <LibraryRow>[];
+  final seen = <String>{};
+  for (final e in list) {
+    final pack = e.packLabel;
+    if (pack.isEmpty) {
+      out.add(EntryRow(e));
+      continue;
+    }
+    if (!seen.add(pack)) continue;
+    final members = list.where((x) => x.packLabel == pack).toList();
+    out.add(PackGroupRow(pack, members.length));
+    out.addAll(members.map(EntryRow.new));
+  }
+  return out;
+}
+
+/// 按「已展开的整合包」过滤行序列，供侧栏折叠展示。
+///
+/// 规则：
+/// - 只有 1 个版本的包**不套标题**——那一条本身就是「一个包一行」，
+///   多套一层标题会让用户点两下才能启动；
+/// - 多版本的包默认折叠，只留 [PackGroupRow] 标题（带版本数）；
+/// - [expandedPacks] 里的包展开，标题 + 包内版本一起返回；
+/// - 非包条目（`packLabel` 为空）原样保留。
+List<LibraryRow> visibleLibraryRows(
+  List<LibraryRow> rows, {
+  Set<String> expandedPacks = const {},
+}) {
+  final out = <LibraryRow>[];
+  String? pack;
+  var count = 0;
+  for (final row in rows) {
+    if (row is PackGroupRow) {
+      pack = row.pack;
+      count = row.count;
+      if (count > 1) out.add(row);
+      continue;
+    }
+    final entry = (row as EntryRow).entry;
+    if (pack != null && count > 1 && !expandedPacks.contains(pack)) {
+      continue;
+    }
+    out.add(EntryRow(entry));
+  }
+  return out;
+}
+
 /// 游戏根对应的「实例展示目录名」。
 ///
 /// 常规 `.minecraft` 根返回空：版本文件夹名已经够区分。

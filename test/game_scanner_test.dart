@@ -338,4 +338,78 @@ void main() {
     ]);
     expect(sorted.map((x) => x.id).toList(), ['fav', 'mod', 'new', 'old']);
   });
+
+  group('groupLibraryRows', () {
+    GameScanEntry entry(String id, {String pack = ''}) => GameScanEntry(
+      key: 'r|$id',
+      root: 'r',
+      id: id,
+      displayName: id,
+      displayFolder: pack,
+      mcVersion: id,
+      loader: '',
+      modsCount: 0,
+      launchable: true,
+    );
+
+    test('同一整合包的版本收在一条分组标题下', () {
+      final rows = groupLibraryRows([
+        entry('1.20.1'),
+        entry('26.3'),
+        entry('Immersive Fight 4.1', pack: '沉浸战斗'),
+        entry('1.20.1-forge', pack: '沉浸战斗'),
+      ]);
+      // 2 个普通版本 + 1 条分组标题 + 2 个包内版本。
+      expect(rows.length, 5);
+      expect(rows[0], isA<EntryRow>());
+      expect(rows[1], isA<EntryRow>());
+      final g = rows[2];
+      expect(g, isA<PackGroupRow>());
+      expect((g as PackGroupRow).pack, '沉浸战斗');
+      expect(g.count, 2);
+      expect((rows[3] as EntryRow).entry.id, 'Immersive Fight 4.1');
+      expect((rows[4] as EntryRow).entry.id, '1.20.1-forge');
+    });
+
+    test('没有整合包标签时原样输出，顺序不变', () {
+      final rows = groupLibraryRows([entry('a'), entry('b')]);
+      expect(rows.every((r) => r is EntryRow), isTrue);
+      expect(rows.map((r) => (r as EntryRow).entry.id).toList(), ['a', 'b']);
+    });
+
+    test('多版本整合包默认折叠：只留一行标题，包内版本不出现', () {
+      final rows = groupLibraryRows([
+        entry('26.3'),
+        entry('Immersive Fight 4.1', pack: '沉浸战斗'),
+        entry('1.20.1-forge', pack: '沉浸战斗'),
+      ]);
+      final shown = visibleLibraryRows(rows);
+      // 1 条普通版本 + 1 条包标题。
+      expect(shown.length, 2);
+      expect((shown[0] as EntryRow).entry.id, '26.3');
+      expect(shown[1], isA<PackGroupRow>());
+      expect((shown[1] as PackGroupRow).count, 2);
+    });
+
+    test('展开后标题与包内版本一起出现，再收起又只剩标题', () {
+      final rows = groupLibraryRows([
+        entry('Immersive Fight 4.1', pack: '沉浸战斗'),
+        entry('1.20.1-forge', pack: '沉浸战斗'),
+      ]);
+      final open = visibleLibraryRows(rows, expandedPacks: {'沉浸战斗'});
+      expect(open.length, 3);
+      expect(open[0], isA<PackGroupRow>());
+      expect((open[1] as EntryRow).entry.id, 'Immersive Fight 4.1');
+      expect((open[2] as EntryRow).entry.id, '1.20.1-forge');
+      expect(visibleLibraryRows(rows).length, 1);
+    });
+
+    test('单版本整合包不套标题，直接就是那一条', () {
+      final rows = groupLibraryRows([entry('1.21.1-NeoForge_21.1.119', pack: '蛊真人')]);
+      final shown = visibleLibraryRows(rows);
+      expect(shown.length, 1);
+      expect(shown.single, isA<EntryRow>());
+      expect((shown.single as EntryRow).entry.id, '1.21.1-NeoForge_21.1.119');
+    });
+  });
 }

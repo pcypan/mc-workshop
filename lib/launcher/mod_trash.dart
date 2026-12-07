@@ -11,6 +11,8 @@ library;
 
 import 'dart:io';
 
+import '../core/safe_fs.dart';
+
 /// 回收站里的一条模组记录。
 class TrashEntry {
   /// 回收站内的绝对路径。
@@ -107,11 +109,14 @@ String restoreTrash(String modsDir, TrashEntry entry) {
   return dst;
 }
 
-/// 彻底删除一条回收站记录（不可恢复）。
-void deleteTrashEntry(TrashEntry entry) {
+/// 彻底删除一条回收站记录（不可恢复）。返回是否真的从磁盘消失。
+///
+/// 不能只调 `deleteSync()`：某些环境（安全软件的文档保护）会返回成功但
+/// 文件仍在，回收站会显示「已清空」却占用着几百 MB。删完必须复查。
+bool deleteTrashEntry(TrashEntry entry) {
   final f = File(entry.path);
-  if (!f.existsSync()) return;
-  f.deleteSync();
+  if (!f.existsSync()) return true;
+  return deleteFileVerified(entry.path) != DeleteOutcome.blocked;
 }
 
 /// 清空回收站。返回删除数量；有失败时抛异常。
@@ -121,8 +126,11 @@ int clearTrash(String modsDir) {
   final errors = <String>[];
   for (final e in entries) {
     try {
-      deleteTrashEntry(e);
-      removed++;
+      if (deleteTrashEntry(e)) {
+        removed++;
+      } else {
+        errors.add('${e.displayName}: 删除被系统拦截（文件仍在磁盘）');
+      }
     } catch (err) {
       errors.add('${e.displayName}: $err');
     }

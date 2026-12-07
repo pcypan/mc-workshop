@@ -7,6 +7,8 @@ library;
 import 'dart:io';
 import 'dart:isolate';
 
+import '../core/safe_fs.dart';
+
 /// 一个子目录的占用。
 class DirUsage {
   final String label;
@@ -209,26 +211,25 @@ List<CleanupItem> findCleanupTargets(String root, {DateTime? now}) {
   return out;
 }
 
-/// 执行清理。返回真正释放的字节数（删失败的不计入）。
-int cleanItems(List<CleanupItem> items) {
+/// 执行清理。返回**真正**释放的字节数（删失败的不计入）。
+///
+/// 必须后置校验：安全软件的文档保护会让 `deleteSync()` 静默成功而文件仍在，
+/// 直接用返回值累计体积就会报「释放 3 GB」而磁盘毫无变化。
+/// [blockedOut] 收集被拦截的路径，供 UI 如实提示。
+int cleanItems(List<CleanupItem> items, {List<String>? blockedOut}) {
   var freed = 0;
   for (final it in items) {
-    try {
-      if (it.isDirectory) {
-        final d = Directory(it.path);
-        if (d.existsSync()) {
-          d.deleteSync(recursive: true);
-          freed += it.bytes;
-        }
-      } else {
-        final f = File(it.path);
-        if (f.existsSync()) {
-          f.deleteSync();
-          freed += it.bytes;
-        }
-      }
-    } catch (_) {
-      // 被占用就跳过，下次再清。
+    final outcome = it.isDirectory
+        ? deleteTreeVerified(it.path)
+        : deleteFileVerified(it.path);
+    switch (outcome) {
+      case DeleteOutcome.deleted:
+        freed += it.bytes;
+      case DeleteOutcome.renamedAside:
+        // 改名隔离：原路径已干净、空间未必回收，按字节数不计入释放量。
+        blockedOut?.add('${it.path}（已改名隔离）');
+      case DeleteOutcome.blocked:
+        blockedOut?.add(it.path);
     }
   }
   return freed;

@@ -39,6 +39,61 @@ void main() {
     test('空列表返回 null', () {
       expect(pickCenterFile(const []), isNull);
     });
+
+    test('requireCompatible：只剩跨版本文件时返回 null，绝不降级挑选', () {
+      final files = [
+        f('1.21.1-release', 'release', ['1.21.1'], ['neoforge']),
+        f('1.21.1-fabric', 'release', ['1.21.1'], ['fabric']),
+      ];
+      // 宽松模式（资源下载页）仍会挑一个给用户看。
+      expect(
+        pickCenterFile(files,
+                gameVersion: '1.20.1', loader: 'forge')!
+            .version,
+        '1.21.1-release',
+      );
+      // 自动更新模式：没有 1.20.1/forge 的就不更新。
+      expect(
+        pickCenterFile(files,
+            gameVersion: '1.20.1',
+            loader: 'forge',
+            requireCompatible: true),
+        isNull,
+      );
+    });
+
+    test('requireCompatible：同版本但加载器不符也不选', () {
+      final files = [
+        f('forge-b', 'release', ['1.20.1'], ['forge']),
+        f('fabric-a', 'release', ['1.20.1'], ['fabric']),
+      ];
+      final got = pickCenterFile(files,
+          gameVersion: '1.20.1',
+          loader: 'forge',
+          requireCompatible: true);
+      expect(got?.version, 'forge-b');
+    });
+
+    test('isFileCompatible：主版本前缀互相放宽', () {
+      final f120 = f('x', 'release', ['1.20'], ['forge']);
+      expect(isFileCompatible(f120, gameVersion: '1.20.1'), isTrue);
+      final f1201 = f('y', 'release', ['1.20.1'], ['forge']);
+      expect(isFileCompatible(f1201, gameVersion: '1.20'), isTrue);
+      expect(isFileCompatible(f1201, gameVersion: '1.19.2'), isFalse);
+    });
+
+    test('isFileCompatible：quilt 实例接受 fabric 文件', () {
+      final fab = f('z', 'release', ['1.20.1'], ['fabric']);
+      expect(isFileCompatible(fab, loader: 'quilt'), isTrue);
+      // 反向不成立：fabric 实例不吃 quilt 专有文件。
+      final quilt = f('w', 'release', ['1.20.1'], ['quilt']);
+      expect(isFileCompatible(quilt, loader: 'fabric'), isFalse);
+    });
+
+    test('isFileCompatible：文件没标 loader 时不拦（无从判断）', () {
+      final bare = f('b', 'release', ['1.20.1'], []);
+      expect(isFileCompatible(bare, loader: 'forge'), isTrue);
+    });
   });
 
   group('结果行元数据提取', () {
