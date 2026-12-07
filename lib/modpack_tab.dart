@@ -23,6 +23,7 @@ import 'core/modrinth_pack_export.dart';
 import 'core/one_click_flow.dart';
 import 'core/safe_fs.dart';
 import 'core/stats/stats.dart';
+import 'launcher/channel_health.dart' show ChannelHealth;
 import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/download_registry.dart' show DownloadItemStatus;
 import 'launcher/downloader.dart';
@@ -857,9 +858,15 @@ class _ModpackTabState extends State<ModpackTab> {
         if (_includeOptionalMods) ...report.optionalMods,
       ];
       final tasks = <NetFile>[];
+      // 整批共享一个通道健康表：某条通道连续失败后，后续文件直接跳过它，
+      // 不再每个文件都把镜像和原址的超时各等一遍（300 个 Mod 会等于卡死）。
+      final health = ChannelHealth();
       var unresolved = 0;
       var resolved = 0;
       var rateLimited = 0;
+      // 连续「非限流」的解析失败（镜像 30 秒超时 / 官方 API 不通）。
+      // 429 有 Key 池轮换与止损，超时没有——这条计数补的就是那个缺口。
+      var resolveStall = 0;
       // 同一 Mod 只记一次失败，但把原因带上（限流 / 404 / 无下载地址）。
       final failedLabels = <String>{};
       // 本地已有 Mod：除了按文件名精确比对，还按「去掉加载器段」的身份键
@@ -906,6 +913,7 @@ class _ModpackTabState extends State<ModpackTab> {
             DlSources.mod(m.urls.first),
             out,
             checker: FileChecker(actualSize: m.size, hash: m.sha1),
+            health: health,
           ));
         } else if (m.needsResolve) {
           resolved++;
@@ -929,7 +937,12 @@ class _ModpackTabState extends State<ModpackTab> {
           );
           if (link == null) {
             unresolved++;
-            if (failReason.contains('429')) rateLimited++;
+            if (failReason.contains('429')) {
+              rateLimited++;
+              resolveStall = 0;
+            } else {
+              resolveStall++;
+            }
             if (failedLabels.add(m.label)) {
               var label = m.projectId > 0
                   ? '${m.label}（CF #${m.projectId}/${m.fileId}）'
@@ -950,14 +963,31 @@ class _ModpackTabState extends State<ModpackTab> {
                 _modFetchFailures.add('其余 $rest 个 Mod 因 CurseForge Key 限流未解析，稍后重跑即可');
               }
               widget.onWarn(cfApiKeyPool.total > 1
-                  ? 'CurseForge Key 池（${cfApiKeyPool.total} 枚）已全部限流，已提前停止解析。'
-                      '请稍等几分钟再重跑一键汉化。'
-                  : 'CurseForge 直链解析连续限流（HTTP 429），已提前停止解析。'
-                      '请稍等几分钟再重跑，或在设置页填多枚 Key 自动轮换。');
+                  ? 'CurseForge Key 池（${cfApiKeyPool.total} 枚）已全部限流，先停在已解析的部分。'
+                      '等 1–2 分钟重跑会从断点继续；填一枚自己的 Key 可立即恢复。'
+                  : 'CurseForge 直链解析连续限流（HTTP 429），先停在已解析的部分。'
+                      '等 1–2 分钟重跑会从断点继续；'
+                      '或在设置页填一枚自己的 Key 立即恢复。');
+              break;
+            }
+            // 通道级熔断：连续 3 个 Mod 都是「非限流」的解析失败（镜像与官方
+            // 都等满了超时），继续跑只是把后面每个 Mod 的 60 秒再重复一遍。
+            // 429 由上面的 Key 池止损负责，这里只管超时/不通。
+            if (resolveStall >= 3) {
+              final rest = needResolve - resolved;
+              if (rest > 0) {
+                _modFetchFailures.add(
+                    '其余 $rest 个 Mod 因 CurseForge 通道连续无响应未解析，稍后重跑即可');
+              }
+              widget.onWarn(
+                  'CurseForge 直链解析连续 3 次无响应（公益镜像与官方 API 均未返回），'
+                  '已提前停止解析，避免每个 Mod 都等满超时。'
+                  '稍后重跑会从断点继续。');
               break;
             }
             continue;
           }
+          resolveStall = 0;
           // 解析出的真实文件名可能与占位名不同，用真实名重建目标路径；
           // 包内已自带（含只差加载器段的命名变体）就直接跳过，不重复下载。
           final realOut = resolvePackModPath(rootDir, 'mods/${link.fileName}');
@@ -966,6 +996,7 @@ class _ModpackTabState extends State<ModpackTab> {
             DlSources.mod(link.url),
             realOut,
             checker: FileChecker(actualSize: link.size),
+            health: health,
           ));
         }
       }
@@ -981,6 +1012,23 @@ class _ModpackTabState extends State<ModpackTab> {
       }
 
       setState(() {
+        _modStage = '正在探测下载通道…';
+        _status = _modStage;
+      });
+      // 批次级探测：3 秒定下这一批走哪条路。探不出来的通道直接标记，
+      // 后面每个文件都不再把它的超时等一遍。
+      final probeUrls = <String>[];
+      final seenChannels = <String>{};
+      for (final f in tasks) {
+        final u = f.sources.isEmpty ? '' : f.sources.first;
+        if (u.isEmpty) continue;
+        if (seenChannels.add(ChannelHealth.channelOf(u))) probeUrls.add(u);
+      }
+      if (probeUrls.isNotEmpty) {
+        await health.probe(probeUrls, timeout: const Duration(seconds: 3));
+      }
+
+      setState(() {
         _modStage = '正在下载 ${tasks.length} 个 Mod…';
         _modProgress = needResolve > 0 ? 0.3 : 0;
         _status = _modStage;
@@ -992,14 +1040,19 @@ class _ModpackTabState extends State<ModpackTab> {
         tasks,
         onProgress: (p) {
           final downloadPart = p.total > 0 ? p.done / p.total : 0.0;
+          // 合并阶段报的是「分片 i/n」，不是字节，别拿它算百分比，
+          // 否则进度条会从 100% 掉回 0。
+          final stageText = p.stage == '合并'
+              ? p.message
+              : '下载 Mod ${p.done}/${p.total}'
+                  '${health.disabledChannels.isEmpty ? '' : ' · ${health.describe()}'}';
           // 补下阶段内部：Mod 下载占 0.6~1.0。
-          onPhaseProgress?.call(
-              0.6 + downloadPart * 0.4, '下载 Mod ${p.done}/${p.total}');
+          onPhaseProgress?.call(0.6 + downloadPart * 0.4, stageText);
           if (!mounted) return;
           setState(() {
             _modProgress = (needResolve > 0 ? 0.3 : 0) +
                 downloadPart * (needResolve > 0 ? 0.7 : 1);
-            _modStage = '下载 Mod ${p.done}/${p.total}';
+            _modStage = stageText;
             _status = _modStage;
           });
         },

@@ -16,6 +16,7 @@ import 'core/app_config.dart';
 import 'core/diagnostics/crash_logger.dart';
 import 'core/fs_probe.dart' show isWritableDir;
 import 'core/instance_guard.dart';
+import 'core/localized_marker.dart' show LocalizedLedger;
 import 'core/easytier_service.dart' show EasyTierController;
 import 'core/modpack_resources.dart' show configureCurseForgeApiKey;
 import 'core/glossary.dart' show kBuiltinEffectiveGlossaryCount;
@@ -217,6 +218,13 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
         : (await getApplicationSupportDirectory()).path;
     if (fixed.isNotEmpty) AppConfig.ensureDataDir(fixed);
     final cfg = AppConfig.loadFrom(dir);
+    // 汉化台账：让下载校验能 O(1) 认出「这个 jar 已被汉化」，
+    // 不再拿原版清单的哈希去判它。
+    try {
+      LocalizedLedger.init(dir);
+    } catch (_) {
+      // 台账只是加速与兜底，初始化失败不影响启动。
+    }
     // 首次启动时把四项默认路径写进配置，让设置页输入框直接显示默认目录，
     // 而不是一片空白。游戏中心填游戏根目录（其下仍按版本隔离），其余填安装
     // 路径下的固定子目录。只填空值，玩家改过的路径不动；失败也不影响启动。

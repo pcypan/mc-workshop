@@ -308,6 +308,7 @@ class DownloadManager {
             p.done,
             p.total,
             pieceDone: p.pieces,
+            stage: p.message,
           );
         },
         onFileDone: (j, skipped) {

@@ -5,6 +5,8 @@
 /// 就地看到逐文件进度，不必切页；同一批下载仍登记在下载管理页可回看。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../launcher/download_manager.dart';
@@ -53,6 +55,10 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
   /// 已展开逐文件列表的会话 id（只在 [DownloadSessionCards.collapseItems] 时生效）。
   final Set<String> _expanded = <String>{};
 
+  /// 每秒刷新一次，让「静止 N 秒」这类等待提示自己走起来；
+  /// 没有在途条目时不重建，避免空转。
+  Timer? _ticker;
+
   void _onChanged() {
     if (mounted) setState(() {});
   }
@@ -61,10 +67,18 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
   void initState() {
     super.initState();
     widget.registry.addListener(_onChanged);
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final hasRunning = widget.registry.sessions.any(
+        (s) => s.items.any((i) => i.status == DownloadItemStatus.running),
+      );
+      if (hasRunning) setState(() {});
+    });
   }
 
   @override
   void dispose() {
+    _ticker?.cancel();
     widget.registry.removeListener(_onChanged);
     super.dispose();
   }
@@ -318,9 +332,45 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
               style: TextStyle(fontSize: 9.5, color: c.muted),
             ),
           ),
+          const SizedBox(width: 4),
+          // 等待提示：超过 5 秒没有字节推进就显示「静止 Ns」，
+          // 让「换源/超时中」看得出来，而不是一条不动的进度条。
+          SizedBox(
+            width: 56,
+            child: Text(
+              _waitHint(item),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 9, color: c.muted),
+            ),
+          ),
         ],
       ),
     );
+  }
+
+  /// 行尾的等待/速度提示。
+  String _waitHint(DownloadItem item) {
+    if (item.status == DownloadItemStatus.running) {
+      final at = item.updatedAt;
+      if (at != null) {
+        final idle = DateTime.now().difference(at).inSeconds;
+        if (idle >= 5) return '静止 ${idle}s';
+      }
+      final bps = item.speedBps;
+      if (bps > 0) {
+        if (bps >= 1024 * 1024) {
+          return '${(bps / (1024 * 1024)).toStringAsFixed(1)}M/s';
+        }
+        return '${(bps / 1024).round()}K/s';
+      }
+      return item.stage.isEmpty ? '' : item.stage;
+    }
+    if (item.status == DownloadItemStatus.failed && item.error.isNotEmpty) {
+      final e = item.error;
+      return e.length > 8 ? '${e.substring(0, 8)}…' : e;
+    }
+    return '';
   }
 
   static String _fmtBytes(int bytes) {

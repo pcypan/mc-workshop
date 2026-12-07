@@ -10,11 +10,14 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/http_client.dart' show newHttpClient;
+import '../core/localized_marker.dart' show looksHandled;
+import 'channel_health.dart';
 
 const _ua = {
   'User-Agent':
@@ -71,8 +74,17 @@ class FileChecker {
     this.canUseExists = true,
   });
 
+  /// 超过此大小的文件把整文件哈希丢进 Isolate：读 900 MB 再算 SHA1
+  /// 在 UI isolate 上是几秒到几十秒的冻结，用户看到的就是「下载卡住、
+  /// 窗口未响应」。小文件起 isolate 的开销反而更大，走同步。
+  static const int isolateHashThreshold = 8 * 1024 * 1024;
+
   /// 校验本地文件是否可直接复用。返回 null 表示通过，否则给出原因。
-  String? verify(String path) {
+  ///
+  /// [isLocalized] 命中时直接放行：汉化产物与清单的哈希/大小必然不同，
+  /// 不能用原版规则判它。
+  String? verify(String path, {bool Function(String path)? isLocalized}) {
+    if (isLocalized?.call(path) == true) return null;
     final f = File(path);
     if (!f.existsSync()) return '不存在';
     final len = f.lengthSync();
@@ -92,6 +104,44 @@ class FileChecker {
       final got = _fileHashSync(f, h.length);
       if (got.toLowerCase() != h.toLowerCase()) return '哈希不符';
     }
+    return null;
+  }
+
+  /// [verify] 的异步版：大文件哈希移出主线程，其余判定完全一致。
+  Future<String?> verifyAsync(
+    String path, {
+    bool Function(String path)? isLocalized,
+  }) async {
+    if (isLocalized?.call(path) == true) return null;
+    final f = File(path);
+    if (!f.existsSync()) return '不存在';
+    final len = f.lengthSync();
+    if (len < minSize) return '过小（$len < $minSize）';
+    if (actualSize > 0 && len != actualSize) {
+      return '大小不符（$len != $actualSize）';
+    }
+    if (isJson) {
+      try {
+        jsonDecode(f.readAsStringSync());
+      } catch (_) {
+        return 'JSON 损坏';
+      }
+    }
+    final h = hash;
+    if (h == null || h.isEmpty) return null;
+    final hexLen = h.length;
+    final String got;
+    if (len >= isolateHashThreshold) {
+      got = await Isolate.run(() {
+        final bytes = File(path).readAsBytesSync();
+        return hexLen == 40
+            ? sha1.convert(bytes).toString()
+            : md5.convert(bytes).toString();
+      });
+    } else {
+      got = _fileHashSync(f, hexLen);
+    }
+    if (got.toLowerCase() != h.toLowerCase()) return '哈希不符';
     return null;
   }
 
@@ -202,19 +252,33 @@ class NetFile {
   final String localPath;
   final FileChecker checker;
 
+  /// 「这个路径是否已被汉化 / 原版已被禁用」的判定钩子。
+  ///
+  /// 命中时下载前校验直接放行：汉化会改写 jar，大小和 SHA1 必然与原版
+  /// 清单不符，按原版校验会把汉化删掉重下。下载完成后的校验**不**走这个
+  /// 钩子（那是刚落地的新文件，必须严格校验）。
+  final bool Function(String path) isLocalized;
+
   /// 超过此大小才分块（PCL：256 KB）。
   static const int pieceLimit = 256 * 1024;
 
   /// 单文件并发块数。
   static const int pieces = 4;
 
+  /// 批次级通道健康：某条通道连续失败后整批跳过，不再每个文件都等满超时。
+  /// 为 null 时行为与旧版完全一致（逐文件独立重试）。
+  final ChannelHealth? health;
+
   NetFile(
     List<String> urls,
     this.localPath, {
     FileChecker? checker,
     List<String> extraSources = const [],
+    bool Function(String path)? isLocalized,
+    this.health,
   })  : sources = [...urls, ...extraSources],
-        checker = checker ?? const FileChecker();
+        checker = checker ?? const FileChecker(),
+        isLocalized = isLocalized ?? looksHandled;
 
   @override
   String toString() => localPath.split(Platform.pathSeparator).last;
@@ -247,7 +311,9 @@ class NetFile {
           NetProgress(stage, done, total, msg, pieces: lastPieces),
         );
 
-    final why = checker.verify(localPath);
+    // 下载前先看本地是否已有可复用文件。汉化过的 jar 与清单哈希/大小
+    // 必然不同，这里必须豁免，否则会把汉化删掉重下。
+    final why = await checker.verifyAsync(localPath, isLocalized: isLocalized);
     if (why == null) {
       report('跳过', 1, 1, '已存在：$localPath');
       return false;
@@ -272,10 +338,17 @@ class NetFile {
     // （<=0）时 SpeedGuard 不会生效，避免误判未知大小的流式响应。
     final declaredSize = checker.actualSize > 0 ? checker.actualSize : -1;
     Object? lastError;
+    final health = this.health;
     for (var i = 0; i < srcs.length; i++) {
       if (cancel?.call() == true) throw const NetCancelled();
       final src = srcs[i];
       if (src.failed) continue;
+      // 该通道在这一批里已经连续失败到被禁用：直接跳过，不再等超时。
+      if (health?.isDisabled(src.url) == true) {
+        src.failed = true;
+        src.error = '本批次该通道已判定不可用';
+        continue;
+      }
       report(
         '下载',
         0,
@@ -302,9 +375,13 @@ class NetFile {
           slowGrace: slowGrace,
           slowMinBps: slowMinBps,
           slowGuardEnabled: slowGuardEnabled,
+          onMerge: (i, n) => report('合并', 0, 1, '合并分片 $i/$n'),
         );
-        final bad = checker.verify(localPath);
+        // 刚下载的新文件必须严格校验：这里**不**传 isLocalized。
+        // 同目录存在 _zh_cn.jar 时若也豁免，损坏的下载会被放行。
+        final bad = await checker.verifyAsync(localPath);
         if (bad != null) throw Exception('校验失败：$bad');
+        health?.ok(src.url);
         report('完成', 1, 1, '就绪：$localPath');
         return true;
       } catch (e) {
@@ -312,6 +389,7 @@ class NetFile {
         src.failed = true;
         src.error = e;
         lastError = e;
+        health?.fail(src.url, e);
         // BMCLAPI 镜像 403：通常是该节点被限流/封禁，后面的 bmclapi 源也大概率
         // 同样失败，直接熔断跳过，避免每个镜像白等一遍超时。
         if (isBmclapi403(src.url, e)) {
@@ -348,6 +426,7 @@ class NetFile {
     Duration slowGrace = slowSpeedGrace,
     int slowMinBps = slowSpeedMinBps,
     bool slowGuardEnabled = true,
+    void Function(int index, int total)? onMerge,
   }) async {
     final client = newHttpClient();
     try {
@@ -384,6 +463,7 @@ class NetFile {
           slowGrace: slowGrace,
           slowMinBps: slowMinBps,
           slowGuardEnabled: slowGuardEnabled,
+          onMerge: onMerge,
         );
       } else {
         await _singleDownload(
@@ -514,6 +594,8 @@ class NetFile {
     Duration slowGrace = slowSpeedGrace,
     int slowMinBps = slowSpeedMinBps,
     bool slowGuardEnabled = true,
+    /// 分片合并进度：大文件合并要串行写几十秒，不报进度就会被当成卡死。
+    void Function(int index, int total)? onMerge,
   }) async {
     // 超过 256 KB 才分块；按 64 KB 粒度决定块数，最多 [pieces] 块。
     final n = size < pieceLimit
@@ -611,9 +693,11 @@ class NetFile {
     final merged = File('$outPath.part');
     final sink = merged.openWrite();
     for (var i = 0; i < n; i++) {
+      onMerge?.call(i, n);
       await sink.addStream(File('$outPath.part$i').openRead());
     }
     await sink.close();
+    onMerge?.call(n, n);
     if (merged.lengthSync() != size) {
       throw Exception('合并后大小不符（${merged.lengthSync()} != $size）');
     }
@@ -764,6 +848,16 @@ class NetTask {
     var next = 0;
     final total = files.length;
     final bytes = List<int>.filled(total, 0);
+    // 小文件闸门：CurseForge 按 IP 限流，几百个小文件同时打过去必然 429。
+    // 小于 1 MB 的请求串行化到约 4 次/秒（250 ms 间隔），大文件不排队。
+    const int smallFileBytes = 1024 * 1024;
+    const Duration smallFileGap = Duration(milliseconds: 250);
+    Future<void> smallTail = Future<void>.value();
+    Future<void> smallFileGate() {
+      final prev = smallTail;
+      smallTail = prev.then((_) => Future<void>.delayed(smallFileGap));
+      return prev;
+    }
     // 优先用清单里的精确大小；未知时读已有文件大小作为进度基准，
     // 避免「跳过/完成」上报的 1 字节把聚合进度条拉回起点。
     final sizes = List<int>.generate(total, (i) {
@@ -793,6 +887,10 @@ class NetTask {
         if (i >= total) return;
         try {
           final f = files[i];
+          // 小文件先过闸门，避免瞬时并发把 CF 的 IP 限流打满。
+          final sizeHint =
+              f.checker.actualSize > 0 ? f.checker.actualSize : sizes[i];
+          if (sizeHint < smallFileBytes) await smallFileGate();
           final skipped = !(await f.download(
             onProgress: (p) {
               if (p.stage == '下载') {

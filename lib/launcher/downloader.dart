@@ -17,6 +17,7 @@ import 'java_runtime.dart'
     show JavaInfo, findJavaRuntimesInIsolate, recommendedJavaMajor;
 import 'launch_plan.dart' show kLaunchFeaturesForRepair;
 import 'net_engine.dart';
+import 'channel_health.dart';
 import 'version_meta.dart';
 
 /// 下载阶段（UI 直接显示 label）。
@@ -225,6 +226,8 @@ Future<void> fetchFile(
   Future<void> Function(int bytes)? throttle,
   int expectSize = 0,
   String? hash,
+  /// 批次级通道健康：同一批文件共享一个实例，某通道连续失败后整批跳过。
+  ChannelHealth? health,
 }) async {
   final file = NetFile(
     _sourceUrls(source, url),
@@ -234,6 +237,7 @@ Future<void> fetchFile(
       actualSize: expectSize,
       hash: hash,
     ),
+    health: health,
   );
   await file.download(
     onProgress: (p) => onBytes?.call(p.done, p.total),

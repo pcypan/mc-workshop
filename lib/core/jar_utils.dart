@@ -9,6 +9,7 @@ import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 
+import 'localized_marker.dart';
 import 'safe_fs.dart';
 
 /// Minecraft 语言文件固定位于 assets/`modid`/lang/ 目录下
@@ -195,6 +196,8 @@ String? backupJarOriginalOrThrow(String jarPath, JarBackupMode mode) {
   for (final item in inArchive.files) {
     final name = item.name;
     if (name == zhEntry) continue; // 跳过旧中文，稍后写入新内容
+    // 旧标记一并丢弃，避免同一个 jar 里出现两份指纹。
+    if (name == kLocalizedMarkerEntry) continue;
     final up = name.toUpperCase();
     if (signed &&
         up.startsWith('META-INF/') &&
@@ -210,8 +213,27 @@ String? backupJarOriginalOrThrow(String jarPath, JarBackupMode mode) {
     outArchive.addFile(f);
   }
   outArchive.addFile(ArchiveFile.bytes(zhEntry, zhBytes));
+  // 写入汉化指纹：让下载/校验链路知道这个 jar 已被改写，
+  // 不能再用原版清单的大小与 SHA1 去判定（否则会删掉汉化重下）。
+  addMarkerToArchive(
+    outArchive,
+    LocalizedMarker(
+      lang: zhEntry,
+      sourceName: File(jarPath).uri.pathSegments.last,
+      sourceSize: _safeFileLength(jarPath),
+      at: DateTime.now().toIso8601String(),
+    ),
+  );
   final outBytes = ZipEncoder().encode(outArchive);
   return (bytes: outBytes, signed: signed);
+}
+
+int _safeFileLength(String path) {
+  try {
+    return File(path).lengthSync();
+  } catch (_) {
+    return 0;
+  }
 }
 
 /// 重打包 jar：把中文语言文件写入并输出新 jar，保留其余条目原样。
@@ -255,7 +277,9 @@ JarRepackResult repackJar(
       throw BackupFailedException('$backupWarning；已中止写回，原版 jar 未改动');
     }
     File(outPath).writeAsBytesSync(outBytes);
-    return JarRepackResult(outPath, backupPath, signed);
+    final result = JarRepackResult(outPath, backupPath, signed);
+    _recordLedgerFor(result, langEntry, jarPath);
+    return result;
   }
   // 非就地模式输出独立文件，原文件不动，备份失败只回警告不阻断。
   File(outPath).writeAsBytesSync(outBytes);
@@ -264,8 +288,24 @@ JarRepackResult repackJar(
     backupMode ??
         (noBackup ? JarBackupMode.none : JarBackupMode.copyDisabled),
   );
-  return JarRepackResult(outPath, backupPath, signed,
+  final result = JarRepackResult(outPath, backupPath, signed,
       backupWarning: backupWarning);
+  _recordLedgerFor(result, langEntry, jarPath);
+  return result;
+}
+
+/// 把「这个路径已汉化」记进台账，让后续下载校验 O(1) 认出它，
+/// 不必每次打开 zip 找指纹。台账未初始化时静默跳过。
+void _recordLedgerFor(JarRepackResult result, String lang, String sourceJar) {
+  try {
+    LocalizedLedger.instance?.record(
+      result.outPath,
+      lang: lang,
+      sourceSize: _safeFileLength(sourceJar),
+    );
+  } catch (_) {
+    // 台账只是加速与兜底，失败不影响汉化产物本身。
+  }
 }
 
 /// repackJar 的 isolate 版本：整段解压+重压缩移出 UI isolate，
@@ -279,7 +319,7 @@ Future<JarRepackResult> repackJarAsync(
   JarBackupMode? backupMode,
   bool inPlace = false,
 }) async {
-  return Isolate.run(() {
+  final result = await Isolate.run(() {
     // 与 repackJar 完全一致：备份/签名/去签名/store 优化全保留
     final dir = outDir ?? File(jarPath).parent.path;
     final base = File(jarPath).uri.pathSegments.last;
@@ -317,6 +357,9 @@ Future<JarRepackResult> repackJarAsync(
     return JarRepackResult(outPath, backupPath, signed,
         backupWarning: backupWarning);
   });
+  // 台账在 UI isolate 写：Isolate.run 里的单例不共享，那里写等于没写。
+  _recordLedgerFor(result, langEntry, jarPath);
+  return result;
 }
 
 /// 重打包结果
