@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 汉化启动器 · 启动、下载、汉化、皮肤，一个窗口</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.7.27 起支持应用内检查更新与自动下载安装。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.7.34 起支持应用内检查更新与自动下载安装。">
 <meta name="theme-color" content="#F7F4EC">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 汉化启动器</span>
-      <span class="ver">v1.7.27</span>
+      <span class="ver">v1.7.34</span>
     </a>
     <nav aria-label="主导航">
       <a href="#chain">链路</a>
@@ -34,14 +34,14 @@
   <section class="hero">
     <div class="wrap">
       <div class="hero-copy">
-        <p class="edition">Windows 桌面工具 · 免费非商业 · 2026.12.06 更新</p>
+        <p class="edition">Windows 桌面工具 · 免费非商业 · 2026.12.07 更新</p>
         <h1>装游戏、下整合包、翻成中文，<br><span class="mark">全在你自己的电脑上</span></h1>
         <p class="lede">
           一个本地程序管完整条链路：扫描实例与 Java、按中文检索下载 Mod、把模组和任务书翻成中文、进游戏验证效果。
           翻译走你自己配的接口，文件改写只在本机完成。
         </p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.7.27</a>
+          <a class="btn btn-solid" href="#download">下载 v1.7.34</a>
           <a class="btn btn-line" href="#caps">看看能翻什么</a>
         </div>
         <dl class="facts">
@@ -55,7 +55,7 @@
       <figure class="shot">
         <img src="assets/screenshot-workbench-v1727.png"
              alt="MC 汉化启动器工作台界面：左侧分组导航，顶部内置词条 100,410、我的词条 144,093、后台任务 0、Java 环境四张统计卡，下方快速开始入口">
-        <span class="window-tag">v1.7.27</span>
+        <span class="window-tag">v1.7.34</span>
         <span class="pin" style="--x:11.4%;--y:13.8%">1</span>
         <span class="pin" style="--x:33.4%;--y:13.8%">2</span>
         <span class="pin" style="--x:2.5%;--y:48%">3</span>
@@ -175,29 +175,29 @@
     <div class="wrap">
       <div class="dl-card">
         <div class="dl-main">
-          <h2>下载 v1.7.27</h2>
+          <h2>下载 v1.7.34</h2>
           <p class="dl-sub">两个文件都在同一个夸克分享页里，按需选一个。</p>
           <ul class="file-list">
             <li>
               <span class="file-kind">安装版</span>
-              <code>MCWorkshop_Setup_v1.7.27.exe</code>
+              <code>MCWorkshop_Setup_v1.7.34.exe</code>
               <small>约 22.8 MB · 装到用户目录，带卸载项</small>
             </li>
             <li>
               <span class="file-kind">便携版</span>
-              <code>MC汉化启动器_便携版_v1.7.27.zip</code>
+              <code>MC汉化启动器_便携版_v1.7.34.zip</code>
               <small>解压即用，配置跟着文件夹走</small>
             </li>
           </ul>
           <div class="hash">
             <span>安装包 SHA256</span>
-            <code id="sha">dfbb2ee060fc51d5017d62d9db8328abcf7db596155fcd714f8e9a350f3f126c</code>
+            <code id="sha">5CEAD60F15E3715184012F3D9B23C761F12BC2866D93DE3EC10CD5F72142526F</code>
             <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
           </div>
         </div>
         <div class="dl-side">
           <a class="btn btn-solid wide" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘</a>
-          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.27" target="_blank" rel="noopener">GitHub Release 与校验值</a>
+          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.34" target="_blank" rel="noopener">GitHub Release 与校验值</a>
           <p class="dl-tip">装好后打开软件会自己检查更新，有新版本直接在应用里下载安装。</p>
         </div>
       </div>
@@ -223,16 +223,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.7.34 <span>2026-12-07</span></div>
+          <p>v1.7.34：汉化范围再扩一档——服务器插件（plugins/*.jar 里的 plugin.yml、消息文案）现在和模组手册、任务书、光影包、KubeJS/CraftTweaker 脚本一样，进了「一键汉化整包」流水线：扫到就翻、翻完写回并留 .disabled 备份，摘要里会显示「服务器插件 N 个」。整合包安装入口收成一处：游戏中心、汉化页、资源下载三个入口统一弹「安装整合包」窗口，资源下载页只管下载，不再自带一套安装逻辑。启动崩溃加固：启动时先自检 data/app.so 与版本标记是否成对，缺文件或被旧版残留占用会弹中文说明让人重装，不再静默闪退；安装向导结束默认不再自动拉起程序。本版同时合并了 1.7.28–1.7.33 的下载稳定性、整合包清单严格匹配与加载器识别改进。</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.7.27 <span>2026-12-06</span></div>
           <p>品牌更名为「MC 汉化启动器」，界面文案、导出文件名、窗口标题、崩溃诊断头、皮肤服务与局域网房间 motd 一并更新，功能与数据完全兼容，老用户升级无需迁移。安装目录改用纯英文（全新安装到 %LOCALAPPDATA%\MCWorkshop），安装向导遇到含中文、空格或特殊字符的路径会弹窗提醒，完成页也提示游戏实例与整合包尽量放纯英文路径。延续上一版的 CurseForge 汉化包清单裁剪修复，便携版包名同步更名。全量 2273 项测试通过。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.7.26 <span>2026-12-06</span></div>
           <p>修复一键汉化后的 CurseForge 格式整合包在第三方启动器里「汉化全丢」：此前重打包把 config / kubejs / tacz / customnpcs 摊在压缩包根目录，manifest.json 虽声明 overrides 目录但包里没有，PrismLauncher、CF 客户端、HMCL 只能从声明目录取文件，装出来只剩联网下载的原版 Mod。现在按官方规范把内容放进 overrides/，清单留包根；真实实例验证 6201 个文件全部落位，并补齐「打包 → 真实安装器安装 → 真实启动到主菜单」全链路验证。全量 2264 项测试通过。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.7.25 <span>2026-12-06</span></div>
-          <p>修复「打包成整合包」漏掉放在 mods/ 下的资源包：导出端只收 .jar，整合包常把资源包与光影以 .zip 直接放在 mods/ 下，导致产物比原实例少文件、接收方材质光影对不上。现在 .jar / .jar.disabled / .zip 一并收进包，并排除 .connector 转换缓存与 mods.zip 这类重复备份。DeceasedCraft_Beta 实测八个目录逐项比对完全一致。全量 2259 项测试通过。</p>
         </article>
       </div>
     </div>
@@ -260,7 +260,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 汉化启动器</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.7.27</p>
+    <p>免费非商业工具 · Windows x64 · v1.7.34</p>
   </div>
 </footer>
 
