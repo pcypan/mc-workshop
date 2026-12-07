@@ -40,6 +40,18 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.31',
+    date: '2026-12-07',
+    notes:
+        '安装整合包不再重下整套原版资源。'
+        '① 安装前自动扫盘找本机其它 .minecraft（PCL / HMCL 等），'
+        '并把启动器历史上打开过的游戏根纳入复用来源——只要里面有同版本痕迹，'
+        '就先把 libraries 与 assets 复制过来，只补客户端 jar 和加载器，'
+        '一次省掉 400–600 MB。'
+        '② 「游戏本体 / 加载器 / 整合包文件」外层进度改为跟随内层子阶段推进，'
+        '不再出现 0% 静止几分钟的假卡死。',
+  ),
+  ChangeEntry(
     version: '1.7.30',
     date: '2026-12-07',
     notes:

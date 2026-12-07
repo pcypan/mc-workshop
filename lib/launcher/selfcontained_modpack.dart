@@ -83,6 +83,37 @@ typedef StageReporter = void Function(
   String message,
 );
 
+/// 把内层子阶段（版本描述 / 客户端 / 依赖库 / 资源文件…）折算成外层阶段
+/// 的一条进度。
+///
+/// 以前外层「游戏本体」只在开始时报一次 0/1，真正进度全在内层条目上，
+/// 于是外层永远 0%、静止计时一路涨，看起来像卡死。这里按已出现的子阶段
+/// 取平均，外层进度条跟着动，内层明细仍然照常显示。
+class StageAggregator {
+  StageAggregator(this._emit, this.outer, {this.label = ''});
+
+  final void Function(String stage, int done, int total, String msg) _emit;
+  final String outer;
+  final String label;
+  final Map<String, double> _ratios = {};
+
+  /// 喂一个子阶段进度。[inner] 相同则覆盖，不同则增加分母。
+  void feed(String inner, int done, int total, String msg) {
+    _ratios[inner] = total > 0 ? (done / total).clamp(0.0, 1.0) : 0.0;
+    final avg = _ratios.isEmpty
+        ? 0.0
+        : _ratios.values.fold(0.0, (a, b) => a + b) / _ratios.length;
+    _emit(
+      outer,
+      (avg * 100).round().clamp(0, 100),
+      100,
+      label.isEmpty ? msg : '$label：$msg',
+    );
+  }
+
+  void complete(String msg) => _emit(outer, 100, 100, msg);
+}
+
 String _baseName(String p) =>
     p.split(RegExp(r'[\\/]')).last.replaceAll(r'\', '');
 
@@ -518,6 +549,34 @@ InstanceInfo? findSameMcInstance(List<String> roots, String mcVersion) {
   return null;
 }
 
+/// 找一个「带原版共享资源、且存在同 MC 版本痕迹」的游戏根，用于复制
+/// `libraries/` 与 `assets/`。
+///
+/// 与 [findSameMcInstance] 的区别是不要求该实例可启动：PCL / HMCL 的
+/// 完整包经常把资源索引塞进版本 json 的 libraries 里、`assets` 字段留空，
+/// 实例体检会判成不可启动，但它的 483 个库和 7878 个资源对象仍然能直接
+/// 搬过来，省掉 400–600 MB 重下。
+String? findSharedVanillaRoot(List<String> roots, String mcVersion) {
+  if (mcVersion.trim().isEmpty) return null;
+  final sep = Platform.pathSeparator;
+  for (final root in roots) {
+    if (root.trim().isEmpty) continue;
+    try {
+      if (!Directory(root).existsSync()) continue;
+      if (!Directory('$root${sep}assets').existsSync() &&
+          !Directory('$root${sep}libraries').existsSync()) {
+        continue;
+      }
+      for (final inst in scanInstances(root)) {
+        if (inst.mcVersion == mcVersion) return root;
+      }
+    } catch (_) {
+      // 单个根不可读不影响其它候选。
+    }
+  }
+  return null;
+}
+
 /// 只复制「与加载器无关」的原版共享资源：`libraries/`、`assets/` 与
 /// `versions/<mcVersion>/`（client.jar + 版本 json）。
 ///
@@ -784,8 +843,8 @@ Future<SelfContainedResult> installSelfContainedModpack(
   // 已下载文件靠 NetFile 的哈希/大小校验复用，重跑不会重复下 600MB。
   if (fetchOnly) {
     gameSource = GameRootSource.reused; // 仅表示「目标目录已有待装文件」
-    report('游戏本体', 0, 1, '仅补下模式：跳过游戏环境准备');
-    report('加载器', 0, 1, '仅补下模式：跳过加载器');
+    report('游戏本体', 1, 1, '仅补下模式：跳过游戏环境准备');
+    report('加载器', 1, 1, '仅补下模式：跳过加载器');
   }
 
   // ① 整合包自带游戏根 —— 优先解压使用。
@@ -850,15 +909,32 @@ Future<SelfContainedResult> installSelfContainedModpack(
     final sameMcVersions = sameMc == null
         ? -1
         : sameMc.dir.lastIndexOf('${sep}versions$sep');
-    if (sameMc != null && sameMcVersions > 0) {
-      final rootPath = sameMc.dir.substring(0, sameMcVersions);
-      report('游戏本体', 0, 1, '复用本机 ${sameMc.id} 的原版资源（库与资源文件）');
-      final copied = copySharedVanillaRoot(rootPath, target, req.mcVersion);
+    // 兜底：PCL / HMCL 的完整包常把资源索引写进版本 json 的 libraries 里，
+    // `assets` 字段却留空，实例体检会判「不可启动」，但它的 libraries 与
+    // assets 目录完全可以复用。这里不要求可启动，只看版本痕迹。
+    var sharedRoot = (sameMc != null && sameMcVersions > 0)
+        ? sameMc.dir.substring(0, sameMcVersions)
+        : null;
+    var sharedLabel = sameMc?.id ?? '';
+    if (sharedRoot == null) {
+      sharedRoot = findSharedVanillaRoot(searchRoots, req.mcVersion);
+      if (sharedRoot != null) sharedLabel = _baseName(sharedRoot);
+    }
+    // 外层「游戏本体」按内层子阶段取平均推进，避免外层一直 0% 像卡死。
+    final gameAgg = StageAggregator(report, '游戏本体');
+    if (sharedRoot != null) {
+      gameAgg.feed('复用原版资源', 0, 1, '复用 $sharedLabel 的库与资源文件');
+      final copied = copySharedVanillaRoot(sharedRoot, target, req.mcVersion);
       if (copied > 0) {
-        report('游戏本体', 1, 1, '已复用原版资源 $copied 个文件，无需重新下载');
+        gameAgg.feed(
+          '复用原版资源',
+          1,
+          1,
+          '已复用 $copied 个文件，只需补客户端与加载器',
+        );
       }
     }
-    report('游戏本体', 0, 1, '下载原版 ${req.mcVersion}');
+    gameAgg.feed('客户端', 0, 1, '下载原版 ${req.mcVersion}');
     final versions = await fetchVersionManifest(source, cancel: cancel);
     final rv = versions.firstWhere(
           (v) => v.id == req.mcVersion,
@@ -868,12 +944,17 @@ Future<SelfContainedResult> installSelfContainedModpack(
       target,
       rv,
       source,
-      onProgress: (p) => report(p.stage, p.done, p.total, p.message),
+      onProgress: (p) {
+        gameAgg.feed(p.stage, p.done, p.total, p.message);
+        report(p.stage, p.done, p.total, p.message);
+      },
       cancel: cancel,
     );
+    gameAgg.complete('原版 ${req.mcVersion} 就绪');
     final loader = _normalizeLoader(req.loader);
     if (loader == 'forge' || loader == 'neoforge') {
       report('加载器', 0, 1, '安装 ${loader.toUpperCase()} ${req.loaderVersion}');
+      final loaderAgg = StageAggregator(report, '加载器');
       await installForgeLike(
         target,
         mcVersion: req.mcVersion,
@@ -881,20 +962,29 @@ Future<SelfContainedResult> installSelfContainedModpack(
         javaPath: javaPath,
         neoForge: loader == 'neoforge',
         source: source,
-        onProgress: (p) => report(p.stage, p.done, p.total, p.message),
+        onProgress: (p) {
+          loaderAgg.feed(p.stage, p.done, p.total, p.message);
+          report(p.stage, p.done, p.total, p.message);
+        },
         cancel: cancel,
       );
+      loaderAgg.complete('${loader.toUpperCase()} 安装完成');
     } else if (loader == 'fabric' || loader == 'quilt') {
       report('加载器', 0, 1, '安装 ${loader.toUpperCase()}');
+      final loaderAgg = StageAggregator(report, '加载器');
       await installFabricLike(
         target,
         mcVersion: req.mcVersion,
         quilt: loader == 'quilt',
         loaderVersion: req.loaderVersion,
         source: source,
-        onProgress: (p) => report(p.stage, p.done, p.total, p.message),
+        onProgress: (p) {
+          loaderAgg.feed(p.stage, p.done, p.total, p.message);
+          report(p.stage, p.done, p.total, p.message);
+        },
         cancel: cancel,
       );
+      loaderAgg.complete('${loader.toUpperCase()} 安装完成');
     }
     if (loader == 'vanilla') {
       report('加载器', 1, 1, '原版无需加载器');
@@ -903,6 +993,8 @@ Future<SelfContainedResult> installSelfContainedModpack(
   }
 
   report('整合包文件', 0, 1, '安装 mods 与 overrides');
+  // 外层「整合包文件」同样跟随内层明细推进（下载 Mod / 解压 overrides…）。
+  final packAgg = StageAggregator(report, '整合包文件');
   // Mod 复用来源与汉化页保持一致：目标目录、本地游戏根，以及这个包的
   // 汉化工作目录（`modpack_work/<包名>`）。汉化时下好的 jar 直接复制，
   // 已汉化的 jar 也原样保留，不再按清单 hash 重下覆盖。
@@ -926,7 +1018,10 @@ Future<SelfContainedResult> installSelfContainedModpack(
           manager: DownloadManager.instance,
           versionRoots: [target, ...searchRoots],
           reuseModRoots: reuseRoots.toList(),
-          onProgress: onProgress,
+          onProgress: (p) {
+            packAgg.feed(p.stage, p.done, p.total, p.message);
+            report(p.stage, p.done, p.total, p.message);
+          },
           cancel: cancel,
           onFailures: onFailures,
           onMissing: onMissing,
@@ -936,6 +1031,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
           requireVersion: !fetchOnly,
         );
   report('整合包文件', 1, 1, '已安装 $count 个文件');
+  packAgg.complete('已安装 $count 个文件');
   report('完成', 1, 1, '已安装 $name → ${_baseName(target)}');
   return SelfContainedResult(
     fileCount: count,

@@ -15,6 +15,7 @@ import 'core/app_config.dart';
 import 'core/modpack_resources.dart' show CfLinkCache;
 import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/downloader.dart' show DownloadSource, DownloadTaskProgress;
+import 'launcher/game_root_discovery.dart';
 import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/mod_center.dart' show ModpackMissingFile;
@@ -355,7 +356,21 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         widget.cfg.modpackInstallRoot(),
         widget.store.minecraftDir,
         for (final e in widget.store.gameLibrary) e.root,
+        // 本启动器历史上打开过的 .minecraft（含 PCL / HMCL 迁移来的），
+        // 里面的 libraries / assets 可以直接复用。
+        ...GameRootDiscovery.rootsFromHistory(
+          widget.store.assetIndexCheckedAt.keys,
+        ),
       }..removeWhere((r) => r.trim().isEmpty);
+      // 再补上扫盘发现的其它启动器游戏根（如 E:\MC\.minecraft）。
+      // 命中同 MC 版本时只需补客户端与加载器，不再重下整套原版资源。
+      try {
+        roots.addAll(
+          await GameRootDiscovery.discover(dataDir: widget.cfg.dataDir),
+        );
+      } catch (_) {
+        // 扫盘失败不影响安装，继续按原有搜索根走。
+      }
       final javaPath = widget.store.javaPath.isNotEmpty
           ? widget.store.javaPath
           : (_pickJava()?.path ?? '');

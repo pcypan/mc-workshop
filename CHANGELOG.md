@@ -8,6 +8,16 @@
 
 - **覆盖安装清理旧品牌快捷方式**：`build_installer.iss` 新增 `[InstallDelete]`。此前更名后覆盖安装，Inno 沿用上次的开始菜单组名，旧的 `MC 模组工坊.lnk` 不会被移除，桌面和开始菜单会同时出现新旧两个入口。现在安装前删除本产品历史上用过的四个名字（桌面/开始菜单 × `MC 模组工坊`/`MC 模组汉化器`），不动用户自建快捷方式。验证方式：造测试 lnk → 静默覆盖安装 → 校验被删，通过。
 
+## v1.7.31（2026-12-07）
+
+- **安装整合包不再整套重下原版资源**：此前安装 CF 格式整合包（只带 `manifest.json` + `overrides/`）时，复用来源只有安装根、配置里的 `.minecraft` 与游戏库三处；这三处都没有同版本实例时就走「下载原版」，1.20.1 要重下 400–600 MB 的 libraries 与 assets。现在安装前会自动寻找本机其它游戏根：
+  - 从 `launcher.json` 的 `assetIndexCheckedAt` 还原历史打开过的 `.minecraft`（含 PCL 迁移来的库）；
+  - 新增 `launcher/game_root_discovery.dart`，扫盘发现固定盘两层内的 `.minecraft`（要求含 `versions/`，且带 `libraries/` 或 `assets/`），结果缓存 12 小时。
+  - 命中同 MC 版本痕迹时，用新增的 `findSharedVanillaRoot` 复制 `libraries/` 与 `assets/`，`installVanilla` 对已存在文件直接跳过，只需补客户端 jar 与加载器。实测本机 `E:\MC\.minecraft`（Fabric 1.20.1，483 个库 / 7878 个资源对象）可被正确识别并复用。
+- **外层阶段不再假卡死**：新增 `StageAggregator`，「游戏本体 / 加载器 / 整合包文件」三个外层阶段跟随内层子阶段（版本描述、客户端、依赖库、资源索引、资源文件、下载 Mod…）取平均推进，不会出现「0% · 静止 185s」这种外层条目永远不动的误报；内层明细照旧逐条展示。
+- **仅补下模式**的外层阶段改为直接完成，避免挂着 0%。
+- **测试**：新增 `test/stage_aggregator_test.dart`（5 项）与 `test/game_root_discovery_test.dart`（4 项）。
+
 ## v1.7.30（2026-12-07）
 
 - **下载卡住：从「每层等满超时」改成「批次级决策」**。此前每个文件都独立重走「镜像 → 官方 Key → CDN 原址」，通道整体不可用时 300 个 Mod 会依次把每个文件的 30 秒停滞 + 30 秒官方超时全部等完，表现为进度长时间不动。现在补下开始前先做 3 秒通道探测，整批锁定可用通道；同一条通道连续失败 3 次就整批禁用（`launcher/channel_health.dart`），后续文件直接跳过，不再白等。
