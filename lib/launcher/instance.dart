@@ -145,6 +145,11 @@ class InstanceInfo {
   final String id;
   final String dir; // `versions/<id>` 绝对路径
   final String jsonPath;
+  /// 该实例所属的游戏根（`libraries` / `assets` / `versions` 的父目录）。
+  ///
+  /// 标准实例就是 `.minecraft`；自包含整合包的实例是包根
+  /// （`<.minecraft>/versions/<包名>`）。为空时由 [gameRoot] 从 [dir] 推导。
+  final String root;
   final String mcVersion;
   final String loader; // vanilla / NeoForge / Forge / Fabric / Quilt / OptiFine
   final String loaderVersion;
@@ -164,6 +169,7 @@ class InstanceInfo {
     required this.id,
     required this.dir,
     required this.jsonPath,
+    this.root = '',
     required this.mcVersion,
     required this.loader,
     required this.loaderVersion,
@@ -179,6 +185,18 @@ class InstanceInfo {
     required this.lastModified,
     required this.isolatedMods,
   });
+
+  /// 实例所属游戏根：优先用扫描时记下的 [root]，否则从 [dir] 反推
+  /// （`<root>/versions/<id>` → `<root>`）。
+  ///
+  /// 启动组装参数、补全缺失文件、检查 assets 都必须认这个根：
+  /// 自包含整合包的 `libraries` / `assets` 在包根，不在 `.minecraft`。
+  String get gameRoot {
+    if (root.isNotEmpty) return root;
+    final sep = Platform.pathSeparator;
+    final i = dir.lastIndexOf('${sep}versions$sep');
+    return i > 0 ? dir.substring(0, i) : dir;
+  }
 
   /// 是否具备启动的最低条件（缺库交给「补全」处理）。
   bool get launchable => hasClientJar && hasAssetIndex && missingLibraries == 0;
@@ -319,23 +337,22 @@ List<InstanceInfo> scanInstances(
   final versionsDir = Directory('$minecraftDir${sep}versions');
   if (!versionsDir.existsSync()) return const [];
   final out = <InstanceInfo>[];
-  for (final e in versionsDir.listSync()) {
-    if (e is! Directory) continue;
-    final name = e.path.split(sep).last;
-    final jsonPath = '${e.path}$sep$name.json';
+  void addFrom(String root, Directory dir) {
+    final name = dir.path.split(sep).last;
+    final jsonPath = '${dir.path}$sep$name.json';
     final jf = File(jsonPath);
-    if (!jf.existsSync()) continue;
     try {
       out.add(
-        _inspectInstance(minecraftDir, e.path, name, jf, isolation: isolation),
+        _inspectInstance(root, dir.path, name, jf, isolation: isolation),
       );
     } catch (_) {
       // 单个实例 json 损坏不应让整个列表不可用。
       out.add(
         InstanceInfo(
           id: name,
-          dir: e.path,
+          dir: dir.path,
           jsonPath: jsonPath,
+          root: root,
           mcVersion: name,
           loader: 'unknown',
           loaderVersion: '',
@@ -352,6 +369,26 @@ List<InstanceInfo> scanInstances(
           isolatedMods: false,
         ),
       );
+    }
+  }
+
+  for (final e in versionsDir.listSync()) {
+    if (e is! Directory) continue;
+    final name = e.path.split(sep).last;
+    if (File('${e.path}$sep$name.json').existsSync()) {
+      addFrom(minecraftDir, e);
+      continue;
+    }
+    // 自包含整合包包根：目录本身不是版本（没有 `<包名>.json`），
+    // 但里面还有一层 `versions/<版本>/<版本>.json`。
+    // 不往下钻的话，装好的整合包在启动页「看不见」，玩家只能去 PCL 启动，
+    // 而 PCL 用的是它自己那份库/资源口径，跟我们装的对不上。
+    final inner = Directory('${e.path}${sep}versions');
+    if (!inner.existsSync()) continue;
+    for (final ie in inner.listSync()) {
+      if (ie is! Directory) continue;
+      final iid = ie.path.split(sep).last;
+      if (File('${ie.path}$sep$iid.json').existsSync()) addFrom(e.path, ie);
     }
   }
   out.sort((a, b) {
@@ -553,6 +590,7 @@ InstanceInfo _inspectInstance(
     id: id,
     dir: dir,
     jsonPath: jsonFile.path,
+    root: mcDir,
     mcVersion: mcVersion,
     loader: loader,
     loaderVersion: loaderVersion,

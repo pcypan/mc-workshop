@@ -498,20 +498,24 @@ List<GameScanEntry> _entriesFromRoot(
   final folder = displayFolderForRoot(root);
   final out = <GameScanEntry>[];
   for (final inst in all) {
+    // 实例可能不在本次扫描的根上：`<根>/versions/<包名>/versions/<id>` 这种
+    // 自包含包根里的版本，真正归属是包根，key/root 都要按包根记，
+    // 否则同一个版本会在列表里出现两份（父根一份、包根一份）。
+    final owner = inst.gameRoot.trim().isEmpty ? root : inst.gameRoot;
     out.add(
       GameScanEntry(
-        key: gameKey(root, inst.id),
-        root: root,
+        key: gameKey(owner, inst.id),
+        root: owner,
         id: inst.id,
         displayName: inst.displayName,
-        displayFolder: folder,
+        displayFolder: owner == root ? folder : displayFolderForRoot(owner),
         mcVersion: inst.mcVersion,
         loader: inst.loader,
         modsCount: inst.modsEnabled,
         isolated: inst.isolatedMods,
         launchable: inst.launchable,
         hidden: File(
-          '$root${Platform.pathSeparator}versions${Platform.pathSeparator}'
+          '$owner${Platform.pathSeparator}versions${Platform.pathSeparator}'
           '${inst.id}${Platform.pathSeparator}.pclignore',
         ).existsSync(),
       ),

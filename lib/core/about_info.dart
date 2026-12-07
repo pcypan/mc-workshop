@@ -40,6 +40,18 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.32',
+    date: '2026-12-07',
+    notes:
+        '整合包安装与启动严格按清单来。'
+        '① 加载器版本以 manifest.json 为准（如 forge-47.4.0），'
+        '不再因为目标目录里有个旧的原版版本就跳过，也不再在补装时取最新版；'
+        '② 资源文件下载失败先重试一轮，仍失败超过 1% 就明确报安装失败，'
+        '不再「只下了一小半却显示装好了」；'
+        '③ 包根里的版本现在能直接在本启动器启动，'
+        '库、资源、模组目录都按包根算，不再指向空的 .minecraft。',
+  ),
+  ChangeEntry(
     version: '1.7.31',
     date: '2026-12-07',
     notes:

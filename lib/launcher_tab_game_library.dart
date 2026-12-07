@@ -308,16 +308,21 @@ extension _LauncherGameLibrary on LauncherTabState {
     final insts = _instances;
     var changed = false;
     for (final inst in insts) {
-      final key = gameKey(root, inst.id);
+      // 实例可能属于嵌套的包根（`<根>/versions/<包名>/versions/<id>`）：
+      // key/root/副标签都按实例真实根记，否则同一个版本会在列表里出现两份
+      // （父根一份、包根一份），点哪份对应的 libraries 还都不一样。
+      final owner = inst.gameRoot.trim().isEmpty ? root : inst.gameRoot;
+      final folder = owner == root ? displayFolderForRoot(root) : displayFolderForRoot(owner);
+      final key = gameKey(owner, inst.id);
       final idx = lib.indexWhere((e) => e.key == key);
       if (idx < 0) {
         lib.add(
           GameScanEntry(
             key: key,
-            root: root,
+            root: owner,
             id: inst.id,
             displayName: inst.displayName,
-            displayFolder: displayFolderForRoot(root),
+            displayFolder: folder,
             mcVersion: inst.mcVersion,
             loader: inst.loader,
             modsCount: inst.modsEnabled,
@@ -454,7 +459,7 @@ extension _LauncherGameLibrary on LauncherTabState {
       return;
     }
     final dir = modsDirFor(
-        _store.minecraftDir, inst,
+        inst.gameRoot, inst,
         isolation: _store.isolationFor(inst.id),
       );
     final dirToScan = Directory(dir).existsSync() ? dir : '';

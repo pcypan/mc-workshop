@@ -18,6 +18,7 @@ import 'java_runtime.dart'
 import 'launch_plan.dart' show kLaunchFeaturesForRepair;
 import 'net_engine.dart';
 import 'channel_health.dart';
+import 'byte_token_bucket.dart';
 import 'version_meta.dart';
 
 /// 下载阶段（UI 直接显示 label）。
@@ -520,44 +521,89 @@ Future<void> installVanilla(
   final objectsDir = '$mcDir${sep}assets${sep}objects';
   var done = 0;
   var skipped = 0;
-  final errors = await runPool(
-    entries,
-    (it) async {
-      final (hash, _, size) = it;
-      final sub = hash.substring(0, 2);
-      final out = '$objectsDir$sep$sub$sep$hash';
-      if (File(out).existsSync()) {
-        final len = File(out).lengthSync();
-        if (size <= 0 || len == size) {
-          done++;
-          skipped++;
-          return;
-        }
+  // 同一批共享通道健康：某源连续失败后改用其它源，而不是拿同一条死链路
+  // 把 3600 个对象挨个撞一遍；限速令牌也接上，避免绕开全局限速。
+  final health = ChannelHealth();
+  Future<void> downloadOne((String, String, int) it) async {
+    final (hash, _, size) = it;
+    final sub = hash.substring(0, 2);
+    final out = '$objectsDir$sep$sub$sep$hash';
+    if (File(out).existsSync()) {
+      final len = File(out).lengthSync();
+      if (size <= 0 || len == size) {
+        done++;
+        skipped++;
+        return;
       }
-      await fetchFile(
-        source,
-        'https://resources.download.minecraft.net/$sub/$hash',
-        out,
-        expectSize: size,
-        // 资源索引里的 hash 就是文件内容 SHA1（路径也是由它拼出来的），
-        // 必须传入校验；否则镜像返回错误内容会静默写进 objects 缓存。
-        hash: hash,
+    }
+    await fetchFile(
+      source,
+      'https://resources.download.minecraft.net/$sub/$hash',
+      out,
+      expectSize: size,
+      // 资源索引里的 hash 就是文件内容 SHA1（路径也是由它拼出来的），
+      // 必须传入校验；否则镜像返回错误内容会静默写进 objects 缓存。
+      hash: hash,
+      cancel: cancel,
+      health: health,
+      throttle: DownloadLimiter.instance.take,
+    );
+    done++;
+    if (done % 20 == 0) {
+      report('资源文件', done, entries.length, '已下载 $done/${entries.length}');
+    }
+  }
+
+  final failed = <(String, String, int)>[];
+  Future<void> runBatch(List<(String, String, int)> batch, int conc) =>
+      runPool(
+        batch,
+        (it) async {
+          try {
+            await downloadOne(it);
+          } catch (_) {
+            failed.add(it);
+          }
+        },
+        concurrency: conc,
         cancel: cancel,
-      );
-      done++;
-      if (done % 20 == 0) {
-        report('资源文件', done, entries.length, '已下载 $done/${entries.length}');
-      }
-    },
-    concurrency: 10,
-    cancel: cancel,
-  );
-  report(
-    '资源文件',
-    done,
-    entries.length,
-    '资源就绪：$done/${entries.length}（已有 $skipped）${errors.isEmpty ? '' : '，${errors.length} 个失败'}',
-  );
+      ).then((_) {});
+
+  await runBatch(entries, 10);
+  // 失败重试一轮：网络抖动、限流、镜像 5xx 都会让单个对象失败，
+  // 单次尝试就放弃正是以前「只下到 186/3637 却报成功」的原因。
+  if (failed.isNotEmpty && cancel?.call() != true) {
+    report(
+      '资源文件',
+      done,
+      entries.length,
+      '${failed.length} 个失败，重试一轮（并发降到 4）',
+    );
+    final retry = List<(String, String, int)>.of(failed);
+    failed.clear();
+    await runBatch(retry, 4);
+  }
+
+  if (failed.isNotEmpty) {
+    final msg =
+        '资源文件缺失 ${failed.length}/${entries.length} 个（重试后仍失败）';
+    report('资源文件', done, entries.length, msg);
+    // 缺资源不是「小瑕疵」：启动时会退回默认皮肤/字体、部分方块显示紫黑，
+    // 严重时直接在初始化阶段崩。以前这里只打一行日志就正常返回，
+    // 上层以为装好了，玩家点启动才发现打不开。失败率超过 1%（且 >5 个）
+    // 就直接判安装失败，把选择权留给玩家，而不是假装成功。
+    final threshold = entries.length * 0.01;
+    if (failed.length > 5 && failed.length > threshold) {
+      throw Exception('$msg：请检查网络或改用镜像后重试安装');
+    }
+  } else {
+    report(
+      '资源文件',
+      done,
+      entries.length,
+      '资源就绪：$done/${entries.length}（已有 $skipped）',
+    );
+  }
 }
 
 /// Fabric / Quilt 安装：拉 meta 的 profile json，落成独立版本的 version json。

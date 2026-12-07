@@ -258,7 +258,7 @@ extension _LauncherLaunching on LauncherTabState {
       setState(() => _prepMsg = '构建启动命令…');
       // 版本隔离决定 game_directory：隔离时游戏读写版本目录（PCL 同款）。
       final isolation = _store.isolationFor(inst.id);
-      final gameDir = gameDirectoryFor(_store.minecraftDir, inst, isolation);
+      final gameDir = gameDirectoryFor(inst.gameRoot, inst, isolation);
 
       // 离线皮肤准备：按角色性别决定生效皮肤（男 Steve / 女 Alex）。
       String skinJarPath = '';
@@ -391,7 +391,7 @@ extension _LauncherLaunching on LauncherTabState {
       // 注意：根因「游戏目录选错导致补到空壳目录」已在 _bootstrap 修复，
       // 正常不会误报；这里只是兜底提示。
       var plan = buildLaunchPlan(
-        _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
+        _store.toSettings(inst.id, java.path, gameDirectory: gameDir, rootDir: inst.gameRoot, javaMajor: java.major,
             skinJarPath: skinJarPath, skinApiRoot: skinApiRoot,
             launcherVersion: kAppVersionShort,
             msaSession: msaSession),
@@ -399,15 +399,15 @@ extension _LauncherLaunching on LauncherTabState {
       if (plan.missingFiles.isNotEmpty) {
         final choice = await _confirmFilesMissing(
           plan.missingFiles,
-          _store.minecraftDir,
+          inst.gameRoot,
         );
         if (choice == _FilesMissingChoice.cancel) return;
         if (choice == _FilesMissingChoice.download) {
           setState(() => _prepMsg = '补全缺失文件…');
           final session = await DownloadManager.instance.repair(
-            mcDir: _store.minecraftDir,
+            mcDir: inst.gameRoot,
             versionId: inst.id,
-            files: collectMissingLaunchFiles(_store.minecraftDir, inst.id),
+            files: collectMissingLaunchFiles(inst.gameRoot, inst.id),
             source: DownloadSource(
               useMirror: _store.downloadMirror == 'bmclapi',
             ),
@@ -420,7 +420,7 @@ extension _LauncherLaunching on LauncherTabState {
               .map((e) => '${e.label}: ${e.error}')
               .toList();
           plan = buildLaunchPlan(
-            _store.toSettings(inst.id, java.path, gameDirectory: gameDir, javaMajor: java.major,
+            _store.toSettings(inst.id, java.path, gameDirectory: gameDir, rootDir: inst.gameRoot, javaMajor: java.major,
                 skinJarPath: skinJarPath, skinApiRoot: skinApiRoot,
                 launcherVersion: kAppVersionShort,
                 msaSession: msaSession),
@@ -549,7 +549,7 @@ extension _LauncherLaunching on LauncherTabState {
         return;
       }
       final isolation = _store.isolationFor(inst.id);
-      final gameDir = gameDirectoryFor(_store.minecraftDir, inst, isolation);
+      final gameDir = gameDirectoryFor(inst.gameRoot, inst, isolation);
       final sessionId = _sessions.nextId(inst.id);
       final tag = sessionId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
       // 多开沿用同一个账号身份，否则新会话会退回离线 uuid、变成另一个玩家。
@@ -565,6 +565,7 @@ extension _LauncherLaunching on LauncherTabState {
           inst.id,
           java.path,
           gameDirectory: gameDir,
+          rootDir: inst.gameRoot,
           javaMajor: java.major,
           nativesTag: tag,
           launcherVersion: kAppVersionShort,
@@ -675,6 +676,21 @@ extension _LauncherLaunching on LauncherTabState {
     }
   }
 
+  /// 加载器类别是否与清单里写的一致（清单存的是 `forge`/`neoforge`/…）。
+  bool _sameLoaderKind(ModLoaderKind kind, String loader) {
+    final l = loader.trim().toLowerCase();
+    switch (kind) {
+      case ModLoaderKind.forge:
+        return l.contains('forge') && !l.contains('neo');
+      case ModLoaderKind.neoForge:
+        return l.contains('neo');
+      case ModLoaderKind.fabric:
+        return l.contains('fabric');
+      case ModLoaderKind.quilt:
+        return l.contains('quilt');
+    }
+  }
+
   /// 切换当前选中的游戏版本并落盘。
   ///
   /// 安装加载器后立即调用：新版本才是带加载器的那个实例，
@@ -698,22 +714,37 @@ extension _LauncherLaunching on LauncherTabState {
       }
 
       setState(() => _prepMsg = '下载 ${suggestion.label} 加载器…');
+      // 装到实例自己所属的游戏根：自包含整合包的 libraries/versions 在包根，
+      // 装进 `.minecraft` 只会得到一份「包根里仍没有加载器」的死版本。
+      final root = inst.gameRoot;
       late final String newId;
       if (suggestion.kind == ModLoaderKind.fabric ||
           suggestion.kind == ModLoaderKind.quilt) {
         newId = await installFabricLike(
-          _store.minecraftDir,
+          root,
           mcVersion: inst.mcVersion,
           quilt: suggestion.kind == ModLoaderKind.quilt,
           source: source,
           onProgress: progress,
         );
       } else {
-        final version = await resolveLoaderVersion(
-          suggestion.kind,
-          inst.mcVersion,
-        );
-        if (version == null) {
+        // 整合包清单里写明了加载器版本（如 forge-47.4.0）就严格按清单装，
+        // 绝不取该 MC 版本的最新 Forge：最新版与本包 Mod 不配套，
+        // 装完往往连主类都进不去。
+        final packReq = readPackRequirementFile(root);
+        var version = '';
+        if (packReq != null &&
+            packReq.mcVersion == inst.mcVersion &&
+            _sameLoaderKind(suggestion.kind, packReq.loader)) {
+          version = packReq.loaderVersion.trim();
+          if (version.isNotEmpty) {
+            widget.onLog('按整合包清单安装 ${packReq.loader} $version');
+          }
+        }
+        if (version.isEmpty) {
+          version = await resolveLoaderVersion(suggestion.kind, inst.mcVersion) ?? '';
+        }
+        if (version.isEmpty) {
           tracker.fail('未找到适配 Minecraft ${inst.mcVersion} 的版本');
           widget.onWarn(
             '没能自动找到适配 Minecraft ${inst.mcVersion} 的 ${suggestion.label} 版本，'
@@ -723,7 +754,7 @@ extension _LauncherLaunching on LauncherTabState {
           return false;
         }
         newId = await installForgeLike(
-          _store.minecraftDir,
+          root,
           mcVersion: inst.mcVersion,
           loaderVersion: version,
           javaPath: java.path,
@@ -737,14 +768,14 @@ extension _LauncherLaunching on LauncherTabState {
       await selectVersion(newId);
       widget.onLog('已安装 ${suggestion.label} 加载器：$newId，并切换到该版本');
       final oldModsDir = modsDirFor(
-        _store.minecraftDir, inst,
+        root, inst,
         isolation: _store.isolationFor(inst.id),
       );
       final newInst = _instances.where((e) => e.id == newId).firstOrNull;
       final newModsDir = newInst == null
           ? ''
           : modsDirFor(
-              _store.minecraftDir, newInst,
+              root, newInst,
               isolation: _store.isolationFor(newId),
             );
       if (newModsDir.isNotEmpty && newModsDir != oldModsDir) {

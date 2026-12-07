@@ -630,6 +630,82 @@ String _normalizeLoader(String loader) {
   return l;
 }
 
+/// 目标目录里是否已有「MC 版本 + 加载器 + 加载器版本」都与清单一致的实例。
+///
+/// 整合包安装的复用判定必须走这一条：只看「有实例」会让上一次失败留下的
+/// 原版 1.20.1 冒充「环境已就绪」，于是清单要求的 Forge 被静默跳过，
+/// 玩家点启动才看到「缺加载器」，再被一键补装成另一个版本。
+bool hasManifestLoader(String root, PackRequirement req) {
+  final want = _normalizeLoader(req.loader);
+  final wantVer = req.loaderVersion.trim();
+  for (final e in scanInstances(root)) {
+    if (!e.launchable) continue;
+    if (req.mcVersion.isNotEmpty && e.mcVersion != req.mcVersion) continue;
+    if (_normalizeLoader(e.loader) != want) continue;
+    if (want != 'vanilla' && wantVer.isNotEmpty) {
+      // Forge/NeoForge 的库坐标是 `net.minecraftforge:forge:1.20.1-47.4.0`，
+      // 解析出的 loaderVersion 带 MC 前缀（1.20.1-47.4.0），清单里只写
+      // 47.4.0；要按后缀比对，否则永远判「不一致」，每次安装都重装加载器。
+      if (!sameLoaderVersion(e.loaderVersion, wantVer)) continue;
+    }
+    return true;
+  }
+  return false;
+}
+
+/// 加载器版本是否同一版：`1.20.1-47.4.0` 与 `47.4.0` 视为相同，
+/// `47.4.28` 与 `47.4.0` 不同。
+bool sameLoaderVersion(String have, String want) {
+  final h = have.trim().toLowerCase();
+  final w = want.trim().toLowerCase();
+  if (h.isEmpty) return false;
+  if (h == w) return true;
+  return h.endsWith('-$w') || h.startsWith('$w-') || h.contains('-$w-');
+}
+
+/// 把整合包清单里的加载器要求写到包根，供启动时的「补装加载器」按清单
+/// 装对的版本，而不是去取该 MC 版本的最新 Forge。
+String? writePackRequirement(String root, PackRequirement req) {
+  if (req.mcVersion.isEmpty) return null;
+  final file = File('$root${Platform.pathSeparator}$kPackRequirementFile');
+  try {
+    file.writeAsStringSync(
+      const JsonEncoder.withIndent('  ').convert({
+        'name': req.name,
+        'mcVersion': req.mcVersion,
+        'loader': _normalizeLoader(req.loader),
+        'loaderVersion': req.loaderVersion,
+      }),
+    );
+    return file.path;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 包根清单快照文件名（不是给游戏读的，仅本启动器复用）。
+const String kPackRequirementFile = '.mcworkshop-pack.json';
+
+/// 读包根清单快照；没有就返回 null（老安装或手工复制的包根）。
+PackRequirement? readPackRequirementFile(String root) {
+  final file = File('$root${Platform.pathSeparator}$kPackRequirementFile');
+  if (!file.existsSync()) return null;
+  try {
+    final m = jsonDecode(file.readAsStringSync()) as Map;
+    final mc = '${m['mcVersion'] ?? ''}'.trim();
+    if (mc.isEmpty) return null;
+    return PackRequirement(
+      name: '${m['name'] ?? ''}',
+      mcVersion: mc,
+      loader: '${m['loader'] ?? 'vanilla'}',
+      loaderVersion: '${m['loaderVersion'] ?? ''}',
+      bundled: false,
+    );
+  } catch (_) {
+    return null;
+  }
+}
+
 /// 把整棵游戏根从 [src] 复制到 [dst]。只复制启动必需的目录：
 /// `versions/<id>`、libraries、assets；保留已有文件不覆盖（src/dst 可能有交集）。
 /// 返回复制的文件数。
@@ -855,7 +931,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
       target,
       onRetry: (a, e) => report('游戏本体', 0, 1, '解压被占用，第 $a 次重试…'),
     );
-    ready = scanInstances(target).any((e) => e.launchable);
+    ready = hasManifestLoader(target, req);
     if (ready) {
       gameSource = GameRootSource.bundled;
       report('游戏本体', 1, 1, '整合包自带游戏版本已就绪');
@@ -885,13 +961,24 @@ Future<SelfContainedResult> installSelfContainedModpack(
   }
 
   // ③ 上面的实例已经就位（例如目标目录本身就是游戏根）——直接复用。
+  // 但必须与清单一致：目标目录里躺着的可能只是上一次失败安装留下的
+  // 原版 1.20.1，照样「有实例」，若无条件复用就会跳到装 Mod、
+  // 静默跳过清单要求的 Forge，装完点启动才暴露成「缺加载器」。
   if (!fetchOnly && !ready) {
     final existing = scanInstances(target);
-    if (existing.isNotEmpty) {
+    if (hasManifestLoader(target, req)) {
       ready = true;
       gameSource = GameRootSource.reused;
       report('游戏本体', 1, 1, '复用目标目录版本');
       report('加载器', 1, 1, '复用目标目录加载器');
+    } else if (existing.isNotEmpty) {
+      report(
+        '加载器',
+        0,
+        1,
+        '目标目录的 ${existing.first.id} 与清单不一致，按清单补装 '
+        '${req.loader} ${req.loaderVersion}',
+      );
     }
   }
 
@@ -1032,6 +1119,9 @@ Future<SelfContainedResult> installSelfContainedModpack(
         );
   report('整合包文件', 1, 1, '已安装 $count 个文件');
   packAgg.complete('已安装 $count 个文件');
+  // 把清单里的版本要求留在包根：启动时若加载器仍缺（例如这次是「仅补下」），
+  // 一键补装按清单装 forge-47.4.0，而不是去取该 MC 版本的最新 Forge。
+  writePackRequirement(target, req);
   report('完成', 1, 1, '已安装 $name → ${_baseName(target)}');
   return SelfContainedResult(
     fileCount: count,

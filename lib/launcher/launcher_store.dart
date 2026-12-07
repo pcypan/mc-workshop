@@ -418,6 +418,11 @@ class LauncherStore {
     String versionId,
     String resolvedJava, {
     String gameDirectory = '',
+    /// 该实例真正所属的游戏根（`libraries`/`assets`/`versions` 的父目录）。
+    ///
+    /// 标准实例 = 全局 [minecraftDir]；自包含整合包的实例在包根，
+    /// 传空则回落到全局设置。
+    String rootDir = '',
     int javaMajor = 0,
     String nativesTag = '',
     String skinJarPath = '',
@@ -432,7 +437,7 @@ class LauncherStore {
         msaSession != null &&
         msaSession.isValid;
     return LaunchSettings(
-      minecraftDir: minecraftDir,
+      minecraftDir: rootDir.trim().isNotEmpty ? rootDir.trim() : minecraftDir,
       versionId: versionId,
       javaMajor: javaMajor,
       nativesTag: nativesTag,

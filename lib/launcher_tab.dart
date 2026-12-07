@@ -55,6 +55,7 @@ import 'launcher/game_dir_audit.dart';
 import 'launcher/legacy_versions_migration.dart';
 import 'launcher/game_session_registry.dart';
 import 'launcher/instance.dart';
+import 'launcher/selfcontained_modpack.dart' show readPackRequirementFile;
 import 'launcher/java_installer.dart';
 import 'launcher/java_env_dialog.dart';
 import 'launcher/java_runtime.dart';
