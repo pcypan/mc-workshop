@@ -262,6 +262,7 @@ class _ModpackTabState extends State<ModpackTab> {
   int _manualBqFiles = 0;
   int _manualShaders = 0;
   int _manualScripts = 0;
+  int _manualPlugins = 0;
   int _manualTextCount = 0;
 
   // 一键汉化状态（分步流程：解包 → 汉化 → 重打包）
@@ -417,6 +418,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualBqFiles = 0;
       _manualShaders = 0;
       _manualScripts = 0;
+      _manualPlugins = 0;
       _manualTextCount = 0;
       _pipelinePhase = null;
       _pipelineDetail = '';
@@ -463,6 +465,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualBqFiles = 0;
       _manualShaders = 0;
       _manualScripts = 0;
+      _manualPlugins = 0;
       _manualTextCount = 0;
       _fetchDoneAwaitingLocalize = false;
       // 只清界面状态，磁盘上的完整包留给用户自己处置。
@@ -1408,6 +1411,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _manualBqFiles = 0;
       _manualShaders = 0;
       _manualScripts = 0;
+      _manualPlugins = 0;
       _manualTextCount = 0;
     });
     final String root;
@@ -1625,6 +1629,7 @@ class _ModpackTabState extends State<ModpackTab> {
             _manualBqFiles = summary.bqFiles;
             _manualShaders = summary.shaders;
             _manualScripts = summary.scripts;
+            _manualPlugins = summary.pluginJars;
             _manualTextCount = summary.texts;
             _translateManualProgress = 0;
             _translateManualStage = '待译 ${summary.texts} 条';
@@ -2466,9 +2471,10 @@ class _ModpackTabState extends State<ModpackTab> {
           : '';
       final shaders = _manualShaders > 0 ? '，光影 $_manualShaders 个' : '';
       final scripts = _manualScripts > 0 ? '，脚本 $_manualScripts 个' : '';
+      final plugins = _manualPlugins > 0 ? '，插件 $_manualPlugins 个' : '';
       final texts = _manualTextCount > 0 ? '，$_manualTextCount 条' : '';
       parts.add(withStage(
-        '手册 ${pct(_translateManualProgress)}$books$ftb$shaders$scripts$texts',
+        '手册 ${pct(_translateManualProgress)}$books$ftb$shaders$scripts$plugins$texts',
         _translateManualStage,
       ));
     }

@@ -40,6 +40,19 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.34',
+    date: '2026-12-07',
+    notes:
+        '整合包装上就能玩、汉化更全、闪退有话说。'
+        '① 服务器插件汉化并入整包一键流水线：解包目录里 plugins/ 下的'
+        'plugin.yml / bungee.yml / velocity-plugin.json 与消息 YAML 一起翻，'
+        '写回带 .disabled 备份；'
+        '② 游戏中心点「安装整合包」直接弹窗安装，不再跳资源下载页等加载；'
+        '资源下载的整合包子页只负责下载，不再有第二套安装入口；'
+        '③ 启动前自检 data 目录与构建标记，覆盖安装只替换一半文件时'
+        '直接提示重装，不再无声闪退。',
+  ),
+  ChangeEntry(
     version: '1.7.33',
     date: '2026-12-07',
     notes:

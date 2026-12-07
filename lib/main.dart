@@ -16,6 +16,7 @@ import 'core/app_config.dart';
 import 'core/diagnostics/crash_logger.dart';
 import 'core/fs_probe.dart' show isWritableDir;
 import 'core/instance_guard.dart';
+import 'core/install_integrity.dart';
 import 'core/localized_marker.dart' show LocalizedLedger;
 import 'core/easytier_service.dart' show EasyTierController;
 import 'core/modpack_resources.dart' show configureCurseForgeApiKey;
@@ -127,6 +128,15 @@ const List<LogicalKeyboardKey> kDigitKeys = [
 ];
 
 void main() async {
+  // 安装完整性自检放在最前面：覆盖安装留下的「半套文件」（新 exe 配旧
+  // data，或反之）一跑就在引擎层访问违例闪退（Windows 日志里表现为
+  // flutter_windows.dll 0xc0000005 / 0xc000041d，Dart 侧拿不到栈）。
+  // 在这里拦住并给出可执行的重装提示，比让用户看到「双击没反应」好。
+  final installBroken = checkInstallIntegrity(appVersion: kAppVersionShort);
+  if (installBroken != null) {
+    showInstallBrokenDialog(installBroken);
+    exit(64);
+  }
   // 单实例判定放在最前面：不初始化 Flutter 引擎、不创建 AppMutex，
   // 被拒绝的实例尽早退出，缩短第二实例 runner 窗口的残留时间。
   // 实现见 core/instance_guard.dart（异常分级降级放行，检测失败不会
@@ -182,7 +192,16 @@ void main() async {
     titleBarStyle: TitleBarStyle.hidden,
   );
   await windowManager.waitUntilReadyToShow(windowOptions, () async {
-    if (savedW >= 960 && savedH >= 640) {
+    // 位置/尺寸先做范围校验：配置文件被写坏（NaN 化整、负得离谱、
+    // 或来自多屏拔插后的坐标）时直接 setBounds 会把非法尺寸交给引擎，
+    // 在窗口消息里访问越界。超出合理范围就保持默认居中。
+    final boundsOk = savedW >= 960 &&
+        savedH >= 640 &&
+        savedW <= 10000 &&
+        savedH <= 10000 &&
+        savedX.abs() < 32000 &&
+        savedY.abs() < 32000;
+    if (boundsOk) {
       try {
         await windowManager.setBounds(
           Offset(savedX, savedY) & Size(savedW, savedH),
@@ -457,10 +476,6 @@ class _HomePageState extends State<HomePage>
 
   /// 「资源获取 → 整合包下载」完成后带入汉化页的包路径。
   String? _pendingModpackPackPath;
-
-  /// 待安装整合包的路径：汉化页点「去安装」或资源下载里选中 mrpack 后，
-  /// 带到「资源下载 → 整合包」页顶部的安装卡片（走参数，首次懒加载也能收到）。
-  String? _pendingModpackInstallPath;
 
   /// 资源获取栏（Mod/整合包/数据包/资源包/光影）复用的下载中心面板所需启动器设置。
   late LauncherStore _resourceStore;
@@ -1298,10 +1313,8 @@ class _HomePageState extends State<HomePage>
               onLog: _logMsg,
               onWarn: _warnMsg,
               onNavigate: (tab) => _goTab(tab),
-              onModpackInstall: (packPath) {
-                setState(() => _pendingModpackInstallPath = packPath);
-                _goTab(4);
-              },
+              onModpackInstall: (packPath) =>
+                  _openModpackInstallDialog(packPath: packPath),
               onSearchMod: _searchModFromHealth,
               // 启动页改写过 launcher.json（迁移游戏根 / 切目录）后回读副本，
               // 否则存档、体检、资源下载仍用迁移前的目录。
@@ -1344,10 +1357,8 @@ class _HomePageState extends State<HomePage>
               onNavigateDownload: () => _goTab(4),
               onOpenWorkshop: (dir) => _openWorkshopWithDir(dir),
               pendingPackPath: _pendingModpackPackPath,
-              onInstallInLauncher: (packPath) {
-                setState(() => _pendingModpackInstallPath = packPath);
-                _goTab(4);
-              },
+              onInstallInLauncher: (packPath) =>
+                  _openModpackInstallDialog(packPath: packPath),
             ),
             // 索引 16：存档管理（备份 / 还原 / 移除）。
             SavesTab(
@@ -1469,6 +1480,98 @@ class _HomePageState extends State<HomePage>
     );
   }
 
+  /// 整合包安装弹窗：游戏中心点「安装整合包」就地弹出，不再切到
+  /// 「资源下载 → 整合包」先等那一页的搜索/热门列表加载。
+  ///
+  /// [packPath] 非空时预填为待安装包（汉化产物、资源下载里选中的 mrpack）。
+  Future<void> _openModpackInstallDialog({String packPath = ''}) async {
+    final store = LauncherStore.load(_cfg.dataDir);
+    final javas = _launcherKey.currentState?.availableJavas;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        final c = McColors.of(ctx);
+        return Dialog(
+          backgroundColor: c.card,
+          insetPadding: const EdgeInsets.symmetric(
+            horizontal: 32,
+            vertical: 28,
+          ),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(color: c.line),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860, maxHeight: 780),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 10, 8, 6),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.inventory_2_outlined,
+                        size: 18,
+                        color: c.grass,
+                      ),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          '安装整合包',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '关闭',
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: c.line),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+                    child: ModpackInstallCard(
+                      c: c,
+                      store: store,
+                      cfg: _cfg,
+                      dataDir: _cfg.dataDir,
+                      javas: javas ?? const [],
+                      onLog: _logMsg,
+                      onWarn: _warnMsg,
+                      onInstalled: _logInstalled,
+                      onModpackInstalled: (dir, name) =>
+                          _launcherKey.currentState?.registerInstalledModpack(
+                            dir,
+                            name,
+                            _launcherKey.currentState
+                                    ?.currentInstance
+                                    ?.mcVersion ??
+                                '',
+                          ),
+                      pendingModpackPath: packPath.isEmpty ? null : packPath,
+                      onOpenModpackCenter: () {
+                        Navigator.of(ctx).pop();
+                        _goTab(15);
+                      },
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   /// 资源获取栏各独立入口：统一复用下载中心面板，只是初始分类不同。
   Widget _resourceCenterPanel(CenterKind kind) {
     final s = _resourceStore;
@@ -1490,9 +1593,6 @@ class _HomePageState extends State<HomePage>
       onLog: _logMsg,
       onWarn: _warnMsg,
       onInstalled: _logInstalled,
-      // 整合包就地安装成功后登记进游戏中心版本管理并即时刷新。
-      onModpackInstalled: (dir, name, ver) =>
-          _launcherKey.currentState?.registerInstalledModpack(dir, name, ver),
       // 仅 Mod 分类启用「下载并汉化」一键链路。
       onLocalizeAfterDownload: kind == CenterKind.mod
           ? _localizeAndInstall
@@ -1503,39 +1603,15 @@ class _HomePageState extends State<HomePage>
         setState(() => _pendingModpackPackPath = path);
         _goTab(15);
       },
-      // 清单型 mrpack（不含 mods 文件夹）：确认后带包路径到本页顶部的
-      // 「整合包安装」卡片，就地选目录安装，不再绕去游戏中心。
-      onModpackInstallRequested: (path) {
-        setState(() => _pendingModpackInstallPath = path);
-        _goTab(4);
-      },
+      // 清单型 mrpack（不含 mods 文件夹）：确认后直接弹安装窗，就地选目录
+      // 安装，不再把用户甩到另一个页面。
+      onModpackInstallRequested: (path) =>
+          _openModpackInstallDialog(packPath: path),
       dataDir: _cfg.dataDir,
       cfg: _cfg,
       initialKind: kind,
       // 只给 Mod 下载入口传搜索词（健康诊断「去下载」）。
       searchHint: kind == CenterKind.mod ? _downloadSearchHint : null,
-      // 整合包分类顶部常驻安装卡片：下载与安装回到同一页。
-      modpackInstallCard: kind == CenterKind.modpack
-          ? ModpackInstallCard(
-              key: const ValueKey('modpack_install_card'),
-              c: McColors.of(context),
-              store: s,
-              cfg: _cfg,
-              dataDir: _cfg.dataDir,
-              javas: _launcherKey.currentState?.availableJavas ?? const [],
-              onLog: _logMsg,
-              onWarn: _warnMsg,
-              onInstalled: _logInstalled,
-              onModpackInstalled: (dir, name) =>
-                  _launcherKey.currentState?.registerInstalledModpack(
-                    dir,
-                    name,
-                    _launcherKey.currentState?.currentInstance?.mcVersion ?? '',
-                  ),
-              pendingModpackPath: _pendingModpackInstallPath,
-              onOpenModpackCenter: () => _goTab(15),
-            )
-          : null,
     );
   }
 

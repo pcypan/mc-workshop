@@ -8,6 +8,7 @@ import 'package:mc_localizer_flutter/core/ftb_quests.dart';
 import 'package:mc_localizer_flutter/core/modpack_manuals.dart';
 import 'package:mc_localizer_flutter/core/one_click_flow.dart';
 import 'package:mc_localizer_flutter/core/patchouli_books.dart';
+import 'package:mc_localizer_flutter/core/server_plugin_l10n.dart';
 import 'package:test/test.dart';
 
 void _writeJar(String path, Map<String, List<int>> entries) {
@@ -438,5 +439,52 @@ PlayerEvents.loggedIn(event => {
       File('${ftbDir.path}${sep}ch.snbt').readAsStringSync(),
       contains('这个任务'),
     );
+  });
+
+  test('整包流水线收服务器插件：plugins/*.jar 的 plugin.yml 进待译并写回', () async {
+    final sep = Platform.pathSeparator;
+    final jarPath = '${tmp.path}${sep}plugins${sep}DemoPlugin.jar';
+    _writeJar(jarPath, {
+      'plugin.yml': utf8.encode(
+        'name: DemoPlugin\n'
+        'main: com.example.Demo\n'
+        'version: 1.0.0\n'
+        'description: A friendly demo plugin\n'
+        'commands:\n'
+        '  hello:\n'
+        '    description: Say hello to everyone\n',
+      ),
+      'messages.yml': utf8.encode('greeting: Welcome to the server\n'),
+    });
+
+    final scan = await scanModpackManuals(tmp.path);
+    expect(scan.pluginJarCount, 1);
+    final pluginTexts = scan
+        .buildTexts()
+        .where((t) => t.kind == ModpackManualKind.serverPlugin)
+        .toList();
+    expect(pluginTexts, isNotEmpty, reason: 'plugin.yml 文案应进整包待译');
+    expect(
+      pluginTexts.map((t) => t.source),
+      contains('A friendly demo plugin'),
+    );
+
+    await translateModpackManuals(
+      scan,
+      (batch) async => (
+        {for (final e in batch.entries) e.key: '中文：${e.value}'},
+        const <String>[],
+      ),
+      glossary: const {},
+      useFuzzy: false,
+    );
+    final applied = await applyModpackManuals(scan);
+    expect(applied.pluginJarsWritten, 1);
+    expect(applied.pluginTextsWritten, greaterThan(0));
+
+    // 写回后 jar 内 plugin.yml 应出现中文，且留了 .disabled 备份。
+    final again = scanServerPluginJar(jarPath);
+    expect(again.files['plugin.yml'], contains('中文'));
+    expect(File('$jarPath.disabled').existsSync(), isTrue);
   });
 }

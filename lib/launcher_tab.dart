@@ -137,8 +137,8 @@ class LauncherTab extends StatefulWidget {
   /// 启动页现在是主界面：快捷入口通过它跳到汉化器的其它模块。
   final void Function(int tab)? onNavigate;
 
-  /// 游戏中心里点了「安装整合包」时把包路径上抛：整合包安装已下放到
-  /// 「资源下载 → 整合包」页，由主界面负责切页与带参。
+  /// 游戏中心里点了「安装整合包」时交给宿主弹安装窗；[packPath] 非空表示
+  /// 已有待装包（汉化产物 / 资源下载里选中的 mrpack），空串表示现场选包。
   final void Function(String packPath)? onModpackInstall;
 
   /// 崩溃诊断里点「去下载：modId」时带关键词跳资源下载页。
@@ -451,12 +451,13 @@ class LauncherTabState extends State<LauncherTab> {
                       label: '安装游戏',
                       onTap: () => widget.onNavigate?.call(11),
                     ),
-                    // 整合包安装卡常驻「资源下载 → 整合包」页顶部，这里只做跳转。
+                    // 整合包安装改成弹窗：点这里就地把安装窗弹出来，不再切到
+                    // 「资源下载 → 整合包」等那一页的搜索/热门列表加载完。
                     _headBtn(
                       context,
                       icon: Icons.inventory_2_outlined,
                       label: '安装整合包',
-                      onTap: () => widget.onNavigate?.call(4),
+                      onTap: () => widget.onModpackInstall?.call(''),
                     ),
                   ],
                 ),

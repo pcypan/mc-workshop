@@ -184,7 +184,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('无整合包中心接入时也显示目录选择（独立下载场景）', (tester) async {
+  testWidgets('无整合包中心接入时只保留下载目录（安装已收进弹窗）', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -195,11 +195,14 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('下载目录：'), findsWidgets);
-    // 就地安装分支：安装目录可见，且有独立的「更改」按钮自选文件夹。
-    expect(find.textContaining('安装目录：'), findsOneWidget);
-    expect(find.text('选择整合包文件…'), findsOneWidget);
-    // 下载目录 + 安装目录各一个「更改」。
-    expect(find.text('更改'), findsNWidgets(2));
+    // 安装入口已收进「游戏中心 → 安装整合包」弹窗：本页只负责下载，
+    // 不再有安装目录、选包按钮与可选 Mod 勾选。
+    expect(find.textContaining('安装目录：'), findsNothing);
+    expect(find.text('选择整合包文件…'), findsNothing);
+    expect(find.text('同时安装可选 Mod（optional / required=false，默认不装）'),
+        findsNothing);
+    // 只剩下载目录的一个「更改」。
+    expect(find.text('更改'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

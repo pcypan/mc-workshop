@@ -3,7 +3,7 @@
 ; 注意: 只包含中文语言（本机无 English.isl）
 
 #define MyAppName "MC 汉化启动器"
-#define MyAppVersion "1.7.33"
+#define MyAppVersion "1.7.34"
 #define MyAppPublisher "MC 汉化启动器"
 #define MyAppExeName "mc_localizer_flutter.exe"
 ; 合法 GUID（豆包 C2：旧值含非 hex 字符且末段 13 位，无法被系统识别）
@@ -95,7 +95,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务:"
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent
+; 默认不勾选「运行」：装完立刻拉起容易撞上「旧进程未完全退出 / 文件刚替换」
+; 的状态，正是 0xc0000005 闪退的高发场景。用户想跑就自己勾或点桌面图标。
+Filename: "{app}\{#MyAppExeName}"; Description: "运行 {#MyAppName}"; Flags: nowait postinstall skipifsilent unchecked
 
 [Code]
 // 路径体检：安装目录含中文/空格/特殊字符时给予提醒（可继续，不强阻）。

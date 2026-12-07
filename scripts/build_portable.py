@@ -25,6 +25,8 @@
 
 import argparse
 import hashlib
+import datetime
+import json
 import re
 import shutil
 import subprocess
@@ -107,18 +109,41 @@ def find_flutter() -> str:
     raise RuntimeError("找不到 flutter，请把 flutter/bin 加入 PATH")
 
 
+def write_build_info():
+    """在 Release/data 写构建标记。
+
+    启动时的安装完整性自检会比对 exe 版本与这份标记：覆盖安装若只替换了
+    一半文件（旧进程没退、文件被占用），两边对不上就直接提示重装，
+    而不是让引擎在窗口消息里 0xc0000005 闪退（见 lib/core/install_integrity.dart）。
+    """
+    data = RELEASE / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "app": read_version(),
+        "builtAt": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "channel": "release",
+    }
+    (data / "build_info.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
 def build_release(args):
     if not args.no_patch:
         if not ATL_PATCH.is_file():
             raise RuntimeError(f"ATL 补丁脚本不存在: {ATL_PATCH}")
         run([sys.executable, str(ATL_PATCH)], cwd=ROOT)
     run([find_flutter(), "build", "windows", "--release"], cwd=ROOT)
+    write_build_info()
 
 
 def stage(staging: Path):
     """把 Release 产物复制到 staging；userdata 只写火种，不覆盖已有文件。"""
     if not (RELEASE / EXE_NAME).is_file():
         raise RuntimeError(f"Release 产物缺失: {RELEASE / EXE_NAME}")
+
+    # --skip-build 复用旧产物时也要刷新标记，避免标记与 exe 版本脱节。
+    write_build_info()
 
     staging.mkdir(parents=True, exist_ok=True)
 

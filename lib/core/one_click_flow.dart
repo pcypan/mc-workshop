@@ -338,6 +338,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
         bqFiles: manuals.bqFileCount,
         shaders: manuals.shaderPackCount,
         scripts: manuals.scriptFileCount,
+        pluginJars: manuals.pluginJarCount,
         texts: manualTexts.length,
       ));
     }

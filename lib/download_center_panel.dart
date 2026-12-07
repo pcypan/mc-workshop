@@ -10,7 +10,6 @@ import 'package:flutter/material.dart';
 import 'core/app_config.dart';
 import 'core/data_source.dart';
 import 'core/mod_dependencies.dart';
-import 'core/modpack_resources.dart' show CfLinkCache;
 import 'core/mod_names.dart'
     show kResourceNamesFileName, kResourceNamesOnlineFileName;
 import 'core/zh_converter.dart' show toSimplifiedChinese;
@@ -21,16 +20,12 @@ import 'core/web_launcher.dart';
 import 'launcher/center_zh_names.dart';
 import 'launcher/download_diagnostics.dart';
 import 'launcher/download_manager.dart' show DownloadManager;
-import 'launcher/downloader.dart' show DownloadTaskProgress;
 import 'launcher/instance.dart' show gameInstanceResourceDir;
-import 'launcher/launcher_store.dart' show LauncherStore;
 import 'launcher/mcmod_center.dart';
 import 'launcher/mod_center.dart';
 import 'launcher/net_engine.dart';
-import 'launcher/selfcontained_modpack.dart';
 import 'ui/download_dependencies_panel.dart';
 import 'ui/download_mcmod_panel.dart';
-import 'ui/download_session_cards.dart' show DownloadSessionCards;
 import 'ui/modpack_more_dialog.dart' show showModpackMoreDialog;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
@@ -70,7 +65,7 @@ Future<bool?> showGoLocalizeAfterDownloadDialog(
                   '本包自带 mod 文件夹，是否前往「整合包汉化」继续翻译并重打包？'
             : '$fileName 已下载到：\n$path\n\n'
                   '本包不包含 mod 文件夹（仅含依赖清单），'
-                  '需要先装出对应版本才能汉化。是否回到本页顶部「整合包安装」里安装？',
+                  '需要先装出对应版本才能汉化。是否现在打开「安装整合包」窗口？',
       ),
       actions: [
         TextButton(
@@ -144,14 +139,12 @@ class DownloadCenterPanel extends StatefulWidget {
     this.onOpenModpackCenter,
     this.onModpackDownloaded,
     this.onModpackInstallRequested,
-    this.onModpackInstalled,
     this.onLocalizeAfterDownload,
     this.seed,
     this.initialKind,
     this.searchHint,
     this.browseOnStart = true,
     this.browseFetcher,
-    this.modpackInstallCard,
   });
 
   final McColors c;
@@ -166,11 +159,6 @@ class DownloadCenterPanel extends StatefulWidget {
   final void Function(String) onLog;
   final void Function(String) onWarn;
   final VoidCallback onInstalled;
-
-  /// 整合包安装成功后回调 (安装目录, 包名, MC 版本)，
-  /// 由宿主登记到游戏中心版本管理并刷新；不提供则只记录日志。
-  final void Function(String dir, String name, String mcVersion)?
-  onModpackInstalled;
 
   /// 提供时把下载 / 安装记入统计（与旧下载页行为一致）。
   final String? dataDir;
@@ -191,10 +179,6 @@ class DownloadCenterPanel extends StatefulWidget {
   /// 该实例当前是否启用版本隔离，决定资源落在版本目录还是游戏根目录。
   final bool gameInstanceIsolated;
 
-  /// 整合包分类顶部常驻的安装卡片（由「资源下载」页注入）。
-  /// 整合包的下载与安装回到同一页面：挑包、选目录、装 mods 都在这里完成。
-  final Widget? modpackInstallCard;
-
   /// 有值时「整合包导入」收成跳转入口，安装统一在整合包中心完成。
   final VoidCallback? onOpenModpackCenter;
 
@@ -202,8 +186,8 @@ class DownloadCenterPanel extends StatefulWidget {
   /// 确认后把刚下载的 .mrpack / .zip 路径交给上层预填到汉化页。
   final void Function(String packPath)? onModpackDownloaded;
 
-  /// 包内不含 mods 文件夹（标准清单 mrpack）时，下载完成弹窗询问是否前往
-  /// 本页顶部「整合包安装」卡片；确认后把包路径交给上层带入。
+  /// 包内不含 mods 文件夹（标准清单 mrpack）时，下载完成弹窗询问是否
+  /// 就地安装；确认后把包路径交给上层弹出安装窗。
   final void Function(String packPath)? onModpackInstallRequested;
 
   /// 有值时 Mod 分类的版本面板多出一个「下载并汉化」按钮：
@@ -248,12 +232,6 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
 
   /// 整合包下载的本地目录（空串表示游戏目录）。
   String _modpackDownloadDir = '';
-
-  /// 整合包就地安装的本地目录（空串表示用设置页/默认安装路径）。
-  String _modpackInstallDir = '';
-
-  /// 用户勾选后连 optional / required=false 的 Mod 一起装（默认不装）。
-  bool _includeOptionalMods = false;
 
   bool _busy = false;
 
@@ -421,7 +399,6 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       _version = prefs.centerVersion.isEmpty ? null : prefs.centerVersion;
       _loader = prefs.centerLoader.isEmpty ? null : prefs.centerLoader;
       _modpackDownloadDir = prefs.modpackDownloadDir;
-      _modpackInstallDir = prefs.modpackInstallDir;
     }
     // 生产入口：没有 seed 时应用初始分类（显式入口优先于持久化偏好）。
     if (widget.seed == null && widget.initialKind != null) {
@@ -516,14 +493,6 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     return widget.mcDir;
   }
 
-  /// 整合包安装目录：面板内自选 > 设置页/默认安装路径 > 游戏目录（无配置兜底）。
-  String get _effectiveModpackInstallDir {
-    final custom = _modpackInstallDir.trim();
-    if (custom.isNotEmpty) return custom;
-    final root = widget.cfg?.modpackInstallRoot() ?? '';
-    return root.isNotEmpty ? root : widget.mcDir;
-  }
-
   /// 非整合包资源的下载目标目录（两套逻辑只在这里分流）。
   ///
   /// 游戏中心：mod / 资源包 / 光影 / 数据包一律落到该实例对应文件夹，
@@ -593,8 +562,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       ..centerVersion = _version ?? ''
       ..centerLoader = _loader ?? ''
       ..centerSort = _sort.name
-      ..modpackDownloadDir = _modpackDownloadDir
-      ..modpackInstallDir = _modpackInstallDir;
+      ..modpackDownloadDir = _modpackDownloadDir;
     prefs.saveConfig();
   }
 
@@ -1289,133 +1257,6 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     _persistViewPrefs();
   }
 
-  Future<void> _pickModpackInstallDir() async {
-    final dir = await FilePicker.platform.getDirectoryPath(
-      dialogTitle: '选择整合包安装目录',
-    );
-    if (dir == null || !mounted) return;
-    setState(() => _modpackInstallDir = dir);
-    // 新目录立即建好，避免点安装时才发现路径不可写。
-    widget.cfg?.ensureDefaultDownloadDirs();
-    _persistViewPrefs();
-  }
-
-  Future<void> _installPack() async {
-    final r = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['zip', 'mrpack'],
-      dialogTitle: '选择整合包（.mrpack / CurseForge .zip）',
-    );
-    final path = r?.files.singleOrNull?.path;
-    if (path == null) return;
-    final target = _effectiveModpackInstallDir;
-    if (target.isEmpty) {
-      widget.onWarn('请先设置整合包安装目录');
-      return;
-    }
-    if (!Directory(target).existsSync()) {
-      try {
-        Directory(target).createSync(recursive: true);
-      } catch (e) {
-        widget.onWarn('无法创建安装目录：$target · $e');
-        return;
-      }
-    }
-    setState(() {
-      _busy = true;
-      _cancelRequested = false;
-      _canCancel = true;
-      _status = '安装整合包：${path.split(Platform.pathSeparator).last}…';
-    });
-    // PCL 式阶段会话：游戏本体 / 加载器 / 整合包文件各一条进度条；
-    // Mod 逐文件下载由 installModpack 内部另登记会话。
-    final tracker = DownloadManager.instance.startStaged(
-      '整合包安装 · ${path.split(Platform.pathSeparator).last}',
-      stages: const ['游戏本体', '加载器', '整合包文件', '完成'],
-    );
-    try {
-      // 本地游戏根（含游戏库收录的 root）用于「同版本复制」与依赖校验。
-      // 安装根 target 也要算进来：整合包汉化页补下的 Minecraft 本体就落在
-      // 该目录下，不纳入搜索源会导致装包时把刚下好的原版再下一遍。
-      final store = LauncherStore.load(widget.cfg?.dataDir ?? '');
-      final roots = <String>{
-        target,
-        widget.mcDir,
-        store.minecraftDir,
-        for (final e in store.gameLibrary) e.root,
-      }..removeWhere((r) => r.trim().isEmpty);
-      final result = await installSelfContainedModpack(
-        path,
-        target,
-        searchRoots: roots.toList(),
-        javaPath: store.javaPath,
-        onProgress: (p) {
-          if (mounted) setState(() => _progress = p);
-        },
-        onStage: (stage, done, total, msg) {
-          tracker.report(DownloadTaskProgress(stage, done, total, msg));
-        },
-        cancel: () => _cancelRequested || tracker.cancelled,
-        onFailures: (n) => widget.onWarn('$n 个整合包文件下载失败，内容可能不完整'),
-        onMissing: (missing) {
-          if (missing.isEmpty) return;
-          final names = missing.take(8).map((m) => m.path).join('、');
-          widget.onWarn(
-            '整合包有 ${missing.length} 个文件缺失，可点「安装整合包」重试补下：$names'
-            '${missing.length > 8 ? '…' : ''}',
-          );
-        },
-        onOptionalMods: (paths) {
-          widget.onWarn(
-            '已跳过 ${paths.length} 个可选 Mod（optional / required=false），'
-            '如需安装请勾选「同时安装可选 Mod」后重新安装',
-          );
-        },
-        // 与一键汉化 / 游戏中心安装页共用同一份直链缓存。
-        linkCache: CfLinkCache(
-          '${widget.cfg?.dataDir ?? widget.dataDir}${Platform.pathSeparator}cf_link_cache.json',
-        ),
-        includeOptionalMods: _includeOptionalMods,
-        // 汉化工作目录也纳入 Mod 复用来源，规则与汉化页完全一致。
-        dataDir: widget.cfg?.dataDir ?? widget.dataDir ?? '',
-      );
-      tracker.finish();
-      if (!mounted) return;
-      final srcLabel = switch (result.source) {
-        GameRootSource.bundled => '整合包自带版本',
-        GameRootSource.copied => '复制本地同版本',
-        GameRootSource.reused => '复用目标目录版本',
-        GameRootSource.downloaded => '已下载原版+加载器',
-      };
-      widget.onLog('整合包 ${result.name} 已安装 ${result.fileCount} 个文件（$srcLabel）');
-      _recordStats('安装整合包：${result.name}', mods: result.fileCount);
-      setState(
-        () => _status = '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）',
-      );
-      // 登记到版本管理：用带版本的同名子目录，条目才可直接启动。
-      widget.onModpackInstalled?.call(
-        result.targetDir,
-        result.name,
-        widget.gameVersion,
-      );
-      widget.onInstalled();
-    } catch (e) {
-      tracker.fail(e);
-      if (!mounted) return;
-      final msg = e.toString();
-      setState(() => _status = msg.contains('取消') ? '已取消' : '安装失败：$msg');
-      if (!msg.contains('取消')) widget.onWarn('整合包安装失败：$msg');
-    } finally {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _canCancel = false;
-          _progress = null;
-        });
-      }
-    }
-  }
-
   /// 仅重试失败项：逐条重下，成功的移除记录，失败的更新原因。
   Future<void> _retryFailures() async {
     if (_busy || _failures.isEmpty) return;
@@ -2074,11 +1915,6 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
               ),
             ),
           ),
-          if (_kind == CenterKind.modpack &&
-              widget.modpackInstallCard != null) ...[
-            const SizedBox(height: 12),
-            widget.modpackInstallCard!,
-          ],
           const SizedBox(height: 12),
           if (_busy && _results.isEmpty)
             McPanel(
@@ -2273,7 +2109,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           McPanel(
             title: '整合包',
             note: widget.onOpenModpackCenter == null
-                ? 'Modrinth .mrpack / CurseForge manifest.zip → 下载文件，另页安装'
+                ? 'Modrinth .mrpack / CurseForge .zip → 只下载文件，安装走弹窗'
                 : '识别 / 解包 / 补下 Mod / 安装 / 重打包 已合并',
             icon: Icons.folder_zip_outlined,
             child: widget.onOpenModpackCenter == null
@@ -2281,8 +2117,8 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        '这里只把整合包文件（.mrpack / .zip）下载到下方目录，不会自动解包安装。'
-                        '下载完成后请到「整合包」页导入安装，由它补下 Mod、应用 overrides。'
+                        '这里只把整合包文件（.mrpack / CurseForge .zip）下载到下方目录，'
+                        '不在本页安装，省掉安装前等这一页加载的时间。'
                         '可点「更改」自选下载目录。',
                         style: TextStyle(fontSize: 11.5, color: c.muted),
                       ),
@@ -2312,88 +2148,11 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                           ),
                         ],
                       ),
-                      Row(
-                        children: [
-                          Icon(
-                            Icons.install_desktop_outlined,
-                            size: 15,
-                            color: c.text2,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              '安装目录：$_effectiveModpackInstallDir',
-                              style: TextStyle(fontSize: 11, color: c.text),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: _busy ? null : _pickModpackInstallDir,
-                            icon: const Icon(
-                              Icons.folder_open_outlined,
-                              size: 14,
-                            ),
-                            label: const Text(
-                              '更改',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Row(
-                        children: [
-                          SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: Checkbox(
-                              value: _includeOptionalMods,
-                              onChanged: _busy
-                                  ? null
-                                  : (v) => setState(
-                                      () => _includeOptionalMods = v ?? false,
-                                    ),
-                              materialTapTargetSize:
-                                  MaterialTapTargetSize.shrinkWrap,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Expanded(
-                            child: Text(
-                              '同时安装可选 Mod'
-                              '（optional / required=false，默认不装）',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: _busy ? null : _installPack,
-                            icon: const Icon(
-                              Icons.upload_file_outlined,
-                              size: 16,
-                            ),
-                            label: const Text('选择整合包文件…'),
-                          ),
-                          if (_canCancel) ...[
-                            const SizedBox(width: 8),
-                            TextButton(
-                              onPressed: () =>
-                                  setState(() => _cancelRequested = true),
-                              child: const Text('取消'),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      // PCL 式多进度条：阶段会话 + Mod 逐文件会话就地可见。
-                      DownloadSessionCards(
-                        labelContains: '整合包安装',
-                        limit: 2,
-                        title: '逐文件下载进度（详情见「下载管理」）',
+                      const SizedBox(height: 2),
+                      Text(
+                        '本页只负责下载；安装请回「游戏中心」点「安装整合包」，'
+                        '那里会直接弹出安装窗，不用再等这一页加载。',
+                        style: TextStyle(fontSize: 11, color: c.text2),
                       ),
                     ],
                   )

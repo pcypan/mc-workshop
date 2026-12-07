@@ -13,6 +13,9 @@
 ///   **绝不触碰 GLSL**。
 /// - KubeJS / CraftTweaker 脚本：解包目录 `kubejs/**/*.js`、`scripts/**/*.zs` 里
 ///   显示文本类方法的字面量；按字面量区间替换，写回原脚本（带 .bak 备份）。
+/// - 服务器插件：解包目录 `plugins/**.jar`（含 `server/plugins/`）内的
+///   `plugin.yml` / `bungee.yml` / `velocity-plugin.json` 与消息类 YAML；
+///   重写 jar（带 `.disabled` 备份），服务端包也能一键汉化。
 ///
 /// 各类文本在这里汇总成一次 backend 调用，共享术语表预填、宏保护与占位符校验；
 /// 翻译结果再按各自的唯一 key 回填到原 span。
@@ -29,11 +32,19 @@ import 'lang_parser.dart' show serializeLangZh;
 import 'patchouli_books.dart';
 import 'placeholders.dart' show checkTranslationKeepsPlaceholders;
 import 'script_localizer.dart';
+import 'server_plugin_l10n.dart';
 import 'shader_localizer.dart';
 import 'workshop_localizer.dart' show WorkshopTranslateBackend;
 
 /// 手册待译项来源。
-enum ModpackManualKind { patchouli, ftbQuests, bqQuests, shader, script }
+enum ModpackManualKind {
+  patchouli,
+  ftbQuests,
+  bqQuests,
+  shader,
+  script,
+  serverPlugin,
+}
 
 /// 一条汇总后的手册待译文本。
 class ModpackManualText {
@@ -104,6 +115,66 @@ List<ModpackShaderPack> scanShaderPacks(String unpackDir) {
   return out;
 }
 
+/// 解包目录里的一个服务器插件 jar（含已抽取的待译文案）。
+class ModpackPluginJar {
+  final String path;
+  final ServerPluginJarScan scan;
+
+  ModpackPluginJar({required this.path, required this.scan});
+
+  String get name => path.split(RegExp(r'[\\/]')).last;
+
+  /// 该 jar 里还有没翻的条目。
+  bool get hasPending => scan.scan.texts.any((t) => t.isEmpty);
+
+  /// 该 jar 里有没有已翻好的条目（写回阶段用）。
+  bool get hasTranslated => scan.scan.texts.any((t) => !t.isEmpty);
+}
+
+/// 扫解包目录里的服务器插件 jar。
+///
+/// 只认任意层级里名为 `plugins` 的目录（含 `server/plugins/`），
+/// 且 jar 根上要有 `plugin.yml` / `bungee.yml` / `velocity-plugin.json`；
+/// `mods/` 下的普通 Mod 不会被误当成插件重复处理。
+Future<List<ModpackPluginJar>> scanServerPluginJars(String root) async {
+  final dir = Directory(root);
+  if (!dir.existsSync()) return const [];
+  final base = dir.absolute.path.replaceAll('\\', '/').toLowerCase();
+  final pluginDirs = <String>[];
+  try {
+    await for (final e in dir.list(recursive: true, followLinks: false)) {
+      if (e is! Directory) continue;
+      final norm = e.absolute.path.replaceAll('\\', '/');
+      final rel = norm.toLowerCase().startsWith(base)
+          ? norm.substring(base.length).toLowerCase()
+          : norm.toLowerCase();
+      if (rel.contains('/mods/')) continue;
+      if (rel.split('/').last != 'plugins') continue;
+      pluginDirs.add(e.path);
+    }
+  } catch (_) {
+    // 目录读不了就当作没有插件，不打断整包流水线。
+  }
+  final out = <ModpackPluginJar>[];
+  final seen = <String>{};
+  for (final pd in pluginDirs) {
+    final collect = await collectJarsFromDir(pd);
+    for (final jar in collect.jars) {
+      if (!seen.add(jar)) continue;
+      try {
+        final scan = scanServerPluginJar(jar);
+        if (!scan.looksLikePlugin) continue;
+        if (scan.scan.texts.isEmpty) continue;
+        out.add(ModpackPluginJar(path: jar, scan: scan));
+      } catch (_) {
+        // 坏 jar 跳过。
+      }
+    }
+  }
+  out.sort((a, b) => a.path.compareTo(b.path));
+  return out;
+}
+
 /// 手册类扫描汇总：一次把各类数量交给 UI，避免回调参数越加越长。
 class ModpackManualSummary {
   /// Patchouli 手册本数。
@@ -121,6 +192,9 @@ class ModpackManualSummary {
   /// 脚本文件个数。
   final int scripts;
 
+  /// 服务器插件 jar 个数（`plugins/` 下的服务端包）。
+  final int pluginJars;
+
   /// 待译文本总数（各类合计）。
   final int texts;
 
@@ -130,15 +204,21 @@ class ModpackManualSummary {
     required this.bqFiles,
     this.shaders = 0,
     this.scripts = 0,
+    this.pluginJars = 0,
     required this.texts,
   });
 
   int get questFiles => ftbFiles + bqFiles;
 
   bool get isEmpty =>
-      books == 0 && questFiles == 0 && shaders == 0 && scripts == 0;
+      books == 0 &&
+      questFiles == 0 &&
+      shaders == 0 &&
+      scripts == 0 &&
+      pluginJars == 0;
 
-  /// 「Patchouli 2 本 · 任务书 3 份（FTB 2 · BQ 1） · 光影 1 个 · 脚本 12 个」摘要。
+  /// 「Patchouli 2 本 · 任务书 3 份（FTB 2 · BQ 1） · 光影 1 个 · 脚本 12 个 ·
+  /// 服务器插件 4 个」摘要。
   String get label {
     final parts = <String>[];
     if (books > 0) parts.add('Patchouli $books 本');
@@ -151,6 +231,7 @@ class ModpackManualSummary {
     }
     if (shaders > 0) parts.add('光影 $shaders 个');
     if (scripts > 0) parts.add('脚本 $scripts 个');
+    if (pluginJars > 0) parts.add('服务器插件 $pluginJars 个');
     return parts.isEmpty ? '无手册类' : parts.join(' · ');
   }
 }
@@ -169,23 +250,28 @@ class ModpackManualScanResult {
   /// `kubejs/` / `scripts/` 里有命中文案的脚本文件。
   final List<ScriptFileScan> scripts;
 
+  /// `plugins/` 下的服务器插件 jar（已抽取文案）。
+  final List<ModpackPluginJar> plugins;
+
   const ModpackManualScanResult({
     required this.patchouli,
     required this.ftb,
     this.bq = const [],
     this.shaders = const [],
     this.scripts = const [],
+    this.plugins = const [],
   });
 
   int get bookCount => patchouli.bookIds.length;
 
-  /// 涉及的文件数（Patchouli JSON + FTB SNBT + BQ JSON + 光影 zip + 脚本）。
+  /// 涉及的文件数（Patchouli JSON + FTB SNBT + BQ JSON + 光影 zip + 脚本 + 插件 jar）。
   int get fileCount =>
       patchouli.files.length +
       ftb.files.length +
       bq.length +
       shaders.length +
-      scripts.length;
+      scripts.length +
+      plugins.length;
 
   /// Patchouli 手册条目数（按书统计，供 UI 显示）。
   int get patchouliFileCount => patchouli.files.length;
@@ -201,6 +287,9 @@ class ModpackManualScanResult {
 
   /// 脚本文件个数。
   int get scriptFileCount => scripts.length;
+
+  /// 服务器插件 jar 个数。
+  int get pluginJarCount => plugins.length;
 
   /// 任务书文件总数（FTB + BQ），供 UI 合并显示。
   int get questFileCount => ftbFileCount + bqFileCount;
@@ -266,6 +355,17 @@ class ModpackManualScanResult {
         ));
       }
     }
+    for (final jar in plugins) {
+      for (final t in jar.scan.scan.texts) {
+        if (!t.isEmpty) continue;
+        out.add(ModpackManualText(
+          key: 'v|${jar.path}|${t.file}|${t.line}|${t.path}',
+          kind: ModpackManualKind.serverPlugin,
+          owner: jar.name,
+          source: t.source,
+        ));
+      }
+    }
     return out;
   }
 }
@@ -289,6 +389,7 @@ Future<ModpackManualScanResult> scanModpackManuals(String unpackDir) async {
     bq: scanBqQuestsDir(unpackDir),
     shaders: scanShaderPacks(unpackDir),
     scripts: scanScriptDir(unpackDir),
+    plugins: await scanServerPluginJars(unpackDir),
   );
 }
 
@@ -455,6 +556,28 @@ Future<ModpackManualTranslateResult> translateModpackManuals(
         }
         break;
       }
+      continue;
+    }
+    // 服务器插件：key 形如 `v|<jar>|<file>|<line>|<keyPath>`。
+    if (e.key.startsWith('v|')) {
+      final body = e.key.substring(2);
+      final parts = body.split('|');
+      if (parts.length < 4) continue;
+      final line = int.tryParse(parts[2]);
+      if (line == null) continue;
+      final jarPath = parts[0];
+      final fileRel = parts[1];
+      final keyPath = parts.sublist(3).join('|');
+      for (final jar in scan.plugins) {
+        if (jar.path != jarPath) continue;
+        for (final t in jar.scan.scan.texts) {
+          if (t.file == fileRel && t.line == line && t.path == keyPath) {
+            t.translation = zh;
+            break;
+          }
+        }
+        break;
+      }
     }
   }
 
@@ -489,6 +612,10 @@ class ModpackManualApplyResult {
   final int scriptFilesWritten;
   final int scriptTextsWritten;
 
+  /// 服务器插件 jar 写回数与文本数。
+  final int pluginJarsWritten;
+  final int pluginTextsWritten;
+
   final List<String> warnings;
 
   const ModpackManualApplyResult({
@@ -501,6 +628,8 @@ class ModpackManualApplyResult {
     this.shaderTextsWritten = 0,
     this.scriptFilesWritten = 0,
     this.scriptTextsWritten = 0,
+    this.pluginJarsWritten = 0,
+    this.pluginTextsWritten = 0,
     this.warnings = const [],
   });
 }
@@ -595,6 +724,22 @@ Future<ModpackManualApplyResult> applyModpackManuals(
     }
   }
 
+  var pluginJars = 0;
+  var pluginTexts = 0;
+  for (final jar in scan.plugins) {
+    if (!jar.hasTranslated) continue;
+    try {
+      final res = applyServerPluginTextsToJar(jar.path, jar.scan.scan.texts);
+      if (res.changed) {
+        pluginJars++;
+        pluginTexts += res.textsWritten;
+      }
+      warnings.addAll(res.skipped.take(5));
+    } catch (e) {
+      warnings.add('服务器插件写回失败（${jar.name}）：$e');
+    }
+  }
+
   return ModpackManualApplyResult(
     resourcePackEntries: entries,
     ftbFilesWritten: ftb.filesWritten,
@@ -605,6 +750,8 @@ Future<ModpackManualApplyResult> applyModpackManuals(
     shaderTextsWritten: shaderTexts,
     scriptFilesWritten: scriptFiles,
     scriptTextsWritten: scriptTexts,
+    pluginJarsWritten: pluginJars,
+    pluginTextsWritten: pluginTexts,
     warnings: warnings,
   );
 }
