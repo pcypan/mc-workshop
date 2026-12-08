@@ -44,6 +44,19 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.7.42',
+    date: '2026-12-08',
+    notes:
+        '离线皮肤库支持从 Namemc 与正版玩家批量导入，下载即自动入库。'
+        '① 新增「批量导入」：可粘贴 Namemc 皮肤页链接、皮肤 hash、'
+        'Mojang 纹理直链、正版昵称或 UUID，程序自动识别类型分流处理；'
+        '② Namemc 链接走官方纹理直链下载，不受每分钟 1 次的档案限流，'
+        '批量拉取速度快；昵称走档案接口，可一并取到披风；'
+        '③ 导入的皮肤按 PNG 的 SHA-256 去重后存入本地皮肤库，'
+        '单张导入自动设为当前皮肤，下次启动进游戏生效；'
+        '④ 对话框内嵌 Namemc 快捷入口，挑完复制链接粘回来即可。',
+  ),
+  ChangeEntry(
     version: '1.7.41',
     date: '2026-12-08',
     notes:

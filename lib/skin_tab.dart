@@ -5,17 +5,16 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import 'core/app_config.dart';
-import 'core/http_client.dart' show newHttpClient;
+import 'core/web_launcher.dart' show openWebUrl;
 import 'launcher/builtin_skin_service.dart';
 import 'launcher/launcher_store.dart';
+import 'launcher/player_skin_lookup.dart';
 import 'launcher/skin_service.dart';
 import 'ui/skin_craft_page.dart';
 import 'ui/skin_preview.dart';
@@ -140,63 +139,230 @@ class SkinTabState extends State<SkinTab> {
         return refresh();
       });
 
-  /// 按正版玩家昵称拉取其当前皮肤（Mojang 公开 API，只读、不认证）。
-  /// 链路上不涉及 login_with_xbox，无需 AppID 白名单；国内可能不稳，失败可降级。
+  /// 按正版玩家昵称拉取其当前皮肤与披风（Mojang 公开 API，只读、不认证）。
+  ///
+  /// 走 [PlayerSkinLookup]：带进程缓存与限流排队，避免同一玩家重复请求被 429；
+  /// 披风一并入库（与皮肤同名 `_cape.png`），导入后自动设为当前皮肤。
   Future<void> _downloadByName(String nickname) => _run('按昵称下载', () async {
         if (nickname.trim().isEmpty) throw const FormatException('请输入玩家昵称');
-        final client = newHttpClient();
-        late Uint8List png;
-        late String displayName;
-        try {
-          final lookup = await client.get(
-            Uri.parse('https://api.minecraftservices.com/minecraft/profile/lookup/name/${Uri.encodeComponent(nickname.trim())}'),
-          );
-          if (lookup.statusCode != 200) {
-            throw FormatException('查不到玩家「$nickname」（仅正版 Java 版账号可查），HTTP ${lookup.statusCode}');
-          }
-          final profile = jsonDecode(lookup.body) as Map<String, dynamic>;
-          final uuid = (profile['id'] as String?) ?? '';
-          displayName = (profile['name'] as String?) ?? nickname.trim();
-          if (uuid.isEmpty) throw const FormatException('玩家档案缺少 UUID');
-
-          final session = await client.get(
-            Uri.parse('https://sessionserver.mojang.com/session/minecraft/profile/${uuid.replaceAll('-', '')}'),
-          );
-          if (session.statusCode != 200) {
-            throw FormatException('拉取玩家纹理失败，HTTP ${session.statusCode}');
-          }
-          final sessionJson = jsonDecode(session.body) as Map<String, dynamic>;
-          final props = sessionJson['properties'];
-          String? textureValue;
-          if (props is List) {
-            for (final p in props) {
-              if (p is Map && p['name'] == 'textures') {
-                textureValue = p['value'] as String?;
-                break;
-              }
-            }
-          }
-          if (textureValue == null) throw const FormatException('该玩家没有公开皮肤');
-          final textures = jsonDecode(utf8.decode(base64.decode(textureValue))) as Map<String, dynamic>;
-          final skin = (textures['textures'] as Map?)?['SKIN'];
-          final skinUrl = skin is Map ? skin['url'] as String? : null;
-          if (skinUrl == null) throw const FormatException('皮肤地址缺失');
-          final model = skin is Map && skin['metadata'] is Map && skin['metadata']['model'] == 'slim'
-              ? SkinModel.slim
-              : SkinModel.classic;
-          final img = await client.get(Uri.parse(skinUrl));
-          if (img.statusCode != 200) {
-            throw FormatException('下载皮肤纹理失败，HTTP ${img.statusCode}');
-          }
-          png = img.bodyBytes;
-          final e = await _lib.importBytes(png, name: displayName, model: model, source: 'mojang');
-          widget.onLog('已按昵称下载皮肤：$displayName（$model）');
-          await refresh();
-          if (e.id.isEmpty) throw StateError('导入异常');
-        } finally {
-          client.close();
+        final lookup = PlayerSkinLookup();
+        final uuid = await lookup.resolveUuid(nickname);
+        if (uuid == null) {
+          throw FormatException('查不到玩家「${nickname.trim()}」（仅正版 Java 版账号可查）');
         }
+        final profile = await lookup.fetchProfile(uuid);
+        if (profile == null) throw const FormatException('玩家档案不存在');
+        if (!profile.hasSkin) {
+          throw FormatException('${profile.username} 没有设置自定义皮肤（用默认皮肤）');
+        }
+        final imported = await lookup.importToLibrary(_lib, [profile]);
+        if (imported.isEmpty) throw const FormatException('皮肤文件下载或校验失败');
+        final entry = imported.first;
+        widget.onLog('已按昵称下载皮肤：${profile.username}'
+            '（${entry.model.label}${profile.hasCape ? ' · 含披风' : ''}）');
+        // 成功即接入离线皮肤库并设为当前，下次启动进游戏生效。
+        await _lib.setCurrent(entry.id);
+        widget.onLog('已启用皮肤：${entry.name}');
+        _warnIfMismatch(entry);
+        await refresh();
       });
+
+  /// 批量导入对话框：多行粘贴昵称/UUID/Namemc 链接，一行一个或逗号/空格分隔。
+  ///
+  /// 三类输入自动分流：
+  /// - `namemc.com/skin/<hash>` 链接或裸 hash → 走官方纹理直链（快，不受档案限流）；
+  /// - 正版昵称 / UUID → 走档案接口（能拿到披风与规范玩家名，有限流）。
+  /// 两类混在一起也能处理，各自排队。
+  Future<void> _showBatchImportDialog() async {
+    final ctrl = TextEditingController();
+    final picked = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('批量导入皮肤'),
+        content: SizedBox(
+          width: 480,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  TextButton.icon(
+                    key: const Key('skin_open_namemc'),
+                    onPressed: () => openWebUrl('https://zh-cn.namemc.com/minecraft-skins'),
+                    icon: const Icon(Icons.open_in_new, size: 15),
+                    label: const Text('打开 Namemc 挑皮肤'),
+                  ),
+                  const SizedBox(width: 4),
+                  const Expanded(
+                    child: Text(
+                      '挑好后复制皮肤页链接或图片地址回来粘贴',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '支持三种输入，一行一个（也可逗号/空格分隔）：',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 4),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(9),
+                decoration: BoxDecoration(
+                  color: McColors.of(context).card2.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '① Namemc 皮肤页链接\n'
+                  '   https://zh-cn.namemc.com/skin/2629cf54...（64 位）\n'
+                  '② 皮肤 hash 或 textures.minecraft.net 直链\n'
+                  '③ 正版玩家昵称 / UUID（可带披风）',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.5,
+                    color: McColors.of(context).text2,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                minLines: 5,
+                maxLines: 9,
+                decoration: const InputDecoration(
+                  hintText: 'Notch\n'
+                      'https://zh-cn.namemc.com/skin/2629cf541bd7d364...\n'
+                      'jeb_',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Namemc 链接走官方纹理直链，下载快；昵称走档案接口，能带披风但约每分钟 1 次。\n'
+                '导入后自动存入离线皮肤库；单张导入会自动启用，批量导入请在库里点选。',
+                style: TextStyle(fontSize: 11.5),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('开始导入'),
+          ),
+        ],
+      ),
+    );
+    if (picked != true) return;
+    final inputs = ctrl.text
+        .split(RegExp(r'[,，\s]+'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    if (inputs.isEmpty) return;
+    await _importMixed(inputs);
+  }
+
+  /// 混合导入：Namemc 链接/hash 走直链，昵称/UUID 走档案接口，最后统一入库。
+  Future<void> _importMixed(List<String> inputs) async {
+    final lookup = PlayerSkinLookup();
+    final cancel = <bool>[false];
+    // 分流：能解析成 Namemc hash 的一律走快路径，其余当昵称/UUID。
+    final byHash = <String>[];
+    final byName = <String>[];
+    for (final s in inputs) {
+      if (PlayerSkinLookup.parseNamemcHash(s).isNotEmpty) {
+        byHash.add(s);
+      } else {
+        byName.add(s);
+      }
+    }
+    final total = inputs.length;
+    setState(() {
+      _busy = true;
+      _status = '批量导入 0/$total…';
+    });
+    try {
+      final profiles = <PlayerSkinProfile>[];
+      final failures = <PlayerSkinFailure>[];
+      var base = 0;
+
+      if (byHash.isNotEmpty) {
+        final r = await lookup.importNamemcHashes(
+          byHash,
+          shouldCancel: () => cancel[0],
+          onProgress: (d, t, cur) {
+            if (mounted) {
+              setState(() => _status = '下载 Namemc 皮肤 $d/$t · $cur');
+            }
+          },
+        );
+        profiles.addAll(r.profiles);
+        failures.addAll(r.failures);
+        base += byHash.length;
+      }
+
+      if (byName.isNotEmpty && !(cancel[0])) {
+        final r = await lookup.lookupMany(
+          byName,
+          shouldCancel: () => cancel[0],
+          onProgress: (d, t, cur) {
+            if (mounted) {
+              setState(() => _status = '查询正版档案 ${base + d}/$total · $cur');
+            }
+          },
+        );
+        profiles.addAll(r.profiles);
+        failures.addAll(r.failures);
+      }
+
+      if (!mounted) return;
+      if (profiles.isEmpty) {
+        setState(() => _status = '没有可导入的皮肤');
+        widget.onWarn('批量导入没有可导入的皮肤：'
+            '${failures.take(3).map((f) => f.toString()).join('；')}');
+        return;
+      }
+
+      setState(() => _status = '下载并入库 ${profiles.length} 张…');
+      final imported = await lookup.importToLibrary(
+        _lib,
+        profiles,
+        shouldCancel: () => cancel[0],
+        onProgress: (d, t, cur) {
+          if (mounted) setState(() => _status = '入库 $d/$t · $cur');
+        },
+      );
+      // 只有一张时直接启用，符合「下载的皮肤自动接入」的直觉。
+      if (imported.length == 1) {
+        await _lib.setCurrent(imported.first.id);
+        widget.onLog('已导入并启用皮肤：${imported.first.name}');
+      }
+      widget.onLog('批量导入完成：成功 ${imported.length} 张'
+          '${failures.isNotEmpty ? '，失败 ${failures.length} 个' : ''}');
+      if (failures.isNotEmpty) {
+        widget.onWarn('以下未导入：'
+            '${failures.take(5).map((f) => f.toString()).join('；')}'
+            '${failures.length > 5 ? ' 等 ${failures.length} 个' : ''}');
+      }
+      await refresh();
+      if (mounted) {
+        setState(() => _status = '导入完成：${imported.length} 张已入库');
+      }
+    } catch (e) {
+      widget.onWarn('批量导入失败：$e');
+      if (mounted) setState(() => _status = '批量导入失败：$e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
 
   Future<void> _install(SkinEntry entry) => _run('安装皮肤', () async {
         await _lib.setCurrent(entry.id);
@@ -595,6 +761,13 @@ class SkinTabState extends State<SkinTab> {
                 onPressed: _busy ? null : _showDownloadDialog,
                 icon: const Icon(Icons.download, size: 16),
                 label: const Text('下载皮肤'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                key: const Key('skin_batch_import'),
+                onPressed: _busy ? null : _showBatchImportDialog,
+                icon: const Icon(Icons.playlist_add, size: 16),
+                label: const Text('批量导入'),
               ),
             ],
           ),
