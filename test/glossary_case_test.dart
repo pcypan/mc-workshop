@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/builtin_glossary.dart';
 import 'package:mc_localizer_flutter/core/cfpa_builtin_glossary.dart';
 import 'package:mc_localizer_flutter/core/glossary.dart';
+import 'package:mc_localizer_flutter/core/mc1710_builtin_glossary.dart';
 import 'package:mc_localizer_flutter/core/mixed_lang.dart';
 import 'package:mc_localizer_flutter/core/placeholders.dart';
 
@@ -232,8 +233,12 @@ void main() {
       }
     });
 
-    test('合并计数常量与两层内置实际去重结果一致', () {
-      final merged = {...builtinGlossary, ...cfpaBuiltinGlossary};
+    test('合并计数常量与内置词库实际去重结果一致', () {
+      final merged = {
+        ...builtinGlossary,
+        ...cfpaBuiltinGlossary,
+        ...mc1710BuiltinGlossary,
+      };
       expect(kBuiltinEffectiveGlossaryCount, merged.length);
     });
 

@@ -10,18 +10,20 @@ import 'dart:io';
 import 'builtin_glossary.dart';
 import 'cfpa_builtin_glossary.dart';
 import 'glossary_audit.dart';
+import 'mc1710_builtin_glossary.dart';
 import 'mixed_lang.dart';
 import 'placeholders.dart' show formatSpecs;
 
-/// 合并「内置词库 + CFPA 标准词库 + 用户词库」，优先级依次升高。
+/// 合并「内置词库 + CFPA 标准词库 + MC1.7.10 补全 + 用户词库」，优先级依次升高。
 ///
 /// [userGlossary] 用户自学习词库 {英文: 中文}；[ignore] 英文键集合，
-/// 命中则跳过对应内置词条（用户「忽略」的内置词，对基础与 CFPA 两层都生效）。
+/// 命中则跳过对应内置词条（用户「忽略」的内置词，对基础/CFPA/1.7.10 三层都生效）。
 /// 返回新 dict，不修改入参。内置词库不会被写入用户的 glossary.json。
 /// 翻译时的首选入口：applyGlossary / batch_export 都应以本函数结果为准。
 ///
-/// 合并顺序：基础内置词库 → CFPA 标准译名 → 用户词库（用户词库最高优先）。
-/// CFPA 数据来自 CC BY-NC-SA 4.0 社区项目，详见 cfpa_builtin_glossary.dart 头注释。
+/// 合并顺序：基础内置词库 → CFPA 标准译名 → MC1.7.10 补全 → 用户词库（用户词库最高）。
+/// CFPA 数据来自 CC BY-NC-SA 4.0 社区项目，MC1.7.10 数据来自 M3MEMonster 仓库
+/// （同为 CC BY-NC-SA 4.0），详见对应 builtin_glossary.dart 头注释。
 Map<String, String> getEffectiveGlossary(
   Map<String, String> userGlossary, {
   Set<String> ignore = const {},
@@ -36,17 +38,21 @@ Map<String, String> getEffectiveGlossary(
   return merged;
 }
 
-/// 基础内置 + CFPA 标准译名的预合并结果（只读约定：勿修改）。
+/// 基础内置 + CFPA 标准译名 + MC1.7.10 补全的预合并结果（只读约定：勿修改）。
 /// 顶层合并只做一次，后续 getEffectiveGlossary 直接在它上面叠加用户词库。
+/// 合并顺序即 Map 展开顺序：后写的覆盖先写的（MC1.7.10 只补 CFPA 没有的 key，
+/// 因此实际几乎不覆盖 CFPA）。
 final Map<String, String> _builtinEffective = Map.unmodifiable({
   ...builtinGlossary,
   ...cfpaBuiltinGlossary,
+  ...mc1710BuiltinGlossary,
 });
 
-/// 基础内置 + CFPA 合并去重后的条数（由词库内容生成，2026-12-05 实测 100410）。
-/// 启动页只需要显示一个数字，用本常量即可，绝不为计数去实例化 10 万级 Map。
+/// 基础内置 + CFPA + MC1.7.10 三层合并去重后的条数。
+/// 启动页只需要显示一个数字，用本常量即可，绝不为计数去实例化十几万级 Map。
 /// 若更新内置词库内容，必须同步刷新本值（有 test 断言兜底）。
-const int kBuiltinEffectiveGlossaryCount = 100410;
+/// 2026-12-08 实测：100410（基础+CFPA）+ 64189（MC1.7.10 补全，与基础/CFPA 零重叠）= 164599。
+const int kBuiltinEffectiveGlossaryCount = 164599;
 
 /// 只算「生效词条数」，不构造合并 Map。
 ///
@@ -61,9 +67,11 @@ int effectiveGlossaryCount(
   Map<String, String> userGlossary, {
   Set<String> ignore = const {},
 }) {
-  // 只查两个 const 源 Map，不触发 _builtinEffective（10 万条合并 Map）的构造。
+  // 只查三个 const 源 Map，不触发 _builtinEffective（十几万条合并 Map）的构造。
   bool inBuiltin(String k) =>
-      builtinGlossary.containsKey(k) || cfpaBuiltinGlossary.containsKey(k);
+      builtinGlossary.containsKey(k) ||
+      cfpaBuiltinGlossary.containsKey(k) ||
+      mc1710BuiltinGlossary.containsKey(k);
   var count = kBuiltinEffectiveGlossaryCount;
   for (final k in userGlossary.keys) {
     if (!inBuiltin(k)) count++;
@@ -84,7 +92,10 @@ class GlossarySourceCounts {
   /// CFPA 社区标准词库原始条数（可能与基础内置有重叠）。
   final int cfpaBuiltin;
 
-  /// 两层内置按英文键去重合并后的条数。
+  /// MC1.7.10 补全词库原始条数（已过滤 CFPA 已有 key）。
+  final int mc1710Builtin;
+
+  /// 三层内置按英文键去重合并后的条数。
   final int mergedBuiltin;
 
   /// 用户词库条数。
@@ -99,6 +110,7 @@ class GlossarySourceCounts {
   const GlossarySourceCounts({
     required this.baseBuiltin,
     required this.cfpaBuiltin,
+    required this.mc1710Builtin,
     required this.mergedBuiltin,
     required this.user,
     required this.ignored,
@@ -106,7 +118,7 @@ class GlossarySourceCounts {
   });
 }
 
-/// 只读取 `.length` 与调用 O(用户词+忽略集) 的计数函数，绝不复制十万级 Map。
+/// 只读取 `.length` 与调用 O(用户词+忽略集) 的计数函数，绝不复制十几万级 Map。
 GlossarySourceCounts glossarySourceCounts(
   Map<String, String> userGlossary, {
   Set<String> ignore = const {},
@@ -114,6 +126,7 @@ GlossarySourceCounts glossarySourceCounts(
   return GlossarySourceCounts(
     baseBuiltin: builtinGlossary.length,
     cfpaBuiltin: cfpaBuiltinGlossary.length,
+    mc1710Builtin: mc1710BuiltinGlossary.length,
     mergedBuiltin: kBuiltinEffectiveGlossaryCount,
     user: userGlossary.length,
     ignored: ignore.length,

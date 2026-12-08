@@ -7,7 +7,9 @@ library;
 const String kCommunityCredits =
     '内置 CFPA 社区简体中文标准译名词库（开箱即用），并可在词库页导入更新资源包。'
     '词条来自 CFPAOrg/Minecraft-Mod-Language-Package，采用 CC BY-NC-SA 4.0 协议，'
-    '按相同方式共享；本软件为免费非商业工具。鸣谢 CFPA 全体译者与贡献者。';
+    '按相同方式共享；本软件为免费非商业工具。鸣谢 CFPA 全体译者与贡献者。'
+    '另内置 MC1.7.10 老整合包简中补全词库，词条来自 M3MEMonster/MC1.7.10-Localization'
+    '（CC BY-NC-SA 4.0），鸣谢 M3MEMonster 及该仓库全体译者。';
 
 const String kAppName = 'MC 汉化启动器';
 const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
@@ -39,6 +41,18 @@ class ChangeEntry {
 
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
+  ChangeEntry(
+    version: '1.7.40',
+    date: '2026-12-08',
+    notes:
+        '内置 MC1.7.10 老整合包简中补全词库。'
+        '① 从 M3MEMonster/MC1.7.10-Localization（CC BY-NC-SA 4.0）提取 64,189 条'
+        '老版本模组词条，只补 CFPA 没有的 key，不覆盖现有翻译；'
+        '② 合并优先级：基础内置 → CFPA 标准词库 → 1.7.10 补全 → 我的词库；'
+        '③ 词库数据已清洗（无控制字符、无残留占位符），'
+        '汉化任务书 / 手册 / 脚本 / 插件时输出安全，不会因词条弄坏游戏文件；'
+        '④ 词库来源与合规在设置页「词库来源与合规」一屏可见。',
+  ),
   ChangeEntry(
     version: '1.7.39',
     date: '2026-12-08',

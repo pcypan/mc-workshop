@@ -1392,6 +1392,7 @@ class _SettingsTabState extends State<SettingsTab> {
                 Text(
                   '当前词库：基础内置 ${glossaryCounts.baseBuiltin} · '
                   'CFPA ${glossaryCounts.cfpaBuiltin} · '
+                  '1.7.10 ${glossaryCounts.mc1710Builtin} · '
                   '合并去重 ${glossaryCounts.mergedBuiltin} · '
                   '我的 ${glossaryCounts.user} · '
                   '生效 ${glossaryCounts.effective} 条',

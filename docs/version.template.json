@@ -1,9 +1,9 @@
 {
-  "version": "1.7.39",
+  "version": "1.7.40",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.39：修复整合包折叠后的删除与失效计数、实例设置跨游戏根串用、静默安装预检缺失等问题；删除弹窗支持只删本版本或整个整合包，旧实例设置自动迁移并按游戏根隔离，183 预检在静默模式下也可记录并严格中止，LLM 请求统一并修复连接泄漏。全量 2478 项测试通过。",
-  "sha256": "f44418beb5c2ca466f0a1a076f0582939539ca5d6bdefa4a90ae971d889b8ef8",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.39/MCWorkshop_Setup_v1.7.39.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.39/MCWorkshop_Setup_v1.7.39.exe"
+  "notes": "v1.7.40：内置 MC1.7.10 老整合包简中补全词库。① 从 M3MEMonster/MC1.7.10-Localization（CC BY-NC-SA 4.0）提取 64,189 条老版本模组词条，只补 CFPA 没有的 key，不覆盖现有翻译；② 合并优先级：基础内置 → CFPA 标准词库 → 1.7.10 补全 → 我的词库；③ 词库数据已清洗，汉化任务书 / 手册 / 脚本 / 插件时输出安全，不会因词条弄坏游戏文件。全量 2478 项测试通过。",
+  "sha256": "8ae52de4c8a23c9d33e5a7b7cb678d8ea9141916b9784b615d1ab0be279434e9",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.40/MCWorkshop_Setup_v1.7.40.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.40/MCWorkshop_Setup_v1.7.40.exe"
 }
