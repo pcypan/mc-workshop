@@ -22,7 +22,55 @@ import 'package:http/http.dart' as http;
 import '../core/http_client.dart' show newHttpClient;
 import 'skin_service.dart';
 
-/// 一个玩家当前的皮肤资料。[username] 是档案里的规范大小写。
+/// 一个可跳转的皮肤站。[id] 用于测试与埋点，[label] 是按钮文案。
+class SkinSite {
+  final String id;
+  final String label;
+  final String url;
+  final String note;
+
+  const SkinSite({
+    required this.id,
+    required this.label,
+    required this.url,
+    this.note = '',
+  });
+}
+
+/// 皮肤站清单：给用户自己去挑，挑完复制链接粘回批量导入框。
+///
+/// 选站口径：优先能让用户**拿到可直接入库的链接或 PNG**的站。
+/// - Namemc：皮肤页 `/skin/<hash>` 的 hash 即官方纹理 SHA256，粘链接即可直下；
+/// - MinecraftSkins / NovaSkin / SkinCraft：老牌社区，作品页都能拿到 PNG 直链；
+/// - 中文站放在最前，照顾国内访问。
+const List<SkinSite> kSkinSites = [
+  SkinSite(
+    id: 'namemc',
+    label: 'Namemc 中文站',
+    url: 'https://zh-cn.namemc.com/minecraft-skins',
+    note: '皮肤页链接可直接粘回（hash 即官方纹理）',
+  ),
+  SkinSite(
+    id: 'mcs_cn',
+    label: 'MinecraftSkins',
+    url: 'https://www.minecraftskins.com/',
+    note: '作品页右键复制图片地址',
+  ),
+  SkinSite(
+    id: 'novaskin',
+    label: 'NovaSkin',
+    url: 'https://novaskin.me/',
+    note: '可在线编辑后导出 PNG',
+  ),
+  SkinSite(
+    id: 'skincraft',
+    label: 'SkinCraft',
+    url: 'https://www.skincraft.net/',
+    note: '老牌站，支持打包下载',
+  ),
+];
+
+/// 一个纹理 hash 对应的玩家皮肤资料。
 class PlayerSkinProfile {
   final String username;
   final String uuid;
@@ -299,6 +347,63 @@ class PlayerSkinLookup {
     // 裸 hash
     if (hex.hasMatch(raw) && raw.length == 64) return raw.toLowerCase();
     return '';
+  }
+
+  /// 从任意皮肤站作品页链接里猜出可下载的 PNG 地址。
+  ///
+  /// 不同站口径不一，这里只处理**能稳定推断**的几类：
+  /// - 已经是 `.png` 结尾的图片直链 → 原样返回；
+  /// - `minecraftskins.com/skin/<id>/<名字>` → 该站作品页可直出 PNG，
+  ///   但具体路径随改版会变，这里不硬猜，交给用户右键复制图片地址；
+  /// - 其余返回空串。
+  ///
+  /// 设计取舍：宁可不猜也不要猜错——猜错会下载到一张网页存成的假 PNG，
+  /// 校验时会浪费一次网络往返。所以这里只认「一眼就是图片」的链接。
+  static String parseDirectImageUrl(String input) {
+    final raw = input.trim();
+    if (raw.isEmpty) return '';
+    final uri = Uri.tryParse(raw);
+    if (uri == null || !uri.hasScheme) return '';
+    if (!['http', 'https'].contains(uri.scheme)) return '';
+    final path = uri.path.toLowerCase();
+    if (path.endsWith('.png') || path.endsWith('.jpg') || path.endsWith('.jpeg')) {
+      return raw;
+    }
+    return '';
+  }
+
+  /// 下载一批图片直链（`.png` 结尾）并入库。
+  ///
+  /// 给「别的皮肤站右键复制图片地址」这条路径用：不经过任何 Mojang 接口，
+  /// 直接抓图，校验交给 [SkinLibrary.importBytes]。皮肤名取 URL 末段。
+  Future<PlayerSkinBatchResult> importImageUrls(
+    List<String> inputs, {
+    PlayerSkinProgress? onProgress,
+    bool Function()? shouldCancel,
+  }) async {
+    final profiles = <PlayerSkinProfile>[];
+    final failures = <PlayerSkinFailure>[];
+    final total = inputs.length;
+    var done = 0;
+    for (final input in inputs) {
+      if (shouldCancel?.call() ?? false) break;
+      final url = parseDirectImageUrl(input);
+      if (url.isEmpty) {
+        failures.add(PlayerSkinFailure(input.trim(), '不是图片直链（需 .png 结尾）'));
+      } else {
+        final seg = Uri.parse(url).pathSegments;
+        final base = seg.isEmpty ? 'skin' : seg.last;
+        final name = base.replaceFirst(RegExp(r'\.(png|jpe?g)$', caseSensitive: false), '');
+        profiles.add(PlayerSkinProfile(
+          username: name.isEmpty ? 'skin' : name,
+          uuid: url,
+          skinUrl: url,
+        ));
+      }
+      done++;
+      onProgress?.call(done, total, url);
+    }
+    return PlayerSkinBatchResult(profiles: profiles, failures: failures);
   }
 
   /// 由一个纹理 hash 拼官方直链。

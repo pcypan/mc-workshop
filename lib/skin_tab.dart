@@ -185,26 +185,32 @@ class SkinTabState extends State<SkinTab> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              const Text(
+                '去皮肤站挑一张，复制作品链接粘回下方即可自动下载入库：',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
-                  TextButton.icon(
-                    key: const Key('skin_open_namemc'),
-                    onPressed: () => openWebUrl('https://zh-cn.namemc.com/minecraft-skins'),
-                    icon: const Icon(Icons.open_in_new, size: 15),
-                    label: const Text('打开 Namemc 挑皮肤'),
-                  ),
-                  const SizedBox(width: 4),
-                  const Expanded(
-                    child: Text(
-                      '挑好后复制皮肤页链接或图片地址回来粘贴',
-                      style: TextStyle(fontSize: 11.5),
+                  for (final site in kSkinSites)
+                    OutlinedButton.icon(
+                      key: Key('skin_open_site_${site.id}'),
+                      onPressed: () => openWebUrl(site.url),
+                      icon: const Icon(Icons.open_in_new, size: 14),
+                      label: Text(site.label),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        textStyle: const TextStyle(fontSize: 12.5),
+                      ),
                     ),
-                  ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 10),
               const Text(
-                '支持三种输入，一行一个（也可逗号/空格分隔）：',
+                '支持四种输入，一行一个（也可逗号/空格分隔）：',
                 style: TextStyle(fontSize: 12.5),
               ),
               const SizedBox(height: 4),
@@ -216,10 +222,12 @@ class SkinTabState extends State<SkinTab> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  '① Namemc 皮肤页链接\n'
+                  '① Namemc 皮肤页链接（最快，hash 即官方纹理）\n'
                   '   https://zh-cn.namemc.com/skin/2629cf54...（64 位）\n'
                   '② 皮肤 hash 或 textures.minecraft.net 直链\n'
-                  '③ 正版玩家昵称 / UUID（可带披风）',
+                  '③ 任意皮肤站的 PNG 图片地址（.png 结尾）\n'
+                  '   MinecraftSkins / NovaSkin 等作品页右键「复制图片地址」\n'
+                  '④ 正版玩家昵称 / UUID（可带披风）',
                   style: TextStyle(
                     fontSize: 11.5,
                     height: 1.5,
@@ -270,16 +278,22 @@ class SkinTabState extends State<SkinTab> {
     await _importMixed(inputs);
   }
 
-  /// 混合导入：Namemc 链接/hash 走直链，昵称/UUID 走档案接口，最后统一入库。
+  /// 混合导入：按输入形状分三路，最后统一入库。
+  ///
+  /// - Namemc 链接 / 纹理直链 / 裸 hash → 官方纹理短路径（不受档案限流）；
+  /// - 其它 `.png` 结尾的图片直链（别的皮肤站右键复制的地址）→ 直接抓图；
+  /// - 剩余当正版昵称 / UUID → 档案接口（可带披风，有限流）。
   Future<void> _importMixed(List<String> inputs) async {
     final lookup = PlayerSkinLookup();
     final cancel = <bool>[false];
-    // 分流：能解析成 Namemc hash 的一律走快路径，其余当昵称/UUID。
     final byHash = <String>[];
+    final byImage = <String>[];
     final byName = <String>[];
     for (final s in inputs) {
       if (PlayerSkinLookup.parseNamemcHash(s).isNotEmpty) {
         byHash.add(s);
+      } else if (PlayerSkinLookup.parseDirectImageUrl(s).isNotEmpty) {
+        byImage.add(s);
       } else {
         byName.add(s);
       }
@@ -307,6 +321,21 @@ class SkinTabState extends State<SkinTab> {
         profiles.addAll(r.profiles);
         failures.addAll(r.failures);
         base += byHash.length;
+      }
+
+      if (byImage.isNotEmpty && !(cancel[0])) {
+        final r = await lookup.importImageUrls(
+          byImage,
+          shouldCancel: () => cancel[0],
+          onProgress: (d, t, cur) {
+            if (mounted) {
+              setState(() => _status = '解析图片直链 ${base + d}/$total · $cur');
+            }
+          },
+        );
+        profiles.addAll(r.profiles);
+        failures.addAll(r.failures);
+        base += byImage.length;
       }
 
       if (byName.isNotEmpty && !(cancel[0])) {

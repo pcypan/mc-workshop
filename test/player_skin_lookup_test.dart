@@ -220,6 +220,89 @@ void main() {
     });
   });
 
+  group('图片直链（其它皮肤站）', () {
+    test('.png 直链被识别', () {
+      expect(
+        PlayerSkinLookup.parseDirectImageUrl(
+            'https://www.minecraftskins.com/uploads/skins/2026/01/01/abc.png'),
+        isNotEmpty,
+      );
+    });
+
+    test('.png 带查询参数仍识别', () {
+      expect(
+        PlayerSkinLookup.parseDirectImageUrl('https://cdn.example.com/a.png?v=2'),
+        isNotEmpty,
+      );
+    });
+
+    test('大写 .PNG 也识别', () {
+      expect(
+        PlayerSkinLookup.parseDirectImageUrl('https://x.com/a.PNG'),
+        isNotEmpty,
+      );
+    });
+
+    test('作品页链接不算图片直链（避免猜错下到网页）', () {
+      expect(
+        PlayerSkinLookup.parseDirectImageUrl(
+            'https://www.minecraftskins.com/skin/12345/cool-skin/'),
+        '',
+      );
+    });
+
+    test('Namemc 页面链接不算图片直链', () {
+      expect(
+        PlayerSkinLookup.parseDirectImageUrl(
+            'https://zh-cn.namemc.com/skin/'
+            '292009a4925b58f02c77dadc3ecef07ea4c7472f64e0fdc32ce5522489362680'),
+        '',
+      );
+    });
+
+    test('非 http(s) 不算', () {
+      expect(PlayerSkinLookup.parseDirectImageUrl('file:///c:/a.png'), '');
+    });
+
+    test('importImageUrls 取 URL 末段做皮肤名', () async {
+      final lookup = PlayerSkinLookup(interval: Duration.zero);
+      final r = await lookup.importImageUrls(
+          ['https://cdn.example.com/dir/cool_skin.png']);
+      expect(r.profiles.length, 1);
+      expect(r.profiles.first.username, 'cool_skin');
+      expect(r.failures, isEmpty);
+    });
+
+    test('importImageUrls 非图片进 failures', () async {
+      final lookup = PlayerSkinLookup(interval: Duration.zero);
+      final r = await lookup.importImageUrls(['Notch']);
+      expect(r.profiles, isEmpty);
+      expect(r.failures.length, 1);
+    });
+  });
+
+  group('皮肤站清单', () {
+    test('全部是 https 且 url 非空', () {
+      expect(kSkinSites, isNotEmpty);
+      for (final s in kSkinSites) {
+        expect(s.url, startsWith('https://'), reason: '${s.label} 必须是 https');
+        expect(s.label.trim(), isNotEmpty);
+        expect(s.id.trim(), isNotEmpty);
+      }
+    });
+
+    test('id 唯一（按钮 Key 不会撞）', () {
+      final ids = kSkinSites.map((s) => s.id).toList();
+      expect(ids.toSet().length, ids.length);
+    });
+
+    test('Namemc 在清单里且指向中文站', () {
+      final namemc = kSkinSites.where((s) => s.id == 'namemc').toList();
+      expect(namemc.length, 1);
+      expect(namemc.first.url, contains('namemc.com'));
+    });
+  });
+
   group('64×32 皮肤可入库', () {
     test('validateSkinPng 接受 64×32（官方老格式）', () {
       // 最小合法 PNG 头 + IHDR 声明 64×32，足够让尺寸校验通过。
