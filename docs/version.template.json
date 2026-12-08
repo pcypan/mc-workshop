@@ -2,8 +2,8 @@
   "version": "1.7.42",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.42：离线皮肤库支持批量导入，接入 Namemc 与正版玩家皮肤。① 离线皮肤管理新增「批量导入」按钮，一次可粘入多行：正版玩家昵称 / Namemc 皮肤页链接 / 官方纹理直链 / 其它皮肤站的 PNG 图片地址；② 昵称走 Mojang 公开档案接口取皮肤+披风，Namemc 链接里的 hash 就是官方纹理 SHA256，粘链接等于直连官方，不受档案接口每分钟 1 次限流；③ 提供 Namemc 中文站 / MinecraftSkins / NovaSkin / SkinCraft 一键跳转按钮，用户自己挑站源；④ 批量结果自动接入离线皮肤库，只导入 1 张时自动设为当前皮肤；⑤ PNG 按 SHA-256 去重，接受 64×32 / 64×64 / 64×128。全量 2521 项测试通过。",
-  "sha256": "6a034f342b34f8199cca1446887a52a04441e6625e62d453adfef26a70390ffd",
+  "notes": "v1.7.42：离线皮肤库支持批量导入，接入 Namemc 与正版玩家皮肤。① 皮肤管理页新增常驻的「去皮肤站挑」入口，Namemc 中文站 / MinecraftSkins / NovaSkin / SkinCraft 四个站点直接可点，不必先进对话框；② 「批量导入」支持四类输入一次粘贴自动分流：正版玩家昵称 / Namemc 皮肤页链接 / 官方纹理直链 / 其它皮肤站 PNG 图片地址；③ Namemc 链接里的 hash 就是官方纹理 SHA256，粘链接等于直连官方，不受档案接口每分钟 1 次限流；④ 下载后按 SHA-256 去重自动接入离线皮肤库，只导入一张时自动设为当前皮肤；⑤ 安装器新增装前主动结束旧实例，覆盖安装不再因旧进程锁文件而\"装了没生效\"。全量 2526 项测试通过。",
+  "sha256": "5cd0e57d76f7e4874bf9b17b808be47cf1b709cae075fca1ae1c76b2b4010ea4",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.42/MCWorkshop_Setup_1.7.42.exe",
   "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.42/MCWorkshop_Setup_1.7.42.exe"
 }

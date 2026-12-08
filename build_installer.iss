@@ -49,6 +49,11 @@ ShowLanguageDialog=no
 ; force = 静默结束占用 {app} 目录文件的进程；yes = 弹询问框（旧行为）。
 CloseApplications=force
 RestartApplications=no
+; 关键：Inno 默认只检测「[Files] 里明确列出且大小/时间戳会变」的文件是否被占用。
+; 主程序 exe 在同版本覆盖安装时被判定为「未变化」而跳过替换，于是它的占用
+; 不被识别，旧进程不会被关掉——导致 data 目录的文件替换被锁、安装"看起来没生效"。
+; 这里用 CloseApplicationsFilter 兜住整个安装目录的 exe/dll，确保任何占用都能被识别。
+CloseApplicationsFilter=*.exe,*.dll,*.so
 ; 注意：这里刻意**不设置 AppMutex**。Inno 检测到 AppMutex 存在时，会先提示
 ; 「程序正在运行，请关闭后重试」并阻塞安装——与"强制退出旧版"的目标冲突。
 ; 单实例由应用自身 lib/core/instance_guard.dart 的互斥量保证，不依赖安装器。
@@ -162,6 +167,31 @@ end;
 // 根因已在 1.7.34 用「去掉 ignoreversion + CloseApplications=force」缓解；
 // 这里再加一道装前探针：任一真实旧 exe/dll 改不动就中止，把失败挡在安装之前。
 // 只在检测到已有旧安装时跑，全新安装不受影响。
+// 装前主动结束正在运行的旧实例。
+//
+// 为什么不能只靠 CloseApplications=force：它依赖 Inno 对「[Files] 里会被替换
+// 的文件」做占用检测，而同版本覆盖安装时主 exe 大小/时间戳未变、被判定跳过
+// 替换，其占用就不会被识别。结果旧进程一直活着：安装器把 data 目录的新文件
+// 写不进去（或写了但进程仍用旧的内存映像），用户看到的是「装完了功能却没变」。
+//
+// 这里按进程名结束，不依赖文件检测，且等待一小段时间让句柄释放。
+procedure KillRunningInstances();
+var
+  ResultCode: Integer;
+  TaskKill: String;
+begin
+  // 直接调 taskkill.exe 而不是经过 cmd /c：参数固定、不经命令行解析，
+  // 也不受 cmd 元字符影响。
+  TaskKill := ExpandConstant('{sys}\taskkill.exe');
+  if not FileExists(TaskKill) then
+    Exit;
+  // /IM 按映像名匹配；/T 连带子进程；/F 强制。找不到进程时返回非 0，忽略即可。
+  Exec(TaskKill, '/F /T /IM {#MyAppExeName}', '', SW_HIDE,
+       ewWaitUntilTerminated, ResultCode);
+  // 句柄释放有极短延迟，稍等再进探针，避免刚杀完还改不动名。
+  Sleep(600);
+end;
+
 function ProbeRename(const Path: String): Boolean;
 var
   Tmp: String;
@@ -198,6 +228,11 @@ begin
   // 全新安装（{app} 无旧 exe）不做预检，避免误判。
   if not FileExists(ExePath) then
     Exit;
+  // 先主动结束正在运行的旧实例：CloseApplications=force 依赖 Inno 的文件占用
+  // 检测，而同版本覆盖安装时主 exe 被判定「未变化」而跳过替换，其占用不被识别，
+  // 旧进程就一直活着锁住 data 目录——表现为「装完了但功能没变」。
+  // 这里按进程名直接结束，静默/交互模式都执行，比探测更确定。
+  KillRunningInstances();
   // 静默安装也跑探针，只是失败处理方式不同（见文件末尾）。
   Failed := False;
   // 探针 1：主 exe。

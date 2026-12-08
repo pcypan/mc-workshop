@@ -66,8 +66,8 @@ class SkinTabState extends State<SkinTab> {
 
   /// 账号设置里的角色性别，决定「皮肤与角色是否一致」的判定基准。
   CharacterGender get _gender => CharacterGenderX.fromWire(
-        LauncherStore.load(widget.cfg.dataDir).characterGender,
-      );
+    LauncherStore.load(widget.cfg.dataDir).characterGender,
+  );
 
   /// 选中的皮肤与角色性别不一致时给出明确提示：下次启动会回退默认皮肤。
   void _warnIfMismatch(SkinEntry entry) {
@@ -121,7 +121,10 @@ class SkinTabState extends State<SkinTab> {
     if (path == null) return;
     await _run('导入皮肤', () async {
       final bytes = File(path).readAsBytesSync();
-      final name = path.split(Platform.pathSeparator).last.replaceFirst(RegExp(r'\.png$', caseSensitive: false), '');
+      final name = path
+          .split(Platform.pathSeparator)
+          .last
+          .replaceFirst(RegExp(r'\.png$', caseSensitive: false), '');
       final entry = await _lib.importBytes(bytes, name: name);
       widget.onLog('已导入皮肤：$name');
       await refresh();
@@ -134,38 +137,43 @@ class SkinTabState extends State<SkinTab> {
 
   /// 粘贴直链下载。
   Future<void> _downloadUrl(String url, String name) => _run('下载皮肤', () async {
-        final e = await _lib.download(url, name: name.isNotEmpty ? name : 'downloaded');
-        widget.onLog('已下载皮肤：${e.name}');
-        return refresh();
-      });
+    final e = await _lib.download(
+      url,
+      name: name.isNotEmpty ? name : 'downloaded',
+    );
+    widget.onLog('已下载皮肤：${e.name}');
+    return refresh();
+  });
 
   /// 按正版玩家昵称拉取其当前皮肤与披风（Mojang 公开 API，只读、不认证）。
   ///
   /// 走 [PlayerSkinLookup]：带进程缓存与限流排队，避免同一玩家重复请求被 429；
   /// 披风一并入库（与皮肤同名 `_cape.png`），导入后自动设为当前皮肤。
   Future<void> _downloadByName(String nickname) => _run('按昵称下载', () async {
-        if (nickname.trim().isEmpty) throw const FormatException('请输入玩家昵称');
-        final lookup = PlayerSkinLookup();
-        final uuid = await lookup.resolveUuid(nickname);
-        if (uuid == null) {
-          throw FormatException('查不到玩家「${nickname.trim()}」（仅正版 Java 版账号可查）');
-        }
-        final profile = await lookup.fetchProfile(uuid);
-        if (profile == null) throw const FormatException('玩家档案不存在');
-        if (!profile.hasSkin) {
-          throw FormatException('${profile.username} 没有设置自定义皮肤（用默认皮肤）');
-        }
-        final imported = await lookup.importToLibrary(_lib, [profile]);
-        if (imported.isEmpty) throw const FormatException('皮肤文件下载或校验失败');
-        final entry = imported.first;
-        widget.onLog('已按昵称下载皮肤：${profile.username}'
-            '（${entry.model.label}${profile.hasCape ? ' · 含披风' : ''}）');
-        // 成功即接入离线皮肤库并设为当前，下次启动进游戏生效。
-        await _lib.setCurrent(entry.id);
-        widget.onLog('已启用皮肤：${entry.name}');
-        _warnIfMismatch(entry);
-        await refresh();
-      });
+    if (nickname.trim().isEmpty) throw const FormatException('请输入玩家昵称');
+    final lookup = PlayerSkinLookup();
+    final uuid = await lookup.resolveUuid(nickname);
+    if (uuid == null) {
+      throw FormatException('查不到玩家「${nickname.trim()}」（仅正版 Java 版账号可查）');
+    }
+    final profile = await lookup.fetchProfile(uuid);
+    if (profile == null) throw const FormatException('玩家档案不存在');
+    if (!profile.hasSkin) {
+      throw FormatException('${profile.username} 没有设置自定义皮肤（用默认皮肤）');
+    }
+    final imported = await lookup.importToLibrary(_lib, [profile]);
+    if (imported.isEmpty) throw const FormatException('皮肤文件下载或校验失败');
+    final entry = imported.first;
+    widget.onLog(
+      '已按昵称下载皮肤：${profile.username}'
+      '（${entry.model.label}${profile.hasCape ? ' · 含披风' : ''}）',
+    );
+    // 成功即接入离线皮肤库并设为当前，下次启动进游戏生效。
+    await _lib.setCurrent(entry.id);
+    widget.onLog('已启用皮肤：${entry.name}');
+    _warnIfMismatch(entry);
+    await refresh();
+  });
 
   /// 批量导入对话框：多行粘贴昵称/UUID/Namemc 链接，一行一个或逗号/空格分隔。
   ///
@@ -181,79 +189,91 @@ class SkinTabState extends State<SkinTab> {
         title: const Text('批量导入皮肤'),
         content: SizedBox(
           width: 480,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                '去皮肤站挑一张，复制作品链接粘回下方即可自动下载入库：',
-                style: TextStyle(fontSize: 12.5),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+          child: ConstrainedBox(
+            // 小窗口下对话框内容会溢出，限制高度并允许滚动，
+            // 保证皮肤站按钮与输入框在任何窗口尺寸都可达。
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.62,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final site in kSkinSites)
-                    OutlinedButton.icon(
-                      key: Key('skin_open_site_${site.id}'),
-                      onPressed: () => openWebUrl(site.url),
-                      icon: const Icon(Icons.open_in_new, size: 14),
-                      label: Text(site.label),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 6),
-                        textStyle: const TextStyle(fontSize: 12.5),
+                  const Text(
+                    '去皮肤站挑一张，复制作品链接粘回下方即可自动下载入库：',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final site in kSkinSites)
+                        OutlinedButton.icon(
+                          key: Key('skin_open_site_${site.id}'),
+                          onPressed: () => openWebUrl(site.url),
+                          icon: const Icon(Icons.open_in_new, size: 14),
+                          label: Text(site.label),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 6,
+                            ),
+                            textStyle: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    '支持四种输入，一行一个（也可逗号/空格分隔）：',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                  const SizedBox(height: 4),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(9),
+                    decoration: BoxDecoration(
+                      color: McColors.of(context).card2.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '① Namemc 皮肤页链接（最快，hash 即官方纹理）\n'
+                      '   https://zh-cn.namemc.com/skin/2629cf54...（64 位）\n'
+                      '② 皮肤 hash 或 textures.minecraft.net 直链\n'
+                      '③ 任意皮肤站的 PNG 图片地址（.png 结尾）\n'
+                      '   MinecraftSkins / NovaSkin 等作品页右键「复制图片地址」\n'
+                      '④ 正版玩家昵称 / UUID（可带披风）',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        height: 1.5,
+                        color: McColors.of(context).text2,
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: ctrl,
+                    minLines: 5,
+                    maxLines: 9,
+                    decoration: const InputDecoration(
+                      hintText:
+                          'Notch\n'
+                          'https://zh-cn.namemc.com/skin/2629cf541bd7d364...\n'
+                          'jeb_',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Namemc 链接走官方纹理直链，下载快；昵称走档案接口，能带披风但约每分钟 1 次。\n'
+                    '导入后自动存入离线皮肤库；单张导入会自动启用，批量导入请在库里点选。',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
                 ],
               ),
-              const SizedBox(height: 10),
-              const Text(
-                '支持四种输入，一行一个（也可逗号/空格分隔）：',
-                style: TextStyle(fontSize: 12.5),
-              ),
-              const SizedBox(height: 4),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(9),
-                decoration: BoxDecoration(
-                  color: McColors.of(context).card2.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  '① Namemc 皮肤页链接（最快，hash 即官方纹理）\n'
-                  '   https://zh-cn.namemc.com/skin/2629cf54...（64 位）\n'
-                  '② 皮肤 hash 或 textures.minecraft.net 直链\n'
-                  '③ 任意皮肤站的 PNG 图片地址（.png 结尾）\n'
-                  '   MinecraftSkins / NovaSkin 等作品页右键「复制图片地址」\n'
-                  '④ 正版玩家昵称 / UUID（可带披风）',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.5,
-                    color: McColors.of(context).text2,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: ctrl,
-                minLines: 5,
-                maxLines: 9,
-                decoration: const InputDecoration(
-                  hintText: 'Notch\n'
-                      'https://zh-cn.namemc.com/skin/2629cf541bd7d364...\n'
-                      'jeb_',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Namemc 链接走官方纹理直链，下载快；昵称走档案接口，能带披风但约每分钟 1 次。\n'
-                '导入后自动存入离线皮肤库；单张导入会自动启用，批量导入请在库里点选。',
-                style: TextStyle(fontSize: 11.5),
-              ),
-            ],
+            ),
           ),
         ),
         actions: [
@@ -355,8 +375,10 @@ class SkinTabState extends State<SkinTab> {
       if (!mounted) return;
       if (profiles.isEmpty) {
         setState(() => _status = '没有可导入的皮肤');
-        widget.onWarn('批量导入没有可导入的皮肤：'
-            '${failures.take(3).map((f) => f.toString()).join('；')}');
+        widget.onWarn(
+          '批量导入没有可导入的皮肤：'
+          '${failures.take(3).map((f) => f.toString()).join('；')}',
+        );
         return;
       }
 
@@ -374,12 +396,16 @@ class SkinTabState extends State<SkinTab> {
         await _lib.setCurrent(imported.first.id);
         widget.onLog('已导入并启用皮肤：${imported.first.name}');
       }
-      widget.onLog('批量导入完成：成功 ${imported.length} 张'
-          '${failures.isNotEmpty ? '，失败 ${failures.length} 个' : ''}');
+      widget.onLog(
+        '批量导入完成：成功 ${imported.length} 张'
+        '${failures.isNotEmpty ? '，失败 ${failures.length} 个' : ''}',
+      );
       if (failures.isNotEmpty) {
-        widget.onWarn('以下未导入：'
-            '${failures.take(5).map((f) => f.toString()).join('；')}'
-            '${failures.length > 5 ? ' 等 ${failures.length} 个' : ''}');
+        widget.onWarn(
+          '以下未导入：'
+          '${failures.take(5).map((f) => f.toString()).join('；')}'
+          '${failures.length > 5 ? ' 等 ${failures.length} 个' : ''}',
+        );
       }
       await refresh();
       if (mounted) {
@@ -394,27 +420,35 @@ class SkinTabState extends State<SkinTab> {
   }
 
   Future<void> _install(SkinEntry entry) => _run('安装皮肤', () async {
-        await _lib.setCurrent(entry.id);
-        widget.onLog('已启用皮肤：${entry.name}（下次启动进游戏生效）');
-        _warnIfMismatch(entry);
-        return refresh();
-      });
+    await _lib.setCurrent(entry.id);
+    widget.onLog('已启用皮肤：${entry.name}（下次启动进游戏生效）');
+    _warnIfMismatch(entry);
+    return refresh();
+  });
 
   Future<void> _uninstall() => _run('卸载皮肤', () async {
-        await _lib.setCurrent('');
-        widget.onLog('已还原默认皮肤（下次启动生效）');
-        return refresh();
-      });
+    await _lib.setCurrent('');
+    widget.onLog('已还原默认皮肤（下次启动生效）');
+    return refresh();
+  });
 
   Future<void> _delete(SkinEntry entry) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('删除皮肤'),
-        content: Text('确定删除「${entry.name}」？此操作不可撤销。${_lib.currentId == entry.id ? '\n该皮肤正在使用，删除后将还原默认。' : ''}'),
+        content: Text(
+          '确定删除「${entry.name}」？此操作不可撤销。${_lib.currentId == entry.id ? '\n该皮肤正在使用，删除后将还原默认。' : ''}',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('删除')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('删除'),
+          ),
         ],
       ),
     );
@@ -448,22 +482,22 @@ class SkinTabState extends State<SkinTab> {
   }
 
   Future<void> _installBuiltin(BuiltinSkin skin) => _run('启用内置皮肤', () async {
-        final entry = await BuiltinSkinCatalog.importInto(_lib, skin);
-        await _lib.setCurrent(entry.id);
-        widget.onLog('已启用内置皮肤：${entry.name}');
-        _warnIfMismatch(entry);
-        return refresh();
-      });
+    final entry = await BuiltinSkinCatalog.importInto(_lib, skin);
+    await _lib.setCurrent(entry.id);
+    widget.onLog('已启用内置皮肤：${entry.name}');
+    _warnIfMismatch(entry);
+    return refresh();
+  });
 
   Future<void> _importAllBuiltin() => _run('导入全部内置皮肤', () async {
-        var count = 0;
-        for (final skin in _builtin) {
-          await BuiltinSkinCatalog.importInto(_lib, skin);
-          count++;
-        }
-        widget.onLog('已导入 $count 款内置皮肤到皮肤库');
-        return refresh();
-      });
+    var count = 0;
+    for (final skin in _builtin) {
+      await BuiltinSkinCatalog.importInto(_lib, skin);
+      count++;
+    }
+    widget.onLog('已导入 $count 款内置皮肤到皮肤库');
+    return refresh();
+  });
 
   /// 打开「图片做皮肤」页：选图 → 转 64×64 → 保存并启用。
   Future<void> _openCraftPage() async {
@@ -549,7 +583,10 @@ class SkinTabState extends State<SkinTab> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, true),
               child: const Text('下载'),
@@ -583,11 +620,19 @@ class SkinTabState extends State<SkinTab> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('皮肤管理',
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w600, color: c.text)),
+                    Text(
+                      '皮肤管理',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w600,
+                        color: c.text,
+                      ),
+                    ),
                     const SizedBox(height: 5),
-                    Text('导入、下载并管理本地皮肤库',
-                        style: TextStyle(fontSize: 13, color: c.muted)),
+                    Text(
+                      '导入、下载并管理本地皮肤库',
+                      style: TextStyle(fontSize: 13, color: c.muted),
+                    ),
                   ],
                 ),
               ),
@@ -674,7 +719,11 @@ class SkinTabState extends State<SkinTab> {
                     children: [
                       Text(
                         current == null ? 'Steve / Alex（默认）' : current.name,
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.text),
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          color: c.text,
+                        ),
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -714,7 +763,11 @@ class SkinTabState extends State<SkinTab> {
                       '选择的皮肤与角色不一致：皮肤是 ${current.model.label}，'
                       '角色是 ${_gender.label}。下次启动将使用默认皮肤 '
                       '${_gender.defaultSkinName} 进入游戏。',
-                      style: TextStyle(fontSize: 12, color: c.text, height: 1.5),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: c.text,
+                        height: 1.5,
+                      ),
                     ),
                   ),
                 ],
@@ -754,8 +807,10 @@ class SkinTabState extends State<SkinTab> {
                       )
                     : null,
                 border: InputBorder.none,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
               ),
             ),
           ),
@@ -801,6 +856,48 @@ class SkinTabState extends State<SkinTab> {
             ],
           ),
           const SizedBox(height: 12),
+
+          // 皮肤站快捷入口：常驻一行，不必先进对话框才看得到。
+          // 用户挑好皮肤后回「批量导入」粘链接即可自动入库。
+          Row(
+            children: [
+              Icon(Icons.travel_explore, size: 15, color: c.muted),
+              const SizedBox(width: 6),
+              Text('去皮肤站挑：', style: TextStyle(fontSize: 12.5, color: c.muted)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final site in kSkinSites)
+                      OutlinedButton(
+                        key: Key('skin_site_bar_${site.id}'),
+                        onPressed: () => openWebUrl(site.url),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          textStyle: const TextStyle(fontSize: 12),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(site.label),
+                            const SizedBox(width: 3),
+                            const Icon(Icons.open_in_new, size: 11),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           if (entries.isEmpty)
             Container(
               padding: const EdgeInsets.symmetric(vertical: 40),
@@ -815,9 +912,7 @@ class SkinTabState extends State<SkinTab> {
                   Icon(Icons.checkroom_outlined, size: 34, color: c.muted),
                   const SizedBox(height: 10),
                   Text(
-                    searching
-                        ? '没有匹配的皮肤，换个英文名试试'
-                        : '皮肤库还是空的，导入一张 PNG 或下载皮肤开始吧',
+                    searching ? '没有匹配的皮肤，换个英文名试试' : '皮肤库还是空的，导入一张 PNG 或下载皮肤开始吧',
                     style: TextStyle(fontSize: 13, color: c.muted),
                   ),
                 ],
@@ -829,8 +924,8 @@ class SkinTabState extends State<SkinTab> {
                 final cross = constraints.maxWidth >= 720
                     ? 4
                     : constraints.maxWidth >= 480
-                        ? 3
-                        : 2;
+                    ? 3
+                    : 2;
                 return GridView.builder(
                   shrinkWrap: true,
                   physics: const NeverScrollableScrollPhysics(),
@@ -841,7 +936,8 @@ class SkinTabState extends State<SkinTab> {
                     childAspectRatio: 0.68,
                   ),
                   itemCount: entries.length,
-                  itemBuilder: (context, i) => _skinCard(entries.toList()[i], c),
+                  itemBuilder: (context, i) =>
+                      _skinCard(entries.toList()[i], c),
                 );
               },
             ),
@@ -868,7 +964,8 @@ class SkinTabState extends State<SkinTab> {
               OutlinedButton.icon(
                 onPressed: _builtin.isEmpty
                     ? null
-                    : () => setState(() => _builtinExpanded = !_builtinExpanded),
+                    : () =>
+                          setState(() => _builtinExpanded = !_builtinExpanded),
                 icon: Icon(
                   _builtinExpanded ? Icons.expand_less : Icons.expand_more,
                   size: 16,
@@ -921,21 +1018,24 @@ class SkinTabState extends State<SkinTab> {
   }
 
   String _builtinCategoryLabel(String cat) => switch (cat) {
-        'casual-and-cozy' => '日常休闲',
-        'explorers-and-adventurers' => '探险户外',
-        'knights-and-warriors' => '骑士战士',
-        'sci-fi-and-tech' => '科幻科技',
-        _ => cat,
-      };
+    'casual-and-cozy' => '日常休闲',
+    'explorers-and-adventurers' => '探险户外',
+    'knights-and-warriors' => '骑士战士',
+    'sci-fi-and-tech' => '科幻科技',
+    _ => cat,
+  };
 
-  Widget _builtinFilterChip(McColors c, String? cat, String label) => ChoiceChip(
+  Widget _builtinFilterChip(McColors c, String? cat, String label) =>
+      ChoiceChip(
         label: Text(label, style: const TextStyle(fontSize: 12)),
         selected: _builtinCategory == cat,
         onSelected: (_) => setState(() => _builtinCategory = cat),
       );
 
   List<Widget> _builtinSections(McColors c) {
-    final cats = _builtinCategory == null ? _builtinCategories : [_builtinCategory!];
+    final cats = _builtinCategory == null
+        ? _builtinCategories
+        : [_builtinCategory!];
     final widgets = <Widget>[];
     for (final cat in cats) {
       final list = _filteredBuiltin.where((s) => s.category == cat).toList();
@@ -943,7 +1043,11 @@ class SkinTabState extends State<SkinTab> {
       widgets.add(
         Text(
           _builtinCategoryLabel(cat),
-          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text),
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            color: c.text,
+          ),
         ),
       );
       widgets.add(const SizedBox(height: 8));
@@ -953,8 +1057,8 @@ class SkinTabState extends State<SkinTab> {
             final cross = constraints.maxWidth >= 720
                 ? 6
                 : constraints.maxWidth >= 480
-                    ? 4
-                    : 3;
+                ? 4
+                : 3;
             return GridView.builder(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
@@ -981,109 +1085,123 @@ class SkinTabState extends State<SkinTab> {
       capeName != null && capeName.isNotEmpty;
 
   Widget _capeBadge(McColors c) => Tooltip(
-        message: '该皮肤附带披风（进游戏单独加载 64×32 披风贴图）',
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-          decoration: BoxDecoration(
-            color: c.gold,
-            borderRadius: BorderRadius.circular(6),
+    message: '该皮肤附带披风（进游戏单独加载 64×32 披风贴图）',
+    child: Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+      decoration: BoxDecoration(
+        color: c.gold,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.front_hand_outlined, size: 11, color: Colors.black87),
+          SizedBox(width: 2),
+          Text(
+            '披风',
+            style: TextStyle(
+              fontSize: 9,
+              fontWeight: FontWeight.bold,
+              color: Colors.black87,
+            ),
           ),
-          child: const Row(
-            mainAxisSize: MainAxisSize.min,
+        ],
+      ),
+    ),
+  );
+
+  Widget _builtinCard(BuiltinSkin skin, McColors c) => Container(
+    padding: const EdgeInsets.all(6),
+    decoration: BoxDecoration(
+      color: c.card,
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(color: c.line2),
+    ),
+    child: Column(
+      children: [
+        Expanded(
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              Icon(Icons.front_hand_outlined, size: 11, color: Colors.black87),
-              SizedBox(width: 2),
-              Text(
-                '披风',
-                style: TextStyle(
-                  fontSize: 9,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.black87,
+              SkinFigure(
+                assetPath: skin.assetPath,
+                model: skin.skinModel,
+                width: 48,
+                height: 96,
+              ),
+              if (hasCapeBadge(skin.cape))
+                Positioned(top: 0, left: 0, child: _capeBadge(c)),
+              Positioned(
+                top: 0,
+                right: 0,
+                child: IconButton(
+                  icon: Icon(
+                    Icons.visibility_outlined,
+                    size: 15,
+                    color: c.muted,
+                  ),
+                  tooltip: '预览正反面',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 22,
+                    height: 22,
+                  ),
+                  onPressed: () => showSkinPreviewDialog(
+                    context: context,
+                    name: skin.name,
+                    model: skin.skinModel,
+                    assetPath: skin.assetPath,
+                  ),
                 ),
               ),
             ],
           ),
         ),
-      );
-
-  Widget _builtinCard(BuiltinSkin skin, McColors c) => Container(
-        padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          color: c.card,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: c.line2),
+        const SizedBox(height: 4),
+        Text(
+          skin.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 11, color: c.text),
         ),
-        child: Column(
-          children: [
-            Expanded(
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  SkinFigure(
-                    assetPath: skin.assetPath,
-                    model: skin.skinModel,
-                    width: 48,
-                    height: 96,
-                  ),
-                  if (hasCapeBadge(skin.cape))
-                    Positioned(top: 0, left: 0, child: _capeBadge(c)),
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: IconButton(
-                      icon: Icon(Icons.visibility_outlined, size: 15, color: c.muted),
-                      tooltip: '预览正反面',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(width: 22, height: 22),
-                      onPressed: () => showSkinPreviewDialog(
-                        context: context,
-                        name: skin.name,
-                        model: skin.skinModel,
-                        assetPath: skin.assetPath,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              skin.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 11, color: c.text),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              skin.skinModel.label,
-              style: TextStyle(fontSize: 10, color: c.muted),
-            ),
-            const SizedBox(height: 4),
-            SizedBox(
-              width: double.infinity,
-              child: TextButton(
-                onPressed: _busy ? null : () => _installBuiltin(skin),
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
-                  minimumSize: Size.zero,
-                ),
-                child: const Text('启用', style: TextStyle(fontSize: 11)),
-              ),
-            ),
-          ],
+        const SizedBox(height: 2),
+        Text(
+          skin.skinModel.label,
+          style: TextStyle(fontSize: 10, color: c.muted),
         ),
-      );
+        const SizedBox(height: 4),
+        SizedBox(
+          width: double.infinity,
+          child: TextButton(
+            onPressed: _busy ? null : () => _installBuiltin(skin),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              minimumSize: Size.zero,
+            ),
+            child: const Text('启用', style: TextStyle(fontSize: 11)),
+          ),
+        ),
+      ],
+    ),
+  );
 
   String _skinPath(SkinEntry e) =>
       '${_lib.rootDir}${Platform.pathSeparator}${e.fileName}';
 
   Widget _sectionLabel(McColors c, IconData icon, String text) => Row(
-        children: [
-          Icon(icon, size: 16, color: c.grass),
-          const SizedBox(width: 8),
-          Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.text)),
-        ],
-      );
+    children: [
+      Icon(icon, size: 16, color: c.grass),
+      const SizedBox(width: 8),
+      Text(
+        text,
+        style: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w500,
+          color: c.text,
+        ),
+      ),
+    ],
+  );
 
   Widget _skinCard(SkinEntry e, McColors c) {
     final inUse = _lib.currentId == e.id;
@@ -1092,7 +1210,10 @@ class SkinTabState extends State<SkinTab> {
       decoration: BoxDecoration(
         color: c.card,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: inUse ? c.grass : c.line2, width: inUse ? 2 : 1),
+        border: Border.all(
+          color: inUse ? c.grass : c.line2,
+          width: inUse ? 2 : 1,
+        ),
       ),
       child: Column(
         children: [
@@ -1112,10 +1233,17 @@ class SkinTabState extends State<SkinTab> {
                   top: 0,
                   right: 0,
                   child: IconButton(
-                    icon: Icon(Icons.visibility_outlined, size: 17, color: c.muted),
+                    icon: Icon(
+                      Icons.visibility_outlined,
+                      size: 17,
+                      color: c.muted,
+                    ),
                     tooltip: '预览正反面',
                     padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+                    constraints: const BoxConstraints.tightFor(
+                      width: 26,
+                      height: 26,
+                    ),
                     onPressed: () => showSkinPreviewDialog(
                       context: context,
                       name: e.name,
@@ -1132,7 +1260,11 @@ class SkinTabState extends State<SkinTab> {
             e.name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: c.text),
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: c.text,
+            ),
           ),
           const SizedBox(height: 2),
           Text(
