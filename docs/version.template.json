@@ -3,7 +3,7 @@
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
   "notes": "v1.7.44：彻底修复「版本不一致」误报，并补上版本号漏改的根因。① 启动自检判据从「字符串不等就拦」改为分层判定——只有真损坏才拦（data 目录缺失、app.so 体积异常偏小、icudtl.dat 过小、跨大版本混用），同一大版本内的陈旧标记改为只警告并把详情写进诊断包，不再把能正常运行的安装挡在门外；② 新增 checkBuildCoherence，比对 app.so 与 flutter_assets 的修改时间差（阈值 5 分钟），抓住版本字符串查不出的真损坏——「覆盖安装只替换了一半文件」正是此状态，实测已安装目录 app.so 与 flutter_assets 相差 22 分钟；③ 新增 scripts/version_sync.py，版本号收敛到 pubspec.yaml 单一源头，打包第一步即校验一致性，不一致直接中止，从流程上杜绝「改了版本号忘同步，装出来的包自相矛盾」；④ 修复眉毛与眼睛糊成一条黑带、horns 发冠啃掉眼睛外半边——由新增的 12 款极限配方压力测试发现，100 款人工调过的正式配方此前都未暴露；眉毛按眼睛明度自动避让（明度差 ≥ 0.14），眼睛与眉毛改为后画盖回发冠；⑤ 154 张皮肤 + 38 张披风全量重绘，三套体检全部清零：外观抽检 0 项、质量审计可疑 0 张、压力测试 0 项，平均颜色数 516.8、平均明度桶 9.06；⑥ 回归测试扩至 2545 项全通过。",
-  "sha256": "ad5bd7e915d5538e79af75163a82f30b084023b1ae0a85c3ad83807219677ec8",
+  "sha256": "438212da6b1fb7c1e5b4e7ee5145da52cab2915cc4fe7fe64e385658c2e4715b",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.44/MCWorkshop_Setup_v1.7.44.exe",
   "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.44/MCWorkshop_Setup_v1.7.44.exe"
 }
