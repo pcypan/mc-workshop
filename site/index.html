@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 汉化启动器 · 启动、下载、汉化、皮肤，一个窗口</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.7.42 起支持应用内检查更新与自动下载安装。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.7.43 起支持应用内检查更新与自动下载安装。">
 <meta name="theme-color" content="#F7F4EC">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 汉化启动器</span>
-      <span class="ver">v1.7.42</span>
+      <span class="ver">v1.7.43</span>
     </a>
     <nav aria-label="主导航">
       <a href="#chain">链路</a>
@@ -41,7 +41,7 @@
           翻译走你自己配的接口，文件改写只在本机完成。
         </p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.7.42</a>
+          <a class="btn btn-solid" href="#download">下载 v1.7.43</a>
           <a class="btn btn-line" href="#caps">看看能翻什么</a>
         </div>
         <dl class="facts">
@@ -55,7 +55,7 @@
       <figure class="shot">
         <img src="assets/screenshot-workbench-v1727.png"
              alt="MC 汉化启动器工作台界面：左侧分组导航，顶部内置词条 100,410、我的词条 144,093、后台任务 0、Java 环境四张统计卡，下方快速开始入口">
-        <span class="window-tag">v1.7.42</span>
+        <span class="window-tag">v1.7.43</span>
         <span class="pin" style="--x:11.4%;--y:13.8%">1</span>
         <span class="pin" style="--x:33.4%;--y:13.8%">2</span>
         <span class="pin" style="--x:2.5%;--y:48%">3</span>
@@ -175,29 +175,29 @@
     <div class="wrap">
       <div class="dl-card">
         <div class="dl-main">
-          <h2>下载 v1.7.42</h2>
+          <h2>下载 v1.7.43</h2>
           <p class="dl-sub">两个文件都在同一个夸克分享页里，按需选一个。</p>
           <ul class="file-list">
             <li>
               <span class="file-kind">安装版</span>
-              <code>MCWorkshop_Setup_v1.7.42.exe</code>
+              <code>MCWorkshop_Setup_v1.7.43.exe</code>
               <small>约 22.8 MB · 装到用户目录，带卸载项</small>
             </li>
             <li>
               <span class="file-kind">便携版</span>
-              <code>MC汉化启动器_便携版_v1.7.42.zip</code>
+              <code>MC汉化启动器_便携版_v1.7.43.zip</code>
               <small>解压即用，配置跟着文件夹走</small>
             </li>
           </ul>
           <div class="hash">
             <span>安装包 SHA256</span>
-            <code id="sha">5cd0e57d76f7e4874bf9b17b808be47cf1b709cae075fca1ae1c76b2b4010ea4</code>
+            <code id="sha">ad5bd7e915d5538e79af75163a82f30b084023b1ae0a85c3ad83807219677ec8</code>
             <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
           </div>
         </div>
         <div class="dl-side">
           <a class="btn btn-solid wide" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘</a>
-          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.42" target="_blank" rel="noopener">GitHub Release 与校验值</a>
+          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.43" target="_blank" rel="noopener">GitHub Release 与校验值</a>
           <p class="dl-tip">装好后打开软件会自己检查更新，有新版本直接在应用里下载安装。</p>
         </div>
       </div>
@@ -223,20 +223,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.7.43 <span>2026-12-09</span></div>
+          <p>v1.7.43：内置皮肤全面自研，剔除全部外部抓取皮肤，新增 100 款知名角色原创演绎皮肤。① 移除早期从第三方站点抓取的 58 张皮肤，内置资源不再含任何外部素材，可自由分发；② 新增 100 款角色皮肤 + 24 张披风，分「日漫风格 30 / 超英风格 25 / 游戏主角 25 / 动画经典 20」四个分类，皮肤页按新分类自动分组；③ 版权按原创演绎处理——不使用任何原作角色名、作品名、商标名，不复刻官方 Logo 与标志物，仅用配色气质 + 轮廓剪影 + 抽象几何标志物做风格暗示，不含真人肖像；④ 渲染管线四处关键修复：接缝描边改两遍扫描（此前黑边连锁扩散会把整块区域刷成 #0a090e，有角色整张脸变黑）、描边阈值参数化（ramp 模式 0.34）、外层衣物补色阶分支（此前会盖掉内层纹理导致身体纯色）、披风补色阶/噪声/描边（2-3 色提升到 58-86 色）；⑤ 配方新增三套自适应兜底：明度下限、眼睛对比度、下巴对比度，以及 visor 面罩与眉毛互斥；⑥ 新增两套皮肤体检脚本，可疑皮肤 144 张清零、外观问题 65 项清零，平均颜色数 363.5 → 516.5。现内置 154 张皮肤（classic 82 + slim 72）+ 38 张披风，全量 2540 项测试通过。</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.7.42 <span>2026-12-08</span></div>
           <p>v1.7.42：离线皮肤库支持批量导入，皮肤站入口常驻。① 皮肤管理页上方常驻「去皮肤站挑」，Namemc 中文站 / MinecraftSkins / NovaSkin / SkinCraft 四站直接可点；② 「批量导入」支持四类输入一次粘贴：昵称 / Namemc 皮肤页链接 / 官方纹理直链 / 其它站 PNG 图片地址，自动分流；③ 下载后按 SHA-256 去重接入离线皮肤库，单张导入自动设为当前皮肤；④ 安装器装前主动结束旧实例，覆盖安装不再因旧进程锁文件而「装了没生效」。全量 2526 项测试通过。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.7.41 <span>2026-12-08</span></div>
           <p>v1.7.41：内置 i18n-dict 社区标准词库并接入在线标准译文。① 从 VM汉化组 i18n-Dict-Extender（CC BY-NC-SA 4.0）提取 265,291 条热门模组开发者直译词条，只补基础内置 / CFPA / 1.7.10 都没有的 key；② 合并优先级：基础内置 → CFPA 标准词库 → 1.7.10 补全 → i18n-dict → 我的词库，合并后内置词库共 429,890 条；③ 在线标准译文：汉化时先查模组翻译参考词典（dict.vmct.top），命中社区标准译文则优先采用，未命中才走 LLM，设置页可关；④ 数据已清洗，汉化输出安全。全量 2487 项测试通过。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.7.40 <span>2026-12-08</span></div>
-          <p>v1.7.40：内置 MC1.7.10 老整合包简中补全词库。① 从 M3MEMonster/MC1.7.10-Localization（CC BY-NC-SA 4.0）提取 64,189 条老版本模组词条，只补 CFPA 没有的 key，不覆盖现有翻译；② 合并优先级：基础内置 → CFPA 标准词库 → 1.7.10 补全 → 我的词库；③ 词库数据已清洗，汉化任务书 / 手册 / 脚本 / 插件时输出安全，不会因词条弄坏游戏文件。全量 2478 项测试通过。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.7.39 <span>2026-12-08</span></div>
-          <p>v1.7.39：修复整合包折叠后的删除与失效计数、实例设置跨游戏根串用、静默安装预检缺失等问题；删除弹窗支持只删本版本或整个整合包，旧实例设置自动迁移并按游戏根隔离，183 预检在静默模式下也可记录并严格中止，LLM 请求统一并修复连接泄漏。全量 2478 项测试通过。</p>
         </article>
       </div>
     </div>
@@ -264,7 +260,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 汉化启动器</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.7.42</p>
+    <p>免费非商业工具 · Windows x64 · v1.7.43</p>
   </div>
 </footer>
 
