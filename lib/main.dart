@@ -132,10 +132,26 @@ void main() async {
   // 安装完整性自检放在最前面：覆盖安装留下的「半套文件」（新 exe 配旧
   // data，或反之）一跑就在引擎层访问违例闪退（Windows 日志里表现为
   // flutter_windows.dll 0xc0000005 / 0xc000041d，Dart 侧拿不到栈）。
-  // 在这里拦住并给出可执行的重装提示，比让用户看到「双击没反应」好。
-  final installBroken = checkInstallIntegrity(appVersion: kAppVersionShort);
+  //
+  // 判定分三层（见 core/install_integrity.dart 的详细说明）：
+  //   1) 文件体积不合格 → 直接拦（这才是真正会闪退的状态）
+  //   2) 跨大版本混用 → 拦
+  //   3) 同一大版本内的标记差异 → 只记诊断，不阻断启动
+  // 第 3 层是这次改的重点：此前「版本字符串不等就拦」误伤了大量无害情形
+  // （改了版本号没走完整打包流程、手动换 exe 等），用户只看到「版本不一致」
+  // 却不知道哪儿坏了。
+  final installBroken = checkInstallIntegrity(
+    appVersion: kAppVersionShort,
+    warn: (detail) => kInstallWarnings.add(detail),
+  );
   if (installBroken != null) {
     showInstallBrokenDialog(installBroken);
+    exit(64);
+  }
+  // app.so 与 flutter_assets 是否来自同一次构建（版本字符串查不出的真损坏）。
+  final incoherent = checkBuildCoherence();
+  if (incoherent != null) {
+    showInstallBrokenDialog(incoherent);
     exit(64);
   }
   // 单实例判定放在最前面：不初始化 Flutter 引擎、不创建 AppMutex，

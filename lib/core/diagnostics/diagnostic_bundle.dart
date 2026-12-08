@@ -14,6 +14,7 @@ import 'package:archive/archive.dart';
 
 import '../../launcher/instance.dart' show InstanceInfo, scanInstances;
 import '../app_config.dart' show AppConfig, kAppVersionShort;
+import '../install_integrity.dart' show kInstallWarnings;
 
 /// 需要从诊断包中抹掉的敏感配置键（config.json 里的扁平键）。
 /// 另有一批键按小写后缀匹配（key / secret / token），双重保险。
@@ -229,7 +230,10 @@ DiagnosticBundleResult buildDiagnosticBundle(
       '数据目录: ${cfg.dataDir}\n'
       '游戏目录: ${mcDir.isEmpty ? '(未设置)' : mcDir}\n'
       '翻译后端: ${cfg.backend.name}\n'
-      '当前崩溃日志: ${_currentCrashLogName(cfg)}\n',
+      '当前崩溃日志: ${_currentCrashLogName(cfg)}\n'
+      // 启动自检的「不一致但未拦」条目。写进诊断包而不是弹窗，用户无感，
+      // 但排查闪退时能立刻确认「当时 exe 与 data 标记对不对得上」。
+      '${kInstallWarnings.isEmpty ? '' : '安装自检提示:\n${kInstallWarnings.map((w) => '  - $w').join('\n')}\n'}',
     );
     _addText(archive, 'config_脱敏.json', _configSection(cfg));
     _addText(archive, 'instances.txt', _instancesSection(mcDir));

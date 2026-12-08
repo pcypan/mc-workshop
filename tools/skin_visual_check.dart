@@ -108,6 +108,7 @@ Future<_Px> _load(String path) async {
 /// 不能和普通角色的缺陷混为一谈。奥特曼四款走 canonical 模板不在 JSON 里，
 /// 它们的 eyeStyle 是 oval，不受影响。
 Map<String, String> _eyeStyleByFile = {};
+Map<String, String> _browByFile = {};
 
 void _loadEyeStyles() {
   for (final f in const [
@@ -123,12 +124,17 @@ void _loadEyeStyles() {
       final head = (m['recipe'] as Map)['head'] as Map?;
       _eyeStyleByFile[m['file'] as String] =
           (head?['eyeStyle'] as String?) ?? 'oval';
+      _browByFile[m['file'] as String] = (head?['brow'] as String?) ?? 'hair';
     }
   }
 }
 
 bool _isVisorRecipe(String name) =>
     (_eyeStyleByFile[name] ?? 'oval') == 'visor';
+
+/// 该配方是否真的画了眉毛。brow 缺省是 'hair'，显式写 'none' 表示不画。
+/// 没眉毛时第 10 行的深色像素是眼睛上轮廓，不能当成眉毛参与撞色判据。
+bool _hasBrow(String name) => (_browByFile[name] ?? 'hair') != 'none';
 
 void main() {
   test('皮肤外观抽检', () async {
@@ -223,6 +229,36 @@ void main() {
         if (upper >= 0 && band >= 0 && upper >= band) {
           problems.add('$name 面罩缺少上沿轮廓'
               '（上 ${upper.toStringAsFixed(2)} 带 ${band.toStringAsFixed(2)}）');
+        }
+      }
+
+      // 6. 眉毛不能与眼睛撞色。
+      //
+      // 眉毛压在第 10 行、眼睛在 11–12 行，两者紧贴。此前只查「眼睛 vs 脸部」
+      // 的对比，眼睛确实比脸暗很多所以一路绿灯——但眉毛若和眼睛一样暗，
+      // 10/11/12 三行会连成一条深色横带，远看像没五官或戴了墨镜。
+      //
+      // 取样列（踩过两次坑）：
+      //   _drawEyes 画 fill(9,11,2,2) 与 fill(13,11,2,2)，但 x9/x11/x13/x15
+      //   会被描边压成 0.04，真正露出来的眼睛只有 x10 与 x14 各一列。
+      //   所以固定取 x10 与 x14，不能取平均（会把描边算进去），
+      //   也不能整行取中位数（会被脸底色 0.7–0.9 主导，判成「眉脸撞色」）。
+      //
+      // 注意：brow == 'none' 的角色第 10 行画的是 oval 眼睛的「上轮廓」，
+      // 本来就该与眼睛同属一个深色结构，不算撞色。
+      // 另外 brow 色本身很亮时（如 #C8C0B0 明度 0.76）画在亮脸上等于看不见，
+      // 那种情况第 10 行不会有暗像素，判据自然不触发，不需要额外处理。
+      if (!isVisor && _hasBrow(name)) {
+        final browL = (p.lum(10, 10) + p.lum(14, 10)) / 2;
+        // 只取第 11 行。第 12 行在 oval 样式里是眼睛下半，但常被描边/腮红/
+        // 伤疤覆掉一部分（实测 x14 会掉到 0.01），算进来会把平均值拉到
+        // 「看起来和眉毛一样暗」——这是判据噪声，不是皮肤缺陷。
+        final eyeL = (p.lum(10, 11) + p.lum(14, 11)) / 2;
+        // 只关心「都偏暗且彼此接近」——那才是糊成一条黑带的情形。
+        if (browL >= 0 && eyeL >= 0 &&
+            (browL - eyeL).abs() < 0.08 && browL < 0.35) {
+          problems.add('$name 眉毛与眼睛撞色（眉 ${browL.toStringAsFixed(2)} '
+              '眼 ${eyeL.toStringAsFixed(2)}）');
         }
       }
     }

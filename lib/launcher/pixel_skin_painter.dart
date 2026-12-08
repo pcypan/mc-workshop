@@ -909,10 +909,38 @@ void _drawHead(
 
   _drawEyes(b, r.head.eyeStyle, eyeColor, trim);
 
+  // 眼睛必须后画、盖回发冠：horns 发冠是 x9 / x14 竖条（第 8–12 行），
+  // narrow 眼睛正好也占 x9–10 / x13–14 的第 11 行。发冠先画的话会把每只
+  // 眼睛啃掉外侧一列，只剩 1px 可见，远看像「只有两个点」。
+  // 这里按「眼睛优先」补回：凡发冠与眼睛相交的像素，还原成眼睛色。
+  if (rampMode && crest != null && r.head.crestStyle == 'horns') {
+    final style = r.head.eyeStyle;
+    if (style == 'narrow') {
+      for (final ex0 in [1, 5]) {
+        b.fill(8 + ex0, 11, 2, 1, eyeColor);
+      }
+    } else if (style == 'oval') {
+      for (final ex0 in [1, 5]) {
+        b.fill(8 + ex0, 11, 2, 2, eyeColor);
+      }
+    }
+    // 眉毛同理：它在第 10 行，也会被发冠盖掉外侧一列。
+    // 这里必须用 _browColorFor 而不是 r.color(h.brow)——后者是原始色，
+    // 会把刚才算好的避让结果覆盖掉，导致「修好又被还原」。
+    final browFix = _browColorFor(r, eyeColor);
+    if (browFix != null) {
+      b.fill(9, 10, 2, 1, browFix);
+      b.fill(13, 10, 2, 1, browFix);
+    }
+  }
+
   b.fill(8, 14, 8, 2, jaw);
   // 面部细节必须画在 jaw 之后：嘴在 14 行、胡须盖 13–15 行，
   // 先画会被下巴底色抹掉。默认全部 'none'，旧配方像素输出不变。
-  _drawFaceDetails(b, r, light);
+  // 传 eyeColor 而不是让 _drawFaceDetails 自己去 r.color(h.eye)：
+  // 眼睛在这里已经被 _drawHead 的自适应推过一档，眉毛必须按「实际画上去的
+  // 眼睛色」来避让，否则算出来的差值对不上真实像素（实测会差 0.05-0.08）。
+  _drawFaceDetails(b, r, light, eyeColor);
 
   // —— 背面 (24,8) ——
   faceFill(24, 8, 8, 8, FaceLight.back);
@@ -958,6 +986,29 @@ void _drawHead(
   }
 }
 
+/// 眉毛实际用色。眉毛压在第 10 行、紧贴第 11–12 行的眼睛，两者明度一旦接近，
+/// 脸就变成「一条三行深色横带」，眼睛的语义彻底丢失（远看像戴墨镜/没五官）。
+///
+/// ramp 配方按「实际画上去的眼睛色」(eyeColor，已被自适应推过一档) 判断，
+/// 差值不足 0.14 就迭代推向「比眼睛更暗」；眼睛本身已极暗（无压深空间）时
+/// 反过来提亮眉毛。flat 配方保持历史像素输出不变，直接返回原色。
+ui.Color? _browColorFor(SkinRecipe r, ui.Color eyeColor) {
+  final base = r.color(r.head.brow);
+  if (base == null) return null;
+  if (r.shading != 'ramp') return base;
+
+  final eyeL = _lumOf(eyeColor);
+  final pushDark = eyeL > 0.12;
+  var cur = base;
+  for (var i = 0; i < 8; i++) {
+    if ((_lumOf(cur) - eyeL).abs() >= 0.14) break;
+    cur = pushDark
+        ? PixelBuffer.darken(cur, 0.62)
+        : PixelBuffer.lighten(cur, 0.55);
+  }
+  return cur;
+}
+
 /// 面部细节：眉 (row 10) / 眼 (row 11–12) / 腮红 (row 12) / 鼻 (row 13) /
 /// 胡须 (row 14–15) / 伤疤 (col 9–10) / 嘴 (row 14–15)。
 ///
@@ -967,14 +1018,22 @@ void _drawHead(
 /// 眉毛刻意压在眼睛上沿那一行（第 10 行）而不是再往上一行：戴头发/兜帽的角色
 /// 外层刘海会盖住第 8–9 行，眉毛放第 9 行等于永远看不见。放在第 10 行后画，
 /// 正好盖掉眼睛的深色上轮廓，读作「浓眉压眼」，是像素皮肤里最省格子的画法。
-void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light) {
+void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
+    ui.Color eyeColor) {
   final h = r.head;
 
   // 眉毛：压在眼睛上沿，各 2px，中间留出鼻梁。
-  final brow = r.color(h.brow);
-  if (brow != null) {
-    b.fill(9, 10, 2, 1, brow);
-    b.fill(13, 10, 2, 1, brow);
+  //
+  // 眉毛与被它压住的眼睛只差一行，两者明度一旦接近，脸就变成「一条三行深色
+  // 横带」，眼睛的语义彻底丢失（远看像戴了墨镜/没有五官）。
+  //
+  // 修法：ramp 配方按「实际画上去的眼睛色」(eyeColor，已被 _drawHead 自适应
+  // 推过一档) 判断，差值不足 0.14 就把眉毛往「比眼睛更暗」方向迭代压暗；
+  // 眼睛本身已极暗（无压深空间）时反过来提亮眉毛。flat 配方保持历史输出不变。
+  var browColor = _browColorFor(r, eyeColor);
+  if (browColor != null) {
+    b.fill(9, 10, 2, 1, browColor);
+    b.fill(13, 10, 2, 1, browColor);
   }
 
   // 腮红：两颊最外侧各 1px，压在眼睛下缘。

@@ -28,13 +28,16 @@ const int kMinIcuBytes = 100 * 1024;
 /// 构建标记文件名，落在 `data/` 下，由打包脚本写入。
 const String kBuildInfoFile = 'build_info.json';
 
-/// 自检不通过时返回给用户看的说明；通过返回 null。
+/// 自检不通过时返回给用户看的说明；通过（或只是轻微不一致）返回 null。
 ///
 /// [appVersion] 传当前 exe 的版本（`kAppVersionShort`），用于和构建标记比对。
 /// [exeDir] 仅供测试注入，生产走 `Platform.resolvedExecutable`。
+/// [warn] 可选回调：发现「不一致但不足以判定损坏」时调用，调用方可以选择
+/// 提示用户但不阻断启动。不传就完全静默。
 String? checkInstallIntegrity({
   required String appVersion,
   String? exeDir,
+  void Function(String detail)? warn,
 }) {
   final dir = exeDir ?? File(Platform.resolvedExecutable).parent.path;
   final sep = Platform.pathSeparator;
@@ -63,22 +66,111 @@ String? checkInstallIntegrity({
   }
 
   // 构建标记：打包时写入「这批文件属于哪个版本」。旧版本没有这个文件，
-  // 缺失就跳过比对（升级到本版后才开始生效），有就不允许跨版本混用。
+  // 缺失就跳过比对（升级到本版后才开始生效）。
+  //
+  // ── 为什么不再「字符串不等就拦住」────────────────────────────────
+  // 曾经的做法是 recorded != appVersion 就判定半套文件并阻断启动。实测这个
+  // 判据太粗，误伤了大量无害情形，而真正的损坏它又查不出来：
+  //
+  //   * 无害但会被拦：改版本号后直接 flutter build（没跑打包脚本）→ 标记陈旧；
+  //     便携版被手动覆盖 exe；开发机反复编译；安装器与编译产物版本错位。
+  //     这些情况文件完全一致，拦住启动纯属误伤，用户只能看到「版本不一致」
+  //     却不知道「到底哪儿坏了」。
+  //   * 真损坏却查不出：覆盖安装只替换了一半文件时，app.so 与 flutter_assets
+  //     的版本可能「恰好都叫 1.7.43」，但里面的资源是旧的——字符串比对放行。
+  //
+  // 所以改成**分层判定**：
+  //   1) 上面的体积检查是硬门槛（空文件 / 写一半），不合格直接拦——这才是
+  //      真正会让引擎 0xc0000005 闪退的状态；
+  //   2) 版本标记只用来区分「跨大版本混用」与「同一大版本内的陈旧标记」。
+  //      跨大版本（如 exe 1.8.x + data 1.7.x）仍拦，因为引擎/资源不兼容；
+  //      同一大版本内的差异只发警告，不阻断启动。
   final marker = File('$dir${sep}data$sep$kBuildInfoFile');
-  if (marker.existsSync()) {
-    try {
-      final raw = jsonDecode(marker.readAsStringSync());
-      final recorded = raw is Map ? '${raw['app'] ?? ''}'.trim() : '';
-      if (recorded.isNotEmpty && recorded != appVersion) {
-        return '程序文件版本不一致：exe 是 $appVersion，data 目录是 $recorded。\n'
-            '这是覆盖安装只替换了一半文件的典型状态（继续运行会在引擎层闪退）。\n'
-            '请完全退出本程序后重新安装，或换新目录用便携版。';
-      }
-    } catch (_) {
-      // 标记文件损坏按「没有」处理，不因此拦住启动。
-    }
+  if (!marker.existsSync()) return null;
+
+  String recorded = '';
+  try {
+    final raw = jsonDecode(marker.readAsStringSync());
+    recorded = raw is Map ? '${raw['app'] ?? ''}'.trim() : '';
+  } catch (_) {
+    // 标记文件损坏按「没有」处理，不因此拦住启动。
+    return null;
   }
+  if (recorded.isEmpty || recorded == appVersion) return null;
+
+  // 跨大版本：前两段不同（1.7.x vs 1.8.x）。这种混用容易真的崩，仍然拦。
+  final exeMajor = _majorMinor(appVersion);
+  final dirMajor = _majorMinor(recorded);
+  if (exeMajor.isNotEmpty && dirMajor.isNotEmpty && exeMajor != dirMajor) {
+    return '程序文件版本跨大版本不一致：exe 是 $appVersion，data 目录是 $recorded。\n'
+        '这是覆盖安装只替换了一半文件的典型状态（继续运行会在引擎层闪退）。\n'
+        '请完全退出本程序后重新安装，或换新目录用便携版。';
+  }
+
+  /// 同一大版本内的差异：文件体积检查已经通过，极可能是标记陈旧（改了版本号
+  /// 但没走完整打包流程、手动换了 exe 等）。提示但不阻断。
+  warn?.call('exe 是 $appVersion，data 目录标记是 $recorded。'
+      '文件体积检查已通过，按标记陈旧处理，继续启动。'
+      '若后续出现闪退，请重新运行安装包。');
   return null;
+}
+
+/// 检查 `app.so` 与 `flutter_assets` 是否属于同一次构建。
+///
+/// 这是版本字符串比对查不出来的真实损坏：覆盖安装只替换了一半文件时，
+/// `data/app.so` 与 `data/flutter_assets/` 可能来自两个不同版本的构建，
+/// 但两边的「版本字符串」都还是同一个（app.so 里根本没有版本号）。
+///
+/// 判定依据是**修改时间**：正常一次构建里两者相差只有几秒到几十秒；
+/// 若相差超过阈值，说明有一半是旧的。返回 null 表示正常，否则返回说明。
+String? checkBuildCoherence({String? exeDir, Duration tolerance = const Duration(minutes: 5)}) {
+  final dir = exeDir ?? File(Platform.resolvedExecutable).parent.path;
+  final sep = Platform.pathSeparator;
+  final appSo = File('$dir${sep}data${sep}app.so');
+  final assets = Directory('$dir${sep}data${sep}flutter_assets');
+  if (!appSo.existsSync() || !assets.existsSync()) return null;
+
+  DateTime? newest;
+  try {
+    for (final e in assets.listSync(recursive: true)) {
+      if (e is! File) continue;
+      final t = e.lastModifiedSync();
+      if (newest == null || t.isAfter(newest)) newest = t;
+    }
+  } catch (_) {
+    return null;
+  }
+  if (newest == null) return null;
+
+  final soTime = appSo.lastModifiedSync();
+  final gap = soTime.difference(newest).abs();
+  if (gap <= tolerance) return null;
+
+  final older = soTime.isBefore(newest) ? 'app.so' : 'flutter_assets';
+  return '核心文件来自两次不同的构建：$older 明显更旧'
+      '（app.so ${_fmt(soTime)}，flutter_assets ${_fmt(newest)}，'
+      '相差 ${gap.inMinutes} 分钟）。\n'
+      '这是覆盖安装只替换了一半文件的典型状态，继续运行会在引擎层闪退。\n'
+      '请完全退出本程序后重新安装，或换新目录用便携版。';
+}
+
+String _fmt(DateTime t) =>
+    '${t.year}-${_two(t.month)}-${_two(t.day)} ${_two(t.hour)}:${_two(t.minute)}';
+
+String _two(int v) => v < 10 ? '0$v' : '$v';
+
+/// 启动自检收集到的「不一致但不足以判定损坏」条目，供诊断包引用。
+///
+/// 放在这个 library 里而不是 main.dart，是为了让诊断包不必反过来 import
+/// main（会拖进整个 UI 依赖链）。
+final List<String> kInstallWarnings = <String>[];
+
+/// 取版本号的前两段（`1.7.44+1` → `1.7`），用于区分大版本。
+String _majorMinor(String version) {
+  final core = version.split('+').first.trim();
+  final parts = core.split('.');
+  if (parts.length < 2) return core;
+  return '${parts[0]}.${parts[1]}';
 }
 
 typedef _MessageBoxWNative = Int32 Function(

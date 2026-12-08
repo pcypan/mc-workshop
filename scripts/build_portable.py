@@ -202,12 +202,40 @@ def make_zip(staging: Path, zip_path: Path, top_dir: str):
                 zf.write(path, arc)
 
 
+def check_version_consistency() -> None:
+    """打包前校验版本号各处一致，不一致直接中止。
+
+    版本号散落在 pubspec / app_config / build_installer.iss / version.template.json
+    四处，人工同步必然有漏。漏一处的后果是装出来的包「exe 一个版本、data 标记
+    另一个版本」，启动自检弹不一致提示；或者新版装上了却仍提示有更新。
+    这里在打包第一步就拦住，比装完再排查便宜得多（见 scripts/version_sync.py）。
+    """
+    script = ROOT / "scripts" / "version_sync.py"
+    if not script.is_file():
+        print("！缺少 scripts/version_sync.py，跳过版本一致性校验")
+        return
+    result = subprocess.run([sys.executable, str(script), "--check"], check=False)
+    if result.returncode != 0:
+        raise RuntimeError(
+            "版本号不一致，已中止打包。先运行 "
+            "`python scripts/version_sync.py --apply` 统一到 pubspec.yaml。"
+        )
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="生成 MC 汉化启动器免安装便携版 zip")
     ap.add_argument("--version", help="版本号，缺省读 pubspec.yaml")
     ap.add_argument("--skip-build", action="store_true", help="复用现有 Release 产物")
     ap.add_argument("--no-patch", action="store_true", help="跳过 ATL shim 补丁")
+    ap.add_argument(
+        "--skip-version-check",
+        action="store_true",
+        help="跳过版本一致性校验（仅在明确知道要打旧版时用）",
+    )
     args = ap.parse_args()
+
+    if not args.skip_version_check:
+        check_version_consistency()
 
     version = args.version or read_version()
     top_dir = f"MC汉化启动器_便携版_v{version}"

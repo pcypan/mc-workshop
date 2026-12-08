@@ -54,12 +54,39 @@ void main() {
     expect(check(), contains('icudtl.dat'));
   });
 
-  test('构建标记与 exe 版本不一致时点名两个版本', () {
+  test('构建标记与 exe 版本跨大版本不一致时点名两个版本', () {
     writeAppSo();
     writeMarker('1.7.33');
-    final reason = check(version: '1.7.34');
-    expect(reason, contains('1.7.34'));
+    // 1.7.33 vs 1.8.0 跨大版本 → 仍然拦
+    final reason = check(version: '1.8.0');
+    expect(reason, isNotNull);
+    expect(reason, contains('1.8.0'));
     expect(reason, contains('1.7.33'));
+    expect(reason, contains('跨大版本'));
+  });
+
+  test('同一大版本内的标记陈旧只警告、不阻断启动', () {
+    writeAppSo();
+    writeMarker('1.7.40');
+    final warnings = <String>[];
+    final reason = checkInstallIntegrity(
+      appVersion: '1.7.44',
+      exeDir: root.path,
+      warn: warnings.add,
+    );
+    // 这是本次修复的核心：文件体积检查通过时，1.7.40 → 1.7.44 属于标记陈旧
+    // （改了版本号没走完整打包流程、手动换 exe 等），不该拦启动。
+    expect(reason, isNull);
+    expect(warnings, hasLength(1));
+    expect(warnings.single, contains('1.7.44'));
+    expect(warnings.single, contains('1.7.40'));
+    expect(warnings.single, contains('标记陈旧'));
+  });
+
+  test('同大版本标签陈旧但不传 warn 时完全静默', () {
+    writeAppSo();
+    writeMarker('1.7.40');
+    expect(check(version: '1.7.44'), isNull);
   });
 
   test('标记一致时放行', () {
@@ -87,5 +114,43 @@ void main() {
     expect(decoded['app'], '1.7.34');
     expect(decoded['channel'], 'release');
     expect(check(version: '1.7.34'), isNull);
+  });
+
+  // ── checkBuildCoherence：版本字符串查不出来的真损坏 ──────────────────
+  //
+  // 覆盖安装只换了一半文件时，app.so 与 flutter_assets 可能来自两次不同构建，
+  // 但两边「版本号字符串」还是同一个（app.so 里根本没版本号）。这时靠文件
+  // 修改时间的落差来判定。
+
+  void writeAssets({required Duration offset}) {
+    final d = Directory(dataPath('flutter_assets'));
+    d.createSync(recursive: true);
+    final f = File('${d.path}${sep}FontManifest.json');
+    f.writeAsStringSync('{}');
+    f.setLastModifiedSync(DateTime.now().add(offset));
+  }
+
+  test('app.so 与 flutter_assets 时间接近时视为同一次构建', () {
+    writeAppSo();
+    writeAssets(offset: Duration.zero);
+    File(dataPath('app.so')).setLastModifiedSync(DateTime.now());
+    expect(checkBuildCoherence(exeDir: root.path), isNull);
+  });
+
+  test('app.so 与 flutter_assets 相差过大时报「两次不同构建」', () {
+    writeAppSo();
+    // assets 比 app.so 新 30 分钟，模拟「只换了资源没换 app.so」
+    File(dataPath('app.so')).setLastModifiedSync(
+        DateTime.now().subtract(const Duration(minutes: 30)));
+    writeAssets(offset: Duration.zero);
+    final reason = checkBuildCoherence(exeDir: root.path);
+    expect(reason, isNotNull);
+    expect(reason, contains('两次不同的构建'));
+    expect(reason, contains('app.so'));
+  });
+
+  test('flutter_assets 缺失时不判定为不一致', () {
+    writeAppSo();
+    expect(checkBuildCoherence(exeDir: root.path), isNull);
   });
 }
