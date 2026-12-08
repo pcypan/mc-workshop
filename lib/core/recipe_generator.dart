@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'chat_completion.dart';
 import 'http_client.dart' show newHttpClient;
 import 'image_api.dart' show ImageApiConfig;
 import 'prompt_expander.dart' show PromptExpandConfig, isWeakExpandModel;
@@ -281,22 +282,13 @@ class RecipeGenException implements Exception {
 /// 固定配方保证标志性造型：超人蓝衣红裤黄腰带 S 徽记，奥特曼红银双色 +
 /// 额头/胸口计时器 + 头部冠饰；带额外描述（如「赛博朋克超人」）时不套模板。
 SkinRecipe? canonicalRecipeFor(String input) {
-  final n = input
-      .trim()
-      .toLowerCase()
-      .replaceAll(RegExp(r'[\s·・._-]+'), '');
+  final n = input.trim().toLowerCase().replaceAll(RegExp(r'[\s·・._-]+'), '');
 
   // —— 奥特曼系列：红银双色 + 计时器 + 头部冠饰，按 v9 接缝清单画满 ——
   final ultraman = _ultramanTemplate(n);
   if (ultraman != null) return ultraman;
 
-  const keys = <String>{
-    '超人',
-    'superman',
-    '超人superman',
-    '克拉克肯特',
-    'clarkkent',
-  };
+  const keys = <String>{'超人', 'superman', '超人superman', '克拉克肯特', 'clarkkent'};
   if (!keys.contains(n)) return null;
 
   return SkinRecipe.fromJson({
@@ -372,16 +364,22 @@ SkinRecipe? _ultramanTemplate(String n) {
   // 精确白名单：只认「角色名 + 奥特曼 / Ultraman」的干净输入。
   // 不能用 contains，否则「赛博朋克迪迦奥特曼」这种带风格的输入也会被套成标准造型。
   const tiga = <String>{
-    '迪迦', '迪迦奥特曼', 'tiga', 'ultramantiga', 'diga', '迪迦奥特曼tiga',
+    '迪迦',
+    '迪迦奥特曼',
+    'tiga',
+    'ultramantiga',
+    'diga',
+    '迪迦奥特曼tiga',
   };
-  const zero = <String>{
-    '赛罗', '赛罗奥特曼', 'zero', 'ultramanzero', '赛罗奥特曼zero',
-  };
-  const taro = <String>{
-    '泰罗', '泰罗奥特曼', 'taro', 'ultramantaro', '泰罗奥特曼taro',
-  };
+  const zero = <String>{'赛罗', '赛罗奥特曼', 'zero', 'ultramanzero', '赛罗奥特曼zero'};
+  const taro = <String>{'泰罗', '泰罗奥特曼', 'taro', 'ultramantaro', '泰罗奥特曼taro'};
   const classic = <String>{
-    '奥特曼', 'ultraman', '初代奥特曼', 'ultraman初代', '初代', '鹫尾',
+    '奥特曼',
+    'ultraman',
+    '初代奥特曼',
+    'ultraman初代',
+    '初代',
+    '鹫尾',
   };
   final Map<String, dynamic>? json;
   if (tiga.contains(n)) {
@@ -402,34 +400,77 @@ SkinRecipe? _ultramanTemplate(String n) {
 const Map<String, dynamic> _tigaRecipe = {
   'name': '迪迦奥特曼 Ultraman Tiga',
   'palette': {
-    'base': '#D5DCE8', 'dark': '#8F9BB0', 'light': '#F2F5FA',
-    'accent': '#C8102E', 'accent2': '#7C3FA8', 'eye': '#F5D547',
-    'glow': '#35C8F0', 'trim': '#2A2E38', 'skin': '#D5DCE8',
-    'skinShade': '#A8B2C4', 'armor': '#B8C2D2', 'visor': '#F2F5FA',
+    'base': '#D5DCE8',
+    'dark': '#8F9BB0',
+    'light': '#F2F5FA',
+    'accent': '#C8102E',
+    'accent2': '#7C3FA8',
+    'eye': '#F5D547',
+    'glow': '#35C8F0',
+    'trim': '#2A2E38',
+    'skin': '#D5DCE8',
+    'skinShade': '#A8B2C4',
+    'armor': '#B8C2D2',
+    'visor': '#F2F5FA',
   },
   'head': {
-    'base': 'skin', 'crest': 'accent2', 'crestStyle': 'center',
-    'foreheadGem': 'glow', 'eyeStyle': 'oval', 'eye': 'eye', 'jaw': 'skinShade',
-    'brow': 'none', 'mouth': 'none', 'mouthStyle': 'line',
-    'blush': 'none', 'nose': 'none', 'scar': 'none', 'beard': 'none',
+    'base': 'skin',
+    'crest': 'accent2',
+    'crestStyle': 'center',
+    'foreheadGem': 'glow',
+    'eyeStyle': 'oval',
+    'eye': 'eye',
+    'jaw': 'skinShade',
+    'brow': 'none',
+    'mouth': 'none',
+    'mouthStyle': 'line',
+    'blush': 'none',
+    'nose': 'none',
+    'scar': 'none',
+    'beard': 'none',
   },
   'body': {
-    'base': 'base', 'chest': 'armor', 'side': 'accent', 'inner': 'accent2',
-    'emblem': 'glow', 'lower': 'dark',
-    'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'chest': 'armor',
+    'side': 'accent',
+    'inner': 'accent2',
+    'emblem': 'glow',
+    'lower': 'dark',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'arms': {
-    'base': 'base', 'shoulder': 'accent', 'side': 'accent2', 'wrist': 'armor',
-    'lower': 'dark', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'shoulder': 'accent',
+    'side': 'accent2',
+    'wrist': 'armor',
+    'lower': 'dark',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'legs': {
-    'base': 'base', 'center': 'armor', 'side': 'accent', 'boot': 'accent',
-    'trunks': 'none', 'belt': 'armor', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'center': 'armor',
+    'side': 'accent',
+    'boot': 'accent',
+    'trunks': 'none',
+    'belt': 'armor',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'outer': {
-    'hat': 'none', 'hatStyle': 'helmet', 'hatTrim': 'none',
-    'jacket': 'none', 'sleeves': 'none', 'pants': 'none',
-    'glasses': 'none', 'glassesStyle': 'round', 'cuffs': 'accent',
+    'hat': 'none',
+    'hatStyle': 'helmet',
+    'hatTrim': 'none',
+    'jacket': 'none',
+    'sleeves': 'none',
+    'pants': 'none',
+    'glasses': 'none',
+    'glassesStyle': 'round',
+    'cuffs': 'accent',
   },
   'cape': {'enabled': false},
 };
@@ -438,34 +479,77 @@ const Map<String, dynamic> _tigaRecipe = {
 const Map<String, dynamic> _zeroRecipe = {
   'name': '赛罗奥特曼 Ultraman Zero',
   'palette': {
-    'base': '#D8DEE8', 'dark': '#8C97AB', 'light': '#F3F6FB',
-    'accent': '#C8102E', 'accent2': '#E8B830', 'eye': '#4FC3F7',
-    'glow': '#35C8F0', 'trim': '#242A34', 'skin': '#D8DEE8',
-    'skinShade': '#A6B0C2', 'armor': '#BCC6D6', 'gold': '#E8B830',
+    'base': '#D8DEE8',
+    'dark': '#8C97AB',
+    'light': '#F3F6FB',
+    'accent': '#C8102E',
+    'accent2': '#E8B830',
+    'eye': '#4FC3F7',
+    'glow': '#35C8F0',
+    'trim': '#242A34',
+    'skin': '#D8DEE8',
+    'skinShade': '#A6B0C2',
+    'armor': '#BCC6D6',
+    'gold': '#E8B830',
   },
   'head': {
-    'base': 'skin', 'crest': 'gold', 'crestStyle': 'horns',
-    'foreheadGem': 'glow', 'eyeStyle': 'oval', 'eye': 'eye', 'jaw': 'skinShade',
-    'brow': 'none', 'mouth': 'none', 'mouthStyle': 'line',
-    'blush': 'none', 'nose': 'none', 'scar': 'none', 'beard': 'none',
+    'base': 'skin',
+    'crest': 'gold',
+    'crestStyle': 'horns',
+    'foreheadGem': 'glow',
+    'eyeStyle': 'oval',
+    'eye': 'eye',
+    'jaw': 'skinShade',
+    'brow': 'none',
+    'mouth': 'none',
+    'mouthStyle': 'line',
+    'blush': 'none',
+    'nose': 'none',
+    'scar': 'none',
+    'beard': 'none',
   },
   'body': {
-    'base': 'base', 'chest': 'armor', 'side': 'accent', 'inner': 'gold',
-    'emblem': 'glow', 'lower': 'dark',
-    'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'chest': 'armor',
+    'side': 'accent',
+    'inner': 'gold',
+    'emblem': 'glow',
+    'lower': 'dark',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'arms': {
-    'base': 'base', 'shoulder': 'gold', 'side': 'accent', 'wrist': 'armor',
-    'lower': 'dark', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'shoulder': 'gold',
+    'side': 'accent',
+    'wrist': 'armor',
+    'lower': 'dark',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'legs': {
-    'base': 'base', 'center': 'armor', 'side': 'accent', 'boot': 'accent',
-    'trunks': 'none', 'belt': 'gold', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'center': 'armor',
+    'side': 'accent',
+    'boot': 'accent',
+    'trunks': 'none',
+    'belt': 'gold',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'outer': {
-    'hat': 'none', 'hatStyle': 'helmet', 'hatTrim': 'none',
-    'jacket': 'none', 'sleeves': 'none', 'pants': 'none',
-    'glasses': 'none', 'glassesStyle': 'round', 'cuffs': 'gold',
+    'hat': 'none',
+    'hatStyle': 'helmet',
+    'hatTrim': 'none',
+    'jacket': 'none',
+    'sleeves': 'none',
+    'pants': 'none',
+    'glasses': 'none',
+    'glassesStyle': 'round',
+    'cuffs': 'gold',
   },
   'cape': {'enabled': false},
 };
@@ -474,34 +558,77 @@ const Map<String, dynamic> _zeroRecipe = {
 const Map<String, dynamic> _taroRecipe = {
   'name': '泰罗奥特曼 Ultraman Taro',
   'palette': {
-    'base': '#D2D9E6', 'dark': '#8792A8', 'light': '#F0F4FA',
-    'accent': '#C8102E', 'accent2': '#E8B830', 'eye': '#F5D547',
-    'glow': '#35C8F0', 'trim': '#262B35', 'skin': '#D2D9E6',
-    'skinShade': '#A2ADBF', 'armor': '#B4BFD0', 'gold': '#E8B830',
+    'base': '#D2D9E6',
+    'dark': '#8792A8',
+    'light': '#F0F4FA',
+    'accent': '#C8102E',
+    'accent2': '#E8B830',
+    'eye': '#F5D547',
+    'glow': '#35C8F0',
+    'trim': '#262B35',
+    'skin': '#D2D9E6',
+    'skinShade': '#A2ADBF',
+    'armor': '#B4BFD0',
+    'gold': '#E8B830',
   },
   'head': {
-    'base': 'skin', 'crest': 'gold', 'crestStyle': 'center',
-    'foreheadGem': 'glow', 'eyeStyle': 'oval', 'eye': 'eye', 'jaw': 'skinShade',
-    'brow': 'none', 'mouth': 'none', 'mouthStyle': 'line',
-    'blush': 'none', 'nose': 'none', 'scar': 'none', 'beard': 'none',
+    'base': 'skin',
+    'crest': 'gold',
+    'crestStyle': 'center',
+    'foreheadGem': 'glow',
+    'eyeStyle': 'oval',
+    'eye': 'eye',
+    'jaw': 'skinShade',
+    'brow': 'none',
+    'mouth': 'none',
+    'mouthStyle': 'line',
+    'blush': 'none',
+    'nose': 'none',
+    'scar': 'none',
+    'beard': 'none',
   },
   'body': {
-    'base': 'base', 'chest': 'armor', 'side': 'accent', 'inner': 'accent2',
-    'emblem': 'glow', 'lower': 'dark',
-    'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'chest': 'armor',
+    'side': 'accent',
+    'inner': 'accent2',
+    'emblem': 'glow',
+    'lower': 'dark',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'arms': {
-    'base': 'base', 'shoulder': 'accent', 'side': 'accent2', 'wrist': 'gold',
-    'lower': 'dark', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'shoulder': 'accent',
+    'side': 'accent2',
+    'wrist': 'gold',
+    'lower': 'dark',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'legs': {
-    'base': 'base', 'center': 'armor', 'side': 'accent', 'boot': 'accent',
-    'trunks': 'none', 'belt': 'gold', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'center': 'armor',
+    'side': 'accent',
+    'boot': 'accent',
+    'trunks': 'none',
+    'belt': 'gold',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'outer': {
-    'hat': 'none', 'hatStyle': 'helmet', 'hatTrim': 'none',
-    'jacket': 'none', 'sleeves': 'none', 'pants': 'none',
-    'glasses': 'none', 'glassesStyle': 'round', 'cuffs': 'accent',
+    'hat': 'none',
+    'hatStyle': 'helmet',
+    'hatTrim': 'none',
+    'jacket': 'none',
+    'sleeves': 'none',
+    'pants': 'none',
+    'glasses': 'none',
+    'glassesStyle': 'round',
+    'cuffs': 'accent',
   },
   'cape': {'enabled': false},
 };
@@ -510,34 +637,77 @@ const Map<String, dynamic> _taroRecipe = {
 const Map<String, dynamic> _ultramanRecipe = {
   'name': '初代奥特曼 Ultraman',
   'palette': {
-    'base': '#D4DAE6', 'dark': '#8893A8', 'light': '#F2F5FA',
-    'accent': '#C8102E', 'accent2': '#B0BACB', 'eye': '#F5D547',
-    'glow': '#35C8F0', 'trim': '#252A34', 'skin': '#D4DAE6',
-    'skinShade': '#A4AEC0', 'armor': '#B8C2D2', 'silver': '#E6EAF2',
+    'base': '#D4DAE6',
+    'dark': '#8893A8',
+    'light': '#F2F5FA',
+    'accent': '#C8102E',
+    'accent2': '#B0BACB',
+    'eye': '#F5D547',
+    'glow': '#35C8F0',
+    'trim': '#252A34',
+    'skin': '#D4DAE6',
+    'skinShade': '#A4AEC0',
+    'armor': '#B8C2D2',
+    'silver': '#E6EAF2',
   },
   'head': {
-    'base': 'skin', 'crest': 'silver', 'crestStyle': 'stripe',
-    'foreheadGem': 'glow', 'eyeStyle': 'oval', 'eye': 'eye', 'jaw': 'skinShade',
-    'brow': 'none', 'mouth': 'none', 'mouthStyle': 'line',
-    'blush': 'none', 'nose': 'none', 'scar': 'none', 'beard': 'none',
+    'base': 'skin',
+    'crest': 'silver',
+    'crestStyle': 'stripe',
+    'foreheadGem': 'glow',
+    'eyeStyle': 'oval',
+    'eye': 'eye',
+    'jaw': 'skinShade',
+    'brow': 'none',
+    'mouth': 'none',
+    'mouthStyle': 'line',
+    'blush': 'none',
+    'nose': 'none',
+    'scar': 'none',
+    'beard': 'none',
   },
   'body': {
-    'base': 'base', 'chest': 'armor', 'side': 'accent', 'inner': 'accent2',
-    'emblem': 'glow', 'lower': 'dark',
-    'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'chest': 'armor',
+    'side': 'accent',
+    'inner': 'accent2',
+    'emblem': 'glow',
+    'lower': 'dark',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'arms': {
-    'base': 'base', 'shoulder': 'accent', 'side': 'accent2', 'wrist': 'armor',
-    'lower': 'dark', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'shoulder': 'accent',
+    'side': 'accent2',
+    'wrist': 'armor',
+    'lower': 'dark',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'legs': {
-    'base': 'base', 'center': 'armor', 'side': 'accent', 'boot': 'accent',
-    'trunks': 'none', 'belt': 'silver', 'pattern': 'none', 'patternColor': 'none', 'patternScale': 2,
+    'base': 'base',
+    'center': 'armor',
+    'side': 'accent',
+    'boot': 'accent',
+    'trunks': 'none',
+    'belt': 'silver',
+    'pattern': 'none',
+    'patternColor': 'none',
+    'patternScale': 2,
   },
   'outer': {
-    'hat': 'none', 'hatStyle': 'helmet', 'hatTrim': 'none',
-    'jacket': 'none', 'sleeves': 'none', 'pants': 'none',
-    'glasses': 'none', 'glassesStyle': 'round', 'cuffs': 'accent',
+    'hat': 'none',
+    'hatStyle': 'helmet',
+    'hatTrim': 'none',
+    'jacket': 'none',
+    'sleeves': 'none',
+    'pants': 'none',
+    'glasses': 'none',
+    'glassesStyle': 'round',
+    'cuffs': 'accent',
   },
   'cape': {'enabled': false},
 };
@@ -781,7 +951,8 @@ const List<String> _patternKeywords = [
 SkinRecipe ensurePatternFromDescription(SkinRecipe r, String description) {
   final text = description.toLowerCase();
   if (_patternKeywords.any(text.contains)) return r;
-  final hasPattern = r.body.pattern != 'none' ||
+  final hasPattern =
+      r.body.pattern != 'none' ||
       r.arms.pattern != 'none' ||
       r.legs.pattern != 'none';
   if (!hasPattern) return r;
@@ -798,11 +969,14 @@ String _shadeHex(int argb, double factor) {
   final r = ((argb >> 16) & 0xFF) * factor;
   final g = ((argb >> 8) & 0xFF) * factor;
   final b = (argb & 0xFF) * factor;
-  String h(num v) => v.round().clamp(0, 255).toInt().toRadixString(16).padLeft(2, '0');
+  String h(num v) =>
+      v.round().clamp(0, 255).toInt().toRadixString(16).padLeft(2, '0');
   return '#${h(r)}${h(g)}${h(b)}'.toUpperCase();
 }
 
-String _hexOf(int argb) => '#${((argb >> 16) & 0xFF).toRadixString(16).padLeft(2, '0')}${((argb >> 8) & 0xFF).toRadixString(16).padLeft(2, '0')}${(argb & 0xFF).toRadixString(16).padLeft(2, '0')}'.toUpperCase();
+String _hexOf(int argb) =>
+    '#${((argb >> 16) & 0xFF).toRadixString(16).padLeft(2, '0')}${((argb >> 8) & 0xFF).toRadixString(16).padLeft(2, '0')}${(argb & 0xFF).toRadixString(16).padLeft(2, '0')}'
+        .toUpperCase();
 
 /// 提亮主色；纯白等无法再亮时退回压暗版本，保证仍有层次。
 String _liftHex(int argb) {
@@ -835,15 +1009,17 @@ Future<SkinRecipe> generateRecipe(
   if (preset != null) return ensureCapeFromDescription(preset, t);
 
   // 弱模型走精简提示词：长指令对小模型反而是干扰，容易输出非法 JSON。
-  final systemPrompt =
-      isWeakExpandModel(chatCfg.model) ? kRecipeGenSystemLite : kRecipeGenSystem;
+  final systemPrompt = isWeakExpandModel(chatCfg.model)
+      ? kRecipeGenSystemLite
+      : kRecipeGenSystem;
   final body = jsonEncode({
     'model': chatCfg.model,
     'messages': [
       {'role': 'system', 'content': systemPrompt},
       {
         'role': 'user',
-        'content': 'Character to design as a Minecraft pixel skin: $t'
+        'content':
+            'Character to design as a Minecraft pixel skin: $t'
             '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}',
       },
     ],
@@ -851,32 +1027,26 @@ Future<SkinRecipe> generateRecipe(
     'temperature': 0.3,
     'max_tokens': 1200,
   });
+  final ownsClient = client == null;
   final effectiveClient = client ?? newHttpClient();
   http.Response resp;
   try {
-    resp = await effectiveClient
-        .post(
-          Uri.parse('${chatCfg.baseUrl}/chat/completions'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ${chatCfg.apiKey}',
-          },
-          body: body,
-        )
-        .timeout(timeout);
+    resp = await postChatCompletion(
+      baseUrl: chatCfg.baseUrl,
+      apiKey: chatCfg.apiKey,
+      body: body,
+      timeout: timeout,
+      client: effectiveClient,
+    );
   } on http.ClientException catch (e) {
     throw RecipeGenException('配方接口网络错误：$e');
+  } finally {
+    // 原先自己 new 出来的 client 从不关闭，长会话里会攒下一堆连接。
+    if (ownsClient) effectiveClient.close();
   }
   if (resp.statusCode < 200 || resp.statusCode >= 300) {
-    String detail = utf8.decode(resp.bodyBytes, allowMalformed: true);
-    try {
-      final m = jsonDecode(detail);
-      if (m is Map && m['error'] is Map && m['error']['message'] is String) {
-        detail = m['error']['message'] as String;
-      }
-    } catch (_) {}
     throw RecipeGenException(
-      '配方接口失败（${resp.statusCode}）：${detail.length > 160 ? detail.substring(0, 160) : detail}',
+      '配方接口失败（${resp.statusCode}）：${chatCompletionError(resp)}',
     );
   }
   // 按 UTF-8 解码字节（不依赖响应头的 charset），避免中文角色名乱码。

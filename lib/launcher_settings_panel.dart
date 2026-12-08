@@ -208,7 +208,9 @@ class _ComponentManagerDialogState extends State<ComponentManagerDialog> {
         : (e.status == ComponentStatus.enabled ? c.grass : c.muted);
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 6),
-      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line2))),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: c.line2)),
+      ),
       child: Row(
         children: [
           Icon(
@@ -258,7 +260,7 @@ class _ComponentManagerDialogState extends State<ComponentManagerDialog> {
                     denied
                         ? '将删除 ${e.name} 的屏蔽规则，父版本中的库会重新生效。'
                         : '将从当前版本 json 中移除 ${e.name}。若该库来自父版本，'
-                        '会写入屏蔽规则而不改动父版本。操作前自动备份。',
+                              '会写入屏蔽规则而不改动父版本。操作前自动备份。',
                     style: const TextStyle(fontSize: 12, height: 1.5),
                   ),
                   actions: [
@@ -274,12 +276,14 @@ class _ComponentManagerDialogState extends State<ComponentManagerDialog> {
                 ),
               );
               if (ok != true || !mounted) return;
-              _apply(() => removeLibraryComponent(
-                    widget.jsonPath,
-                    e.key,
-                    name: e.name,
-                    unblock: denied,
-                  ));
+              _apply(
+                () => removeLibraryComponent(
+                  widget.jsonPath,
+                  e.key,
+                  name: e.name,
+                  unblock: denied,
+                ),
+              );
             },
           ),
         ],
@@ -341,12 +345,19 @@ class _ComponentManagerDialogState extends State<ComponentManagerDialog> {
         ),
       ),
       actions: [
-        smallBtn(context, label: '添加组件', icon: Icons.add,
-            onTap: () => _add()),
-        smallBtn(context, label: '补全文件', icon: Icons.download_outlined,
-            onTap: widget.onRepair),
-        smallBtn(context, label: '恢复备份', icon: Icons.history,
-            onTap: () => _restore()),
+        smallBtn(context, label: '添加组件', icon: Icons.add, onTap: () => _add()),
+        smallBtn(
+          context,
+          label: '补全文件',
+          icon: Icons.download_outlined,
+          onTap: widget.onRepair,
+        ),
+        smallBtn(
+          context,
+          label: '恢复备份',
+          icon: Icons.history,
+          onTap: () => _restore(),
+        ),
         const SizedBox(width: 8),
         TextButton(
           onPressed: () => Navigator.pop(context),
@@ -446,7 +457,8 @@ class LaunchSettingsPanel extends StatelessWidget {
 
   /// 自动选择时的 Java 优先级列表：可勾选纳入、上下调整顺序。
   /// 对齐 PCL 2.13「Java 列表排序」，自动模式下按此顺序挑第一个兼容项。
-  Widget _javaPriorityEditor(BuildContext context) {    final priority = List<String>.from(store.javaPriority);
+  Widget _javaPriorityEditor(BuildContext context) {
+    final priority = List<String>.from(store.javaPriority);
     void commit() {
       store.javaPriority = priority;
       store.save();
@@ -483,9 +495,9 @@ class LaunchSettingsPanel extends StatelessWidget {
                     padding: EdgeInsets.zero,
                     iconSize: 16,
                     color: inList ? c.grass : c.muted,
-                    icon: Icon(inList
-                        ? Icons.check_box
-                        : Icons.check_box_outline_blank),
+                    icon: Icon(
+                      inList ? Icons.check_box : Icons.check_box_outline_blank,
+                    ),
                     tooltip: inList ? '移出优先级' : '加入优先级',
                     onPressed: () {
                       if (inList) {
@@ -588,6 +600,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                 DropdownButtonFormField<JavaScope>(
                   initialValue: store.javaScopeFor(
                     instance?.id ?? '',
+                    root: instance?.gameRoot ?? '',
                   ),
                   isExpanded: true,
                   decoration: const InputDecoration(
@@ -598,13 +611,19 @@ class LaunchSettingsPanel extends StatelessWidget {
                     for (final s in JavaScope.values)
                       DropdownMenuItem(
                         value: s,
-                        child: Text(s.label, style: const TextStyle(fontSize: 12)),
+                        child: Text(
+                          s.label,
+                          style: const TextStyle(fontSize: 12),
+                        ),
                       ),
                   ],
                   onChanged: (v) {
                     if (v == null) return;
                     if (instance != null) {
-                      store.overrideFor(instance!.id).javaScope = v.index;
+                      store
+                          .overrideFor(instance!.id, root: instance!.gameRoot)
+                          .javaScope = v
+                          .index;
                     } else {
                       store.javaScope = v.index;
                     }
@@ -757,11 +776,13 @@ class LaunchSettingsPanel extends StatelessWidget {
                       ),
                       items: const [
                         DropdownMenuItem(
-                            value: false,
-                            child: Text('JDK', style: TextStyle(fontSize: 11))),
+                          value: false,
+                          child: Text('JDK', style: TextStyle(fontSize: 11)),
+                        ),
                         DropdownMenuItem(
-                            value: true,
-                            child: Text('JRE', style: TextStyle(fontSize: 11))),
+                          value: true,
+                          child: Text('JRE', style: TextStyle(fontSize: 11)),
+                        ),
                       ],
                       onChanged: (v) {
                         if (v == null) return;
@@ -993,16 +1014,11 @@ class LaunchSettingsPanel extends StatelessWidget {
                   },
                 ),
               ),
-              _check(
-                context,
-                '等待命令执行完成后再启动',
-                store.preLaunchWait,
-                (v) {
-                  store.preLaunchWait = v;
-                  store.save();
-                  onChanged();
-                },
-              ),
+              _check(context, '等待命令执行完成后再启动', store.preLaunchWait, (v) {
+                store.preLaunchWait = v;
+                store.save();
+                onChanged();
+              }),
               const SizedBox(height: 6),
               Wrap(
                 spacing: 18,
@@ -1043,8 +1059,9 @@ class LaunchSettingsPanel extends StatelessWidget {
                     onChanged: (v) {
                       final n = int.tryParse(v.trim()) ?? 0;
                       store.downloadSpeedLimitKbps = n < 0 ? 0 : n;
-                      DownloadLimiter.instance
-                          .setLimitKbps(store.downloadSpeedLimitKbps);
+                      DownloadLimiter.instance.setLimitKbps(
+                        store.downloadSpeedLimitKbps,
+                      );
                       store.save();
                     },
                   ),
@@ -1072,7 +1089,7 @@ class LaunchSettingsPanel extends StatelessWidget {
   /// PCL 风格的「本版本设置」：留空 / 默认即继承全局，写值只影响当前实例。
   Widget _instanceOverrideCard(BuildContext context, InstanceInfo inst) {
     final id = inst.id;
-    final o = store.peekOverride(id);
+    final o = store.peekOverride(id, root: inst.gameRoot);
     final auto = javas.isEmpty ? null : pickJava(javas, requiredJava);
     final manual = o?.javaPath ?? '';
     return McCardBox(
@@ -1118,9 +1135,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                 DropdownMenuItem(
                   value: '',
                   child: Text(
-                    auto == null
-                        ? '继承全局（自动选择）'
-                        : '继承全局（${auto.label}）',
+                    auto == null ? '继承全局（自动选择）' : '继承全局（${auto.label}）',
                     style: const TextStyle(fontSize: 12),
                   ),
                 ),
@@ -1135,7 +1150,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                   ),
               ],
               onChanged: (v) {
-                store.overrideFor(id).javaPath = v ?? '';
+                store.overrideFor(id, root: inst.gameRoot).javaPath = v ?? '';
                 store.save();
                 onJavaPicked(v ?? '');
               },
@@ -1152,7 +1167,8 @@ class LaunchSettingsPanel extends StatelessWidget {
                 border: OutlineInputBorder(),
               ),
               onChanged: (v) {
-                store.overrideFor(id).javaVersionRange = v.trim();
+                store.overrideFor(id, root: inst.gameRoot).javaVersionRange = v
+                    .trim();
                 saveSettingsSoon(store, 'override.$id.javaVersionRange');
                 onChanged();
               },
@@ -1172,7 +1188,8 @@ class LaunchSettingsPanel extends StatelessWidget {
               ),
               onChanged: (v) {
                 final n = int.tryParse(v.trim());
-                store.overrideFor(id).maxMemoryMb = n?.clamp(512, 65536);
+                store.overrideFor(id, root: inst.gameRoot).maxMemoryMb = n
+                    ?.clamp(512, 65536);
                 saveSettingsSoon(store, 'override.$id.maxMemoryMb');
                 onChanged();
               },
@@ -1195,7 +1212,8 @@ class LaunchSettingsPanel extends StatelessWidget {
                       border: const OutlineInputBorder(),
                     ),
                     onChanged: (v) {
-                      store.overrideFor(id).width = int.tryParse(v.trim());
+                      store.overrideFor(id, root: inst.gameRoot).width =
+                          int.tryParse(v.trim());
                       saveSettingsSoon(store, 'override.$id.width');
                       onChanged();
                     },
@@ -1214,7 +1232,8 @@ class LaunchSettingsPanel extends StatelessWidget {
                       border: const OutlineInputBorder(),
                     ),
                     onChanged: (v) {
-                      store.overrideFor(id).height = int.tryParse(v.trim());
+                      store.overrideFor(id, root: inst.gameRoot).height =
+                          int.tryParse(v.trim());
                       saveSettingsSoon(store, 'override.$id.height');
                       onChanged();
                     },
@@ -1222,10 +1241,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
                 const Flexible(
-                  child: Text(
-                    '留空 = 继承全局设置',
-                    style: TextStyle(fontSize: 11),
-                  ),
+                  child: Text('留空 = 继承全局设置', style: TextStyle(fontSize: 11)),
                 ),
               ],
             ),
@@ -1241,7 +1257,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                 border: OutlineInputBorder(),
               ),
               onChanged: (v) {
-                store.overrideFor(id).jvmArgsHead = v;
+                store.overrideFor(id, root: inst.gameRoot).jvmArgsHead = v;
                 saveSettingsSoon(store, 'override.$id.jvmArgsHead');
               },
             ),
@@ -1257,7 +1273,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                 border: OutlineInputBorder(),
               ),
               onChanged: (v) {
-                store.overrideFor(id).jvmArgsTail = v;
+                store.overrideFor(id, root: inst.gameRoot).jvmArgsTail = v;
                 saveSettingsSoon(store, 'override.$id.jvmArgsTail');
               },
             ),
@@ -1273,7 +1289,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                 border: OutlineInputBorder(),
               ),
               onChanged: (v) {
-                store.overrideFor(id).gameArgs = v;
+                store.overrideFor(id, root: inst.gameRoot).gameArgs = v;
                 saveSettingsSoon(store, 'override.$id.gameArgs');
               },
             ),
@@ -1289,7 +1305,7 @@ class LaunchSettingsPanel extends StatelessWidget {
                 border: OutlineInputBorder(),
               ),
               onChanged: (v) {
-                store.overrideFor(id).preLaunchCommand = v;
+                store.overrideFor(id, root: inst.gameRoot).preLaunchCommand = v;
                 saveSettingsSoon(store, 'override.$id.preLaunchCommand');
               },
             ),
@@ -1299,7 +1315,7 @@ class LaunchSettingsPanel extends StatelessWidget {
             '启动前等待命令完成',
             o?.preLaunchWait ?? store.preLaunchWait,
             (v) {
-              store.overrideFor(id).preLaunchWait = v;
+              store.overrideFor(id, root: inst.gameRoot).preLaunchWait = v;
               store.save();
               onChanged();
             },
@@ -1308,7 +1324,7 @@ class LaunchSettingsPanel extends StatelessWidget {
             c,
             '本实例隔离',
             isolationField(o?.versionIsolation, (v) {
-              store.overrideFor(id).versionIsolation = v;
+              store.overrideFor(id, root: inst.gameRoot).versionIsolation = v;
               store.save();
               onChanged();
               onIsolationChanged?.call();
@@ -1419,8 +1435,7 @@ class _AccountSectionState extends State<AccountSection> {
   String get _clientId => resolveMsaClientId(widget.store.msaClientId);
 
   /// 凭据读写统一入口，便于测试替换成内存实现。
-  MsaTokenStore get _tokens =>
-      widget.tokenStore ?? SecureMsaTokenStore();
+  MsaTokenStore get _tokens => widget.tokenStore ?? SecureMsaTokenStore();
 
   @override
   void initState() {
@@ -1477,7 +1492,8 @@ class _AccountSectionState extends State<AccountSection> {
     if (clientId.isEmpty) {
       setState(() {
         _showClientId = true;
-        _error = '还差一步：启动器需要在微软登记过才能发起登录。'
+        _error =
+            '还差一步：启动器需要在微软登记过才能发起登录。'
             '请先填入下方的「启动器识别码」（一次性配置，与你的账号无关）';
       });
       return;
@@ -1535,8 +1551,11 @@ class _AccountSectionState extends State<AccountSection> {
     if (_busy) return;
     final code = MsaLegacyAuth.extractCode(_codeCtrl.text);
     if (code.isEmpty) {
-      setState(() => _error = '没找到授权码。请把浏览器地址栏那一整段复制过来，'
-          '形如 https://login.live.com/oauth20_desktop.srf?code=M.R3_BAY...');
+      setState(
+        () => _error =
+            '没找到授权码。请把浏览器地址栏那一整段复制过来，'
+            '形如 https://login.live.com/oauth20_desktop.srf?code=M.R3_BAY...',
+      );
       return;
     }
     setState(() {
@@ -1697,11 +1716,15 @@ class _AccountSectionState extends State<AccountSection> {
                 Icon(Icons.checkroom_outlined, size: 16, color: c.grass),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text('皮肤管理',
-                      style: TextStyle(fontSize: 12, color: c.text)),
+                  child: Text(
+                    '皮肤管理',
+                    style: TextStyle(fontSize: 12, color: c.text),
+                  ),
                 ),
-                Text('导入 / 下载 / 安装皮肤',
-                    style: TextStyle(fontSize: 11, color: c.muted)),
+                Text(
+                  '导入 / 下载 / 安装皮肤',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
                 const SizedBox(width: 4),
                 Icon(Icons.chevron_right, size: 16, color: c.muted),
               ],
@@ -1752,9 +1775,9 @@ class _AccountSectionState extends State<AccountSection> {
         Text(
           isLegacyMsaClientId(_clientId)
               ? '登录全程在微软页面完成，启动器不接触你的密码；'
-                  '授权成功后浏览器会跳到空白页，把地址栏复制回来即可。'
+                    '授权成功后浏览器会跳到空白页，把地址栏复制回来即可。'
               : '微软不允许其他程序代收账号密码，因此统一走「浏览器授权 + 验证码」，'
-                  'HMCL、PCL、Prism 也是同样做法。',
+                    'HMCL、PCL、Prism 也是同样做法。',
           style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.55),
         ),
         const SizedBox(height: 10),
@@ -1784,7 +1807,11 @@ class _AccountSectionState extends State<AccountSection> {
                   '启动器要在微软登记过才能发起登录，这里填的是那个登记号'
                   '（applicationId / client ID）。它与账号、密码、邮箱都无关，'
                   '也不是商店里的游戏编号。',
-                  style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.55),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: c.muted,
+                    height: 1.55,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 TextField(
@@ -1813,7 +1840,11 @@ class _AccountSectionState extends State<AccountSection> {
                   '账户类型选「任何组织目录中的账户和 Microsoft 个人账户」→ '
                   '进「身份验证」把「允许公共客户端流」设为「是」→ '
                   '复制「应用程序(客户端) ID」填到这里。',
-                  style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.55),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: c.muted,
+                    height: 1.55,
+                  ),
                 ),
               ],
             ),
@@ -1873,8 +1904,8 @@ class _AccountSectionState extends State<AccountSection> {
                     ),
                   ),
                   TextButton.icon(
-                    onPressed: () => Clipboard.setData(
-                        ClipboardData(text: device.userCode)),
+                    onPressed: () =>
+                        Clipboard.setData(ClipboardData(text: device.userCode)),
                     icon: const Icon(Icons.copy, size: 14),
                     label: const Text('复制'),
                   ),
@@ -2015,10 +2046,10 @@ class _AccountSectionState extends State<AccountSection> {
                   onPressed: _busy
                       ? null
                       : () => setState(() {
-                            _legacyAuthUrl = null;
-                            _codeCtrl.clear();
-                            _error = null;
-                          }),
+                          _legacyAuthUrl = null;
+                          _codeCtrl.clear();
+                          _error = null;
+                        }),
                   child: const Text('取消'),
                 ),
               ],
@@ -2098,11 +2129,15 @@ class _AccountSectionState extends State<AccountSection> {
               Icon(Icons.checkroom_outlined, size: 16, color: c.grass),
               const SizedBox(width: 8),
               Expanded(
-                child: Text('皮肤与披风',
-                    style: TextStyle(fontSize: 12, color: c.text)),
+                child: Text(
+                  '皮肤与披风',
+                  style: TextStyle(fontSize: 12, color: c.text),
+                ),
               ),
-              Text('换肤 / 切换披风 / 存进本地库',
-                  style: TextStyle(fontSize: 11, color: c.muted)),
+              Text(
+                '换肤 / 切换披风 / 存进本地库',
+                style: TextStyle(fontSize: 11, color: c.muted),
+              ),
               const SizedBox(width: 4),
               Icon(Icons.chevron_right, size: 16, color: c.muted),
             ],

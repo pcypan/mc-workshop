@@ -84,7 +84,7 @@ jobs:
           $version = '${{ steps.ver.outputs.version }}'
           python scripts/upload_release.py $version "v$version" "MC模组工坊 v$version" --keep-latest `
             "Output/MCWorkshop_Setup_v$version.exe" `
-            "Output/portable/MC模组工坊_便携版_v$version.zip"
+            "Output/portable/MC汉化启动器_便携版_v$version.zip"
 
       - name: Summary
         shell: pwsh

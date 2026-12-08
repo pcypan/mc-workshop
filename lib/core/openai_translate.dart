@@ -10,6 +10,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 
 import 'batch_workers.dart';
+import 'chat_completion.dart';
 import 'placeholders.dart';
 import 'token_batching.dart';
 import 'translate_dedupe.dart';
@@ -36,6 +37,7 @@ class OpenAiConfig {
   String model;
   double temperature;
   String systemPrompt;
+
   /// 翻译目标语言（简体中文 / 繁體中文 / 日本語 / English），默认简中兼容老配置。
   String targetLanguage;
   int maxWorkers = 1;
@@ -130,9 +132,9 @@ class RateLimiter {
   DateTime _next = DateTime.fromMillisecondsSinceEpoch(0);
 
   RateLimiter(int requestsPerMinute)
-      : interval = requestsPerMinute > 0
-            ? Duration(milliseconds: (60000 / requestsPerMinute).round())
-            : Duration.zero;
+    : interval = requestsPerMinute > 0
+          ? Duration(milliseconds: (60000 / requestsPerMinute).round())
+          : Duration.zero;
 
   Future<void> acquire() async {
     if (interval.inMilliseconds <= 0) return;
@@ -167,8 +169,6 @@ Future<String> _callOpenai(
   String? apiKeyOverride,
   RateLimiter? limiter,
 }) async {
-  final base = (baseUrlOverride ?? cfg.baseUrl).replaceAll(RegExp(r'/+$'), '');
-  final url = '$base/chat/completions';
   final body = jsonEncode({
     'model': modelOverride ?? cfg.model,
     'messages': messages,
@@ -180,16 +180,12 @@ Future<String> _callOpenai(
   for (var attempt = 0; attempt <= retries; attempt++) {
     await limiter?.acquire();
     final key = apiKeyOverride ?? pickApiKey(cfg);
-    resp = await http
-        .post(
-          Uri.parse(url),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $key',
-          },
-          body: body,
-        )
-        .timeout(Duration(seconds: cfg.timeoutSeconds));
+    resp = await postChatCompletion(
+      baseUrl: baseUrlOverride ?? cfg.baseUrl,
+      apiKey: key,
+      body: body,
+      timeout: Duration(seconds: cfg.timeoutSeconds),
+    );
     // 429（限流）与 5xx（服务端临时故障）才重试；4xx 其它错误立即抛。
     final retryable = resp.statusCode == 429 || resp.statusCode >= 500;
     if (!retryable || attempt == retries) break;
@@ -197,7 +193,7 @@ Future<String> _callOpenai(
     await Future<void>.delayed(delay);
   }
   if (resp!.statusCode != 200) {
-    throw Exception('HTTP ${resp.statusCode}: ${resp.body}');
+    throw Exception('HTTP ${resp.statusCode}: ${chatCompletionError(resp)}');
   }
   final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
   final choices = decoded['choices'] as List?;

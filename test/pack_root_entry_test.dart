@@ -47,10 +47,14 @@ void main() {
     final list = scanGameVersions(root, maxDepth: 0);
     expect(list, hasLength(2), reason: 'versions/<id> 一个目录就是一个实例');
     expect(list.map((e) => e.id).toSet(), {'1.20.1', '1.20.1-forge-47.2.0'});
-    // 标题是各自的文件夹名：两行不会显示成同一个名字。
-    expect(list.map((e) => e.title).toSet(), {'1.20.1', '1.20.1-forge-47.2.0'});
-    // 包名降级为副标签，两行都标同一个包，说明它们是一份包解压出来的。
+    // 标题统一取包名：列表里折叠成一行后，玩家看到的应该是「包」而不是版本号。
+    expect(list.map((e) => e.title).toSet(), {'我的整合包'});
     expect(list.map((e) => e.packLabel).toSet(), {'我的整合包'});
+    // 折叠：原版底包 + 加载器版 → 一行，代表优先取加载器版。
+    final folded = collapsePackInstances(list);
+    expect(folded, hasLength(1));
+    expect(folded.single.id, isNot('1.20.1'), reason: '有加载器就用加载器版当代表');
+    expect(folded.single.title, '我的整合包');
   });
 
   test('标准 .minecraft 根：每个版本各一条，包标签为空', () {
@@ -95,10 +99,11 @@ void main() {
     expect(list, hasLength(2));
     expect(
       list.map((e) => e.title).toSet(),
-      {'1.20.1', '1.20.1-forge-47.2.0'},
-      reason: '标题一律取版本文件夹名，包名只进副标签',
+      {'某整合包'},
+      reason: '标题一律取包名，包内版本差异留给折叠后的代表版本',
     );
     expect(list.map((e) => e.packLabel).toSet(), {'某整合包'});
+    expect(collapsePackInstances(list), hasLength(1));
   });
 
   test('两个包都含 1.20.1：标题相同，包标签把归属分开', () {
@@ -111,11 +116,11 @@ void main() {
 
     final list = scanGameVersions(tmp.path, maxDepth: 4);
     expect(list, hasLength(2));
-    expect(list.map((e) => e.title).toSet(), {'1.20.1'});
-    // 这正是「同名」不该被当成 bug：它们是两个包各自的 1.20.1，
-    // 列表用包标签 + 不同 root 区分。
+    // 标题取包名后两行不再同名，靠包名就能分开归属。
+    expect(list.map((e) => e.title).toSet(), {'包A', '包B'});
     expect(list.map((e) => e.packLabel).toSet(), {'包A', '包B'});
     expect(list.map((e) => e.key).toSet(), hasLength(2));
+    expect(collapsePackInstances(list), hasLength(2), reason: '两个包各留一行');
   });
 
   test('包根：mods 在版本目录里 → 隔离且按版本目录计数', () {
@@ -160,8 +165,8 @@ void main() {
     expect(list, hasLength(2));
     expect(list.map((e) => e.modsCount).toSet(), {1});
     expect(list.every((e) => !e.isolated), isTrue);
-    // 名字不同 + 同一个包标签：既是两个实例，又能看出同属一个包。
-    expect(list.map((e) => e.title).toSet(), {'26.1.1', 'fabric-loader-0.20.1-26.1.1'});
+    // 包内两个版本都取包名：折叠后只剩一行，模组数就是共享的那 1 个。
+    expect(list.map((e) => e.title).toSet(), {'共用包'});
     expect(list.map((e) => e.packLabel).toSet(), {'共用包'});
   });
 

@@ -20,6 +20,7 @@ import 'launcher/game_root_discovery.dart';
 import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/mod_center.dart' show ModpackMissingFile;
+import 'launcher/modpack_saves_probe.dart';
 import 'launcher/selfcontained_modpack.dart';
 import 'ui/download_session_cards.dart' show DownloadSessionCards;
 import 'ui/theme.dart';
@@ -92,6 +93,16 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
 
   /// 拖拽悬停中：整张卡片描边高亮，提示「松手即选中」。
   bool _over = false;
+
+  /// 安装前探测到的「已有游戏根存档」。非空时弹三选一，记住用户选择；
+  /// 真正的复制等安装完成、包根存在后由用户点提示里的按钮触发（B 版）。
+  ExistingGameData? _pendingSaves;
+  /// 装前探测到存档时用户的选择：'copy'（带上存档）/ 'skip'（跳过，默认）。
+  /// 默认跳过：上级 .minecraft 的存档可能属于别的 MC 版本，默认搬入有崩档风险。
+  String _savesChoice = 'skip';
+  /// 上次安装完成的包根，供「复制存档到包内」按钮使用。
+  String _lastInstalledPackRoot = '';
+  bool _copyingSaves = false;
 
   String get _fetchPendingPath =>
       '${widget.dataDir}${Platform.pathSeparator}modpack_fetch_pending.json';
@@ -276,6 +287,21 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         return;
       }
     }
+    // 安装前探测：installRoot 的父目录（.minecraft）是否已有存档/配置。
+    // 只探测、不打扰；三项都空就静默放行。非空在确认框里给用户说明。
+    final savesInfo = fetchOnly
+        ? null
+        : probeExistingGameData(mc);
+    if (!fetchOnly && savesInfo != null && savesInfo.isEmpty) {
+      // 静默放行：不设 _pendingSaves，不弹额外提示。
+      _pendingSaves = null;
+    } else if (savesInfo != null) {
+      // 探测到非空：记住结果给确认框展示，默认跳过（版本不兼容风险）。
+      // 用户可在确认框选「带上存档」让装完自动复制。
+      _pendingSaves = savesInfo;
+      _savesChoice = 'skip';
+    }
+
     if (!skipConfirm) {
       final ok = await showDialog<bool>(
         context: context,
@@ -284,37 +310,118 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
             title: Text(fetchOnly ? '仅补下整合包文件' : '确认安装整合包'),
             content: SizedBox(
               width: 460,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    fetchOnly
-                        ? '将只下载\n$path\n\n的 Mod 与配置文件到：\n'
-                              '$mc${Platform.pathSeparator}<整合包名>\n\n'
-                              '不安装游戏本体与加载器；下载完点「继续安装」复用这些文件。'
-                        : '将把\n$path\n\n安装到：\n'
-                              '$mc${Platform.pathSeparator}<整合包名>\n\n'
-                              '会在该目录下创建与整合包同名的独立文件夹，自动准备对应的游戏版本'
-                              '（优先用整合包自带 / 本地同版本，否则下载原版+加载器），'
-                              '装完即可在版本管理中启动。请确认目标目录无误。',
-                  ),
-                  if (!fetchOnly)
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      value: _includeOptionalMods,
-                      onChanged: (v) =>
-                          setS(() => _includeOptionalMods = v ?? false),
-                      title: const Text(
-                        '同时安装可选 Mod',
-                        style: TextStyle(fontSize: 12.5),
-                      ),
-                      subtitle: const Text(
-                        '清单标记 optional / required=false 的 Mod，默认不装（PCL 同款）',
-                        style: TextStyle(fontSize: 11),
-                      ),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      fetchOnly
+                          ? '将只下载\n$path\n\n的 Mod 与配置文件到：\n'
+                                '$mc${Platform.pathSeparator}<整合包名>\n\n'
+                                '不安装游戏本体与加载器；下载完点「继续安装」复用这些文件。'
+                          : '将把\n$path\n\n安装到：\n'
+                                '$mc${Platform.pathSeparator}<整合包名>\n\n'
+                                '会在该目录下创建与整合包同名的独立文件夹，自动准备对应的游戏版本'
+                                '（优先用整合包自带 / 本地同版本，否则下载原版+加载器），'
+                                '装完即可在版本管理中启动。请确认目标目录无误。',
                     ),
-                ],
+                    // 已有存档：三选一（A 版）。默认跳过——上级存档可能属于
+                    // 别的 MC 版本，默认搬入有崩档风险。
+                    if (!fetchOnly &&
+                        _pendingSaves != null &&
+                        !_pendingSaves!.isEmpty) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          color: widget.c.gold.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: widget.c.gold.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.info_outline,
+                                    size: 14, color: widget.c.gold),
+                                const SizedBox(width: 6),
+                                Text('检测到已有的游戏数据',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        color: widget.c.gold,
+                                        fontWeight: FontWeight.w600)),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '${_pendingSaves!.gameRoot} 下有：${_pendingSaves!.summary}。'
+                              '自包含包以包内目录为游戏根，装完启动后默认看不到它们。',
+                              style: TextStyle(
+                                  fontSize: 11, color: widget.c.text2),
+                            ),
+                            const SizedBox(height: 2),
+                            RadioGroup<String>(
+                              groupValue: _savesChoice,
+                              onChanged: (v) =>
+                                  setS(() => _savesChoice = v ?? 'skip'),
+                              child: Column(
+                                children: [
+                                  const RadioListTile<String>(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    value: 'copy',
+                                    title: Text('装进包内并带上存档',
+                                        style: TextStyle(fontSize: 12)),
+                                    subtitle: Text(
+                                      '装完自动把存档复制进包根，原件保留；可能不兼容其它 MC 版本',
+                                      style: TextStyle(fontSize: 10.5)),
+                                  ),
+                                  const RadioListTile<String>(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    value: 'skip',
+                                    title: Text('跳过（默认）',
+                                        style: TextStyle(fontSize: 12)),
+                                    subtitle: Text(
+                                      '不动存档；装完仍可点「复制存档到包内」手动搬入',
+                                      style: TextStyle(fontSize: 10.5)),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(left: 4, top: 2),
+                              child: Text(
+                                '注：直接把包解到游戏根（PCL 式）会改动整套包根约定，本版不支持。',
+                                style: TextStyle(
+                                    fontSize: 10, color: widget.c.muted),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (!fetchOnly)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: _includeOptionalMods,
+                        onChanged: (v) =>
+                            setS(() => _includeOptionalMods = v ?? false),
+                        title: const Text(
+                          '同时安装可选 Mod',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                        subtitle: const Text(
+                          '清单标记 optional / required=false 的 Mod，默认不装（PCL 同款）',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
             actions: [
@@ -437,13 +544,37 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         );
       } else {
         _clearFetchPending();
+        final hadSaves = _pendingSaves != null && !_pendingSaves!.isEmpty;
+        _lastInstalledPackRoot = result.targetDir;
+        // A 版：用户在确认框选了「带上存档」→ 装完自动复制（幂等：来源一致则不重复搬）。
+        var autoCopyNote = '';
+        if (hadSaves && _savesChoice == 'copy') {
+          final prev = readSavesImportedFrom(result.targetDir);
+          if (prev != null && prev == _pendingSaves!.gameRoot) {
+            autoCopyNote = '\n存档此前已从该来源搬入，本次跳过重复复制';
+          } else {
+            final report = await copyGameDataToPack(
+              _pendingSaves!.gameRoot,
+              result.targetDir,
+            );
+            if (report.copiedFiles > 0 || report.skippedFiles > 0) {
+              markSavesImportedFrom(result.targetDir, _pendingSaves!.gameRoot);
+            }
+            final mb = (report.copiedBytes / 1024 / 1024).toStringAsFixed(1);
+            autoCopyNote = report.ok
+                ? '\n已自动带上存档：$mb MB（${report.copiedFiles} 个文件）'
+                : '\n存档自动复制有 ${report.errors.length} 项失败（安装不受影响）';
+          }
+        }
         setState(() {
           // 装完就回到「未选择文件」状态，避免待安装卡片与完成进度条常驻；
           // _lastPackPath 保留，缺文件重试入口仍可用。
           _selectedModpackPath = '';
           _modpackMsg =
               '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）'
-              '${_lastMissing.isEmpty ? '' : '，缺 ${_lastMissing.length} 个'}';
+              '${_lastMissing.isEmpty ? '' : '，缺 ${_lastMissing.length} 个'}'
+              '$autoCopyNote'
+              '${hadSaves && _savesChoice != 'copy' ? '\n存档在 ${_pendingSaves!.gameRoot}${Platform.pathSeparator}saves，本程序启动看不到，需要的话点下方按钮搬入' : ''}';
         });
         widget.onLog(
           '整合包 ${result.name} 已安装 ${result.fileCount} 个文件 → ${result.targetDir}（$srcLabel）',
@@ -451,6 +582,13 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         // 登记到版本管理：用带版本的同名子目录，条目才可直接启动。
         widget.onModpackInstalled?.call(result.targetDir, result.name);
         widget.onInstalled();
+        // 跳过或未探测到存档：提示可手动搬（手动入口始终保留，作为兜底）。
+        if (hadSaves && _savesChoice != 'copy') {
+          widget.onWarn(
+            '已有存档在 ${_pendingSaves!.gameRoot}${Platform.pathSeparator}saves，'
+            '整合包以包内目录为游戏根，启动后看不到。可在安装结果里点「复制存档到包内」手动搬入。',
+          );
+        }
       }
       if (_lastMissing.isNotEmpty) {
         widget.onWarn('整合包有 ${_lastMissing.length} 个文件缺失，游戏内可能少 mod');
@@ -463,6 +601,48 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
       widget.onWarn('整合包安装失败：$e');
     } finally {
       if (mounted) setState(() => _modpackBusy = false);
+    }
+  }
+
+  /// 手动把探测到的已有存档复制进刚装好的包根。
+  ///
+  /// B 版：只提供按钮，不自动复制。复制失败只提示，不回滚安装——
+  /// 存档是附加价值，不该因为搬档失败把已装好的整合包判成失败。
+  Future<void> _copySavesNow() async {
+    final info = _pendingSaves;
+    final packRoot = _lastInstalledPackRoot;
+    if (info == null || info.isEmpty || packRoot.trim().isEmpty) return;
+    if (!Directory(packRoot).existsSync()) {
+      widget.onWarn('目标包目录不存在，无法复制存档：$packRoot');
+      return;
+    }
+    setState(() => _copyingSaves = true);
+    try {
+      final report = await copyGameDataToPack(info.gameRoot, packRoot);
+      if (!mounted) return;
+      final mb = (report.copiedBytes / 1024 / 1024).toStringAsFixed(1);
+      final skip = report.skippedFiles > 0 ? '，跳过 ${report.skippedFiles} 个同名文件' : '';
+      _modpackMsg =
+          '存档复制完成：${report.copiedFiles} 个文件（$mb MB）$skip';
+      // 记下来源：以后重装可据此判断「已搬过」，避免重复复制。
+      if (report.copiedFiles > 0 || report.skippedFiles > 0) {
+        markSavesImportedFrom(packRoot, info.gameRoot);
+      }
+      widget.onLog(
+        '存档已从 ${info.gameRoot} 复制进 $packRoot：'
+        '${report.copiedFiles} 个文件，$mb MB$skip',
+      );
+      if (!report.ok) {
+        widget.onWarn(
+          '存档复制有 ${report.errors.length} 项失败（安装不受影响）：'
+          '${report.errors.take(2).join('；')}',
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      widget.onWarn('复制存档失败（安装不受影响）：$e');
+    } finally {
+      if (mounted) setState(() => _copyingSaves = false);
     }
   }
 
@@ -667,6 +847,28 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
             Text(
               _modpackMsg,
               style: TextStyle(fontSize: 11, color: c.grassDeep),
+            ),
+          ],
+          // 探测到已有存档：装完给出手动复制入口（B 版，不自动搬）。
+          if (_pendingSaves != null &&
+              !_pendingSaves!.isEmpty &&
+              _lastInstalledPackRoot.isNotEmpty &&
+              !_modpackBusy) ...[
+            const SizedBox(height: 6),
+            OutlinedButton.icon(
+              onPressed: _copyingSaves ? null : _copySavesNow,
+              icon: _copyingSaves
+                  ? SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 1.6, color: c.gold),
+                    )
+                  : Icon(Icons.content_copy_outlined, size: 15, color: c.gold),
+              label: Text(
+                _copyingSaves ? '正在复制存档…' : '复制存档到包内',
+                style: TextStyle(fontSize: 11.5, color: c.gold),
+              ),
             ),
           ],
           if (_fetchPending != null && !_modpackBusy) ...[

@@ -10,6 +10,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'chat_completion.dart';
 import 'http_client.dart' show newHttpClient;
 import 'image_api.dart' show ImageApiConfig;
 
@@ -274,11 +275,7 @@ const List<String> kValuePickModels = ['deepseek-flash', 'glm-5.3-flash'];
 
 /// 自定义接口的兜底选项。
 const List<ExpandModelOption> kExpandModelCustomOptions = [
-  ExpandModelOption(
-    'gpt-4o-mini',
-    '自定义（按下面填的模型名）',
-    '自定义服务商请直接填兼容 chat 接口的模型名',
-  ),
+  ExpandModelOption('gpt-4o-mini', '自定义（按下面填的模型名）', '自定义服务商请直接填兼容 chat 接口的模型名'),
 ];
 
 /// 某服务商的默认扩写模型（推荐项第一个）。
@@ -290,17 +287,17 @@ String defaultExpandModelFor(String provider) {
 
 /// 该模型是否为旧默认的小模型（界面上给「容易认错角色」提示）。
 bool isWeakExpandModel(String model) => const {
-      'Qwen/Qwen2.5-7B-Instruct',
-      'glm-4-flash',
-      'glm-4-plus',
-      'qwen-turbo',
-      'qwen-max',
-      'gpt-4o-mini',
-      'gpt-4o',
-      // 已停用的 DeepSeek 旧名，选了必然请求失败。
-      'deepseek-chat',
-      'deepseek-reasoner',
-    }.contains(model.trim());
+  'Qwen/Qwen2.5-7B-Instruct',
+  'glm-4-flash',
+  'glm-4-plus',
+  'qwen-turbo',
+  'qwen-max',
+  'gpt-4o-mini',
+  'gpt-4o',
+  // 已停用的 DeepSeek 旧名，选了必然请求失败。
+  'deepseek-chat',
+  'deepseek-reasoner',
+}.contains(model.trim());
 
 /// 扩写系统提示词：明确只要英文外观描述，禁止展开图/UV 等术语。
 const String kPromptExpandSystem =
@@ -411,9 +408,7 @@ class PromptExpander {
     String? systemPrompt,
   }) async {
     if (!cfg.configured) {
-      throw const PromptExpandException(
-        '扩写服务未配置：请先在皮肤生成器里填写图像 API Key。',
-      );
+      throw const PromptExpandException('扩写服务未配置：请先在皮肤生成器里填写图像 API Key。');
     }
     final t = input.trim();
     if (t.isEmpty) {
@@ -425,33 +420,24 @@ class PromptExpander {
         {'role': 'system', 'content': systemPrompt ?? kPromptExpandSystem},
         {
           'role': 'user',
-          'content': 'Character: $t'
+          'content':
+              'Character: $t'
               '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}',
         },
       ],
       'temperature': 0.7,
       'max_tokens': 400,
     });
-    final resp = await _client
-        .post(
-          Uri.parse('${cfg.baseUrl}/chat/completions'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ${cfg.apiKey}',
-          },
-          body: body,
-        )
-        .timeout(timeout);
+    final resp = await postChatCompletion(
+      baseUrl: cfg.baseUrl,
+      apiKey: cfg.apiKey,
+      body: body,
+      timeout: timeout,
+      client: _client,
+    );
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      String detail = resp.body;
-      try {
-        final m = jsonDecode(resp.body);
-        if (m is Map && m['error'] is Map && m['error']['message'] is String) {
-          detail = m['error']['message'] as String;
-        }
-      } catch (_) {}
       throw PromptExpandException(
-        '扩写接口失败（${resp.statusCode}）：${detail.length > 160 ? detail.substring(0, 160) : detail}',
+        '扩写接口失败（${resp.statusCode}）：${chatCompletionError(resp)}',
       );
     }
     Map<String, dynamic> map;

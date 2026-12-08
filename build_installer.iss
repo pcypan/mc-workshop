@@ -3,7 +3,7 @@
 ; 注意: 只包含中文语言（本机无 English.isl）
 
 #define MyAppName "MC 汉化启动器"
-#define MyAppVersion "1.7.36"
+#define MyAppVersion "1.7.39"
 #define MyAppPublisher "MC 汉化启动器"
 #define MyAppExeName "mc_localizer_flutter.exe"
 ; 合法 GUID（豆包 C2：旧值含非 hex 字符且末段 13 位，无法被系统识别）
@@ -153,4 +153,102 @@ begin
       WizardForm.FinishedLabel.Caption + #13#10#13#10 +
       '提醒：游戏实例与整合包也请安装到纯英文路径（不含中文、空格与特殊字符），' +
       '以免影响启动、汉化安装与联机功能。';
+end;
+
+// 183 装前预检：覆盖安装前试探真实旧文件能否「改名→改回」。
+// 背景：Inno 更新已存在文件时会先把它改名（MoveFile）。若该文件被扫描/杀软/
+// 残留句柄占用，改名撞 ERROR_ALREADY_EXISTS(183) → 整体回滚，而回滚无法还原
+// 已替换的程序文件，结果比不装更糟（exe 与 data 不同批 → 0xc0000005 闪退）。
+// 根因已在 1.7.34 用「去掉 ignoreversion + CloseApplications=force」缓解；
+// 这里再加一道装前探针：任一真实旧 exe/dll 改不动就中止，把失败挡在安装之前。
+// 只在检测到已有旧安装时跑，全新安装不受影响。
+function ProbeRename(const Path: String): Boolean;
+var
+  Tmp: String;
+begin
+  Tmp := Path + '.precheck';
+  // 上轮探针若中断可能留下 .precheck：先尝试还原，再尝试删除，避免卡死用户。
+  if FileExists(Tmp) then
+  begin
+    if not FileExists(Path) then
+      RenameFile(Tmp, Path);
+    if FileExists(Tmp) then
+      DeleteFile(Tmp);
+  end;
+  Result := RenameFile(Path, Tmp);
+  if Result then
+  begin
+    // 改回原名的极短窗口内若有瞬时占用，再试一次。
+    if not RenameFile(Tmp, Path) then
+      Result := RenameFile(Tmp, Path);
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ExePath: String;
+  AppDir: String;
+  FindRec: TFindRec;
+  Failed: Boolean;
+  LogPath: String;
+  Line: String;
+begin
+  Result := '';
+  ExePath := ExpandConstant('{app}\{#MyAppExeName}');
+  // 全新安装（{app} 无旧 exe）不做预检，避免误判。
+  if not FileExists(ExePath) then
+    Exit;
+  // 静默安装也跑探针，只是失败处理方式不同（见文件末尾）。
+  Failed := False;
+  // 探针 1：主 exe。
+  if not ProbeRename(ExePath) then
+    Failed := True;
+  // 探针 2：{app} 根下的 dll（覆盖安装时这批最常被改名替换）。
+  if (not Failed) and FindFirst(ExpandConstant('{app}\*.dll'), FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        begin
+          AppDir := ExpandConstant('{app}');
+          if not ProbeRename(AppDir + '\' + FindRec.Name) then
+          begin
+            Failed := True;
+            Break;
+          end;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+  // /PRECHECKLOG="路径"：把探针结果写盘，供自动化验证「静默安装里探针真的
+  // 跑了」。不传这个参数时完全不写盘，正常安装零开销、零副作用。
+  LogPath := ExpandConstant('{param:PRECHECKLOG|}');
+  if LogPath <> '' then
+  begin
+    if Failed then
+      Line := 'FAIL: 旧安装目录里的 exe/dll 改名失败（占用或残留 .precheck）'
+    else
+      Line := 'OK: 旧安装目录里的 exe/dll 均可改名';
+    SaveStringToFile(LogPath, Line + #13#10, True);
+  end;
+  if Failed then
+  begin
+    if WizardSilent then
+    begin
+      // 静默时返回非空会走向导错误页，/SUPPRESSMSGBOXES 下没人点确认会挂死
+      // 安装进程，所以默认只记日志、交给 CloseApplications=force 兜底。
+      // 显式 /PRECHECKSTRICT=1 才直接中止（自动化验证拦截路径用）。
+      if ExpandConstant('{param:PRECHECKSTRICT|0}') = '1' then
+        Abort;
+      Exit;
+    end;
+    Result :=
+      '检测到旧版安装目录中的文件被占用（通常是安全软件正在扫描，或有残留进程锁定）。' + #13#10 +
+      '继续安装可能触发「MoveFile 失败；错误代码 183」并整体回滚，' + #13#10 +
+      '而回滚无法还原已替换的文件，可能导致程序装完无法启动。' + #13#10#13#10 +
+      '建议：先关闭本程序与安全软件的「文档/文件夹保护」，稍后重试；' + #13#10 +
+      '或退出程序后手动卸载旧版，再安装新版。';
+  end;
 end;

@@ -501,5 +501,79 @@ void main() {
       expect(cfg.resourceDownloadDir, 'D:${sep}MCWorkshop${sep}downloads');
       expect(cfg.modpackDownloadDir, isEmpty);
     });
+
+    test('normalizeInstallPaths：先 relocate 再 drop，顺序依赖成立', () {
+      final newRoot = 'D:${sep}MCWorkshop';
+      // 旧品牌根下的「物化默认值」：relocate 改成当前根后，drop 应能清空。
+      final cfg = newCfg()
+        ..resourceDownloadDir = 'D:${sep}MC 模组工坊${sep}downloads'
+        ..modpackInstallDir =
+            'D:${sep}MC 模组工坊$sep.minecraft${sep}versions';
+      final r = cfg.normalizeInstallPaths(installDir: newRoot);
+      expect(r.relocated, 2, reason: '两步都做了：先搬旧根');
+      expect(r.dropped, 2, reason: '搬到当前根后认出是默认值，清空');
+      expect(r.changed, isTrue);
+      expect(cfg.resourceDownloadDir, isEmpty, reason: '彻底回到留空=跟随');
+      expect(cfg.modpackInstallDir, isEmpty);
+    });
+
+    test('normalizeInstallPaths 与分别调用两步等价', () {
+      final newRoot = 'D:${sep}MCWorkshop';
+      final a = newCfg()
+        ..resourceDownloadDir = 'D:${sep}MC 模组工坊${sep}downloads'
+        ..modpackInstallDir =
+            'D:${sep}MC 模组工坊$sep.minecraft${sep}versions';
+      final b = newCfg()
+        ..resourceDownloadDir = 'D:${sep}MC 模组工坊${sep}downloads'
+        ..modpackInstallDir =
+            'D:${sep}MC 模组工坊$sep.minecraft${sep}versions';
+      a.normalizeInstallPaths(installDir: newRoot);
+      b.relocateLegacyRootPaths(newRoot);
+      b.dropMaterializedDefaults(installDir: newRoot);
+      expect(a.resourceDownloadDir, b.resourceDownloadDir);
+      expect(a.modpackInstallDir, b.modpackInstallDir);
+    });
+  });
+
+  group('gameCenterDirSuspect：误填探测要跨盘有效', () {
+    /// 造一个「像游戏根」的目录：内部有 versions。
+    String makeRoot(String name) {
+      final p = '${tmp.path}$sep$name';
+      Directory('$p${sep}versions').createSync(recursive: true);
+      return p;
+    }
+
+    test('值下面就有 .minecraft：安装目录在别的盘也照样提示', () {
+      final parent = '${tmp.path}${sep}MC';
+      final root = '$parent$sep.minecraft';
+      Directory('$root${sep}versions').createSync(recursive: true);
+      // installDir 故意给到另一个盘：旧实现「建议值必须同盘」会直接返回 null，
+      // 于是「C 盘装程序、D 盘放游戏」这类最常见的误填永远得不到提示。
+      final suspect = AppConfig.gameCenterDirSuspect(
+        parent,
+        'D:/somewhere-else/app',
+      );
+      expect(suspect, root);
+    });
+
+    test('值穿过了 .minecraft：截到该段为止', () {
+      final root = makeRoot('.minecraft');
+      final wrong = '$root${sep}saves';
+      expect(AppConfig.gameCenterDirSuspect(wrong, fakeInstall), root);
+    });
+
+    test('空壳 .minecraft 不当成游戏根，不误导用户', () {
+      final parent = '${tmp.path}$sep空壳';
+      Directory('$parent$sep.minecraft').createSync(recursive: true);
+      expect(
+        AppConfig.gameCenterDirSuspect(parent, 'D:/no-such-install'),
+        isNull,
+      );
+    });
+
+    test('已经是游戏根就不再提示', () {
+      final root = makeRoot('.minecraft');
+      expect(AppConfig.gameCenterDirSuspect(root, fakeInstall), isNull);
+    });
   });
 }

@@ -1,9 +1,9 @@
 {
-  "version": "1.7.36",
+  "version": "1.7.39",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.36：默认目录真正跟着程序走——下载、整合包下载、整合包安装、游戏中心这四处不再把默认路径写死进 config.json，留空即按当前安装目录现算，便携包换盘/换机/复制多份都不用改设置；老配置里能被确认只是默认值的物化项启动时自动还原，玩家手选到别的盘的路径一律不动；设置页照旧显示当前生效的完整路径，改任何其它设置也不会再把默认值写回去。测试：新增/改写 8 项，全量 2441 项通过。",
-  "sha256": "aaed2a68183f2205c4a515aecb25e50d64142092ba9154b7eb134350e97d3c58",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.36/MCWorkshop_Setup_v1.7.36.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.36/MCWorkshop_Setup_v1.7.36.exe"
+  "notes": "v1.7.39：修复整合包折叠后的删除与失效计数、实例设置跨游戏根串用、静默安装预检缺失等问题；删除弹窗支持只删本版本或整个整合包，旧实例设置自动迁移并按游戏根隔离，183 预检在静默模式下也可记录并严格中止，LLM 请求统一并修复连接泄漏。全量 2478 项测试通过。",
+  "sha256": "f44418beb5c2ca466f0a1a076f0582939539ca5d6bdefa4a90ae971d889b8ef8",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.39/MCWorkshop_Setup_v1.7.39.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.39/MCWorkshop_Setup_v1.7.39.exe"
 }

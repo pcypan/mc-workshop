@@ -8,6 +8,39 @@
 
 （无）
 
+## v1.7.39（2026-12-08）
+
+- **整合包一行时，删除/移除终于对得上直觉**：1.7.38 把自包含整合包折叠成一行后，点「移到回收站」实际只删掉 `<包根>/versions/<id>` 这一个版本目录，包根和另一个版本还在，列表立刻换个人顶上来——玩家会以为删了没生效。现在识别包根：删除弹窗给「只删本版本 / 删除整个整合包」二选一（包内只有一个版本时直接按整包处理），后者把包根整个移进回收站、清掉包内所有记录的设置；「移除」也按包根收拢，不再只摘一条记录。
+- **失效计数改按可见实例算**：提示条原本数的是数据层记录数，一个包里坏了两条却只显示一行，于是出现「只有一行且看着正常，却说有 1 条失效」。现在按包根聚合，一个包只算一个实例，并在文案里补一句「其中 N 条在整合包内部，列表只显示代表版本」；清理弹窗也说明「实际清掉的条数会比看到的行数多」。
+- **实例设置（overrides）按游戏根隔离**：键从纯 `versionId` 改成 `root|id`。以前两个整合包都带 `1.20.1-forge` 时共用同一份内存 / Java / 启动前命令，改 A 包的内存 B 包跟着变，是最难排查的一类悬浮 bug。加载旧配置时把纯 id 键自动迁到带根的键（找不到归属记录的先留着交给清理判定，不凭猜测丢设置）；读不到根的老调用点仍能读到唯一一份设置，多份时不猜、回退全局。
+- **183 装前预检支持静默验证**：探针以前遇到 `/VERYSILENT` 直接跳过，等于自动更新这条最常用的安装路径完全没有保护。现在静默也跑探针，结果可写进 `/PRECHECKLOG="路径"` 指定的文件；`/PRECHECKSTRICT=1` 时失败直接中止（退出码 1），不开启则只记日志、交给 `CloseApplications=force` 兜底，避免 `/SUPPRESSMSGBOXES` 下弹错误页挂死。三种场景实测：正常 OK、残留 `.precheck` 自愈、文件被独占时 FAIL + 严格模式中止。
+- **收敛 LLM 调用重复**：`engines.dart`、`openai_translate.dart`、`prompt_expander.dart`、`recipe_generator.dart` 各自拼 `/chat/completions`、写鉴权头、设超时，现在统一走 `core/chat_completion.dart` 的 `postChatCompletion` / `chatCompletionError`；顺带修掉配方生成里自己 `newHttpClient()` 却从不 `close()` 的连接泄漏。各家的 body 参数、重试、限流策略仍各自保留——那部分差异是业务需要，不是重复。
+- **删死代码**：`lib/game_library_panel.dart`（444 行）与 `test/game_library_panel_test.dart`（185 行）全仓无生产引用（只有自己的测试在引），已删除，`docs/ARCHITECTURE.md` 同步更新。
+- **测试**：新增 `test/pack_scope_test.dart`（5 项：根路径归一、同包收拢、包内失效只算 1 个实例、隐藏记录计数、无失效不报）、`test/chat_completion_test.dart`（6 项：URL 归一、头透传、超时、错误提取与截断）；`instance_override_cleanup_test.dart` 扩到 12 项，覆盖旧键迁移、跨根隔离、`toSettings` 按根取设置、带根脏数据清理。
+
+## v1.7.38（2026-12-08）
+
+- **整合包在版本管理里只占一行**：此前自包含整合包的包根按「每个内嵌版本一行」展开（`1.20.1` 原版底包 + `1.20.1-forge-47.2.0` + 若干库版本），一个包在列表里冒出三四行，玩家根本分不清点哪个才能启动。现在同包根的多个版本折叠成一条代表实例，标题取整合清单 `.mcworkshop-pack.json` 的 `name`（读不到退回文件夹名），因此列表上看到的就是整合包名而不是版本号。代表版本优先级：未隐藏 → 可启动 → 带加载器 → 模组多 → id 较新，即「有加载器就用加载器版，没有才用原版」。折叠只影响显示层，`gameLibrary` 里每条记录仍在，启动 / 删除 / 重定位照旧按各自版本走，计数也改成折叠后口径。
+- **修 `GameScanEntry.title` 历史 bug**：注释承诺「`displayFolder` 非空时优先显示它」，实现却只 `return id`，自包含包的包名一直显示不出来。现在按注释行为返回，并让包名覆盖 `displayFolder` 而不是 `displayName`（`displayName` 仍是 PCL 口径的版本文件夹名）。
+- **删记录时连带清 overrides**：`overrides` 按 `versionId` 存、不区分游戏根，删掉版本库记录却留着 override，同名版本（每个整合包都带 `1.20.1-forge`）下次装进来就会「继承」上一份的内存 / Java / 启动前命令——最难排查的一类悬浮 bug。新增 `versionIdInUse` / `dropOverrideIfUnused`：移除、清理失效、删到回收站三条路径都会顺带清，但**只在没有别的记录再用同一个 id 时**才清（跨根连坐保护）；有条目带自定义设置时先弹确认说明会丢什么。「清空列表」有意不清 override——那通常紧跟一次重扫，实例还在磁盘上，设置应该跟着回来。
+- **清历史脏 override**：老版本删记录不清 override，配置里攒了一批对应版本早没了的条目。`pruneDanglingOverrides()` 在版本列表首次构建时清「版本库没有 + 当前游戏根下也没有 `versions/<id>/<id>.json`」的那些，写日志说明清了几条；当前游戏根不可达（U 盘没插、网络盘掉线）时整体跳过，绝不因为看不见就把整盘设置清空。
+- **体检提示条加「复检」**：外接盘 / U 盘插回后不用等下次启动，点一下就重跑三态体检；按钮在体检期间自动禁用，提示文案同步显示「复检中…」。
+- **gameCenter 误填探测不再漏跨盘**：旧实现先做「建议值必须同盘」的提前返回，于是「C 盘装程序、D 盘放游戏」这种最常见的误填永远得不到提示。现在先看值本身是否穿过 `.minecraft`（`D:\MC\.minecraft\saves` → 截到 `D:\MC\.minecraft`），再看值下面有没有 `.minecraft` 子目录（`D:\MC` → `D:\MC\.minecraft`）——两条都跨盘有效，且要求目标里真有 `versions` / `launcher_profiles.json`，不会把空壳目录当游戏根；安装根兜底仍限定同盘，避免把游戏数据搬到程序盘。
+- **测试**：新增 `test/instance_override_cleanup_test.dart`（5 项：独占 id 才清、跨根同名保留、全删后生效、空 id、落盘重载）；`test/download_paths_test.dart` 新增 4 项跨盘误填探测。
+
+## v1.7.37（2026-12-08）
+
+本版一次性带上原计划的 1.7.37 + 1.7.38 两批改动（代码同批落地，无法拆分单独发）。
+
+- **死记录体检（三态）**：版本库加载只 `add` 不问 root 是否还在，死记录会一直存续。新增 `EntryHealth` 三态判定（alive / orphan / missing，实例 json 损坏也算 orphan），批量体检放 isolate 不卡首帧。版本列表初次构建即体检：死记录整行标灰 + 尾部原因标记，顶部提示条「有 N 条记录指向的目录已不存在」+ 手动「清理」按钮——点了才删，且只删 missing。不自动删是为了外接盘/U 盘临时未插、网络盘掉线时保住 `isStar` / 显示名等手工信息。
+- **死记录启动兜底 + 重定位**：点死记录不再静默警告，弹「移除 / 重新定位 / 取消」；重新定位改 root 后按新 key 迁移手工字段，不留两条。重扫合并从纯并集改为按 key 覆盖磁盘事实、保留手工字段。
+- **整合包存档探测**：安装前探测 `.minecraft` 下是否已有世界 / options / servers / usercache，非空则确认框提示并给三选一（带上存档 / 跳过默认 / 装到游戏根备注）。默认「跳过」规避上级存档属于别的 MC 版本导致崩档。选「带上」则装完自动复制存档进包根，写 `savesImportedFrom` 来源标记（merge 写，重装不冲掉；来源一致则幂等跳过）。复制用流式 + 字节校验，同名文件跳过不覆盖包内预设，失败只提示不回滚安装。装完也可点「复制存档到包内」手动搬。
+- **路径归一化合并**：`normalizeInstallPaths()` = 先 relocate 旧安装根再 drop 物化默认值，`main` 只调一次，旧两方法留作薄包装。
+- **gameCenterDownloadDir 语义提示**：值疑似误填时设置页该行下挂黄字提示 + 「改为建议路径」/「清空跟随默认」两按钮；JSON 兼容新键 `gameRootOverride` 并双写，降级回旧版不丢设置。
+- **旧空目录清理**：白名单式，只删 `<安装根>/installed` 这类「递归 0 文件且无配置引用」的空壳，写日志。
+- **183 预检**：更正——183 在脚本注释里确认为 Inno MoveFile 的 `ERROR_ALREADY_EXISTS`（DLL 被占用时改名失败），非「删除被拦截」，1.7.34 已用去 `ignoreversion` + `CloseApplications=force` 缓解。装前 `PrepareToInstall` 仅检测到旧安装时对真实旧 exe/dll 做「改名→改回」探针，改不动则弹中文说明并中止，把失败挡在安装之前。
+- **测试**：新增 `test/entry_health_test.dart` / `test/modpack_saves_probe_test.dart`，补充搬迁组合测试与 writePackRequirement merge 测试；`flutter analyze` 0 error，相关测试 94 通过，Inno 脚本编译通过。
+
 ## v1.7.36（2026-12-08）
 
 - **默认目录真正跟随安装目录**：此前首次启动会把空字段物化成当时的绝对路径写盘（`materializeEmptyDownloadPaths`，为的是设置页输入框不空白），从此换安装目录就跟不上——1.7.35 只能救「旧品牌目录 → 新根」这一种。现在彻底取消物化：`resourceDownloadDir`、`modpackDownloadDir`、`modpackInstallDir`、`gameCenterDownloadDir` 四项留空即「按当前安装目录现算」，便携包换盘、换机、复制多份都不用改设置。

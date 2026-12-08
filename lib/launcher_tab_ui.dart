@@ -24,29 +24,33 @@ extension _LauncherUi on LauncherTabState {
   /// 扫描 / 清空在顶部工具行，条目的选择/收藏/打开/移除/删除走右键菜单。
   /// 分组标签：顺序对应 VersionCategory.values。
   String _libGroupLabel(int g) => switch (g) {
-        0 => '收藏',
-        1 => '加载器',
-        2 => '原版',
-        3 => '快照',
-        4 => '愚人节',
-        5 => '待补全',
-        6 => '隐藏',
-        _ => '全部分组',
-      };
+    0 => '收藏',
+    1 => '加载器',
+    2 => '原版',
+    3 => '快照',
+    4 => '愚人节',
+    5 => '待补全',
+    6 => '隐藏',
+    _ => '全部分组',
+  };
 
   Widget _gameLibrarySidebar(McColors c) {
     final lib = _store.gameLibrary;
-    // PCL 式分组过滤 + 排序：隐藏项只出现在「隐藏」分组。
-    // 然后再按「先看加载器版、没有再退回原版」过滤：包里已经有 Forge /
-    // NeoForge / Fabric 版时，纯原版底包（1.20.1 这种）不再占一行——
-    // 点它必然缺加载器，属于会把人带坑里的条目。
-    final visible = preferLoaderVersions(
+    // 一个整合包只显示一条实例：包内多版本（原版底包 + 加载器版）折叠成
+    // 代表版本一行（有加载器优先，否则原版），标题显示整合清单的包名。
+    // 玩家自己的多版本目录（无包标签）不受影响，仍是独立实例。
+    final visible = collapsePackInstances(
       sortGameLibrary(
-        lib.where((e) => _libGroup < 0
-            ? !e.hidden
-            : categoryOf(e) == VersionCategory.values[_libGroup]),
+        lib.where(
+          (e) => _libGroup < 0
+              ? !e.hidden
+              : categoryOf(e) == VersionCategory.values[_libGroup],
+        ),
       ),
     );
+    // 计数按折叠后的口径：分母也是折叠后的全库条数，否则会显示「1/3 个」
+    // 这种「只看到一行却说有好几个」的错位。
+    final foldedTotal = collapsePackInstances(sortGameLibrary(lib)).length;
     // 合并多个游戏根扫描后会有同名版本（都叫 1.20.1）：同名时标题补根目录，
     // 否则列表里两行一模一样、模组数还不同，看着就像隔离串了。
     final nameCount = <String, int>{};
@@ -55,10 +59,8 @@ extension _LauncherUi on LauncherTabState {
       nameCount[n] = (nameCount[n] ?? 0) + 1;
     }
     final selectedKey = gameKey(_store.minecraftDir, _store.selectedVersion);
-    // 同一个整合包解出来的多个版本收拢到一条分组标题下：每个版本仍是独立
-    // 实例（PCL 口径，启动定位要用各自的 id），但列表上不再像「凭空多出
-    // 好几个实例」——这正是一个包 = 一棵游戏根、内含 N 个版本时的观感问题。
-    // 1.7.32 起侧栏不再折叠：标题只作分组标签，包内版本直接全部列出。
+    // 折叠后每个整合包只剩一条，groupLibraryRows 的「同包多版本」分支
+    // 不再命中，分组标题自然不出现（保留该函数以兼容将来可能的展开视图）。
     final rows = groupLibraryRows(visible);
     final displayRows = visibleLibraryRows(rows);
     return Container(
@@ -82,31 +84,107 @@ extension _LauncherUi on LauncherTabState {
                   ),
                 ),
                 const Spacer(),
-                Text('${visible.length}/${lib.length} 个',
-                    style: TextStyle(fontSize: 11, color: c.muted)),
+                Text(
+                  '${visible.length}/$foldedTotal 个',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
               ],
             ),
           ),
+          // 体检提示条：只在有死记录时出现，不自动删——给「清理」按钮手动触发。
+          if (_deadEntryCount > 0)
+            Container(
+              margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+              padding: const EdgeInsets.fromLTRB(9, 7, 6, 7),
+              decoration: BoxDecoration(
+                color: c.red.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: c.red.withValues(alpha: 0.35)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.report_problem_outlined, size: 14, color: c.red),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '有 $_deadEntryCount 个实例存在失效版本'
+                      '${_deadInsidePacks > 0 ? '\n其中 $_deadInsidePacks 条在整合包内部，列表只显示代表版本' : ''}'
+                      '${_checkingHealth ? '（复检中…）' : '（外接盘插回后可复检）'}',
+                      style: TextStyle(fontSize: 10.5, color: c.red),
+                      maxLines: 2,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _checkingHealth ? null : _runLibraryHealthCheck,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(
+                      '复检',
+                      style: TextStyle(fontSize: 10.5, color: c.text2),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _cleanMissingEntries,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(
+                      '清理',
+                      style: TextStyle(fontSize: 10.5, color: c.red),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           // 扫描 / 清空工具行：原来在底部「版本管理」页签，现并入此处。
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
             child: Row(
               children: [
-                _libTool(c, '扫描文件夹', Icons.folder_open_outlined,
-                    _scanningGames ? null : _scanGamesFromFolder, label: '扫描'),
+                _libTool(
+                  c,
+                  '扫描文件夹',
+                  Icons.folder_open_outlined,
+                  _scanningGames ? null : _scanGamesFromFolder,
+                  label: '扫描',
+                ),
                 const SizedBox(width: 4),
-                _libTool(c, '扫描整盘', Icons.storage_outlined,
-                    _scanningGames ? null : _scanGamesFromDrive, label: '整盘'),
+                _libTool(
+                  c,
+                  '扫描整盘',
+                  Icons.storage_outlined,
+                  _scanningGames ? null : _scanGamesFromDrive,
+                  label: '整盘',
+                ),
                 const SizedBox(width: 4),
-                _libTool(c, '导入本地 jar+json 成为版本', Icons.input_outlined,
-                    _scanningGames ? null : _importCustomVersion, label: '导入'),
+                _libTool(
+                  c,
+                  '导入本地 jar+json 成为版本',
+                  Icons.input_outlined,
+                  _scanningGames ? null : _importCustomVersion,
+                  label: '导入',
+                ),
                 const SizedBox(width: 4),
-                _libTool(c, '清空列表', Icons.delete_sweep_outlined,
-                    _scanningGames || lib.isEmpty ? null : _clearGameLibrary,
-                    label: '清空'),
+                _libTool(
+                  c,
+                  '清空列表',
+                  Icons.delete_sweep_outlined,
+                  _scanningGames || lib.isEmpty ? null : _clearGameLibrary,
+                  label: '清空',
+                ),
                 const SizedBox(width: 4),
-                _libTool(c, '整理磁盘', Icons.cleaning_services_outlined,
-                    _scanningGames ? null : _auditGameDir, label: '整理'),
+                _libTool(
+                  c,
+                  '整理磁盘',
+                  Icons.cleaning_services_outlined,
+                  _scanningGames ? null : _auditGameDir,
+                  label: '整理',
+                ),
               ],
             ),
           ),
@@ -121,14 +199,18 @@ extension _LauncherUi on LauncherTabState {
                 items: [
                   DropdownMenuItem(
                     value: -1,
-                    child: Text('全部分组（不含隐藏）',
-                        style: TextStyle(fontSize: 11, color: c.text2)),
+                    child: Text(
+                      '全部分组（不含隐藏）',
+                      style: TextStyle(fontSize: 11, color: c.text2),
+                    ),
                   ),
                   for (var i = 0; i < VersionCategory.values.length; i++)
                     DropdownMenuItem(
                       value: i,
-                      child: Text(_libGroupLabel(i),
-                          style: TextStyle(fontSize: 11, color: c.text2)),
+                      child: Text(
+                        _libGroupLabel(i),
+                        style: TextStyle(fontSize: 11, color: c.text2),
+                      ),
                     ),
                 ],
                 onChanged: (v) => setState(() => _libGroup = v ?? -1),
@@ -143,7 +225,10 @@ extension _LauncherUi on LauncherTabState {
                   SizedBox(
                     width: 12,
                     height: 12,
-                    child: CircularProgressIndicator(strokeWidth: 1.6, color: c.grass),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.6,
+                      color: c.grass,
+                    ),
                   ),
                   const SizedBox(width: 7),
                   Expanded(
@@ -160,49 +245,57 @@ extension _LauncherUi on LauncherTabState {
           Expanded(
             child: _scanningGames && lib.isEmpty
                 ? Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 16,
+                    ),
                     child: Text(
                       _scanMessage.isEmpty ? '正在扫描…' : _scanMessage,
-                      style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: c.muted,
+                        height: 1.5,
+                      ),
                     ),
                   )
                 : visible.isEmpty
-                    ? McEmpty(
-                        lib.isEmpty
-                            ? '还没有扫描到游戏\n点上方「选择扫描目录」，\n选中文件夹或盘符即自动扫描'
-                            : '这个分组里还没有版本',
-                        icon: Icons.library_books_outlined,
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        itemCount: displayRows.length,
-                        itemBuilder: (ctx, i) {
-                          final row = displayRows[i];
-                          if (row is PackGroupRow) {
-                            final members =
-                                visible.where((e) => e.packLabel == row.pack).toList();
-                            final current = members
-                                .where((e) => e.key == selectedKey)
-                                .toList();
-                            // 不折叠：标题只是分组标签，不带展开/收起动作。
-                            return _packGroupHeader(
-                              c,
-                              row,
-                              expanded: true,
-                              selectedTitle: current.isEmpty
-                                  ? ''
-                                  : versionFolderName(current.first),
-                            );
-                          }
-                          final e = (row as EntryRow).entry;
-                          return _gameLibraryTile(
-                            c,
-                            e,
-                            e.key == selectedKey,
-                            dup: (nameCount[versionFolderName(e)] ?? 0) > 1,
-                          );
-                        },
-                      ),
+                ? McEmpty(
+                    lib.isEmpty
+                        ? '还没有扫描到游戏\n点上方「选择扫描目录」，\n选中文件夹或盘符即自动扫描'
+                        : '这个分组里还没有版本',
+                    icon: Icons.library_books_outlined,
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    itemCount: displayRows.length,
+                    itemBuilder: (ctx, i) {
+                      final row = displayRows[i];
+                      if (row is PackGroupRow) {
+                        final members = visible
+                            .where((e) => e.packLabel == row.pack)
+                            .toList();
+                        final current = members
+                            .where((e) => e.key == selectedKey)
+                            .toList();
+                        // 不折叠：标题只是分组标签，不带展开/收起动作。
+                        return _packGroupHeader(
+                          c,
+                          row,
+                          expanded: true,
+                          selectedTitle: current.isEmpty
+                              ? ''
+                              : versionFolderName(current.first),
+                        );
+                      }
+                      final e = (row as EntryRow).entry;
+                      return _gameLibraryTile(
+                        c,
+                        e,
+                        e.key == selectedKey,
+                        dup: (nameCount[versionFolderName(e)] ?? 0) > 1,
+                      );
+                    },
+                  ),
           ),
           Divider(height: 1, color: c.line2),
           Padding(
@@ -223,7 +316,11 @@ extension _LauncherUi on LauncherTabState {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(Icons.folder_open_outlined, size: 12, color: c.text2),
+                      Icon(
+                        Icons.folder_open_outlined,
+                        size: 12,
+                        color: c.text2,
+                      ),
                       const SizedBox(width: 5),
                       Text(
                         '指定游戏目录',
@@ -248,99 +345,111 @@ extension _LauncherUi on LauncherTabState {
   }) {
     final title = versionFolderName(e);
     final rootTag = dup ? _rootLabel(e) : '';
+    final health = _entryHealth[e.key] ?? EntryHealth.alive;
+    final dead = health != EntryHealth.alive;
+    final deadLabel = health == EntryHealth.missing
+        ? '目录已不存在'
+        : (health == EntryHealth.orphan ? '版本文件缺失' : '');
     return InkWell(
       hoverColor: c.grassSoft.withValues(alpha: 0.5),
+      // 死记录仍可点：点进去走 _selectGame 的「移除/重新定位」兜底，不静默进启动流程。
       onTap: () => _selectGame(e),
       onSecondaryTapDown: (d) => _showVersionMenu(e, d.globalPosition),
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-        padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-        decoration: BoxDecoration(
-          color: on ? c.grassSoft : Colors.transparent,
-          // 四边同色，避免异色边框 + borderRadius 触发 Flutter 断言；
-          // 选中靠左边框加宽 + 背景色表达。
-          border: on
-              ? Border(
-                  left: BorderSide(color: c.grassDeep, width: 3),
-                  top: BorderSide(color: c.grassDeep, width: 1),
-                  right: BorderSide(color: c.grassDeep, width: 1),
-                  bottom: BorderSide(color: c.grassDeep, width: 1),
-                )
-              : Border.all(color: Colors.transparent),
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  e.hidden
-                      ? Icons.visibility_off_outlined
-                      : (e.isStar
-                          ? Icons.star_rounded
-                          : (e.launchable
-                              ? Icons.sports_esports_outlined
-                              : Icons.build_outlined)),
-                  size: 14,
-                  color: e.hidden
-                      ? c.muted
-                      : (on
-                          ? c.grass
-                          : (e.isStar ? c.gold : (e.launchable ? c.muted : c.red))),
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text.rich(
-                    TextSpan(
-                      text: title,
-                      children: [
-                        if (rootTag.isNotEmpty)
-                          TextSpan(
-                            text: ' · $rootTag',
-                            style: TextStyle(fontSize: 10, color: c.muted),
-                          ),
-                      ],
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: on ? c.text : c.text2,
-                      fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+      child: Opacity(
+        opacity: dead ? 0.45 : 1.0,
+        child: Container(
+          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+          decoration: BoxDecoration(
+            color: on ? c.grassSoft : Colors.transparent,
+            // 四边同色，避免异色边框 + borderRadius 触发 Flutter 断言；
+            // 选中靠左边框加宽 + 背景色表达。
+            border: on
+                ? Border(
+                    left: BorderSide(color: c.grassDeep, width: 3),
+                    top: BorderSide(color: c.grassDeep, width: 1),
+                    right: BorderSide(color: c.grassDeep, width: 1),
+                    bottom: BorderSide(color: c.grassDeep, width: 1),
+                  )
+                : Border.all(color: Colors.transparent),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    e.hidden
+                        ? Icons.visibility_off_outlined
+                        : (e.isStar
+                              ? Icons.star_rounded
+                              : (e.launchable
+                                    ? Icons.sports_esports_outlined
+                                    : Icons.build_outlined)),
+                    size: 14,
+                    color: e.hidden
+                        ? c.muted
+                        : (on
+                              ? c.grass
+                              : (e.isStar
+                                    ? c.gold
+                                    : (e.launchable ? c.muted : c.red))),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        text: title,
+                        children: [
+                          if (rootTag.isNotEmpty)
+                            TextSpan(
+                              text: ' · $rootTag',
+                              style: TextStyle(fontSize: 10, color: c.muted),
+                            ),
+                        ],
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: on ? c.text : c.text2,
+                        fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                      ),
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            Wrap(
-              spacing: 5,
-              runSpacing: 3,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                // 包内多个版本各占一行（PCL 的实例边界），靠这个标签说明
-                // 「这几行来自同一个整合包」，免得看着像重复条目。
-                if (e.packLabel.isNotEmpty)
-                  _miniTag(c, e.packLabel, c.muted, maxWidth: 110),
-                if (e.loader.isNotEmpty && e.loader != 'vanilla')
-                  _miniTag(c, zhLoader(e.loader), c.gold),
-                if (e.mcVersion.isNotEmpty) _miniTag(c, '${e.mcVersion} 版', c.diamond),
-                if (!e.launchable) _miniTag(c, '待补全', c.red),
-                if (e.isolated) _miniTag(c, '隔离', c.grass),
-                if (e.modsCount > 0)
-                  Text(
-                    // 非隔离就是读根上的 mods，整套游戏共用；标出来才不会
-                    // 误以为是「这个版本自己的」——PCL 的版本隔离正是这层含义。
-                    // 自包含整合包根共享包根 mods 时同样成立。
-                    !e.isolated
-                        ? '共享 ${e.modsCount} 个模组'
-                        : '${e.modsCount} 个模组',
-                    style: TextStyle(fontSize: 9.5, color: c.muted),
-                  ),
-              ],
-            ),
-          ],
+                ],
+              ),
+              const SizedBox(height: 5),
+              Wrap(
+                spacing: 5,
+                runSpacing: 3,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  // 整合包标题已是包名，不再重复显示 packLabel；下面的
+                  // loader / MC 版本标签说明这一行实际用哪个内部版本启动。
+                  if (e.loader.isNotEmpty && e.loader != 'vanilla')
+                    _miniTag(c, zhLoader(e.loader), c.gold),
+                  if (e.mcVersion.isNotEmpty)
+                    _miniTag(c, '${e.mcVersion} 版', c.diamond),
+                  if (!e.launchable) _miniTag(c, '待补全', c.red),
+                  if (e.isolated) _miniTag(c, '隔离', c.grass),
+                  // 体检死标记：整行标灰之外，尾部再明确写出原因。
+                  if (dead) _miniTag(c, deadLabel, c.red),
+                  if (e.modsCount > 0)
+                    Text(
+                      // 非隔离就是读根上的 mods，整套游戏共用；标出来才不会
+                      // 误以为是「这个版本自己的」——PCL 的版本隔离正是这层含义。
+                      // 自包含整合包根共享包根 mods 时同样成立。
+                      !e.isolated
+                          ? '共享 ${e.modsCount} 个模组'
+                          : '${e.modsCount} 个模组',
+                      style: TextStyle(fontSize: 9.5, color: c.muted),
+                    ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -378,8 +487,8 @@ extension _LauncherUi on LauncherTabState {
               onTap == null
                   ? Icons.subdirectory_arrow_right
                   : (expanded
-                      ? Icons.keyboard_arrow_down
-                      : Icons.keyboard_arrow_right),
+                        ? Icons.keyboard_arrow_down
+                        : Icons.keyboard_arrow_right),
               size: 14,
               color: c.gold,
             ),
@@ -411,8 +520,10 @@ extension _LauncherUi on LauncherTabState {
               ),
             ),
             const SizedBox(width: 4),
-            Text(expanded ? '收起' : '${g.count} 个版本',
-                style: TextStyle(fontSize: 9.5, color: c.muted)),
+            Text(
+              expanded ? '收起' : '${g.count} 个版本',
+              style: TextStyle(fontSize: 9.5, color: c.muted),
+            ),
           ],
         ),
       ),
@@ -436,12 +547,7 @@ extension _LauncherUi on LauncherTabState {
     return name.length > 16 ? '${name.substring(0, 16)}…' : name;
   }
 
-  Widget _miniTag(
-    McColors c,
-    String text,
-    Color color, {
-    double? maxWidth,
-  }) {
+  Widget _miniTag(McColors c, String text, Color color, {double? maxWidth}) {
     final label = Text(
       text,
       maxLines: 1,
@@ -514,7 +620,8 @@ extension _LauncherUi on LauncherTabState {
   /// 平时行上不显示这些按钮，保持版本栏简洁。
   void _showVersionMenu(GameScanEntry e, Offset pos) {
     final c = McColors.of(context);
-    final selected = e.key == gameKey(_store.minecraftDir, _store.selectedVersion);
+    final selected =
+        e.key == gameKey(_store.minecraftDir, _store.selectedVersion);
     showMenu<String>(
       context: context,
       // 以右键位置弹出。
@@ -523,7 +630,11 @@ extension _LauncherUi on LauncherTabState {
         PopupMenuItem<String>(
           value: 'select',
           enabled: !selected,
-          child: _menuRow(Icons.play_arrow_rounded, selected ? '当前版本' : '选择启动', c.grass),
+          child: _menuRow(
+            Icons.play_arrow_rounded,
+            selected ? '当前版本' : '选择启动',
+            c.grass,
+          ),
         ),
         PopupMenuItem<String>(
           value: 'open',
@@ -593,7 +704,7 @@ extension _LauncherUi on LauncherTabState {
         case 'hide':
           _toggleGameHidden(e);
         case 'remove':
-          _removeGame(e);
+          unawaited(_removeGame(e));
         case 'delete':
           _deleteGame(e);
       }
@@ -616,7 +727,10 @@ extension _LauncherUi on LauncherTabState {
     final javaOk = _javas.any((j) => j.major >= _requiredJava);
     final ready = inst != null && javaOk && inst.hasClientJar && !_preparing;
     // 与启动层保持一致：实例单独设置的最大内存优先于全局值。
-    final memoryMb = (inst != null ? _store.overrides[inst.id]?.maxMemoryMb : null) ??
+    final memoryMb =
+        (inst != null
+            ? _store.peekOverride(inst.id, root: inst.gameRoot)?.maxMemoryMb
+            : null) ??
         _store.maxMemoryMb;
     return ClipRRect(
       borderRadius: BorderRadius.circular(10),
@@ -666,7 +780,8 @@ extension _LauncherUi on LauncherTabState {
                               _statusPill(c, '运行中', c.diamond)
                             else if (ready)
                               Tooltip(
-                                message: '已就绪 = 有实例、Java 匹配、客户端 jar 齐全。'
+                                message:
+                                    '已就绪 = 有实例、Java 匹配、客户端 jar 齐全。'
                                     '依赖库是否齐全在启动时体检，缺文件会自动提示补全。',
                                 child: _statusPill(c, '已就绪', c.grass),
                               )
@@ -753,7 +868,10 @@ extension _LauncherUi on LauncherTabState {
   Widget _metricCards(McColors c, InstanceInfo? inst) {
     final javaOk = _javas.any((j) => j.major >= _requiredJava);
     // 与启动层保持一致：实例单独设置的最大内存优先于全局值。
-    final memoryMb = (inst != null ? _store.overrides[inst.id]?.maxMemoryMb : null) ??
+    final memoryMb =
+        (inst != null
+            ? _store.peekOverride(inst.id, root: inst.gameRoot)?.maxMemoryMb
+            : null) ??
         _store.maxMemoryMb;
     // 区分"本机一个 Java 都没有"和"有 Java 但都低于当前实例要求"，
     // 避免用户明明装了 Java 却看到"缺/未安装"，误以为扫描失败。
@@ -859,12 +977,12 @@ extension _LauncherUi on LauncherTabState {
               ),
               const SizedBox(width: 4),
               Flexible(
-                child: Text(note, style: TextStyle(fontSize: 11, color: c.muted)),
+                child: Text(
+                  note,
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
               ),
-              if (trailing != null) ...[
-                const SizedBox(width: 4),
-                trailing,
-              ],
+              if (trailing != null) ...[const SizedBox(width: 4), trailing],
             ],
           ),
         ],
@@ -1097,8 +1215,9 @@ extension _LauncherUi on LauncherTabState {
                 lines: _logLines,
                 running: _running,
                 onStop: _stopGame,
-                onOpenLog: () =>
-                    LauncherTabState._openPath('${_store.minecraftDir}${Platform.pathSeparator}logs'),
+                onOpenLog: () => LauncherTabState._openPath(
+                  '${_store.minecraftDir}${Platform.pathSeparator}logs',
+                ),
                 onClear: () => setState(() => _logLines = []),
               ),
             ),
@@ -1107,7 +1226,8 @@ extension _LauncherUi on LauncherTabState {
         CrashPanel(
           c: c,
           diag: _diag,
-          onOpenReport: () => LauncherTabState._openPath(_lastCrashReport ?? ''),
+          onOpenReport: () =>
+              LauncherTabState._openPath(_lastCrashReport ?? ''),
           onRerun: quickLaunch,
           onCopyDiagnostic: _copyDiagnostic,
           onOpenUrl: LauncherTabState._openUrl,
@@ -1173,7 +1293,7 @@ extension _LauncherUi on LauncherTabState {
         final ok = await _confirm(
           '下载 Java $_requiredJava',
           '将下载 Temurin JDK $_requiredJava（约 180–300 MB）。'
-          '默认存到数据目录下的 java/ 文件夹；那个目录被系统拒绝写入时会自动换到可写的位置。',
+              '默认存到数据目录下的 java/ 文件夹；那个目录被系统拒绝写入时会自动换到可写的位置。',
         );
         if (!ok) return;
         final tracker = DownloadManager.instance.startStaged(
@@ -1206,5 +1326,4 @@ extension _LauncherUi on LauncherTabState {
       },
     );
   }
-
 }

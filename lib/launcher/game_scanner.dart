@@ -13,6 +13,7 @@
 /// UI 侧应把 [scanGameVersions] 放进 isolate，避免整盘扫描卡住主线程。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -27,16 +28,60 @@ Future<List<GameScanEntry>> scanGameVersionsInIsolate(
   int isolation = kIsolationAuto,
   List<String> skipRoots = const [],
 }) => Isolate.run(
-  () => scanGameVersions(
-    start,
-    isolation: isolation,
-    skipRoots: skipRoots,
-  ),
+  () => scanGameVersions(start, isolation: isolation, skipRoots: skipRoots),
 );
 
 /// 同上：在 isolate 里计算扫描指纹。
 Future<String> gameScanSignatureInIsolate(String start) =>
     Isolate.run(() => gameScanSignature(start));
+
+/// 版本库里一条「死记录」的三种状态（体检结果，纯读、不落盘）。
+///
+/// - [alive]：root 存在，且 `root/versions/<id>/<id>.json` 可解析；
+/// - [orphan]：root 存在，但找不到对应实例 json（多半是包改名/重装过）；
+/// - [missing]：root 本身不存在（外接盘没插、网络盘掉线也会是这种）。
+///
+/// 只有 [missing] / [orphan] 会在列表里标灰；绝不自动删记录——后者的
+/// root 可能只是暂时不可达，删掉会连带丢失 isStar/displayFolder 等手工信息。
+enum EntryHealth { alive, orphan, missing }
+
+/// 体检单条记录。纯 IO，无副作用，可在 isolate 里批量调用。
+///
+/// 判活口径与扫描器一致：`<root>/versions/<id>/<id>.json`，但比存在性更严——
+/// json 损坏/空文件也算 [orphan]，避免列表显示正常、点启动才报错。
+EntryHealth probeEntryHealth(GameScanEntry e) {
+  final root = e.root.trim();
+  final id = e.id.trim();
+  if (root.isEmpty || id.isEmpty) return EntryHealth.missing;
+  Directory dir;
+  try {
+    dir = Directory(root);
+    if (!dir.existsSync()) return EntryHealth.missing;
+  } catch (_) {
+    // 网络盘掉线、路径含非法字符等：都按「暂时不可达」处理，不删记录。
+    return EntryHealth.missing;
+  }
+  final sep = Platform.pathSeparator;
+  final jsonPath = [root, 'versions', id, '$id.json'].join(sep);
+  try {
+    final f = File(jsonPath);
+    if (!f.existsSync() || f.lengthSync() == 0) return EntryHealth.orphan;
+    final decoded = jsonDecode(f.readAsStringSync());
+    if (decoded is! Map || !decoded.containsKey('id')) {
+      return EntryHealth.orphan; // 文件在但内容损坏/不是版本 json。
+    }
+    return EntryHealth.alive;
+  } catch (_) {
+    return EntryHealth.orphan;
+  }
+}
+
+/// 在 isolate 里批量体检版本库，避免整盘/网络盘的同步 IO 卡住首帧。
+///
+/// 返回 key → 状态；入参是纯数据列表，可直接跨 isolate 发送。
+Future<Map<String, EntryHealth>> probeLibraryHealthInIsolate(
+  List<GameScanEntry> entries,
+) => Isolate.run(() => {for (final e in entries) e.key: probeEntryHealth(e)});
 
 /// 取路径最后一段文件夹名（兼容 / 与 \ 两种分隔符）。
 String lastFolderName(String path) {
@@ -169,6 +214,74 @@ bool isVanillaLoaderName(String loader) {
   return l.isEmpty || l == 'vanilla' || l == '原版';
 }
 
+/// 把「一个整合包里的多个版本」折叠成一条实例行。
+///
+/// 玩家口径：整合包就是「一个游戏」，装完在版本管理里只该看到一行，
+/// 包名按整合清单（`packLabel`）显示；包内那堆原版底包 / 加载器版是
+/// 启动定位要用的内部版本，不该各占一行把列表撑爆。
+///
+/// 代表版本的选择（与 [_ensureSelectedHasLoader] 同口径）：
+/// 1. 有加载器的版本优先于原版底包——底包没加载器，点进去 300 个 Mod 全失效；
+/// 2. 同类里优先可启动的，再优先模组数多的，最后取 id 字典序大的（较新）；
+/// 3. 被用户隐藏 / 不可启动的条目不当代表，除非包里只有它。
+///
+/// 非整合包（[GameScanEntry.packLabel] 为空）原样保留——它们是玩家自己的
+/// 多版本目录，各版本是独立实例，绝不合并。
+///
+/// 纯函数、不改入参，便于单测。返回的条目用 [GameScanEntry.copyWith] 把
+/// 代表版本的 `displayFolder` 覆盖成清单包名、`displayName` 覆盖成包名，
+/// 这样标题走 [GameScanEntry.title] 时显示的是包名而不是内部 id。
+List<GameScanEntry> collapsePackInstances(Iterable<GameScanEntry> entries) {
+  final packs = <String, List<GameScanEntry>>{};
+  final out = <GameScanEntry>[];
+  for (final e in entries) {
+    final pack = e.packLabel;
+    if (pack.isEmpty) {
+      out.add(e);
+      continue;
+    }
+    (packs[pack] ??= <GameScanEntry>[]).add(e);
+  }
+  for (final members in packs.values) {
+    out.add(_packRepresentative(members));
+  }
+  return out;
+}
+
+/// 从同包版本里挑代表，并把显示名换成包名。
+GameScanEntry _packRepresentative(List<GameScanEntry> members) {
+  if (members.length == 1) return _withPackTitle(members.first);
+  // 候选优先级：可显示（未隐藏）、可启动、带加载器、模组多、id 新。
+  // 逐层比较而不是加权打分——任何一层有更优者都不看下一层。
+  int rank(GameScanEntry e) {
+    if (e.hidden) return 0;
+    var r = 1;
+    if (e.launchable) r += 8;
+    if (!isVanillaLoaderName(e.loader)) r += 4;
+    if (e.modsCount > 0) r += 2;
+    return r;
+  }
+
+  var best = members.first;
+  var bestRank = rank(best);
+  for (final e in members.skip(1)) {
+    final r = rank(e);
+    if (r > bestRank || (r == bestRank && e.id.compareTo(best.id) > 0)) {
+      best = e;
+      bestRank = r;
+    }
+  }
+  return _withPackTitle(best);
+}
+
+/// 把条目的包名刷新成清单 name（清单存在且与文件夹名不同时）。
+/// [GameScanEntry.title] 已优先显示 displayFolder，这里覆盖它即可。
+GameScanEntry _withPackTitle(GameScanEntry e) {
+  final packName = packDisplayNameForRoot(e.root);
+  if (packName.isEmpty || packName == e.displayFolder) return e;
+  return e.copyWith(displayFolder: packName);
+}
+
 /// 按「已展开的整合包」过滤行序列，供侧栏折叠展示。
 ///
 /// 1.7.32 起不再折叠：多版本的包照样保留一条 [PackGroupRow] 作为分组标签，
@@ -190,6 +303,30 @@ List<LibraryRow> visibleLibraryRows(List<LibraryRow> rows) {
 /// 其它自定义目录同样留空，各版本用自己的文件夹名，互不覆盖。
 String displayFolderForRoot(String root) =>
     isSelfContainedPackRoot(root) ? lastFolderName(root) : '';
+
+/// 整合包在版本管理里显示的包名：优先取包根清单 `.mcworkshop-pack.json`
+/// 的 `name`（安装时写入，玩家改过文件夹名也不会跟清单对不上）；
+/// 老安装 / 手工复制的包根没有清单时退回包文件夹名。
+///
+/// 纯读、失败静默——显示层会频繁调用（每帧构建列表），不能因读文件失败抛错。
+String packDisplayNameForRoot(String root) {
+  final t = root.trim();
+  if (t.isEmpty) return '';
+  final sep = Platform.pathSeparator;
+  try {
+    final f = File('$t$sep.mcworkshop-pack.json');
+    if (f.existsSync()) {
+      final m = jsonDecode(f.readAsStringSync());
+      if (m is Map) {
+        final name = '${m['name'] ?? ''}'.trim();
+        if (name.isNotEmpty) return name;
+      }
+    }
+  } catch (_) {
+    // 清单损坏 / 读不到：退回文件夹名。
+  }
+  return lastFolderName(t);
+}
 
 /// 纯原版版本号形态（1.21.1 / 26.1.1 等）：自包含整合包的 id。
 /// 带字母后缀的（1.20.1-forge / 1.21.1-NeoForge_x）是加载器版本名，不算。
@@ -248,14 +385,17 @@ class GameScanEntry {
     this.hidden = false,
   });
 
-  /// 列表与日志统一使用的实例名：一律取版本文件夹名。
+  /// 列表与日志统一使用的实例名。
   ///
-  /// 这是 PCL 的实例边界——`versions/<id>` 一个目录就是一个实例，
-  /// `McInstance.Name` 就是文件夹名。自包含整合包根里的原版底包和
-  /// 加载器版各自是独立实例，名字天然不同，不会撞成两行一样的标题。
+  /// 自包含整合包（[displayFolder] 非空）：显示包名——这才是玩家认的那个
+  /// 「游戏」，包内版本 id 只是启动定位用的内部版本号。
+  /// 普通版本：显示版本文件夹名（PCL 的实例边界 `versions/<id>`），这也是
+  /// `displayFolder` 留空时的回退。
   ///
   /// 不要用「加载器 + MC 版本」拼名字：同一套 Forge 1.20.1 装两份会重名。
   String get title {
+    final pack = displayFolder.trim();
+    if (pack.isNotEmpty) return pack;
     final v = id.trim();
     if (v.isNotEmpty) return v;
     return displayName.trim();
@@ -278,21 +418,20 @@ class GameScanEntry {
     String? loader,
     String? mcVersion,
     String? displayName,
-  }) =>
-      GameScanEntry(
-        key: key,
-        root: root,
-        id: id,
-        displayName: displayName ?? this.displayName,
-        mcVersion: mcVersion ?? this.mcVersion,
-        loader: loader ?? this.loader,
-        modsCount: modsCount ?? this.modsCount,
-        launchable: launchable ?? this.launchable,
-        isolated: isolated ?? this.isolated,
-        displayFolder: displayFolder ?? this.displayFolder,
-        isStar: isStar ?? this.isStar,
-        hidden: hidden ?? this.hidden,
-      );
+  }) => GameScanEntry(
+    key: key,
+    root: root,
+    id: id,
+    displayName: displayName ?? this.displayName,
+    mcVersion: mcVersion ?? this.mcVersion,
+    loader: loader ?? this.loader,
+    modsCount: modsCount ?? this.modsCount,
+    launchable: launchable ?? this.launchable,
+    isolated: isolated ?? this.isolated,
+    displayFolder: displayFolder ?? this.displayFolder,
+    isStar: isStar ?? this.isStar,
+    hidden: hidden ?? this.hidden,
+  );
 
   Map<String, dynamic> toJson() => {
     'key': key,
@@ -319,8 +458,8 @@ class GameScanEntry {
     final inferred = j.containsKey('displayFolder')
         ? saved
         : (_looksLikeVanillaId(id) && !isMinecraftRoot(root))
-            ? lastFolderName(root)
-            : '';
+        ? lastFolderName(root)
+        : '';
     return GameScanEntry(
       key: (j['key'] as String?) ?? '',
       root: root,
@@ -358,23 +497,10 @@ bool _probeIsolated(String root, String id) {
 }
 
 /// 版本管理分组（对齐 PCL 的卡片分类）。
-enum VersionCategory {
-  star,
-  api,
-  vanilla,
-  snapshot,
-  fool,
-  error,
-  hidden,
-}
+enum VersionCategory { star, api, vanilla, snapshot, fool, error, hidden }
 
 /// 愚人节版本的 id 特征（PCL GetMcFoolName 的同口径简化版）。
-const _foolTokens = <String>[
-  '20w14',
-  '1.14_combat',
-  '3d shareware',
-  'april',
-];
+const _foolTokens = <String>['20w14', '1.14_combat', '3d shareware', 'april'];
 
 /// 判断 MC 版本号是否为快照 / 预览版。
 /// 用 PCL 同款的格式特征，避免把普通版本 id 里的字母（如 `new`）误判。
@@ -405,19 +531,20 @@ VersionCategory categoryOf(GameScanEntry e) {
 
 /// 分组在列表里的先后顺序（数字小的在前）。
 int categoryRank(VersionCategory c) => switch (c) {
-      VersionCategory.star => 0,
-      VersionCategory.api => 1,
-      VersionCategory.vanilla => 2,
-      VersionCategory.snapshot => 3,
-      VersionCategory.fool => 4,
-      VersionCategory.error => 5,
-      VersionCategory.hidden => 6,
-    };
+  VersionCategory.star => 0,
+  VersionCategory.api => 1,
+  VersionCategory.vanilla => 2,
+  VersionCategory.snapshot => 3,
+  VersionCategory.fool => 4,
+  VersionCategory.error => 5,
+  VersionCategory.hidden => 6,
+};
 
-List<int> _versionNumbers(String v) => RegExp(r'\d+')
-    .allMatches(v)
-    .map((m) => int.tryParse(m.group(0) ?? '') ?? 0)
-    .toList();
+List<int> _versionNumbers(String v) =>
+    RegExp(r'\d+')
+        .allMatches(v)
+        .map((m) => int.tryParse(m.group(0) ?? '') ?? 0)
+        .toList();
 
 int _compareMcVersion(String a, String b) {
   final na = _versionNumbers(a);
@@ -433,7 +560,8 @@ int _compareMcVersion(String a, String b) {
 List<GameScanEntry> sortGameLibrary(Iterable<GameScanEntry> entries) {
   final out = entries.toList();
   out.sort((a, b) {
-    final g = categoryRank(categoryOf(a)).compareTo(categoryRank(categoryOf(b)));
+    final g = categoryRank(categoryOf(a))
+        .compareTo(categoryRank(categoryOf(b)));
     if (g != 0) return g;
     final v = _compareMcVersion(b.mcVersion, a.mcVersion);
     if (v != 0) return v;
@@ -477,6 +605,55 @@ const Set<String> kDefaultSkipDirNames = {
 /// UI 用它判断某一行是否为当前选中实例。
 String gameKey(String root, String id) =>
     '${root.replaceAll('\\', '/').toLowerCase()}|${id.toLowerCase()}';
+
+/// 两个游戏根是否指向同一个目录。
+///
+/// Windows 路径大小写与分隔符都不敏感；版本库合并、包级删除等地方必须
+/// 用这个比较，直接比字符串会把同一包的两条记录当成两个包。
+bool sameGameRoot(String a, String b) {
+  String norm(String s) {
+    var t = s.trim().replaceAll('\\', '/').toLowerCase();
+    // 去掉路径末尾的分隔符，但保留盘符根 `c:/` 本身。
+    while (t.length > 3 && t.endsWith('/')) {
+      t = t.substring(0, t.length - 1);
+    }
+    return t;
+  }
+
+  return norm(a) == norm(b);
+}
+
+/// 按侧栏折叠口径统计「有失效版本的实例」数。
+///
+/// 自包含整合包在列表里只占一行：同一个包根下无论坏了几条版本记录，都只
+/// 算一个实例有问题。这样提示条的数字与玩家能点到的行才对得上。
+int countAffectedInstances(
+  Iterable<GameScanEntry> library,
+  Set<String> deadKeys,
+) {
+  final packRoots = <String>{};
+  var loose = 0;
+  for (final e in library) {
+    if (!deadKeys.contains(e.key)) continue;
+    if (isSelfContainedPackRoot(e.root)) {
+      packRoots.add(e.root.replaceAll('\\', '/').toLowerCase());
+    } else {
+      loose++;
+    }
+  }
+  return packRoots.length + loose;
+}
+
+/// 失效记录里属于整合包内部、折叠后根本看不到的条数。
+/// 提示条用它解释「为什么列表看着正常却还报异常」。
+int countDeadInsidePacks(
+  Iterable<GameScanEntry> library,
+  Set<String> deadKeys,
+) =>
+    library
+        .where((e) =>
+            deadKeys.contains(e.key) && isSelfContainedPackRoot(e.root))
+        .length;
 
 /// 判断 [dir] 是否是一个 Minecraft 游戏根：其 versions/ 下至少有一个
 /// `<id>/<id>.json`（与 instance.dart 口径一致），或根下有 launcher_profiles.json。
@@ -640,8 +817,11 @@ String gameScanSignature(
   int maxDepth = 5,
   Set<String>? skipDirNames,
 }) {
-  final roots = findGameRoots(start,
-      maxDepth: maxDepth, skipDirNames: skipDirNames);
+  final roots = findGameRoots(
+    start,
+    maxDepth: maxDepth,
+    skipDirNames: skipDirNames,
+  );
   final parts = <String>[];
   for (final r in roots) {
     final fp = gameRootFingerprint(r);
@@ -682,8 +862,11 @@ List<GameScanEntry> scanGameVersions(
     return false;
   }
 
-  for (final gameRoot in findGameRoots(start,
-      maxDepth: maxDepth, skipDirNames: skipDirNames)) {
+  for (final gameRoot in findGameRoots(
+    start,
+    maxDepth: maxDepth,
+    skipDirNames: skipDirNames,
+  )) {
     if (isSkipped(gameRoot)) continue;
     for (final e in _entriesFromRoot(gameRoot, isolation: isolation)) {
       found.putIfAbsent(e.key, () => e);

@@ -11,6 +11,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import 'batch_workers.dart';
+import 'chat_completion.dart';
 import 'mixed_lang.dart';
 import 'placeholders.dart';
 import 'target_language.dart';
@@ -79,6 +80,7 @@ class EngineConfig {
   int timeoutSeconds = 120;
   int maxWorkers = 1;
   String systemPrompt = defaultSystemPrompt;
+
   /// 翻译目标语言（简体中文 / 繁體中文 / 日本語 / English），默认简中兼容老配置。
   String targetLanguage = kDefaultTargetLanguage;
   // OpenAI 兼容：每分钟请求上限（0=不限速）与 429/5xx 重试次数
@@ -464,8 +466,7 @@ class MsEdgeEngine extends TranslateEngine {
   @override
   bool get isConfigured => true;
   @override
-  String get configHint =>
-      '微软 Edge 免费通道（取票端点已停用 HTTP 404，已从免费聚合移除）';
+  String get configHint => '微软 Edge 免费通道（取票端点已停用 HTTP 404，已从免费聚合移除）';
 
   Future<String> _getToken({bool force = false}) async {
     if (!force && _token != null && DateTime.now().isBefore(_tokenExp)) {
@@ -643,9 +644,9 @@ String _restore(String text, List<String> tokens) {
 (String, String?) _finishOne(String src, String zh, List<String> toks) {
   final restored = _restore(zh, toks).trim();
   if (restored.isEmpty) return ('', null);
-    if (restored.toUpperCase().contains('QUOTA')) {
-      return ('', '额度提示：$quotaExceededHint');
-    }
+  if (restored.toUpperCase().contains('QUOTA')) {
+    return ('', '额度提示：$quotaExceededHint');
+  }
   final missing = checkTranslationKeepsPlaceholders(src, restored);
   if (missing.isNotEmpty) {
     return ('', '缺失占位符 $missing，保留原文');
@@ -693,6 +694,7 @@ Future<(String?, String?, String?)> _twoPhase(
 /// ============================================================
 const String _googleGtxBase =
     'https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&dt=t&tl=';
+
 /// Google 并发 worker 数（豆包复测：逐条串行 8 条要 80s，改并发后约 10s）
 const int _googleWorkers = 6;
 
@@ -827,9 +829,9 @@ class GoogleEngine extends TranslateEngine {
         warnings.add(
           _breakerOpen
               ? 'Google 通道不可达（连续超时已熔断），本次 $failCount 条全部保留原文。'
-                  '国内网络需代理才能用 Google，建议改用 MyMemory 或大模型后端。'
+                    '国内网络需代理才能用 Google，建议改用 MyMemory 或大模型后端。'
               : 'Google 通道不可达，本次 $failCount 条全部保留原文。'
-                  '国内网络需代理才能用 Google，建议改用 MyMemory 或大模型后端。',
+                    '国内网络需代理才能用 Google，建议改用 MyMemory 或大模型后端。',
         );
       } else {
         warnings.add('Google 有 $failCount 条翻译失败（不可达/超时），已保留原文');
@@ -844,9 +846,11 @@ class GoogleEngine extends TranslateEngine {
 /// ============================================================
 const String _myMemoryApi = 'https://api.mymemory.translated.net/get';
 const int _myMemoryMaxLen = 480;
+
 /// MyMemory 单条超时（免费通道，独立于大模型后端的 120s；豆包实测单条约 1s，
 /// 卡死的通道不应拖住整轮翻译）。
 const int _freeEngineTimeoutSeconds = 10;
+
 /// MyMemory 并发 worker 数（豆包实测 8 并发 5.9x 加速、无 429，这里取 6 平衡）。
 const int _myMemoryWorkers = 6;
 
@@ -1077,26 +1081,20 @@ class OpenAIEngine extends TranslateEngine {
 
   /// 单次调用 /chat/completions，返回 assistant content。
   Future<String> _call(List<Map<String, String>> messages) async {
-    final base = cfg.baseUrl.replaceAll(RegExp(r'/+$'), '');
-    final url = '$base/chat/completions';
     final body = jsonEncode({
       'model': cfg.model,
       'messages': messages,
       'temperature': cfg.temperature,
       'response_format': {'type': 'json_object'},
     });
-    final resp = await http
-        .post(
-          Uri.parse(url),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer ${cfg.apiKey}',
-          },
-          body: body,
-        )
-        .timeout(Duration(seconds: cfg.timeoutSeconds));
+    final resp = await postChatCompletion(
+      baseUrl: cfg.baseUrl,
+      apiKey: cfg.apiKey,
+      body: body,
+      timeout: Duration(seconds: cfg.timeoutSeconds),
+    );
     if (resp.statusCode != 200) {
-      throw Exception('HTTP ${resp.statusCode}: ${resp.body}');
+      throw Exception('HTTP ${resp.statusCode}: ${chatCompletionError(resp)}');
     }
     final decoded = jsonDecode(resp.body) as Map<String, dynamic>;
     final choices = decoded['choices'] as List?;
@@ -1165,12 +1163,7 @@ class OpenAIEngine extends TranslateEngine {
     }
 
     // 真 worker 消费队列：慢批次不再拖住整轮。
-    await runBatchWorkers(
-      batches,
-      cfg.maxWorkers,
-      run,
-      onProgress: progressCb,
-    );
+    await runBatchWorkers(batches, cfg.maxWorkers, run, onProgress: progressCb);
     return (translations, warnings);
   }
 }
@@ -1221,9 +1214,7 @@ class FreeOnlineEngine extends TranslateEngine {
           var ok = false;
           try {
             final (tr, _) = await e
-                .translate({
-                  '__t__': 'Iron Ingot',
-                }, progressCb: null)
+                .translate({'__t__': 'Iron Ingot'}, progressCb: null)
                 .timeout(const Duration(seconds: 10));
             final zh = (tr['__t__'] ?? '').trim();
             ok = zh.isNotEmpty && _hasCjk(zh);

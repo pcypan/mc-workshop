@@ -37,6 +37,7 @@ import 'glossary_tab.dart';
 import 'download_manager_panel.dart';
 import 'dashboard_layout_dialog.dart' show DashboardLayoutDialog;
 import 'help_center.dart' show HelpCenter;
+import 'launcher/game_scanner.dart' show collapsePackInstances;
 import 'launcher/instance.dart' show gameDirectoryFor, kIsolationAuto;
 import 'launcher/legacy_versions_migration.dart'
     show migrateLegacyVersionsOnStartup;
@@ -253,20 +254,36 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
     // 老版本把整合包安装目录物化成了 <安装目录>/installed 或
     // <安装目录>/.minecraft/installed，先迁到统一游戏根的 versions（只迁移旧默认值）。
     final migrated = cfg.migrateLegacyModpackInstallDir(null);
-    // 换过安装目录（如 MC 模组工坊 → MCWorkshop）后，配置里物化的绝对路径还指着
-    // 旧根；旧目录常已被搬空，于是界面显示旧路径、下载落空。命中旧品牌目录名的
-    // 项整体搬到当前安装根，玩家自选的其他路径不动。
-    final relocated = cfg.relocateLegacyRootPaths(null);
-    // 再把手上有据可查「其实只是默认值」的物化项清空（等于当前安装根推导值，
-    // 或指向另一个还留着本程序的安装根），彻底回到「留空 = 跟随」。
-    final dropped = cfg.dropMaterializedDefaults(gameDir: gameRoot);
-    if (migrated || relocated > 0 || dropped > 0) {
+    // 路径归一化：先搬旧安装根的绝对路径，再清空物化默认值（有顺序依赖）。
+    // 收成一个调用点，旧的两个方法仍保留为薄包装供测试使用。
+    final normalized = cfg.normalizeInstallPaths(gameDir: gameRoot);
+    if (migrated || normalized.changed) {
       cfg.saveConfig();
     }
     // 安装/首次启动时把默认下载目录建好：安装路径/downloads/<类型>、modpacks、
     // 整合包的 .minecraft/versions。幂等且失败不影响启动；游戏中心的版本
     // 目录不在这里创建。
     cfg.ensureDefaultDownloadDirs();
+    // 旧空目录清理：老版本把整合包安装根物化到 <安装根>/installed，
+    // 迁移后常留下空壳。只删「白名单里、递归 0 文件、且无任何配置引用」的目录，
+    // 避免误删外接盘挂载点或玩家自建的同名目录。
+    final installBase = AppConfig.appInstallDir(null);
+    final legacyCandidates = <String>[
+      '$installBase${Platform.pathSeparator}installed',
+      '$installBase${Platform.pathSeparator}.minecraft${Platform.pathSeparator}installed',
+    ];
+    final referenced = <String>{
+      launcher.minecraftDir,
+      cfg.gameCenterDownloadDir,
+      cfg.resourceDownloadDir,
+      cfg.modpackDownloadDir,
+      cfg.modpackInstallDir,
+      for (final e in launcher.gameLibrary) e.root,
+    };
+    final cleaned = cleanEmptyLegacyDirs(legacyCandidates, referenced);
+    for (final log in cleaned.logs) {
+      debugPrint(log);
+    }
     // API Key 安全存储：先把老配置里残留的明文 Key 迁移进系统凭据库，
     // 再从凭据库注入内存。迁移未确认成功时**绝不**重写 config.json，
     // 否则明文被占位符覆盖、凭据库又没存上，Key 会两头丢失。
@@ -1846,7 +1863,13 @@ class _HomePageState extends State<HomePage>
       ];
 
   /// 工作台「游戏与版本」面板：取已扫描库的前 3 个实例。
-  List<DashboardGame> _dashboardGames() => _resourceStore.gameLibrary
+  /// 首页「最近游戏」三张卡：与版本管理同一口径折叠。
+  ///
+  /// 不折叠的话，一个整合包的多个内嵌版本会顶同一个包名连出三张重复卡
+  /// （标题都取包名，看着像 bug）。
+  List<DashboardGame> _dashboardGames() => collapsePackInstances(
+        _resourceStore.gameLibrary,
+      )
       .take(3)
       .map((g) => DashboardGame(
             name: g.displayFolder.isNotEmpty ? g.displayFolder : g.displayName,

@@ -4,7 +4,6 @@
 part of 'launcher_tab.dart';
 
 extension _LauncherGameLibrary on LauncherTabState {
-
   Future<void> _bootstrap() async {
     // PCL 式统一游戏根：安装目录下自带一个 `.minecraft`，原版与整合包都
     // 落在其 `versions/`，按实例名隔离。老配置（没有迁移标记）一次性
@@ -78,8 +77,53 @@ extension _LauncherGameLibrary on LauncherTabState {
         '启动器就绪：${_instances.length} 个实例，${_javas.length} 个 Java 运行时',
       );
     }
+    // 清掉历史遗留的「无主」实例设置：对应版本早就不在了，留着只会在以后
+    // 装进同名版本时被静默继承（老版本删记录不清 override 留下的债）。
+    // 跑在版本列表首次构建时（跟本函数一起），pruneDanglingOverrides 内部
+    // 已处理「当前游戏根不可达就整体跳过」。
+    final pruned = _store.pruneDanglingOverrides();
+    if (pruned.isNotEmpty) {
+      _store.save();
+      final names = pruned.take(3).join('、');
+      widget.onLog(
+        '已清理 ${pruned.length} 条无主实例设置（对应版本已不存在）：$names'
+        '${pruned.length > 3 ? ' 等' : ''}',
+      );
+    }
+    // 版本库体检：列表初次构建时异步跑一次，标出死记录但不自动删。
+    // 放 isolate + 不 await，避免外接盘/网络盘的同步 IO 卡住首帧。
+    unawaited(_runLibraryHealthCheck());
     // 资源索引后台更新：不 await、不弹窗、不阻塞启动。
     unawaited(_refreshAssetIndicesInBackground());
+  }
+
+  /// 体检当前版本库：把每条记录的 root / 实例 json 是否还在算成三态。
+  ///
+  /// 只更新 [_entryHealth] 供 UI 标灰与提示条使用，绝不改 gameLibrary：
+  /// 外接盘没插、网络盘掉线都会让 root 暂时不可达，自动删等于帮用户丢记录。
+  Future<void> _runLibraryHealthCheck() async {
+    if (_checkingHealth || _store.gameLibrary.isEmpty) return;
+    _checkingHealth = true;
+    // 立刻让「复检」按钮变灰、提示文案转「复检中…」：体检要走 isolate，
+    // 外接盘上可能要几秒，不刷新界面就像点了没反应。
+    if (mounted) setState(() {});
+    final snapshot = List<GameScanEntry>.from(_store.gameLibrary);
+    try {
+      final result = await probeLibraryHealthInIsolate(snapshot);
+      if (!mounted) return;
+      setState(() => _entryHealth = result);
+      final dead = result.values
+          .where((h) => h == EntryHealth.missing || h == EntryHealth.orphan)
+          .length;
+      if (dead > 0) {
+        widget.onLog('版本库体检：$dead 条记录指向的目录/版本已不存在（未自动删除）');
+      }
+    } catch (e) {
+      widget.onLog('版本库体检失败（不影响使用）：$e');
+    } finally {
+      _checkingHealth = false;
+      if (mounted) setState(() {});
+    }
   }
 
   /// PCL 式后台资源索引更新：按策略对每个已装实例判断是否今天已检查。
@@ -170,8 +214,10 @@ extension _LauncherGameLibrary on LauncherTabState {
       if (displayFolderForRoot(e.gameRoot) != pack) continue;
       if (isVanillaLoaderName(e.loader)) continue;
       if (e.mcVersion != cur.mcVersion || !e.launchable) continue;
-      final newer = sibling == null ||
-          (e.lastModified?.isAfter(sibling.lastModified ?? DateTime(0)) ?? false);
+      final newer =
+          sibling == null ||
+          (e.lastModified?.isAfter(sibling.lastModified ?? DateTime(0)) ??
+              false);
       if (newer) sibling = e;
     }
     if (sibling == null) return;
@@ -217,13 +263,24 @@ extension _LauncherGameLibrary on LauncherTabState {
   }
 
   bool _samePath(String a, String b) =>
-      a.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase() ==
-      b.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
+      a
+          .trim()
+          .replaceAll('\\', '/')
+          .replaceAll(RegExp(r'/+$'), '')
+          .toLowerCase() ==
+      b
+          .trim()
+          .replaceAll('\\', '/')
+          .replaceAll(RegExp(r'/+$'), '')
+          .toLowerCase();
 
   /// [path] 是 [parent] 本身或它下面的子目录（大小写、分隔符归一）。
   bool _insidePath(String path, String parent) {
-    String n(String s) =>
-        s.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
+    String n(String s) => s
+        .trim()
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'/+$'), '')
+        .toLowerCase();
     final p = n(path);
     final base = n(parent);
     return p == base || p.startsWith('$base/');
@@ -345,7 +402,9 @@ extension _LauncherGameLibrary on LauncherTabState {
       // key/root/副标签都按实例真实根记，否则同一个版本会在列表里出现两份
       // （父根一份、包根一份），点哪份对应的 libraries 还都不一样。
       final owner = inst.gameRoot.trim().isEmpty ? root : inst.gameRoot;
-      final folder = owner == root ? displayFolderForRoot(root) : displayFolderForRoot(owner);
+      final folder = owner == root
+          ? displayFolderForRoot(root)
+          : displayFolderForRoot(owner);
       final key = gameKey(owner, inst.id);
       final idx = lib.indexWhere((e) => e.key == key);
       if (idx < 0) {
@@ -419,8 +478,10 @@ extension _LauncherGameLibrary on LauncherTabState {
     final def = '${widget.cfg.dataDir}${Platform.pathSeparator}java';
     if (root.toLowerCase() == def.toLowerCase()) return;
     writeJavaRootHint(widget.cfg.dataDir, root);
-    widget.onLog('数据目录下的 java 文件夹写不进去（可能被安全软件拦截），'
-        '已改存到 $root');
+    widget.onLog(
+      '数据目录下的 java 文件夹写不进去（可能被安全软件拦截），'
+      '已改存到 $root',
+    );
   }
 
   Future<void> _probeJava() async {
@@ -492,9 +553,10 @@ extension _LauncherGameLibrary on LauncherTabState {
       return;
     }
     final dir = modsDirFor(
-        inst.gameRoot, inst,
-        isolation: _store.isolationFor(inst.id),
-      );
+      inst.gameRoot,
+      inst,
+      isolation: _store.isolationFor(inst.id, root: inst.gameRoot),
+    );
     final dirToScan = Directory(dir).existsSync() ? dir : '';
     if (mounted) {
       setState(() {
@@ -586,8 +648,14 @@ extension _LauncherGameLibrary on LauncherTabState {
       final m = mods.firstWhere(
         (x) => x.fileName == entry.key,
         orElse: () => const ModEntry(
-          fileName: '', path: '', enabled: true, sizeBytes: 0,
-          modId: '', modName: '', modVersion: '', loaderKind: '未知',
+          fileName: '',
+          path: '',
+          enabled: true,
+          sizeBytes: 0,
+          modId: '',
+          modName: '',
+          modVersion: '',
+          loaderKind: '未知',
           hasZhCn: false,
         ),
       );
@@ -790,7 +858,8 @@ extension _LauncherGameLibrary on LauncherTabState {
       // 借鉴 PCL2：先算轻量目录指纹（只列目录名+mtime），同一起点且指纹
       // 未变就复用上次结果，跳过耗时的逐版本 json 解析。指纹在 isolate 算。
       final signature = await gameScanSignatureInIsolate(path);
-      final canReuse = normalized == _store.lastScanPath.toLowerCase() &&
+      final canReuse =
+          normalized == _store.lastScanPath.toLowerCase() &&
           signature.isNotEmpty &&
           signature == _store.lastScanSignature &&
           _store.lastScanEntries.isNotEmpty;
@@ -814,15 +883,46 @@ extension _LauncherGameLibrary on LauncherTabState {
       }
       if (!mounted) return;
       final before = _store.gameLibrary.length;
-      // 增量合并：已有条目（含用户移除过的）按 key 去重，不重复添加。
-      final keys = _store.gameLibrary.map((e) => e.key).toSet();
+      // 按 key 合并：扫描到的版本用磁盘事实覆盖同 key 的旧记录（死记录一旦
+      // 重新出现就自然恢复 alive），但保留用户的手工字段——isStar、
+      // displayFolder、hidden。只有真正没见过的 key 才新增。
+      //
+      // 注意：这里不做「found 里没有的 key 就删」——外接盘没插时那些版本
+      // 扫不到，删了等于丢记录；它们由体检标灰，等用户手动清理。
+      final byKey = {for (final e in _store.gameLibrary) e.key: e};
+      var refreshed = 0;
       for (final e in found) {
-        if (keys.add(e.key)) _store.gameLibrary.add(e);
+        final old = byKey[e.key];
+        if (old == null) {
+          _store.gameLibrary.add(e);
+          byKey[e.key] = e;
+        } else {
+          final i = _store.gameLibrary.indexWhere((x) => x.key == e.key);
+          if (i >= 0) {
+            _store.gameLibrary[i] = e.copyWith(
+              isStar: old.isStar,
+              displayFolder: old.displayFolder.isNotEmpty
+                  ? old.displayFolder
+                  : e.displayFolder,
+              hidden: old.hidden || e.hidden,
+            );
+            refreshed++;
+          }
+        }
       }
       _store.save();
-      final added = _store.gameLibrary.length - before;
-      widget.onLog('游戏扫描完成：$path，找到 ${found.length} 个版本，新增 $added 个');
-      if (mounted) setState(() {});
+      final added = _store.gameLibrary.length - before - refreshed;
+      widget.onLog(
+        '游戏扫描完成：$path，找到 ${found.length} 个版本，新增 $added 个，更新 $refreshed 个',
+      );
+      // 扫描改了磁盘事实：体检结果里这些 key 必然已 alive，同步剔除旧标记。
+      if (mounted) {
+        setState(() {
+          for (final e in found) {
+            _entryHealth[e.key] = EntryHealth.alive;
+          }
+        });
+      }
     } catch (e) {
       _safeWarn('扫描游戏失败：$e');
     } finally {
@@ -836,7 +936,15 @@ extension _LauncherGameLibrary on LauncherTabState {
   }
 
   /// 选择一个扫描到的游戏：切换游戏根与当前版本，刷新实例/Java/mods。
+  ///
+  /// 死记录（体检判 missing/orphan）不静默进启动流程，先弹三选一兜底：
+  /// 移除 / 重新定位 / 取消。绝不自动删。
   Future<void> _selectGame(GameScanEntry e) async {
+    final health = _entryHealth[e.key] ?? probeEntryHealth(e);
+    if (health != EntryHealth.alive) {
+      final removed = await _offerDeadEntryActions(e, health);
+      if (removed) return; // 已移除或已取消，不进启动流程。
+    }
     if (e.root.isEmpty || !Directory(e.root).existsSync()) {
       widget.onWarn('游戏目录已不存在：${e.root}');
       return;
@@ -849,13 +957,212 @@ extension _LauncherGameLibrary on LauncherTabState {
     await _refreshAll();
   }
 
-  /// 从游戏库移除一行：只改列表，不删除磁盘上的任何文件。
-  void _removeGame(GameScanEntry e) {
+  /// 死记录的兜底动作：返回 true 表示「已经处理/取消，不再继续选择」。
+  ///
+  /// 重新定位走 _relocateEntry：改 root 后 key 会变，显式删旧条目、把
+  /// isStar/displayFolder/hidden 等手工字段复制到新 key，不留两条。
+  Future<bool> _offerDeadEntryActions(
+    GameScanEntry e,
+    EntryHealth health,
+  ) async {
+    final why = health == EntryHealth.missing
+        ? '这条记录的目录已不存在：${e.root}'
+        : '这条记录找不到版本文件：${e.root}${Platform.pathSeparator}versions'
+              '${Platform.pathSeparator}${e.id}${Platform.pathSeparator}${e.id}.json';
+    // 移除会连带清掉该实例的自定义设置，先在弹窗里说清楚。
+    final hasOverride =
+        _store.peekOverride(e.id, root: e.root) != null &&
+        !_store.versionIdInUse(e.id, root: e.root, excludingKey: e.key);
+    final action = await _askDeadEntry(
+      why,
+      hasOverride ? '移除记录会一并清掉它的自定义设置（内存 / Java / 启动参数）。' : '',
+    );
+    if (!mounted || action == null || action == 'cancel') return true;
+    if (action == 'remove') {
+      await _removeGame(e, skipConfirm: true, packScope: false);
+      return true;
+    }
+    // relocate：让用户选一个新目录，按 key 合并覆盖。
+    String? picked;
+    try {
+      picked = await FilePicker.platform.getDirectoryPath(
+        dialogTitle: '重新定位到新的游戏目录',
+      );
+    } catch (e) {
+      widget.onWarn('选择目录失败：$e');
+      return true;
+    }
+    if (picked == null || picked.trim().isEmpty || !mounted) return true;
+    _relocateEntry(e, picked.trim());
+    return true;
+  }
+
+  /// 迁移动作对话框（三选一，自绘避免的平台差异）。
+  Future<String?> _askDeadEntry(String why, [String note = '']) =>
+      showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('这条记录指向的位置已失效'),
+          content: Text('$why\n\n${note.isEmpty ? '' : '$note\n\n'}要怎么处理？'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'cancel'),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, 'remove'),
+              child: const Text('移除记录'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, 'relocate'),
+              child: const Text('重新定位…'),
+            ),
+          ],
+        ),
+      );
+
+  /// 把一条记录的 root 改到新目录：key 随 root 变化，显式迁移手工字段。
+  ///
+  /// 这是「重扫按 key 合并覆盖死记录」之外必须补的一步——重新定位换了
+  /// root 就等于换了 key，不迁移会留下一条死记录 + 一条新记录。
+  void _relocateEntry(GameScanEntry e, String newRoot) {
+    final newEntry = GameScanEntry(
+      key: gameKey(newRoot, e.id),
+      root: newRoot,
+      id: e.id,
+      displayName: e.displayName,
+      displayFolder: e.displayFolder,
+      mcVersion: e.mcVersion,
+      loader: e.loader,
+      modsCount: e.modsCount,
+      launchable: e.launchable,
+      isolated: e.isolated,
+      isStar: e.isStar,
+      hidden: e.hidden,
+    );
     setState(() {
       _store.gameLibrary.removeWhere((x) => x.key == e.key);
+      final i = _store.gameLibrary.indexWhere((x) => x.key == newEntry.key);
+      if (i >= 0) {
+        // 目标 key 已存在（重定位到已收录的目录）：只把手工字段并进去。
+        final old = _store.gameLibrary[i];
+        _store.gameLibrary[i] = old.copyWith(
+          isStar: old.isStar || newEntry.isStar,
+          displayFolder: newEntry.displayFolder.isNotEmpty
+              ? newEntry.displayFolder
+              : old.displayFolder,
+        );
+      } else {
+        _store.gameLibrary.add(newEntry);
+      }
+      _entryHealth.remove(e.key);
     });
     _store.save();
-    widget.onLog('已从版本管理列表移除：${versionFolderName(e)}（磁盘文件未改动）');
+    widget.onLog('已把记录重新定位到：$newRoot（手工信息已保留）');
+    unawaited(_runLibraryHealthCheck());
+  }
+
+  /// 从游戏库移除一行：只改列表，不删除磁盘上的任何文件。
+  ///
+  /// 侧栏把一个自包含整合包折叠成一行，所以 [packScope] 默认开启：点「移除」
+  /// 会把包内所有版本记录一起去掉。否则删掉代表版本后，包里另一个版本立刻
+  /// 顶上来，玩家看到的还是那一行，像「删了没反应」。
+  /// 体检对单条死记录的处理要传 `packScope: false`。
+  ///
+  /// 同时连带清理这些实例的 overrides（内存 / Java / 启动前命令）。有自定义
+  /// 设置时先问一句，避免静默丢配置。
+  Future<void> _removeGame(
+    GameScanEntry e, {
+    bool skipConfirm = false,
+    bool packScope = true,
+  }) async {
+    final isPack = packScope && isSelfContainedPackRoot(e.root);
+    final affected = isPack
+        ? _store.gameLibrary.where((x) => sameGameRoot(x.root, e.root)).toList()
+        : <GameScanEntry>[e];
+    final keys = affected.map((x) => x.key).toSet();
+    final willDrop = affected.any(
+      (x) =>
+          _store.peekOverride(x.id, root: x.root) != null &&
+          !_store.versionIdInUse(x.id, root: x.root, excludingKey: x.key),
+    );
+    if (willDrop && !skipConfirm) {
+      final ok = await _confirm(
+        '移除${isPack ? '这个整合包' : '这条记录'}？',
+        '「${versionFolderName(e)}」'
+            '${isPack ? '（含 ${affected.length} 个版本）' : ''}'
+            '带有自定义设置（内存 / Java / 启动参数）。\n\n'
+            '移除记录会把这些设置一并清掉；磁盘文件不动，重新扫描能找回版本，'
+            '但设置找不回。\n\n要继续吗？',
+      );
+      if (!ok || !mounted) return;
+    }
+    setState(() {
+      _store.gameLibrary.removeWhere((x) => keys.contains(x.key));
+      _entryHealth.removeWhere((k, _) => keys.contains(k));
+    });
+    // 必须在记录真正删掉之后再清 override：versionIdInUse 看的是当前列表。
+    var dropped = 0;
+    for (final x in affected) {
+      if (_store.dropOverrideIfUnused(x.id, root: x.root)) dropped++;
+    }
+    _store.save();
+    widget.onLog(
+      '已从版本管理列表移除：${versionFolderName(e)}'
+      '${isPack ? '（整个整合包共 ${affected.length} 条记录）' : ''}'
+      '（磁盘文件未改动${dropped > 0 ? '，$dropped 个实例的设置已一并清理' : ''}）',
+    );
+  }
+
+  /// 体检提示条的「清理」：只删 missing（目录已不存在）的记录。
+  ///
+  /// 不碰 orphan——它的 root 还在，可能只是包改过名，删了更难找回；
+  /// 更不碰 alive。overrides 按 `root|id` 存，所以只清「删掉之后没有任何
+  /// 存活记录再用同一个键」的那些（见 dropOverrideIfUnused）。
+  Future<void> _cleanMissingEntries() async {
+    final missingKeys = _entryHealth.entries
+        .where((e) => e.value == EntryHealth.missing)
+        .map((e) => e.key)
+        .toSet();
+    if (missingKeys.isEmpty) return;
+    final missingEntries = _store.gameLibrary
+        .where((e) => missingKeys.contains(e.key))
+        .toList();
+    final orphanOverrides = missingEntries
+        .where((e) => _store.peekOverride(e.id, root: e.root) != null)
+        .where(
+          (e) => !_store.gameLibrary.any(
+            (o) =>
+                o.key != e.key &&
+                overrideKey(o.root, o.id) == overrideKey(e.root, e.id),
+          ),
+        )
+        .length;
+    final ok = await _confirm(
+      '清理失效记录',
+      '将移除 ${missingKeys.length} 条「目录已不存在」的记录（只从列表移除，不动磁盘文件）。\n\n'
+          '这些记录里可能有多条同属一个整合包；侧栏折叠后只显示一行，'
+          '所以实际清掉的条数会比看到的行数多。\n\n'
+          '若外接盘/U 盘只是暂时没插，插回后点「复检」即可恢复显示；'
+          '但若直接清理，isStar、显示名等手工信息会丢失。'
+          '${orphanOverrides > 0 ? '\n\n其中 $orphanOverrides 个实例还留有自定义设置（内存 / Java / 启动参数），清理后会一并删除。' : ''}\n\n'
+          '确定清理吗？',
+    );
+    if (!ok || !mounted) return;
+    setState(() {
+      _store.gameLibrary.removeWhere((e) => missingKeys.contains(e.key));
+      _entryHealth.removeWhere((k, _) => missingKeys.contains(k));
+    });
+    // 必须在记录真正删掉之后再清 override：versionIdInUse 看的是当前列表。
+    var dropped = 0;
+    for (final e in missingEntries) {
+      if (_store.dropOverrideIfUnused(e.id, root: e.root)) dropped++;
+    }
+    _store.save();
+    widget.onLog(
+      '已清理 ${missingKeys.length} 条目录不存在的记录（磁盘文件未改动'
+      '${dropped > 0 ? '，$dropped 个实例的设置已一并清理' : ''}）',
+    );
   }
 
   /// 收藏/取消收藏：置顶到「收藏夹」分组，写入 launcher.json。
@@ -865,9 +1172,11 @@ extension _LauncherGameLibrary on LauncherTabState {
       if (i >= 0) _store.gameLibrary[i] = e.copyWith(isStar: !e.isStar);
     });
     _store.save();
-    widget.onLog(e.isStar
-        ? '已收藏游戏：${versionFolderName(e)}'
-        : '已取消收藏：${versionFolderName(e)}');
+    widget.onLog(
+      e.isStar
+          ? '已收藏游戏：${versionFolderName(e)}'
+          : '已取消收藏：${versionFolderName(e)}',
+    );
   }
 
   /// PCL 同款隐藏：版本目录放 `.pclignore` 文件，普通列表不再显示。
@@ -879,10 +1188,11 @@ extension _LauncherGameLibrary on LauncherTabState {
       if (e.hidden) {
         // 取消隐藏＝删掉标志文件。删不掉就会「点了没反应」，
         // 因为列表仍按标志文件判隐藏，所以必须复查。
-        if (f.existsSync() &&
-            deleteFileVerified(p) == DeleteOutcome.blocked) {
-          widget.onWarn('取消隐藏失败：标志文件删不掉（$p），'
-              '通常是安全软件拦截删除，请手动删除该文件');
+        if (f.existsSync() && deleteFileVerified(p) == DeleteOutcome.blocked) {
+          widget.onWarn(
+            '取消隐藏失败：标志文件删不掉（$p），'
+            '通常是安全软件拦截删除，请手动删除该文件',
+          );
           return;
         }
       } else {
@@ -904,9 +1214,11 @@ extension _LauncherGameLibrary on LauncherTabState {
       if (i >= 0) _store.gameLibrary[i] = e.copyWith(hidden: next);
     });
     _store.save();
-    widget.onLog(next
-        ? '已隐藏版本：${versionFolderName(e)}（在「隐藏」分组可恢复）'
-        : '已取消隐藏：${versionFolderName(e)}');
+    widget.onLog(
+      next
+          ? '已隐藏版本：${versionFolderName(e)}（在「隐藏」分组可恢复）'
+          : '已取消隐藏：${versionFolderName(e)}',
+    );
   }
 
   /// 在资源管理器中打开该版本的版本目录（不碰文件）。
@@ -1029,7 +1341,11 @@ extension _LauncherGameLibrary on LauncherTabState {
 
   /// 把复制出来的目录改成「自己就是一个完整版本」：
   /// json 里的 id 改新名、json 文件名改新名、同名的原版 jar 也改名。
-  void _rekeyVersionDir(String dir, {required String oldId, required String newId}) {
+  void _rekeyVersionDir(
+    String dir, {
+    required String oldId,
+    required String newId,
+  }) {
     final sep = Platform.pathSeparator;
     final json = File('$dir$sep$oldId.json');
     if (json.existsSync()) {
@@ -1131,15 +1447,21 @@ extension _LauncherGameLibrary on LauncherTabState {
                       children: [
                         SizedBox(
                           width: 76,
-                          child: Text(u.label,
-                              style: TextStyle(fontSize: 11.5, color: c.text2)),
+                          child: Text(
+                            u.label,
+                            style: TextStyle(fontSize: 11.5, color: c.text2),
+                          ),
                         ),
                         Expanded(
-                          child: Text('${u.files} 个文件',
-                              style: TextStyle(fontSize: 10.5, color: c.muted)),
+                          child: Text(
+                            '${u.files} 个文件',
+                            style: TextStyle(fontSize: 10.5, color: c.muted),
+                          ),
                         ),
-                        Text(formatBytes(u.bytes),
-                            style: TextStyle(fontSize: 11, color: c.text)),
+                        Text(
+                          formatBytes(u.bytes),
+                          style: TextStyle(fontSize: 11, color: c.text),
+                        ),
                       ],
                     ),
                   ),
@@ -1147,8 +1469,10 @@ extension _LauncherGameLibrary on LauncherTabState {
               Divider(height: 1, color: c.line2),
               const SizedBox(height: 8),
               if (targets.isEmpty)
-                Text('没有可清理的垃圾文件',
-                    style: TextStyle(fontSize: 11.5, color: c.grass))
+                Text(
+                  '没有可清理的垃圾文件',
+                  style: TextStyle(fontSize: 11.5, color: c.grass),
+                )
               else ...[
                 Text(
                   '可清理 ${targets.length} 项，释放约 ${formatBytes(canFree)}',
@@ -1163,8 +1487,10 @@ extension _LauncherGameLibrary on LauncherTabState {
                     overflow: TextOverflow.ellipsis,
                   ),
                 if (targets.length > 6)
-                  Text('· …另有 ${targets.length - 6} 项',
-                      style: TextStyle(fontSize: 10.5, color: c.muted)),
+                  Text(
+                    '· …另有 ${targets.length - 6} 项',
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
+                  ),
               ],
             ],
           ),
@@ -1186,8 +1512,10 @@ extension _LauncherGameLibrary on LauncherTabState {
     final blocked = <String>[];
     final freed = cleanItems(targets, blockedOut: blocked);
     final done = targets.length - blocked.length;
-    widget.onLog('已清理 $done/${targets.length} 项，释放 ${formatBytes(freed)}'
-        '${blocked.isNotEmpty ? '；${blocked.length} 项被系统拦截未删' : ''}');
+    widget.onLog(
+      '已清理 $done/${targets.length} 项，释放 ${formatBytes(freed)}'
+      '${blocked.isNotEmpty ? '；${blocked.length} 项被系统拦截未删' : ''}',
+    );
     if (blocked.isNotEmpty) {
       widget.onWarn(
         '有 ${blocked.length} 项删不掉：删除请求被系统静默拦截，'
@@ -1276,7 +1604,9 @@ extension _LauncherGameLibrary on LauncherTabState {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Icon(
-              selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+              selected
+                  ? Icons.radio_button_checked
+                  : Icons.radio_button_unchecked,
               size: 17,
               color: selected ? c.primary : c.outline,
             ),
@@ -1349,14 +1679,14 @@ extension _LauncherGameLibrary on LauncherTabState {
     }
     final modCount = Directory(modsDir).existsSync()
         ? Directory(modsDir)
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where(
-              (f) =>
-                  f.path.toLowerCase().endsWith('.jar') ||
-                  f.path.toLowerCase().endsWith('.jar.disabled'),
-            )
-            .length
+              .listSync(recursive: true)
+              .whereType<File>()
+              .where(
+                (f) =>
+                    f.path.toLowerCase().endsWith('.jar') ||
+                    f.path.toLowerCase().endsWith('.jar.disabled'),
+              )
+              .length
         : 0;
     if (modCount == 0) {
       final sep = Platform.pathSeparator;
@@ -1398,7 +1728,10 @@ extension _LauncherGameLibrary on LauncherTabState {
                   const SizedBox(height: 10),
                   const Text(
                     '包类型',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   _packModeTile(
                     selected: !isFullPack,
@@ -1409,7 +1742,8 @@ extension _LauncherGameLibrary on LauncherTabState {
                   _packModeTile(
                     selected: isFullPack,
                     title: '完整包（解压即玩，含游戏本体）',
-                    subtitle: '含 libraries / versions / assets，解压后指向即可玩；1~2 GB，耗时较久',
+                    subtitle:
+                        '含 libraries / versions / assets，解压后指向即可玩；1~2 GB，耗时较久',
                     onTap: () => setDlg(() => isFullPack = true),
                   ),
                   const Divider(height: 20),
@@ -1419,7 +1753,8 @@ extension _LauncherGameLibrary on LauncherTabState {
                       dense: true,
                       contentPadding: EdgeInsets.zero,
                       value: includeConfig,
-                      onChanged: (v) => setDlg(() => includeConfig = v ?? false),
+                      onChanged: (v) =>
+                          setDlg(() => includeConfig = v ?? false),
                       title: const Text(
                         '配置（config）',
                         style: TextStyle(fontSize: 12.5),
@@ -1461,9 +1796,12 @@ extension _LauncherGameLibrary on LauncherTabState {
                     isFullPack
                         ? '完整包会自动排除日志、崩溃报告、截图、账号凭据与启动器私有配置。'
                         : '产物为标准 mrpack，可被本工具 / HMCL / PCL 等启动器直接安装。\n'
-                            '自动携带整合包数据：'
-                            '${extraDirs.keys.isEmpty ? '（本实例无）' : extraDirs.keys.join(' / ')}。',
-                    style: const TextStyle(fontSize: 11, color: Color(0xFF888888)),
+                              '自动携带整合包数据：'
+                              '${extraDirs.keys.isEmpty ? '（本实例无）' : extraDirs.keys.join(' / ')}。',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      color: Color(0xFF888888),
+                    ),
                   ),
                 ],
               ),
@@ -1484,7 +1822,8 @@ extension _LauncherGameLibrary on LauncherTabState {
     );
     if (ok != true || !mounted) return;
 
-    final safeName = versionFolderName(e).replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final safeName = versionFolderName(e)
+        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final out = await FilePicker.platform.saveFile(
       dialogTitle: isFullPack ? '保存完整包（解压即玩）' : '保存整合包',
       fileName: isFullPack ? '$safeName-完整包.zip' : '$safeName.mrpack',
@@ -1506,7 +1845,8 @@ extension _LauncherGameLibrary on LauncherTabState {
             width: 320,
             child: ValueListenableBuilder<String>(
               valueListenable: progress,
-              builder: (_, text, _) => Text(text, style: const TextStyle(fontSize: 12.5)),
+              builder: (_, text, _) =>
+                  Text(text, style: const TextStyle(fontSize: 12.5)),
             ),
           ),
         ),
@@ -1675,7 +2015,8 @@ extension _LauncherGameLibrary on LauncherTabState {
                                 ),
                               ),
                               TextButton(
-                                onPressed: missing[i].url == null ||
+                                onPressed:
+                                    missing[i].url == null ||
                                         missing[i].url!.isEmpty
                                     ? null
                                     : () => Navigator.pop(ctx, '$i'),
@@ -1722,9 +2063,11 @@ extension _LauncherGameLibrary on LauncherTabState {
           source: source,
         );
         fixed = session.doneFiles;
-        errors.addAll(session.items
-            .where((it) => it.status == DownloadItemStatus.failed)
-            .map((it) => '${it.label}：${it.error}'));
+        errors.addAll(
+          session.items
+              .where((it) => it.status == DownloadItemStatus.failed)
+              .map((it) => '${it.label}：${it.error}'),
+        );
       } else {
         final i = int.tryParse(choice);
         if (i != null && i >= 0 && i < missing.length) {
@@ -1732,8 +2075,13 @@ extension _LauncherGameLibrary on LauncherTabState {
           if (f.url == null || f.url!.isEmpty) {
             errors.add('${f.label} 没有可用下载地址');
           } else {
-            await fetchFile(source, f.url!, f.path,
-                expectSize: f.size, hash: f.hash);
+            await fetchFile(
+              source,
+              f.url!,
+              f.path,
+              expectSize: f.size,
+              hash: f.hash,
+            );
             fixed = 1;
           }
         }
@@ -1754,8 +2102,10 @@ extension _LauncherGameLibrary on LauncherTabState {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('已处理 $fixed 个文件，仍有 ${missing.length} 个缺失。',
-                  style: const TextStyle(fontSize: 12.5)),
+              Text(
+                '已处理 $fixed 个文件，仍有 ${missing.length} 个缺失。',
+                style: const TextStyle(fontSize: 12.5),
+              ),
               for (final err in errors.take(5))
                 Text('· $err', style: const TextStyle(fontSize: 11.5)),
               if (missing.isNotEmpty)
@@ -1779,54 +2129,103 @@ extension _LauncherGameLibrary on LauncherTabState {
     );
   }
 
-  /// 真删磁盘：先弹二次确认警告，确认后把该版本目录移到回收站（可恢复）。
+  /// 真删磁盘：先弹二次确认警告，确认后把目录移到回收站（可恢复）。
   /// 与「移除」严格区分——这个动作不可通过重新扫描找回。
+  ///
+  /// 侧栏把一个自包含整合包折叠成一行，所以这里必须区分「只删这个版本」
+  /// 和「删整个包」：旧实现永远只删 `<包根>/versions/<id>`，删完包根还在、
+  /// 另一个版本顶上来，玩家会以为删了没生效。
   Future<void> _deleteGame(GameScanEntry e) async {
     final dir = versionDirOf(e);
+    final isPack = isSelfContainedPackRoot(e.root);
+    final packEntries = isPack
+        ? _store.gameLibrary.where((x) => sameGameRoot(x.root, e.root)).toList()
+        : <GameScanEntry>[e];
+    final offerBoth = isPack && packEntries.length > 1;
+
     if (!Directory(dir).existsSync()) {
       widget.onWarn('版本目录已不存在：$dir');
-      if (mounted) {
-        setState(() => _store.gameLibrary.removeWhere((x) => x.key == e.key));
-        _store.save();
+      if (!mounted) return;
+      // 包根也整个没了时，把包内所有记录一起清掉，别留半截。
+      final gone = isPack && !Directory(e.root).existsSync()
+          ? packEntries
+          : <GameScanEntry>[e];
+      final goneKeys = gone.map((x) => x.key).toSet();
+      setState(() {
+        _store.gameLibrary.removeWhere((x) => goneKeys.contains(x.key));
+        _entryHealth.removeWhere((k, _) => goneKeys.contains(k));
+      });
+      for (final x in gone) {
+        _store.dropOverrideIfUnused(x.id, root: x.root);
       }
+      _store.save();
       return;
     }
     if (!mounted) return;
-    final confirmed = await showDialog<bool>(
+
+    final hasOverride = packEntries.any(
+      (x) => _store.peekOverride(x.id, root: x.root) != null,
+    );
+    final choice = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Row(
+        title: Row(
           children: [
-            Icon(Icons.warning_amber_rounded, color: Colors.red, size: 20),
-            SizedBox(width: 8),
-            Text('确认删除版本？'),
+            const Icon(
+              Icons.warning_amber_rounded,
+              color: Colors.red,
+              size: 20,
+            ),
+            const SizedBox(width: 8),
+            Text('确认删除${isPack ? '整合包' : '版本'}？'),
           ],
         ),
         content: Text(
-          '将把版本「${versionFolderName(e)}」的目录移到回收站：\n$dir\n\n'
-          '· 该版本的模组、存档、配置可能被一并删除\n'
-          '· 操作后需从回收站手动恢复，重新扫描也能找回\n'
-          '· 如果只想从列表去掉、保留文件，请点「移除」',
+          offerBoth
+              ? '「${versionFolderName(e)}」是自包含整合包，里面登记了 '
+                    '${packEntries.length} 个版本：\n'
+                    '${packEntries.map((x) => '· ${x.id}').join('\n')}\n\n'
+                    '· 只删本版本 → 只移走\n  $dir\n'
+                    '  包内其它版本仍在，列表里还会看到这个包。\n'
+                    '· 删除整个整合包 → 移走\n  ${e.root}\n'
+                    '  含全部版本、mods、存档、配置。\n\n'
+                    '两者都进回收站，可手动恢复；重新扫描也能找回。'
+                    '${hasOverride ? '\n· 相关实例的自定义设置（内存 / Java / 启动参数）会一并清掉' : ''}'
+              : '将把${isPack ? '整个整合包' : '版本「${versionFolderName(e)}」'}'
+                    '的目录移到回收站：\n${isPack ? e.root : dir}\n\n'
+                    '· 该${isPack ? '包' : '版本'}的模组、存档、配置可能被一并删除\n'
+                    '· 操作后需从回收站手动恢复，重新扫描也能找回\n'
+                    '${hasOverride ? '· 该实例的自定义设置（内存 / Java / 启动参数）会一并清掉\n' : ''}'
+                    '· 如果只想从列表去掉、保留文件，请点「移除」',
           style: const TextStyle(fontSize: 12.5, height: 1.5),
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
+            onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('取消'),
           ),
+          if (offerBoth)
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop('version'),
+              child: const Text('只删本版本'),
+            ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('移到回收站'),
+            onPressed: () => Navigator.of(ctx).pop(isPack ? 'pack' : 'version'),
+            child: Text(isPack ? '删除整个整合包' : '移到回收站'),
           ),
         ],
       ),
     );
-    if (confirmed != true || !mounted) return;
+    if (choice == null || !mounted) return;
+    final wholePack = choice == 'pack';
+    final target = wholePack ? e.root : dir;
+    final affected = wholePack ? packEntries : <GameScanEntry>[e];
+    final keys = affected.map((x) => x.key).toSet();
     try {
       // PowerShell 调 VisualBasic 的 FileSystem，等价 PCL2 的 SendToRecycleBin：
       // 移到回收站而非永久删除，误删可恢复。路径里的单引号需双写转义。
-      final psPath = dir.replaceAll("'", "''");
+      final psPath = target.replaceAll("'", "''");
       final result = await Process.run('powershell', [
         '-NoProfile',
         '-NonInteractive',
@@ -1836,35 +2235,52 @@ extension _LauncherGameLibrary on LauncherTabState {
             "'OnlyErrorDialogs','SendToRecycleBin')",
       ]);
       if (result.exitCode != 0) {
-        throw Exception('${result.stderr}'.trim().isEmpty
-            ? '退出码 ${result.exitCode}'
-            : '${result.stderr}'.trim());
+        throw Exception(
+          '${result.stderr}'.trim().isEmpty
+              ? '退出码 ${result.exitCode}'
+              : '${result.stderr}'.trim(),
+        );
       }
       // SendToRecycleBin 也可能「返回成功但目录还在」（安全软件的文档保护
       // 会静默拦截），不复查就会把列表清空、磁盘却毫无变化。
-      if (Directory(dir).existsSync()) {
+      if (Directory(target).existsSync()) {
         widget.onWarn(
-          '删除版本未生效：目录仍在 $dir\n'
+          '删除未生效：目录仍在 $target\n'
           '删除请求被系统静默拦截，通常是安全软件的文档保护所致。'
           '请关闭后重试，或手动删除该目录。',
         );
         return;
       }
       if (!mounted) return;
-      setState(() => _store.gameLibrary.removeWhere((x) => x.key == e.key));
+      setState(() {
+        _store.gameLibrary.removeWhere((x) => keys.contains(x.key));
+        _entryHealth.removeWhere((k, _) => keys.contains(k));
+      });
+      // 目录已进回收站：它独占的 override 也一并清掉（设置无法从回收站恢复）。
+      for (final x in affected) {
+        _store.dropOverrideIfUnused(x.id, root: x.root);
+      }
       // 目录已删，扫描缓存失效，清空以免下次复用已删结果。
       _store.lastScanSignature = '';
       _store.lastScanEntries = [];
       _store.save();
-      widget.onLog('已删除版本到回收站：${versionFolderName(e)}（$dir）');
+      widget.onLog(
+        wholePack
+            ? '已删除整个整合包到回收站：${versionFolderName(e)}'
+                  '（$target，共 ${packEntries.length} 个版本）'
+            : '已删除版本到回收站：${versionFolderName(e)}（$target）',
+      );
     } catch (err) {
-      widget.onWarn('删除版本失败：$err');
+      widget.onWarn('删除失败：$err');
     }
   }
 
   void _clearGameLibrary() {
     final n = _store.gameLibrary.length;
     setState(() => _store.gameLibrary = []);
+    // 这里有意不清理 overrides：清空列表通常紧跟一次重新扫描，实例还在磁盘上，
+    // 设置应当跟着回来。真正「删记录」的三条路径（移除/清理失效/删到回收站）
+    // 才会连带清 override。
     // 清空后作废指纹缓存，保证再次扫描会真正重扫而不是立刻把条目加回来。
     _store.lastScanPath = '';
     _store.lastScanSignature = '';
@@ -1980,8 +2396,8 @@ extension _LauncherGameLibrary on LauncherTabState {
   }
 
   Future<JavaInfo?> _resolveJava(InstanceInfo inst) async {
-    final scope = _store.javaScopeFor(inst.id);
-    final override = _store.peekOverride(inst.id);
+    final scope = _store.javaScopeFor(inst.id, root: inst.gameRoot);
+    final override = _store.peekOverride(inst.id, root: inst.gameRoot);
 
     switch (scope) {
       case JavaScope.versionFolder:
@@ -1990,14 +2406,24 @@ extension _LauncherGameLibrary on LauncherTabState {
           _store.minecraftDir,
           inst.id,
         );
-        final usable = pickJava(found, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
+        final usable = pickJava(
+          found,
+          _requiredJava,
+          priorityPaths: _javaPriority,
+          range: _javaRange,
+        );
         if (usable != null) return usable;
         widget.onWarn(
           '该版本设置了「版本文件夹 Java」，但 '
           '${versionJavaDirFor(_store.minecraftDir, inst.id)} 里没有合适的 Java，'
           '已回退到自动选择。',
         );
-        return pickJava(_javas, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
+        return pickJava(
+          _javas,
+          _requiredJava,
+          priorityPaths: _javaPriority,
+          range: _javaRange,
+        );
 
       case JavaScope.versionIndependent:
         final manual = override?.javaPath ?? '';
@@ -2005,14 +2431,24 @@ extension _LauncherGameLibrary on LauncherTabState {
           return _manualJavaInfo(manual, '版本独立');
         }
         widget.onWarn('该版本设置了「版本独立 Java」，但路径为空或文件不存在，已回退到自动选择。');
-        return pickJava(_javas, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
+        return pickJava(
+          _javas,
+          _requiredJava,
+          priorityPaths: _javaPriority,
+          range: _javaRange,
+        );
 
       case JavaScope.global:
         if (_store.javaPath.isNotEmpty && File(_store.javaPath).existsSync()) {
           return _manualJavaInfo(_store.javaPath, '全局');
         }
         widget.onWarn('设置了「全局 Java」，但路径为空或文件不存在，已回退到自动选择。');
-        return pickJava(_javas, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
+        return pickJava(
+          _javas,
+          _requiredJava,
+          priorityPaths: _javaPriority,
+          range: _javaRange,
+        );
 
       case JavaScope.auto:
         // 兼容老行为：自动模式下若实例覆盖里有手工路径，仍尊重它。
@@ -2020,10 +2456,14 @@ extension _LauncherGameLibrary on LauncherTabState {
         if (manual.isNotEmpty && File(manual).existsSync()) {
           return _manualJavaInfo(manual, '手动指定');
         }
-        return pickJava(_javas, _requiredJava, priorityPaths: _javaPriority, range: _javaRange);
+        return pickJava(
+          _javas,
+          _requiredJava,
+          priorityPaths: _javaPriority,
+          range: _javaRange,
+        );
     }
   }
 
   /// 顶栏「启动」与页内大按钮共用入口。
-
 }

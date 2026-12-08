@@ -33,10 +33,16 @@ import 'core/lan_announcer.dart'
     show LanWorldAnnouncer, parseHostPort, detectReachableLanBroadcast;
 import 'core/lan_session_notice.dart';
 import 'core/game_instance_pack.dart'
-    show InstancePackOptions, exportFullInstancePack, exportGameInstancePack,
+    show
+        InstancePackOptions,
+        exportFullInstancePack,
+        exportGameInstancePack,
         kInstancePackAutoDirs;
 import 'core/mod_names.dart'
-    show ModNameRecord, kModNameSourceMcmod, kResourceNamesFileName,
+    show
+        ModNameRecord,
+        kModNameSourceMcmod,
+        kResourceNamesFileName,
         kModsNameFileName;
 import 'core/mod_update_checker.dart'
     show ModUpdateInfo, ModUpdateStatus, ModView, checkModUpdates;
@@ -168,10 +174,13 @@ class LauncherTabState extends State<LauncherTab> {
   late LauncherStore _store;
   late MpServerStore _mpStore;
   final GameRunner _runner = GameRunner();
+
   /// 离线皮肤：启动期间持有本地 Yggdrasil 服务，游戏退出后关闭。
   LocalYggdrasilServer? _skinServer;
+
   /// LAN 联机：房客端伪造广播 + 本机 TCP 代理，游戏退出后关闭。
   LanWorldAnnouncer? _lanAnnouncer;
+
   /// 多开会话注册表：管理主 runner 之外的额外游戏实例。
   final GameSessionRegistry _sessions = GameSessionRegistry();
   List<GameSessionView> _sessionViews = const [];
@@ -206,6 +215,7 @@ class LauncherTabState extends State<LauncherTab> {
   /// 能直接指出 `-p` 上挂了哪几个 jar，比扫目录准（目录里可能躺着
   /// 别的整合包遗留的旧版客户端 jar，没进 `-p` 就不会冲突）。
   List<String> _lastJvmArgs = const [];
+
   /// 当前子页：0 设置 1 模组 2 日志 3 崩溃 4 联机。
   /// 「安装」与「下载中心」已分别下放到「原版游戏」和「资源下载」，
   /// 游戏中心只留实例相关的设置 / 模组 / 日志 / 崩溃 / 联机。
@@ -231,9 +241,38 @@ class LauncherTabState extends State<LauncherTab> {
   /// 版本管理：扫描状态与消息（扫描放 isolate，主线程只更新进度文案）。
   bool _scanningGames = false;
   String _scanMessage = '';
+
+  /// 版本库体检结果（key → 三态）：纯读、不写盘，异步填充。
+  /// 只用于列表标灰 + 顶部提示条；missing/orphan 记录绝不自动删除。
+  Map<String, EntryHealth> _entryHealth = const {};
+  bool _checkingHealth = false;
+
+  /// 有失效版本的「实例」数（按侧栏折叠后的可见行口径）。
+  ///
+  /// 一个自包含整合包在侧栏只占一行，数据层却有 N 条版本记录。按记录数报
+  /// 「有 1 条失效」时，玩家看到的那一行往往是好的代表版本，会以为提示条
+  /// 出错。这里按包根聚合：同一包内无论坏几条，都只算这一个实例有问题。
+  Set<String> get _deadKeys => _entryHealth.entries
+      .where(
+        (h) => h.value == EntryHealth.missing || h.value == EntryHealth.orphan,
+      )
+      .map((h) => h.key)
+      .toSet();
+
+  int get _deadEntryCount => countAffectedInstances(
+        _store.gameLibrary,
+        _deadKeys,
+      );
+
+  /// 失效记录里属于整合包内部、侧栏折叠后根本看不到的条数。
+  /// 提示条用它解释「为什么列表看着正常却还报异常」。
+  int get _deadInsidePacks => countDeadInsidePacks(
+        _store.gameLibrary,
+        _deadKeys,
+      );
+
   CrashDiagnosis? _diag;
   String? _lastCrashReport;
-
 
   bool get _running =>
       _phase == GamePhase.running ||
@@ -252,7 +291,8 @@ class LauncherTabState extends State<LauncherTab> {
 
   /// 当前生效的版本隔离档位（PCL 五档）。供模组体检等外部页按同一口径
   /// 解析 mods 目录，避免它们用默认档算出与实际启动不一致的路径。
-  int get versionIsolationForUi => _store.isolationFor(_instance?.id ?? '');
+  int get versionIsolationForUi =>
+      _store.isolationFor(_instance?.id ?? '', root: _instance?.gameRoot ?? '');
 
   int get _requiredJava {
     final inst = _instance;
@@ -267,7 +307,9 @@ class LauncherTabState extends State<LauncherTab> {
   JavaVersionRange get _javaRange {
     final inst = _instance;
     if (inst == null) return const JavaVersionRange();
-    return parseJavaVersionRange(_store.peekOverride(inst.id)?.javaVersionRange ?? '');
+    return parseJavaVersionRange(
+      _store.peekOverride(inst.id, root: inst.gameRoot)?.javaVersionRange ?? '',
+    );
   }
 
   /// 全局 Java 优先级列表；自动选择时按此顺序挑第一个兼容项。
@@ -365,9 +407,7 @@ class LauncherTabState extends State<LauncherTab> {
     if (current.isEmpty) _store.minecraftDir = dir;
     if (sameRoot) _store.selectedVersion = id;
     _store.save();
-    widget.onLog(
-      sameRoot ? '版本 $id 已加入版本管理并选中' : '版本 $id 已加入版本管理（在列表里点选即可启动）',
-    );
+    widget.onLog(sameRoot ? '版本 $id 已加入版本管理并选中' : '版本 $id 已加入版本管理（在列表里点选即可启动）');
     if (!mounted) return;
     if (sameRoot) {
       await _refreshAll();
@@ -376,7 +416,6 @@ class LauncherTabState extends State<LauncherTab> {
     }
   }
 
-
   /// 不切换的话启动仍走原版，会反复弹「需要下载加载器」。
   Future<void> selectVersion(String id) async {
     if (id.isEmpty || id == _store.selectedVersion) return;
@@ -384,7 +423,6 @@ class LauncherTabState extends State<LauncherTab> {
     _store.save();
     await _refreshAll();
   }
-
 
   static void _openPath(String path) {
     if (path.isEmpty) return;
@@ -493,8 +531,6 @@ class LauncherTabState extends State<LauncherTab> {
       ],
     );
   }
-
-
 }
 
 /// 首屏主操作按钮：给 hover / 按下 / 禁用三种状态明确视觉反馈。

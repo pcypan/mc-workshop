@@ -89,16 +89,16 @@ void main() {
       );
     });
 
-    test('自包含整合包：标题仍是版本文件夹名，包名走副标签', () {
+    test('自包含整合包：标题取包名，包内多版本由列表折叠成一行', () {
       final e = _entry(
         loader: 'Fabric',
         displayName: '原版 26.1.1',
         id: '26.1.1',
         mcVersion: '26.1.1',
       ).copyWith(displayFolder: 'the ultimate fps engine');
-      // PCL 的实例边界是 versions/<id>：包名不能顶标题，否则包内
-      // 原版底包和加载器版会显示成两行同名条目。
-      expect(versionFolderName(e), '26.1.1');
+      // 标题取包名：包内原版底包和加载器版同名也没关系，列表按包根折叠，
+      // 只会剩一行（代表优先加载器版）。
+      expect(versionFolderName(e), 'the ultimate fps engine');
       expect(e.packLabel, 'the ultimate fps engine');
     });
   });
@@ -121,8 +121,8 @@ void main() {
       final e = fromStore({'root': 'D:/MC 汉化启动器/installed/the fps pack'});
       expect(e.displayFolder, 'the fps pack');
       expect(e.packLabel, 'the fps pack');
-      // 标题仍是版本文件夹名：同一个包里的多个版本各占一行，不能同名。
-      expect(versionFolderName(e), '1.21.1');
+      // 标题取包名，包内多个版本靠折叠合成一行。
+      expect(versionFolderName(e), 'the fps pack');
       expect(e.id, '1.21.1'); // id 不变，启动定位不受影响
     });
 

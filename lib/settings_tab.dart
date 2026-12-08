@@ -990,6 +990,8 @@ class _SettingsTabState extends State<SettingsTab> {
     final cfg = widget.cfg;
     // 游戏中心恢复默认 = 物化时填的游戏根目录；被清空则回退到数据目录下 .minecraft。
     final gameRootDefault = _defaultGameRoot();
+    // 探测 gameCenterDownloadDir 是否疑似误填（应指向游戏根）。
+    final gcSuspect = AppConfig.gameCenterDirSuspect(cfg.gameCenterDownloadDir);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1013,6 +1015,58 @@ class _SettingsTabState extends State<SettingsTab> {
           (v) => cfg.gameCenterDownloadDir = _storeOrEmpty(v, _defaultGameRoot()),
           defaultValue: gameRootDefault,
         ),
+        // 疑似误填提示：按设计应指向游戏根，当前值可能不是。给两个动作按钮。
+        if (gcSuspect != null) ...[
+          Container(
+            margin: const EdgeInsets.fromLTRB(2, 0, 2, 8),
+            padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
+            decoration: BoxDecoration(
+              color: McColors.of(context).gold.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(
+                color: McColors.of(context).gold.withValues(alpha: 0.35),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '这一项按设计应指向游戏根（.minecraft），当前值可能不是。'
+                  '若下载落空，多半是这里填错了。',
+                  style: TextStyle(fontSize: 11, color: McColors.of(context).gold),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton(
+                      onPressed: () {
+                        setState(() {
+                          _gameCenterDirCtl.text = gcSuspect;
+                          cfg.gameCenterDownloadDir = gcSuspect;
+                        });
+                        _persist();
+                      },
+                      child: Text('改为 $gcSuspect',
+                          style: const TextStyle(fontSize: 10.5)),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          _gameCenterDirCtl.text = '';
+                          cfg.gameCenterDownloadDir = '';
+                        });
+                        _persist();
+                      },
+                      child: const Text('清空跟随默认',
+                          style: TextStyle(fontSize: 10.5)),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
         _pathRow(
           _resourceDirCtl,
           '资源获取下载根目录',

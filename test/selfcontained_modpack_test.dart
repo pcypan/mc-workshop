@@ -530,4 +530,44 @@ void main() {
       expect(installRootProblem('   '), isNotNull);
     });
   });
+
+  group('包根清单 merge 写与存档来源标记', () {
+    PackRequirement req(String v) => PackRequirement(
+          name: '测试包',
+          mcVersion: v,
+          loader: 'forge',
+          loaderVersion: '47.4.0',
+          bundled: false,
+        );
+
+    test('writePackRequirement 不覆盖 savesImportedFrom（merge 写）', () {
+      final pack = [tmp.path, 'pack'].join(sep);
+      Directory(pack).createSync(recursive: true);
+      writePackRequirement(pack, req('1.20.1'));
+      markSavesImportedFrom(pack, r'D:\MC\.minecraft');
+      // 重装：再次写清单，来源标记应保留。
+      writePackRequirement(pack, req('1.20.1'));
+      expect(readSavesImportedFrom(pack), r'D:\MC\.minecraft');
+      final m = jsonDecode(File([pack, kPackRequirementFile].join(sep)).readAsStringSync()) as Map;
+      expect(m['mcVersion'], '1.20.1');
+      expect(m['name'], '测试包');
+    });
+
+    test('标记读取往返；空/损坏来源返回 null', () {
+      final pack = [tmp.path, 'pack2'].join(sep);
+      Directory(pack).createSync(recursive: true);
+      expect(readSavesImportedFrom(pack), isNull);
+      final someRoot = [tmp.path, 'game', '.minecraft'].join(sep);
+      markSavesImportedFrom(pack, '  $someRoot  ');
+      expect(readSavesImportedFrom(pack), someRoot);
+      // 空白来源不写。
+      final file = File([pack, kPackRequirementFile].join(sep));
+      file.writeAsStringSync('{}');
+      expect(markSavesImportedFrom(pack, '   '), isNull);
+      expect(readSavesImportedFrom(pack), isNull);
+      // 损坏 json 返回 null 不抛。
+      file.writeAsStringSync('{bad json');
+      expect(readSavesImportedFrom(pack), isNull);
+    });
+  });
 }

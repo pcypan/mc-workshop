@@ -33,9 +33,9 @@ MC 风格主题、5 套强调色、30+ 通用组件；后 4 个是从大 UI 文�
 `failure_queue_tab.dart`、`log_tab.dart`、`stats_tab.dart`、`dashboard_tab.dart`。
 产品主要交互面，每个 Tab 对应一类汉化/管理作业。
 
-### 4. 下载与游戏中心 UI（8）
+### 4. 下载与游戏中心 UI（7）
 `download_center_panel.dart`、`download_tab.dart`、`vanilla_download_tab.dart`、
-`game_library_panel.dart`、`multiplayer_panel.dart`、`launcher_panels.dart`、
+`multiplayer_panel.dart`、`launcher_panels.dart`、
 `launcher_tab.dart`、`task_center_panel.dart`。
 
 ### 5. 对话框 UI（5）

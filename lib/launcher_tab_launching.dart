@@ -77,8 +77,10 @@ extension _LauncherLaunching on LauncherTabState {
 
     final mode = widget.cfg.lanAddressMode;
     if (mode == 'lan') {
-      widget.onWarn('未收到房主 LAN 广播，当前为「仅 LAN」模式，不会伪造；'
-          '请确认与房主同网段，或把地址方案切到「自动」');
+      widget.onWarn(
+        '未收到房主 LAN 广播，当前为「仅 LAN」模式，不会伪造；'
+        '请确认与房主同网段，或把地址方案切到「自动」',
+      );
       await dropUnusedForward();
       return;
     }
@@ -102,9 +104,11 @@ extension _LauncherLaunching on LauncherTabState {
     try {
       final localPort = await announcer.start();
       _lanAnnouncer = announcer;
-      widget.onLog(viaEasyTier
-          ? 'LAN 广播已启用：EasyTier 映射本机 $localPort → 房主 $address'
-          : 'LAN 广播代理已启动：本机 $localPort → 房主 $address');
+      widget.onLog(
+        viaEasyTier
+            ? 'LAN 广播已启用：EasyTier 映射本机 $localPort → 房主 $address'
+            : 'LAN 广播代理已启动：本机 $localPort → 房主 $address',
+      );
       widget.onLog('多人列表点「MC汉化启动器 · 房主世界」加入');
     } catch (e) {
       widget.onWarn('LAN 广播代理启动失败：$e');
@@ -119,7 +123,8 @@ extension _LauncherLaunching on LauncherTabState {
   /// 纯优化动作：失败只记日志，绝不影响启动。
   void _pruneStaleNatives(String versionId, {required String keepTag}) {
     try {
-      final dir = '${_store.minecraftDir}${Platform.pathSeparator}'
+      final dir =
+          '${_store.minecraftDir}${Platform.pathSeparator}'
           'versions${Platform.pathSeparator}$versionId';
       final removed = pruneStaleNatives(dir, keepTag: keepTag);
       if (removed.isNotEmpty) {
@@ -135,8 +140,7 @@ extension _LauncherLaunching on LauncherTabState {
     if (inst == null) {
       widget.onWarn('还没有可启动的实例，先去「原版游戏」装一个版本');
       if (_store.pendingJoinViaLan) {
-        LanSessionNotice.instance
-            .report('联机失败：还没有可启动的实例，请先装一个游戏版本');
+        LanSessionNotice.instance.report('联机失败：还没有可启动的实例，请先装一个游戏版本');
       }
       widget.onNavigate?.call(11);
       return;
@@ -192,15 +196,18 @@ extension _LauncherLaunching on LauncherTabState {
 
       // PCL 同款 Java 兼容性预检：32 位 JVM 无法用满大内存、Java 版本
       // 明显高于游戏要求时容易出 NoSuchMethodError，只提示不阻断。
-      final memMb = _store.overrides[inst.id]?.maxMemoryMb ?? _store.maxMemoryMb;
+      final memMb =
+          _store.peekOverride(inst.id, root: inst.gameRoot)?.maxMemoryMb ??
+          _store.maxMemoryMb;
       if (java.arch.toLowerCase() == 'x86' && memMb > 1024) {
         widget.onWarn(
           '当前选中的是 32 位 Java（${java.label}），却分配了 $memMb MB 内存。'
           '32 位 JVM 通常最多只能用到约 1.2GB，建议换 64 位 Java 或把内存调到 1024MB 以下。',
         );
       }
-      final wantJava =
-          inst.javaMajor > 0 ? inst.javaMajor : recommendedJavaMajor(inst.mcVersion);
+      final wantJava = inst.javaMajor > 0
+          ? inst.javaMajor
+          : recommendedJavaMajor(inst.mcVersion);
       if (java.major > wantJava + 1) {
         widget.onWarn(
           'Java ${java.major} 明显高于 Minecraft ${inst.mcVersion} 需要的 Java $wantJava，'
@@ -209,12 +216,17 @@ extension _LauncherLaunching on LauncherTabState {
       }
 
       // PCL 同款「启动前执行命令」：可全局配置，也可按实例覆盖。
-      final preCommand = _store.preLaunchCommandFor(inst.id);
+      final preCommand = _store.preLaunchCommandFor(
+        inst.id,
+        root: inst.gameRoot,
+      );
       if (preCommand.trim().isNotEmpty) {
-        final wait = _store.preLaunchWaitFor(inst.id);
+        final wait = _store.preLaunchWaitFor(inst.id, root: inst.gameRoot);
         setState(() => _prepMsg = '执行启动前命令…');
-        final run = Process.run('cmd', ['/c', preCommand],
-            workingDirectory: _store.minecraftDir);
+        final run = Process.run('cmd', [
+          '/c',
+          preCommand,
+        ], workingDirectory: _store.minecraftDir);
         if (wait) {
           final r = await run;
           if (r.exitCode != 0) {
@@ -223,11 +235,15 @@ extension _LauncherLaunching on LauncherTabState {
           }
           widget.onLog('启动前命令完成');
         } else {
-          unawaited(run.then((r) {
-            if (r.exitCode != 0) {
-              widget.onWarn('启动前命令失败（未等待）：${r.stderr}');
-            }
-          }).catchError((e) => widget.onWarn('启动前命令失败：$e')));
+          unawaited(
+            run
+                .then((r) {
+                  if (r.exitCode != 0) {
+                    widget.onWarn('启动前命令失败（未等待）：${r.stderr}');
+                  }
+                })
+                .catchError((e) => widget.onWarn('启动前命令失败：$e')),
+          );
         }
       }
 
@@ -246,7 +262,11 @@ extension _LauncherLaunching on LauncherTabState {
         }
         if (result.choice == _LoaderMissingChoice.install &&
             result.suggestion != null) {
-          final ok = await _installSuggestedLoader(inst, java, result.suggestion!);
+          final ok = await _installSuggestedLoader(
+            inst,
+            java,
+            result.suggestion!,
+          );
           if (!ok) return;
           // 装完已自动切换到新版本；等 finally 清掉 _preparing 后重新走启动。
           restartLaunch = true;
@@ -257,7 +277,7 @@ extension _LauncherLaunching on LauncherTabState {
 
       setState(() => _prepMsg = '构建启动命令…');
       // 版本隔离决定 game_directory：隔离时游戏读写版本目录（PCL 同款）。
-      final isolation = _store.isolationFor(inst.id);
+      final isolation = _store.isolationFor(inst.id, root: inst.gameRoot);
       final gameDir = gameDirectoryFor(inst.gameRoot, inst, isolation);
 
       // 离线皮肤准备：按角色性别决定生效皮肤（男 Steve / 女 Alex）。
@@ -290,8 +310,7 @@ extension _LauncherLaunching on LauncherTabState {
       final useMsaAuth = msaSession != null && msaSession.isValid;
       final skinLib = SkinLibrary.shared(widget.cfg.dataDir);
       await skinLib.load();
-      final gender =
-          CharacterGenderX.fromWire(_store.characterGender);
+      final gender = CharacterGenderX.fromWire(_store.characterGender);
       final effectiveSkin = resolveEffectiveSkin(
         gender,
         skinLib.current,
@@ -310,7 +329,8 @@ extension _LauncherLaunching on LauncherTabState {
       // LAN 发现联机必须纯离线、不注入 agent：agent 会由 ProfileKeyFilter
       // 塞 1 字节假签名 AA==，被原版 LAN 服务端拒绝（Invalid signature for
       // profile public key）。跳过皮肤注入，用默认 Steve/Alex 进服。
-      final skinWouldInject = gender == CharacterGender.female ||
+      final skinWouldInject =
+          gender == CharacterGender.female ||
           skinLib.current != null ||
           hasCape;
       // 正版账号不需要任何皮肤 agent：皮肤和披风由 Mojang 按 uuid 下发；
@@ -344,9 +364,11 @@ extension _LauncherLaunching on LauncherTabState {
           if (hasCape) {
             try {
               final shown = ensureCapeModelPartEnabled(gameDir);
-              widget.onLog(shown
-                  ? '已确保游戏内披风显示开启（options.txt modelPart_cape=true）'
-                  : '未能自动开启游戏内披风显示，请在游戏内“选项 → 皮肤自定义”打开披风');
+              widget.onLog(
+                shown
+                    ? '已确保游戏内披风显示开启（options.txt modelPart_cape=true）'
+                    : '未能自动开启游戏内披风显示，请在游戏内“选项 → 皮肤自定义”打开披风',
+              );
             } catch (e) {
               widget.onWarn('自动开启游戏内披风显示失败（不影响启动）：$e');
             }
@@ -360,7 +382,9 @@ extension _LauncherLaunching on LauncherTabState {
               widget.onWarn('关闭 Epic Fight 化妆品披风失败（不影响启动）：$e');
             }
           }
-          skinJarPath = await ensureAuthlibJar('${widget.cfg.dataDir}${Platform.pathSeparator}authlib');
+          skinJarPath = await ensureAuthlibJar(
+            '${widget.cfg.dataDir}${Platform.pathSeparator}authlib',
+          );
           _skinServer = LocalYggdrasilServer(
             username: _store.username,
             library: skinLib,
@@ -368,12 +392,12 @@ extension _LauncherLaunching on LauncherTabState {
             effectiveSkin: effectiveSkin,
           );
           skinApiRoot = await _skinServer!.start();
-          final capeNote = hasCape
-              ? '，披风已随皮肤下发（64×32）'
-              : '，该皮肤无披风';
-          widget.onLog(effectiveSkin.isDefault
-              ? '离线皮肤已就绪：${effectiveSkin.displayName}（角色性别 ${gender.label}）$capeNote'
-              : '离线皮肤已就绪：${effectiveSkin.displayName}$capeNote');
+          final capeNote = hasCape ? '，披风已随皮肤下发（64×32）' : '，该皮肤无披风';
+          widget.onLog(
+            effectiveSkin.isDefault
+                ? '离线皮肤已就绪：${effectiveSkin.displayName}（角色性别 ${gender.label}）$capeNote'
+                : '离线皮肤已就绪：${effectiveSkin.displayName}$capeNote',
+          );
         } catch (e) {
           // 皮肤准备失败不能拦住启动：降级为无皮肤启动并明确告知。
           skinJarPath = '';
@@ -391,10 +415,17 @@ extension _LauncherLaunching on LauncherTabState {
       // 注意：根因「游戏目录选错导致补到空壳目录」已在 _bootstrap 修复，
       // 正常不会误报；这里只是兜底提示。
       var plan = buildLaunchPlan(
-        _store.toSettings(inst.id, java.path, gameDirectory: gameDir, rootDir: inst.gameRoot, javaMajor: java.major,
-            skinJarPath: skinJarPath, skinApiRoot: skinApiRoot,
-            launcherVersion: kAppVersionShort,
-            msaSession: msaSession),
+        _store.toSettings(
+          inst.id,
+          java.path,
+          gameDirectory: gameDir,
+          rootDir: inst.gameRoot,
+          javaMajor: java.major,
+          skinJarPath: skinJarPath,
+          skinApiRoot: skinApiRoot,
+          launcherVersion: kAppVersionShort,
+          msaSession: msaSession,
+        ),
       );
       if (plan.missingFiles.isNotEmpty) {
         final choice = await _confirmFilesMissing(
@@ -420,10 +451,17 @@ extension _LauncherLaunching on LauncherTabState {
               .map((e) => '${e.label}: ${e.error}')
               .toList();
           plan = buildLaunchPlan(
-            _store.toSettings(inst.id, java.path, gameDirectory: gameDir, rootDir: inst.gameRoot, javaMajor: java.major,
-                skinJarPath: skinJarPath, skinApiRoot: skinApiRoot,
-                launcherVersion: kAppVersionShort,
-                msaSession: msaSession),
+            _store.toSettings(
+              inst.id,
+              java.path,
+              gameDirectory: gameDir,
+              rootDir: inst.gameRoot,
+              javaMajor: java.major,
+              skinJarPath: skinJarPath,
+              skinApiRoot: skinApiRoot,
+              launcherVersion: kAppVersionShort,
+              msaSession: msaSession,
+            ),
           );
           if (plan.missingFiles.isNotEmpty) {
             // 补不全也照常启动，只把真实原因作为警告记录，绝不阻断。
@@ -497,8 +535,7 @@ extension _LauncherLaunching on LauncherTabState {
         // 从联机页发起的那一局崩了，用户在联机页看不到启动页的日志，
         // 只会觉得「联机还是连不上」。把原因顶到联机页。
         if (_store.pendingJoinViaLan) {
-          LanSessionNotice.instance
-              .report('游戏启动后崩溃：${diag.headline}');
+          LanSessionNotice.instance.report('游戏启动后崩溃：${diag.headline}');
         }
       } else {
         widget.onLog('游戏正常退出（${result.duration.inSeconds} 秒）');
@@ -548,7 +585,7 @@ extension _LauncherLaunching on LauncherTabState {
         widget.onWarn('没有可用的 Java $_requiredJava，无法多开');
         return;
       }
-      final isolation = _store.isolationFor(inst.id);
+      final isolation = _store.isolationFor(inst.id, root: inst.gameRoot);
       final gameDir = gameDirectoryFor(inst.gameRoot, inst, isolation);
       final sessionId = _sessions.nextId(inst.id);
       final tag = sessionId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
@@ -573,8 +610,10 @@ extension _LauncherLaunching on LauncherTabState {
         ),
       );
       if (plan.missingFiles.isNotEmpty) {
-        widget.onWarn('该实例有 ${plan.missingFiles.length} 个文件缺失，多开可能失败；'
-            '建议先用主启动流程补全依赖');
+        widget.onWarn(
+          '该实例有 ${plan.missingFiles.length} 个文件缺失，多开可能失败；'
+          '建议先用主启动流程补全依赖',
+        );
       }
       _pruneStaleNatives(inst.id, keepTag: tag);
       _sessions.launch(
@@ -624,7 +663,7 @@ extension _LauncherLaunching on LauncherTabState {
     final dir = modsDirFor(
       _store.minecraftDir,
       inst,
-      isolation: _store.isolationFor(inst.id),
+      isolation: _store.isolationFor(inst.id, root: inst.gameRoot),
     );
     try {
       final result = await FilePicker.platform.pickFiles(
@@ -661,9 +700,10 @@ extension _LauncherLaunching on LauncherTabState {
   /// 扫描当前实例的 mods 目录，收集每个已启用 mod 的加载器线索。
   Future<List<ModLoaderHint>> _loaderHintsFor(InstanceInfo inst) async {
     final dir = modsDirFor(
-        _store.minecraftDir, inst,
-        isolation: _store.isolationFor(inst.id),
-      );
+      _store.minecraftDir,
+      inst,
+      isolation: _store.isolationFor(inst.id, root: inst.gameRoot),
+    );
     if (!Directory(dir).existsSync()) return const [];
     try {
       final mods = await loadModsInIsolate(dir);
@@ -742,7 +782,8 @@ extension _LauncherLaunching on LauncherTabState {
           }
         }
         if (version.isEmpty) {
-          version = await resolveLoaderVersion(suggestion.kind, inst.mcVersion) ?? '';
+          version =
+              await resolveLoaderVersion(suggestion.kind, inst.mcVersion) ?? '';
         }
         if (version.isEmpty) {
           tracker.fail('未找到适配 Minecraft ${inst.mcVersion} 的版本');
@@ -768,15 +809,17 @@ extension _LauncherLaunching on LauncherTabState {
       await selectVersion(newId);
       widget.onLog('已安装 ${suggestion.label} 加载器：$newId，并切换到该版本');
       final oldModsDir = modsDirFor(
-        root, inst,
-        isolation: _store.isolationFor(inst.id),
+        root,
+        inst,
+        isolation: _store.isolationFor(inst.id, root: inst.gameRoot),
       );
       final newInst = _instances.where((e) => e.id == newId).firstOrNull;
       final newModsDir = newInst == null
           ? ''
           : modsDirFor(
-              root, newInst,
-              isolation: _store.isolationFor(newId),
+              root,
+              newInst,
+              isolation: _store.isolationFor(newId, root: newInst.gameRoot),
             );
       if (newModsDir.isNotEmpty && newModsDir != oldModsDir) {
         widget.onWarn(
@@ -807,8 +850,7 @@ extension _LauncherLaunching on LauncherTabState {
     final r = await showDialog<_LoaderMissingResult>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('启动前体检：mod 不会生效',
-            style: TextStyle(fontSize: 15)),
+        title: const Text('启动前体检：mod 不会生效', style: TextStyle(fontSize: 15)),
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
@@ -824,7 +866,10 @@ extension _LauncherLaunching on LauncherTabState {
                   const SizedBox(height: 14),
                   const Text(
                     '检测到 mod 需要的加载器：',
-                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                   const SizedBox(height: 8),
                   for (final s in suggestions.take(3)) ...[
@@ -838,10 +883,7 @@ extension _LauncherLaunching on LauncherTabState {
                       child: FilledButton.icon(
                         onPressed: () => Navigator.pop(
                           ctx,
-                          _LoaderMissingResult(
-                            _LoaderMissingChoice.install,
-                            s,
-                          ),
+                          _LoaderMissingResult(_LoaderMissingChoice.install, s),
                         ),
                         icon: const Icon(Icons.download_outlined, size: 15),
                         label: Text('一键安装 ${s.label}'),
@@ -860,8 +902,10 @@ extension _LauncherLaunching on LauncherTabState {
         ),
         actions: [
           TextButton(
-            onPressed: () =>
-                Navigator.pop(ctx, const _LoaderMissingResult(_LoaderMissingChoice.cancel)),
+            onPressed: () => Navigator.pop(
+              ctx,
+              const _LoaderMissingResult(_LoaderMissingChoice.cancel),
+            ),
             child: const Text('取消'),
           ),
           TextButton(
@@ -893,8 +937,7 @@ extension _LauncherLaunching on LauncherTabState {
     final r = await showDialog<_FilesMissingChoice>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('启动前体检：部分文件未找到',
-            style: TextStyle(fontSize: 15)),
+        title: const Text('启动前体检：部分文件未找到', style: TextStyle(fontSize: 15)),
         content: SizedBox(
           width: double.maxFinite,
           child: SingleChildScrollView(
@@ -933,8 +976,10 @@ extension _LauncherLaunching on LauncherTabState {
                     ),
                   ),
                 if (missing.length > 8)
-                  Text('· …另有 ${missing.length - 8} 个',
-                      style: const TextStyle(fontSize: 11.5)),
+                  Text(
+                    '· …另有 ${missing.length - 8} 个',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
                 const SizedBox(height: 12),
                 Text(
                   '检查目录：$minecraftDir',
@@ -952,8 +997,7 @@ extension _LauncherLaunching on LauncherTabState {
         ),
         actions: [
           TextButton(
-            onPressed: () =>
-                Navigator.pop(ctx, _FilesMissingChoice.cancel),
+            onPressed: () => Navigator.pop(ctx, _FilesMissingChoice.cancel),
             child: const Text('取消'),
           ),
           TextButton(
@@ -994,6 +1038,4 @@ extension _LauncherLaunching on LauncherTabState {
     );
     return r ?? false;
   }
-
-
 }

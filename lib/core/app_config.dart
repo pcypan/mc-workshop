@@ -20,7 +20,81 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.36';
+const String kAppVersionShort = '1.7.39';
+
+/// 启动时路径归一化的结果（两步各自的改动条数）。
+class PathNormalizeResult {
+  final int relocated;
+  final int dropped;
+  const PathNormalizeResult(this.relocated, this.dropped);
+  bool get changed => relocated > 0 || dropped > 0;
+}
+
+/// 旧空目录清理结果：被删的目录和原因日志。
+class EmptyDirCleanupResult {
+  final List<String> removed;
+  final List<String> logs;
+  const EmptyDirCleanupResult({
+    this.removed = const [],
+    this.logs = const [],
+  });
+  bool get changed => removed.isNotEmpty;
+}
+
+/// 清理「已知旧空壳目录」。
+///
+/// 白名单式——只处理 [candidates] 里明确列出的旧路径，不递归删任意空目录。
+/// 一个候选只有同时满足才删：
+/// 1. 目录存在；
+/// 2. 递归后 0 个文件（允许嵌套空子目录，一并删除）；
+/// 3. [referencedPaths] 里没有任何路径等于它或位于它之下（无配置引用）。
+///
+/// 任一候选不满足就静默跳过，不抛异常。纯 Dart，便于单测。
+EmptyDirCleanupResult cleanEmptyLegacyDirs(
+  Iterable<String> candidates,
+  Iterable<String> referencedPaths,
+) {
+  final removed = <String>[];
+  final logs = <String>[];
+  final refs = referencedPaths.map((p) => p.trim().replaceAll('\\', '/')).where((p) => p.isNotEmpty).toList();
+  for (final raw in candidates) {
+    final dirPath = raw.trim();
+    if (dirPath.isEmpty) continue;
+    final dir = Directory(dirPath);
+    if (!dir.existsSync()) continue;
+    // 2. 递归计数：只要有任一文件就不碰。
+    var hasFile = false;
+    try {
+      for (final ent in dir.listSync(recursive: true, followLinks: false)) {
+        if (ent is File) {
+          hasFile = true;
+          break;
+        }
+      }
+    } catch (_) {
+      // 枚举失败（权限/占用）→ 保守跳过，不删。
+      continue;
+    }
+    if (hasFile) continue;
+    // 3. 无配置引用：没有引用等于该目录或以它为前缀。
+    final norm = dirPath.replaceAll('\\', '/');
+    final referenced = refs.any((r) {
+      final rLower = r.toLowerCase();
+      final nLower = norm.toLowerCase();
+      return rLower == nLower ||
+          rLower.startsWith('$nLower/');
+    });
+    if (referenced) continue;
+    try {
+      dir.deleteSync(recursive: true);
+      removed.add(dirPath);
+      logs.add('已清理旧空目录：$dirPath（无文件、无配置引用）');
+    } catch (_) {
+      // 删除失败（占用/权限）静默跳过，不影响启动。
+    }
+  }
+  return EmptyDirCleanupResult(removed: removed, logs: logs);
+}
 
 class AppConfig {
   final String dataDir;
@@ -417,6 +491,81 @@ class AppConfig {
     return defaultMinecraftRoot(null);
   }
 
+  /// 探测 gameCenterDownloadDir 是否疑似误填（按设计应指向游戏根）。
+  ///
+  /// 依次看三条证据，命中即可给出建议值（纯探测，是否改由用户决定）：
+  /// 1. 值本身穿过 `.minecraft`（`D:\MC\.minecraft\saves`）→ 截到 `.minecraft`；
+  /// 2. 值下面就有 `.minecraft` 子目录（`D:\MC` → `D:\MC\.minecraft`）；
+  /// 3. 安装目录下的默认游戏根（`<安装根>\.minecraft`）。
+  ///
+  /// 1、2 都是跨盘安全的：程序装 C:、游戏放 D: 时也能命中。旧实现先做
+  /// 「建议值必须同盘」的提前返回，跨盘直接放弃——于是最典型的
+  /// 「C 盘装程序 / D 盘放游戏、值填成 D:\MC」永远得不到提示（漏检）。
+  /// 第 3 条仍然限定同盘：跨盘把游戏数据搬到程序盘只会更糟。
+  static String? gameCenterDirSuspect(
+    String current, [
+    String? installDir,
+  ]) {
+    final t = current.trim();
+    if (t.isEmpty) return null;
+    final sep = Platform.pathSeparator;
+
+    // 1) 值穿过了 .minecraft：截到该段为止。分隔符归一后再找，索引长度不变。
+    final norm = t.replaceAll('/', '\\').toLowerCase();
+    final hit = norm.indexOf('\\.minecraft\\');
+    if (hit > 0) {
+      final root = t.substring(0, hit + '\\.minecraft'.length);
+      if (_hasGameData(root)) return root;
+    }
+
+    // 已经指向某个游戏根（以 .minecraft 结尾）就不打扰。
+    final tail = t.split(sep).where((s) => s.isNotEmpty).toList();
+    if (tail.isNotEmpty && tail.last.toLowerCase() == '.minecraft') {
+      return null;
+    }
+
+    // 2) 值下面就有 .minecraft 子目录：跨盘也成立，是最常见的一种误填。
+    final nested = '$t$sep.minecraft';
+    if (Directory(nested).existsSync() && _hasGameData(nested)) {
+      return nested;
+    }
+
+    // 3) 兜底：安装目录下的默认游戏根，仍限定同盘，避免把游戏数据搬盘。
+    final installRoot = defaultMinecraftRoot(installDir);
+    if (installRoot.isEmpty) return null;
+    if (!Directory(installRoot).existsSync()) return null;
+    final curDrive = _driveOf(t);
+    final sugDrive = _driveOf(installRoot);
+    if (curDrive.isNotEmpty &&
+        sugDrive.isNotEmpty &&
+        curDrive.toLowerCase() != sugDrive.toLowerCase()) {
+      return null;
+    }
+    return installRoot;
+  }
+
+  /// 目录里是否真有游戏数据（`versions` 或 `launcher_profiles.json`）。
+  ///
+  /// 只靠「叫 .minecraft」不够：随便一个空目录也可能叫这名字，建议过去
+  /// 等于把用户从错的地方骗到另一个空的地方。
+  static bool _hasGameData(String dir) {
+    try {
+      if (Directory('$dir${Platform.pathSeparator}versions').existsSync()) {
+        return true;
+      }
+      return File(
+        '$dir${Platform.pathSeparator}launcher_profiles.json',
+      ).existsSync();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String _driveOf(String path) {
+    final m = RegExp(r'^[A-Za-z]:').firstMatch(path.trim());
+    return m?.group(0) ?? '';
+  }
+
   /// 不读配置字段的资源下载默认根（`<安装目录>/downloads`）。
   static String resourceDownloadDefault([String? installDir]) =>
       _defaultUnderInstall('downloads', installDir);
@@ -543,6 +692,18 @@ class AppConfig {
 
   /// 旧品牌安装根目录名（改名前用过）：配置里物化的绝对路径可能还指着它们。
   static const List<String> legacyBrandTokens = ['MC 模组工坊', 'MC 模组汉化器'];
+
+  /// 把两套搬迁收成一个调用点：先搬旧安装根的绝对路径，再清空物化默认值。
+  ///
+  /// 顺序有依赖——relocate 把旧根路径改成当前根后，drop 才能认出
+  /// 「其实等于当前默认值」并清空；反过来先 drop 会漏掉这批。
+  /// 旧的 [relocateLegacyRootPaths] / [dropMaterializedDefaults] 保留为
+  /// 薄包装，测试无需大改。
+  PathNormalizeResult normalizeInstallPaths({String? installDir, String? gameDir}) {
+    final relocated = relocateLegacyRootPaths(installDir);
+    final dropped = dropMaterializedDefaults(installDir: installDir, gameDir: gameDir);
+    return PathNormalizeResult(relocated, dropped);
+  }
 
   /// 把「旧安装根下的绝对路径」整体搬到当前安装根。
   ///
@@ -848,7 +1009,12 @@ class AppConfig {
         cfg.centerLoader = _str(data, 'centerLoader');
         cfg.centerSort = _str(data, 'centerSort', 'relevance');
         cfg.modpackDownloadDir = _str(data, 'modpackDownloadDir');
-        cfg.gameCenterDownloadDir = _str(data, 'gameCenterDownloadDir');
+        // 新键 gameRootOverride 优先；没有则回落旧键 gameCenterDownloadDir，
+        // 保证重命名过渡期两种配置都能读。
+        final gcOverride = _str(data, 'gameRootOverride');
+        cfg.gameCenterDownloadDir = gcOverride.isNotEmpty
+            ? gcOverride
+            : _str(data, 'gameCenterDownloadDir');
         cfg.resourceDownloadDir = _str(data, 'resourceDownloadDir');
         cfg.modpackInstallDir = _str(data, 'modpackInstallDir');
         cfg.glossarySort = _str(data, 'glossarySort', 'enAsc');
@@ -965,6 +1131,8 @@ class AppConfig {
         'centerSort': centerSort,
         'modpackDownloadDir': modpackDownloadDir,
         'gameCenterDownloadDir': gameCenterDownloadDir,
+        // 双写新键：新版只读新键/旧键兼容，旧版降级仍能读旧键，避免丢设置。
+        'gameRootOverride': gameCenterDownloadDir,
         'resourceDownloadDir': resourceDownloadDir,
         'modpackInstallDir': modpackInstallDir,
         'glossarySort': glossarySort,

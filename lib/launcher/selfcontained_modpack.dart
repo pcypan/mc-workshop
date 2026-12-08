@@ -663,21 +663,68 @@ bool sameLoaderVersion(String have, String want) {
   return h.endsWith('-$w') || h.startsWith('$w-') || h.contains('-$w-');
 }
 
+/// 读包根 json 的现有键值（宽松解析，损坏/不存在都当空），用于 merge 写，
+/// 避免重装时把 savesImportedFrom 等扩展字段冲掉。
+Map<String, dynamic> _readPackMeta(File file) {
+  final m = <String, dynamic>{};
+  if (!file.existsSync()) return m;
+  try {
+    final old = jsonDecode(file.readAsStringSync());
+    if (old is Map) m.addAll(old.map((k, v) => MapEntry('$k', v)));
+  } catch (_) {}
+  return m;
+}
+
+void _writePackMeta(File file, Map<String, dynamic> meta) {
+  file.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(meta));
+}
+
 /// 把整合包清单里的加载器要求写到包根，供启动时的「补装加载器」按清单
 /// 装对的版本，而不是去取该 MC 版本的最新 Forge。
+///
+/// merge 写：只覆盖本函数负责的 4 个字段，保留 savesImportedFrom 等其它键。
 String? writePackRequirement(String root, PackRequirement req) {
   if (req.mcVersion.isEmpty) return null;
   final file = File('$root${Platform.pathSeparator}$kPackRequirementFile');
   try {
-    file.writeAsStringSync(
-      const JsonEncoder.withIndent('  ').convert({
-        'name': req.name,
-        'mcVersion': req.mcVersion,
-        'loader': _normalizeLoader(req.loader),
-        'loaderVersion': req.loaderVersion,
-      }),
-    );
+    final meta = _readPackMeta(file);
+    meta['name'] = req.name;
+    meta['mcVersion'] = req.mcVersion;
+    meta['loader'] = _normalizeLoader(req.loader);
+    meta['loaderVersion'] = req.loaderVersion;
+    _writePackMeta(file, meta);
     return file.path;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 在包根清单里记下存档来源（安装后自动/手动搬入时调用）。
+///
+/// 供以后判断「这份存档从哪搬来」，避免重装重复复制。merge 写，
+/// 不覆盖 name / mcVersion / loader 等既有字段。
+String? markSavesImportedFrom(String root, String sourceGameRoot) {
+  final src = sourceGameRoot.trim();
+  if (src.isEmpty) return null;
+  final file = File('$root${Platform.pathSeparator}$kPackRequirementFile');
+  try {
+    final meta = _readPackMeta(file);
+    meta['savesImportedFrom'] = src;
+    _writePackMeta(file, meta);
+    return file.path;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 读包根清单里记下的存档来源；没有 / 损坏返回 null。
+String? readSavesImportedFrom(String root) {
+  final file = File('$root${Platform.pathSeparator}$kPackRequirementFile');
+  if (!file.existsSync()) return null;
+  try {
+    final m = jsonDecode(file.readAsStringSync()) as Map;
+    final s = '${m['savesImportedFrom'] ?? ''}'.trim();
+    return s.isEmpty ? null : s;
   } catch (_) {
     return null;
   }

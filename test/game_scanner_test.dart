@@ -450,4 +450,92 @@ void main() {
       expect(out.map((x) => x.id).toList(), ['bad', '1.20.1-forge']);
     });
   });
+
+  group('collapsePackInstances（一个整合包只显示一行）', () {
+    // root 指向一个临时包根，displayFolder 作为 packLabel；用真目录才能
+    // 测到 packDisplayNameForRoot 读清单 name 的行为。
+    late Directory base;
+
+    setUp(() {
+      base = _tmp('collapse');
+    });
+
+    GameScanEntry packEntry(
+      String id, {
+      required String root,
+      required String pack,
+      String loader = 'vanilla',
+      bool launchable = true,
+      int mods = 0,
+      bool hidden = false,
+    }) =>
+        GameScanEntry(
+          key: '$root|$id',
+          root: root,
+          id: id,
+          displayName: id,
+          displayFolder: pack,
+          mcVersion: '1.20.1',
+          loader: loader,
+          modsCount: mods,
+          launchable: launchable,
+          hidden: hidden,
+        );
+
+    test('同包多版本折叠成一行，有加载器的优先', () {
+      final root = base.path;
+      final out = collapsePackInstances([
+        packEntry('1.20.1', root: root, pack: 'P'),
+        packEntry('1.20.1-forge', root: root, pack: 'P', loader: 'Forge'),
+      ]);
+      expect(out.length, 1);
+      expect(out.first.id, '1.20.1-forge');
+    });
+
+    test('全是原版时取可启动 / 模组多的那个', () {
+      final root = base.path;
+      final out = collapsePackInstances([
+        packEntry('broken', root: root, pack: 'P', launchable: false, mods: 10),
+        packEntry('good', root: root, pack: 'P', launchable: true, mods: 2),
+      ]);
+      expect(out.length, 1);
+      expect(out.first.id, 'good');
+    });
+
+    test('隐藏项不当代表，除非包里只有它', () {
+      final root = base.path;
+      final out = collapsePackInstances([
+        packEntry('hidden', root: root, pack: 'P', hidden: true, loader: 'Forge'),
+        packEntry('shown', root: root, pack: 'P', loader: 'vanilla'),
+      ]);
+      expect(out.first.id, 'shown');
+      final only = collapsePackInstances([
+        packEntry('hidden', root: root, pack: 'P', hidden: true),
+      ]);
+      expect(only.first.id, 'hidden');
+    });
+
+    test('标题按整合清单 name 显示，不是内部 id', () {
+      final root = base.path;
+      File('$root${Platform.pathSeparator}.mcworkshop-pack.json')
+          .writeAsStringSync('{"name":"我的整合包","mcVersion":"1.20.1"}');
+      final out = collapsePackInstances([
+        packEntry('1.20.1', root: root, pack: '文件夹名'),
+        packEntry('1.20.1-forge', root: root, pack: '文件夹名', loader: 'Forge'),
+      ]);
+      expect(out.length, 1);
+      expect(out.first.title, '我的整合包');
+    });
+
+    test('包外独立版本原样保留，不与包内条目合并', () {
+      final root = base.path;
+      final out = collapsePackInstances([
+        packEntry('1.21.1', root: 'r2', pack: ''),
+        packEntry('1.20.1', root: root, pack: 'P'),
+        packEntry('1.20.1-forge', root: root, pack: 'P', loader: 'Forge'),
+        packEntry('1.19.2', root: 'r3', pack: ''),
+      ]);
+      expect(out.map((x) => x.id).toList(), ['1.21.1', '1.19.2', '1.20.1-forge']);
+    });
+  });
 }
