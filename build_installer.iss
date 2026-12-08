@@ -271,9 +271,11 @@ begin
     if not DirExists(MarkerDir) then
       ForceDirectories(MarkerDir);
     MarkerPath := MarkerDir + '\build_info.json';
+    // 启动自检只比对 app 字段与 exe 版本；builtAt 由打包脚本写入精确时间，
+    // 这里不调 GetDateTimeString（不同 Inno 版本签名不一致，曾触发 Type Mismatch）。
     Payload := '{' + #13#10 +
       '  "app": "{#MyAppVersion}",' + #13#10 +
-      '  "builtAt": "' + GetDateTimeString('yyyy-mm-dd', '', '') + 'T00:00:00+08:00",' + #13#10 +
+      '  "builtAt": "",' + #13#10 +
       '  "channel": "release"' + #13#10 +
       '}';
     SaveStringToFile(MarkerPath, Payload, False);
