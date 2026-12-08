@@ -18,6 +18,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/builtin_glossary.dart';
 import 'package:mc_localizer_flutter/core/cfpa_builtin_glossary.dart';
 import 'package:mc_localizer_flutter/core/glossary.dart';
+import 'package:mc_localizer_flutter/core/i18ndict_builtin_glossary.dart';
 import 'package:mc_localizer_flutter/core/mc1710_builtin_glossary.dart';
 import 'package:mc_localizer_flutter/core/mixed_lang.dart';
 import 'package:mc_localizer_flutter/core/placeholders.dart';
@@ -238,6 +239,7 @@ void main() {
         ...builtinGlossary,
         ...cfpaBuiltinGlossary,
         ...mc1710BuiltinGlossary,
+        ...i18ndictBuiltinGlossary,
       };
       expect(kBuiltinEffectiveGlossaryCount, merged.length);
     });

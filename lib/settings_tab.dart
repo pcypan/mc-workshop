@@ -1393,6 +1393,7 @@ class _SettingsTabState extends State<SettingsTab> {
                   '当前词库：基础内置 ${glossaryCounts.baseBuiltin} · '
                   'CFPA ${glossaryCounts.cfpaBuiltin} · '
                   '1.7.10 ${glossaryCounts.mc1710Builtin} · '
+                  'i18n ${glossaryCounts.i18ndictBuiltin} · '
                   '合并去重 ${glossaryCounts.mergedBuiltin} · '
                   '我的 ${glossaryCounts.user} · '
                   '生效 ${glossaryCounts.effective} 条',
@@ -2675,6 +2676,18 @@ class _SettingsTabState extends State<SettingsTab> {
           value: widget.cfg.mergeBack,
           onChanged: (v) {
             setState(() => widget.cfg.mergeBack = v);
+            _persist();
+          },
+        ),
+        SwitchListTile(
+          key: const Key('settings_use_online_dict'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('在线标准译文'),
+          subtitle: const Text('汉化时先查社区标准词典（dict.vmct.top，CC BY-NC-SA 4.0），'
+              '命中直接用标准译文省 token；离线/失败自动降级'),
+          value: widget.cfg.useOnlineDict,
+          onChanged: (v) {
+            setState(() => widget.cfg.useOnlineDict = v);
             _persist();
           },
         ),

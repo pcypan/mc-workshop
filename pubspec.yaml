@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.7.40+1
+version: 1.7.41+1
 
 environment:
   sdk: ^3.13.7
@@ -78,6 +78,8 @@ flutter:
     - assets/cfpa_builtin_glossary.json
     # MC1.7.10 老整合包简中补全词库（64,189 条，CC BY-NC-SA 4.0，来源 M3MEMonster）。
     - assets/mc1710_builtin_glossary.json
+    # i18n-dict 社区标准词库（265,991 条，CC BY-NC-SA 4.0，来源 VM汉化组）。
+    - assets/i18ndict_builtin_glossary.json
     - assets/builtin_skins/
     # 离线皮肤：内置 authlib-injector jar，纯离线首次启动也能生效，无需联网下载。
     - assets/authlib-injector-1.2.8.jar

@@ -8,6 +8,7 @@ import 'glossary.dart';
 import 'glossary_audit.dart';
 import 'jar_utils.dart';
 import 'lang_parser.dart';
+import 'online_dict.dart';
 import 'openai_translate.dart';
 import 'placeholders.dart';
 
@@ -57,6 +58,7 @@ Future<LocalizeResult> localizeSingleJar(
   Set<GlossaryTermType>? termTypes,
   JarBackupMode backupMode = JarBackupMode.copyDisabled,
   bool inPlace = false,
+  bool useOnlineDict = true,
 }) async {
   final prep = prepareLocalization(
     jarPath,
@@ -64,10 +66,25 @@ Future<LocalizeResult> localizeSingleJar(
     useFuzzy: useFuzzy,
     termTypes: termTypes,
   );
-  final (tr, warnings1) = await backend(prep.remaining);
+  // 在线标准译文：本地词库未命中的 remaining 先查一次社区标准词典，
+  // 命中（含中文的标准译文）直接当预填结果，不再消耗 LLM token。
+  // 网络失败 / 超时 / 无结果时 queryStandardTranslations 返回空表，
+  // 静默降级到 backend —— 绝不影响汉化主流程。
+  var remaining = prep.remaining;
+  final prefilled = <String, String>{...prep.prefilled};
+  if (useOnlineDict && remaining.isNotEmpty) {
+    final std = await queryStandardTranslations(remaining);
+    if (std.isNotEmpty) {
+      remaining = Map<String, String>.from(remaining)..removeWhere(
+        (k, _) => std.containsKey(k),
+      );
+      prefilled.addAll(std);
+    }
+  }
+  final (tr, warnings1) = await backend(remaining);
   final merged = <String, String>{
     ...prep.baseTranslations,
-    ...prep.prefilled,
+    ...prefilled,
     ...tr,
   };
   return packLocalization(

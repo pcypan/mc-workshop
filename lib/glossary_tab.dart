@@ -1215,6 +1215,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
           child: Text(
             '词库：生效 $_effectiveCount 条（基础 ${counts.baseBuiltin} + '
             'CFPA ${counts.cfpaBuiltin} + 1.7.10 ${counts.mc1710Builtin} + '
+            'i18n ${counts.i18ndictBuiltin} + '
             '我的 ${counts.user}）'
             '${counts.ignored > 0 ? ' · 已忽略 ${counts.ignored} 条' : ''}',
             maxLines: 1,
@@ -1273,7 +1274,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
     return McPanel(
       key: const Key('glossary_source_panel'),
       title: '词库来源与合规',
-      note: '基础 → CFPA → 1.7.10 → 我的（优先级递增）',
+      note: '基础 → CFPA → 1.7.10 → i18n → 我的（优先级递增）',
       icon: Icons.info_outline,
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
       child: Wrap(
@@ -1283,6 +1284,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
           McT('基础内置 ${counts.baseBuiltin} 条'),
           McT('CFPA 内置 ${counts.cfpaBuiltin} 条'),
           McT('1.7.10 补全 ${counts.mc1710Builtin} 条'),
+          McT('i18n 补全 ${counts.i18ndictBuiltin} 条'),
           McT('合并去重 ${counts.mergedBuiltin} 条'),
           McT('我的词库 ${counts.user} 条', bold: true),
           McT('已忽略 ${counts.ignored} 条'),

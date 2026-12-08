@@ -60,6 +60,7 @@ void main() {
       },
       glossary: const {'Test Mod': '测试模组'},
       useFuzzy: true,
+      useOnlineDict: false, // e2e 测试不依赖在线词典，保证确定性
       outDir: tmp.path,
     );
     expect(result.outPath, endsWith('_zh_cn.jar'));
@@ -154,6 +155,7 @@ void main() {
         }
         return (tr, <String>[]);
       },
+      useOnlineDict: false, // 不依赖在线词典，保证菜单键留在未翻译清单
       outDir: tmp.path,
     );
     expect(result.untranslated, isNotEmpty);

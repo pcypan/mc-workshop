@@ -6,6 +6,7 @@ library;
 
 import 'builtin_glossary.dart';
 import 'cfpa_builtin_glossary.dart';
+import 'i18ndict_builtin_glossary.dart';
 import 'mc1710_builtin_glossary.dart';
 import 'mixed_lang.dart';
 import 'placeholders.dart' show formatSpecs;
@@ -169,6 +170,7 @@ int _keyRank(String key) {
   if (builtinGlossary.containsKey(key)) return 0;
   if (cfpaBuiltinGlossary.containsKey(key)) return 0;
   if (mc1710BuiltinGlossary.containsKey(key)) return 0;
+  if (i18ndictBuiltinGlossary.containsKey(key)) return 0;
   final c = canonicalTermKey(key);
   if (c.isNotEmpty && c[0].toUpperCase() == c[0] && c[0].toLowerCase() != c[0]) {
     return 1;

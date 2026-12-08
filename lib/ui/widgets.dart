@@ -161,7 +161,14 @@ class McPanel extends StatelessWidget {
               ),
               if (note != null) ...[
                 const Spacer(),
-                Text(note!, style: TextStyle(fontSize: 11.5, color: c.muted)),
+                Flexible(
+                  child: Text(
+                    note!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: c.muted),
+                  ),
+                ),
               ],
             ],
           ),

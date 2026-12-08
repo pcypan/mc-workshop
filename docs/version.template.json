@@ -1,9 +1,9 @@
 {
-  "version": "1.7.40",
+  "version": "1.7.41",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.40：内置 MC1.7.10 老整合包简中补全词库。① 从 M3MEMonster/MC1.7.10-Localization（CC BY-NC-SA 4.0）提取 64,189 条老版本模组词条，只补 CFPA 没有的 key，不覆盖现有翻译；② 合并优先级：基础内置 → CFPA 标准词库 → 1.7.10 补全 → 我的词库；③ 词库数据已清洗，汉化任务书 / 手册 / 脚本 / 插件时输出安全，不会因词条弄坏游戏文件。全量 2478 项测试通过。",
-  "sha256": "8ae52de4c8a23c9d33e5a7b7cb678d8ea9141916b9784b615d1ab0be279434e9",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.40/MCWorkshop_Setup_v1.7.40.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.40/MCWorkshop_Setup_v1.7.40.exe"
+  "notes": "v1.7.41：内置 i18n-dict 社区标准词库并接入在线标准译文。① 从 VM汉化组 i18n-Dict-Extender（CC BY-NC-SA 4.0）提取 265,291 条热门模组开发者直译词条，只补基础内置 / CFPA / 1.7.10 都没有的 key；② 合并优先级：基础内置 → CFPA 标准词库 → 1.7.10 补全 → i18n-dict → 我的词库，合并后内置词库共 429,890 条；③ 在线标准译文：汉化时先查模组翻译参考词典（dict.vmct.top），命中社区标准译文则优先采用，未命中才走 LLM，设置页可关；④ 数据已清洗，汉化输出安全。全量 2487 项测试通过。",
+  "sha256": "7cc812c09c630d55b31b446fa7913d75f041e3ddbea4774748e4a2b36fb4b2cb",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.41/MCWorkshop_Setup_v1.7.41.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.41/MCWorkshop_Setup_v1.7.41.exe"
 }

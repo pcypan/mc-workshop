@@ -9,7 +9,9 @@ const String kCommunityCredits =
     '词条来自 CFPAOrg/Minecraft-Mod-Language-Package，采用 CC BY-NC-SA 4.0 协议，'
     '按相同方式共享；本软件为免费非商业工具。鸣谢 CFPA 全体译者与贡献者。'
     '另内置 MC1.7.10 老整合包简中补全词库，词条来自 M3MEMonster/MC1.7.10-Localization'
-    '（CC BY-NC-SA 4.0），鸣谢 M3MEMonster 及该仓库全体译者。';
+    '（CC BY-NC-SA 4.0），鸣谢 M3MEMonster 及该仓库全体译者。'
+    '再内置 i18n-dict 社区标准词库，词条来自 VM-Chinese-translate-group/i18n-Dict-Extender'
+    '（CC BY-NC-SA 4.0），数据源自 CFPA 及模组官方直译，鸣谢 VM汉化组与全体译者。';
 
 const String kAppName = 'MC 汉化启动器';
 const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
@@ -41,6 +43,19 @@ class ChangeEntry {
 
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
+  ChangeEntry(
+    version: '1.7.41',
+    date: '2026-12-08',
+    notes:
+        '内置 i18n-dict 社区标准词库并接入在线标准译文。'
+        '① 从 VM汉化组 i18n-Dict-Extender（CC BY-NC-SA 4.0）提取 265,291 条'
+        '热门模组开发者直译词条（如机械动力 Create），只补 CFPA/1.7.10 没有的 key；'
+        '② 合并优先级：基础内置 → CFPA 标准词库 → 1.7.10 补全 → i18n-dict → 我的词库；'
+        '③ 词库数据已清洗（无控制字符、无残留占位符、key 空白归一），'
+        '汉化输出安全，不会因词条弄坏游戏文件；'
+        '④ 在线标准译文：汉化时命中模组翻译参考词典（dict.vmct.top）的标准译文'
+        '优先使用，未命中才走 LLM，译文更贴近社区规范。',
+  ),
   ChangeEntry(
     version: '1.7.40',
     date: '2026-12-08',

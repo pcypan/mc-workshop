@@ -450,6 +450,7 @@ extension _LauncherMods on LauncherTabState {
         mergeBackToGlossary: widget.cfg.mergeBack,
         backupMode: widget.cfg.jarBackupMode,
         inPlace: true,
+        useOnlineDict: widget.cfg.useOnlineDict,
       );
       if (result.mergedGlossary != null) {
         final added = widget.cfg.mergeBackGlossary(result.mergedGlossary!);

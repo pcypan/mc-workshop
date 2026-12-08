@@ -20,7 +20,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.7.40';
+const String kAppVersionShort = '1.7.41';
 
 /// 启动时路径归一化的结果（两步各自的改动条数）。
 class PathNormalizeResult {
@@ -108,6 +108,9 @@ class AppConfig {
   bool useFuzzy = true;
   bool useCache = true;
   bool mergeBack = true;
+  // 汉化时先查在线社区标准译文（dict.vmct.top，CC BY-NC-SA 4.0），
+  // 命中直接用标准译文省 LLM token，未命中/离线/失败自动降级到本地+LLM。
+  bool useOnlineDict = true;
   // 模糊替换参与的词条类型：all / phrase / word（默认 all，与历史行为一致）
   String fuzzyTermMode = 'all';
   bool localizeBackToOriginal = false;
@@ -927,6 +930,7 @@ class AppConfig {
         cfg.useFuzzy = _bool(data, 'useFuzzy', true);
         cfg.useCache = _bool(data, 'useCache', true);
         cfg.mergeBack = _bool(data, 'mergeBack', true);
+        cfg.useOnlineDict = _bool(data, 'useOnlineDict', true);
         cfg.fuzzyTermMode = _str(data, 'fuzzyTermMode', 'all');
         cfg.localizeBackToOriginal = _bool(data, 'localizeBackToOriginal');
         cfg.backupMode = _str(data, 'backupMode', 'copy');
@@ -1088,6 +1092,7 @@ class AppConfig {
         'useFuzzy': useFuzzy,
         'useCache': useCache,
         'mergeBack': mergeBack,
+        'useOnlineDict': useOnlineDict,
         'fuzzyTermMode': fuzzyTermMode,
         'localizeBackToOriginal': localizeBackToOriginal,
         'backupMode': backupMode,
