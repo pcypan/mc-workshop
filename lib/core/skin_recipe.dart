@@ -500,6 +500,8 @@ class SkinRecipe {
     this.legs = const RecipeLegs(),
     this.outer = const RecipeOuter(),
     this.cape = const RecipeCape(),
+    this.shading = 'flat',
+    this.noise = 0.0,
   });
 
   final String name;
@@ -514,6 +516,18 @@ class SkinRecipe {
 
   /// 披风（独立 64×32 PNG）；缺省关闭，保证旧配方完全兼容。
   final RecipeCape cape;
+
+  /// 着色模式。
+  ///
+  /// - `flat`（默认）：每个材质一个纯色平涂——历史行为，像素输出与旧版一致；
+  /// - `ramp`：每个材质派生 5 阶明暗色阶，按面的朝向导光，并叠加噪声与描边。
+  ///
+  /// 实测对比：flat 生成的皮肤只有 8–12 种颜色，真实手绘皮肤有 124–672 种，
+  /// 这是「层次不够分明」的根因。ramp 模式就是补这块差距。
+  final String shading;
+
+  /// 噪声幅度（0..0.2）。仅 `shading: ramp` 时生效，0 表示不加噪声。
+  final double noise;
 
   /// 取色名对应的 Color；'none' 或未知返回 null（表示不画该零件）。
   Color? color(String name) {
@@ -564,6 +578,8 @@ class SkinRecipe {
       legs: RecipeLegs.fromJson(section('legs')),
       outer: RecipeOuter.fromJson(section('outer')),
       cape: RecipeCape.fromJson(section('cape')),
+      shading: _parseShading(json['shading']),
+      noise: _parseNoise(json['noise']),
     );
   }
 
@@ -576,7 +592,29 @@ class SkinRecipe {
         'legs': legs.toJson(),
         'outer': outer.toJson(),
         'cape': cape.toJson(),
+        'shading': shading,
+        'noise': noise,
       };
+}
+
+/// 解析着色模式：只接受 ramp，其余（含缺失）一律走 flat 以兼容旧配方。
+String _parseShading(Object? v) {
+  if (v is! String) return 'flat';
+  return v.trim().toLowerCase() == 'ramp' ? 'ramp' : 'flat';
+}
+
+/// 解析噪声幅度：缺失/非法归 0，上限 0.2 防止把皮肤洗成噪点。
+double _parseNoise(Object? v) {
+  double raw;
+  if (v is num) {
+    raw = v.toDouble();
+  } else if (v is String) {
+    raw = double.tryParse(v.trim()) ?? 0;
+  } else {
+    return 0;
+  }
+  if (raw.isNaN || raw <= 0) return 0;
+  return raw > 0.2 ? 0.2 : raw;
 }
 
 /// 从文本模型可能带 ```json 包裹的输出里提取第一个 JSON 对象并解析。

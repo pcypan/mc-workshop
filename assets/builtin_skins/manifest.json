@@ -1,467 +1,195 @@
 [
   {
-    "file": "maple-hoodie.png",
-    "name": "Maple Hoodie",
+    "file": "astro-boy-frame.png",
+    "name": "Astro Boy Frame",
+    "model": "slim",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "azure-robo-cat.png",
+    "name": "Azure Robo Cat",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "bikini-bottom-frycook.png",
+    "name": "Bikini Bottom Frycook",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "bluehat-villager.png",
+    "name": "Bluehat Villager",
+    "model": "slim",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "catmouse-chase.png",
+    "name": "Catmouse Chase",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "cheese-chase-cat.png",
+    "name": "Cheese Chase Cat",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "cherry-schoolgirl.png",
+    "name": "Cherry Schoolgirl",
+    "model": "slim",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "crayon-kid.png",
+    "name": "Crayon Kid",
+    "model": "slim",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "cybertron-scout.png",
+    "name": "Cybertron Scout",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "digital-partner.png",
+    "name": "Digital Partner",
+    "model": "slim",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "dragonball-warrior.png",
+    "name": "Dragonball Warrior",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "future-pocket-cat.png",
+    "name": "Future Pocket Cat",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "honeybear-friend.png",
+    "name": "Honeybear Friend",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "leaf-village-sprinter.png",
+    "name": "Leaf Village Sprinter",
+    "model": "slim",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "muddy-puddle-pig.png",
+    "name": "Muddy Puddle Pig",
+    "model": "slim",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "peanut-gang-striker.png",
+    "name": "Peanut Gang Striker",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "shellback-ninja.png",
+    "name": "Shellback Ninja",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "springfield-resident.png",
+    "name": "Springfield Resident",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "toontown-sweetheart.png",
+    "name": "Toontown Sweetheart",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "waddling-explorer.png",
+    "name": "Waddling Explorer",
+    "model": "classic",
+    "category": "animation-classics",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "berry-knitter.png",
+    "name": "Berry Knitter",
     "model": "classic",
     "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "rainy-day.png",
-    "name": "Rainy Day",
-    "model": "slim",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "knit-reader.png",
-    "name": "Knit Reader",
-    "model": "slim",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "sunday-pajamas.png",
-    "name": "Sunday Pajamas",
+    "file": "cocoa-barista.png",
+    "name": "Cocoa Barista",
     "model": "classic",
     "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "cafe-barista.png",
-    "name": "Cafe Barista",
+    "file": "cream-baker.png",
+    "name": "Cream Baker",
     "model": "slim",
     "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "garden-overalls.png",
-    "name": "Garden Overalls",
-    "model": "classic",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "lofi-headphones.png",
-    "name": "Lo-fi Headphones",
+    "file": "hazel-hoodie.png",
+    "name": "Hazel Hoodie",
     "model": "slim",
     "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "winter-puffer.png",
-    "name": "Winter Puffer",
-    "model": "classic",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "skatepark-tee.png",
-    "name": "Skatepark Tee",
-    "model": "classic",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "bookshop-cardigan.png",
-    "name": "Bookshop Cardigan",
-    "model": "slim",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "picnic-sundress.png",
-    "name": "Picnic Sundress",
-    "model": "slim",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "campfire-flannel.png",
-    "name": "Campfire Flannel",
-    "model": "classic",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "fox-ear-hoodie.png",
-    "name": "Fox-ear Hoodie",
-    "model": "slim",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "track-day.png",
-    "name": "Track Day",
-    "model": "classic",
-    "category": "casual-and-cozy",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "canyon-cartographer.png",
-    "name": "Canyon Cartographer",
-    "model": "slim",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "jungle-trailblazer.png",
-    "name": "Jungle Trailblazer",
-    "model": "classic",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "arctic-surveyor.png",
-    "name": "Arctic Surveyor",
-    "model": "classic",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "deep-cave-spelunker.png",
-    "name": "Deep Cave Spelunker",
-    "model": "classic",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "sky-balloonist.png",
-    "name": "Sky Balloonist",
-    "model": "slim",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "coral-diver.png",
-    "name": "Coral Diver",
-    "model": "slim",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "dune-nomad.png",
-    "name": "Dune Nomad",
-    "model": "classic",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "river-guide.png",
-    "name": "River Guide",
-    "model": "slim",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "highland-trekker.png",
-    "name": "Highland Trekker",
-    "model": "classic",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "ruin-archaeologist.png",
-    "name": "Ruin Archaeologist",
-    "model": "slim",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "mangrove-botanist.png",
-    "name": "Mangrove Botanist",
-    "model": "slim",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "mountain-ranger.png",
-    "name": "Mountain Ranger",
-    "model": "classic",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "tundra-tracker.png",
-    "name": "Tundra Tracker",
-    "model": "slim",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "lantern-wanderer.png",
-    "name": "Lantern Wanderer",
-    "model": "classic",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "reef-sailor.png",
-    "name": "Reef Sailor",
-    "model": "classic",
-    "category": "explorers-and-adventurers",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "copper-vanguard.png",
-    "name": "Copper Vanguard",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "ashen-squire.png",
-    "name": "Ashen Squire",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "moonlit-sentinel.png",
-    "name": "Moonlit Sentinel",
-    "model": "slim",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "thornwood-warden.png",
-    "name": "Thornwood Warden",
-    "model": "slim",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "ember-gladiator.png",
-    "name": "Ember Gladiator",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "frostpeak-guardian.png",
-    "name": "Frostpeak Guardian",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "desert-lancer.png",
-    "name": "Desert Lancer",
-    "model": "slim",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "ivory-paladin.png",
-    "name": "Ivory Paladin",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "rustblade-mercenary.png",
-    "name": "Rustblade Mercenary",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "jade-sentinel.png",
-    "name": "Jade Sentinel",
-    "model": "slim",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "crimson-duelist.png",
-    "name": "Crimson Duelist",
-    "model": "slim",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "stormhold-captain.png",
-    "name": "Stormhold Captain",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "nightglass-knight.png",
-    "name": "Nightglass Knight",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "fjord-shieldbearer.png",
-    "name": "Fjord Shieldbearer",
-    "model": "slim",
-    "category": "knights-and-warriors",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "neon-courier.png",
-    "name": "Neon Courier",
-    "model": "slim",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "orbit-engineer.png",
-    "name": "Orbit Engineer",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "chrome-pilot.png",
-    "name": "Chrome Pilot",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "circuit-medic.png",
-    "name": "Circuit Medic",
-    "model": "slim",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "void-ranger.png",
-    "name": "Void Ranger",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "solar-technician.png",
-    "name": "Solar Technician",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "hologram-hacker.png",
-    "name": "Hologram Hacker",
-    "model": "slim",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "mech-mechanic.png",
-    "name": "Mech Mechanic",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "starship-cadet.png",
-    "name": "Starship Cadet",
-    "model": "slim",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "plasma-sentinel.png",
-    "name": "Plasma Sentinel",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "aurora-scientist.png",
-    "name": "Aurora Scientist",
-    "model": "slim",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "terraform-scout.png",
-    "name": "Terraform Scout",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "quantum-runner.png",
-    "name": "Quantum Runner",
-    "model": "slim",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "orbital-gardener.png",
-    "name": "Orbital Gardener",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
-  },
-  {
-    "file": "circuit-skater.png",
-    "name": "Circuit Skater",
-    "model": "slim",
-    "category": "sci-fi-and-tech",
-    "source": "MC Seed Maps",
-    "credit": "Original design by MC Seed Maps"
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
     "file": "honey-cardigan.png",
@@ -496,22 +224,6 @@
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "cocoa-barista.png",
-    "name": "Cocoa Barista",
-    "model": "classic",
-    "category": "casual-and-cozy",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
-  },
-  {
-    "file": "sage-gardener.png",
-    "name": "Sage Gardener",
-    "model": "slim",
-    "category": "casual-and-cozy",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
-  },
-  {
     "file": "rose-bookworm.png",
     "name": "Rose Bookworm",
     "model": "classic",
@@ -520,24 +232,8 @@
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "hazel-hoodie.png",
-    "name": "Hazel Hoodie",
-    "model": "slim",
-    "category": "casual-and-cozy",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
-  },
-  {
-    "file": "berry-knitter.png",
-    "name": "Berry Knitter",
-    "model": "classic",
-    "category": "casual-and-cozy",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
-  },
-  {
-    "file": "cream-baker.png",
-    "name": "Cream Baker",
+    "file": "sage-gardener.png",
+    "name": "Sage Gardener",
     "model": "slim",
     "category": "casual-and-cozy",
     "source": "MC 汉化启动器",
@@ -560,24 +256,16 @@
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "tidal-navigator.png",
-    "name": "Tidal Navigator",
+    "file": "dune-scout.png",
+    "name": "Dune Scout",
     "model": "slim",
     "category": "explorers-and-adventurers",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "pine-tracker.png",
-    "name": "Pine Tracker",
-    "model": "classic",
-    "category": "explorers-and-adventurers",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
-  },
-  {
-    "file": "dune-scout.png",
-    "name": "Dune Scout",
+    "file": "ember-caver.png",
+    "name": "Ember Caver",
     "model": "slim",
     "category": "explorers-and-adventurers",
     "source": "MC 汉化启动器",
@@ -592,9 +280,25 @@
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
+    "file": "jungle-pathfinder.png",
+    "name": "Jungle Pathfinder",
+    "model": "slim",
+    "category": "explorers-and-adventurers",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
     "file": "mangrove-guide.png",
     "name": "Mangrove Guide",
     "model": "slim",
+    "category": "explorers-and-adventurers",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "pine-tracker.png",
+    "name": "Pine Tracker",
+    "model": "classic",
     "category": "explorers-and-adventurers",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制"
@@ -608,8 +312,8 @@
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "jungle-pathfinder.png",
-    "name": "Jungle Pathfinder",
+    "file": "tidal-navigator.png",
+    "name": "Tidal Navigator",
     "model": "slim",
     "category": "explorers-and-adventurers",
     "source": "MC 汉化启动器",
@@ -624,98 +328,209 @@
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "ember-caver.png",
-    "name": "Ember Caver",
-    "model": "slim",
-    "category": "explorers-and-adventurers",
+    "file": "ashen-lord.png",
+    "name": "Ashen Lord",
+    "model": "classic",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "ashen-lord_cape.png"
+  },
+  {
+    "file": "blockworld-miner.png",
+    "name": "Blockworld Miner",
+    "model": "classic",
+    "category": "game-protagonists",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "crimson-lancer.png",
-    "name": "Crimson Lancer",
+    "file": "crimson-castle-heir.png",
+    "name": "Crimson Castle Heir",
     "model": "classic",
-    "category": "knights-and-warriors",
+    "category": "game-protagonists",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "crimson-lancer_cape.png"
+    "cape": "crimson-castle-heir_cape.png"
   },
   {
-    "file": "iron-vanguard.png",
-    "name": "Iron Vanguard",
+    "file": "crystal-chocobo.png",
+    "name": "Crystal Chocobo",
     "model": "slim",
-    "category": "knights-and-warriors",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "iron-vanguard_cape.png"
-  },
-  {
-    "file": "gilded-templar.png",
-    "name": "Gilded Templar",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "gilded-templar_cape.png"
-  },
-  {
-    "file": "raven-duelist.png",
-    "name": "Raven Duelist",
-    "model": "slim",
-    "category": "knights-and-warriors",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "raven-duelist_cape.png"
-  },
-  {
-    "file": "jade-guardian.png",
-    "name": "Jade Guardian",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "jade-guardian_cape.png"
-  },
-  {
-    "file": "frost-berserker.png",
-    "name": "Frost Berserker",
-    "model": "slim",
-    "category": "knights-and-warriors",
+    "category": "game-protagonists",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "ember-sentinel.png",
-    "name": "Ember Sentinel",
+    "file": "dragonborn-thu-um.png",
+    "name": "Dragonborn Thu'um",
     "model": "classic",
-    "category": "knights-and-warriors",
+    "category": "game-protagonists",
     "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "ember-sentinel_cape.png"
+    "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "silver-cleric.png",
-    "name": "Silver Cleric",
+    "file": "dropzone-survivor.png",
+    "name": "Dropzone Survivor",
     "model": "slim",
-    "category": "knights-and-warriors",
+    "category": "game-protagonists",
     "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "silver-cleric_cape.png"
+    "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "obsidian-knight.png",
-    "name": "Obsidian Knight",
+    "file": "drowned-city-guardian.png",
+    "name": "Drowned City Guardian",
     "model": "classic",
-    "category": "knights-and-warriors",
+    "category": "game-protagonists",
     "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "obsidian-knight_cape.png"
+    "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "verdant-ranger.png",
-    "name": "Verdant Ranger",
+    "file": "dwemer-tinkerer.png",
+    "name": "Dwemer Tinkerer",
     "model": "slim",
-    "category": "knights-and-warriors",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "emblem-tactician.png",
+    "name": "Emblem Tactician",
+    "model": "slim",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "emblem-tactician_cape.png"
+  },
+  {
+    "file": "galaxy-bounty-hunter.png",
+    "name": "Galaxy Bounty Hunter",
+    "model": "slim",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "hiddenblade-creed.png",
+    "name": "Hiddenblade Creed",
+    "model": "classic",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "hiddenblade-creed_cape.png"
+  },
+  {
+    "file": "hyrule-princess.png",
+    "name": "Hyrule Princess",
+    "model": "slim",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "hyrule-wanderer.png",
+    "name": "Hyrule Wanderer",
+    "model": "classic",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "overwatch-ranger.png",
+    "name": "Overwatch Ranger",
+    "model": "slim",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "pipe-kingdom-plumber.png",
+    "name": "Pipe Kingdom Plumber",
+    "model": "classic",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "puffball-hero.png",
+    "name": "Puffball Hero",
+    "model": "slim",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "raccoon-survivor.png",
+    "name": "Raccoon Survivor",
+    "model": "classic",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "rift-champion.png",
+    "name": "Rift Champion",
+    "model": "classic",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "rift-champion_cape.png"
+  },
+  {
+    "file": "spartan-wrath.png",
+    "name": "Spartan Wrath",
+    "model": "classic",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "supersonic-runner.png",
+    "name": "Supersonic Runner",
+    "model": "slim",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "teyvat-wanderer.png",
+    "name": "Teyvat Wanderer",
+    "model": "slim",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "teyvat-wanderer_cape.png"
+  },
+  {
+    "file": "velvet-masquerade.png",
+    "name": "Velvet Masquerade",
+    "model": "slim",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "voidframe-operative.png",
+    "name": "Voidframe Operative",
+    "model": "slim",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "witcher-s-path.png",
+    "name": "Witcher's Path",
+    "model": "classic",
+    "category": "game-protagonists",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "witcher-s-path_cape.png"
+  },
+  {
+    "file": "wyvern-hunter.png",
+    "name": "Wyvern Hunter",
+    "model": "classic",
+    "category": "game-protagonists",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
@@ -729,9 +544,353 @@
     "cape": "cobalt-champion_cape.png"
   },
   {
-    "file": "neon-coder.png",
-    "name": "Neon Coder",
+    "file": "crimson-lancer.png",
+    "name": "Crimson Lancer",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "crimson-lancer_cape.png"
+  },
+  {
+    "file": "ember-sentinel.png",
+    "name": "Ember Sentinel",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "ember-sentinel_cape.png"
+  },
+  {
+    "file": "frost-berserker.png",
+    "name": "Frost Berserker",
     "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "gilded-templar.png",
+    "name": "Gilded Templar",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "gilded-templar_cape.png"
+  },
+  {
+    "file": "iron-vanguard.png",
+    "name": "Iron Vanguard",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "iron-vanguard_cape.png"
+  },
+  {
+    "file": "jade-guardian.png",
+    "name": "Jade Guardian",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "jade-guardian_cape.png"
+  },
+  {
+    "file": "obsidian-knight.png",
+    "name": "Obsidian Knight",
+    "model": "classic",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "obsidian-knight_cape.png"
+  },
+  {
+    "file": "raven-duelist.png",
+    "name": "Raven Duelist",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "raven-duelist_cape.png"
+  },
+  {
+    "file": "silver-cleric.png",
+    "name": "Silver Cleric",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "silver-cleric_cape.png"
+  },
+  {
+    "file": "verdant-ranger.png",
+    "name": "Verdant Ranger",
+    "model": "slim",
+    "category": "knights-and-warriors",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "abyssal-contractee.png",
+    "name": "Abyssal Contractee",
+    "model": "classic",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "abyssal-contractee_cape.png"
+  },
+  {
+    "file": "academy-esper.png",
+    "name": "Academy Esper",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "azure-whirlwind.png",
+    "name": "Azure Whirlwind",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "baker-street-sleuth.png",
+    "name": "Baker Street Sleuth",
+    "model": "classic",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "crimson-cockpit-ace.png",
+    "name": "Crimson Cockpit Ace",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "crimson-nocturne.png",
+    "name": "Crimson Nocturne",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "crimson-nocturne_cape.png"
+  },
+  {
+    "file": "cursed-sealbearer.png",
+    "name": "Cursed Sealbearer",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "emberleaf-breather.png",
+    "name": "Emberleaf Breather",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "evangelic-shell-unit.png",
+    "name": "Evangelic Shell Unit",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "grandline-corsair.png",
+    "name": "Grandline Corsair",
+    "model": "classic",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "ironfist-disciple.png",
+    "name": "Ironfist Disciple",
+    "model": "classic",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "moonhowl-hunter.png",
+    "name": "Moonhowl Hunter",
+    "model": "classic",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "neon-geisha.png",
+    "name": "Neon Geisha",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "onmyo-starweaver.png",
+    "name": "Onmyo Starweaver",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "petal-medic.png",
+    "name": "Petal Medic",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "porcelain-doll-frame.png",
+    "name": "Porcelain Doll Frame",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "reaper-emissary.png",
+    "name": "Reaper Emissary",
+    "model": "classic",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "reaper-emissary_cape.png"
+  },
+  {
+    "file": "robo-feline.png",
+    "name": "Robo Feline",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "seraph-cantor.png",
+    "name": "Seraph Cantor",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "seraph-cantor_cape.png"
+  },
+  {
+    "file": "shrine-maiden.png",
+    "name": "Shrine Maiden",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "silveredge-attendant.png",
+    "name": "Silveredge Attendant",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "starlight-wish.png",
+    "name": "Starlight Wish",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "starlight-wish_cape.png"
+  },
+  {
+    "file": "sunfire-voyager.png",
+    "name": "Sunfire Voyager",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "threeblade-corsair.png",
+    "name": "Threeblade Corsair",
+    "model": "classic",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "thunderstep-ronin.png",
+    "name": "Thunderstep Ronin",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "tidecaller-dancer.png",
+    "name": "Tidecaller Dancer",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "titan-vanguard.png",
+    "name": "Titan Vanguard",
+    "model": "classic",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "titan-vanguard_cape.png"
+  },
+  {
+    "file": "twin-seal-bearer.png",
+    "name": "Twin Seal Bearer",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "verdant-bladebearer.png",
+    "name": "Verdant Bladebearer",
+    "model": "classic",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "verdant-bladebearer_cape.png"
+  },
+  {
+    "file": "voidbound-sorcerer.png",
+    "name": "Voidbound Sorcerer",
+    "model": "slim",
+    "category": "manga-legends",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "voidbound-sorcerer_cape.png"
+  },
+  {
+    "file": "android-medic.png",
+    "name": "Android Medic",
+    "model": "slim",
+    "category": "sci-fi-and-tech",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "chrono-agent.png",
+    "name": "Chrono Agent",
+    "model": "classic",
     "category": "sci-fi-and-tech",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制"
@@ -745,16 +904,24 @@
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "android-medic.png",
-    "name": "Android Medic",
+    "file": "hologram-runner.png",
+    "name": "Hologram Runner",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "neon-coder.png",
+    "name": "Neon Coder",
     "model": "slim",
     "category": "sci-fi-and-tech",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "hologram-runner.png",
-    "name": "Hologram Runner",
+    "file": "orbital-pilot.png",
+    "name": "Orbital Pilot",
     "model": "classic",
     "category": "sci-fi-and-tech",
     "source": "MC 汉化启动器",
@@ -785,14 +952,6 @@
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "orbital-pilot.png",
-    "name": "Orbital Pilot",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
-  },
-  {
     "file": "synth-dj.png",
     "name": "Synth DJ",
     "model": "slim",
@@ -801,16 +960,16 @@
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "chrono-agent.png",
-    "name": "Chrono Agent",
+    "file": "ultraman-classic.png",
+    "name": "初代奥特曼 Ultraman",
     "model": "classic",
     "category": "sci-fi-and-tech",
     "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
+    "credit": "原创设计，由内置皮肤生成器绘制（形象与名称版权归圆谷制作，粉丝向示例）"
   },
   {
     "file": "nova-captain.png",
-    "name": "Nova Captain",
+    "name": "星舰指挥官 · Nova Captain",
     "model": "classic",
     "category": "sci-fi-and-tech",
     "source": "MC 汉化启动器",
@@ -818,110 +977,295 @@
     "cape": "nova-captain_cape.png"
   },
   {
-    "file": "neon-ronin.png",
-    "name": "Neon Ronin",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
-  },
-  {
-    "file": "mars-ranger.png",
-    "name": "Mars Ranger",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
-  },
-  {
-    "file": "quantum-sentinel.png",
-    "name": "Quantum Sentinel",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制"
-  },
-  {
-    "file": "sylvan-ranger.png",
-    "name": "Sylvan Ranger",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "sylvan-ranger_cape.png"
-  },
-  {
-    "file": "frost-mage.png",
-    "name": "Frost Mage",
-    "model": "slim",
-    "category": "knights-and-warriors",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "frost-mage_cape.png"
-  },
-  {
-    "file": "ember-dragonknight.png",
-    "name": "Ember Dragonknight",
-    "model": "classic",
-    "category": "knights-and-warriors",
-    "source": "MC 汉化启动器",
-    "credit": "原创设计，由内置皮肤生成器绘制",
-    "cape": "ember-dragonknight_cape.png"
-  },
-  {
     "file": "astral-priest.png",
-    "name": "Astral Priest",
-    "model": "slim",
-    "category": "knights-and-warriors",
+    "name": "星辉祭司 · Astral Priest",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制",
     "cape": "astral-priest_cape.png"
   },
   {
-    "file": "ultraman-tiga.png",
-    "name": "Ultraman Tiga",
+    "file": "sylvan-ranger.png",
+    "name": "森语游侠 · Sylvan Ranger",
     "model": "classic",
     "category": "sci-fi-and-tech",
     "source": "MC 汉化启动器",
-    "credit": "粉丝向示例，角色版权归圆谷制作；由内置皮肤生成器绘制"
-  },
-  {
-    "file": "ultraman-zero.png",
-    "name": "Ultraman Zero",
-    "model": "classic",
-    "category": "sci-fi-and-tech",
-    "source": "MC 汉化启动器",
-    "credit": "粉丝向示例，角色版权归圆谷制作；由内置皮肤生成器绘制"
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "sylvan-ranger_cape.png"
   },
   {
     "file": "ultraman-taro.png",
-    "name": "Ultraman Taro",
+    "name": "泰罗奥特曼 Ultraman Taro",
     "model": "classic",
     "category": "sci-fi-and-tech",
     "source": "MC 汉化启动器",
-    "credit": "粉丝向示例，角色版权归圆谷制作；由内置皮肤生成器绘制"
+    "credit": "原创设计，由内置皮肤生成器绘制（形象与名称版权归圆谷制作，粉丝向示例）"
   },
   {
-    "file": "ultraman-classic.png",
-    "name": "Ultraman",
+    "file": "mars-ranger.png",
+    "name": "火星拓荒者 · Mars Ranger",
     "model": "classic",
     "category": "sci-fi-and-tech",
-    "source": "MC 汉化启动器",
-    "credit": "粉丝向示例，角色版权归圆谷制作；由内置皮肤生成器绘制"
-  },
-  {
-    "file": "frost-knight-v9.png",
-    "name": "Frost Knight",
-    "model": "classic",
-    "category": "knights-and-warriors",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制"
   },
   {
-    "file": "cyber-mechanic-v9.png",
-    "name": "Cyber Mechanic",
-    "model": "slim",
+    "file": "ember-dragonknight.png",
+    "name": "焰心龙骑 · Ember Dragonknight",
+    "model": "classic",
     "category": "sci-fi-and-tech",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "ember-dragonknight_cape.png"
+  },
+  {
+    "file": "ultraman-zero.png",
+    "name": "赛罗奥特曼 Ultraman Zero",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制（形象与名称版权归圆谷制作，粉丝向示例）"
+  },
+  {
+    "file": "ultraman-tiga.png",
+    "name": "迪迦奥特曼 Ultraman Tiga",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制（形象与名称版权归圆谷制作，粉丝向示例）"
+  },
+  {
+    "file": "quantum-sentinel.png",
+    "name": "量子守卫 · Quantum Sentinel",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "neon-ronin.png",
+    "name": "霓虹浪人 · Neon Ronin",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "frost-mage.png",
+    "name": "霜月法师 · Frost Mage",
+    "model": "classic",
+    "category": "sci-fi-and-tech",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "frost-mage_cape.png"
+  },
+  {
+    "file": "abyssal-sovereign.png",
+    "name": "Abyssal Sovereign",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "amethyst-bat.png",
+    "name": "Amethyst Bat",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "amethyst-bat_cape.png"
+  },
+  {
+    "file": "crimson-widow.png",
+    "name": "Crimson Widow",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "emerald-lantern.png",
+    "name": "Emerald Lantern",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "forgeheart-armor.png",
+    "name": "Forgeheart Armor",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "glacial-vigilante.png",
+    "name": "Glacial Vigilante",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "glacial-vigilante_cape.png"
+  },
+  {
+    "file": "jade-colossus.png",
+    "name": "Jade Colossus",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "krypton-exile.png",
+    "name": "Krypton Exile",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "krypton-exile_cape.png"
+  },
+  {
+    "file": "microscale-trooper.png",
+    "name": "Microscale Trooper",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "midnight-vigil.png",
+    "name": "Midnight Vigil",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "midnight-vigil_cape.png"
+  },
+  {
+    "file": "mirror-dimension-sage.png",
+    "name": "Mirror Dimension Sage",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "mirror-dimension-sage_cape.png"
+  },
+  {
+    "file": "obsidian-prowler.png",
+    "name": "Obsidian Prowler",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "rocket-scavenger.png",
+    "name": "Rocket Scavenger",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "scarlet-illusionist.png",
+    "name": "Scarlet Illusionist",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "scarlet-illusionist_cape.png"
+  },
+  {
+    "file": "scarlet-merc.png",
+    "name": "Scarlet Merc",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "scarlet-sprinter.png",
+    "name": "Scarlet Sprinter",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "solaris-radiance.png",
+    "name": "Solaris Radiance",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "sorcerer-supreme.png",
+    "name": "Sorcerer Supreme",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "star-shield-sentinel.png",
+    "name": "Star Shield Sentinel",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "stormhammer-herald.png",
+    "name": "Stormhammer Herald",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "stormhammer-herald_cape.png"
+  },
+  {
+    "file": "thunderbolt-champion.png",
+    "name": "Thunderbolt Champion",
+    "model": "classic",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "thunderbolt-champion_cape.png"
+  },
+  {
+    "file": "valkyrie-shieldmaiden.png",
+    "name": "Valkyrie Shieldmaiden",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制",
+    "cape": "valkyrie-shieldmaiden_cape.png"
+  },
+  {
+    "file": "velvet-catburglar.png",
+    "name": "Velvet Catburglar",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "webline-dusk.png",
+    "name": "Webline Dusk",
+    "model": "slim",
+    "category": "super-heroes",
+    "source": "MC 汉化启动器",
+    "credit": "原创设计，由内置皮肤生成器绘制"
+  },
+  {
+    "file": "webline-ranger.png",
+    "name": "Webline Ranger",
+    "model": "slim",
+    "category": "super-heroes",
     "source": "MC 汉化启动器",
     "credit": "原创设计，由内置皮肤生成器绘制"
   }

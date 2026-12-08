@@ -56,8 +56,19 @@ const String kRecipeGenSystem =
     '"pants":"base|accent|none","glasses":"trim|none",'
     '"glassesStyle":"round|square|visor","cuffs":"accent|none"},\n'
     '  "cape": {"enabled":true|false,"base":"accent|none",'
-    '"trim":"trim|none","emblem":"glow|none","style":"plain|border|emblem"}\n'
+    '"trim":"trim|none","emblem":"glow|none","style":"plain|border|emblem"},\n'
+    '  "shading": "ramp",\n'
+    '  "noise": 0.07\n'
     '}\n'
+    'SHADING: always set "shading":"ramp" and "noise" 0.05–0.10.\n'
+    'ramp makes the renderer derive a 5-step light/dark ramp per material and '
+    'light the six faces by orientation (top brightest, sides darkest), plus a '
+    'little material grain. This is what gives skins depth; flat output looks '
+    'like a single-color paint bucket. Use higher noise (0.08–0.10) for cloth '
+    'and fur, lower (0.04–0.06) for metal and glass.\n'
+    'Because ramp generates the shades automatically, you do NOT need to list '
+    'dark/light variants of every material yourself — one #RRGGBB per material '
+    'is enough. Still fill dark/light (they frame the outline and jaw).\n'
     'V9 PALETTE BLUEPRINT (write the palette BEFORE the parts, with 10+ keys):\n'
     'The 9 built-in keys are only the MINIMUM. Define extra role-named '
     'material shades as #RRGGBB and reuse them, never repeat raw hex in parts:\n'
@@ -236,8 +247,11 @@ const String kRecipeGenSystemLite =
     '"glasses":"trim|none","glassesStyle":"round|square|visor",'
     '"cuffs":"accent|none"},'
     '"cape":{"enabled":true|false,"base":"accent|none","trim":"trim|none",'
-    '"emblem":"glow|none","style":"plain|border|emblem"}}\n'
+    '"emblem":"glow|none","style":"plain|border|emblem"},'
+    '"shading":"ramp","noise":0.07}\n'
     'Rules:\n'
+    '- Always "shading":"ramp" (renderer derives a 5-step light/dark ramp per '
+    'material and lights faces by orientation; flat looks like paint buckets).\n'
     '- Write 10+ palette keys, not just 9: add role shades skinShade (face '
     'shadow), hair, and one per material; reference them by key everywhere.\n'
     '- Give every visible face a brow and a mouth (a face with eyes only looks '
@@ -473,6 +487,10 @@ const Map<String, dynamic> _tigaRecipe = {
     'cuffs': 'accent',
   },
   'cape': {'enabled': false},
+  // 奥特曼四款同样走色阶着色，否则全身只有 11–12 色、明度层次不足，
+  // 与其余内置皮肤的画法不一致（体检会判「颜色过少」）。
+  'shading': 'ramp',
+  'noise': 0.06,
 };
 
 /// 赛罗奥特曼：红银 + 金色头镖（horns）+ 蓝色眼睛。
@@ -552,6 +570,10 @@ const Map<String, dynamic> _zeroRecipe = {
     'cuffs': 'gold',
   },
   'cape': {'enabled': false},
+  // 奥特曼四款同样走色阶着色，否则全身只有 11–12 色、明度层次不足，
+  // 与其余内置皮肤的画法不一致（体检会判「颜色过少」）。
+  'shading': 'ramp',
+  'noise': 0.06,
 };
 
 /// 泰罗奥特曼：红银 + 金色奥特之角 + 手镯护腕。
@@ -631,6 +653,10 @@ const Map<String, dynamic> _taroRecipe = {
     'cuffs': 'accent',
   },
   'cape': {'enabled': false},
+  // 奥特曼四款同样走色阶着色，否则全身只有 11–12 色、明度层次不足，
+  // 与其余内置皮肤的画法不一致（体检会判「颜色过少」）。
+  'shading': 'ramp',
+  'noise': 0.06,
 };
 
 /// 初代奥特曼：经典红银，银色头鳍（stripe）+ 胸口蓝计时器。
@@ -710,6 +736,10 @@ const Map<String, dynamic> _ultramanRecipe = {
     'cuffs': 'accent',
   },
   'cape': {'enabled': false},
+  // 奥特曼四款同样走色阶着色，否则全身只有 11–12 色、明度层次不足，
+  // 与其余内置皮肤的画法不一致（体检会判「颜色过少」）。
+  'shading': 'ramp',
+  'noise': 0.06,
 };
 
 /// 模型把整套内层都写成同一个色时，强制补出暗部/强调色分区。

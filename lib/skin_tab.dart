@@ -1022,6 +1022,11 @@ class SkinTabState extends State<SkinTab> {
     'explorers-and-adventurers' => '探险户外',
     'knights-and-warriors' => '骑士战士',
     'sci-fi-and-tech' => '科幻科技',
+    // 知名角色演绎系列新增四类（原创设计，非任何角色复制品）
+    'manga-legends' => '日漫风格',
+    'super-heroes' => '超英风格',
+    'game-protagonists' => '游戏主角',
+    'animation-classics' => '动画经典',
     _ => cat,
   };
 

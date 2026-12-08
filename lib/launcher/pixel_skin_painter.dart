@@ -35,6 +35,14 @@ class PixelBuffer {
     _data[i + 3] = (v >> 24) & 0xFF;
   }
 
+  /// 读一个像素；越界返回 null（用于噪声/描边这类需要回读的处理）。
+  ui.Color? get(int x, int y) {
+    if (x < 0 || y < 0 || x >= size || y >= height) return null;
+    final i = (y * size + x) * 4;
+    return ui.Color.fromARGB(
+        _data[i + 3], _data[i], _data[i + 1], _data[i + 2]);
+  }
+
   /// 填一个矩形色块（硬边）。
   void fill(int x, int y, int w, int h, ui.Color color) {
     for (var row = y; row < y + h; row++) {
@@ -44,7 +52,7 @@ class PixelBuffer {
     }
   }
 
-  /// 颜色变暗（用于腿中央条纹的暗部，豆包脚本的 RED_DK）。
+/// 颜色变暗（用于腿中央条纹的暗部，豆包脚本的 RED_DK）。
   static ui.Color darken(ui.Color c, [double factor = 0.72]) {
     final v = c.toARGB32();
     final a = (v >> 24) & 0xFF;
@@ -56,6 +64,19 @@ class PixelBuffer {
           (r.round().clamp(0, 255) << 16) |
           (g.round().clamp(0, 255) << 8) |
           bl.round().clamp(0, 255),
+    );
+  }
+
+  /// 颜色变亮（按比例向白色靠近）。
+  static ui.Color lighten(ui.Color c, [double factor = 0.25]) {
+    final v = c.toARGB32();
+    final a = (v >> 24) & 0xFF;
+    int up(int ch) => (ch + (255 - ch) * factor).round().clamp(0, 255);
+    return ui.Color(
+      (a << 24) |
+          (up((v >> 16) & 0xFF) << 16) |
+          (up((v >> 8) & 0xFF) << 8) |
+          up(v & 0xFF),
     );
   }
 
@@ -77,6 +98,13 @@ class PixelBuffer {
 }
 
 /// 按配方绘制一张 64×64 皮肤 PNG。
+///
+/// 绘制分两条路径：
+/// - **色阶路径**（配方 `shading: "ramp"` 时启用）：每个材质自动派生 5 阶明暗，
+///   按面的朝向导光明度，叠加微噪声与描边，接近手绘像素画的层次；
+/// - **旧路径**（默认）：沿用单色平涂，保证历史配方像素输出完全不变。
+///
+/// 两条路径共用 UV 布局与零件逻辑，只换「怎么填一块面」这一个环节。
 Future<Uint8List> paintPixelSkin(SkinRecipe r) async {
   final b = PixelBuffer();
   final base = r.color(r.head.base) ?? const ui.Color(0xFFC8CCD4);
@@ -92,16 +120,283 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r) async {
   final armsBase = r.color(r.arms.base) ?? base;
   final legsBase = r.color(r.legs.base) ?? base;
 
+  final rampMode = r.shading == 'ramp';
+
   _drawHead(b, r, base, dark, light, trim);
   _drawBody(b, r, bodyBase, dark, light);
   _drawArms(b, r, armsBase, dark, light);
   _drawLegs(b, r, legsBase, dark, light);
   _drawOuter(b, r);
 
+  // 色阶模式下，在零件都画完之后统一加一层细节（噪声 + 材质交界描边）。
+  // 放在最后是因为它要读回已画好的像素：纹样、徽记、眼睛这些细节
+  // 不该被噪声打散，也不该被描边盖住。
+  if (rampMode) {
+    _finishRampDetail(b, r);
+  }
+
   return b.toPng();
 }
 
-/// 一个身体部位的六面展开坐标（由块起点 + 宽 w + 深 d + 高 h 推出）。
+/// 一个材质的多阶明暗色阶。
+///
+/// 为什么需要这个：实测对比发现，我们生成的皮肤只有 8–12 种颜色，而真实
+/// 手绘皮肤有 124–672 种。根因不是配色差，而是绘制时每个部位只用一个纯色
+/// 填充（`b.fill(x, y, w, h, base)`），一个材质只有 1 阶色调。
+///
+/// 手绘像素画家的做法是给每个材质准备 3–5 阶同色系色调：
+/// 暗部 → 中暗 → 主色 → 亮部 → 高光，再用「面的朝向」和「离光源远近」挑阶。
+/// 这样同一块布料在正面、侧面、顶部会呈现不同明度，体积感就出来了。
+///
+/// 色阶由主色自动派生，不需要模型输出 5 个色值——模型给一个 #RRGGBB，
+/// 我们按固定比例生成整条 ramp，既可控又不会让模型写出不协调的颜色。
+class ShadeRamp {
+  /// 从主色派生 [steps] 阶色阶，从最暗到最亮。
+  ///
+  /// 默认 5 阶：0.62 / 0.78 / 1.00 / 1.16 / 1.32（相对主色的明度系数）。
+  /// 系数刻意不对称——暗部压得更狠、亮部提得更柔，这是像素画的常见做法：
+  /// 人眼对暗部差异更敏感，拉开暗部层次比拉亮部更有效。
+  ShadeRamp(ui.Color base, {List<double>? levels})
+      : levels = levels ?? const [0.62, 0.78, 1.00, 1.16, 1.32] {
+    // 极限色（纯白 / 纯黑）没法双向伸展：纯白再 lighten 还是白（255 是上限），
+    // 纯黑再 darken 还是黑，色阶会整体塌成一色。实测 cherry-schoolgirl 的
+    // 上衣是 #FFFFFF，整块身体正面因此只剩一种颜色，体检判「几乎纯色」。
+    //
+    // 处理办法：按主色明度判断可扩展空间，不够就把色阶整体平移——
+    // 亮色只往下压、暗色只往上提，保证 5 阶之间仍有可辨差值。
+    final lum = _lumOf(base);
+    final scale = _expandableScale(lum);
+    for (final lv0 in this.levels) {
+      final lv = _remapLevel(lv0, scale, lum);
+      if (lv <= 1.0) {
+        _steps.add(PixelBuffer.darken(base, lv));
+      } else {
+        _steps.add(PixelBuffer.lighten(base, (lv - 1.0) / 1.0));
+      }
+    }
+  }
+
+  /// 返回色阶可用的「偏移方向」：
+  /// +1 表示只能往上提亮（主色很暗）、-1 表示只能往下压暗（主色很亮）、
+  /// 0 表示双向都够用。
+  static int _expandableScale(double lum) {
+    // 往上提亮需要至少 0.25 的余量，往下压暗同理。
+    final up = 1.0 - lum;
+    final down = lum;
+    if (up < 0.12) return -1;
+    if (down < 0.12) return 1;
+    return 0;
+  }
+
+  /// 把原始系数 [lv] 在受限方向上重新铺开。
+  ///
+  /// 原始区间是 0.62..1.32（跨度 0.70）。只能往下压时，改成
+  /// 0.45..1.00（整体压暗，仍保留 5 阶差）；只能往上提时改成 1.00..1.55。
+  static double _remapLevel(double lv, int scale, double lum) {
+    if (scale == 0) return lv;
+    // t = 0..1 表示在原始色阶里的位置
+    final t = ((lv - 0.62) / 0.70).clamp(0.0, 1.0);
+    if (scale < 0) return 0.45 + t * 0.55; // 0.45 .. 1.00，只压不亮
+    return 1.00 + t * 0.55; // 1.00 .. 1.55，只亮不压
+  }
+
+  /// 各阶明度系数，从最暗到最亮。
+  final List<double> levels;
+  final List<ui.Color> _steps = [];
+
+  /// 阶数。
+  int get length => _steps.length;
+
+  /// 取第 [i] 阶（自动夹在合法范围内）。
+  ui.Color step(int i) => _steps[i.clamp(0, _steps.length - 1)];
+
+  /// 最暗阶。
+  ui.Color get darkest => step(0);
+
+  /// 最亮阶。
+  ui.Color get brightest => step(length - 1);
+
+  /// 主色（中间阶）。
+  ui.Color get base => step(length ~/ 2);
+
+  /// 按「面朝向」挑阶：给 [facingLight]（0=最暗、1=最亮）映射到色阶下标。
+  ///
+  /// 六面朝向的默认光照（近似 Minecraft 实际渲染）：
+  /// 顶面 1.00（朝上最亮）· 正/背 0.72 · 左右侧 0.52 · 底面 0.25（最暗）。
+  ///
+  /// 映射刻意「拉伸」：把 0..1 用 1.15 倍放大后再夹住，让常用区间
+  /// （正面 0.72 / 侧面 0.52）能覆盖到色阶两端的更亮/更暗阶，
+  /// 否则中间阶永远用不到两端，看起来仍是「少几档」的平。
+  ui.Color forLight(double facingLight) {
+    final t = (facingLight * 1.15).clamp(0.0, 1.0);
+    return step((t * (length - 1)).round());
+  }
+}
+
+/// 六面朝向的默认光照系数（0..1，越大越亮）。
+///
+/// 取自 Minecraft 实际渲染的观感：太阳在上方，顶面最亮；
+/// 侧面受光最少所以压暗；底面几乎接不到光，最暗。
+/// 这组系数决定了同一材质在不同面上的明度差，是「层次分明」的主要来源。
+class FaceLight {
+  const FaceLight._();
+
+  static const double top = 1.00;
+  static const double front = 0.72;
+  static const double back = 0.68;
+  static const double side = 0.52;
+  static const double bottom = 0.25;
+}
+
+/// 在矩形区域填一个材质色阶，并按「面朝向 + 横向渐变」自动挑阶。
+///
+/// 相比 `b.fill(..., base)` 的纯色平涂，这里做了两件事：
+/// 1. 以 [FaceLight] 给整个面一个基础明度（侧面比正面暗，顶面最亮）；
+/// 2. 面内再做轻微横向渐变（左暗右亮，模拟圆柱侧面的受光衰减），
+///    让 8×8 或 4×12 的面也有体积感，而不是一块死板色块。
+///
+/// [gradient] 为 true 时才做横向渐变；4 像素宽的手臂/腿面做渐变容易花，
+/// 所以默认只在宽度 ≥ 6 的面开启。
+void fillShaded(
+  PixelBuffer b,
+  int x,
+  int y,
+  int w,
+  int h,
+  ShadeRamp ramp,
+  double facingLight, {
+  bool gradient = false,
+  double gradientAmount = 0.28,
+}) {
+  for (var row = 0; row < h; row++) {
+    for (var col = 0; col < w; col++) {
+      // 基础明度：整个面共用。
+      var light = facingLight;
+      if (gradient && w > 1) {
+        // 横向渐变：左边缘压暗、右边缘略提亮，模拟圆柱侧面受光衰减。
+        // t: 0（最左）→ 1（最右）。偏移幅度由 gradientAmount 控制。
+        final t = col / (w - 1);
+        // -0.5 (左) → +0.5 (右)，乘以幅度后叠加到基础明度上。
+        light = light + (t - 0.5) * gradientAmount;
+      }
+      b.set(x + col, y + row, ramp.forLight(light));
+    }
+  }
+}
+
+/// 色阶模式的收尾层：噪声 + 材质交界描边。
+///
+/// 为什么放在所有零件画完之后：
+/// - 噪声要读回已画好的像素，且只抖动不透明区域。零件层画的是轮廓与细节，
+///   先加噪声会被后续 `b.fill` 的硬边覆盖掉，等于白做；
+/// - 描边是「两个不同材质的交界」，必须等所有材质都落位才能判断哪里是交界。
+///   在零件层各画各的描边，会得到互相打架的双层黑边。
+///
+/// 描边刻意很克制：只在「明度差足够大」的交界描一道 1px 稍深的边，
+/// 而不是无脑给所有边缘描黑——像素皮肤里大面积黑边会让整体发脏。
+void _finishRampDetail(PixelBuffer b, SkinRecipe r) {
+  final amount = r.noise;
+
+  // —— 噪声 ——
+  // 分区加噪声而不是整图一次：salt 用不同值避免相邻区域抖动图案对齐。
+  if (amount > 0) {
+    const rects = <List<int>>[
+      [8, 0, 8, 8], [16, 0, 8, 8], [0, 8, 8, 8], [8, 8, 8, 8],
+      [16, 8, 8, 8], [24, 8, 8, 8], [20, 16, 8, 4], [28, 16, 8, 4],
+      [16, 20, 4, 12], [20, 20, 8, 12], [28, 20, 4, 12], [32, 20, 8, 12],
+      [40, 16, 4, 4], [44, 16, 4, 4],
+      [40, 20, 4, 12], [44, 20, 4, 12], [48, 20, 4, 12], [52, 20, 4, 12],
+      [32, 48, 4, 4], [36, 48, 4, 4],
+      [32, 52, 4, 12], [36, 52, 4, 12], [40, 52, 4, 12], [44, 52, 4, 12],
+      [0, 16, 4, 4], [4, 16, 4, 4],
+      [0, 20, 4, 12], [4, 20, 4, 12], [8, 20, 4, 12], [12, 20, 4, 12],
+      [16, 48, 4, 4], [20, 48, 4, 4],
+      [16, 52, 4, 12], [20, 52, 4, 12], [24, 52, 4, 12], [28, 52, 4, 12],
+    ];
+    for (final rect in rects) {
+      applyNoise(b, rect[0], rect[1], rect[2], rect[3],
+          amount: amount, salt: rect[0] * 7 + rect[1] * 3);
+    }
+  }
+
+  // —— 材质交界描边 ——
+  // 走 ramp 配方时阈值抬到 0.34（详见 _strokeSeams 的说明），flat 配方
+  // 维持 0.18 不变，保证历史外观不回退。
+  //
+  // 披风（paintCape）复用同一套描边，所以抽成独立函数。
+  final spans = <List<int>>[
+    [0, 8, 32, 8], // 头部整行
+    [16, 20, 24, 12], // 身体
+    [40, 20, 16, 12], // 右臂
+    [32, 52, 16, 12], // 左臂
+    [0, 20, 16, 12], // 右腿
+    [16, 52, 16, 12], // 左腿
+  ];
+  _strokeSeams(b, spans, trim: r.color('trim'), threshold: 0.34);
+}
+
+/// 在给定的矩形区间 [x, y, w, h] 内描材质交界暗边。
+///
+/// 判断依据是「左右相邻两个不透明像素的明度差 > [threshold]」，只在交界
+/// 右侧那个像素描边——两侧都描会变成 2px 黑边，像素皮肤上显得脏。只做
+/// 水平方向检测是有意的：竖向材质交界（腰带、靴口）本身就是横条，水平
+/// 检测已能抓到它们的上下边缘，再加竖向检测会让同一条边被描两次。
+///
+/// 阈值必须按着色模式区分：
+/// - flat 模式每个材质只有一个色值，材质之间的差通常 > 0.2，用 0.18 合适；
+/// - ramp 模式材质内部本身就横跨 0.62–1.32 五阶，同材质相邻阶的差就能到
+///   0.15 以上（尤其带纹样的地方），沿用 0.18 会把大片色阶误判成材质交界，
+///   把整块区域描成一片黑——曾经整张「身体正面」被描成纯色 #0a090e。
+///   所以 ramp 下阈值抬到 0.34，只抓真正跨材质的强对比（布料 vs 腰带）。
+///
+/// 采集与写入必须分成两遍扫描：
+/// 描边色本身极暗（trim 再压 0.55）。如果边判断边写，刚描过的那个像素就会
+/// 成为右侧像素的新「左邻」——它比任何材质都暗，下一列必然再次超过阈值，
+/// 黑边于是从左到右连锁扩散，整块区域被刷成纯黑。astro-boy-frame 就是这样
+/// 整张脸变成 #0a090e、偏离度掉到 0.02 的（眼睛连同脸部一起被吃掉）。
+/// 先收集所有该描的位置、最后统一写入，判断基准就永远是原始像素。
+void _strokeSeams(
+  PixelBuffer b,
+  List<List<int>> spans, {
+  ui.Color? trim,
+  double threshold = 0.18,
+}) {
+  final t = trim ?? const ui.Color(0xFF141418);
+  final edge = PixelBuffer.darken(t, 0.55);
+
+  double lum(int rr, int gg, int bb) =>
+      (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255;
+
+  final hits = <int>[]; // 压平的像素下标，最后统一写
+
+  void edgeAt(int x, int y) {
+    final cur = b.get(x, y);
+    if (cur == null) return;
+    final cv = cur.toARGB32();
+    if (((cv >> 24) & 0xFF) < 200) return;
+    final left = b.get(x - 1, y);
+    if (left == null) return;
+    final lv = left.toARGB32();
+    if (((lv >> 24) & 0xFF) < 200) return;
+    final d = (lum((cv >> 16) & 0xFF, (cv >> 8) & 0xFF, cv & 0xFF) -
+            lum((lv >> 16) & 0xFF, (lv >> 8) & 0xFF, lv & 0xFF))
+        .abs();
+    if (d > threshold) hits.add(y * b.size + x);
+  }
+
+  for (final s in spans) {
+    for (var y = s[1]; y < s[1] + s[3]; y++) {
+      for (var x = s[0] + 1; x < s[0] + s[2]; x++) {
+        edgeAt(x, y);
+      }
+    }
+  }
+
+  for (final idx in hits) {
+    b.set(idx % b.size, idx ~/ b.size, edge);
+  }
+}
+
 /// 块起点 (x,y) = 右侧面左上角。六面按 T 字排列：
 /// 顶(x+d,y) 底(x+d+w,y)（各 w×d），下面一行是右(x,y+d) 正(x+d,y+d)
 /// 左(x+d+w,y+d) 背(x+2d+w,y+d)（侧面 d×h，正背 w×h）。
@@ -148,8 +443,38 @@ _OuterFaces _faces(String part) {
 /// 原来的 fillAll 把外层涂成一块死板纯色，远景看不出体积；模型因此也几乎
 /// 不用 jacket/sleeves/pants 三个字段（20 条基线里使用率 1/1/0）。
 /// 这里只在外层 UV 上加两阶明暗，不动落位，内层接缝仍由透明区透出来。
-void _fillGarment(PixelBuffer b, String part, ui.Color color) {
+void _fillGarment(
+  PixelBuffer b,
+  String part,
+  ui.Color color, {
+  bool ramp = false,
+  double noise = 0,
+}) {
   final f = _faces(part);
+
+  if (ramp) {
+    // 色阶模式：六面按朝向导光，正面再叠一道圆柱渐变。
+    // 此前这里是无脑 fillAll 纯色 + 手工压暗两阶，外层衣物盖住内层后
+    // 整块正面就只剩一个颜色——体检里「身体正面完全纯色」全是这批。
+    final r = ShadeRamp(color);
+    void face(int x, int y, int w, int h, double facing) => fillShaded(
+        b, x, y, w, h, r, facing,
+        gradient: w >= 6, gradientAmount: 0.26);
+    face(f.frontX, f.sideY, f.w, f.h, FaceLight.front);
+    face(f.backX, f.sideY, f.w, f.h, FaceLight.back);
+    face(f.x, f.sideY, f.d, f.h, FaceLight.side);
+    face(f.leftX, f.sideY, f.d, f.h, FaceLight.side);
+    face(f.topX, f.y, f.w, f.d, FaceLight.top);
+    face(f.topX + f.w, f.y, f.w, f.d, FaceLight.bottom);
+    // 下摆压暗一档，保住「衣摆」这条横向分界。
+    final hem = r.step(0);
+    b.fill(f.frontX, f.sideY + f.h - 2, f.w, 2,
+        PixelBuffer.darken(hem, 0.92));
+    b.fill(f.backX, f.sideY + f.h - 2, f.w, 2,
+        PixelBuffer.darken(hem, 0.92));
+    return;
+  }
+
   f.fillAll(b, color);
   final side = PixelBuffer.darken(color, 0.78);
   final hem = PixelBuffer.darken(color, 0.68);
@@ -164,6 +489,9 @@ void _fillGarment(PixelBuffer b, String part, ui.Color color) {
 /// 画外层配件。没有配件时一个像素都不写，外层保持全透明（露出内层）。
 void _drawOuter(PixelBuffer b, SkinRecipe r) {
   final o = r.outer;
+  // 外层衣物同样要跟着配方的着色模式走：ramp 配方下用色阶，
+  // 否则外层会以纯色盖住内层，整块正面变成死平板。
+  final rampMode = r.shading == 'ramp';
 
   // —— 帽子 / 头发 ——
   final hat = r.color(o.hat);
@@ -205,19 +533,24 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
   // —— 夹克（身体外层）——
   final jacket = r.color(o.jacket);
   if (jacket != null && o.jacket != 'none') {
-    _fillGarment(b, 'body', jacket);
+    _fillGarment(b, 'body', jacket,
+        ramp: rampMode, noise: r.noise);
   }
 
   // —— 袖子（双臂外层）与裤腿（双腿外层）——
   final sleeves = r.color(o.sleeves);
   if (sleeves != null && o.sleeves != 'none') {
-    _fillGarment(b, 'rightArm', sleeves);
-    _fillGarment(b, 'leftArm', sleeves);
+    _fillGarment(b, 'rightArm', sleeves,
+        ramp: rampMode, noise: r.noise);
+    _fillGarment(b, 'leftArm', sleeves,
+        ramp: rampMode, noise: r.noise);
   }
   final pants = r.color(o.pants);
   if (pants != null && o.pants != 'none') {
-    _fillGarment(b, 'rightLeg', pants);
-    _fillGarment(b, 'leftLeg', pants);
+    _fillGarment(b, 'rightLeg', pants,
+        ramp: rampMode, noise: r.noise);
+    _fillGarment(b, 'leftLeg', pants,
+        ramp: rampMode, noise: r.noise);
   }
 
   // —— 眼镜（头部外层，只画镜框，镜片留空露出内层眼睛）——
@@ -281,21 +614,49 @@ Future<Uint8List> paintCape(SkinRecipe r) async {
   final trim = r.color(c.trim) ?? const ui.Color(0xFF141418);
   final emblem = r.color(c.emblem);
 
-  // 两个大面（outside 外面 + inside 内面）都填主色。
-  for (final x0 in [1, 12]) {
-    b.fill(x0, 1, 10, 16, base);
+  // 披风与皮肤主体共用同一套着色规则：ramp 配方走色阶 + 朝向 + 噪声，
+  // flat 配方保持历史纯色输出。此前披风一直只看 2–3 种颜色（主色 + 边条），
+  // 在游戏里就是一块死平的布——色阶改造时漏掉了这条路径。
+  final rampMode = r.shading == 'ramp';
+  final ramp = ShadeRamp(base);
+
+  /// 填一块披风面：outside 面朝后（背对玩家视线最外层），
+  /// inside 面朝前，边条按侧面处理。
+  void capeFill(int x, int y, int w, int h, double facing) {
+    if (rampMode) {
+      fillShaded(b, x, y, w, h, ramp, facing,
+          gradient: w >= 6, gradientAmount: 0.24);
+    } else {
+      b.fill(x, y, w, h, base);
+    }
   }
+
+  // 两个大面（outside 外面 + inside 内面）都填主色。
+  // 玩家从背后看到的是 outside 面，给它背向光；inside 面贴身体一侧稍亮。
+  capeFill(1, 1, 10, 16, FaceLight.back);
+  capeFill(12, 1, 10, 16, FaceLight.side);
+
   // 四条边条：top(1,0) / bottom(11,0) / left(0,1) / right(11,1)。
-  b.fill(1, 0, 10, 1, trim);
-  b.fill(11, 0, 10, 1, trim);
-  b.fill(0, 1, 1, 16, trim);
-  b.fill(11, 1, 1, 16, trim);
+  // 边条用 trim 色，同样走色阶以便和主色一起呈现体积感。
+  final trimRamp = ShadeRamp(trim);
+  void trimFill(int x, int y, int w, int h, double facing) {
+    if (rampMode) {
+      fillShaded(b, x, y, w, h, trimRamp, facing);
+    } else {
+      b.fill(x, y, w, h, trim);
+    }
+  }
+
+  trimFill(1, 0, 10, 1, FaceLight.top);
+  trimFill(11, 0, 10, 1, FaceLight.top);
+  trimFill(0, 1, 1, 16, FaceLight.side);
+  trimFill(11, 1, 1, 16, FaceLight.side);
 
   // 图案只画在 outside 面（x 1..10），这面才是别人看到的。
   if (c.style == 'border' || c.style == 'emblem') {
     for (var i = 0; i < 10; i++) {
-      b.set(1 + i, 1, trim);
-      b.set(1 + i, 16, trim);
+      b.set(1 + i, 1, rampMode ? trimRamp.forLight(FaceLight.top) : trim);
+      b.set(1 + i, 16, rampMode ? trimRamp.forLight(FaceLight.bottom) : trim);
     }
   }
   if (c.style == 'emblem' && emblem != null) {
@@ -306,11 +667,33 @@ Future<Uint8List> paintCape(SkinRecipe r) async {
     const halfWidths = [0, 1, 2, 3, 2, 1, 0];
     for (var row = 0; row < halfWidths.length; row++) {
       final half = halfWidths[row];
+      // ramp 模式下徽记按行微调明度：上半偏亮、下半偏暗，
+      // 否则一块纯色菱形贴在有色阶的布上会显得像贴纸。
+      final rowColor = rampMode
+          ? PixelBuffer.lighten(emblem, 0.18 - row * 0.06)
+          : emblem;
       for (var col = -half; col <= half; col++) {
-        b.set(5 + col, 5 + row, emblem);
+        b.set(5 + col, 5 + row, rowColor);
       }
     }
   }
+
+  if (rampMode) {
+    // 噪声：只作用于两面大布，幅度比其他材质低（布面本身就该有细微纹理）。
+    applyNoise(b, 1, 1, 10, 16, amount: r.noise * 0.8, salt: 4101);
+    applyNoise(b, 12, 1, 10, 16, amount: r.noise * 0.8, salt: 4102);
+    // 材质交界描边：布面与边条之间明度差通常已超阈值，会自动描一道暗边，
+    // 让披风边缘在游戏里不至于糊成一片。
+    _strokeSeams(b, const [
+      [1, 0, 10, 1],
+      [11, 0, 10, 1],
+      [0, 1, 1, 16],
+      [11, 1, 1, 16],
+      [1, 1, 10, 16],
+      [12, 1, 10, 16],
+    ], trim: trim, threshold: 0.34);
+  }
+
   return b.toPng();
 }
 
@@ -373,6 +756,84 @@ void applyPattern(
   }
 }
 
+/// 叠加确定性噪声，打破大块纯色区域的死平感。
+///
+/// 真实手绘皮肤之所以耐看，很大程度因为每个色面里都有极轻微的明度抖动
+/// （布料纤维、金属反光、皮肤纹理）。实测我们生成的皮肤每张只有 8–12 种
+/// 颜色，而真实皮肤有 124–672 种——大部分差值就来自这种微抖动。
+///
+/// 实现要求可复现：同一个配方每次生成必须完全一致，否则皮肤「每次都不一样」
+/// 会让人无法接受。所以这里用坐标哈希而不是随机数——(x,y,salt) 决定抖动值，
+/// 与运行时机无关。
+///
+/// 幅度刻意很小（默认 ±7% 明度）：够打破平涂，又不至于看成噪点或脏色。
+/// 只作用于 [x,y,w,h] 内已不透明的像素，不会把透明区染上颜色。
+void applyNoise(
+  PixelBuffer b,
+  int x,
+  int y,
+  int w,
+  int h, {
+  double amount = 0.07,
+  int salt = 0,
+}) {
+  if (amount <= 0) return;
+  for (var row = 0; row < h; row++) {
+    for (var col = 0; col < w; col++) {
+      final px = x + col, py = y + row;
+      final cur = b.get(px, py);
+      if (cur == null) continue;
+      // 只抖动不透明像素；半透明（外层衣物边角）保持原样，避免出现脏边。
+      if (((cur.toARGB32() >> 24) & 0xFF) < 200) continue;
+      // 坐标哈希：确定性，同一坐标永远得到同一个值。
+      final n = _coordHash(px, py, salt);
+      // 映射到 [-1, 1]，多数坐标落在 0 附近，形成自然抖动而非均匀噪点。
+      final delta = (n - 0.5) * 2 * amount;
+      b.set(px, py,
+          delta >= 0 ? PixelBuffer.lighten(cur, delta) : PixelBuffer.darken(cur, 1 + delta));
+    }
+  }
+}
+
+/// 确定性坐标哈希，返回 0..1 的小数。
+///
+/// 用整数混合（而非 sin/fract 那种浮点杂凑），保证跨平台一致——
+/// 同一配方在 Windows / 测试环境生成的皮肤必须字节相同。
+/// 一个颜色的感知明度（0..1），与 _strokeSeams / 体检脚本用同一套权重。
+double _lumOf(ui.Color c) {
+  final v = c.toARGB32();
+  return (0.299 * ((v >> 16) & 0xFF) +
+          0.587 * ((v >> 8) & 0xFF) +
+          0.114 * (v & 0xFF)) /
+      255;
+}
+
+/// 像素缓冲里某矩形区域的平均明度（只算不透明像素）；全透明返回 -1。
+///
+/// 用于「眼睛要相对脸部拉开明度」这类自适应判断：必须在脸部底色画完之后
+/// 才调，读到的才是真实脸色（含色阶与噪声）。
+double _regionLum(PixelBuffer b, int x, int y, int w, int h) {
+  var sum = 0.0;
+  var n = 0;
+  for (var yy = y; yy < y + h; yy++) {
+    for (var xx = x; xx < x + w; xx++) {
+      final c = b.get(xx, yy);
+      if (c == null) continue;
+      if (((c.toARGB32() >> 24) & 0xFF) < 200) continue;
+      sum += _lumOf(c);
+      n++;
+    }
+  }
+  return n == 0 ? -1 : sum / n;
+}
+
+double _coordHash(int x, int y, int salt) {
+  var h = (x * 374761393 + y * 668265263 + salt * 2147483647) & 0xFFFFFFFF;
+  h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF;
+  h = h ^ (h >> 16);
+  return (h & 0xFFFFFF) / 16777215.0;
+}
+
 /// 把一块矩形擦成全透明（用于头盔挖眼睛窗口）。
 void _clearRect(PixelBuffer b, int x, int y, int w, int h) {
   for (var row = y; row < y + h; row++) {
@@ -395,9 +856,21 @@ void _drawHead(
   final gem = r.color(r.head.foreheadGem);
   final eye = r.color(r.head.eye) ?? const ui.Color(0xFFF5D547);
   final jaw = r.color(r.head.jaw) ?? dark;
+  final rampMode = r.shading == 'ramp';
+  final headRamp = ShadeRamp(base);
+
+  /// 填一块面：ramp 模式按面朝向导光，flat 模式沿用纯色。
+  void faceFill(int x, int y, int w, int h, double facing) {
+    if (rampMode) {
+      fillShaded(b, x, y, w, h, headRamp, facing,
+          gradient: w >= 6, gradientAmount: 0.22);
+    } else {
+      b.fill(x, y, w, h, base);
+    }
+  }
 
   // —— 正面 (8,8) ——
-  b.fill(8, 8, 8, 8, base);
+  faceFill(8, 8, 8, 8, FaceLight.front);
   if (crest != null) {
     if (r.head.crestStyle == 'horns') {
       b.fill(9, 8, 1, 5, crest);
@@ -415,14 +888,34 @@ void _drawHead(
     b.set(11, 9, gem);
     b.set(12, 9, gem);
   }
-  _drawEyes(b, r.head.eyeStyle, eye, trim);
+  // 眼睛相对脸部必须有明度落差，否则远看就是两个看不见的点。
+  //
+  // 实测问题：迪迦式「黄色眼 + 银白脸」、某些「亮绿眼 + 亮灰脸」的配方，
+  // 眼睛与脸颊明度只差 0.00–0.03，角色在游戏里像没有五官。眼睛本身色相对，
+  // 只是明度撞了，所以不该改配方——按脸部实际明度自动把眼睛往反方向推一档：
+  // 脸偏亮就把眼睛压深，脸偏暗就把眼睛提亮。
+  //
+  // 只对 ramp 配方生效：flat 配方必须保持历史像素输出完全不变。
+  var eyeColor = eye;
+  if (rampMode) {
+    final faceLum = _regionLum(b, 8, 8, 8, 3);
+    final eyeLum = _lumOf(eye);
+    if (faceLum >= 0 && (eyeLum - faceLum).abs() < 0.12) {
+      eyeColor = faceLum > 0.45
+          ? PixelBuffer.darken(eye, 0.55)
+          : PixelBuffer.lighten(eye, 0.35);
+    }
+  }
+
+  _drawEyes(b, r.head.eyeStyle, eyeColor, trim);
+
   b.fill(8, 14, 8, 2, jaw);
   // 面部细节必须画在 jaw 之后：嘴在 14 行、胡须盖 13–15 行，
   // 先画会被下巴底色抹掉。默认全部 'none'，旧配方像素输出不变。
   _drawFaceDetails(b, r, light);
 
   // —— 背面 (24,8) ——
-  b.fill(24, 8, 8, 8, base);
+  faceFill(24, 8, 8, 8, FaceLight.back);
   if (crest != null) {
     for (var j = 0; j < 8; j++) {
       b.set(27, 8 + j, crest);
@@ -433,7 +926,7 @@ void _drawHead(
 
   // —— 左右侧 (0,8) (16,8) ——
   for (final sx in [0, 16]) {
-    b.fill(sx, 8, 8, 8, base);
+    faceFill(sx, 8, 8, 8, FaceLight.side);
     if (crest != null) {
       for (var j = 0; j < 8; j++) {
         b.set(sx + 1, 8 + j, crest);
@@ -443,14 +936,26 @@ void _drawHead(
   }
 
   // —— 顶(8,0) / 底(16,0) ——
-  b.fill(8, 0, 8, 8, light);
+  // flat 模式保持旧行为：顶用 palette.light、底用 palette.dark（历史外观）；
+  // ramp 模式改用同一材质的色阶：顶面最亮、底面最暗，与六面朝向一致。
+  if (rampMode) {
+    fillShaded(b, 8, 0, 8, 8, headRamp, FaceLight.top,
+        gradient: true, gradientAmount: 0.16);
+  } else {
+    b.fill(8, 0, 8, 8, light);
+  }
   if (crest != null) {
     for (var i = 0; i < 8; i++) {
       b.set(8 + i, 3, crest);
       b.set(8 + i, 4, crest);
     }
   }
-  b.fill(16, 0, 8, 8, dark);
+  if (rampMode) {
+    fillShaded(b, 16, 0, 8, 8, headRamp, FaceLight.bottom,
+        gradient: true, gradientAmount: 0.16);
+  } else {
+    b.fill(16, 0, 8, 8, dark);
+  }
 }
 
 /// 面部细节：眉 (row 10) / 眼 (row 11–12) / 腮红 (row 12) / 鼻 (row 13) /
@@ -553,18 +1058,55 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   // lower 之前只定义不绘制：模型一旦把胸板/侧条写成 none，下半身就塌成纯色。
   // 默认仍是 dark，老配方外观不变；填了新色就能画出腰腹/战衣分区。
   final lower = r.color(r.body.lower) ?? dark;
+  final rampMode = r.shading == 'ramp';
+  final bodyRamp = ShadeRamp(base);
+
+  /// 取某面某列的基础明度：正面/背面用 front/back，侧面用 side。
+  double faceLight(bool isBack) => isBack ? FaceLight.back : FaceLight.front;
 
   void face(int x, int y, bool mirror, bool drawEmblem) {
-    b.fill(x, y, 8, 12, base);
-    for (var row = 0; row < 12; row++) {
-      for (var col = 0; col < 8; col++) {
-        final cx = mirror ? 7 - col : col;
-        if (cx == 0 || cx == 7) {
-          b.set(x + col, y + row, side);
-        } else if (cx == 1 || cx == 6) {
-          b.set(x + col, y + row, inner != null && row < 5 ? inner : dark);
-        } else {
-          b.set(x + col, y + row, row < 8 ? base : lower);
+    if (rampMode) {
+      // 色阶模式：同一材质按「列位置」做横向渐变（躯干是圆柱，
+      // 中间最亮、两侧渐暗），再按正/背面朝向整体定基调。
+      final baseLight = faceLight(mirror);
+      for (var row = 0; row < 12; row++) {
+        for (var col = 0; col < 8; col++) {
+          final cx = mirror ? 7 - col : col;
+          // 圆柱受光：中轴亮、两侧暗。以 3.5 为中心的高斯近似。
+          final centerBias = 1.0 - ((cx - 3.5).abs() / 3.5) * 0.22;
+          final l = baseLight * centerBias;
+          if (cx == 0 || cx == 7) {
+            // 侧条：压暗一阶，形成明显轮廓。
+            b.set(x + col, y + row, bodyRamp.forLight(l - 0.18));
+          } else if (cx == 1 || cx == 6) {
+            // 次外侧：上半身可填 inner，否则压暗。
+            if (inner != null && row < 5) {
+              b.set(x + col, y + row, ShadeRamp(inner).forLight(l - 0.06));
+            } else {
+              b.set(x + col, y + row, bodyRamp.forLight(l - 0.10));
+            }
+          } else {
+            // 中央区：上半身主色、下半身 lower 色，各自按明度取阶。
+            if (row < 8) {
+              b.set(x + col, y + row, bodyRamp.forLight(l));
+            } else {
+              b.set(x + col, y + row, ShadeRamp(lower).forLight(l - 0.04));
+            }
+          }
+        }
+      }
+    } else {
+      b.fill(x, y, 8, 12, base);
+      for (var row = 0; row < 12; row++) {
+        for (var col = 0; col < 8; col++) {
+          final cx = mirror ? 7 - col : col;
+          if (cx == 0 || cx == 7) {
+            b.set(x + col, y + row, side);
+          } else if (cx == 1 || cx == 6) {
+            b.set(x + col, y + row, inner != null && row < 5 ? inner : dark);
+          } else {
+            b.set(x + col, y + row, row < 8 ? base : lower);
+          }
         }
       }
     }
@@ -576,9 +1118,22 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
     }
     // 上胸板（2 行），两端保留侧条色。
     if (chest != null) {
-      b.fill(x, y, 8, 2, chest);
-      b.fill(x, y, 1, 2, side);
-      b.fill(x + 7, y, 1, 2, side);
+      if (rampMode) {
+        final cRamp = ShadeRamp(chest);
+        final l = faceLight(mirror);
+        for (var row = 0; row < 2; row++) {
+          for (var col = 0; col < 8; col++) {
+            final cx = mirror ? 7 - col : col;
+            // 胸板本身是独立材质，给它自己的色阶；两端留侧条压暗。
+            final lv = (cx == 0 || cx == 7) ? l - 0.25 : l + 0.04;
+            b.set(x + col, y + row, cRamp.forLight(lv));
+          }
+        }
+      } else {
+        b.fill(x, y, 8, 2, chest);
+        b.fill(x, y, 1, 2, side);
+        b.fill(x + 7, y, 1, 2, side);
+      }
     }
     // 胸口中央装饰（计时器）：2×2 + 上方 1px 亮色。
     if (drawEmblem && emblem != null) {
@@ -592,12 +1147,47 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
 
   // 侧面
   for (final sx in [16, 28]) {
-    b.fill(sx, 20, 4, 12, side);
-    if (inner != null) b.fill(sx + 1, 20, 2, 5, inner);
-    b.fill(sx, 25, 4, 7, dark);
+    if (rampMode) {
+      // 侧面整体压暗（受光最少），并在面内做纵向渐变。
+      final sRamp = ShadeRamp(side);
+      for (var row = 0; row < 12; row++) {
+        for (var col = 0; col < 4; col++) {
+          final t = col / 3; // 0..1
+          final l = FaceLight.side + (t - 0.5) * 0.14;
+          b.set(sx + col, 20 + row, sRamp.forLight(l));
+        }
+      }
+      if (inner != null) {
+        final iRamp = ShadeRamp(inner);
+        for (var row = 0; row < 5; row++) {
+          for (var col = 1; col < 3; col++) {
+            b.set(sx + col, 20 + row, iRamp.forLight(FaceLight.side - 0.02));
+          }
+        }
+      }
+      // 下半身：用 lower 材质，压得更暗。
+      final lRamp = ShadeRamp(lower);
+      for (var row = 5; row < 12; row++) {
+        for (var col = 0; col < 4; col++) {
+          b.set(sx + col, 20 + row, lRamp.forLight(FaceLight.side - 0.08));
+        }
+      }
+    } else {
+      b.fill(sx, 20, 4, 12, side);
+      if (inner != null) b.fill(sx + 1, 20, 2, 5, inner);
+      b.fill(sx, 25, 4, 7, dark);
+    }
   }
-  b.fill(20, 16, 8, 4, light);
-  b.fill(28, 16, 8, 4, dark);
+  // 躯干顶/底面：ramp 模式按朝向取阶，flat 模式保持旧外观。
+  if (rampMode) {
+    fillShaded(b, 20, 16, 8, 4, bodyRamp, FaceLight.top,
+        gradient: true, gradientAmount: 0.16);
+    fillShaded(b, 28, 16, 8, 4, bodyRamp, FaceLight.bottom,
+        gradient: true, gradientAmount: 0.16);
+  } else {
+    b.fill(20, 16, 8, 4, light);
+    b.fill(28, 16, 8, 4, dark);
+  }
 }
 
 /// 手臂：右 front(44,20)/back(52,20)/side(40,20)(48,20)，左 front(36,52)/back(44,52)…
@@ -606,35 +1196,87 @@ void _drawArms(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   final side = r.color(r.arms.side);
   final wrist = r.color(r.arms.wrist);
   final lower = r.color(r.arms.lower) ?? dark;
+  final rampMode = r.shading == 'ramp';
+  final armRamp = ShadeRamp(base);
 
-  void face(int x, int y, bool isSide) {
-    b.fill(x, y, 4, 12, base);
+  void face(int x, int y, bool isSide, double facing) {
+    if (rampMode) {
+      // 手臂是圆柱：4px 宽做「左暗右亮」两阶渐变，够读出体积又不花。
+      for (var row = 0; row < 12; row++) {
+        for (var col = 0; col < 4; col++) {
+          final t = col / 3; // 0..1
+          final l = facing + (t - 0.5) * 0.20;
+          b.set(x + col, y + row, armRamp.forLight(l));
+        }
+      }
+    } else {
+      b.fill(x, y, 4, 12, base);
+    }
     // 纹样贴底铺满整条手臂，肩章 / 袖侧 / 袖口再依次盖上去，
     // 这样「格纹长袖 + 纯色袖口」这类组合能同时表达出来。
     final patColor = r.color(r.arms.patternColor);
     if (patColor != null) {
       applyPattern(b, x, y, 4, 12, r.arms.pattern, patColor, r.arms.patternScale);
     }
-    if (shoulder != null) b.fill(x, y, 4, 3, shoulder);
-    if (isSide && side != null) b.fill(x, y, 1, 12, side);
-    b.fill(x, y + 8, 4, 4, lower);
-    if (wrist != null) b.fill(x + 1, y + 8, 2, 2, wrist);
+    if (shoulder != null) {
+      if (rampMode) {
+        // 肩章是独立材质：用自己色阶，并按面朝向压一阶（肩部受光略强）。
+        fillShaded(b, x, y, 4, 3, ShadeRamp(shoulder), facing + 0.04,
+            gradient: true, gradientAmount: 0.16);
+      } else {
+        b.fill(x, y, 4, 3, shoulder);
+      }
+    }
+    if (isSide && side != null) {
+      if (rampMode) {
+        // 袖侧条：压暗一阶当轮廓线。
+        final sR = ShadeRamp(side);
+        for (var row = 0; row < 12; row++) {
+          b.set(x, y + row, sR.forLight(facing - 0.20));
+        }
+      } else {
+        b.fill(x, y, 1, 12, side);
+      }
+    }
+    if (rampMode) {
+      fillShaded(b, x, y + 8, 4, 4, ShadeRamp(lower), facing - 0.10,
+          gradient: true, gradientAmount: 0.16);
+    } else {
+      b.fill(x, y + 8, 4, 4, lower);
+    }
+    if (wrist != null) {
+      if (rampMode) {
+        fillShaded(b, x + 1, y + 8, 2, 2, ShadeRamp(wrist), facing + 0.06);
+      } else {
+        b.fill(x + 1, y + 8, 2, 2, wrist);
+      }
+    }
   }
 
-  // 右臂
-  face(44, 20, false);
-  face(52, 20, true);
-  face(40, 20, true);
-  face(48, 20, false);
-  b.fill(44, 16, 4, 4, light);
-  b.fill(48, 16, 4, 4, dark);
+  // 右臂：正面/背面用各自朝向，侧面压暗（isSide 时的第 1 列由 side 色覆盖）。
+  face(44, 20, false, FaceLight.front);
+  face(52, 20, true, FaceLight.back);
+  face(40, 20, true, FaceLight.side);
+  face(48, 20, false, FaceLight.side);
+  if (rampMode) {
+    fillShaded(b, 44, 16, 4, 4, armRamp, FaceLight.top, gradient: true, gradientAmount: 0.16);
+    fillShaded(b, 48, 16, 4, 4, armRamp, FaceLight.bottom, gradient: true, gradientAmount: 0.16);
+  } else {
+    b.fill(44, 16, 4, 4, light);
+    b.fill(48, 16, 4, 4, dark);
+  }
   // 左臂
-  face(36, 52, false);
-  face(44, 52, true);
-  face(32, 52, true);
-  face(40, 52, false);
-  b.fill(36, 48, 4, 4, light);
-  b.fill(40, 48, 4, 4, dark);
+  face(36, 52, false, FaceLight.front);
+  face(44, 52, true, FaceLight.back);
+  face(32, 52, true, FaceLight.side);
+  face(40, 52, false, FaceLight.side);
+  if (rampMode) {
+    fillShaded(b, 36, 48, 4, 4, armRamp, FaceLight.top, gradient: true, gradientAmount: 0.16);
+    fillShaded(b, 40, 48, 4, 4, armRamp, FaceLight.bottom, gradient: true, gradientAmount: 0.16);
+  } else {
+    b.fill(36, 48, 4, 4, light);
+    b.fill(40, 48, 4, 4, dark);
+  }
 }
 
 /// 腿：右 front(4,20)/back(12,20)/side(0,20)(8,20)，左 front(20,52)/back(28,52)…
@@ -644,37 +1286,101 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   final boot = r.color(r.legs.boot) ?? dark;
   final trunks = r.color(r.legs.trunks);
   final belt = r.color(r.legs.belt);
+  final rampMode = r.shading == 'ramp';
+  final legRamp = ShadeRamp(base);
 
-  void face(int x, int y, bool isSide) {
-    b.fill(x, y, 4, 12, base);
+  void face(int x, int y, bool isSide, double facing) {
+    if (rampMode) {
+      for (var row = 0; row < 12; row++) {
+        for (var col = 0; col < 4; col++) {
+          final t = col / 3;
+          final l = facing + (t - 0.5) * 0.20;
+          b.set(x + col, y + row, legRamp.forLight(l));
+        }
+      }
+    } else {
+      b.fill(x, y, 4, 12, base);
+    }
     // 与手臂同理：纹样在下，中央竖条 / 侧条 / 短裤 / 腰带 / 靴子依次覆盖。
     final patColor = r.color(r.legs.patternColor);
     if (patColor != null) {
       applyPattern(b, x, y, 4, 12, r.legs.pattern, patColor, r.legs.patternScale);
     }
     if (center != null) {
-      b.fill(x + 1, y, 2, 12, center);
-      b.fill(x + 1, y, 2, 4, PixelBuffer.darken(center));
+      if (rampMode) {
+        // 中央竖条：用自己色阶，上段（大腿）压暗一阶做出深浅对比。
+        final cR = ShadeRamp(center);
+        for (var row = 0; row < 12; row++) {
+          for (var col = 1; col < 3; col++) {
+            final lv = row < 4 ? facing - 0.16 : facing - 0.02;
+            b.set(x + col, y + row, cR.forLight(lv));
+          }
+        }
+      } else {
+        b.fill(x + 1, y, 2, 12, center);
+        b.fill(x + 1, y, 2, 4, PixelBuffer.darken(center));
+      }
     }
-    if (isSide && side != null) b.fill(x, y, 1, 12, side);
+    if (isSide && side != null) {
+      if (rampMode) {
+        final sR = ShadeRamp(side);
+        for (var row = 0; row < 12; row++) {
+          b.set(x, y + row, sR.forLight(facing - 0.20));
+        }
+      } else {
+        b.fill(x, y, 1, 12, side);
+      }
+    }
     // 短裤 + 腰带放在靴子之前：超人、骑士这类角色靠这两条区分内外层。
-    if (trunks != null) b.fill(x, y, 4, 2, trunks);
-    if (belt != null) b.fill(x, y + 2, 4, 1, belt);
-    b.fill(x, y + 10, 4, 2, boot);
+    if (trunks != null) {
+      if (rampMode) {
+        fillShaded(b, x, y, 4, 2, ShadeRamp(trunks), facing + 0.02);
+      } else {
+        b.fill(x, y, 4, 2, trunks);
+      }
+    }
+    if (belt != null) {
+      if (rampMode) {
+        fillShaded(b, x, y + 2, 4, 1, ShadeRamp(belt), facing + 0.08);
+      } else {
+        b.fill(x, y + 2, 4, 1, belt);
+      }
+    }
+    if (rampMode) {
+      // 靴子：底部最暗，做出「落地」的重量感。
+      final bR = ShadeRamp(boot);
+      for (var row = 0; row < 2; row++) {
+        for (var col = 0; col < 4; col++) {
+          b.set(x + col, y + 10 + row, bR.forLight(facing - 0.12 - row * 0.06));
+        }
+      }
+    } else {
+      b.fill(x, y + 10, 4, 2, boot);
+    }
   }
 
   // 右腿
-  face(4, 20, false);
-  face(12, 20, true);
-  face(0, 20, true);
-  face(8, 20, false);
-  b.fill(4, 16, 4, 4, light);
-  b.fill(8, 16, 4, 4, dark);
+  face(4, 20, false, FaceLight.front);
+  face(12, 20, true, FaceLight.back);
+  face(0, 20, true, FaceLight.side);
+  face(8, 20, false, FaceLight.side);
+  if (rampMode) {
+    fillShaded(b, 4, 16, 4, 4, legRamp, FaceLight.top, gradient: true, gradientAmount: 0.16);
+    fillShaded(b, 8, 16, 4, 4, legRamp, FaceLight.bottom, gradient: true, gradientAmount: 0.16);
+  } else {
+    b.fill(4, 16, 4, 4, light);
+    b.fill(8, 16, 4, 4, dark);
+  }
   // 左腿
-  face(20, 52, false);
-  face(28, 52, true);
-  face(16, 52, true);
-  face(24, 52, false);
-  b.fill(20, 48, 4, 4, light);
-  b.fill(24, 48, 4, 4, dark);
+  face(20, 52, false, FaceLight.front);
+  face(28, 52, true, FaceLight.back);
+  face(16, 52, true, FaceLight.side);
+  face(24, 52, false, FaceLight.side);
+  if (rampMode) {
+    fillShaded(b, 20, 48, 4, 4, legRamp, FaceLight.top, gradient: true, gradientAmount: 0.16);
+    fillShaded(b, 24, 48, 4, 4, legRamp, FaceLight.bottom, gradient: true, gradientAmount: 0.16);
+  } else {
+    b.fill(20, 48, 4, 4, light);
+    b.fill(24, 48, 4, 4, dark);
+  }
 }

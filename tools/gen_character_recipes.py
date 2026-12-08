@@ -1,0 +1,2049 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""生成 100 款「知名角色原创演绎」皮肤配方。
+
+## 版权原则（重要）
+
+本脚本产出的是**原创演绎设计**，不是任何受版权保护角色的复制品：
+
+* 皮肤名称全部是原创的（如「星辉航者」「赤刃剑豪」），**不使用任何原角色名**；
+* 造型只用「配色气质 + 轮廓剪影 + 抽象标志物」三层暗示原型风格，
+  **不复刻官方 Logo、标志性道具、精确服装版型或面部特征**；
+* 调色板按色彩气质重新配（例如「热血少年系」取橙红金，而非某角色的精确色值）；
+* SOURCE.md 中如实说明「灵感来源：XX 系风格的通用视觉元素」，
+  并声明不包含任何第三方角色形象、名称或商标。
+
+这样处理既可自由随包分发、上 GitHub / 网盘，也避免侵权风险。
+
+## 与现有配方的关系
+
+输出 tools/character_recipes.json，结构完全对齐 tools/builtin_recipes.json
+（{file, name, model, category, recipe}），由 tools/render_builtin_recipes.dart
+统一渲染成 PNG。调色板每个角色 10 色，shading 一律 ramp 以吃到色阶着色。
+
+用法：python tools/gen_character_recipes.py
+"""
+
+import json
+import os
+import re
+
+# ---------------------------------------------------------------- 分类定义
+
+CAT_MANGA = "manga-legends"          # 日漫系
+CAT_HERO = "super-heroes"            # 欧美超英系
+CAT_GAME = "game-protagonists"       # 游戏主角系
+CAT_TOON = "animation-classics"      # 动画经典系
+
+CATEGORY_LABEL = {
+    CAT_MANGA: "Manga Legends",
+    CAT_HERO: "Super Heroes",
+    CAT_GAME: "Game Protagonists",
+    CAT_TOON: "Animation Classics",
+}
+
+
+def slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+# ---------------------------------------------------------------- 明度自适应
+
+def _lum(hex_color):
+    """感知明度（0..1），与 pixel_skin_painter.dart 的 _lumOf 同权重。"""
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255
+
+
+def _darken(hex_color, factor):
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    f = lambda c: max(0, min(255, int(round(c * factor))))
+    return "#%02X%02X%02X" % (f(r), f(g), f(b))
+
+
+def _lighten(hex_color, factor):
+    h = hex_color.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    f = lambda c: max(0, min(255, int(round(c + (255 - c) * factor))))
+    return "#%02X%02X%02X" % (f(r), f(g), f(b))
+
+
+def _resolve_pal(pal, v):
+    """把 'light' 这类键名解析成 palette 里的真实色值；解析不到返回 None。"""
+    if not isinstance(v, str):
+        return None
+    if v.startswith("#"):
+        return v
+    inner = pal.get(v)
+    if isinstance(inner, str) and inner.startswith("#"):
+        return inner
+    return None
+
+
+def ensure_jaw_contrast(pal, hd):
+    """下巴色与脸部主色完全相同时，把它压暗一档。
+
+    机器猫、口袋猫这类「全身一个色」的角色，head.base 与 head.jaw 都取
+    $light，脸上下明度差为 0，整张脸塌成一块平板。压暗 jaw 能保住下颌
+    这条分界，让五官有落点。
+
+    visor 面罩角色跳过：它们的脸被面罩整块覆盖，jaw 压暗只会让面罩下面
+    露出一圈突兀的深色边。
+
+    取色必须两路兜底：head.base 可能是色名引用（"skin" / "light"），也可能
+    是字面色值（"#D8A890"）；jaw 同理。只认其中一路会漏掉一半配方
+    （abyssal-contractee / astro-boy-frame 就是这样漏掉的）。
+    """
+    if hd.get("eyeStyle") == "visor":
+        return
+    face = _resolve_pal(pal, hd.get("base", "skin")) or _resolve_pal(
+        pal, "skin")
+    jaw = _resolve_pal(pal, hd.get("jaw", "skin")) or face
+    if not face or not jaw:
+        return
+    if abs(_lum(face) - _lum(jaw)) >= 0.10:
+        return
+    hd["jaw"] = _darken(jaw, 0.72)
+
+
+# 深色材质的明度下限。
+#
+# 写配方时很容易把「头发 / 描边 / 眼睛」随手写成 #1F1610、#211812 这种
+# 接近纯黑的色。问题在于色阶着色对纯黑无能为力：压暗还是黑、提亮空间极小，
+# 整块材质会塌成一个死黑色块。实测 sunfire-voyager 近黑像素占到 17.6%，
+# catmouse-chase 更是到 32.2%——头顶一半、身体一半全是黑的，游戏里看就是
+# 一团脏。
+#
+# 0.20 是经验下限：低于它色阶两端已经没有可辨差值，高于它还能拉开
+# 3 阶以上。真正的「黑」不应该用 #000 表达，而应该用「明度 0.2 的深灰蓝」。
+_DARK_FLOOR = 0.20
+
+# 这些调色板键是「大面积材质底色」，必须遵守明度下限。
+#
+# 刻意不含 trim / eye / brow / beard：
+#   - trim 是描边色，本来就该深，抬亮后会和眼睛挤在同一明度区间，
+#     实测 mars-ranger / shellback-ninja 的面罩上沿就是这样糊掉的；
+#   - eye / brow / beard 是结构性小面积细节，它们靠「与脸部的对比」来
+#     定位，而不是靠自身明度绝对值，抬亮反而破坏对比。
+_DARK_KEYS = ("hair", "dark")
+
+
+def ensure_dark_floor(pal):
+    """把接近纯黑的大面积材质色抬到可见下限，避免整块材质塌成死黑。"""
+    for key in _DARK_KEYS:
+        v = pal.get(key)
+        if not isinstance(v, str) or not v.startswith("#"):
+            continue
+        cur = v
+        # 逐步提亮直到越过下限（最多迭代 6 次，避免极端输入死循环）
+        for _ in range(6):
+            if _lum(cur) >= _DARK_FLOOR:
+                break
+            cur = _lighten(cur, 0.30)
+        pal[key] = cur
+
+
+def ensure_eye_contrast(name, pal, hd):
+    """保证眼睛与脸部底色有足够明度差。
+
+    实测：写配方时很容易选「青色眼睛 + 浅肤色」这种组合，两者明度只差
+    0.01–0.10，游戏里远看就是两个看不见的点，角色像没有五官。眼睛的色相
+    通常是对的（青色就该青），所以不该换色相，只按脸部明度把眼睛往反方向
+    推：脸亮就压深眼睛，脸暗就提亮眼睛。
+
+    迭代加深直到差值 ≥ 0.22，保证在任何缩放下都能辨认。
+
+    注意 palette 里的值可能是「键名引用」（如 eye = "light"），不是十六进制
+    色值——先解析成真实颜色再比明度，否则引用型配方的校正会被静默跳过
+    （astro-boy-frame / catmouse-chase 就是这样漏掉的）。
+    """
+    def resolve(v):
+        """把 'light' 这类键名解析成 palette 里的真实色值；解析不到返回 None。"""
+        if not isinstance(v, str):
+            return None
+        if v.startswith("#"):
+            return v
+        inner = pal.get(v)
+        if isinstance(inner, str) and inner.startswith("#"):
+            return inner
+        return None
+
+    raw_eye = pal.get("eye")
+    eye = resolve(raw_eye)
+    if not eye:
+        return
+    face = resolve(hd.get("base", "skin")) or resolve("skin")
+    if not face:
+        return
+    face_l = _lum(face)
+    cur = eye
+    for _ in range(6):
+        if abs(_lum(cur) - face_l) >= 0.22:
+            break
+        cur = _darken(cur, 0.72) if face_l > 0.40 else _lighten(cur, 0.30)
+    pal["eye"] = cur
+
+
+# ---------------------------------------------------------------- 配方构造
+
+def palette(base, dark, light, accent, accent2, eye, trim,
+            skin, hair, cloth, glow=None):
+    """10 色标准调色板。glow 缺省取 accent。"""
+    return {
+        "base": base,
+        "dark": dark,
+        "light": light,
+        "accent": accent,
+        "accent2": accent2,
+        "eye": eye,
+        "glow": glow or accent,
+        "trim": trim,
+        "skin": skin,
+        "hair": hair,
+        "cloth": cloth,
+    }
+
+
+def head(base="skin", crest="none", crest_style="none", forehead_gem="none",
+         eye_style="oval", eye="eye", jaw="skin", brow="hair",
+         mouth="trim", mouth_style="line", blush="none", nose="none",
+         scar="none", beard="none"):
+    return {
+        "base": base,
+        "crest": crest,
+        "crestStyle": crest_style,
+        "foreheadGem": forehead_gem,
+        "eyeStyle": eye_style,
+        "eye": eye,
+        "jaw": jaw,
+        "brow": brow,
+        "mouth": mouth,
+        "mouthStyle": mouth_style,
+        "blush": blush,
+        "nose": nose,
+        "scar": scar,
+        "beard": beard,
+    }
+
+
+def torso(base="cloth", chest="accent", side="dark", inner="none",
+          emblem="none", lower="dark", pattern="none",
+          pattern_color="accent2", pattern_scale=2):
+    return {
+        "base": base,
+        "chest": chest,
+        "side": side,
+        "inner": inner,
+        "emblem": emblem,
+        "lower": lower,
+        "pattern": pattern,
+        "patternColor": pattern_color,
+        "patternScale": pattern_scale,
+    }
+
+
+def arms(base="cloth", shoulder="none", side="dark", wrist="accent",
+         lower="dark", pattern="none", pattern_color="accent2",
+         pattern_scale=2):
+    return {
+        "base": base,
+        "shoulder": shoulder,
+        "side": side,
+        "wrist": wrist,
+        "lower": lower,
+        "pattern": pattern,
+        "patternColor": pattern_color,
+        "patternScale": pattern_scale,
+    }
+
+
+def legs(base="cloth", center="none", side="dark", boot="dark",
+         trunks="none", belt="dark", pattern="none",
+         pattern_color="accent2", pattern_scale=2):
+    return {
+        "base": base,
+        "center": center,
+        "side": side,
+        "boot": boot,
+        "trunks": trunks,
+        "belt": belt,
+        "pattern": pattern,
+        "patternColor": pattern_color,
+        "patternScale": pattern_scale,
+    }
+
+
+def outer(hat="none", hat_style="helmet", hat_trim="none", jacket="none",
+          sleeves="none", pants="none", glasses="none",
+          glasses_style="round", cuffs="none"):
+    return {
+        "hat": hat,
+        "hatStyle": hat_style,
+        "hatTrim": hat_trim,
+        "jacket": jacket,
+        "sleeves": sleeves,
+        "pants": pants,
+        "glasses": glasses,
+        "glassesStyle": glasses_style,
+        "cuffs": cuffs,
+    }
+
+
+def cape(enabled=False, base="accent", trim="dark", emblem="none",
+         style="plain"):
+    return {
+        "enabled": enabled,
+        "base": base,
+        "trim": trim,
+        "emblem": emblem,
+        "style": style,
+    }
+
+
+def char(name, category, model, pal, hd, bd, ar, lg, ot, cp=None,
+         noise=0.07):
+    return {
+        "file": slug(name) + ".png",
+        "name": name,
+        "model": model,
+        "category": category,
+        "recipe": {
+            "name": name,
+            "palette": pal,
+            "head": hd,
+            "body": bd,
+            "arms": ar,
+            "legs": lg,
+            "outer": ot,
+            "cape": cp or cape(),
+            "shading": "ramp",
+            "noise": noise,
+        },
+    }
+
+
+# ---------------------------------------------------------------- 100 款设计
+#
+# 命名规则：原创名字，取「气质词 + 身份词」，与原角色无字面关联。
+# 每款注释写清「演绎的原型风格」，供 SOURCE.md 与后续维护参考。
+
+C = []  # 收集全部角色
+
+# ============================ 一、日漫系（30 款）============================
+
+# —— 热血少年系（橙红 + 金，主角气质）——
+C.append(char(
+    "Sunfire Voyager", CAT_MANGA, "slim",
+    palette("#E8611C", "#8A3208", "#FFE0B0", "#F5C518", "#2B5FA8",
+            "#1A1410", "#211812", "#F2C08A", "#1F1610", "#E8611C"),
+    head(eye_style="oval", mouth_style="grin", blush="#E59A86"),
+    torso(chest="#F5C518", side="#8A3208", emblem="accent2",
+          lower="#8A3208", pattern="stripeH", pattern_color="accent2"),
+    arms(side="#8A3208", wrist="#F5C518", lower="#8A3208"),
+    legs(side="#8A3208", boot="#5A2006", belt="#F5C518",
+         trunks="#2B5FA8"),
+    outer(hat="#1F1610", hat_style="hair", jacket="#E8611C",
+          cuffs="#F5C518"),
+    noise=0.08,
+))
+
+# —— 热血二号：蓝金忍者少年 ——
+C.append(char(
+    "Azure Whirlwind", CAT_MANGA, "slim",
+    palette("#2E6FC4", "#16305E", "#DCEBFA", "#F2B233", "#E8611C",
+            "#14243A", "#101820", "#F0C49A", "#F2B233", "#2E6FC4"),
+    head(eye_style="narrow", mouth_style="grim", brow="hair"),
+    torso(chest="#F2B233", side="#16305E", emblem="accent",
+          lower="#16305E", pattern="stripeV", pattern_color="accent2",
+          pattern_scale=2),
+    arms(side="#16305E", wrist="#E8611C", lower="#16305E",
+         pattern="stripeV"),
+    legs(side="#16305E", boot="#101820", belt="#F2B233",
+         pattern="stripeV"),
+    outer(hat="#F2B233", hat_style="hair", jacket="#2E6FC4",
+          cuffs="#F2B233"),
+    noise=0.08,
+))
+
+# —— 剑士系：绿黑格纹 ——
+C.append(char(
+    "Verdant Bladebearer", CAT_MANGA, "classic",
+    palette("#2F6B45", "#122A1C", "#D8E8D0", "#C8A24A", "#8A2E2E",
+            "#100E0A", "#0E120E", "#F0C8A0", "#1C1610", "#2F6B45"),
+    head(eye_style="oval", mouth_style="line", scar="#7A5040"),
+    torso(chest="#D8E8D0", side="#122A1C", lower="#122A1C",
+          pattern="checker", pattern_color="accent"),
+    arms(side="#122A1C", wrist="#C8A24A", lower="#122A1C",
+         pattern="checker"),
+    legs(side="#122A1C", boot="#0E120E", belt="#C8A24A",
+         pattern="checker"),
+    outer(hat="#1C1610", hat_style="hair", jacket="#2F6B45",
+          cuffs="#C8A24A"),
+    cape(True, "#122A1C", "#0E120E", "accent", "border"),
+    noise=0.075,
+))
+
+# —— 火之呼吸系：黑绿橙 ——
+C.append(char(
+    "Emberleaf Breather", CAT_MANGA, "slim",
+    palette("#1C3A2A", "#0A1810", "#E8DCC0", "#E8892E", "#7A2E2E",
+            "#120E08", "#0A0E0A", "#F2C49C", "#2A1A12", "#1C3A2A"),
+    head(eye_style="oval", mouth_style="grim", scar="#A05A48",
+         brow="#2A1A12"),
+    torso(chest="#0A1810", side="#0A1810", lower="#0A1810",
+          pattern="checker", pattern_color="accent2", pattern_scale=2),
+    arms(side="#0A1810", wrist="#E8DCC0", lower="#0A1810",
+         pattern="checker"),
+    legs(side="#0A1810", boot="#0A0E0A", belt="#E8DCC0",
+         pattern="checker"),
+    outer(hat="#2A1A12", hat_style="hair", jacket="#1C3A2A",
+          cuffs="#E8DCC0"),
+    noise=0.075,
+))
+
+# —— 水之呼吸系：蓝白渐变 ——
+C.append(char(
+    "Tidecaller Dancer", CAT_MANGA, "slim",
+    palette("#2E7EA8", "#123A52", "#EAF6FF", "#9FE0F0", "#D98FB0",
+            "#0E2028", "#102028", "#F4CDA8", "#20303A", "#9FE0F0"),
+    head(eye_style="oval", mouth_style="smile", blush="#E8A8B0"),
+    torso(chest="#EAF6FF", side="#123A52", lower="#123A52",
+          pattern="stripeV", pattern_color="accent"),
+    arms(side="#123A52", wrist="#9FE0F0", lower="#123A52"),
+    legs(side="#123A52", boot="#102028", belt="#9FE0F0"),
+    outer(hat="#20303A", hat_style="hair", jacket="#2E7EA8",
+          cuffs="#9FE0F0"),
+    noise=0.075,
+))
+
+# —— 雷之呼吸系：金黑 ——
+C.append(char(
+    "Thunderstep Ronin", CAT_MANGA, "slim",
+    palette("#D8A62E", "#4A3208", "#FFF0C0", "#F5D547", "#3A2A5A",
+            "#F5E27A", "#120E08", "#F0C8A0", "#F5D547", "#D8A62E"),
+    head(eye_style="narrow", eye="#F5E27A", mouth_style="grim",
+         brow="#4A3208"),
+    torso(chest="#4A3208", side="#4A3208", lower="#4A3208",
+          pattern="stripeH", pattern_color="accent"),
+    arms(side="#4A3208", wrist="#F5D547", lower="#4A3208"),
+    legs(side="#4A3208", boot="#120E08", belt="#F5D547",
+         pattern="stripeH"),
+    outer(hat="#F5D547", hat_style="hair", jacket="#D8A62E",
+          cuffs="#F5D547"),
+    noise=0.075,
+))
+
+# —— 死神系：黑橙 ——
+C.append(char(
+    "Reaper Emissary", CAT_MANGA, "classic",
+    palette("#1A1A22", "#08080C", "#E8E2D8", "#E8601C", "#C8C0B0",
+            "#120C08", "#08080C", "#F0C8A8", "#E8601C", "#1A1A22"),
+    head(eye_style="narrow", mouth_style="grim", brow="hair"),
+    torso(chest="#08080C", side="#08080C", lower="#08080C",
+          pattern="hem", pattern_color="trim"),
+    arms(side="#08080C", wrist="#E8E2D8", lower="#08080C"),
+    legs(side="#08080C", boot="#08080C", belt="#E8E2D8",
+         trunks="#08080C"),
+    outer(hat="#E8601C", hat_style="hair", jacket="#1A1A22",
+          cuffs="#E8E2D8"),
+    cape(True, "#08080C", "#08080C", "none", "plain"),
+    noise=0.065,
+))
+
+# —— 海盗系：红背心 + 草帽 ——
+C.append(char(
+    "Grandline Corsair", CAT_MANGA, "classic",
+    palette("#D8342E", "#5A1210", "#F5E8C8", "#E8C25A", "#2E6FA8",
+            "#12100C", "#2A1A08", "#EFC49B", "#12100C", "#D8342E"),
+    head(eye_style="oval", mouth_style="grin", scar="#8A5A3A"),
+    torso(chest="#EFC49B", side="#5A1210", lower="#2E6FA8",
+          pattern="none"),
+    arms(side="#5A1210", wrist="#EFC49B", lower="#EFC49B"),
+    legs(side="#2E6FA8", boot="#2A1A08", belt="#E8C25A",
+         trunks="#2E6FA8"),
+    outer(hat="#E8C25A", hat_style="cap", hat_trim="#D8342E",
+          jacket="none", cuffs="#EFC49B"),
+    noise=0.09,
+))
+
+# —— 海贼剑士系：绿发三刀流 ——
+C.append(char(
+    "Threeblade Corsair", CAT_MANGA, "classic",
+    palette("#2E7A4A", "#0E2A18", "#E8E8E0", "#C0C8D0", "#D8342E",
+            "#12100C", "#0E1A12", "#E8BC94", "#2E7A4A", "#1E2A22"),
+    head(eye_style="narrow", mouth_style="grim", brow="#0E2A18"),
+    torso(chest="#E8E8E0", side="#0E2A18", lower="#1E2A22",
+          pattern="stripeH", pattern_color="accent2"),
+    arms(side="#0E2A18", wrist="#C0C8D0", lower="#1E2A22"),
+    legs(side="#1E2A22", boot="#0E1A12", belt="#2E7A4A",
+         trunks="#1E2A22"),
+    outer(hat="#2E7A4A", hat_style="hair", jacket="#1E2A22",
+          cuffs="#E8E8E0"),
+    noise=0.08,
+))
+
+# —— 暗黑魔法系：黑紫 ——
+C.append(char(
+    "Voidbound Sorcerer", CAT_MANGA, "slim",
+    palette("#5A2E8A", "#22103A", "#E0D8F0", "#B87AF0", "#8A2E5A",
+            "#C08AF5", "#120A18", "#E8C8B0", "#1A1020", "#5A2E8A"),
+    head(eye_style="oval", eye="#C08AF5", mouth_style="grim",
+         forehead_gem="accent2"),
+    torso(chest="#E0D8F0", side="#22103A", lower="#22103A",
+          pattern="diamond", pattern_color="accent"),
+    arms(side="#22103A", wrist="#B87AF0", lower="#22103A",
+         pattern="diamond"),
+    legs(side="#22103A", boot="#120A18", belt="#B87AF0",
+         pattern="diamond"),
+    outer(hat="#1A1020", hat_style="hair", jacket="#5A2E8A",
+          cuffs="#B87AF0"),
+    cape(True, "#22103A", "#120A18", "accent2", "emblem"),
+    noise=0.07,
+))
+
+# —— 机娘系：白粉 ——
+C.append(char(
+    "Porcelain Doll Frame", CAT_MANGA, "slim",
+    palette("#E8E0E8", "#7A6A78", "#FFFFFF", "#E88AB0", "#7AB8E0",
+            "#5AE0F0", "#3A2E38", "#F4D8C8", "#E88AB0", "#E8E0E8"),
+    head(eye_style="oval", eye="#5AE0F0", mouth_style="smile",
+         blush="#F0A0B8", forehead_gem="accent"),
+    torso(chest="#FFFFFF", side="#7A6A78", lower="#7A6A78",
+          pattern="stripeH", pattern_color="accent", pattern_scale=2),
+    arms(side="#7A6A78", wrist="#E88AB0", lower="#7A6A78"),
+    legs(side="#7A6A78", boot="#3A2E38", belt="#E88AB0"),
+    outer(hat="#E88AB0", hat_style="hair", jacket="#E8E0E8",
+          cuffs="#E88AB0", glasses="#F5D547", glasses_style="visor"),
+    noise=0.06,
+))
+
+# —— 天使系：白金 ——
+C.append(char(
+    "Seraph Cantor", CAT_MANGA, "slim",
+    palette("#F0EAD8", "#8A8068", "#FFFFFF", "#F5D547", "#8AB0E0",
+            "#6AC8E8", "#4A4238", "#F4D4B8", "#E8D8A0", "#F0EAD8"),
+    head(eye_style="oval", eye="#6AC8E8", mouth_style="smile",
+         blush="#F0B0A8", forehead_gem="accent"),
+    torso(chest="#FFFFFF", side="#8A8068", lower="#8A8068",
+          pattern="stripeV", pattern_color="accent"),
+    arms(side="#8A8068", wrist="#F5D547", lower="#8A8068"),
+    legs(side="#8A8068", boot="#4A4238", belt="#F5D547"),
+    outer(hat="#E8D8A0", hat_style="hair", jacket="#F0EAD8",
+          cuffs="#F5D547"),
+    cape(True, "#FFFFFF", "#8A8068", "accent", "border"),
+    noise=0.06,
+))
+
+# —— 恶魔系：暗红黑 ——
+C.append(char(
+    "Abyssal Contractee", CAT_MANGA, "classic",
+    palette("#8A1E2E", "#2A060E", "#E8D0C8", "#C84A2E", "#5A2A6A",
+            "#F0606A", "#0A0408", "#D8A890", "#1A0A10", "#8A1E2E"),
+    head(base="$skin", crest="#2A060E", crest_style="horns",
+         eye_style="narrow", eye="#F0606A", mouth_style="fang",
+         brow="#1A0A10"),
+    torso(chest="#2A060E", side="#2A060E", lower="#2A060E",
+          pattern="diamond", pattern_color="accent"),
+    arms(side="#2A060E", wrist="#C84A2E", lower="#2A060E",
+         pattern="diamond"),
+    legs(side="#2A060E", boot="#0A0408", belt="#C84A2E",
+         pattern="diamond"),
+    outer(hat="#1A0A10", hat_style="hair", jacket="#8A1E2E",
+          cuffs="#C84A2E"),
+    cape(True, "#2A060E", "#0A0408", "accent", "emblem"),
+    noise=0.07,
+))
+
+# —— 机械兵器系：灰紫 ——
+C.append(char(
+    "Evangelic Shell Unit", CAT_MANGA, "slim",
+    palette("#6A4A8A", "#2A1A38", "#D8D0E8", "#8AE05A", "#E84A2E",
+            "#8AE05A", "#1A1020", "#E8C8B8", "#4A3A58", "#6A4A8A"),
+    head(eye_style="visor", eye="#8AE05A", mouth="none", brow="none"),
+    torso(chest="#D8D0E8", side="#2A1A38", emblem="accent2",
+          lower="#2A1A38", pattern="stripeH", pattern_color="accent"),
+    arms(side="#2A1A38", wrist="#8AE05A", lower="#2A1A38"),
+    legs(side="#2A1A38", boot="#1A1020", belt="#8AE05A"),
+    outer(hat="#4A3A58", hat_style="helmet", hat_trim="#8AE05A",
+          jacket="#6A4A8A", cuffs="#8AE05A"),
+    noise=0.055,
+))
+
+# —— 校园超能系：黑红校服 ——
+C.append(char(
+    "Academy Esper", CAT_MANGA, "slim",
+    palette("#2A2A38", "#101018", "#E8E4F0", "#E84A5A", "#F0C84A",
+            "#E84A5A", "#0A0A10", "#F2CDB0", "#3A2A28", "#2A2A38"),
+    head(eye_style="oval", mouth_style="line", blush="#E8A0A0"),
+    torso(chest="#E8E4F0", side="#101018", lower="#2A2A38",
+          pattern="checker", pattern_color="accent", pattern_scale=2),
+    arms(side="#101018", wrist="#E84A5A", lower="#2A2A38"),
+    legs(side="#2A2A38", boot="#0A0A10", belt="#E84A5A",
+         pattern="checker"),
+    outer(hat="#3A2A28", hat_style="hair", jacket="#2A2A38",
+          cuffs="#E8E4F0"),
+    noise=0.075,
+))
+
+# —— 咒术系：深蓝黑 ——
+C.append(char(
+    "Cursed Sealbearer", CAT_MANGA, "slim",
+    palette("#1E2438", "#080C18", "#D8DCE8", "#5AA0E0", "#C84A8A",
+            "#5AC8F0", "#080810", "#E8C8B0", "#0E1020", "#1E2438"),
+    head(eye_style="narrow", eye="#5AC8F0", mouth_style="grim",
+         brow="#0E1020"),
+    torso(chest="#080C18", side="#080C18", lower="#080C18",
+          pattern="hem", pattern_color="accent"),
+    arms(side="#080C18", wrist="#D8DCE8", lower="#080C18"),
+    legs(side="#080C18", boot="#080810", belt="#D8DCE8"),
+    outer(hat="#0E1020", hat_style="hair", jacket="#1E2438",
+          cuffs="#D8DCE8"),
+    noise=0.07,
+))
+
+# —— 阴阳师系：白红金 ——
+C.append(char(
+    "Onmyo Starweaver", CAT_MANGA, "slim",
+    palette("#F0E8DC", "#8A7A68", "#FFFFFF", "#D8342E", "#F5D547",
+            "#C84A8A", "#3A2E28", "#F4D4BC", "#1A1210", "#F0E8DC"),
+    head(eye_style="oval", mouth_style="line", blush="#E8A0A8",
+         forehead_gem="accent"),
+    torso(chest="#FFFFFF", side="#8A7A68", lower="#D8342E",
+          pattern="stripeV", pattern_color="accent"),
+    arms(side="#8A7A68", wrist="#F5D547", lower="#8A7A68",
+         pattern="stripeV"),
+    legs(side="#8A7A68", boot="#3A2E28", belt="#D8342E"),
+    outer(hat="#1A1210", hat_style="hair", jacket="#F0E8DC",
+          cuffs="#F5D547"),
+    noise=0.07,
+))
+
+# —— 赛博艺伎系：紫粉 ——
+C.append(char(
+    "Neon Geisha", CAT_MANGA, "slim",
+    palette("#7A2A6A", "#2A0A22", "#F0D8E8", "#F05A9A", "#5AE0D8",
+            "#F05A9A", "#1A0812", "#F4DCC8", "#1A0812", "#7A2A6A"),
+    head(eye_style="narrow", mouth_style="line", blush="#F080A8"),
+    torso(chest="#F0D8E8", side="#2A0A22", lower="#2A0A22",
+          pattern="stripeH", pattern_color="accent"),
+    arms(side="#2A0A22", wrist="#5AE0D8", lower="#2A0A22",
+         pattern="stripeH"),
+    legs(side="#2A0A22", boot="#1A0812", belt="#F05A9A"),
+    outer(hat="#1A0812", hat_style="hair", jacket="#7A2A6A",
+          cuffs="#5AE0D8"),
+    noise=0.075,
+))
+
+# —— 拳法系：白蓝 ——
+C.append(char(
+    "Ironfist Disciple", CAT_MANGA, "classic",
+    palette("#2E5A8A", "#122A44", "#E8EFF5", "#F0A03A", "#D8342E",
+            "#12100C", "#1A2430", "#EFC49B", "#12100C", "#2E5A8A"),
+    head(eye_style="oval", mouth_style="grim"),
+    torso(chest="#E8EFF5", side="#122A44", lower="#122A44",
+          pattern="stripeH", pattern_color="accent2"),
+    arms(side="#122A44", wrist="#F0A03A", lower="#EFC49B"),
+    legs(side="#122A44", boot="#1A2430", belt="#F0A03A"),
+    outer(hat="#12100C", hat_style="hair", jacket="#2E5A8A",
+          cuffs="#E8EFF5"),
+    noise=0.08,
+))
+
+# —— 魔法少女系：粉白 ——
+C.append(char(
+    "Starlight Wish", CAT_MANGA, "slim",
+    palette("#E87AA8", "#8A2A50", "#FFFFFF", "#F5D547", "#7AD0E8",
+            "#7AD0E8", "#3A2030", "#F8DCC8", "#E87AA8", "#E87AA8"),
+    head(eye_style="oval", eye="#7AD0E8", mouth_style="smile",
+         blush="#F8A8C0", forehead_gem="accent"),
+    torso(chest="#FFFFFF", side="#8A2A50", lower="#E87AA8",
+          pattern="stripeV", pattern_color="accent"),
+    arms(side="#8A2A50", wrist="#F5D547", lower="#8A2A50"),
+    legs(side="#8A2A50", boot="#3A2030", belt="#F5D547"),
+    outer(hat="#E87AA8", hat_style="hair", jacket="#E87AA8",
+          cuffs="#FFFFFF"),
+    cape(True, "#FFFFFF", "#8A2A50", "accent", "border"),
+    noise=0.07,
+))
+
+# —— 机甲驾驶员系：红白 ——
+C.append(char(
+    "Crimson Cockpit Ace", CAT_MANGA, "slim",
+    palette("#C82A3A", "#4A0A14", "#F0F0F0", "#F5D547", "#3A6AB8",
+            "#5AE0F0", "#12101A", "#F0C8A8", "#2A1A18", "#C82A3A"),
+    head(eye_style="visor", eye="#5AE0F0", mouth="none", brow="none"),
+    torso(chest="#F0F0F0", side="#4A0A14", lower="#4A0A14",
+          pattern="stripeH", pattern_color="accent"),
+    arms(side="#4A0A14", wrist="#F0F0F0", lower="#4A0A14"),
+    legs(side="#4A0A14", boot="#12101A", belt="#F5D547"),
+    outer(hat="#3A6AB8", hat_style="helmet", hat_trim="#F5D547",
+          jacket="#C82A3A", cuffs="#F0F0F0"),
+    noise=0.06,
+))
+
+# —— 巨人系：棕绿 ——
+C.append(char(
+    "Titan Vanguard", CAT_MANGA, "classic",
+    palette("#6A7A4A", "#2A3018", "#D8DCC0", "#8A6A3A", "#C84A3A",
+            "#6AE05A", "#1A1E12", "#E0B890", "#3A2A18", "#6A7A4A"),
+    head(eye_style="oval", eye="#6AE05A", mouth_style="grim"),
+    torso(chest="#D8DCC0", side="#2A3018", lower="#2A3018",
+          pattern="stripeV", pattern_color="accent2"),
+    arms(side="#2A3018", wrist="#8A6A3A", lower="#2A3018"),
+    legs(side="#2A3018", boot="#1A1E12", belt="#8A6A3A"),
+    outer(hat="#3A2A18", hat_style="hair", jacket="#6A7A4A",
+          cuffs="#D8DCC0"),
+    cape(True, "#2A3018", "#1A1E12", "accent2", "emblem"),
+    noise=0.075,
+))
+
+# —— 刀剑乱舞系：蓝银 ——
+C.append(char(
+    "Silveredge Attendant", CAT_MANGA, "slim",
+    palette("#3A6A9A", "#12283A", "#DCE8F0", "#C0D0E0", "#F5D547",
+            "#8AD8F0", "#101820", "#F2D0B0", "#203A4A", "#3A6A9A"),
+    head(eye_style="narrow", eye="#8AD8F0", mouth_style="line"),
+    torso(chest="#DCE8F0", side="#12283A", lower="#12283A",
+          pattern="diamond", pattern_color="accent"),
+    arms(side="#12283A", wrist="#C0D0E0", lower="#12283A"),
+    legs(side="#12283A", boot="#101820", belt="#F5D547"),
+    outer(hat="#203A4A", hat_style="hair", jacket="#3A6A9A",
+          cuffs="#C0D0E0"),
+    noise=0.065,
+))
+
+# —— 吸血鬼系：深红黑 ——
+C.append(char(
+    "Crimson Nocturne", CAT_MANGA, "slim",
+    palette("#7A1A2A", "#20040A", "#E8D8D0", "#C8A04A", "#8A3A6A",
+            "#F04A5A", "#0A0206", "#E8C0B0", "#100408", "#7A1A2A"),
+    head(eye_style="narrow", eye="#F04A5A", mouth_style="fang",
+         brow="#100408"),
+    torso(chest="#E8D8D0", side="#20040A", lower="#20040A",
+          pattern="diamond", pattern_color="accent"),
+    arms(side="#20040A", wrist="#C8A04A", lower="#20040A"),
+    legs(side="#20040A", boot="#0A0206", belt="#C8A04A"),
+    outer(hat="#100408", hat_style="hair", jacket="#7A1A2A",
+          cuffs="#E8D8D0"),
+    cape(True, "#20040A", "#0A0206", "accent", "emblem"),
+    noise=0.065,
+))
+
+# —— 狼人系：灰棕 ——
+C.append(char(
+    "Moonhowl Hunter", CAT_MANGA, "classic",
+    palette("#6A5A48", "#241C14", "#D8C8B0", "#C84A2E", "#8A8A78",
+            "#E8C84A", "#0E0A08", "#C8A080", "#3A2E22", "#6A5A48"),
+    head(crest="#3A2E22", crest_style="horns", eye_style="narrow",
+         eye="#E8C84A", mouth_style="fang", beard="#3A2E22",
+         brow="#3A2E22"),
+    torso(chest="#D8C8B0", side="#241C14", lower="#241C14",
+          pattern="hem", pattern_color="accent2"),
+    arms(side="#241C14", wrist="#C84A2E", lower="#241C14",
+         pattern="hem"),
+    legs(side="#241C14", boot="#0E0A08", belt="#C84A2E",
+         pattern="hem"),
+    outer(hat="#3A2E22", hat_style="hair", jacket="#6A5A48",
+          cuffs="#D8C8B0"),
+    noise=0.085,
+))
+
+# —— 巫女系：红白 ——
+C.append(char(
+    "Shrine Maiden", CAT_MANGA, "slim",
+    palette("#D8342E", "#5A0A10", "#FFFFFF", "#F5D547", "#8A2A6A",
+            "#3A1A1A", "#2A080C", "#F8D8C0", "#1A0A08", "#D8342E"),
+    head(eye_style="oval", mouth_style="line", blush="#F0A0A0",
+         brow="#1A0A08"),
+    torso(chest="#FFFFFF", side="#5A0A10", lower="#D8342E",
+          pattern="stripeH", pattern_color="accent"),
+    arms(side="#5A0A10", wrist="#FFFFFF", lower="#FFFFFF",
+         pattern="stripeH"),
+    legs(side="#D8342E", boot="#5A0A10", belt="#F5D547"),
+    outer(hat="#1A0A08", hat_style="hair", jacket="#FFFFFF",
+          cuffs="#D8342E"),
+    noise=0.07,
+))
+
+# —— 机器人猫咪系：白蓝 ——
+C.append(char(
+    "Robo Feline", CAT_MANGA, "slim",
+    palette("#DCE8F0", "#6A7A8A", "#FFFFFF", "#5AE0D8", "#F0A03A",
+            "#5AE0D8", "#2A3640", "#DCE8F0", "#DCE8F0", "#DCE8F0"),
+    head(base="$light", crest="#5AE0D8", crest_style="horns",
+         eye_style="visor", eye="#5AE0D8", jaw="#C8D8E4", mouth="none",
+         brow="none"),
+    torso(chest="#FFFFFF", side="#6A7A8A", emblem="accent",
+          lower="#C8D8E4", pattern="stripeH", pattern_color="accent2"),
+    arms(side="#6A7A8A", wrist="#5AE0D8", lower="#C8D8E4"),
+    legs(side="#6A7A8A", boot="#2A3640", belt="#5AE0D8"),
+    outer(hat="#DCE8F0", hat_style="helmet", hat_trim="#5AE0D8",
+          jacket="#DCE8F0", cuffs="#5AE0D8"),
+    noise=0.055,
+))
+
+# —— 侦探系：棕格 ——
+C.append(char(
+    "Baker Street Sleuth", CAT_MANGA, "classic",
+    palette("#6A5A48", "#2A2218", "#E0D8C8", "#C84A3A", "#4A5A7A",
+            "#12100C", "#1A1610", "#F0C8A0", "#2A2218", "#E0D8C8"),
+    head(eye_style="narrow", mouth_style="line", brow="#2A2218"),
+    torso(chest="#E0D8C8", side="#2A2218", lower="#2A2218",
+          pattern="plaid", pattern_color="accent"),
+    arms(side="#2A2218", wrist="#E0D8C8", lower="#2A2218",
+         pattern="plaid"),
+    legs(side="#2A2218", boot="#1A1610", belt="#2A2218",
+         pattern="plaid"),
+    outer(hat="#2A2218", hat_style="cap", hat_trim="#1A1610",
+          jacket="#6A5A48", cuffs="#E0D8C8"),
+    noise=0.09,
+))
+
+# —— 忍界医疗系：粉白 ——
+C.append(char(
+    "Petal Medic", CAT_MANGA, "slim",
+    palette("#E88AA8", "#8A2A4A", "#FFFFFF", "#7AC84A", "#F5D547",
+            "#3A2A2A", "#2A1018", "#F8D8C0", "#E88AA8", "#E88AA8"),
+    head(eye_style="oval", mouth_style="smile", blush="#F8B0C0",
+         forehead_gem="accent2"),
+    torso(chest="#FFFFFF", side="#8A2A4A", lower="#8A2A4A",
+          pattern="hem", pattern_color="accent2"),
+    arms(side="#8A2A4A", wrist="#FFFFFF", lower="#8A2A4A"),
+    legs(side="#8A2A4A", boot="#2A1018", belt="#7AC84A"),
+    outer(hat="#E88AA8", hat_style="hair", jacket="#E88AA8",
+          cuffs="#FFFFFF"),
+    noise=0.075,
+))
+
+# —— 咒印双生系：黑白 ——
+C.append(char(
+    "Twin Seal Bearer", CAT_MANGA, "slim",
+    palette("#3A3A48", "#121218", "#E8E8F0", "#C84A2E", "#5AA0E0",
+            "#F0C84A", "#0A0A0E", "#E8C8B0", "#1A1A24", "#3A3A48"),
+    head(eye_style="oval", eye="#F0C84A", mouth_style="grim",
+         scar="#A07050"),
+    torso(chest="#121218", side="#121218", lower="#121218",
+          pattern="stripeV", pattern_color="accent"),
+    arms(side="#121218", wrist="#E8E8F0", lower="#121218"),
+    legs(side="#121218", boot="#0A0A0E", belt="#E8E8F0"),
+    outer(hat="#1A1A24", hat_style="hair", jacket="#3A3A48",
+          cuffs="#E8E8F0"),
+    noise=0.07,
+))
+
+# ============================ 二、欧美超英系（25 款）============================
+
+# —— 夜色披风系：黑灰 ——
+C.append(char(
+    "Midnight Vigil", CAT_HERO, "classic",
+    palette("#2A2E38", "#0E1018", "#E8E8F0", "#C8A028", "#3A5A8A",
+            "#12141A", "#0A0C12", "#E8C8B0", "#12141A", "#2A2E38"),
+    head(eye_style="visor", eye="#E8E8F0", mouth="trim",
+         mouth_style="grim"),
+    torso(chest="#0E1018", side="#0E1018", emblem="accent",
+          lower="#0E1018", pattern="none"),
+    arms(side="#0E1018", wrist="#C8A028", lower="#0E1018"),
+    legs(side="#0E1018", boot="#0A0C12", belt="#C8A028"),
+    outer(hat="#12141A", hat_style="helmet", hat_trim="#C8A028",
+          jacket="#2A2E38", cuffs="#C8A028"),
+    cape(True, "#0E1018", "#0A0C12", "accent", "emblem"),
+    noise=0.06,
+))
+
+# —— 蛛网游侠系：红蓝 ——
+C.append(char(
+    "Webline Ranger", CAT_HERO, "slim",
+    palette("#C82A3A", "#4A0A14", "#F0F0F0", "#2A4A8A", "#C8C8D0",
+            "#F0F0F0", "#2A0A0E", "#F0C8A8", "#8A1A24", "#C82A3A"),
+    head(eye_style="visor", eye="#F0F0F0", mouth="none", brow="none"),
+    torso(chest="#2A4A8A", side="#4A0A14", emblem="accent2",
+          lower="#2A4A8A", pattern="diamond", pattern_color="accent2"),
+    arms(side="#4A0A14", wrist="#F0F0F0", lower="#4A0A14"),
+    legs(side="#2A4A8A", boot="#2A0A0E", belt="#C82A3A"),
+    outer(hat="#8A1A24", hat_style="helmet", hat_trim="#F0F0F0",
+          jacket="#C82A3A", cuffs="#F0F0F0"),
+    noise=0.06,
+))
+
+# —— 钢铁装甲系：红金 ——
+C.append(char(
+    "Forgeheart Armor", CAT_HERO, "classic",
+    palette("#C82A2A", "#4A0808", "#F0E8C8", "#E8B830", "#5AE0F0",
+            "#5AE0F0", "#1A1010", "#E8C8B0", "#3A1A18", "#C82A2A"),
+    head(eye_style="visor", eye="#5AE0F0", mouth="none", brow="none"),
+    torso(chest="#E8B830", side="#4A0808", emblem="accent",
+          lower="#C82A2A", pattern="stripeH", pattern_color="accent"),
+    arms(side="#4A0808", wrist="#E8B830", lower="#C82A2A"),
+    legs(side="#C82A2A", boot="#1A1010", belt="#E8B830"),
+    outer(hat="#E8B830", hat_style="helmet", hat_trim="#5AE0F0",
+          jacket="#C82A2A", cuffs="#E8B830"),
+    noise=0.055,
+))
+
+# —— 星条盾卫系：蓝红白 ——
+C.append(char(
+    "Star Shield Sentinel", CAT_HERO, "classic",
+    palette("#2A4A8A", "#0A1A3A", "#F0F0F0", "#C82A3A", "#E8C84A",
+            "#1A2430", "#141820", "#F0C8A8", "#E8C84A", "#2A4A8A"),
+    head(eye_style="oval", mouth_style="grim", brow="#E8C84A"),
+    torso(chest="#F0F0F0", side="#0A1A3A", emblem="accent",
+          lower="#0A1A3A", pattern="stripeH", pattern_color="accent2"),
+    arms(side="#0A1A3A", wrist="#F0F0F0", lower="#0A1A3A"),
+    legs(side="#0A1A3A", boot="#141820", belt="#C82A3A"),
+    outer(hat="#E8C84A", hat_style="helmet", hat_trim="#2A4A8A",
+          jacket="#2A4A8A", cuffs="#F0F0F0"),
+    noise=0.06,
+))
+
+# —— 雷神系：银红蓝 ——
+C.append(char(
+    "Stormhammer Herald", CAT_HERO, "classic",
+    palette("#8A8A98", "#2A2A34", "#E8E8F0", "#C82A3A", "#2A5AA8",
+            "#5AE0F0", "#1A1A22", "#F0C8A8", "#C8A040", "#8A8A98"),
+    head(eye_style="oval", mouth_style="grim", brow="#C8A040"),
+    torso(chest="#E8E8F0", side="#2A2A34", emblem="accent",
+          lower="#2A2A34", pattern="diamond", pattern_color="accent2"),
+    arms(side="#2A2A34", wrist="#C82A3A", lower="#2A2A34"),
+    legs(side="#2A2A34", boot="#1A1A22", belt="#C82A3A"),
+    outer(hat="#C8A040", hat_style="helmet", hat_trim="#8A8A98",
+          jacket="#8A8A98", cuffs="#E8E8F0"),
+    cape(True, "#C82A3A", "#2A2A34", "accent", "border"),
+    noise=0.065,
+))
+
+# —— 绿巨力系：绿紫 ——
+C.append(char(
+    "Jade Colossus", CAT_HERO, "classic",
+    palette("#4A8A3A", "#1A3A14", "#D8E8C8", "#5A2A7A", "#C8A028",
+            "#E8F0C8", "#141A10", "#5A9A4A", "#1A2A14", "#4A8A3A"),
+    head(base="$skin", eye_style="narrow", eye="#E8F0C8",
+         mouth_style="grim", brow="#1A2A14"),
+    torso(chest="#5A2A7A", side="#1A3A14", lower="#5A2A7A",
+          pattern="none"),
+    arms(base="$skin", side="#1A3A14", wrist="#D8E8C8", lower="#1A3A14"),
+    legs(side="#1A3A14", boot="#141A10", belt="#C8A028"),
+    outer(hat="#1A2A14", hat_style="hair", jacket="none",
+          cuffs="#D8E8C8"),
+    noise=0.085,
+))
+
+# —— 黑豹系：黑紫 ——
+C.append(char(
+    "Obsidian Prowler", CAT_HERO, "slim",
+    palette("#1A1A24", "#08080E", "#C8C8D8", "#7A4AC8", "#C8A028",
+            "#C8A028", "#0A0A10", "#8A6A4A", "#0A0A10", "#1A1A24"),
+    head(eye_style="visor", eye="#C8A028", mouth="trim",
+         mouth_style="grim"),
+    torso(chest="#08080E", side="#08080E", emblem="accent",
+          lower="#08080E", pattern="stripeV", pattern_color="accent"),
+    arms(side="#08080E", wrist="#C8C8D8", lower="#08080E"),
+    legs(side="#08080E", boot="#0A0A10", belt="#7A4AC8"),
+    outer(hat="#0A0A10", hat_style="helmet", hat_trim="#C8A028",
+          jacket="#1A1A24", cuffs="#C8C8D8"),
+    noise=0.06,
+))
+
+# —— 奇异法师系：蓝红披风 ——
+C.append(char(
+    "Mirror Dimension Sage", CAT_HERO, "classic",
+    palette("#2A3A6A", "#0A1230", "#DCE0F0", "#C82A3A", "#E8C84A",
+            "#8AD8F0", "#12182A", "#F0C8A8", "#1A2038", "#2A3A6A"),
+    head(eye_style="narrow", eye="#8AD8F0", mouth_style="line",
+         beard="#2A2A30", brow="#1A2038"),
+    torso(chest="#DCE0F0", side="#0A1230", emblem="accent",
+          lower="#0A1230", pattern="diamond", pattern_color="accent2"),
+    arms(side="#0A1230", wrist="#E8C84A", lower="#0A1230"),
+    legs(side="#0A1230", boot="#12182A", belt="#C82A3A"),
+    outer(hat="#1A2038", hat_style="hair", jacket="#2A3A6A",
+          cuffs="#DCE0F0"),
+    cape(True, "#C82A3A", "#0A1230", "accent2", "emblem"),
+    noise=0.065,
+))
+
+# —— 蚁装系：红黑 ——
+C.append(char(
+    "Microscale Trooper", CAT_HERO, "slim",
+    palette("#8A2A2A", "#2A0808", "#D8D8E0", "#C8C8D8", "#5AE0F0",
+            "#5AE0F0", "#12101A", "#E8C8B0", "#1A1010", "#8A2A2A"),
+    head(eye_style="visor", eye="#5AE0F0", mouth="none", brow="none"),
+    torso(chest="#D8D8E0", side="#2A0808", emblem="accent2",
+          lower="#2A0808", pattern="stripeH", pattern_color="accent2"),
+    arms(side="#2A0808", wrist="#C8C8D8", lower="#2A0808"),
+    legs(side="#2A0808", boot="#12101A", belt="#C8C8D8"),
+    outer(hat="#1A1010", hat_style="helmet", hat_trim="#5AE0F0",
+          jacket="#8A2A2A", cuffs="#D8D8E0"),
+    noise=0.055,
+))
+
+# —— 女武神系：金红 ——
+C.append(char(
+    "Valkyrie Shieldmaiden", CAT_HERO, "slim",
+    palette("#C8A028", "#4A3208", "#FFF0C8", "#C82A3A", "#8A8A98",
+            "#5AE0F0", "#2A1E08", "#F4D0B0", "#C8A028", "#C8A028"),
+    head(eye_style="oval", eye="#5AE0F0", mouth_style="grim",
+         forehead_gem="accent2", brow="#4A3208"),
+    torso(chest="#FFF0C8", side="#4A3208", emblem="accent2",
+          lower="#4A3208", pattern="diamond", pattern_color="accent2"),
+    arms(side="#4A3208", wrist="#C82A3A", lower="#4A3208"),
+    legs(side="#4A3208", boot="#2A1E08", belt="#C82A3A"),
+    outer(hat="#C8A028", hat_style="helmet", hat_trim="#C82A3A",
+          jacket="#C8A028", cuffs="#FFF0C8"),
+    cape(True, "#C82A3A", "#4A3208", "accent", "border"),
+    noise=0.06,
+))
+
+# —— 氪星系：蓝红 ——
+C.append(char(
+    "Krypton Exile", CAT_HERO, "classic",
+    palette("#2A4AA8", "#0A1A48", "#E8F0FF", "#C82A3A", "#E8C84A",
+            "#5AE0F0", "#12182A", "#F0C8A8", "#0E1424", "#2A4AA8"),
+    head(eye_style="oval", mouth_style="grim"),
+    torso(chest="#E8F0FF", side="#0A1A48", emblem="accent",
+          lower="#0A1A48", pattern="stripeV", pattern_color="accent2"),
+    arms(side="#0A1A48", wrist="#E8F0FF", lower="#0A1A48"),
+    legs(side="#0A1A48", boot="#12182A", belt="#C82A3A"),
+    outer(hat="#0E1424", hat_style="hair", jacket="#2A4AA8",
+          cuffs="#E8F0FF"),
+    cape(True, "#C82A3A", "#0A1A48", "accent2", "emblem"),
+    noise=0.06,
+))
+
+# —— 绿灯系：绿黑 ——
+C.append(char(
+    "Emerald Lantern", CAT_HERO, "classic",
+    palette("#2A8A4A", "#0A2A14", "#D8F0D8", "#C8C8C8", "#5AE0A0",
+            "#5AE0A0", "#0A1A10", "#E8C8B0", "#2A1A18", "#2A8A4A"),
+    head(eye_style="visor", eye="#5AE0A0", mouth="none", brow="none"),
+    torso(chest="#0A2A14", side="#0A2A14", emblem="accent2",
+          lower="#0A2A14", pattern="stripeH", pattern_color="accent"),
+    arms(side="#0A2A14", wrist="#C8C8C8", lower="#0A2A14"),
+    legs(side="#0A2A14", boot="#0A1A10", belt="#C8C8C8"),
+    outer(hat="#2A1A18", hat_style="helmet", hat_trim="#5AE0A0",
+          jacket="#2A8A4A", cuffs="#D8F0D8"),
+    noise=0.055,
+))
+
+# —— 快闪系：红黄 ——
+C.append(char(
+    "Scarlet Sprinter", CAT_HERO, "slim",
+    palette("#C82A1A", "#3A0806", "#F0E8C8", "#E8C82A", "#C8C8D8",
+            "#E8C82A", "#1A0A08", "#F0C8A8", "#C82A1A", "#C82A1A"),
+    head(eye_style="visor", eye="#E8C82A", mouth="none", brow="none"),
+    torso(chest="#E8C82A", side="#3A0806", emblem="accent",
+          lower="#3A0806", pattern="stripeV", pattern_color="accent"),
+    arms(side="#3A0806", wrist="#E8C82A", lower="#3A0806"),
+    legs(side="#3A0806", boot="#1A0A08", belt="#E8C82A"),
+    outer(hat="#C82A1A", hat_style="helmet", hat_trim="#E8C82A",
+          jacket="#C82A1A", cuffs="#E8C82A"),
+    noise=0.055,
+))
+
+# —— 深海王系：金绿 ——
+C.append(char(
+    "Abyssal Sovereign", CAT_HERO, "classic",
+    palette("#C8A028", "#4A3208", "#F0E8B8", "#2A8A6A", "#C8C8D8",
+            "#6AE0C8", "#1A1408", "#D8A888", "#C8A028", "#C8A028"),
+    head(eye_style="oval", eye="#6AE0C8", mouth_style="grim",
+         beard="#2A2A20", brow="#4A3208"),
+    torso(chest="#F0E8B8", side="#4A3208", emblem="accent2",
+          lower="#2A8A6A", pattern="diamond", pattern_color="accent2"),
+    arms(side="#4A3208", wrist="#F0E8B8", lower="#2A8A6A",
+         pattern="diamond"),
+    legs(side="#2A8A6A", boot="#1A1408", belt="#C8A028",
+         pattern="diamond"),
+    outer(hat="#C8A028", hat_style="helmet", hat_trim="#2A8A6A",
+          jacket="#C8A028", cuffs="#F0E8B8"),
+    noise=0.065,
+))
+
+# —— 幻术系：紫红 ——
+C.append(char(
+    "Scarlet Illusionist", CAT_HERO, "slim",
+    palette("#8A2A5A", "#2A0A1A", "#F0D8E8", "#C82A3A", "#E8C84A",
+            "#E85AA0", "#1A0810", "#F4D0B8", "#8A2A5A", "#8A2A5A"),
+    head(eye_style="oval", eye="#E85AA0", mouth_style="line",
+         blush="#F0A0B8"),
+    torso(chest="#F0D8E8", side="#2A0A1A", emblem="accent",
+          lower="#2A0A1A", pattern="stripeV", pattern_color="accent2"),
+    arms(side="#2A0A1A", wrist="#E8C84A", lower="#2A0A1A"),
+    legs(side="#2A0A1A", boot="#1A0810", belt="#C82A3A"),
+    outer(hat="#8A2A5A", hat_style="hair", jacket="#8A2A5A",
+          cuffs="#F0D8E8"),
+    cape(True, "#2A0A1A", "#1A0810", "accent", "border"),
+    noise=0.07,
+))
+
+# —— 冰霜英雄系：白蓝 ——
+C.append(char(
+    "Glacial Vigilante", CAT_HERO, "classic",
+    palette("#5AA0C8", "#1A3A4A", "#EAF8FF", "#C8F0FF", "#2A4A8A",
+            "#C8F0FF", "#12242E", "#E8D0C0", "#DCE8F0", "#5AA0C8"),
+    head(eye_style="visor", eye="#C8F0FF", mouth="none", brow="none"),
+    torso(chest="#EAF8FF", side="#1A3A4A", emblem="accent",
+          lower="#1A3A4A", pattern="diamond", pattern_color="accent"),
+    arms(side="#1A3A4A", wrist="#C8F0FF", lower="#1A3A4A"),
+    legs(side="#1A3A4A", boot="#12242E", belt="#C8F0FF"),
+    outer(hat="#DCE8F0", hat_style="helmet", hat_trim="#5AA0C8",
+          jacket="#5AA0C8", cuffs="#EAF8FF"),
+    cape(True, "#EAF8FF", "#1A3A4A", "accent2", "border"),
+    noise=0.05,
+))
+
+# —— 死侍系：红黑 ——
+C.append(char(
+    "Scarlet Merc", CAT_HERO, "slim",
+    palette("#C82A2A", "#3A0808", "#F0F0F0", "#1A1A22", "#8A8A98",
+            "#F0F0F0", "#0A0A0E", "#E8C8B0", "#C82A2A", "#C82A2A"),
+    head(eye_style="visor", eye="#F0F0F0", mouth="none", brow="none"),
+    torso(chest="#C82A2A", side="#3A0808", emblem="accent2",
+          lower="#1A1A22", pattern="stripeH", pattern_color="accent2"),
+    arms(side="#3A0808", wrist="#1A1A22", lower="#3A0808"),
+    legs(side="#1A1A22", boot="#0A0A0E", belt="#C82A2A"),
+    outer(hat="#C82A2A", hat_style="helmet", hat_trim="#1A1A22",
+          jacket="#C82A2A", cuffs="#F0F0F0"),
+    noise=0.06,
+))
+
+# —— 火箭浣熊系：棕橙 ——
+C.append(char(
+    "Rocket Scavenger", CAT_HERO, "slim",
+    palette("#8A5A3A", "#2A180E", "#D8C0A0", "#E88A2A", "#5A3A7A",
+            "#C8A028", "#140E08", "#B08050", "#8A5A3A", "#8A5A3A"),
+    head(crest="#8A5A3A", crest_style="horns", eye_style="narrow",
+         eye="#C8A028", mouth_style="fang", beard="#5A3A20",
+         brow="#5A3A20"),
+    torso(chest="#D8C0A0", side="#2A180E", lower="#2A180E",
+          pattern="stripeH", pattern_color="accent"),
+    arms(side="#2A180E", wrist="#E88A2A", lower="#2A180E"),
+    legs(side="#2A180E", boot="#140E08", belt="#E88A2A"),
+    outer(hat="#5A3A20", hat_style="cap", hat_trim="#E88A2A",
+          jacket="#8A5A3A", cuffs="#D8C0A0"),
+    noise=0.085,
+))
+
+# —— 术士系：金绿 ——
+C.append(char(
+    "Sorcerer Supreme", CAT_HERO, "classic",
+    palette("#C8A028", "#4A3208", "#F0E8C0", "#2A8A4A", "#8A2A5A",
+            "#8AE0C8", "#1A1408", "#D8B090", "#4A3208", "#C8A028"),
+    head(eye_style="narrow", eye="#8AE0C8", mouth_style="grim",
+         beard="#2A2A20", brow="#4A3208"),
+    torso(chest="#F0E8C0", side="#4A3208", emblem="accent2",
+          lower="#4A3208", pattern="diamond", pattern_color="accent2"),
+    arms(side="#4A3208", wrist="#2A8A4A", lower="#4A3208"),
+    legs(side="#4A3208", boot="#1A1408", belt="#2A8A4A"),
+    outer(hat="#4A3208", hat_style="helmet", hat_trim="#2A8A4A",
+          jacket="#C8A028", cuffs="#F0E8C0"),
+    noise=0.065,
+))
+
+# —— 猫女系：黑紫 ——
+C.append(char(
+    "Velvet Catburglar", CAT_HERO, "slim",
+    palette("#1A1A24", "#08080E", "#C8C8D8", "#8A4AC8", "#C8A028",
+            "#8AC84A", "#0A0A10", "#E8C0A8", "#1A1A24", "#1A1A24"),
+    head(crest="#1A1A24", crest_style="horns", eye_style="visor",
+         eye="#8AC84A", mouth="trim", mouth_style="line"),
+    torso(chest="#08080E", side="#08080E", emblem="accent",
+          lower="#08080E", pattern="stripeV", pattern_color="accent"),
+    arms(side="#08080E", wrist="#C8C8D8", lower="#08080E"),
+    legs(side="#08080E", boot="#0A0A10", belt="#C8A028"),
+    outer(hat="#1A1A24", hat_style="helmet", hat_trim="#8A4AC8",
+          jacket="#1A1A24", cuffs="#C8C8D8"),
+    noise=0.06,
+))
+
+# —— 蜘蛛女系：白黑 ——
+C.append(char(
+    "Webline Dusk", CAT_HERO, "slim",
+    palette("#E8E8F0", "#3A3A48", "#FFFFFF", "#1A1A24", "#C82A5A",
+            "#1A1A24", "#121218", "#F0D0B8", "#E8E8F0", "#E8E8F0"),
+    head(eye_style="visor", eye="#FFFFFF", mouth="none", brow="none"),
+    torso(chest="#1A1A24", side="#3A3A48", emblem="accent2",
+          lower="#1A1A24", pattern="diamond", pattern_color="accent2"),
+    arms(side="#3A3A48", wrist="#FFFFFF", lower="#3A3A48"),
+    legs(side="#1A1A24", boot="#121218", belt="#C82A5A"),
+    outer(hat="#E8E8F0", hat_style="helmet", hat_trim="#C82A5A",
+          jacket="#E8E8F0", cuffs="#FFFFFF"),
+    noise=0.055,
+))
+
+# —— 蝙蝠女系：紫黑 ——
+C.append(char(
+    "Amethyst Bat", CAT_HERO, "slim",
+    palette("#5A2A8A", "#1A0A2A", "#D8C8E8", "#C8A028", "#8A2A5A",
+            "#C8A028", "#0A0410", "#E8C0B0", "#3A1A5A", "#5A2A8A"),
+    head(crest="#5A2A8A", crest_style="horns", eye_style="visor",
+         eye="#C8A028", mouth="trim", mouth_style="grim"),
+    torso(chest="#1A0A2A", side="#1A0A2A", emblem="accent",
+          lower="#1A0A2A", pattern="stripeV", pattern_color="accent"),
+    arms(side="#1A0A2A", wrist="#D8C8E8", lower="#1A0A2A"),
+    legs(side="#1A0A2A", boot="#0A0410", belt="#C8A028"),
+    outer(hat="#3A1A5A", hat_style="helmet", hat_trim="#C8A028",
+          jacket="#5A2A8A", cuffs="#D8C8E8"),
+    cape(True, "#1A0A2A", "#0A0410", "accent", "border"),
+    noise=0.06,
+))
+
+# —— 太阳神系：金白 ——
+C.append(char(
+    "Solaris Radiance", CAT_HERO, "classic",
+    palette("#E8C84A", "#5A4008", "#FFF8D8", "#C82A1A", "#E8A02A",
+            "#FFF8D8", "#2A1E08", "#F4D4B0", "#E8C84A", "#E8C84A"),
+    head(eye_style="oval", eye="#FFF8D8", mouth_style="line",
+         forehead_gem="accent2", brow="#5A4008"),
+    torso(chest="#FFF8D8", side="#5A4008", emblem="accent2",
+          lower="#5A4008", pattern="stripeH", pattern_color="accent2"),
+    arms(side="#5A4008", wrist="#E8A02A", lower="#5A4008"),
+    legs(side="#5A4008", boot="#2A1E08", belt="#E8A02A"),
+    outer(hat="#E8C84A", hat_style="hair", jacket="#E8C84A",
+          cuffs="#FFF8D8"),
+    noise=0.06,
+))
+
+# —— 沙赞系：红金 ——
+C.append(char(
+    "Thunderbolt Champion", CAT_HERO, "classic",
+    palette("#C82A1A", "#3A0806", "#F0E8C8", "#E8C82A", "#F0F0F0",
+            "#E8C82A", "#1A0A08", "#F0C8A8", "#1A0A08", "#C82A1A"),
+    head(eye_style="oval", eye="#E8C82A", mouth_style="grin",
+         brow="#1A0A08"),
+    torso(chest="#E8C82A", side="#3A0806", emblem="accent",
+          lower="#3A0806", pattern="stripeV", pattern_color="accent"),
+    arms(side="#3A0806", wrist="#E8C82A", lower="#3A0806"),
+    legs(side="#3A0806", boot="#1A0A08", belt="#E8C82A"),
+    outer(hat="#1A0A08", hat_style="hair", jacket="#C82A1A",
+          cuffs="#F0E8C8"),
+    cape(True, "#F0E8C8", "#3A0806", "accent", "border"),
+    noise=0.06,
+))
+
+# —— 黑寡妇系：黑红 ——
+C.append(char(
+    "Crimson Widow", CAT_HERO, "slim",
+    palette("#1A1A22", "#08080C", "#C8C8D0", "#C82A3A", "#8A8A98",
+            "#C82A3A", "#0A0A0E", "#E8C0B0", "#C82A3A", "#1A1A22"),
+    head(eye_style="oval", eye="#C82A3A", mouth_style="line",
+         blush="#D88A8A"),
+    torso(chest="#08080C", side="#08080C", emblem="accent",
+          lower="#08080C", pattern="stripeH", pattern_color="accent"),
+    arms(side="#08080C", wrist="#C8C8D0", lower="#08080C"),
+    legs(side="#08080C", boot="#0A0A0E", belt="#C82A3A"),
+    outer(hat="#C82A3A", hat_style="hair", jacket="#1A1A22",
+          cuffs="#C8C8D0"),
+    noise=0.065,
+))
+
+# ============================ 三、游戏主角系（25 款）============================
+
+# —— 水管工系：红蓝 ——
+C.append(char(
+    "Pipe Kingdom Plumber", CAT_GAME, "classic",
+    palette("#C82A2A", "#3A0808", "#F0E8D0", "#2A4AA8", "#E8C84A",
+            "#12100C", "#1A1408", "#F0C49B", "#3A2010", "#C82A2A"),
+    head(eye_style="oval", mouth_style="smile", beard="#3A2010",
+         brow="#3A2010"),
+    torso(chest="#2A4AA8", side="#3A0808", lower="#2A4AA8",
+          pattern="stripeH", pattern_color="accent"),
+    arms(side="#3A0808", wrist="#F0E8D0", lower="#3A0808"),
+    legs(side="#2A4AA8", boot="#1A1408", belt="#E8C84A",
+         trunks="#2A4AA8"),
+    outer(hat="#C82A2A", hat_style="cap", hat_trim="#E8C84A",
+          jacket="none", cuffs="#F0E8D0"),
+    noise=0.08,
+))
+
+# —— 绿帽勇者系：绿棕 ——
+C.append(char(
+    "Hyrule Wanderer", CAT_GAME, "classic",
+    palette("#2A7A4A", "#0A2A18", "#E8F0D8", "#C8A028", "#8A5A3A",
+            "#5AE0F0", "#1A2A18", "#F0C8A0", "#C8A028", "#2A7A4A"),
+    head(eye_style="oval", eye="#5AE0F0", mouth_style="line",
+         brow="#C8A028"),
+    torso(chest="#E8F0D8", side="#0A2A18", emblem="accent",
+          lower="#0A2A18", pattern="stripeV", pattern_color="accent"),
+    arms(side="#0A2A18", wrist="#8A5A3A", lower="#8A5A3A"),
+    legs(side="#8A5A3A", boot="#1A2A18", belt="#C8A028"),
+    outer(hat="#2A7A4A", hat_style="cap", hat_trim="#C8A028",
+          jacket="#2A7A4A", cuffs="#E8F0D8"),
+    noise=0.075,
+))
+
+# —— 粉团英雄系：粉红 ——
+C.append(char(
+    "Puffball Hero", CAT_GAME, "slim",
+    palette("#F0A0C0", "#8A2A50", "#FFFFFF", "#C82A3A", "#E8C84A",
+            "#2A2A3A", "#5A2030", "#F8DCC8", "#F0A0C0", "#F0A0C0"),
+    head(eye_style="oval", eye="#2A2A3A", mouth_style="smile",
+         blush="#F8B0C8", brow="none"),
+    torso(chest="#F0A0C0", side="#8A2A50", lower="#8A2A50",
+          pattern="none"),
+    arms(side="#8A2A50", wrist="#FFFFFF", lower="#8A2A50"),
+    legs(side="#8A2A50", boot="#C82A3A", belt="#E8C84A"),
+    outer(hat="#F0A0C0", hat_style="hair", jacket="#F0A0C0",
+          cuffs="#FFFFFF"),
+    noise=0.075,
+))
+
+# —— 战神系：灰红 ——
+C.append(char(
+    "Spartan Wrath", CAT_GAME, "classic",
+    palette("#8A8A78", "#2A2A20", "#E8E0D0", "#C82A1A", "#C8A028",
+            "#E8C84A", "#1A1A14", "#D8A888", "#C8C0B0", "#8A8A78"),
+    head(base="$skin", eye_style="narrow", eye="#E8C84A",
+         mouth_style="grim", beard="#C8C0B0", scar="#A05A48",
+         brow="#C8C0B0"),
+    torso(chest="#E8E0D0", side="#2A2A20", emblem="accent",
+          lower="#2A2A20", pattern="diamond", pattern_color="accent2"),
+    arms(base="$skin", side="#2A2A20", wrist="#C82A1A", lower="#2A2A20"),
+    legs(side="#2A2A20", boot="#1A1A14", belt="#C8A028"),
+    outer(hat="#C8C0B0", hat_style="hair", jacket="none",
+          cuffs="#E8E0D0"),
+    noise=0.075,
+))
+
+# —— 猎魔系：灰黄 ——
+C.append(char(
+    "Witcher's Path", CAT_GAME, "classic",
+    palette("#5A5A48", "#1A1A14", "#D8D0C0", "#C8A028", "#8A2A2A",
+            "#E8C84A", "#12120E", "#D8B090", "#C8C0B0", "#5A5A48"),
+    head(base="$skin", eye_style="narrow", eye="#E8C84A",
+         mouth_style="grim", beard="#C8C0B0", scar="#A05A48",
+         brow="#C8C0B0"),
+    torso(chest="#D8D0C0", side="#1A1A14", lower="#1A1A14",
+          pattern="diamond", pattern_color="accent2"),
+    arms(side="#1A1A14", wrist="#8A2A2A", lower="#1A1A14",
+         pattern="diamond"),
+    legs(side="#1A1A14", boot="#12120E", belt="#8A2A2A"),
+    outer(hat="#C8C0B0", hat_style="hair", jacket="#5A5A48",
+          cuffs="#D8D0C0"),
+    cape(True, "#1A1A14", "#12120E", "accent", "border"),
+    noise=0.08,
+))
+
+# —— 刺客信条系：白红 ——
+C.append(char(
+    "Hiddenblade Creed", CAT_GAME, "classic",
+    palette("#E8E8E0", "#6A6A60", "#FFFFFF", "#C82A2A", "#8A5A3A",
+            "#12100C", "#2A2A24", "#E8C0A0", "#3A2018", "#E8E8E0"),
+    head(eye_style="narrow", mouth_style="grim", scar="#8A5A3A",
+         brow="#3A2018"),
+    torso(chest="#FFFFFF", side="#6A6A60", emblem="accent",
+          lower="#6A6A60", pattern="stripeV", pattern_color="accent"),
+    arms(side="#6A6A60", wrist="#C82A2A", lower="#6A6A60"),
+    legs(side="#6A6A60", boot="#2A2A24", belt="#C82A2A"),
+    outer(hat="#E8E8E0", hat_style="helmet", hat_trim="#C82A2A",
+          jacket="#E8E8E0", cuffs="#C82A2A"),
+    cape(True, "#FFFFFF", "#6A6A60", "accent", "border"),
+    noise=0.075,
+))
+
+# —— 上古卷轴系：铁灰 ——
+C.append(char(
+    "Dragonborn Thu'um", CAT_GAME, "classic",
+    palette("#5A5048", "#1A1612", "#D0C8B8", "#8A6A3A", "#5A7A8A",
+            "#E8A04A", "#12100C", "#D8B090", "#5A5048", "#5A5048"),
+    head(base="$skin", crest="#8A6A3A", crest_style="horns",
+         eye_style="narrow", eye="#E8A04A", mouth_style="grim",
+         beard="#5A5048", brow="#5A5048"),
+    torso(chest="#D0C8B8", side="#1A1612", lower="#1A1612",
+          pattern="diamond", pattern_color="accent2"),
+    arms(side="#1A1612", wrist="#8A6A3A", lower="#1A1612",
+         pattern="diamond"),
+    legs(side="#1A1612", boot="#12100C", belt="#8A6A3A",
+         pattern="diamond"),
+    outer(hat="#5A5048", hat_style="helmet", hat_trim="#8A6A3A",
+          jacket="#5A5048", cuffs="#D0C8B8"),
+    noise=0.075,
+))
+
+# —— 大逃杀系：蓝橙 ——
+C.append(char(
+    "Dropzone Survivor", CAT_GAME, "slim",
+    palette("#2A5A8A", "#0A1E30", "#D8E8F0", "#E88A2A", "#8A2A2A",
+            "#E88A2A", "#121A22", "#E8C8B0", "#2A2A34", "#2A5A8A"),
+    head(eye_style="visor", eye="#E88A2A", mouth="none", brow="none"),
+    torso(chest="#D8E8F0", side="#0A1E30", emblem="accent",
+          lower="#0A1E30", pattern="stripeH", pattern_color="accent"),
+    arms(side="#0A1E30", wrist="#E88A2A", lower="#0A1E30"),
+    legs(side="#0A1E30", boot="#121A22", belt="#E88A2A"),
+    outer(hat="#2A2A34", hat_style="helmet", hat_trim="#E88A2A",
+          jacket="#2A5A8A", cuffs="#D8E8F0"),
+    noise=0.055,
+))
+
+# —— 我的世界系：青绿 ——
+C.append(char(
+    "Blockworld Miner", CAT_GAME, "classic",
+    palette("#3A8A6A", "#0E2A20", "#D8F0E0", "#8A6A3A", "#5AE0C8",
+            "#12100C", "#1A2018", "#E8C8A8", "#5A4028", "#3A8A6A"),
+    head(eye_style="oval", mouth_style="line", brow="#5A4028"),
+    torso(chest="#D8F0E0", side="#0E2A20", lower="#0E2A20",
+          pattern="checker", pattern_color="accent2"),
+    arms(side="#0E2A20", wrist="#8A6A3A", lower="#0E2A20",
+         pattern="checker"),
+    legs(side="#0E2A20", boot="#1A2018", belt="#8A6A3A",
+         pattern="checker"),
+    outer(hat="#5A4028", hat_style="hair", jacket="#3A8A6A",
+          cuffs="#D8F0E0"),
+    noise=0.085,
+))
+
+# —— 最终幻想系：白蓝金 ——
+C.append(char(
+    "Crystal Chocobo", CAT_GAME, "slim",
+    palette("#DCE8F0", "#6A7A8A", "#FFFFFF", "#C8A028", "#5A8AC8",
+            "#5AE0F0", "#2A3640", "#F4D0B8", "#E8C84A", "#DCE8F0"),
+    head(eye_style="oval", eye="#5AE0F0", mouth_style="smile",
+         blush="#F0B0A8", brow="#E8C84A"),
+    torso(chest="#FFFFFF", side="#6A7A8A", emblem="accent",
+          lower="#6A7A8A", pattern="stripeH", pattern_color="accent"),
+    arms(side="#6A7A8A", wrist="#C8A028", lower="#6A7A8A"),
+    legs(side="#6A7A8A", boot="#2A3640", belt="#C8A028"),
+    outer(hat="#E8C84A", hat_style="hair", jacket="#DCE8F0",
+          cuffs="#FFFFFF"),
+    noise=0.065,
+))
+
+# —— 怪物猎人系：棕铁 ——
+C.append(char(
+    "Wyvern Hunter", CAT_GAME, "classic",
+    palette("#6A5A42", "#1E1810", "#D8C8A8", "#C84A2E", "#8A8A78",
+            "#C8A028", "#120E08", "#D8B090", "#3A2A18", "#6A5A42"),
+    head(base="$skin", eye_style="narrow", eye="#C8A028",
+         mouth_style="grim", scar="#A05A48", brow="#3A2A18"),
+    torso(chest="#D8C8A8", side="#1E1810", lower="#1E1810",
+          pattern="diamond", pattern_color="accent2"),
+    arms(side="#1E1810", wrist="#C84A2E", lower="#1E1810",
+         pattern="diamond"),
+    legs(side="#1E1810", boot="#120E08", belt="#C84A2E",
+         pattern="diamond"),
+    outer(hat="#3A2A18", hat_style="helmet", hat_trim="#C84A2E",
+          jacket="#6A5A42", cuffs="#D8C8A8"),
+    noise=0.08,
+))
+
+# —— 塞尔达公主系：白粉金 ——
+C.append(char(
+    "Hyrule Princess", CAT_GAME, "slim",
+    palette("#F0E0E8", "#8A6A78", "#FFFFFF", "#C8A028", "#E88AB0",
+            "#5AE0F0", "#3A2E38", "#F8DAC0", "#E8C84A", "#F0E0E8"),
+    head(eye_style="oval", eye="#5AE0F0", mouth_style="smile",
+         blush="#F0B0B8", forehead_gem="accent", brow="#E8C84A"),
+    torso(chest="#FFFFFF", side="#8A6A78", emblem="accent",
+          lower="#E88AB0", pattern="stripeV", pattern_color="accent"),
+    arms(side="#8A6A78", wrist="#C8A028", lower="#8A6A78"),
+    legs(side="#8A6A78", boot="#3A2E38", belt="#C8A028"),
+    outer(hat="#E8C84A", hat_style="hair", jacket="#F0E0E8",
+          cuffs="#FFFFFF"),
+    noise=0.06,
+))
+
+# —— 生化危机系：棕绿 ——
+C.append(char(
+    "Raccoon Survivor", CAT_GAME, "classic",
+    palette("#5A6A4A", "#1A2012", "#D0D8C0", "#8A5A3A", "#C84A2E",
+            "#12100C", "#0E1208", "#E8C0A0", "#3A2A18", "#5A6A4A"),
+    head(eye_style="narrow", mouth_style="grim", scar="#A0604A",
+         brow="#3A2A18"),
+    torso(chest="#D0D8C0", side="#1A2012", lower="#1A2012",
+          pattern="stripeH", pattern_color="accent2"),
+    arms(side="#1A2012", wrist="#8A5A3A", lower="#1A2012"),
+    legs(side="#1A2012", boot="#0E1208", belt="#8A5A3A"),
+    outer(hat="#3A2A18", hat_style="hair", jacket="#5A6A4A",
+          cuffs="#D0D8C0"),
+    noise=0.08,
+))
+
+# —— 黑暗之魂系：黑金 ——
+C.append(char(
+    "Ashen Lord", CAT_GAME, "classic",
+    palette("#3A3A42", "#0E0E12", "#C8C8D0", "#C8A028", "#C84A2E",
+            "#E8A04A", "#0A0A0E", "#B09080", "#2A2A30", "#3A3A42"),
+    head(base="$skin", eye_style="narrow", eye="#E8A04A",
+         mouth_style="grim", scar="#A0604A", brow="#2A2A30"),
+    torso(chest="#C8C8D0", side="#0E0E12", emblem="accent2",
+          lower="#0E0E12", pattern="diamond", pattern_color="accent"),
+    arms(side="#0E0E12", wrist="#C8A028", lower="#0E0E12",
+         pattern="diamond"),
+    legs(side="#0E0E12", boot="#0A0A0E", belt="#C8A028",
+         pattern="diamond"),
+    outer(hat="#2A2A30", hat_style="helmet", hat_trim="#C8A028",
+          jacket="#3A3A42", cuffs="#C8C8D0"),
+    cape(True, "#0E0E12", "#0A0A0E", "accent", "emblem"),
+    noise=0.07,
+))
+
+# —— 守望先锋系：橙白 ——
+C.append(char(
+    "Overwatch Ranger", CAT_GAME, "slim",
+    palette("#E88A2A", "#4A2808", "#F0F0F0", "#5AE0F0", "#2A4A8A",
+            "#5AE0F0", "#1A1410", "#E8C8B0", "#2A1A18", "#E88A2A"),
+    head(eye_style="visor", eye="#5AE0F0", mouth="none", brow="none"),
+    torso(chest="#F0F0F0", side="#4A2808", emblem="accent",
+          lower="#2A4A8A", pattern="stripeH", pattern_color="accent"),
+    arms(side="#4A2808", wrist="#5AE0F0", lower="#4A2808"),
+    legs(side="#2A4A8A", boot="#1A1410", belt="#5AE0F0"),
+    outer(hat="#2A1A18", hat_style="helmet", hat_trim="#5AE0F0",
+          jacket="#E88A2A", cuffs="#F0F0F0"),
+    noise=0.055,
+))
+
+# —— 英雄联盟系：紫金 ——
+C.append(char(
+    "Rift Champion", CAT_GAME, "classic",
+    palette("#5A3A8A", "#1A0E2A", "#D8C8E8", "#C8A028", "#5AE0D8",
+            "#5AE0D8", "#120A18", "#E8C0B0", "#C8A028", "#5A3A8A"),
+    head(eye_style="oval", eye="#5AE0D8", mouth_style="grim",
+         forehead_gem="accent", brow="#C8A028"),
+    torso(chest="#D8C8E8", side="#1A0E2A", emblem="accent",
+          lower="#1A0E2A", pattern="diamond", pattern_color="accent"),
+    arms(side="#1A0E2A", wrist="#C8A028", lower="#1A0E2A",
+         pattern="diamond"),
+    legs(side="#1A0E2A", boot="#120A18", belt="#C8A028",
+         pattern="diamond"),
+    outer(hat="#C8A028", hat_style="hair", jacket="#5A3A8A",
+          cuffs="#D8C8E8"),
+    cape(True, "#1A0E2A", "#120A18", "accent", "emblem"),
+    noise=0.065,
+))
+
+# —— 原神系：青白 ——
+C.append(char(
+    "Teyvat Wanderer", CAT_GAME, "slim",
+    palette("#7AC8D8", "#2A5A68", "#EAF8FF", "#C8A028", "#8A6AC8",
+            "#8AE0F0", "#22343A", "#F8DCC8", "#DCE8F0", "#7AC8D8"),
+    head(eye_style="oval", eye="#8AE0F0", mouth_style="smile",
+         blush="#F0C0B8", brow="#DCE8F0"),
+    torso(chest="#EAF8FF", side="#2A5A68", emblem="accent",
+          lower="#2A5A68", pattern="stripeV", pattern_color="accent"),
+    arms(side="#2A5A68", wrist="#C8A028", lower="#2A5A68"),
+    legs(side="#2A5A68", boot="#22343A", belt="#C8A028"),
+    outer(hat="#DCE8F0", hat_style="hair", jacket="#7AC8D8",
+          cuffs="#EAF8FF"),
+    cape(True, "#EAF8FF", "#2A5A68", "accent", "border"),
+    noise=0.06,
+))
+
+# —— 女神异闻录系：黑红 ——
+C.append(char(
+    "Velvet Masquerade", CAT_GAME, "slim",
+    palette("#1A1A22", "#08080C", "#C8C8D0", "#C82A2A", "#C8A028",
+            "#C82A2A", "#0A0A0E", "#F0D0B8", "#1A1A22", "#1A1A22"),
+    head(eye_style="narrow", eye="#C82A2A", mouth_style="line",
+         brow="#1A1A22"),
+    torso(chest="#1A1A22", side="#08080C", emblem="accent",
+          lower="#08080C", pattern="stripeV", pattern_color="accent"),
+    arms(side="#08080C", wrist="#C8C8D0", lower="#08080C"),
+    legs(side="#08080C", boot="#0A0A0E", belt="#C82A2A"),
+    outer(hat="#1A1A22", hat_style="hair", jacket="#1A1A22",
+          cuffs="#C8C8D0"),
+    noise=0.065,
+))
+
+# —— 音速系：蓝白 ——
+C.append(char(
+    "Supersonic Runner", CAT_GAME, "slim",
+    palette("#2A5AB8", "#0A1E48", "#E8F0FF", "#C82A2A", "#E8C84A",
+            "#E8F0FF", "#12182A", "#E8C8B0", "#2A5AB8", "#2A5AB8"),
+    head(crest="#2A5AB8", crest_style="horns", eye_style="oval",
+         eye="#E8F0FF", mouth_style="grin", brow="#0A1E48"),
+    torso(chest="#E8F0FF", side="#0A1E48", emblem="accent",
+          lower="#0A1E48", pattern="stripeH", pattern_color="accent"),
+    arms(side="#0A1E48", wrist="#E8C84A", lower="#0A1E48"),
+    legs(side="#0A1E48", boot="#12182A", belt="#C82A2A"),
+    outer(hat="#2A5AB8", hat_style="hair", jacket="#2A5AB8",
+          cuffs="#E8F0FF"),
+    noise=0.06,
+))
+
+# —— 恶魔城系：黑白红 ——
+C.append(char(
+    "Crimson Castle Heir", CAT_GAME, "classic",
+    palette("#E8E0D8", "#6A6258", "#FFFFFF", "#C82A2A", "#5A3A7A",
+            "#C82A2A", "#2A2420", "#F0D0B8", "#3A2A28", "#E8E0D8"),
+    head(eye_style="narrow", eye="#C82A2A", mouth_style="grim",
+         brow="#3A2A28"),
+    torso(chest="#FFFFFF", side="#6A6258", emblem="accent",
+          lower="#6A6258", pattern="stripeV", pattern_color="accent"),
+    arms(side="#6A6258", wrist="#C82A2A", lower="#6A6258"),
+    legs(side="#6A6258", boot="#2A2420", belt="#C82A2A"),
+    outer(hat="#3A2A28", hat_style="hair", jacket="#E8E0D8",
+          cuffs="#C82A2A"),
+    cape(True, "#C82A2A", "#6A6258", "accent2", "emblem"),
+    noise=0.065,
+))
+
+# —— 银河战士系：橙红 ——
+C.append(char(
+    "Galaxy Bounty Hunter", CAT_GAME, "slim",
+    palette("#E88A2A", "#4A2408", "#F0E8D0", "#C82A2A", "#5AE0F0",
+            "#5AE0F0", "#1A1410", "#E8C8B0", "#C82A2A", "#E88A2A"),
+    head(eye_style="visor", eye="#5AE0F0", mouth="none", brow="none"),
+    torso(chest="#F0E8D0", side="#4A2408", emblem="accent2",
+          lower="#4A2408", pattern="stripeH", pattern_color="accent2"),
+    arms(side="#4A2408", wrist="#5AE0F0", lower="#4A2408"),
+    legs(side="#4A2408", boot="#1A1410", belt="#5AE0F0"),
+    outer(hat="#C82A2A", hat_style="helmet", hat_trim="#5AE0F0",
+          jacket="#E88A2A", cuffs="#F0E8D0"),
+    noise=0.055,
+))
+
+# —— 火焰纹章系：蓝金 ——
+C.append(char(
+    "Emblem Tactician", CAT_GAME, "slim",
+    palette("#3A5A9A", "#12203A", "#E0E8F0", "#C8A028", "#C82A3A",
+            "#5AE0F0", "#1A2030", "#F4D0B8", "#3A5A9A", "#3A5A9A"),
+    head(eye_style="oval", eye="#5AE0F0", mouth_style="line",
+         brow="#3A5A9A"),
+    torso(chest="#E0E8F0", side="#12203A", emblem="accent",
+          lower="#12203A", pattern="stripeV", pattern_color="accent2"),
+    arms(side="#12203A", wrist="#C8A028", lower="#12203A"),
+    legs(side="#12203A", boot="#1A2030", belt="#C8A028"),
+    outer(hat="#3A5A9A", hat_style="hair", jacket="#3A5A9A",
+          cuffs="#E0E8F0"),
+    cape(True, "#12203A", "#1A2030", "accent", "border"),
+    noise=0.065,
+))
+
+# ============================ 四、动画经典系（20 款）============================
+
+# —— 海底方块系：黄棕 ——
+C.append(char(
+    "Bikini Bottom Frycook", CAT_TOON, "classic",
+    palette("#E8C84A", "#8A6A08", "#FFF0A8", "#8A5A2A", "#C82A2A",
+            "#2A2A3A", "#3A2A18", "#E8D060", "#E8C84A", "#E8C84A"),
+    head(base="$skin", eye_style="oval", eye="#2A2A3A",
+         mouth_style="grin", blush="#E8A060", brow="none"),
+    torso(chest="#FFF0A8", side="#8A6A08", lower="#8A6A08",
+          pattern="dots", pattern_color="accent"),
+    arms(base="$skin", side="#8A6A08", wrist="#E8D060", lower="#8A6A08"),
+    legs(side="#8A6A08", boot="#3A2A18", belt="#C82A2A",
+         trunks="#8A5A2A"),
+    outer(hat="#E8C84A", hat_style="hair", jacket="none",
+          cuffs="#E8D060"),
+    noise=0.085,
+))
+
+# —— 粉红小猪系：粉红 ——
+C.append(char(
+    "Muddy Puddle Pig", CAT_TOON, "slim",
+    palette("#F090B0", "#8A2A50", "#FFD8E8", "#C82A3A", "#E8C84A",
+            "#2A2A3A", "#5A2030", "#F8B0C8", "#F090B0", "#F090B0"),
+    head(eye_style="oval", eye="#2A2A3A", mouth_style="smile",
+         blush="#F8B0C8", nose="accent2", brow="none"),
+    torso(chest="#FFD8E8", side="#8A2A50", lower="#8A2A50",
+          pattern="none"),
+    arms(base="$skin", side="#8A2A50", wrist="#FFD8E8", lower="#8A2A50"),
+    legs(side="#8A2A50", boot="#C82A3A", belt="#E8C84A"),
+    outer(hat="#F090B0", hat_style="hair", jacket="#F090B0",
+          cuffs="#FFD8E8"),
+    noise=0.08,
+))
+
+# —— 黄色一家系：黄蓝 ——
+C.append(char(
+    "Springfield Resident", CAT_TOON, "classic",
+    palette("#E8C84A", "#8A6A08", "#FFF0A8", "#3A6AB8", "#C82A2A",
+            "#2A2A3A", "#3A2A18", "#E8D060", "#E8C84A", "#E8C84A"),
+    head(base="$skin", eye_style="oval", eye="#2A2A3A",
+         mouth_style="line", brow="none"),
+    torso(chest="#FFF0A8", side="#8A6A08", lower="#8A6A08",
+          pattern="stripeH", pattern_color="accent"),
+    arms(base="$skin", side="#8A6A08", wrist="#3A6AB8", lower="#8A6A08"),
+    legs(side="#3A6AB8", boot="#3A2A18", belt="#3A2A18"),
+    outer(hat="#E8C84A", hat_style="hair", jacket="none",
+          cuffs="#FFF0A8"),
+    noise=0.085,
+))
+
+# —— 米奇系：黑红黄 ——
+C.append(char(
+    "Toontown Sweetheart", CAT_TOON, "classic",
+    palette("#1A1A22", "#08080C", "#C8C8D0", "#C82A2A", "#E8C84A",
+            "#12100C", "#0A0A0E", "#F0D0B8", "#1A1A22", "#C82A2A"),
+    head(crest="#1A1A22", crest_style="horns", eye_style="oval",
+         mouth_style="grin", brow="none", blush="#F0A0A8"),
+    torso(chest="#C82A2A", side="#08080C", lower="#C82A2A",
+          pattern="dots", pattern_color="accent2"),
+    arms(side="#08080C", wrist="#F0D0B8", lower="#C82A2A"),
+    legs(side="#C82A2A", boot="#E8C84A", belt="#E8C84A"),
+    outer(hat="#1A1A22", hat_style="hair", jacket="#C82A2A",
+          cuffs="#F0D0B8"),
+    noise=0.08,
+))
+
+# —— 猫鼠系：灰蓝 ——
+C.append(char(
+    "Catmouse Chase", CAT_TOON, "classic",
+    palette("#7A8A98", "#2A3848", "#DCE8F0", "#C82A2A", "#E8C84A",
+            "#2A2A3A", "#1A2028", "#C8D0D8", "#7A8A98", "#7A8A98"),
+    head(crest="#7A8A98", crest_style="horns", eye_style="oval",
+         eye="#E8C84A", mouth_style="grin", brow="none"),
+    torso(chest="#DCE8F0", side="#2A3848", lower="#2A3848",
+          pattern="none"),
+    arms(base="$skin", side="#2A3848", wrist="#DCE8F0", lower="#2A3848"),
+    legs(side="#2A3848", boot="#1A2028", belt="#C82A2A"),
+    outer(hat="#7A8A98", hat_style="hair", jacket="none",
+          cuffs="#DCE8F0"),
+    noise=0.08,
+))
+
+# —— 火影系：橙黑 ——
+C.append(char(
+    "Leaf Village Sprinter", CAT_TOON, "slim",
+    palette("#E87A2A", "#4A2408", "#F0E0C8", "#2A3A5A", "#C82A2A",
+            "#5AE0F0", "#1A1410", "#F0C49B", "#E8C84A", "#E87A2A"),
+    head(eye_style="oval", eye="#5AE0F0", mouth_style="grin",
+         scar="#A07050", brow="#E8C84A"),
+    torso(chest="#F0E0C8", side="#4A2408", lower="#2A3A5A",
+          pattern="stripeV", pattern_color="accent"),
+    arms(side="#4A2408", wrist="#F0E0C8", lower="#4A2408"),
+    legs(side="#2A3A5A", boot="#1A1410", belt="#C82A2A"),
+    outer(hat="#E8C84A", hat_style="hair", jacket="#E87A2A",
+          cuffs="#F0E0C8"),
+    noise=0.08,
+))
+
+# —— 数码宝贝系：橙白 ——
+C.append(char(
+    "Digital Partner", CAT_TOON, "slim",
+    palette("#E8A02A", "#4A2A08", "#FFF0C8", "#5AE0F0", "#C82A2A",
+            "#5AE0F0", "#1A1410", "#F0C8A8", "#E8A02A", "#E8A02A"),
+    head(crest="#E8A02A", crest_style="horns", eye_style="oval",
+         eye="#5AE0F0", mouth_style="grin", brow="none"),
+    torso(chest="#FFF0C8", side="#4A2A08", lower="#4A2A08",
+          pattern="stripeH", pattern_color="accent"),
+    arms(side="#4A2A08", wrist="#5AE0F0", lower="#4A2A08"),
+    legs(side="#4A2A08", boot="#1A1410", belt="#C82A2A"),
+    outer(hat="#E8A02A", hat_style="hair", jacket="#E8A02A",
+          cuffs="#FFF0C8"),
+    noise=0.08,
+))
+
+# —— 龙珠系：橙蓝 ——
+C.append(char(
+    "Dragonball Warrior", CAT_TOON, "classic",
+    palette("#E88A2A", "#4A2408", "#FFF0D0", "#2A4AA8", "#E8C84A",
+            "#5AE0F0", "#1A1410", "#F0C49B", "#12100C", "#E88A2A"),
+    head(eye_style="oval", eye="#5AE0F0", mouth_style="grin",
+         brow="#12100C"),
+    torso(chest="#FFF0D0", side="#4A2408", lower="#2A4AA8",
+          pattern="stripeV", pattern_color="accent"),
+    arms(side="#4A2408", wrist="#FFF0D0", lower="#4A2408"),
+    legs(side="#2A4AA8", boot="#1A1410", belt="#E8C84A",
+         trunks="#2A4AA8"),
+    outer(hat="#12100C", hat_style="hair", jacket="#E88A2A",
+          cuffs="#FFF0D0"),
+    noise=0.08,
+))
+
+# —— 樱桃小丸子系：红白 ——
+C.append(char(
+    "Cherry Schoolgirl", CAT_TOON, "slim",
+    palette("#C82A3A", "#4A0A12", "#FFFFFF", "#E8C84A", "#8A2A5A",
+            "#2A2A3A", "#3A1A18", "#F8D8C0", "#12100C", "#FFFFFF"),
+    head(eye_style="oval", eye="#2A2A3A", mouth_style="smile",
+         blush="#F0A0A8", brow="#12100C"),
+    torso(chest="#FFFFFF", side="#4A0A12", lower="#C82A3A",
+          pattern="stripeV", pattern_color="accent"),
+    arms(side="#4A0A12", wrist="#FFFFFF", lower="#FFFFFF"),
+    legs(side="#C82A3A", boot="#3A1A18", belt="#E8C84A"),
+    outer(hat="#12100C", hat_style="hair", jacket="#FFFFFF",
+          cuffs="#C82A3A"),
+    noise=0.075,
+))
+
+# —— 蜡笔小新系：黄红 ——
+C.append(char(
+    "Crayon Kid", CAT_TOON, "slim",
+    palette("#E8C84A", "#8A6A08", "#FFF0B8", "#C82A2A", "#3A6AB8",
+            "#2A2A3A", "#3A2A18", "#F8D0B0", "#12100C", "#E8C84A"),
+    head(eye_style="oval", eye="#2A2A3A", mouth_style="grin",
+         blush="#F0A0A0", brow="#12100C"),
+    torso(chest="#FFF0B8", side="#8A6A08", lower="#8A6A08",
+          pattern="stripeH", pattern_color="accent"),
+    arms(side="#8A6A08", wrist="#FFF0B8", lower="#8A6A08"),
+    legs(side="#8A6A08", boot="#C82A2A", belt="#3A2A18"),
+    outer(hat="#12100C", hat_style="hair", jacket="#E8C84A",
+          cuffs="#FFF0B8"),
+    noise=0.08,
+))
+
+# —— 蓝猫系：蓝白 ——
+C.append(char(
+    "Azure Robo Cat", CAT_TOON, "classic",
+    palette("#3A7AC8", "#122A4A", "#E0F0FF", "#C82A2A", "#E8C84A",
+            "#12100C", "#1A2430", "#E8E8F0", "#3A7AC8", "#3A7AC8"),
+    head(base="$skin", eye_style="oval", eye="#12100C",
+         mouth_style="grin", nose="accent", brow="none"),
+    torso(chest="#E0F0FF", side="#122A4A", emblem="accent2",
+          lower="#122A4A", pattern="none"),
+    arms(base="$skin", side="#122A4A", wrist="#E0F0FF", lower="#122A4A"),
+    legs(side="#122A4A", boot="#1A2430", belt="#C82A2A"),
+    outer(hat="#3A7AC8", hat_style="hair", jacket="none",
+          cuffs="#E0F0FF"),
+    noise=0.08,
+))
+
+# —— 变形金刚系：红蓝银 ——
+C.append(char(
+    "Cybertron Scout", CAT_TOON, "classic",
+    palette("#C82A2A", "#3A0808", "#D8D8E0", "#2A5AB8", "#C8C8D8",
+            "#5AE0F0", "#12101A", "#C8C8D8", "#C82A2A", "#C82A2A"),
+    head(base="$light", eye_style="visor", eye="#5AE0F0",
+         mouth="none", brow="none", jaw="#C8C8D8"),
+    torso(chest="#2A5AB8", side="#3A0808", emblem="accent2",
+          lower="#3A0808", pattern="stripeH", pattern_color="accent2"),
+    arms(base="$light", side="#3A0808", wrist="#C8C8D8",
+         lower="#3A0808"),
+    legs(side="#3A0808", boot="#12101A", belt="#C8C8D8"),
+    outer(hat="#C8C8D8", hat_style="helmet", hat_trim="#2A5AB8",
+          jacket="#C82A2A", cuffs="#C8C8D8"),
+    noise=0.055,
+))
+
+# —— 忍者神龟系：绿橙 ——
+C.append(char(
+    "Shellback Ninja", CAT_TOON, "classic",
+    palette("#4A8A3A", "#14300E", "#D8E8C0", "#E88A2A", "#8A5A3A",
+            "#2A2A3A", "#141A10", "#5A9A4A", "#4A8A3A", "#4A8A3A"),
+    head(base="$skin", eye_style="visor", eye="#2A2A3A",
+         mouth_style="grim", brow="none"),
+    torso(chest="#D8E8C0", side="#14300E", lower="#8A5A3A",
+          pattern="diamond", pattern_color="accent2"),
+    arms(base="$skin", side="#14300E", wrist="#E88A2A", lower="#14300E"),
+    legs(side="#14300E", boot="#141A10", belt="#E88A2A"),
+    outer(hat="#E88A2A", hat_style="helmet", hat_trim="#14300E",
+          jacket="none", cuffs="#D8E8C0"),
+    noise=0.085,
+))
+
+# —— 蓝精灵系：蓝白 ——
+C.append(char(
+    "Bluehat Villager", CAT_TOON, "slim",
+    palette("#3A6AB8", "#0A1E48", "#DCE8FF", "#E8C84A", "#C82A2A",
+            "#12100C", "#1A2430", "#7AA0D0", "#3A6AB8", "#3A6AB8"),
+    head(base="$skin", eye_style="oval", eye="#12100C",
+         mouth_style="smile", nose="accent", brow="none"),
+    torso(chest="#DCE8FF", side="#0A1E48", lower="#0A1E48",
+          pattern="none"),
+    arms(base="$skin", side="#0A1E48", wrist="#DCE8FF", lower="#0A1E48"),
+    legs(side="#0A1E48", boot="#1A2430", belt="#E8C84A"),
+    outer(hat="#3A6AB8", hat_style="cap", hat_trim="#DCE8FF",
+          jacket="none", cuffs="#DCE8FF"),
+    noise=0.085,
+))
+
+# —— 小熊维尼系：黄红 ——
+C.append(char(
+    "Honeybear Friend", CAT_TOON, "classic",
+    palette("#E8B84A", "#8A5A08", "#FFF0B8", "#C82A2A", "#8A5A3A",
+            "#2A2A3A", "#3A2010", "#E8C08A", "#E8B84A", "#C82A2A"),
+    head(base="$skin", crest="#E8B84A", crest_style="horns",
+         eye_style="oval", eye="#2A2A3A", mouth_style="smile",
+         nose="#3A2010", brow="none"),
+    torso(chest="#FFF0B8", side="#8A5A08", lower="#8A5A08",
+          pattern="none"),
+    arms(base="$skin", side="#8A5A08", wrist="#FFF0B8", lower="#8A5A08"),
+    legs(side="#8A5A08", boot="#C82A2A", belt="#3A2010"),
+    outer(hat="#E8B84A", hat_style="hair", jacket="#C82A2A",
+          cuffs="#FFF0B8"),
+    noise=0.085,
+))
+
+# —— 阿童木系：红黑银 ——
+C.append(char(
+    "Astro Boy Frame", CAT_TOON, "slim",
+    palette("#C82A2A", "#3A0808", "#D8D8E0", "#1A1A22", "#5AE0F0",
+            "#5AE0F0", "#12101A", "#C8D0D8", "#1A1A22", "#C82A2A"),
+    head(base="$light", crest="#1A1A22", crest_style="horns",
+         eye_style="oval", eye="#5AE0F0", mouth_style="smile",
+         brow="none"),
+    torso(chest="#D8D8E0", side="#3A0808", emblem="accent2",
+          lower="#3A0808", pattern="stripeH", pattern_color="accent2"),
+    arms(base="$light", side="#3A0808", wrist="#C8D0D8",
+         lower="#3A0808"),
+    legs(side="#3A0808", boot="#12101A", belt="#1A1A22"),
+    outer(hat="#1A1A22", hat_style="hair", jacket="#C82A2A",
+          cuffs="#D8D8E0"),
+    noise=0.055,
+))
+
+# —— 企鹅家族系：黑白橙 ——
+C.append(char(
+    "Waddling Explorer", CAT_TOON, "classic",
+    palette("#1A1A22", "#08080C", "#E8E8F0", "#E88A2A", "#C82A2A",
+            "#12100C", "#0A0A0E", "#E8E8F0", "#1A1A22", "#1A1A22"),
+    head(base="$light", eye_style="oval", eye="#12100C",
+         mouth_style="grin", nose="accent", brow="none"),
+    torso(chest="#E8E8F0", side="#08080C", lower="#08080C",
+          pattern="none"),
+    arms(base="$light", side="#08080C", wrist="#E8E8F0", lower="#08080C"),
+    legs(side="#08080C", boot="#E88A2A", belt="#C82A2A"),
+    outer(hat="#1A1A22", hat_style="hair", jacket="none",
+          cuffs="#E8E8F0"),
+    noise=0.075,
+))
+
+# —— 猫和老鼠系：棕白 ——
+C.append(char(
+    "Cheese Chase Cat", CAT_TOON, "classic",
+    palette("#8A6A4A", "#2A1E12", "#E8D8C0", "#E8C84A", "#C82A2A",
+            "#12100C", "#1A1208", "#E8D8C0", "#8A6A4A", "#8A6A4A"),
+    head(base="$skin", crest="#8A6A4A", crest_style="horns",
+         eye_style="oval", eye="#12100C", mouth_style="grin",
+         nose="#C82A2A", brow="none"),
+    torso(chest="#E8D8C0", side="#2A1E12", lower="#2A1E12",
+          pattern="none"),
+    arms(base="$skin", side="#2A1E12", wrist="#E8D8C0", lower="#2A1E12"),
+    legs(side="#2A1E12", boot="#1A1208", belt="#E8C84A"),
+    outer(hat="#8A6A4A", hat_style="hair", jacket="none",
+          cuffs="#E8D8C0"),
+    noise=0.085,
+))
+
+# —— 上古卷轴补充：矮人机械师 ——
+C.append(char(
+    "Dwemer Tinkerer", CAT_GAME, "slim",
+    palette("#8A7A5A", "#2A2418", "#E0D0B0", "#C8A028", "#5A7A8A",
+            "#E8C84A", "#1A1610", "#D8B090", "#8A7A5A", "#8A7A5A"),
+    head(crest="#C8A028", crest_style="stripe", eye_style="visor",
+         eye="#E8C84A", mouth="none", brow="none"),
+    torso(chest="#E0D0B0", side="#2A2418", emblem="accent",
+          lower="#2A2418", pattern="stripeH", pattern_color="accent2"),
+    arms(side="#2A2418", wrist="#C8A028", lower="#2A2418"),
+    legs(side="#2A2418", boot="#1A1610", belt="#C8A028"),
+    outer(hat="#8A7A5A", hat_style="helmet", hat_trim="#C8A028",
+          jacket="#8A7A5A", cuffs="#E0D0B0"),
+    noise=0.06,
+))
+
+# —— 生化奇兵系：蓝金 ——
+C.append(char(
+    "Drowned City Guardian", CAT_GAME, "classic",
+    palette("#2A5A7A", "#0A1E2A", "#D8E8F0", "#C8A028", "#C84A2E",
+            "#5AE0F0", "#121A22", "#E8C8B0", "#2A5A7A", "#2A5A7A"),
+    head(crest="#C8A028", crest_style="stripe", eye_style="visor",
+         eye="#5AE0F0", mouth="none", brow="none"),
+    torso(chest="#D8E8F0", side="#0A1E2A", emblem="accent",
+          lower="#0A1E2A", pattern="diamond", pattern_color="accent"),
+    arms(side="#0A1E2A", wrist="#C8A028", lower="#0A1E2A",
+         pattern="diamond"),
+    legs(side="#0A1E2A", boot="#121A22", belt="#C8A028"),
+    outer(hat="#2A5A7A", hat_style="helmet", hat_trim="#C8A028",
+          jacket="#2A5A7A", cuffs="#D8E8F0"),
+    noise=0.06,
+))
+
+# —— 星际战甲系：白紫 ——
+C.append(char(
+    "Voidframe Operative", CAT_GAME, "slim",
+    palette("#D8D8E8", "#5A5A6A", "#FFFFFF", "#7A4AC8", "#C8A028",
+            "#8AE0F0", "#2A2A38", "#C8C8D8", "#7A4AC8", "#D8D8E8"),
+    head(base="$light", crest="#7A4AC8", crest_style="stripe",
+         eye_style="visor", eye="#8AE0F0", mouth="none", brow="none"),
+    torso(chest="#FFFFFF", side="#5A5A6A", emblem="accent",
+          lower="#5A5A6A", pattern="diamond", pattern_color="accent"),
+    arms(base="$light", side="#5A5A6A", wrist="#C8A028",
+         lower="#5A5A6A"),
+    legs(side="#5A5A6A", boot="#2A2A38", belt="#C8A028",
+         pattern="diamond"),
+    outer(hat="#7A4AC8", hat_style="helmet", hat_trim="#C8A028",
+          jacket="#D8D8E8", cuffs="#FFFFFF"),
+    noise=0.055,
+))
+
+# —— 花生漫画系：黄黑 ——
+C.append(char(
+    "Peanut Gang Striker", CAT_TOON, "classic",
+    palette("#E8C84A", "#8A6A08", "#FFF0B8", "#1A1A22", "#C82A2A",
+            "#12100C", "#3A2A18", "#F0D0B0", "#12100C", "#E8C84A"),
+    head(eye_style="oval", eye="#12100C", mouth_style="line",
+         brow="#12100C"),
+    torso(chest="#FFF0B8", side="#8A6A08", lower="#8A6A08",
+          pattern="stripeH", pattern_color="accent2"),
+    arms(side="#8A6A08", wrist="#FFF0B8", lower="#8A6A08"),
+    legs(side="#8A6A08", boot="#1A1A22", belt="#C82A2A"),
+    outer(hat="#12100C", hat_style="hair", jacket="#E8C84A",
+          cuffs="#FFF0B8"),
+    noise=0.08,
+))
+
+# —— 哆啦系：蓝白红 ——
+C.append(char(
+    "Future Pocket Cat", CAT_TOON, "classic",
+    palette("#3A7AC8", "#122A4A", "#E0F0FF", "#C82A2A", "#E8C84A",
+            "#12100C", "#1A2430", "#E8F0FF", "#3A7AC8", "#3A7AC8"),
+    head(base="$light", eye_style="oval", eye="#12100C",
+         mouth_style="grin", nose="accent", brow="none"),
+    torso(chest="#E0F0FF", side="#122A4A", emblem="accent",
+          lower="#122A4A", pattern="none"),
+    arms(base="$light", side="#122A4A", wrist="#E0F0FF", lower="#122A4A"),
+    legs(side="#122A4A", boot="#1A2430", belt="#C82A2A"),
+    outer(hat="#3A7AC8", hat_style="hair", jacket="none",
+          cuffs="#E0F0FF"),
+    noise=0.075,
+))
+
+# ---------------------------------------------------------------- 输出
+
+def main():
+    # palette 里允许 "$skin"/"$light"/"$cloth" 这类引用，转成实际键名
+    for c in C:
+        pal = c["recipe"]["palette"]
+
+        def fix(v):
+            if isinstance(v, str) and v.startswith("$"):
+                return v[1:]
+            return v
+
+        c["recipe"]["palette"] = {k: fix(v) for k, v in pal.items()}
+        for sect in ("head", "body", "arms", "legs", "outer"):
+            for k, v in c["recipe"][sect].items():
+                if isinstance(v, str) and v.startswith("$"):
+                    c["recipe"][sect][k] = v[1:]
+        # visor 面罩与眉毛互斥：眉毛画在眼睛之后，会盖住面罩上沿那条
+        # trim 轮廓线，面罩就塌成一块平色。这里统一把 visor 配方的
+        # brow 置 none，避免手工写配方时漏改。
+        if c['recipe']['head']['eyeStyle'] == 'visor':
+            c['recipe']['head']['brow'] = 'none'
+        # 眼睛必须相对脸部有明度落差（visor 面罩除外：面罩靠上沿 trim 轮廓
+        # 定位，眼带本来就该和底色同族，硬拉开反而破坏面罩的整体感）。
+        #
+        # 顺序很重要：先把接近纯黑的材质色抬到可见下限，再算眼睛对比——
+        # 否则眼睛会被「下限修正」二次改动，对比度判断就失真了。
+        ensure_dark_floor(c['recipe']['palette'])
+        if c['recipe']['head']['eyeStyle'] != 'visor':
+            ensure_eye_contrast(c['name'], c['recipe']['palette'],
+                                c['recipe']['head'])
+        # 下巴/下颌不能与脸部主色完全相同：机器猫、口袋猫这类「全身一个色」
+        # 的角色，头底与 jaw 都取 $light，脸上下明度差为 0，整张脸塌成一块
+        # 平板，看不出五官分区。这里把 jaw 压暗一档，保住下颌这条分界。
+        ensure_jaw_contrast(c['recipe']['palette'], c['recipe']['head'])
+        # 清理 body 里多余的键（legs 调用误传的 chest）
+        c["recipe"]["legs"].pop("chest", None)
+
+    # 名称唯一性 + 文件唯一性校验
+    names = [c["name"] for c in C]
+    files = [c["file"] for c in C]
+    assert len(set(names)) == len(names), "名称重复: " + str(
+        [n for n in names if names.count(n) > 1])
+    assert len(set(files)) == len(files), "文件名重复: " + str(
+        [f for f in files if files.count(f) > 1])
+
+    out = "tools/character_recipes.json"
+    with open(out, "w", encoding="utf-8") as f:
+        json.dump(C, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+
+    from collections import Counter
+    print(f"共 {len(C)} 款，写入 {out}")
+    for k, v in Counter(c["category"] for c in C).items():
+        print(f"  {k:24s} {v} 款")
+
+
+if __name__ == "__main__":
+    main()

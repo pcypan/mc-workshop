@@ -21,41 +21,61 @@ void main() {
 
   test('内置皮肤清单可读取且模型解析正确', () async {
     final list = await BuiltinSkinCatalog.load();
-    expect(list.length, 114);
-    expect(list.any((s) => s.file == 'maple-hoodie.png'), isTrue);
+
+    // 清单规模：42 首轮 + 8 演示 + 100 知名角色演绎 + 4 奥特曼 = 154。
+    // 这里断言具体数字是有意的：清单和 assets 目录必须严格同步，
+    // 一旦有人只删 PNG 不重跑 tools/build_skin_manifest.py，这条就会挂。
+    expect(list.length, 154);
+
+    // 全部内置皮肤都是自研生成（外部抓取的 MC Seed Maps 皮肤已按
+    // 用户要求剔除，改为 100 张原创演绎皮肤）。
+    expect(list.every((s) => s.source == 'MC 汉化启动器'), isTrue);
+    expect(list.any((s) => s.source == 'MC Seed Maps'), isFalse);
+
+    // 经典 / 纤细两种模型都要有，且 model 字段能被正确解析。
     expect(
-      list.firstWhere((s) => s.file == 'rainy-day.png').skinModel,
+      list.firstWhere((s) => s.file == 'sunfire-voyager.png').skinModel,
       SkinModel.slim,
     );
-    expect(list.where((s) => s.source == 'MC Seed Maps').length, 58);
-    expect(list.where((s) => s.source == 'MC 汉化启动器').length, 56);
-    // v9 标准新作的 14 张必须都在清单里。
+    expect(
+      list.firstWhere((s) => s.file == 'verdant-bladebearer.png').skinModel,
+      SkinModel.classic,
+    );
+
+    // 奥特曼四款（canonical 模板）必须在清单里。
     for (final file in const [
-      'nova-captain.png',
-      'neon-ronin.png',
-      'mars-ranger.png',
-      'quantum-sentinel.png',
-      'sylvan-ranger.png',
-      'frost-mage.png',
-      'ember-dragonknight.png',
-      'astral-priest.png',
       'ultraman-tiga.png',
       'ultraman-zero.png',
       'ultraman-taro.png',
       'ultraman-classic.png',
-      'frost-knight-v9.png',
-      'cyber-mechanic-v9.png',
     ]) {
       expect(list.any((s) => s.file == file), isTrue, reason: file);
     }
-    // 四个分类的分布（新增科幻/魔幻与奥特曼后不再各 25）。
-    expect(list.where((s) => s.category == 'casual-and-cozy').length, 25);
+
+    // 八个分类的分布（4 原有 + 4 知名角色演绎系列）。
+    expect(list.where((s) => s.category == 'casual-and-cozy').length, 11);
     expect(
       list.where((s) => s.category == 'explorers-and-adventurers').length,
-      25,
+      10,
     );
-    expect(list.where((s) => s.category == 'knights-and-warriors').length, 30);
-    expect(list.where((s) => s.category == 'sci-fi-and-tech').length, 34);
+    expect(list.where((s) => s.category == 'knights-and-warriors').length, 11);
+    expect(list.where((s) => s.category == 'sci-fi-and-tech').length, 22);
+    expect(list.where((s) => s.category == 'manga-legends').length, 30);
+    expect(list.where((s) => s.category == 'super-heroes').length, 25);
+    expect(list.where((s) => s.category == 'game-protagonists').length, 25);
+    expect(list.where((s) => s.category == 'animation-classics').length, 20);
+
+    // 每个条目的 PNG 必须真实存在（缺文件是启动期最严重的错误）。
+    for (final s in list) {
+      final f = File('assets/builtin_skins/${s.file}');
+      expect(f.existsSync(), isTrue, reason: '缺 PNG: ${s.file}');
+      // 注意判空要用 s.cape（cape 无披风时为空串），不能用 capeAssetPath
+      // ——后者带 'assets/builtin_skins/' 前缀，永远不会是空串。
+      if (s.cape.isNotEmpty) {
+        expect(File('assets/builtin_skins/${s.cape}').existsSync(), isTrue,
+            reason: '缺披风 PNG: ${s.cape}');
+      }
+    }
   });
 
   test('原创皮肤纹样是少数点缀，不是默认装饰', () {
@@ -131,7 +151,7 @@ void main() {
     final lib = SkinLibrary('${dir.path}${Platform.pathSeparator}skins');
     await lib.load();
     final list = await BuiltinSkinCatalog.load();
-    final skin = list.firstWhere((s) => s.file == 'maple-hoodie.png');
+    final skin = list.firstWhere((s) => s.file == 'crimson-lancer.png');
 
     final first = await BuiltinSkinCatalog.importInto(lib, skin);
     expect(first.source, 'builtin');
