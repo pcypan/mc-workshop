@@ -252,3 +252,30 @@ begin
       '或退出程序后手动卸载旧版，再安装新版。';
   end;
 end;
+
+// 安装完整性标记：装完把「这批文件属于哪个版本」写进 data\build_info.json。
+// 背景：便携版脚本 build_portable.py 会写这个文件，启动自检
+// （lib/core/install_integrity.dart）用它与 exe 版本比对，防止覆盖安装只换了
+// 一半文件导致引擎层闪退。但 Inno 安装包不写它——覆盖安装时旧标记残留
+// （如 1.7.40 装到 1.7.41 上），自检误报「程序文件版本不一致」。
+// 这里在安装收尾时按当前打包版本重写标记，覆盖安装后标记始终与 exe 一致。
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  MarkerDir: String;
+  MarkerPath: String;
+  Payload: String;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    MarkerDir := ExpandConstant('{app}\data');
+    if not DirExists(MarkerDir) then
+      ForceDirectories(MarkerDir);
+    MarkerPath := MarkerDir + '\build_info.json';
+    Payload := '{' + #13#10 +
+      '  "app": "{#MyAppVersion}",' + #13#10 +
+      '  "builtAt": "' + GetDateTimeString('yyyy-mm-dd', '', '') + 'T00:00:00+08:00",' + #13#10 +
+      '  "channel": "release"' + #13#10 +
+      '}';
+    SaveStringToFile(MarkerPath, Payload, False);
+  end;
+end;

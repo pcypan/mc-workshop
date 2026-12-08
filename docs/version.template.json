@@ -3,7 +3,7 @@
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
   "notes": "v1.7.41：内置 i18n-dict 社区标准词库并接入在线标准译文。① 从 VM汉化组 i18n-Dict-Extender（CC BY-NC-SA 4.0）提取 265,291 条热门模组开发者直译词条，只补基础内置 / CFPA / 1.7.10 都没有的 key；② 合并优先级：基础内置 → CFPA 标准词库 → 1.7.10 补全 → i18n-dict → 我的词库，合并后内置词库共 429,890 条；③ 在线标准译文：汉化时先查模组翻译参考词典（dict.vmct.top），命中社区标准译文则优先采用，未命中才走 LLM，设置页可关；④ 数据已清洗，汉化输出安全。全量 2487 项测试通过。",
-  "sha256": "7cc812c09c630d55b31b446fa7913d75f041e3ddbea4774748e4a2b36fb4b2cb",
+  "sha256": "abcd8b7be40b0331d48c43195662574949b9182e104661604f275b2ed7af3792",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.41/MCWorkshop_Setup_v1.7.41.exe",
   "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.41/MCWorkshop_Setup_v1.7.41.exe"
 }
