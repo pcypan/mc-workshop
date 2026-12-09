@@ -344,6 +344,306 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r) {
   // 这些阶梯是「眼睛内部的结构」，不是「材质交界」，本就不该被描边。
   // 所以在这里按最终色重画一次，覆盖掉描边留下的黑格。
   _repaintDetailedEyesAfterStroke(b, r);
+
+  // 面内限色必须放在最后一步。
+  //
+  // 它要读回「已经带上噪声与描边」的最终像素再收敛色数，所以必须排在所有
+  // 绘制动作之后；放在眼睛重画之前会把四档眼睛压成一档——那些明度阶梯正是
+  // 要保护的「有意的层次」，不是噪点。
+  //
+  // 但眼睛所在的头部正面（8,8,8,8）恰恰是最需要的区域之一：脸 + 眼 + 眉 +
+  // 嘴挤在 8×8 里，色数极易超限。所以下面把眼睛那几个像素显式豁免。
+  if (r.colorLimit > 0) {
+    _limitColorsPerFace(b, r.colorLimit, r);
+  }
+}
+
+/// 一个面的矩形 + 面内允许的最大色数。
+class _FaceSpan {
+  const _FaceSpan(this.x, this.y, this.w, this.h, this.limit);
+
+  final int x, y, w, h;
+
+  /// 该面色数上限；0 表示不做限制（结构复杂的面）。
+  final int limit;
+}
+
+/// 面内限色：把每个面收敛到最多 [limit] 个代表色，超出的像素吸附到最近的
+/// 代表色上。
+///
+/// 为什么需要这一步（这是从同类工具 SkinForge 借来的核心思路）：
+///
+/// 我们的色阶 + 噪声 + 描边链路会把一张皮肤的色数推到 550–640，而实测一张
+/// 好看的参考皮肤只有 56 色——比我们少一个数量级。结论是「好看靠的是克制，
+/// 不是精细」。我们此前只能靠手工调配方里的 hex 值（`apply_restrained_palette`）
+/// 来控制，但那只管输入，管不了渲染层产出的色数：五阶色阶 × 横向渐变 ×
+/// 噪声抖动，每个面自然滚出几十种颜色。
+///
+/// **关键教训：逐面限色是不够的。** 最初的做法是给 28 个面各自限 4–6 色，
+/// 每面确实都收敛了，可全图仍有 128 色——因为 28 个面各自独立挑代表色，
+/// 每个面贡献 4–6 个互不相同的颜色，加起来就是上百种。逐面限色管得住
+/// 「一个面花了」，管不住「整张皮肤花了」。
+///
+/// 所以现在分两步：
+/// 1. **全局限色**：先按整张皮肤统计频次，挑出总共 [limit] 个代表色；
+/// 2. **面内钳制**：再逐面检查，某面超限时把该面内频次最低的颜色吸到
+///    该面已有代表色上（防止单个面因为图案/徽记自己滚出二十色）。
+///
+/// 第 1 步是主力，它才是真正把「56 色 vs 550 色」这个差距关掉的环节。
+void _limitColorsPerFace(PixelBuffer b, int limit, SkinRecipe r) {
+  // —— 第 1 步：全局限色 ——
+  _limitGlobal(b, limit, r);
+
+  // —— 第 2 步：面内钳制 ——
+  final faces = _faceSpansFor(limit);
+  for (final f in faces) {
+    if (f.limit <= 0) continue;
+    _limitRect(b, f, r);
+  }
+}
+
+/// 全局限色：整张皮肤共用一套代表色。
+///
+/// 为什么这条才是主力：色数膨胀的本质不是「某个面花了」，而是「每个面都
+/// 自己有一套近似色」。布料在躯干正面是 #8B3A2E，在袖子上因为噪声偏移成了
+/// #8C3B2F、#8A392D……肉眼看是同一个颜色，色数表里却是三个。全局限色把
+/// 它们吸到同一个代表色上，色数这才真正降下来。
+///
+/// 挑代表色的方法是「按频次 + 保证色距」：
+/// - 频次高的是主色与它的主要明暗阶（该保留）；
+/// - 但只看频次会挑出一堆「同一颜色的微差」，所以每挑一个就检查它与已挑
+///   颜色的色距，太近就跳过——这样 [limit] 个名额才花在真正不同的颜色上。
+void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
+  // 统计整张皮肤的颜色频次（含叠加层，但排除 detailed 眼睛）。
+  final exempt = _eyeExemptPixels(r, b);
+  final counts = <int, int>{};
+  final owned = <int>[];
+  for (var y = 0; y < b.height; y++) {
+    for (var x = 0; x < b.size; x++) {
+      final idx = y * b.size + x;
+      if (exempt.contains(idx)) continue;
+      final c = b.get(x, y);
+      if (c == null) continue;
+      final v = c.toARGB32();
+      if (((v >> 24) & 0xFF) < 200) continue;
+      counts[v] = (counts[v] ?? 0) + 1;
+      owned.add(idx);
+    }
+  }
+  // 色数没超就不动，避免无谓改写。
+  if (counts.length <= limit) return;
+
+  final reps = counts.entries.toList()
+    ..sort((a, b2) => b2.value.compareTo(a.value));
+
+  // 挑代表色：频次降序，但要求与已挑颜色的色距足够远。
+  final chosen = <ui.Color>[];
+  // 最小色距阈值：明度尺度上约等同于「两阶色阶之间的差」。
+  // 太小会把相邻色阶也保留下来（等于没限色），太大会把明暗层次一起削平。
+  const minDist = 260.0; // _colorDistanceSq 的量纲
+  for (final e in reps) {
+    if (chosen.length >= limit) break;
+    final c = ui.Color(e.key);
+    final tooClose =
+        chosen.any((k) => _colorDistanceSq(k, c) < minDist);
+    if (tooClose) continue;
+    chosen.add(c);
+  }
+  // 色距卡太严导致名额没用满时，按频次补满——总比留下上百种杂色好。
+  if (chosen.length < limit) {
+    for (final e in reps) {
+      if (chosen.length >= limit) break;
+      final c = ui.Color(e.key);
+      if (chosen.any((k) => k.toARGB32() == c.toARGB32())) continue;
+      chosen.add(c);
+    }
+  }
+  if (chosen.isEmpty) return;
+
+  // 逐像素吸附到最近的代表色。
+  for (final idx in owned) {
+    final x = idx % b.size;
+    final y = idx ~/ b.size;
+    final cur = b.get(x, y);
+    if (cur == null) continue;
+    final cv = cur.toARGB32();
+    if (chosen.any((c) => c.toARGB32() == cv)) continue;
+    ui.Color? best;
+    var bestD = double.infinity;
+    for (final c in chosen) {
+      final d = _colorDistanceSq(c, cur);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (best != null) b.set(x, y, best);
+  }
+}
+
+/// detailed 眼睛占据的像素下标集合，限色时豁免。
+///
+/// 四档明度（上睫毛 / 眼睑高光 / 虹膜 / 下眼睑）是刻意的结构设计，明度差
+/// 很小，全局限色会把它压成一两档，眼睛立刻失去神态。这是唯一需要保护的
+/// 特例，因为它「看着像噪声、实际上是结构」。
+Set<int> _eyeExemptPixels(SkinRecipe r, PixelBuffer b) {
+  if (r.head.eyeStyle != 'detailed') return const {};
+  final s = <int>{};
+  for (var y = 10; y <= 13; y++) {
+    for (var x = 9; x <= 14; x++) {
+      s.add(y * b.size + x);
+    }
+  }
+  return s;
+}
+
+/// 标准人形 UV 的六个面 × 各面允许色数上限。
+///
+/// 上限按「面的大小」和「该面承载的信息量」分别给：
+/// - 8×8 的头正面和 8×12 的躯干正面是视觉焦点，信息多（脸、徽记、腰带），
+///   上限给到 [limit]；
+/// - 4×12 的四肢面窄，只是布料或皮肤，上限压到 [limit] 的六成——这是色数
+///   膨胀最严重的地方（一块 4×12 的布料能滚出 40 多种近似色）；
+/// - 头部的顶/背/底四块与躯干侧面同理。
+///
+/// **叠加层（hat / jacket / sleeve / pants）也在其中，而且是色数膨胀的大头。**
+/// 这是实测发现的：只限基础层 28 个面时，每面都已收敛到 4–6 色，全图却仍有
+/// 128 色——因为 6 个叠加块 × 6 面 = 36 个面完全没被覆盖。叠加层同样是
+/// `fillShaded` + 噪声，色数膨胀机制相同，必须一起限。
+///
+/// 上限给 [limit] 而不是 limb：叠加层通常只承载一种材质（一件外套、一条裤子），
+/// 信息量比基础层少，但它是**整块同色**，一旦限得太狠会把衣摆、袖口的明暗
+/// 分界一起抹平，反而更平。所以给满 [limit]。
+List<_FaceSpan> _faceSpansFor(int limit) {
+  final limb = (limit * 0.6).round().clamp(3, limit);
+  final spans = <_FaceSpan>[
+    // 头部：正面 / 背面 / 右 / 左（8×8）
+    _FaceSpan(8, 8, 8, 8, limit),
+    _FaceSpan(24, 8, 8, 8, limit),
+    _FaceSpan(0, 8, 8, 8, limb),
+    _FaceSpan(16, 8, 8, 8, limb),
+    // 头部顶 / 底（8×8，通常只是发顶或肤色，压更狠）
+    _FaceSpan(8, 0, 8, 8, limb),
+    _FaceSpan(16, 0, 8, 8, limb),
+    // 躯干：正面 / 背面（8×12）与两侧（4×12）
+    _FaceSpan(20, 20, 8, 12, limit),
+    _FaceSpan(32, 20, 8, 12, limit),
+    _FaceSpan(16, 20, 4, 12, limb),
+    _FaceSpan(28, 20, 4, 12, limb),
+    // 躯干顶 / 底（8×4）
+    _FaceSpan(20, 16, 8, 4, limb),
+    _FaceSpan(28, 16, 8, 4, limb),
+    // 右臂：正面 / 背面（4×12）与两侧（4×12）
+    _FaceSpan(44, 20, 4, 12, limb),
+    _FaceSpan(52, 20, 4, 12, limb),
+    _FaceSpan(40, 20, 4, 12, limb),
+    _FaceSpan(48, 20, 4, 12, limb),
+    // 左臂：正面 / 背面 / 两侧（左臂列布局在 (36,52) 起）
+    _FaceSpan(36, 52, 4, 12, limb),
+    _FaceSpan(44, 52, 4, 12, limb),
+    _FaceSpan(32, 52, 4, 12, limb),
+    _FaceSpan(40, 52, 4, 12, limb),
+    // 右腿
+    _FaceSpan(4, 20, 4, 12, limb),
+    _FaceSpan(12, 20, 4, 12, limb),
+    _FaceSpan(0, 20, 4, 12, limb),
+    _FaceSpan(8, 20, 4, 12, limb),
+    // 左腿
+    _FaceSpan(20, 52, 4, 12, limb),
+    _FaceSpan(28, 52, 4, 12, limb),
+    _FaceSpan(16, 52, 4, 12, limb),
+    _FaceSpan(24, 52, 4, 12, limb),
+  ];
+
+  // 叠加层：按 kOuterBlocks 的块定义推出 6 面矩形，整块 36 面全补上。
+  //
+  // 叠加层可能在配方里关闭（hat / jacket / sleeves / pants 为 none），那时
+  // 这些区域全透明，_limitRect 收集不到像素会直接返回，不会有副作用。
+  for (final part in kOuterBlocks.keys) {
+    final f = _faces(part);
+    spans.addAll([
+      _FaceSpan(f.topX, f.y, f.w, f.d, limit), // 顶
+      _FaceSpan(f.topX + f.w, f.y, f.w, f.d, limit), // 底
+      _FaceSpan(f.x, f.sideY, f.d, f.h, limit), // 右
+      _FaceSpan(f.frontX, f.sideY, f.w, f.h, limit), // 正
+      _FaceSpan(f.leftX, f.sideY, f.d, f.h, limit), // 左
+      _FaceSpan(f.backX, f.sideY, f.w, f.h, limit), // 背
+    ]);
+  }
+  return spans;
+}
+
+/// 把一块矩形内的色数收敛到最多 [f.limit] 个。
+void _limitRect(PixelBuffer b, _FaceSpan f, SkinRecipe r) {
+  // 收集该面所有不透明像素的颜色，统计频次。
+  final counts = <int, int>{};
+  final pixels = <int>[]; // 压平下标
+  for (var y = f.y; y < f.y + f.h; y++) {
+    for (var x = f.x; x < f.x + f.w; x++) {
+      final c = b.get(x, y);
+      if (c == null) continue;
+      final v = c.toARGB32();
+      if (((v >> 24) & 0xFF) < 200) continue;
+      counts[v] = (counts[v] ?? 0) + 1;
+      pixels.add(y * b.size + x);
+    }
+  }
+  if (counts.length <= f.limit) return;
+
+  // 挑代表色：按频次降序取前 f.limit 个。
+  //
+  // 为什么按频次而不是按明度分桶：频次高的通常是主色与它的大面积明暗阶，
+  // 正是「该保留下来的层次」；出现一两次的颜色基本是噪声抖动的边角料。
+  // 这个方法天然把噪声吸掉、把结构留住，不需要单独识别「哪个是噪声」。
+  final reps = counts.entries.toList()
+    ..sort((a, b2) => b2.value.compareTo(a.value));
+  final chosen = <ui.Color>[];
+  for (var i = 0; i < f.limit && i < reps.length; i++) {
+    chosen.add(ui.Color(reps[i].key));
+  }
+
+  // 眼睛豁免：detailed 眼睛的四档是刻意设计的结构，不能被吸附压平。
+  // 判定用「该面内是否存在 detailed 眼睛」——只有头部正面那一块会命中。
+  final eyePixels = <int>{};
+  if (f.x == 8 && f.y == 8 && r.head.eyeStyle == 'detailed') {
+    for (var y = 10; y <= 13; y++) {
+      for (var x = 9; x <= 14; x++) {
+        eyePixels.add(y * b.size + x);
+      }
+    }
+  }
+
+  // 逐像素吸附到最近的代表色（按 RGB 欧氏距离，权重与 _lumOf 一致地偏向绿）。
+  for (final idx in pixels) {
+    if (eyePixels.contains(idx)) continue;
+    final x = idx % b.size;
+    final y = idx ~/ b.size;
+    final cur = b.get(x, y);
+    if (cur == null) continue;
+    final cv = cur.toARGB32();
+    // 本来就在代表色集合里，不用动。
+    if (chosen.any((c) => c.toARGB32() == cv)) continue;
+    ui.Color? best;
+    var bestD = double.infinity;
+    for (final c in chosen) {
+      final d = _colorDistanceSq(c, cur);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (best != null) b.set(x, y, best);
+  }
+}
+
+/// 两个颜色的加权平方距离（人眼对绿更敏感，权重同 _lumOf）。
+double _colorDistanceSq(ui.Color a, ui.Color b) {
+  final av = a.toARGB32();
+  final bv = b.toARGB32();
+  final dr = (((av >> 16) & 0xFF) - ((bv >> 16) & 0xFF)) * 0.299;
+  final dg = (((av >> 8) & 0xFF) - ((bv >> 8) & 0xFF)) * 0.587;
+  final db = ((av & 0xFF) - (bv & 0xFF)) * 0.114;
+  return dr * dr + dg * dg + db * db;
 }
 
 /// 眼睛相对脸部要有明度落差，否则远看就是两个看不见的点。

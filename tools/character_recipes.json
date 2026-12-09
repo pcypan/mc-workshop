@@ -86,7 +86,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -176,7 +177,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -266,7 +268,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -356,7 +359,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -446,7 +450,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -536,7 +541,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -626,7 +632,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -716,7 +723,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 12
     }
   },
   {
@@ -806,7 +814,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -896,7 +905,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -986,7 +996,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -1076,7 +1087,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -1166,7 +1178,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -1256,7 +1269,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -1346,7 +1360,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -1436,7 +1451,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -1526,7 +1542,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -1616,7 +1633,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -1706,7 +1724,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -1796,7 +1815,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -1886,7 +1906,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -1976,7 +1997,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -2066,7 +2088,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -2156,7 +2179,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -2246,7 +2270,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -2336,7 +2361,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -2426,7 +2452,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -2516,7 +2543,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 12
     }
   },
   {
@@ -2606,7 +2634,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -2696,7 +2725,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -2786,7 +2816,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -2876,7 +2907,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -2966,7 +2998,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -3056,7 +3089,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -3146,7 +3180,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -3236,7 +3271,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -3326,7 +3362,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -3416,7 +3453,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -3506,7 +3544,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -3596,7 +3635,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -3686,7 +3726,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -3776,7 +3817,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -3866,7 +3908,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -3956,7 +3999,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -4046,7 +4090,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -4136,7 +4181,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 12
     }
   },
   {
@@ -4226,7 +4272,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -4316,7 +4363,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -4406,7 +4454,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -4496,7 +4545,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -4586,7 +4636,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -4676,7 +4727,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -4766,7 +4818,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -4856,7 +4909,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -4946,7 +5000,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -5036,7 +5091,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -5126,7 +5182,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -5216,7 +5273,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -5306,7 +5364,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -5396,7 +5455,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -5486,7 +5546,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -5576,7 +5637,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -5666,7 +5728,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -5756,7 +5819,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -5846,7 +5910,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -5936,7 +6001,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -6026,7 +6092,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -6116,7 +6183,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -6206,7 +6274,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -6296,7 +6365,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -6386,7 +6456,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -6476,7 +6547,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -6566,7 +6638,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -6656,7 +6729,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -6746,7 +6820,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -6836,7 +6911,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -6926,7 +7002,8 @@
         "style": "border"
       },
       "shading": "ramp",
-      "noise": 0.065
+      "noise": 0.065,
+      "colorLimit": 12
     }
   },
   {
@@ -7016,7 +7093,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -7106,7 +7184,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -7196,7 +7275,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -7286,7 +7366,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -7376,7 +7457,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -7466,7 +7548,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -7556,7 +7639,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -7646,7 +7730,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -7736,7 +7821,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -7826,7 +7912,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -7916,7 +8003,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -8006,7 +8094,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -8096,7 +8185,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -8186,7 +8276,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -8276,7 +8367,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -8366,7 +8458,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -8456,7 +8549,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   },
   {
@@ -8546,7 +8640,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.085
+      "noise": 0.085,
+      "colorLimit": 12
     }
   },
   {
@@ -8636,7 +8731,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -8726,7 +8822,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -8816,7 +8913,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.055
+      "noise": 0.055,
+      "colorLimit": 12
     }
   },
   {
@@ -8906,7 +9004,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -8996,7 +9095,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.075
+      "noise": 0.075,
+      "colorLimit": 12
     }
   }
 ]

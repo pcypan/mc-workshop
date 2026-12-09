@@ -202,6 +202,91 @@ def make_zip(staging: Path, zip_path: Path, top_dir: str):
                 zf.write(path, arc)
 
 
+# Flutter 资产目录里「合法」的文件名都是人写的（皮肤 png、词库 json、SOURCES.md 等）。
+# 构建目录积灰产生的是另一类：0 字节的残留、以及 6~10 位十六进制哈希名副本
+# （如 147f20e5 / c349c4b4）。后者是真文件的重复——43 版就多带了 3 份 3.9 MB 的
+# CFPA 词库副本 + 3 份 brand.png 副本，压缩后多出 3.59 MB，只查 0 字节会漏掉它们。
+_HEX_NAME_RE = re.compile(r"^[0-9a-f]{6,10}$")
+
+
+def find_asset_junk(assets_dir: Path):
+    """扫描 flutter_assets，返回 [(path, 原因)] 垃圾清单。
+
+    只认两种判断依据，都足够明确、不会误伤正常文件：
+      1. 0 字节文件 —— Flutter 打包不会产出空资产；
+      2. 无扩展名的 6~10 位十六进制文件名 —— 构建残留的哈希名副本。
+    正常资产一定带扩展名（.png/.json/.md/.jar），或是有意义的名字（NOTICES.Z
+    其实是 106477 字节的压缩文本，带扩展名，不受影响）。
+    """
+    junk = []
+    if not assets_dir.is_dir():
+        return junk
+    for path in assets_dir.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        if size == 0:
+            junk.append((path, "0 字节"))
+            continue
+        if _HEX_NAME_RE.match(path.name):
+            junk.append((path, "哈希名副本"))
+    return junk
+
+
+def check_assets_clean(skip: bool) -> None:
+    r"""打包前校验构建产物里没有资产垃圾，有则中止。
+
+    为什么查 Release/data/flutter_assets 而不是查 staging 或 zip：安装包
+    （build_installer.iss 的 `Source: ...\Release\data\*`）和便携版（stage()
+    的 copytree）取的是同一份文件，查这一处等于两条打包路径一起拦住。
+    """
+    if skip:
+        print("！已跳过资产清洁度校验（--skip-asset-check）")
+        return
+    assets = RELEASE / "data" / "flutter_assets"
+    if not assets.is_dir():
+        raise RuntimeError(f"资产目录缺失，无法校验: {assets}")
+    junk = find_asset_junk(assets)
+    if not junk:
+        total = sum(1 for _ in assets.rglob("*") if _.is_file())
+        print(f"+ 资产清洁度校验通过（{total} 个文件，无 0 字节 / 无哈希名副本）")
+        return
+
+    zero = [j for j in junk if j[1] == "0 字节"]
+    dup = [j for j in junk if j[1] == "哈希名副本"]
+    wasted = sum(p.stat().st_size for p, _ in dup)
+    lines = [f"构建产物含 {len(junk)} 个资产垃圾文件："]
+    if zero:
+        lines.append(f"  0 字节文件 {len(zero)} 个")
+        for p, _ in zero[:5]:
+            lines.append(f"    {p.relative_to(ROOT).as_posix()}")
+        if len(zero) > 5:
+            lines.append(f"    …… 另有 {len(zero) - 5} 个")
+    if dup:
+        lines.append(
+            f"  哈希名副本 {len(dup)} 个（合计 {wasted} 字节，"
+            f"约 {wasted / 1024 / 1024:.2f} MiB）"
+        )
+        for p, _ in dup[:5]:
+            lines.append(
+                f"    {p.relative_to(ROOT).as_posix()}  ({p.stat().st_size} 字节)"
+            )
+        if len(dup) > 5:
+            lines.append(f"    …… 另有 {len(dup) - 5} 个")
+    lines.append("")
+    lines.append(
+        "这些是历史构建在 build/ 里留下的残留，会被原样打进安装包与便携版。"
+    )
+    lines.append(
+        "处理：删掉 build/windows/x64/runner/Release/data/flutter_assets 下的上述"
+        "文件后重跑；确认无害时可用 --skip-asset-check 绕过。"
+    )
+    raise RuntimeError("\n".join(lines))
+
+
 def check_version_consistency() -> None:
     """打包前校验版本号各处一致，不一致直接中止。
 
@@ -232,6 +317,11 @@ def main() -> int:
         action="store_true",
         help="跳过版本一致性校验（仅在明确知道要打旧版时用）",
     )
+    ap.add_argument(
+        "--skip-asset-check",
+        action="store_true",
+        help="跳过资产清洁度校验（仅在确认哈希名文件是正常资产时用）",
+    )
     args = ap.parse_args()
 
     if not args.skip_version_check:
@@ -247,6 +337,8 @@ def main() -> int:
     print(f"== 便携版 v{version} ==")
     if not args.skip_build:
         build_release(args)
+    # 校验放在构建之后、打包之前：--skip-build 复用旧产物时同样生效。
+    check_assets_clean(args.skip_asset_check)
     stage(staging)
     make_zip(staging, zip_path, top_dir)
 

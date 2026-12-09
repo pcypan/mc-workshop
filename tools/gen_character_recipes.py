@@ -320,6 +320,11 @@ def char(name, category, model, pal, hd, bd, ar, lg, ot, cp=None,
             "cape": cp or cape(),
             "shading": "ramp",
             "noise": noise,
+            # 全局限色：把整张皮肤的色数从 600+ 收敛到十几个，
+            # 噪声抖动产生的近似色被吸回代表色，明暗阶保留。
+            # 12 是实测选定的档位：色数降到 16 左右，而躯干与手臂的
+            # 明度跨度仍保留 95%（压到 6 会让 4×12 的手臂面掉三成层次）。
+            "colorLimit": 12,
         },
     }
 

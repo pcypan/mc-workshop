@@ -1,5 +1,5 @@
 // 皮肤图像质量体检：逐张统计颜色数、明度分桶覆盖、不透明覆盖率、
-// 相邻像素明度跳变率，并标出可疑图（画崩/过暗/过空）。
+// 相邻像素明度跳变率、**面内透明洞**，并标出可疑图（画崩/过暗/过空/漏画）。
 //
 // 用法：
 //   flutter test tools/skin_quality_audit.dart
@@ -14,6 +14,13 @@
 //      阈值必须踩在「明显异常」而不是「正常偏满」上）
 //   * 平均明度 < 0.12    —— 过暗，游戏里看不出细节
 //   * 平均明度 > 0.92    —— 过亮，白成一片
+//   * 面内透明洞 > 0     —— 标准 UV 的某个面内部有透明像素
+//
+// 「面内透明洞」这条是从同类工具 SkinForge 的 audit.py 借来的判据。
+// 它为什么重要：整体覆盖率正常不代表每个面都画满了。8×12 的躯干正面只要
+// 中间漏了一列没填（比如腰带图案按错坐标），游戏里就是一个能看穿的洞，
+// 而整图覆盖率只掉几个百分点，前面所有判据都不会报警。
+// 这是「局部缺陷被全局平均掩盖」的典型，必须按面单独查。
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -22,7 +29,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 class _Stats {
   _Stats(this.name, this.colors, this.buckets, this.coverage, this.edge,
-      this.meanLum, this.flags);
+      this.meanLum, this.flags,
+      [this.holes = 0, this.holeFaces = const []]);
   final String name;
   final int colors;
   final int buckets;
@@ -30,6 +38,12 @@ class _Stats {
   final double edge;
   final double meanLum;
   final List<String> flags;
+
+  /// 面内透明洞总数（被洞覆盖的像素数）。
+  final int holes;
+
+  /// 有洞的面名清单，最多记 4 个，便于定位。
+  final List<String> holeFaces;
 
   @override
   String toString() =>
@@ -39,6 +53,87 @@ class _Stats {
       ' 跳变${(edge * 100).toStringAsFixed(0)}%'.padRight(12) +
       ' 均明${meanLum.toStringAsFixed(2)}'.padRight(10) +
       (flags.isEmpty ? '' : ' ⚠ ${flags.join(" / ")}');
+}
+
+/// 标准人形 UV 的「内层面」清单：面名 + 矩形。
+///
+/// 只查内层，不查叠加层（hat / jacket / sleeve / pants）。理由：叠加层
+/// 天然是**部分覆盖**的设计——hat 可能只画帽檐两行、jacket 可能只画前襟，
+/// 其余保持透明让内层透出来。把叠加层当「必须画满」来查会 100% 误报。
+///
+/// 内层则相反：六面都是必须画满的。头、躯干、四肢的每个面漏一块，
+/// 游戏里就是一个能看穿的洞。
+const List<List<dynamic>> _innerFaces = [
+  ['头·正', 8, 8, 8, 8],
+  ['头·背', 24, 8, 8, 8],
+  ['头·右', 0, 8, 8, 8],
+  ['头·左', 16, 8, 8, 8],
+  ['头·顶', 8, 0, 8, 8],
+  ['头·底', 16, 0, 8, 8],
+  ['躯干·正', 20, 20, 8, 12],
+  ['躯干·背', 32, 20, 8, 12],
+  ['躯干·右', 16, 20, 4, 12],
+  ['躯干·左', 28, 20, 4, 12],
+  ['躯干·顶', 20, 16, 8, 4],
+  ['躯干·底', 28, 16, 8, 4],
+  ['右臂·正', 44, 20, 4, 12],
+  ['右臂·背', 52, 20, 4, 12],
+  ['右臂·右', 40, 20, 4, 12],
+  ['右臂·左', 48, 20, 4, 12],
+  ['右臂·顶', 44, 16, 4, 4],
+  ['右臂·底', 48, 16, 4, 4],
+  ['左臂·正', 36, 52, 4, 12],
+  ['左臂·背', 44, 52, 4, 12],
+  ['左臂·右', 32, 52, 4, 12],
+  ['左臂·左', 40, 52, 4, 12],
+  ['左臂·顶', 36, 48, 4, 4],
+  ['左臂·底', 40, 48, 4, 4],
+  ['右腿·正', 4, 20, 4, 12],
+  ['右腿·背', 12, 20, 4, 12],
+  ['右腿·右', 0, 20, 4, 12],
+  ['右腿·左', 8, 20, 4, 12],
+  ['右腿·顶', 4, 16, 4, 4],
+  ['右腿·底', 8, 16, 4, 4],
+  ['左腿·正', 20, 52, 4, 12],
+  ['左腿·背', 28, 52, 4, 12],
+  ['左腿·右', 16, 52, 4, 12],
+  ['左腿·左', 24, 52, 4, 12],
+  ['左腿·顶', 20, 48, 4, 4],
+  ['左腿·底', 24, 48, 4, 4],
+];
+
+/// 统计内层各面的透明洞。
+///
+/// 判据：面内透明像素占该面面积的比例超过 [tolerance]，就记这个面有洞。
+///
+/// 为什么用比例而不是「一个透明像素就算」：像素皮肤有合法的透明边角——
+/// 比如靴口的锯齿、披风挂点的镂空。容忍度给到 8%，只抓「明显漏画」
+/// （漏掉一整列/一整行通常就是 12%~50%）。
+///
+/// 返回 (洞像素总数, 有洞的面名列表)。
+(int, List<String>) _findHoles(Uint8List px, int w, int h) {
+  var total = 0;
+  final faces = <String>[];
+  for (final f in _innerFaces) {
+    final name = f[0] as String;
+    final x0 = f[1] as int, y0 = f[2] as int;
+    final fw = f[3] as int, fh = f[4] as int;
+    var transparent = 0;
+    var area = 0;
+    for (var y = y0; y < y0 + fh && y < h; y++) {
+      for (var x = x0; x < x0 + fw && x < w; x++) {
+        area++;
+        if (px[(y * w + x) * 4 + 3] < 200) transparent++;
+      }
+    }
+    if (area == 0) continue;
+    final ratio = transparent / area;
+    if (ratio > 0.08) {
+      total += transparent;
+      if (faces.length < 4) faces.add('$name(${(ratio * 100).round()}%)');
+    }
+  }
+  return (total, faces);
 }
 
 Future<_Stats> _audit(String path) async {
@@ -104,7 +199,19 @@ Future<_Stats> _audit(String path) async {
   if (meanLum < 0.12) flags.add('过暗');
   if (meanLum > 0.92) flags.add('过亮');
 
-  return _Stats(name, colors.length, covered, coverage, edge, meanLum, flags);
+  // 披风是 64×32 的另一套 UV，和皮肤的面布局完全不同，不能套用同一张面表。
+  // 这里只对 64×64 的皮肤本体查面内透明洞。
+  var holes = 0;
+  var holeFaces = const <String>[];
+  if (!isCape && w == 64 && h == 64) {
+    final r = _findHoles(px, w, h);
+    holes = r.$1;
+    holeFaces = r.$2;
+    if (holes > 0) flags.add('面内透明洞');
+  }
+
+  return _Stats(name, colors.length, covered, coverage, edge, meanLum, flags,
+      holes, holeFaces);
 }
 
 void main() {
@@ -144,6 +251,9 @@ void main() {
     buf.writeln('⚠ 可疑 ${flagged.length} 张');
     for (final s in flagged) {
       buf.writeln('  $s');
+      if (s.holeFaces.isNotEmpty) {
+        buf.writeln('      洞所在面: ${s.holeFaces.join(", ")}');
+      }
     }
     buf.writeln();
     buf.writeln('全部明细');
