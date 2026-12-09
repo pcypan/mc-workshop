@@ -88,7 +88,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 18
     }
   },
   {
@@ -163,18 +164,23 @@
         "hat": "hair",
         "hatStyle": "hair",
         "hatTrim": "none",
-        "jacket": "none",
+        "jacket": "accent",
         "sleeves": "none",
-        "pants": "none",
+        "pants": "accent",
         "glasses": "visor",
         "glassesStyle": "visor",
-        "cuffs": "#161220"
+        "cuffs": "#161220",
+        "garmentStyle": "open",
+        "hemCut": "none",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 18
     }
   },
   {
@@ -261,7 +267,8 @@
         "enabled": false
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 22
     }
   },
   {
@@ -336,18 +343,23 @@
         "hat": "light",
         "hatStyle": "helmet",
         "hatTrim": "accent",
-        "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "jacket": "base",
+        "sleeves": "base",
+        "pants": "base",
         "glasses": "none",
         "glassesStyle": "visor",
-        "cuffs": "light"
+        "cuffs": "light",
+        "garmentStyle": "open",
+        "hemCut": "asym",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   },
   {
@@ -423,12 +435,16 @@
         "hat": "hair",
         "hatStyle": "hair",
         "hatTrim": "none",
-        "jacket": "none",
+        "jacket": "dark",
         "sleeves": "none",
-        "pants": "none",
+        "pants": "dark",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "accent2"
+        "cuffs": "accent2",
+        "garmentStyle": "open",
+        "hemCut": "split",
+        "rampSteps": 6,
+        "trimOutline": true
       },
       "cape": {
         "enabled": true,
@@ -438,7 +454,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 14
     }
   },
   {
@@ -515,12 +532,16 @@
         "hat": "hair",
         "hatStyle": "hair",
         "hatTrim": "none",
-        "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "jacket": "base",
+        "sleeves": "base",
+        "pants": "base",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "glow"
+        "cuffs": "glow",
+        "garmentStyle": "open",
+        "hemCut": "ragged",
+        "rampSteps": 4,
+        "trimOutline": true
       },
       "cape": {
         "enabled": true,
@@ -530,7 +551,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 22
     }
   },
   {
@@ -607,12 +629,16 @@
         "hat": "hair",
         "hatStyle": "hair",
         "hatTrim": "none",
-        "jacket": "none",
+        "jacket": "dark",
         "sleeves": "none",
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "accent"
+        "cuffs": "accent",
+        "garmentStyle": "open",
+        "hemCut": "ragged",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": true,
@@ -622,7 +648,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 14
     }
   },
   {
@@ -699,12 +726,16 @@
         "hat": "hair",
         "hatStyle": "hair",
         "hatTrim": "none",
-        "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "jacket": "accent",
+        "sleeves": "accent",
+        "pants": "accent",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "accent"
+        "cuffs": "accent",
+        "garmentStyle": "outline",
+        "hemCut": "split",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": true,
@@ -714,7 +745,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.07
+      "noise": 0.07,
+      "colorLimit": 12
     }
   }
 ]

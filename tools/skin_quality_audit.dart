@@ -185,11 +185,17 @@ Future<_Stats> _audit(String path) async {
   final meanLum = opaque == 0 ? 0.0 : lumSum / opaque;
   final edge = pairs == 0 ? 0.0 : jumps / pairs;
 
-  // 披风是 10×16 的小面，能容纳的独立颜色天然比皮肤少一个量级，
-  // 用皮肤的标准（20 色）去判它必然误报。披风的健康下限是「色阶生效」，
-  // 即至少 12 色——2–3 色说明还在纯色平涂。
+  // 颜色下限必须跟着渲染器的限色策略走，否则会成片误报。
+  //
+  // v1.7.44 起渲染层加了 colorLimit（默认 12）：整图挑 12 个代表色后逐像素
+  // 吸附，实测每张皮肤色数精确落在 12~17 之间。旧下限（皮肤 20 色）是限色
+  // 之前的标定，限色上线后 250 个文件被整批判成「颜色过少」——那是判据
+  // 过时，不是皮肤画崩。真正的判据是「有没有走色阶」而不是「色数够不够多」：
+  // 2–8 色说明还在纯色平涂，这才是要抓的问题。
+  //
+  // 皮肤 10 / 披风 8：两者都远低于 colorLimit=12，只有色阶完全失效才会触发。
   final isCape = name.endsWith('_cape.png');
-  final minColors = isCape ? 12 : 20;
+  final minColors = isCape ? 8 : 10;
 
   final flags = <String>[];
   if (colors.length < minColors) flags.add('颜色过少');

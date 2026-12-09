@@ -608,59 +608,80 @@ void main() {
         as List<dynamic>)
         .cast<Map>();
 
-    // 抽样：每 10 个取 1 个，凑 10 个角色
+    // 两种模式：
+    //   默认（抽样）：每 10 个取 1 个，凑 10 个角色，格子 120px，一张图看完。
+    //   FULL=1（全量）：全部角色，格子降到 72px 并自动分页，每页 25 行。
+    //
+    // 为什么要分页：100+ 个角色 × 4 视角排成一张图，高度会到一两万像素，
+    // 任何看图工具都会缩到看不清。分页后每张图高度控制在 2000px 内。
+    final full = Platform.environment['FULL'] == '1';
     final sample = <Map>[];
-    for (var i = 0; i < list.length && sample.length < 10; i += 10) {
-      sample.add(list[i]);
-    }
-
-    // 拼图：每个角色一行，4 视角横排。
-    const cell = _cellSize * 4;
-    const gap = 8;
-    final totalH = sample.length * (cell + gap);
-    final sheet = Uint8List(cell * totalH * 4);
-    for (var i = 0; i < cell * totalH; i++) {
-      sheet[i * 4] = 20;
-      sheet[i * 4 + 1] = 22;
-      sheet[i * 4 + 2] = 28;
-      sheet[i * 4 + 3] = 255;
-    }
-
-    for (var idx = 0; idx < sample.length; idx++) {
-      final recipe =
-          parseRecipeResponse(jsonEncode(sample[idx]['recipe'] as Map));
-      final png = await paintPixelSkin(recipe);
-      final skin = await _rgba(png);
-
-      final rendered = renderOrthographic(skin, _cellSize, cell);
-      // 给前 3 个代表性角色额外输出单角色大图（放大 3×），
-      // 拼图格里 120px 看不清脸，单图才够审。
-      if (idx < 3) {
-        const big = 360;
-        final solo = renderOrthographic(skin, big, big);
-        final safe = recipe.name.replaceAll(RegExp(r'[^\w\u4e00-\u9fa5]+'), '_');
-        await _writePng(solo, big * 4, big, 'build/preview_3d_$safe.png');
+    if (full) {
+      sample.addAll(list);
+    } else {
+      for (var i = 0; i < list.length && sample.length < 10; i += 10) {
+        sample.add(list[i]);
       }
-      // 贴到拼图上
-      final oy = idx * (cell + gap);
-      for (var y = 0; y < cell; y++) {
-        for (var x = 0; x < cell; x++) {
-          final si = (y * cell + x) * 4;
-          if (rendered[si + 3] == 0) continue;
-          final di = ((oy + y) * cell + x) * 4;
-          sheet[di] = rendered[si];
-          sheet[di + 1] = rendered[si + 1];
-          sheet[di + 2] = rendered[si + 2];
-          sheet[di + 3] = 255;
+    }
+    final cellSize = full ? 72 : _cellSize;
+    final rowsPerPage = full ? 25 : sample.length;
+
+    const gap = 8;
+    final cell = cellSize * 4;
+
+    for (var page = 0; page * rowsPerPage < sample.length; page++) {
+      final lo = page * rowsPerPage;
+      final hi = math.min(lo + rowsPerPage, sample.length);
+      final rows = hi - lo;
+      final totalH = rows * (cell + gap);
+      final sheet = Uint8List(cell * totalH * 4);
+      for (var i = 0; i < cell * totalH; i++) {
+        sheet[i * 4] = 20;
+        sheet[i * 4 + 1] = 22;
+        sheet[i * 4 + 2] = 28;
+        sheet[i * 4 + 3] = 255;
+      }
+
+      for (var idx = lo; idx < hi; idx++) {
+        final recipe =
+            parseRecipeResponse(jsonEncode(sample[idx]['recipe'] as Map));
+        final png = await paintPixelSkin(recipe);
+        final skin = await _rgba(png);
+
+        final rendered = renderOrthographic(skin, cellSize, cell);
+        // 非全量模式下给前 3 个代表性角色额外输出单角色大图（放大 3×），
+        // 拼图格里 120px 看不清脸，单图才够审。
+        if (!full && idx < 3) {
+          const big = 360;
+          final solo = renderOrthographic(skin, big, big);
+          final safe =
+              recipe.name.replaceAll(RegExp(r'[^\w\u4e00-\u9fa5]+'), '_');
+          await _writePng(solo, big * 4, big, 'build/preview_3d_$safe.png');
+        }
+        // 贴到拼图上
+        final oy = (idx - lo) * (cell + gap);
+        for (var y = 0; y < cell; y++) {
+          for (var x = 0; x < cell; x++) {
+            final si = (y * cell + x) * 4;
+            if (rendered[si + 3] == 0) continue;
+            final di = ((oy + y) * cell + x) * 4;
+            sheet[di] = rendered[si];
+            sheet[di + 1] = rendered[si + 1];
+            sheet[di + 2] = rendered[si + 2];
+            sheet[di + 3] = 255;
+          }
         }
       }
-      // ignore: avoid_print
-      print('渲染 ${recipe.name}');
-    }
 
-    await _writePng(sheet, cell, totalH, 'build/preview_3d.png');
+      final name = full
+          ? 'build/preview_3d_full_p${page + 1}.png'
+          : 'build/preview_3d.png';
+      await _writePng(sheet, cell, totalH, name);
+      // ignore: avoid_print
+      print('已写入 $name（第 ${page + 1} 页，$rows 个角色 × 4 视角）');
+    }
     // ignore: avoid_print
-    print('已写入 build/preview_3d.png（${sample.length} 个角色 × 4 视角）');
+    print('共渲染 ${sample.length} 个角色');
     // 渲染完立刻做结构校验，避免「跑通了但画错了」被当成成功。
     //
     // 校验三件事，都是不用肉眼看也能判定的硬指标：

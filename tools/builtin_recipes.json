@@ -75,7 +75,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#F3D987"
+        "cuffs": "#F3D987",
+        "garmentStyle": "outline",
+        "hemCut": "ragged",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -85,7 +89,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 14
     }
   },
   {
@@ -174,7 +179,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 14
     }
   },
   {
@@ -253,7 +259,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#DCEFE2"
+        "cuffs": "#DCEFE2",
+        "garmentStyle": "open",
+        "hemCut": "ragged",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -263,7 +273,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 18
     }
   },
   {
@@ -352,7 +363,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 17
     }
   },
   {
@@ -441,7 +453,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 22
     }
   },
   {
@@ -530,7 +543,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 18
     }
   },
   {
@@ -619,7 +633,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 15
     }
   },
   {
@@ -698,7 +713,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#E0C9A0"
+        "cuffs": "#E0C9A0",
+        "garmentStyle": "open",
+        "hemCut": "split",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -708,7 +727,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 15
     }
   },
   {
@@ -797,7 +817,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 17
     }
   },
   {
@@ -886,7 +907,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 17
     }
   },
   {
@@ -975,7 +997,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.09
+      "noise": 0.09,
+      "colorLimit": 20
     }
   },
   {
@@ -1054,7 +1077,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#6E3822"
+        "cuffs": "#6E3822",
+        "garmentStyle": "open",
+        "hemCut": "asym",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -1064,7 +1091,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 17
     }
   },
   {
@@ -1153,7 +1181,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 18
     }
   },
   {
@@ -1232,7 +1261,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#344A32"
+        "cuffs": "#344A32",
+        "garmentStyle": "outline",
+        "hemCut": "none",
+        "rampSteps": 6,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -1242,7 +1275,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 17
     }
   },
   {
@@ -1321,7 +1355,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#8A6B3E"
+        "cuffs": "#8A6B3E",
+        "garmentStyle": "outline",
+        "hemCut": "none",
+        "rampSteps": 4,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -1331,7 +1369,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 17
     }
   },
   {
@@ -1420,7 +1459,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 20
     }
   },
   {
@@ -1499,7 +1539,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#3E5238"
+        "cuffs": "#3E5238",
+        "garmentStyle": "outline",
+        "hemCut": "split",
+        "rampSteps": 4,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -1509,7 +1553,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 17
     }
   },
   {
@@ -1588,7 +1633,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#8A9AA8"
+        "cuffs": "#8A9AA8",
+        "garmentStyle": "outline",
+        "hemCut": "none",
+        "rampSteps": 4,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -1598,7 +1647,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -1677,7 +1727,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#2E5A38"
+        "cuffs": "#2E5A38",
+        "garmentStyle": "open",
+        "hemCut": "ragged",
+        "rampSteps": 4,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -1687,7 +1741,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 12
     }
   },
   {
@@ -1766,7 +1821,11 @@
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#4E6472"
+        "cuffs": "#4E6472",
+        "garmentStyle": "outline",
+        "hemCut": "asym",
+        "rampSteps": 6,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -1776,7 +1835,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 20
     }
   },
   {
@@ -1865,7 +1925,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.08
+      "noise": 0.08,
+      "colorLimit": 15
     }
   },
   {
@@ -1954,7 +2015,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 14
     }
   },
   {
@@ -2043,7 +2105,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 14
     }
   },
   {
@@ -2132,7 +2195,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 14
     }
   },
   {
@@ -2221,7 +2285,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 14
     }
   },
   {
@@ -2295,12 +2360,16 @@
         "hat": "#4E8A6A",
         "hatStyle": "helmet",
         "hatTrim": "#8ED8A8",
-        "jacket": "none",
+        "jacket": "base",
         "sleeves": "none",
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#8ED8A8"
+        "cuffs": "#8ED8A8",
+        "garmentStyle": "outline",
+        "hemCut": "none",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": true,
@@ -2310,7 +2379,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 18
     }
   },
   {
@@ -2399,7 +2469,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -2473,12 +2544,16 @@
         "hat": "#8A4030",
         "hatStyle": "helmet",
         "hatTrim": "#E87848",
-        "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "jacket": "accent2",
+        "sleeves": "accent2",
+        "pants": "accent2",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#E87848"
+        "cuffs": "#E87848",
+        "garmentStyle": "outline",
+        "hemCut": "asym",
+        "rampSteps": 4,
+        "trimOutline": true
       },
       "cape": {
         "enabled": true,
@@ -2488,7 +2563,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 18
     }
   },
   {
@@ -2577,7 +2653,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 12
     }
   },
   {
@@ -2651,12 +2728,16 @@
         "hat": "#3A3A42",
         "hatStyle": "helmet",
         "hatTrim": "accent2",
-        "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "jacket": "accent",
+        "sleeves": "accent",
+        "pants": "accent",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#6A6A74"
+        "cuffs": "#6A6A74",
+        "garmentStyle": "outline",
+        "hemCut": "none",
+        "rampSteps": 5,
+        "trimOutline": true
       },
       "cape": {
         "enabled": true,
@@ -2666,7 +2747,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 20
     }
   },
   {
@@ -2740,12 +2822,16 @@
         "hat": "hair",
         "hatStyle": "hair",
         "hatTrim": "none",
-        "jacket": "none",
-        "sleeves": "none",
+        "jacket": "accent2",
+        "sleeves": "accent2",
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#A8C87A"
+        "cuffs": "#A8C87A",
+        "garmentStyle": "open",
+        "hemCut": "none",
+        "rampSteps": 6,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -2755,7 +2841,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 15
     }
   },
   {
@@ -2829,12 +2916,16 @@
         "hat": "#3E5AA8",
         "hatStyle": "helmet",
         "hatTrim": "#7A9AE8",
-        "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "jacket": "accent2",
+        "sleeves": "accent2",
+        "pants": "accent2",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#7A9AE8"
+        "cuffs": "#7A9AE8",
+        "garmentStyle": "outline",
+        "hemCut": "ragged",
+        "rampSteps": 4,
+        "trimOutline": true
       },
       "cape": {
         "enabled": true,
@@ -2844,7 +2935,8 @@
         "style": "emblem"
       },
       "shading": "ramp",
-      "noise": 0.06
+      "noise": 0.06,
+      "colorLimit": 15
     }
   },
   {
@@ -2918,12 +3010,16 @@
         "hat": "hair",
         "hatStyle": "hair",
         "hatTrim": "none",
-        "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "jacket": "dark",
+        "sleeves": "dark",
+        "pants": "dark",
         "glasses": "#7AE8D0",
         "glassesStyle": "visor",
-        "cuffs": "#7AE8D0"
+        "cuffs": "#7AE8D0",
+        "garmentStyle": "open",
+        "hemCut": "none",
+        "rampSteps": 4,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -2933,7 +3029,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 15
     }
   },
   {
@@ -3007,12 +3104,16 @@
         "hat": "#2A3A4A",
         "hatStyle": "hair",
         "hatTrim": "none",
-        "jacket": "none",
+        "jacket": "accent",
         "sleeves": "none",
         "pants": "none",
         "glasses": "#6AC8F0",
         "glassesStyle": "visor",
-        "cuffs": "#6AC8F0"
+        "cuffs": "#6AC8F0",
+        "garmentStyle": "outline",
+        "hemCut": "split",
+        "rampSteps": 6,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -3022,7 +3123,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 14
     }
   },
   {
@@ -3111,7 +3213,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 20
     }
   },
   {
@@ -3200,7 +3303,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 18
     }
   },
   {
@@ -3274,12 +3378,16 @@
         "hat": "#3A4048",
         "hatStyle": "cap",
         "hatTrim": "#F08A3A",
-        "jacket": "none",
+        "jacket": "base",
         "sleeves": "none",
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#F08A3A"
+        "cuffs": "#F08A3A",
+        "garmentStyle": "open",
+        "hemCut": "asym",
+        "rampSteps": 6,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -3289,7 +3397,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 18
     }
   },
   {
@@ -3378,7 +3487,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 12
     }
   },
   {
@@ -3467,7 +3577,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 17
     }
   },
   {
@@ -3541,12 +3652,16 @@
         "hat": "#7A8CA8",
         "hatStyle": "helmet",
         "hatTrim": "#C8E0F8",
-        "jacket": "none",
+        "jacket": "base",
         "sleeves": "none",
         "pants": "none",
         "glasses": "none",
         "glassesStyle": "round",
-        "cuffs": "#C8E0F8"
+        "cuffs": "#C8E0F8",
+        "garmentStyle": "open",
+        "hemCut": "split",
+        "rampSteps": 6,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -3556,7 +3671,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 18
     }
   },
   {
@@ -3645,7 +3761,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 12
     }
   },
   {
@@ -3719,12 +3836,16 @@
         "hat": "none",
         "hatStyle": "hair",
         "hatTrim": "none",
-        "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "jacket": "base",
+        "sleeves": "base",
+        "pants": "base",
         "glasses": "#E8C85A",
         "glassesStyle": "square",
-        "cuffs": "#E8C85A"
+        "cuffs": "#E8C85A",
+        "garmentStyle": "outline",
+        "hemCut": "none",
+        "rampSteps": 6,
+        "trimOutline": true
       },
       "cape": {
         "enabled": false,
@@ -3734,7 +3855,8 @@
         "style": "plain"
       },
       "shading": "ramp",
-      "noise": 0.05
+      "noise": 0.05,
+      "colorLimit": 20
     }
   }
 ]

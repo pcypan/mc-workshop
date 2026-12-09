@@ -22,13 +22,13 @@ void main() {
   test('内置皮肤清单可读取且模型解析正确', () async {
     final list = await BuiltinSkinCatalog.load();
 
-    // 清单规模：42 首轮 + 8 演示 + 100 知名角色演绎 + 4 奥特曼 = 154。
+    // 清单规模：42 首轮 + 8 演示 + 146 知名角色演绎 + 4 奥特曼 = 200。
     // 这里断言具体数字是有意的：清单和 assets 目录必须严格同步，
     // 一旦有人只删 PNG 不重跑 tools/build_skin_manifest.py，这条就会挂。
-    expect(list.length, 154);
+    expect(list.length, 200);
 
     // 全部内置皮肤都是自研生成（外部抓取的 MC Seed Maps 皮肤已按
-    // 用户要求剔除，改为 100 张原创演绎皮肤）。
+    // 用户要求剔除，改为 146 张原创演绎皮肤）。
     expect(list.every((s) => s.source == 'MC 汉化启动器'), isTrue);
     expect(list.any((s) => s.source == 'MC Seed Maps'), isFalse);
 
@@ -52,18 +52,18 @@ void main() {
       expect(list.any((s) => s.file == file), isTrue, reason: file);
     }
 
-    // 八个分类的分布（4 原有 + 4 知名角色演绎系列）。
-    expect(list.where((s) => s.category == 'casual-and-cozy').length, 11);
+    // 八个分类的分布（4 原有 + 4 知名角色演绎系列，v1.7.45 扩充到 200 张）。
+    expect(list.where((s) => s.category == 'casual-and-cozy').length, 21);
     expect(
       list.where((s) => s.category == 'explorers-and-adventurers').length,
-      10,
+      19,
     );
-    expect(list.where((s) => s.category == 'knights-and-warriors').length, 11);
-    expect(list.where((s) => s.category == 'sci-fi-and-tech').length, 22);
-    expect(list.where((s) => s.category == 'manga-legends').length, 30);
-    expect(list.where((s) => s.category == 'super-heroes').length, 25);
-    expect(list.where((s) => s.category == 'game-protagonists').length, 25);
-    expect(list.where((s) => s.category == 'animation-classics').length, 20);
+    expect(list.where((s) => s.category == 'knights-and-warriors').length, 20);
+    expect(list.where((s) => s.category == 'sci-fi-and-tech').length, 29);
+    expect(list.where((s) => s.category == 'manga-legends').length, 34);
+    expect(list.where((s) => s.category == 'super-heroes').length, 27);
+    expect(list.where((s) => s.category == 'game-protagonists').length, 28);
+    expect(list.where((s) => s.category == 'animation-classics').length, 22);
 
     // 每个条目的 PNG 必须真实存在（缺文件是启动期最严重的错误）。
     for (final s in list) {

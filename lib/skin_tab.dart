@@ -6,6 +6,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import 'core/web_launcher.dart' show openWebUrl;
 import 'launcher/builtin_skin_service.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/player_skin_lookup.dart';
+import 'launcher/skin_preview_page.dart';
 import 'launcher/skin_service.dart';
 import 'ui/skin_craft_page.dart';
 import 'ui/skin_preview.dart';
@@ -478,6 +480,69 @@ class SkinTabState extends State<SkinTab> {
       if (mounted) setState(() => _builtin = list);
     } catch (e) {
       widget.onWarn('读取内置皮肤清单失败：$e');
+    }
+  }
+
+  /// 打开内置皮肤的 3D 交互预览。
+  ///
+  /// 直接把 assets 里的 PNG 读出来交给预览页，不经过本地皮肤库——
+  /// 这样「还没启用」的内置皮肤也能先看 3D 效果，用户不必先导入再预览。
+  Future<void> _open3d({
+    required String name,
+    required String skinAssetPath,
+    String? capeAssetPath,
+    bool slim = false,
+  }) async {
+    try {
+      await SkinPreviewPage.openBuiltin(
+        context,
+        name: name,
+        skinAssetPath: skinAssetPath,
+        capeAssetPath: capeAssetPath,
+        slim: slim,
+      );
+    } catch (e) {
+      widget.onWarn('打开 3D 预览失败：$e');
+    }
+  }
+
+  void _openBuiltin3d(BuiltinSkin skin) {
+    _open3d(
+      name: skin.name,
+      skinAssetPath: skin.assetPath,
+      capeAssetPath: skin.cape.isEmpty ? null : skin.capeAssetPath,
+      slim: skin.skinModel == SkinModel.slim,
+    );
+  }
+
+  /// 打开本地皮肤的 3D 交互预览（用户自己导入的 PNG 走同一条链路）。
+  Future<void> _openLocal3d(SkinEntry e) async {
+    try {
+      final sep = Platform.pathSeparator;
+      final skinBytes = await File(_skinPath(e)).readAsBytes();
+      Uint8List? capeBytes;
+      if (e.capeFileName.isNotEmpty) {
+        final capeFile = File('${_lib.rootDir}$sep${e.capeFileName}');
+        if (await capeFile.exists()) {
+          capeBytes = await capeFile.readAsBytes();
+        }
+      }
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          fullscreenDialog: true,
+          builder: (_) => SkinPreviewPage(
+            request: SkinPreviewRequest(
+              name: e.name,
+              skinPng: skinBytes,
+              capePng: capeBytes,
+              slim: e.model == SkinModel.slim,
+            ),
+          ),
+        ),
+      );
+    } catch (err) {
+      widget.onWarn('打开 3D 预览失败：$err');
     }
   }
 
@@ -1159,6 +1224,27 @@ class SkinTabState extends State<SkinTab> {
                   ),
                 ),
               ),
+              // 3D 预览入口：可拖拽旋转 / 滚轮缩放，能看外层壳与披风。
+              // 与上面那个「预览正反面」并存：那个是轻量平面图，一眼扫过；
+              // 这个是交互式，用来确认帽子/外套/披风挂在身上的实际体积。
+              Positioned(
+                top: 0,
+                left: 24,
+                child: IconButton(
+                  icon: Icon(
+                    Icons.view_in_ar_outlined,
+                    size: 15,
+                    color: c.muted,
+                  ),
+                  tooltip: '3D 预览',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 22,
+                    height: 22,
+                  ),
+                  onPressed: () => _openBuiltin3d(skin),
+                ),
+              ),
             ],
           ),
         ),
@@ -1255,6 +1341,24 @@ class SkinTabState extends State<SkinTab> {
                       model: e.model,
                       filePath: _skinPath(e),
                     ),
+                  ),
+                ),
+                Positioned(
+                  top: 0,
+                  left: 28,
+                  child: IconButton(
+                    icon: Icon(
+                      Icons.view_in_ar_outlined,
+                      size: 17,
+                      color: c.muted,
+                    ),
+                    tooltip: '3D 预览',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 26,
+                      height: 26,
+                    ),
+                    onPressed: () => _openLocal3d(e),
                   ),
                 ),
               ],

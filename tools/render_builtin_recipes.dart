@@ -1,4 +1,4 @@
-// 按配方重绘全部内置原创皮肤与披风（42 张常规 + 8 张演示 + 100 张知名角色演绎，
+// 按配方重绘全部内置原创皮肤与披风（42 张常规 + 8 张演示 + 146 张知名角色演绎，
 // 披风随配方自动生成）。
 //
 // 用法（在项目根目录执行）：
@@ -7,7 +7,7 @@
 // 配方是唯一数据源，见同目录的三份 JSON：
 //   builtin_recipes.json   —— 42 张首轮四分类原创皮肤
 //   demo_recipes.json      —— 8 张科幻/魔幻演示皮肤（含 5 张披风）
-//   character_recipes.json —— 100 张「知名角色原创演绎」皮肤（由
+//   character_recipes.json —— 146 张「知名角色原创演绎」皮肤（由
 //                             tools/gen_character_recipes.py 生成）
 // 改完配方重跑本脚本即可覆盖 assets/builtin_skins/ 下对应的 PNG。
 // 三份配方都要渲染：demo_recipes 里的披风若不跑会一直停留在旧 UV 面。

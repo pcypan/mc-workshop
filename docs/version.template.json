@@ -1,9 +1,9 @@
 {
-  "version": "1.7.44",
+  "version": "1.7.45",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.44：内置皮肤生成器升级（眼睛画法 + 配色策略），并彻底修复版本不一致误报。① 解决皮肤相似度过高：根因在配方侧而非渲染器——100 条配方把 12 个结构字段全写成同一值（肩甲/内衬/中心条/袖/外裤全是 none、图案缩放全是 2），实测出现「身体正面逐像素相同」的配对；② 新增结构母题系统，按角色名确定性分配 6 种母题（纵向分块/外套加厚/肩甲鳞甲/横纹节奏/长袍束腰/工装格纹），不覆盖手写值；③ 新增配色解耦，打破 accent==glow（100/100）、side==lower（79/100）、base==cloth（94/100）三处被锁死的搭配；④ 新增配色克制化，肤色分亮中暗三档微差做分区，下摆收进主色族，躯干从两段式做成三段式；⑤ 新增四行结构眼睛（上睫毛/眼睑高光/虹膜瞳孔/下眼睑），替代原来 2×2 方块的表达上限，分配 17/100 只给制服与长袍类人设，避免全都一样；⑥ 修复三个撞出的真缺陷：描边把眼睛切碎（改为描边后重画）、内部结构一路压到纯黑（改微偏移+0.10 地板）、jaw 压不够反而撞脸（改为 0.72/0.80，明度差 0.13+）；⑦ 效果量化：身体正面最小距离 0.00→6.56、逐像素相同配对归零、躯干结构签名 12→40 种、结构组合 69→89 种、side==lower 79→0 条、patternScale 从单一值→五档、平均颜色数 516.8→551.6；⑧ 彻底修复「版本不一致」误报：启动自检改分层判定，只有真损坏才拦（data 缺失、app.so 过小、icudtl.dat 过小、跨大版本混用），同大版本陈旧标记只警告并写进诊断包；⑨ 新增构建一致性检查，比对 app.so 与 flutter_assets 修改时间差，抓住版本字符串查不出的真损坏；⑩ 新增版本同步脚本，版本号收敛到 pubspec 单一源头，打包第一步即校验、不一致直接中止；⑪ 修复眉毛与眼睛糊成黑带、horns 发冠啃掉眼睛外半边；⑫ 154 张皮肤 + 38 张披风全量重绘，三套体检全部清零（外观 0 项、可疑 0 张、压力测试 0 项），全量测试 2545 项通过。",
-  "sha256": "1cd09aa08dc6ddb090a03537ffa6f3e5160e3d54daa5a9b7538a9718fd6acb99",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.44/MCWorkshop_Setup_v1.7.44.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.44/MCWorkshop_Setup_v1.7.44.exe"
+  "notes": "v1.7.45：3D 预览改为「MC 观感」渲染，内置皮肤扩到 200 张并补上层次感。① 3D 预览改用近正交投影：fov 从 45° 压到 12°（skinview3d 的 set fov 会自动拉远相机保持角尺寸），像素皮肤不再被强透视拉歪；② 材质压掉 PBR 高光（metalness=0 / roughness=1 / flatShading），贴图改用最近邻采样（magFilter=1003、关 mipmap），像素画不再被插值糊成渐变块；③ 重调光照：环境光从强度 3（把所有面拉平）降到 1.05，相机点光从 0.6 降到 0.45 并归一到 (0.55,1.0,0.72)——原来点光在模型体内导致明暗全反；关色调映射让贴图 1:1 呈现；④ 构图改为按玩家真实包围盒中心取景（原来硬编码 target.y=16，但实际包围盒中心只有 2.85，脚被裁掉）；⑤ 效果量化：同一张皮肤占屏 3.6%→15.5%、颜色数 58→175、主色从纯黑 #000000 变回皮肤本色；⑥ 顺带修掉三个硬缺陷：WebGL 后备缓冲停在 300×150（构造未传 width/height）、人物占屏只有 49%（dist 公式重复除以 zoom 多退 39%）、窗口缩放后比例错乱（补 resize/orientationchange/ResizeObserver）；⑦ 内置皮肤 154→200 张（新增 46 款角色配方，146 款配方、45 张披风）；⑧ 层次感四项改造：外层壳四种画法（full/outline/open/sleeve）、下摆造型（ragged/split/asym）、色阶档位放开到 1–6 档、外层与内层交界描边；新增兜帽造型 16 个；⑨ 关键修正：第一版 outline 只镂空正背面、顶底两侧仍整面填，外层填充率仍 81~87%（等于没镂空）；真正原因是「侧面挖空会破坏剪影」这个判断写错了——外层壳比内层大 0.5 格，侧面镂空正是想要的效果。改后外层填充率中位数降到 36%；⑩ 修掉历史债：builtin_recipes.json(42条) 与 demo_recipes.json(8条) 完全没有 colorLimit 字段，这 50 张色数飙到 400~760，补齐后平均颜色数降到 26.9；⑪ 质量：平均颜色数 26.9 / 明度桶 8.29 / 跳变率 35.7% / 覆盖率 46%，可疑 0 张；146 角色 × 4 视角 = 584 次 3D 结构渲染无异常；全量测试 2558 项通过。",
+  "sha256": "79e2bab34ce45cb9b6ea96935ff76269985726c8938761231d9c907cd45d387a",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.45/MCWorkshop_Setup_v1.7.45.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.45/MCWorkshop_Setup_v1.7.45.exe"
 }

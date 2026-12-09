@@ -368,12 +368,17 @@ class RecipeOuter {
     this.glasses = 'none',
     this.glassesStyle = 'round',
     this.cuffs = 'none',
+    this.garmentStyle = 'full',
+    this.hemCut = 'none',
+    this.trimOutline = true,
+    this.rampSteps = 5,
   });
 
   /// 帽子/头发主色；'none' 表示不戴帽子。
   final String hat;
 
-  /// 造型：helmet（全覆盖）/ hair（顶部+后发+两侧刘海）/ cap（顶+帽檐）
+  /// 造型：helmet（全覆盖）/ hair（顶部+后发+两侧刘海）/ cap（顶+帽檐）/
+  /// hood（兜帽：顶部+后脑全铺，正面挖一个不规则的开口）
   final String hatStyle;
 
   /// 帽檐/发带/装饰色；'none' 无。
@@ -397,11 +402,48 @@ class RecipeOuter {
   /// 袖口（双臂外层末端一圈）色；'none' 无。
   final String cuffs;
 
+  /// 衣物的绘制方式，决定「像不像套在身上的一件衣服」。
+  ///
+  /// - `full`：六面全填（旧行为）。看起来像紧身潜水服，没有衣物的分离感。
+  /// - `outline`：**只沿面边缘画一圈**，中间留透明。这是做出「外套 / 斗篷 /
+  ///   袖子」层次感的关键——因为外层壳与内层之间有 0.5 格空隙，只画边缘时
+  ///   中间会透出内层，视觉上就是「一层布料罩在身体上」而不是「身体换了颜色」。
+  /// - `open`：正面大面积留空（只留领口、下摆、两侧竖条），透出内层胸口，
+  ///   适合「敞怀的外套 / 开襟风衣」。
+  final String garmentStyle;
+
+  /// 下摆镂空形状，配合 [garmentStyle] 使用。
+  ///
+  /// - `none`：平下摆
+  /// - `ragged`：锯齿下摆（斗篷 / 破布感）
+  /// - `split`：后开衩（燕尾服 / 长外套）
+  /// - `asym`：斜下摆（披肩式）
+  final String hemCut;
+
+  /// 是否给外层衣物描一圈深色轮廓边。
+  ///
+  /// 这是「层次丰富」的低成本来源：内层与外层的交界处压一道暗边，
+  /// 人眼会把它读成「两个独立的物体叠在一起」，而不是一块连续的色块。
+  final bool trimOutline;
+
+  /// 外层衣物的色阶数（1..6）。色阶越多，单块布料上的明暗层次越丰富。
+  ///
+  /// 旧行为是全局固定 5 阶；放开到 6 阶后，同一件外套上能同时出现
+  /// 「高光 / 亮面 / 本色 / 暗面 / 更暗 / 阴影」六档，接近手绘皮肤的层次。
+  final int rampSteps;
+
   factory RecipeOuter.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
         ? d[k] as String
         : def;
+    bool b(String k, bool def) => d![k] is bool ? d[k] as bool : def;
+    int i(String k, int def, int lo, int hi) {
+      final v = d![k];
+      if (v is int) return v.clamp(lo, hi);
+      return def;
+    }
+
     return RecipeOuter(
       hat: s('hat', 'none'),
       hatStyle: s('hatStyle', 'helmet'),
@@ -412,6 +454,10 @@ class RecipeOuter {
       glasses: s('glasses', 'none'),
       glassesStyle: s('glassesStyle', 'round'),
       cuffs: s('cuffs', 'none'),
+      garmentStyle: s('garmentStyle', 'full'),
+      hemCut: s('hemCut', 'none'),
+      trimOutline: b('trimOutline', true),
+      rampSteps: i('rampSteps', 5, 1, 6),
     );
   }
 
@@ -425,6 +471,10 @@ class RecipeOuter {
         'glasses': glasses,
         'glassesStyle': glassesStyle,
         'cuffs': cuffs,
+        'garmentStyle': garmentStyle,
+        'hemCut': hemCut,
+        'trimOutline': trimOutline,
+        'rampSteps': rampSteps,
       };
 }
 

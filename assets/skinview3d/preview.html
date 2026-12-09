@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>皮肤 3D 预览</title>
+<style>
+  :root {
+    --bg0: #1b1d24;
+    --bg1: #23262f;
+    --panel: rgba(28, 31, 39, 0.86);
+    --line: rgba(255, 255, 255, 0.10);
+    --txt: #e6e8ee;
+    --txt2: #9aa0ad;
+    --accent: #4aa8ff;
+    --accent-dim: rgba(74, 168, 255, 0.16);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: var(--bg0); color: var(--txt);
+    font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+    user-select: none;
+  }
+  #stage { position: fixed; inset: 0; }
+  #stage canvas { display: block; width: 100%; height: 100%; outline: none; }
+
+  /* 顶部标题条：显示当前皮肤名，左上一个返回按钮（由 Flutter 侧控制显隐） */
+  #topbar {
+    position: fixed; top: 0; left: 0; right: 0; height: 52px;
+    display: flex; align-items: center; gap: 10px; padding: 0 14px;
+    background: linear-gradient(180deg, rgba(20,22,28,0.92), rgba(20,22,28,0));
+    pointer-events: none; z-index: 10;
+  }
+  #skinName {
+    font-size: 15px; font-weight: 600; letter-spacing: .2px;
+    text-shadow: 0 1px 3px rgba(0,0,0,.6);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  #skinMeta { font-size: 12px; color: var(--txt2); }
+
+  /* 底部工具栏 */
+  #toolbar {
+    position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 6px; padding: 7px 9px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; backdrop-filter: blur(10px);
+    box-shadow: 0 8px 28px rgba(0,0,0,.42); z-index: 10;
+    max-width: calc(100vw - 24px); overflow-x: auto; scrollbar-width: none;
+  }
+  #toolbar::-webkit-scrollbar { display: none; }
+  .tb-group { display: flex; align-items: center; gap: 4px; }
+  .tb-sep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; flex: none; }
+  button {
+    font: inherit; font-size: 12px; color: var(--txt);
+    background: rgba(255,255,255,.055); border: 1px solid transparent;
+    border-radius: 8px; padding: 6px 10px; cursor: pointer;
+    white-space: nowrap; transition: background .14s, border-color .14s, color .14s;
+  }
+  button:hover { background: rgba(255,255,255,.10); }
+  button.on {
+    background: var(--accent-dim); border-color: rgba(74,168,255,.55);
+    color: #b9dcff;
+  }
+  button:active { transform: translateY(1px); }
+
+  /* 加载失败时的兜底提示 */
+  #fallback {
+    position: fixed; inset: 0; display: none; align-items: center;
+    justify-content: center; flex-direction: column; gap: 10px;
+    background: var(--bg0); z-index: 30; text-align: center; padding: 24px;
+  }
+  #fallback .title { font-size: 15px; font-weight: 600; }
+  #fallback .desc { font-size: 12px; color: var(--txt2); line-height: 1.7; max-width: 420px; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div id="topbar">
+  <div>
+    <div id="skinName">皮肤预览</div>
+    <div id="skinMeta"></div>
+  </div>
+</div>
+
+<div id="toolbar">
+  <div class="tb-group">
+    <button id="btnClassic">经典</button>
+    <button id="btnSlim">纤细</button>
+  </div>
+  <div class="tb-sep"></div>
+  <div class="tb-group">
+    <button id="btnOuter" class="on">外层</button>
+    <button id="btnCape">披风</button>
+  </div>
+  <div class="tb-sep"></div>
+  <div class="tb-group">
+    <button id="btnIdle">站立</button>
+    <button id="btnWalk">行走</button>
+    <button id="btnWave">挥手</button>
+  </div>
+  <div class="tb-sep"></div>
+  <div class="tb-group">
+    <button id="btnSpin">自转</button>
+    <button id="btnReset">复位</button>
+  </div>
+</div>
+
+<div id="fallback">
+  <div class="title">3D 预览不可用</div>
+  <div class="desc" id="fallbackDesc"></div>
+</div>
+
+<script src="skinview3d.bundle.js"></script>
+<script>
+(function () {
+  // ---------------------------------------------------------------------
+  // 这个页面完全离线：skinview3d.bundle.js 里已经内联了 three.js，
+  // 不引用任何 CDN / 网络资源。皮肤的 PNG 由 Flutter 侧转成 data URL
+  // 通过 JS 调用传进来，所以断网、甚至没有网络栈也照样能渲染。
+  // ---------------------------------------------------------------------
+
+  var viewer = null;
+  var state = {
+    outer: true,
+    cape: false,
+    slim: false,
+    spin: false,
+    anim: 'none'
+  };
+
+  function el(id) { return document.getElementById(id); }
+
+  function showFallback(msg) {
+    el('fallbackDesc').textContent = msg || '';
+    el('fallback').style.display = 'flex';
+  }
+
+  // -------------------------------- 尺寸
+  //
+  // 坑：SkinViewer 构造时如果不给 width/height，Three.js 的 WebGL 后备缓冲
+  // 会停在默认的 300×150。CSS 里的 `#stage canvas { width:100%; height:100% }`
+  // 只是把它**拉伸**到整屏，缓冲本身还是 300×150 —— 结果是画面糊成一坨、
+  // 像素探针只能读到 1 种颜色。所以尺寸必须在构造时给对，并且之后每次
+  // 容器变化都要重新同步（改 CSS 尺寸不会自动 resample 后备缓冲）。
+  function viewport() {
+    var d = document.documentElement, b = document.body;
+    var w = Math.max(1, Math.round(
+      window.innerWidth || (d && d.clientWidth) || (b && b.clientWidth) || 1));
+    var h = Math.max(1, Math.round(
+      window.innerHeight || (d && d.clientHeight) || (b && b.clientHeight) || 1));
+    return { w: w, h: h };
+  }
+
+  function fit() {
+    if (!viewer) return;
+    var vp = viewport();
+    // 传进去的是 CSS 像素；pixelRatio: 'match-device' 会自行乘设备像素比。
+    if (viewer.width !== vp.w) viewer.width = vp.w;
+    if (viewer.height !== vp.h) viewer.height = vp.h;
+    if (viewer.camera && viewer.camera.aspect) {
+      viewer.camera.aspect = vp.w / vp.h;
+      viewer.camera.updateProjectionMatrix();
+    }
+  }
+
+  // -------------------------------- 创建 viewer
+  function ensureViewer() {
+    if (viewer) return viewer;
+    if (typeof skinview3d === 'undefined') {
+      showFallback('skinview3d.bundle.js 未加载成功，请检查应用内的 assets/skinview3d 是否完整。');
+      return null;
+    }
+    var vp = viewport();
+    try {
+      viewer = new skinview3d.SkinViewer({
+        canvas: document.createElement('canvas'),
+        width: vp.w,
+        height: vp.h,
+        // "match-device" 会根据设备像素比自动调整，高分屏不糊
+        pixelRatio: 'match-device',
+        // 外层壳（帽子 / 外套 / 袖子 / 裤腿）由 skinview3d 按 MC 真实几何
+        // 生成：头 9×9×9、躯干 8.5×12.5×4.5、臂与腿各 +0.5。
+        // 这里不需要额外参数，只要 skin 载入后调用 setOuterLayerVisible。
+        fov: 45,
+        zoom: 0.72,
+        background: 0x1b1d24
+      });
+      el('stage').appendChild(viewer.canvas);
+
+      // 挂载后立刻校准一次：某些 WebView2 版本在页面首帧报告的是 0，
+      // 直接用 0 构造会导致渲染器尺寸为 0（完全空白）。
+      fit();
+
+      // 换成 MC 风格的渲染：正交投影 + 无光照贴图材质。
+      applyMinecraftLook();
+
+      // 相机初始稍微俯视一点点，更接近游戏内截图的角度；
+      // 之后用户可以自由拖动，所以只设一次。
+      resetPose();
+
+      // 双指/滚轮缩放与单指旋转由 OrbitControls 自带，这里不再覆写。
+
+      // 拖拽时暂停自转，松手后恢复——否则用户一拖就被自转抢走视角
+      viewer.canvas.addEventListener('pointerdown', function () {
+        if (state.spin) { viewer.autoRotate = false; }
+      });
+      viewer.canvas.addEventListener('pointerup', function () {
+        if (state.spin) { viewer.autoRotate = true; }
+      });
+    } catch (e) {
+      showFallback('WebGL 初始化失败：' + (e && e.message ? e.message : e));
+      return null;
+    }
+    return viewer;
+  }
+
+  // -------------------------------- MC 风格渲染
+  //
+  // skinview3d 的默认观感跟 MC 游戏内差得远，原因有三处（都已实测确认）：
+  //   1. 相机是 PerspectiveCamera 且 fov=45 —— 强透视，头大脚小。
+  //      MC 游戏内看小人接近正交投影，头身比例是"平"的。
+  //   2. 材质是 MeshStandardMaterial（PBR）—— 有金属度 / 粗糙度 / 高光，
+  //      所以皮肤像个塑料玩偶。MC 皮肤贴图本质是**无光照**的，贴图颜色
+  //      就是最终颜色。
+  //   3. 光源是 viewer.globalLight = AmbientLight(强度 3) +
+  //      viewer.cameraLight = PointLight(0.6, 挂在相机上、位置(0,0,0))。
+  //      环境光开到 3 会把所有面拉平，看不出方块明暗。
+  //
+  // 这里做三处对齐，全部走 skinview3d 已暴露的接口（bundle 是压缩过的
+  // UMD，three.js **没有**挂到 window，拿不到 THREE 命名空间，所以不能
+  // new 新相机/新材质，只能改现有对象）。
+
+  // 近似正交：小 fov + 相因拉远。set fov 内部会调 adjustCameraDistance()
+  // 自动把相机拉到"人物占屏大小不变"的距离，所以压 fov 是免费的。
+  var MC_FOV = 12;
+
+  function applyMinecraftLook() {
+    if (!viewer) return;
+
+    // ---- 1. 近正交投影
+    //
+    // 原理：skinview3d 的 `set fov` 内部会调 adjustCameraDistance()，
+    // 公式 distance = 4.5 + 16.5 / tan(fov/2) / zoom，也就是**保持角尺寸
+    // 不变、只把相机拉远**。fov 越小 → 相机越远 → 透视畸变越小 → 越接近
+    // MC 游戏内的近正交观感（fov=45 时距离约 44，fov=12 时约 161）。
+    // 代价是相机距离变大会让 OrbitControls 的 min/maxDistance 失效，
+    // 所以下面要同步放宽。
+    try {
+      viewer.fov = MC_FOV;
+    } catch (e) { /* 老版本没有 fov setter 就保持默认 */ }
+
+    // ---- 2. 材质：压掉 PBR 的高光，退化成"无光照贴图"观感
+    viewer.scene.traverse(function (o) {
+      if (!o.isMesh || !o.material) return;
+      var m = o.material;
+      if (m.isMeshStandardMaterial) {
+        m.metalness = 0;      // 皮肤不反光
+        m.roughness = 1;      // 完全漫反射，没有高光瓣
+        m.envMapIntensity = 0;
+        m.flatShading = true; // 每个面用面法线，方块边界更硬
+      }
+      // 贴图采样改成最近邻：皮肤是 64×64 像素画，线性插值会把方块糊掉
+      var tex = m.map;
+      if (tex) {
+        tex.magFilter = 1003;          // THREE.NearestFilter
+        tex.minFilter = 1003;
+        tex.generateMipmaps = false;
+        tex.anisotropy = 1;
+        tex.needsUpdate = true;
+      }
+    });
+
+    // ---- 3. 光照：环境光降到接近 1，主光改成"正面偏上"的弱定向光
+    //
+    // MC 的打光本质很简单：每个面按法线跟自己固定的光照方向做一次
+    // 常数乘算（顶面最亮、侧面次之、底面最暗），没有衰减、没有高光。
+    // 这里用 AmbientLight 打底 + PointLight 拉远当"方向光"来近似。
+    if (viewer.globalLight) {
+      viewer.globalLight.intensity = 1.05;
+      if (viewer.globalLight.color) viewer.globalLight.color.setHex(0xffffff);
+    }
+    if (viewer.cameraLight) {
+      viewer.cameraLight.intensity = 0.45;
+      if (viewer.cameraLight.color) viewer.cameraLight.color.setHex(0xffffff);
+      // 默认位置 (0,0,0) 在模型体内，光会从肚子里往外照，明暗完全反了。
+      // 挪到右上前方，模拟 MC 的固定朝向光。
+      try {
+        viewer.cameraLight.position.set(0.55, 1.0, 0.72).normalize();
+        if (viewer.cameraLight.position.length() < 0.5) {
+          viewer.cameraLight.position.set(0.55, 1.0, 0.72);
+        }
+      } catch (e) { /* 位置是只读的就算了 */ }
+    }
+
+    // ---- 4. 关色调映射，让贴图颜色 1:1 呈现（游戏里皮肤就是原色）
+    if (viewer.renderer) {
+      try { viewer.renderer.toneMapping = 0; } catch (e) {}
+    }
+  }
+
+  // 复位到默认构图（MC 视角下"缩放"= 改 fov，fov 越小越像正交）。
+  //
+  // 顺序很重要：applyMinecraftLook() 里的 viewer.fov = N 会按比例缩放
+  // camera.position，所以必须在设完 fov 之后再定 position，否则构图会
+  // 被二次缩放（表现为人物撑满屏幕、脚被裁掉）。
+  //
+  // 目标点也不能瞎猜：实测 playerWrapper 的真实包围盒是
+  //   y ∈ [-16.3, 22.0]  → 中心 y ≈ 2.85，身高 38.3
+  // （脚在 y=-16.3 而不是 0，因为 MC 的腿是往下伸的）。
+  // 之前把 target.y 填 16 会把人物整体推到画面下缘，脚直接被裁掉。
+  function playerBox() {
+    var box = { minY: -16.3, maxY: 22.0 };  // 实测默认值，遍历失败时兜底
+    if (!viewer || !viewer.playerWrapper) return box;
+    try {
+      var minY = Infinity, maxY = -Infinity;
+      viewer.playerWrapper.updateMatrixWorld(true);
+      viewer.playerWrapper.traverse(function (o) {
+        if (!o.isMesh || !o.geometry) return;
+        if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+        var bb = o.geometry.boundingBox;
+        if (!bb) return;
+        var p1 = bb.min.clone().applyMatrix4(o.matrixWorld);
+        var p2 = bb.max.clone().applyMatrix4(o.matrixWorld);
+        minY = Math.min(minY, p1.y, p2.y);
+        maxY = Math.max(maxY, p1.y, p2.y);
+      });
+      if (isFinite(minY) && isFinite(maxY) && maxY > minY) {
+        box.minY = minY; box.maxY = maxY;
+      }
+    } catch (e) { /* 用兜底值 */ }
+    return box;
+  }
+
+  function resetPose() {
+    if (!viewer || !viewer.controls) return;
+    var box = playerBox();
+    var cy = (box.minY + box.maxY) / 2;          // 人物几何中心
+    var height = box.maxY - box.minY;
+
+    // 让"人物高度占视口高度"约 78%：dist = (height/2) / tan(fov/2) / 0.78
+    //
+    // 注意**不能**再除 viewer.zoom：skinview3d 的 zoom 只影响它的内部
+    // adjustCameraDistance()，而这里我们是自己算距离直接设 camera.position，
+    // 重复除 zoom 会让相机多退 39%（0.72），人物反而只有 49% 占屏。
+    var halfFov = viewer.fov / 180 * Math.PI / 2;
+    var dist = (height / 2) / Math.tan(halfFov) / 0.78;
+
+    // 基准朝向：右上偏前，斜约 32°，跟游戏内截图接近
+    var dir = { x: 0.58, y: 0.42, z: 0.92 };
+    var len = Math.sqrt(dir.x * dir.x + dir.y * dir.y + dir.z * dir.z);
+    viewer.camera.position.set(
+      dir.x / len * dist, cy + dir.y / len * dist, dir.z / len * dist);
+    viewer.controls.target.set(0, cy, 0);
+    // 相机拉远后原 min/max 会把用户拖拽卡死，按当前距离重新放宽
+    viewer.controls.minDistance = Math.max(10, dist * 0.55);
+    viewer.controls.maxDistance = Math.max(120, dist * 1.9);
+    viewer.controls.update();
+  }
+
+  // -------------------------------- 应用当前状态到 viewer
+  function applyState() {
+    if (!viewer) return;
+    // 模型类型：default = 经典（4 宽手臂），slim = 纤细（3 宽手臂）
+    viewer.playerObject.skin.modelType = state.slim ? 'slim' : 'default';
+    // 外层壳显隐
+    viewer.playerObject.skin.setOuterLayerVisible(!!state.outer);
+    // 披风
+    viewer.playerObject.backEquipment = state.cape ? 'cape' : null;
+    // 自转
+    viewer.autoRotate = !!state.spin;
+    viewer.autoRotateSpeed = 1.4;
+
+    // 动作
+    var A = skinview3d;
+    if (state.anim === 'idle' && A.IdleAnimation) {
+      viewer.animation = new A.IdleAnimation();
+    } else if (state.anim === 'walk' && A.WalkingAnimation) {
+      viewer.animation = new A.WalkingAnimation();
+    } else if (state.anim === 'wave' && A.WaveAnimation) {
+      viewer.animation = new A.WaveAnimation();
+    } else {
+      viewer.animation = null;
+      // 停止动画后姿态可能停在半途，复位一次保证站直
+      viewer.playerObject.resetJoints();
+    }
+
+    // 按钮高亮
+    el('btnClassic').classList.toggle('on', !state.slim);
+    el('btnSlim').classList.toggle('on', state.slim);
+    el('btnOuter').classList.toggle('on', state.outer);
+    el('btnCape').classList.toggle('on', state.cape);
+    el('btnSpin').classList.toggle('on', state.spin);
+    el('btnIdle').classList.toggle('on', state.anim === 'idle');
+    el('btnWalk').classList.toggle('on', state.anim === 'walk');
+    el('btnWave').classList.toggle('on', state.anim === 'wave');
+  }
+
+  // -------------------------------- 对外 API（Flutter 侧通过 runJavaScript 调用）
+  //
+  // loadSkin({ dataUrl, name, model, capeUrl, outer, cape, spin })
+  //   dataUrl  : 64×64 皮肤 PNG 的 data:image/png;base64,...
+  //   capeUrl  : 可选，64×32 披风 PNG 的 data URL（没有就不挂披风）
+  //   model    : 'classic' | 'slim'
+  window.loadSkin = function (opt) {
+    opt = opt || {};
+    var v = ensureViewer();
+    if (!v) return false;
+
+    el('skinName').textContent = opt.name || '皮肤预览';
+    el('skinMeta').textContent = (opt.model === 'slim' ? '纤细模型' : '经典模型')
+      + (opt.capeUrl ? ' · 含披风' : '');
+
+    state.slim = opt.model === 'slim';
+    // 有披风数据也默认不挂，交给用户点「披风」按钮决定
+    state.cape = false;
+    state.outer = opt.outer !== false;
+    state.spin = !!opt.spin;
+
+    applyState();
+
+    var done = function () {
+      applyState();
+      return true;
+    };
+
+    if (opt.capeUrl) {
+      v.loadCape(opt.capeUrl);
+      state.hasCape = true;
+    } else {
+      v.loadCape(null);
+      state.hasCape = false;
+      el('btnCape').style.display = 'none';
+    }
+    if (opt.capeUrl) {
+      el('btnCape').style.display = '';
+    }
+
+    var ret = v.loadSkin(opt.dataUrl);
+    // loadSkin 传字符串（data URL）时返回 Promise
+    if (ret && typeof ret.then === 'function') {
+      ret.then(done).catch(function (e) {
+        showFallback('皮肤贴图解析失败：' + (e && e.message ? e.message : e));
+      });
+    } else {
+      done();
+    }
+    return true;
+  };
+
+  // 仅更新显示选项（Flutter 侧可选调用）
+  window.setOption = function (key, value) {
+    if (!viewer) return;
+    if (key === 'outer') state.outer = !!value;
+    else if (key === 'cape') {
+      if (value && !state.hasCape) return;
+      state.cape = !!value;
+    }
+    else if (key === 'spin') state.spin = !!value;
+    else if (key === 'model') state.slim = value === 'slim';
+    else if (key === 'anim') state.anim = value;
+    applyState();
+  };
+
+  // -------------------------------- 按钮绑定
+  el('btnClassic').onclick = function () { state.slim = false; applyState(); };
+  el('btnSlim').onclick = function () { state.slim = true; applyState(); };
+  el('btnOuter').onclick = function () { state.outer = !state.outer; applyState(); };
+  el('btnCape').onclick = function () {
+    if (!state.hasCape) return;
+    state.cape = !state.cape;
+    applyState();
+  };
+  el('btnSpin').onclick = function () { state.spin = !state.spin; applyState(); };
+  el('btnIdle').onclick = function () {
+    state.anim = state.anim === 'idle' ? 'none' : 'idle';
+    applyState();
+  };
+  el('btnWalk').onclick = function () {
+    state.anim = state.anim === 'walk' ? 'none' : 'walk';
+    applyState();
+  };
+  el('btnWave').onclick = function () {
+    state.anim = state.anim === 'wave' ? 'none' : 'wave';
+    applyState();
+  };
+  el('btnReset').onclick = function () { resetPose(); };
+
+  // 窗口尺寸变化时让 canvas 跟随（Flutter 侧改变窗口大小时会触发）。
+  // 双保险：WebView2 在部分场景只改宿主控件大小、不发 window.resize，
+  // 所以再加一个对 #stage 的 ResizeObserver。
+  window.addEventListener('resize', fit);
+  window.addEventListener('orientationchange', fit);
+  if (typeof ResizeObserver === 'function') {
+    try {
+      new ResizeObserver(function () { fit(); }).observe(el('stage'));
+    } catch (e) { /* 旧内核没有 ResizeObserver，resize 事件兜底 */ }
+  }
+
+  // -------------------------------- 自检（供 Flutter 侧 / 测试脚本探针使用）
+  //
+  // __previewViewer：把 viewer 暴露给探针脚本，用于读取场景里的光源 / 材质
+  // 类型、相机类型等。只读用途，正式渲染路径不依赖它。
+  window.__previewViewer = function () { return viewer; };
+
+  window.__previewDiag = function () {
+    var vp = viewport();
+    var info = {
+      viewport: [vp.w, vp.h],
+      hasViewer: !!viewer,
+      hasSkinview3d: typeof skinview3d !== 'undefined',
+      ready: !!window.__previewReady
+    };
+    if (viewer) {
+      info.viewerWH = [viewer.width, viewer.height];
+      info.bufferWH = [viewer.canvas.width, viewer.canvas.height];
+      info.cssWH = [viewer.canvas.clientWidth, viewer.canvas.clientHeight];
+      info.pixelRatio = viewer.pixelRatio;
+      info.cameraAspect = viewer.camera ? viewer.camera.aspect : null;
+      info.cameraType = viewer.camera ? viewer.camera.type : null;
+      info.renderScale = viewer.renderScale;
+      try {
+        info.hasSkin = !!(viewer.playerObject && viewer.playerObject.skin.skinTexture);
+      } catch (e) { info.hasSkin = null; }
+    }
+    return info;
+  };
+
+  // 通知 Flutter 侧「页面就绪」，避免它在 bundle 还没解析完时注入皮肤
+  window.__previewReady = true;
+  if (window.SkinPreviewBridge && window.SkinPreviewBridge.onReady) {
+    window.SkinPreviewBridge.onReady();
+  }
+})();
+</script>
+</body>
+</html>

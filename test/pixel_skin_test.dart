@@ -255,11 +255,11 @@ Here is the skin recipe:
       expect(hex(24, 25), '#C8CCD4');
     });
 
-    test('外层衣物有侧片与下摆明暗，不再是死板纯色块', () async {
+    test('外层衣物 outline 画法：只留边缘，中间镂空透出内层', () async {
       final r = parseRecipeResponse('''
       {
         "palette": {"base":"#C8CCD4"},
-        "outer": {"hat":"none","jacket":"base"}
+        "outer": {"hat":"none","jacket":"base","garmentStyle":"outline"}
       }
       ''');
       final png = await paintPixelSkin(r);
@@ -267,18 +267,126 @@ Here is the skin recipe:
       final frame = await codec.getNextFrame();
       final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
       final px = bytes!.buffer.asUint8List();
-      int lum(int x, int y) {
-        final i = (y * 64 + x) * 4;
-        return (px[i] + px[i + 1] + px[i + 2]) ~/ 3;
-      }
+      bool solid(int x, int y) => px[(y * 64 + x) * 4 + 3] >= 200;
 
-      // 身外层：正面中部最亮，左右侧面压暗一阶，正背下摆再暗一阶。
-      final front = lum(24, 40); // 正面 y=36..47 的中部
-      final side = lum(17, 40); // 右侧面 x=16..19
-      final hem = lum(24, 46); // 正面最后两行
-      expect(front, greaterThan(200)); // #C8CCD4 的 RGB 均值≈205
-      expect(side, lessThan(front));
-      expect(hem, lessThan(side));
+      // 身外层正面 (20,36,8,12)：上下各 1 行、左右各 1 列是实边。
+      for (var x = 20; x < 28; x++) {
+        expect(solid(x, 36), isTrue, reason: '上沿 x=$x 应为实边');
+        expect(solid(x, 47), isTrue, reason: '下沿 x=$x 应为实边');
+      }
+      for (var y = 36; y < 48; y++) {
+        expect(solid(20, y), isTrue, reason: '左沿 y=$y 应为实边');
+        expect(solid(27, y), isTrue, reason: '右沿 y=$y 应为实边');
+      }
+      // 中间 6×10 = 60 格镂空，透出内层（内层身体单独绘制，与此无关）。
+      var hollow = 0;
+      for (var y = 37; y < 47; y++) {
+        for (var x = 21; x < 27; x++) {
+          if (!solid(x, y)) hollow++;
+        }
+      }
+      expect(hollow, 60, reason: 'outline 中间应整片镂空');
+      // 侧面同样只留两侧各 1 列（x=16 与 x=19），中间 x=17/18 镂空。
+      expect(solid(16, 40), isTrue);
+      expect(solid(19, 40), isTrue);
+      expect(solid(17, 40), isFalse, reason: '侧面中段应镂空');
+      expect(solid(18, 40), isFalse, reason: '侧面中段应镂空');
+      // 底面在 (28,32) 起 8×4：非 full 时只留 1 格环边，中间 6×2=12 格镂空。
+      // （`_fillGarment` 的注释写明了底面镂空是为了仰视角度不出现突兀实心板。）
+      var bottomHollow = 0;
+      for (var y = 33; y < 35; y++) {
+        for (var x = 29; x < 35; x++) {
+          if (!solid(x, y)) bottomHollow++;
+        }
+      }
+      expect(bottomHollow, 12, reason: '底面中段应镂空，只留环边');
+      // 顶面在 (20,32) 起 8×4，必须实心（否则头顶破洞）。
+      var topFilled = 0;
+      for (var y = 32; y < 36; y++) {
+        for (var x = 20; x < 28; x++) {
+          if (solid(x, y)) topFilled++;
+        }
+      }
+      expect(topFilled, 32, reason: '顶面必须实心');
+    });
+
+    test('外层衣物 full 画法保持旧行为：六面全填', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"base":"#C8CCD4"},
+        "outer": {"hat":"none","jacket":"base","garmentStyle":"full"}
+      }
+      ''');
+      final png = await paintPixelSkin(r);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      bool solid(int x, int y) => px[(y * 64 + x) * 4 + 3] >= 200;
+
+      // 正面 8×12 = 96 格全填。
+      var filled = 0;
+      for (var y = 36; y < 48; y++) {
+        for (var x = 20; x < 28; x++) {
+          if (solid(x, y)) filled++;
+        }
+      }
+      expect(filled, 96, reason: 'full 正面应整面填满');
+      // 侧面前后四列全填。
+      for (var x = 16; x < 20; x++) {
+        expect(solid(x, 40), isTrue, reason: 'full 侧面 x=$x 应填满');
+      }
+      // 顶面 (20,32) 与底面 (28,32) 各 8×4 都实心。
+      var topFilled = 0;
+      var bottomFilled = 0;
+      for (var y = 32; y < 36; y++) {
+        for (var x = 20; x < 28; x++) {
+          if (solid(x, y)) topFilled++;
+        }
+        for (var x = 28; x < 36; x++) {
+          if (solid(x, y)) bottomFilled++;
+        }
+      }
+      expect(topFilled, 32, reason: 'full 顶面应实心');
+      expect(bottomFilled, 32, reason: 'full 底面应实心');
+    });
+
+    test('外层衣物 open 画法：领口/下摆/两襟不透明，中间镂空', () async {
+      final r = parseRecipeResponse('''
+      {
+        "palette": {"base":"#C8CCD4"},
+        "outer": {"hat":"none","jacket":"base","garmentStyle":"open"}
+      }
+      ''');
+      final png = await paintPixelSkin(r);
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final bytes = await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final px = bytes!.buffer.asUint8List();
+      bool solid(int x, int y) => px[(y * 64 + x) * 4 + 3] >= 200;
+
+      // 领口 1 行（y=36）整行不透明。
+      for (var x = 20; x < 28; x++) {
+        expect(solid(x, 36), isTrue, reason: '领口 x=$x 应不透明');
+      }
+      // 下摆 2 行（y=46..47）不透明，比 outline 的 1 行更厚。
+      for (var x = 20; x < 28; x++) {
+        expect(solid(x, 46), isTrue, reason: '下摆 x=$x 应不透明');
+        expect(solid(x, 47), isTrue, reason: '下摆 x=$x 应不透明');
+      }
+      // 两襟 x=20 与 x=27 整列不透明。
+      for (var y = 36; y < 48; y++) {
+        expect(solid(20, y), isTrue, reason: '左襟 y=$y 应不透明');
+        expect(solid(27, y), isTrue, reason: '右襟 y=$y 应不透明');
+      }
+      // 胸口 6×9 = 54 格镂空（行 37..45）。
+      var hollow = 0;
+      for (var y = 37; y < 46; y++) {
+        for (var x = 21; x < 27; x++) {
+          if (!solid(x, y)) hollow++;
+        }
+      }
+      expect(hollow, 54, reason: 'open 胸口应镂空');
     });
 
     test('眼镜按外层头 UV 落位，镜片中心透明露出眼睛', () async {

@@ -312,6 +312,21 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r) {
       [0, 20, 4, 12], [4, 20, 4, 12], [8, 20, 4, 12], [12, 20, 4, 12],
       [16, 48, 4, 4], [20, 48, 4, 4],
       [16, 52, 4, 12], [20, 52, 4, 12], [24, 52, 4, 12], [28, 52, 4, 12],
+      // ---- 外层壳 UV 区（v1.7.46 新增）----
+      //
+      // 原来这里只列了内层 36 个面，外层壳整整 36 个面一个都没加噪声。
+      // 结果：内层有颗粒质感、外层是光滑纯色，两者放在一起时外层反而更
+      // 「假」——因为它太干净了。这是内置皮肤层次感差的第二个主因。
+      [32, 0, 8, 8], [40, 0, 8, 8], [32, 8, 8, 8], [40, 8, 8, 8],
+      [48, 8, 8, 8], [56, 8, 8, 8],
+      [20, 32, 8, 4], [28, 32, 8, 4],
+      [16, 36, 4, 12], [20, 36, 8, 12], [28, 36, 4, 12], [32, 36, 8, 12],
+      [40, 32, 4, 4], [44, 32, 4, 4],
+      [40, 36, 4, 12], [44, 36, 4, 12], [48, 36, 4, 12], [52, 36, 4, 12],
+      [0, 32, 4, 4], [4, 32, 4, 4],
+      [0, 36, 4, 12], [4, 36, 4, 12], [8, 36, 4, 12], [12, 36, 4, 12],
+      [48, 48, 4, 4], [52, 48, 4, 4],
+      [48, 52, 4, 12], [52, 52, 4, 12], [56, 52, 4, 12], [60, 52, 4, 12],
     ];
     for (final rect in rects) {
       applyNoise(b, rect[0], rect[1], rect[2], rect[3],
@@ -331,6 +346,27 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r) {
     [32, 52, 16, 12], // 左臂
     [0, 20, 16, 12], // 右腿
     [16, 52, 16, 12], // 左腿
+    // ---- 外层壳（v1.7.46 新增）----
+    //
+    // 外层壳的 UV 区原来完全不参与交界描边，所以外层的帽子/外套/袖子
+    // 和内层之间没有分界线，视觉上粘成一片。补上这几段后，两层交界处
+    // 会各压一道暗边，人眼读作「两个物体叠着」。
+    //
+    // 下面每个矩形都是某个部件的**完整 UV 包围盒**（六面合起来的最小外接
+    // 矩形），坐标由 kOuterBlocks 推出来，不是随手估的：
+    //   head     (32,0) w8 d8 h8  → 顶(40,0) 底(48,0) 右(32,8) 正(40,8)
+    //                                 左(48,8) 背(56,8)  → x 32..64, y 0..16
+    //   body     (16,32) w8 d4 h12 → x 16..40, y 32..48
+    //   rightArm (40,32) w4 d4 h12 → x 40..56, y 32..48
+    //   rightLeg (0,32)  w4 d4 h12 → x 0..16,  y 32..48
+    //   leftArm  (48,48) w4 d4 h12 → x 48..64, y 48..64
+    //   leftLeg  (0,48)  w4 d4 h12 → x 0..16,  y 48..64
+    [32, 0, 32, 16], // 头部外层
+    [16, 32, 24, 16], // 身体外层
+    [40, 32, 16, 16], // 右臂外层
+    [0, 32, 16, 16], // 右腿外层
+    [48, 48, 16, 16], // 左臂外层
+    [0, 48, 16, 16], // 左腿外层
   ];
   _strokeSeams(b, spans, trim: r.color('trim'), threshold: 0.34);
 
@@ -782,52 +818,267 @@ _OuterFaces _faces(String part) {
   return _OuterFaces(v[0], v[1], v[2], v[3], v[4]);
 }
 
-/// 画一件外层衣物：整块铺主色，左右侧面压暗一阶，正背下摆再压暗一阶。
+/// 画一件外层衣物。
 ///
-/// 原来的 fillAll 把外层涂成一块死板纯色，远景看不出体积；模型因此也几乎
-/// 不用 jacket/sleeves/pants 三个字段（20 条基线里使用率 1/1/0）。
-/// 这里只在外层 UV 上加两阶明暗，不动落位，内层接缝仍由透明区透出来。
+/// 历史包袱先讲清楚：最早的版本是 `fillAll` 纯色，外层被涂成一块死板色块，
+/// 远景完全看不出「这是一件套在身上的衣服」，只是身体换了颜色。后来加了两阶
+/// 明暗（侧面压暗 / 下摆压暗）和 ramp 模式，观感好转但仍有根本问题：
+///
+/// **外层壳是六面全填的**，而外层壳比内层大 0.5 格。全填时外层把内层完全
+/// 包住，那 0.5 格的空隙被填死了——于是「衣服」和「身体」在视觉上粘成一块，
+/// 层次感消失。这就是内置皮肤显得「平」的第一主因。
+///
+/// [RecipeOuter.garmentStyle] 提供四种画法：
+///
+/// - `full`：六面全填（兼容旧配方）。
+/// - `outline`：**只画面边缘一圈**，中间留透明。因为中间透明，内层会从
+///   空隙里透出来，视觉上立刻变成「一层布料罩在身体上」，衣服与身体分离。
+///   这是层次感的主要来源。
+/// - `open`：正面大幅留空（只留领口 / 下摆 / 两侧竖条），做出敞怀外套。
+/// - `sleeve`：只画袖筒的两端与外侧，中间留空——专门给袖子/裤腿用，
+///   因为 4×12 的手臂太窄，`outline` 的环宽会占满整面等于没镂空。
+///
+/// 另外 [RecipeOuter.hemCut] 控制下摆形状（锯齿 / 开衩 / 斜摆），
+/// [RecipeOuter.trimOutline] 控制是否描一圈深色轮廓边，
+/// [RecipeOuter.rampSteps] 控制色阶数量（旧版固定 5 阶）。
 void _fillGarment(
   PixelBuffer b,
   String part,
   ui.Color color, {
   bool ramp = false,
   double noise = 0,
+  String style = 'full',
+  String hemCut = 'none',
+  bool trimOutline = true,
+  int rampSteps = 5,
 }) {
   final f = _faces(part);
 
-  if (ramp) {
-    // 色阶模式：六面按朝向导光，正面再叠一道圆柱渐变。
-    // 此前这里是无脑 fillAll 纯色 + 手工压暗两阶，外层衣物盖住内层后
-    // 整块正面就只剩一个颜色——体检里「身体正面完全纯色」全是这批。
-    final r = ShadeRamp(color);
-    void face(int x, int y, int w, int h, double facing) => fillShaded(
-        b, x, y, w, h, r, facing,
-        gradient: w >= 6, gradientAmount: 0.26);
-    face(f.frontX, f.sideY, f.w, f.h, FaceLight.front);
-    face(f.backX, f.sideY, f.w, f.h, FaceLight.back);
-    face(f.x, f.sideY, f.d, f.h, FaceLight.side);
-    face(f.leftX, f.sideY, f.d, f.h, FaceLight.side);
-    face(f.topX, f.y, f.w, f.d, FaceLight.top);
-    face(f.topX + f.w, f.y, f.w, f.d, FaceLight.bottom);
-    // 下摆压暗一档，保住「衣摆」这条横向分界。
-    final hem = r.step(0);
-    b.fill(f.frontX, f.sideY + f.h - 2, f.w, 2,
-        PixelBuffer.darken(hem, 0.92));
-    b.fill(f.backX, f.sideY + f.h - 2, f.w, 2,
-        PixelBuffer.darken(hem, 0.92));
-    return;
+  // 色阶：rampSteps 控制阶数（1..6），旧配方默认 5。
+  final ShadeRamp shade = _garmentRamp(color, rampSteps, ramp);
+
+  // 每面画一层。facing 决定基础明度，gradient 只在够宽的面上开启，
+  // 因为 4 像素宽的手臂面做渐变会碎成花斑。
+  void paintFace(int x, int y, int w, int h, double facing) {
+    if (ramp) {
+      fillShaded(b, x, y, w, h, shade, facing,
+          gradient: w >= 6, gradientAmount: 0.26);
+    } else {
+      b.fill(x, y, w, h, shade.forLight(facing));
+    }
   }
 
-  f.fillAll(b, color);
-  final side = PixelBuffer.darken(color, 0.78);
-  final hem = PixelBuffer.darken(color, 0.68);
-  // 左右侧面压暗一阶：和正背拉开明度，形成圆柱体积感。
-  b.fill(f.x, f.sideY, f.d, f.h, side);
-  b.fill(f.leftX, f.sideY, f.d, f.h, side);
-  // 正背下摆再压暗一阶：衣摆 / 袖口 / 裤脚的位置。
-  b.fill(f.frontX, f.sideY + f.h - 2, f.w, 2, hem);
-  b.fill(f.backX, f.sideY + f.h - 2, f.w, 2, hem);
+  // ---------------------------------------------------------------
+  // 各面的绘制区域，由 garmentStyle 决定
+  // ---------------------------------------------------------------
+
+  // 中间挖空的「环」：只留边缘 thickness 像素。
+  // 用 _applyOutlineRing 而不是直接算矩形，是因为边缘要按面朝向分别着色，
+  // 否则环的左右两竖条会和上下两横条一样亮，看起来像贴纸。
+  void paintRingFace(int x, int y, int w, int h, double facing, int thickness) {
+    if (ramp) {
+      fillShaded(b, x, y, w, h, shade, facing,
+          gradient: w >= 6, gradientAmount: 0.26);
+    } else {
+      b.fill(x, y, w, h, shade.forLight(facing));
+    }
+    // 挖掉中间，只留 thickness 宽的边
+    if (w > thickness * 2 && h > thickness * 2) {
+      _clearRect(b, x + thickness, y + thickness,
+          w - thickness * 2, h - thickness * 2);
+    }
+  }
+
+  // 正面：三种风格给不同的镂空方案
+  void paintFront() {
+    final x = f.frontX, y = f.sideY, w = f.w, h = f.h;
+    switch (style) {
+      case 'outline':
+        // 环宽 1：正面只留最外一圈，中间整块透出内层胸口/衣料
+        paintRingFace(x, y, w, h, FaceLight.front, 1);
+        break;
+      case 'open':
+        // 开襟外套：留领口 1 行 + 下摆 2 行 + 左右各 1 列，中间镂空。
+        // 胸口大面积透出内层，读作「敞着穿的外套」。
+        paintFace(x, y, w, 1, FaceLight.front);          // 领口
+        paintFace(x, y + h - 2, w, 2, FaceLight.front);   // 下摆
+        paintFace(x, y, 1, h, FaceLight.front);           // 左襟
+        paintFace(x + w - 1, y, 1, h, FaceLight.front);   // 右襟
+        break;
+      case 'sleeve':
+        // 袖筒：上 1 行（肩线）+ 下 2 行（袖口）+ 左右各 1 列
+        paintFace(x, y, w, 1, FaceLight.front);
+        paintFace(x, y + h - 2, w, 2, FaceLight.front);
+        paintFace(x, y, 1, h, FaceLight.front);
+        paintFace(x + w - 1, y, 1, h, FaceLight.front);
+        break;
+      default: // full
+        paintFace(x, y, w, h, FaceLight.front);
+    }
+  }
+
+  // 背面：比正面收一档。outline/open 风格下背面也镂空，
+  // 让「外套」看起来是件有里外的衣物，而不是一块板。
+  void paintBack() {
+    final x = f.backX, y = f.sideY, w = f.w, h = f.h;
+    if (style == 'outline' || style == 'open' || style == 'sleeve') {
+      paintRingFace(x, y, w, h, FaceLight.back, style == 'sleeve' ? 2 : 1);
+      // 背面镂空后补一条脊线，避免背面空洞得没有结构
+      paintFace(x + w ~/ 2 - (w >= 4 ? 1 : 0), y, w >= 4 ? 1 : w, h,
+          FaceLight.back);
+    } else {
+      paintFace(x, y, w, h, FaceLight.back);
+    }
+  }
+
+  // 侧面：以前这里「always 整面填」，理由是「挖空会破坏剪影」——
+  // 这个判断是错的，而且它正是外层填充率压不下去的主因（实测问题款外层
+  // 填充 81~87%，和 96% 的内层几乎一样满，等于没镂空）。
+  //
+  // 实际上侧面镂空恰恰是**想要的**效果：外层壳比内层大 0.5 格，侧视时透过
+  // 镂空能看见内层，这在视觉上读作「袖子笼在手臂外面」，而不是「手臂刷了
+  // 一层漆」。剪影由顶面和正面的外缘保证，不会散。
+  //
+  // 侧面只有 d 像素宽（躯干 4、四肢 4），环宽取 1 才留得下 2×10 的镂空。
+  void paintSide(int x, int y, int w, int h) {
+    if (style == 'full') {
+      paintFace(x, y, w, h, FaceLight.side);
+    } else {
+      paintRingFace(x, y, w, h, FaceLight.side, 1);
+    }
+  }
+
+  // 顶面：整面填。从上往下看时它是肩膀/头顶的轮廓，镂空会让头顶露出
+  // 内层头发，看起来像帽子破了个洞。这是唯一「必须实心」的面。
+  void paintTop() => paintFace(f.topX, f.y, f.w, f.d, FaceLight.top);
+
+  // 底面：从下往上看几乎看不到，但如果是实心，仰视视角（3D 预览可以拖到
+  // 下方）会看到一块突兀的实心板。镂空后反而能让内层透出来，更自然。
+  void paintBottom() {
+    if (style == 'full') {
+      paintFace(f.topX + f.w, f.y, f.w, f.d, FaceLight.bottom);
+    } else {
+      paintRingFace(f.topX + f.w, f.y, f.w, f.d, FaceLight.bottom, 1);
+    }
+  }
+
+  paintFront();
+  paintBack();
+  paintSide(f.x, f.sideY, f.d, f.h);
+  paintSide(f.leftX, f.sideY, f.d, f.h);
+  paintTop();
+  paintBottom();
+
+  // ---------------------------------------------------------------
+  // 下摆造型：在正面/背面的最下几行做镂空或错位
+  // ---------------------------------------------------------------
+  if (hemCut != 'none') {
+    _applyHemCut(b, f, hemCut, style);
+  }
+
+  // ---------------------------------------------------------------
+  // 轮廓描边：内层与外层的交界处压一道暗边
+  //
+  // 这是「看起来是独立一层」的关键错觉。人眼把深色分界线读作两个物体的
+  // 边界，所以哪怕几何上只是一个盒套着另一个盒，描边后也会被理解成
+  // 「一件衣服罩在身上」。
+  // ---------------------------------------------------------------
+  if (trimOutline) {
+    final edge = PixelBuffer.darken(color, 0.55);
+    _outlineOuterFace(b, f.frontX, f.sideY, f.w, f.h, edge);
+    _outlineOuterFace(b, f.backX, f.sideY, f.w, f.h, edge);
+  }
+}
+
+/// 给外层衣物的某个面描一圈轮廓。
+///
+/// 只描**该面内已有不透明像素的最外圈**，不描整面矩形——因为 outline/open
+/// 风格下中间是透明的，描矩形边会画出「透明的边框」这种诡异的东西。
+void _outlineOuterFace(
+    PixelBuffer b, int x, int y, int w, int h, ui.Color edge) {
+  for (var row = 0; row < h; row++) {
+    for (var col = 0; col < w; col++) {
+      final px = x + col, py = y + row;
+      if (b.get(px, py) == null) continue;
+      // 只要四邻里有一个透明/越界，就说明自己在边缘上
+      final isEdge = b.get(px - 1, py) == null ||
+          b.get(px + 1, py) == null ||
+          b.get(px, py - 1) == null ||
+          b.get(px, py + 1) == null;
+      if (isEdge) b.set(px, py, edge);
+    }
+  }
+}
+
+/// 按 [hemCut] 调整下摆形状。
+///
+/// 只在已经有不透明像素的地方做「删除」，不新增像素——这样无论前面用的是
+/// full 还是 outline 风格，镂空结果都不会越界。
+void _applyHemCut(
+    PixelBuffer b, _OuterFaces f, String hemCut, String style) {
+  final faces = <List<int>>[
+    [f.frontX, f.sideY, f.w, f.h],
+    [f.backX, f.sideY, f.w, f.h],
+  ];
+
+  for (final rect in faces) {
+    final x = rect[0], y = rect[1], w = rect[2], h = rect[3];
+    switch (hemCut) {
+      case 'ragged':
+        // 锯齿下摆：最下 2 行每隔一列挖掉一格，形成破布感。
+        // 用 _clearRect(x,y,1,1) 而不是 b.set(...,null)：PixelBuffer.set
+        // 要求非空 Color，镂空必须写全零（等价于 _clearRect 的实现）。
+        for (var row = h - 2; row < h; row++) {
+          for (var col = 0; col < w; col++) {
+            if ((col + row) % 2 == 0) _clearRect(b, x + col, y + row, 1, 1);
+          }
+        }
+        break;
+      case 'split':
+        // 后开衩：背面正中挖一条竖缝，从下摆往上 4 行
+        final cx = f.backX + f.w ~/ 2;
+        for (var row = f.h - 4; row < f.h; row++) {
+          _clearRect(b, cx, f.sideY + row, 1, 1);
+        }
+        break;
+      case 'asym':
+        // 斜下摆：从左到右逐渐多挖一行
+        for (var col = 0; col < w; col++) {
+          final cut = (col / w * 2).floor();
+          for (var k = 0; k < cut; k++) {
+            _clearRect(b, x + col, y + h - 1 - k, 1, 1);
+          }
+        }
+        break;
+    }
+  }
+}
+
+/// 构造外层衣物的色阶。
+///
+/// [steps] 是阶数（1..6）。旧版固定 5 阶已写死在 ShadeRamp 默认值里，
+/// 这里显式传入展开的系数，让 6 阶时也能拿到「高光」那一档。
+///
+/// flat 模式（非 ramp）只需要 2 阶：本色 + 压暗一档，用于侧面对比。
+ShadeRamp _garmentRamp(ui.Color base, int steps, bool ramp) {
+  if (!ramp) {
+    return ShadeRamp(base, levels: const [0.82, 1.00]);
+  }
+  switch (steps.clamp(1, 6)) {
+    case 1:
+      return ShadeRamp(base, levels: const [1.00]);
+    case 2:
+      return ShadeRamp(base, levels: const [0.78, 1.00]);
+    case 3:
+      return ShadeRamp(base, levels: const [0.72, 1.00, 1.24]);
+    case 4:
+      return ShadeRamp(base, levels: const [0.66, 0.84, 1.06, 1.26]);
+    case 6:
+      // 六阶：暗部再下探一档，亮部再加一档高光。
+      return ShadeRamp(base, levels: const [0.56, 0.72, 0.88, 1.04, 1.22, 1.42]);
+    default: // 5
+      return ShadeRamp(base);
+  }
 }
 
 /// 画外层配件。没有配件时一个像素都不写，外层保持全透明（露出内层）。
@@ -865,6 +1116,35 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
       b.fill(f.backX, f.sideY, f.w, 4, hat);
       b.fill(f.frontX, f.sideY, f.w, 2, hat);
       if (trim != null) b.fill(f.frontX, f.sideY + 2, f.w, 1, trim);
+    } else if (style == 'hood') {
+      // 兜帽：这是「alpha 镂空」最典型的用法，专门用来打破方块感。
+      //
+      // 做法：顶部与后脑整面铺满，正面挖一个**上宽下窄的不规则开口**，
+      // 只露出一部分脸（而不是像 helmet 那样规整地挖两个眼洞）。
+      // 镂空形状是硬编码的三段宽度，但因为是 8×8 的小面，这个手调形状
+      // 反而比程序化生成更像「布料自然的开口」。
+      //
+      // 开口形状（正面 8 列 × 8 行，行下标 0 是头顶）：
+      //   行 0-1：不挖（帽檐压在额头上）
+      //   行 2-3：挖中间 6 列（额头露出）
+      //   行 4-5：挖中间 6 列（眼睛露出）
+      //   行 6  ：挖中间 4 列（鼻/嘴上部）
+      //   行 7  ：挖中间 2 列（下巴一点点，其余仍是布料 → 兜帽的兜口感）
+      const openings = <int>[0, 0, 6, 6, 6, 6, 4, 2];
+      b.fill(f.topX, f.y, f.w, f.d, hat);          // 头顶整铺
+      b.fill(f.topX + f.w, f.y, f.w, f.d, hat);    // 底
+      b.fill(f.backX, f.sideY, f.w, f.h, hat);     // 后脑整铺
+      b.fill(f.x, f.sideY, f.d, f.h, hat);         // 右侧整铺
+      b.fill(f.leftX, f.sideY, f.d, f.h, hat);     // 左侧整铺
+      for (var row = 0; row < 8; row++) {
+        final keep = openings[row];
+        final pad = (8 - keep) ~/ 2;
+        if (keep > 0) {
+          b.fill(f.frontX + pad, f.sideY + row, keep, 1, hat);
+        }
+      }
+      // 帽沿压一道暗边，让兜帽有厚度
+      if (trim != null) b.fill(f.frontX, f.sideY, f.w, 1, trim);
     } else {
       // helmet（默认）：六面全铺，正面挖出眼睛窗口让内层眼睛可见。
       f.fillAll(b, hat);
@@ -872,29 +1152,78 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
       _clearRect(b, f.frontX + 5, f.sideY + 3, 2, 2);
       if (trim != null) b.fill(f.frontX, f.sideY + 7, f.w, 1, trim);
     }
+
+    // 帽子/头发的色阶收尾：顶面提亮、侧面压暗，再描一圈轮廓。
+    // 光是一块纯色的话，帽子在 3D 里会像贴在头上的纸片。
+    if (rampMode) {
+      final ramp = _garmentRamp(hat, o.rampSteps, true);
+      // 只重刷顶面与后脑，不动正面（正面的镂空形状要保住）
+      fillShaded(b, f.topX, f.y, f.w, f.d, ramp, FaceLight.top,
+          gradient: true, gradientAmount: 0.24);
+      fillShaded(b, f.backX, f.sideY, f.w, f.h, ramp, FaceLight.back,
+          gradient: true, gradientAmount: 0.22);
+      fillShaded(b, f.x, f.sideY, f.d, f.h, ramp, FaceLight.side);
+      fillShaded(b, f.leftX, f.sideY, f.d, f.h, ramp, FaceLight.side);
+    }
+    if (o.trimOutline) {
+      final edge = PixelBuffer.darken(hat, 0.58);
+      _outlineOuterFace(b, f.topX, f.y, f.w, f.d, edge);
+      _outlineOuterFace(b, f.frontX, f.sideY, f.w, f.h, edge);
+      _outlineOuterFace(b, f.backX, f.sideY, f.w, f.h, edge);
+    }
   }
 
   // —— 夹克（身体外层）——
+  //
+  // 躯干 8×12 够宽，outline/open 的镂空环能站得住，所以直接用配方给的
+  // garmentStyle（默认 full 保持旧外观）。
   final jacket = r.color(o.jacket);
   if (jacket != null && o.jacket != 'none') {
     _fillGarment(b, 'body', jacket,
-        ramp: rampMode, noise: r.noise);
+        ramp: rampMode,
+        noise: r.noise,
+        style: o.garmentStyle,
+        hemCut: o.hemCut,
+        trimOutline: o.trimOutline,
+        rampSteps: o.rampSteps);
   }
 
   // —— 袖子（双臂外层）与裤腿（双腿外层）——
+  //
+  // 手臂/腿只有 4 像素宽。若把配方的 outline 直接套上去，环宽 1 会吃掉
+  // 左右两列，中间只剩 2 列 —— 镂空效果几乎看不出来，还白白丢了 50% 的
+  // 布料面积。所以这里改用 sleeve 风格：留肩线 + 袖口 + 两侧，中间留空，
+  // 视觉上是「袖筒」而不是「袖子上刷了漆」。
+  //
+  // 但如果配方本身写的是 full，就尊重配方（有些设计就是紧身长袖）。
+  String limbStyle(String want) {
+    if (want == 'full') return 'full';
+    return 'sleeve';
+  }
+
   final sleeves = r.color(o.sleeves);
   if (sleeves != null && o.sleeves != 'none') {
-    _fillGarment(b, 'rightArm', sleeves,
-        ramp: rampMode, noise: r.noise);
-    _fillGarment(b, 'leftArm', sleeves,
-        ramp: rampMode, noise: r.noise);
+    for (final key in ['rightArm', 'leftArm']) {
+      _fillGarment(b, key, sleeves,
+          ramp: rampMode,
+          noise: r.noise,
+          style: limbStyle(o.garmentStyle),
+          hemCut: o.hemCut,
+          trimOutline: o.trimOutline,
+          rampSteps: o.rampSteps);
+    }
   }
   final pants = r.color(o.pants);
   if (pants != null && o.pants != 'none') {
-    _fillGarment(b, 'rightLeg', pants,
-        ramp: rampMode, noise: r.noise);
-    _fillGarment(b, 'leftLeg', pants,
-        ramp: rampMode, noise: r.noise);
+    for (final key in ['rightLeg', 'leftLeg']) {
+      _fillGarment(b, key, pants,
+          ramp: rampMode,
+          noise: r.noise,
+          style: limbStyle(o.garmentStyle),
+          hemCut: o.hemCut,
+          trimOutline: o.trimOutline,
+          rampSteps: o.rampSteps);
+    }
   }
 
   // —— 眼镜（头部外层，只画镜框，镜片留空露出内层眼睛）——
