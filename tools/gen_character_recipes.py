@@ -1988,6 +1988,299 @@ C.append(char(
     noise=0.075,
 ))
 
+# ---------------------------------------------------------------- 结构母题
+#
+# 为什么要这一层：
+#
+# 100 款配方原先共用同一个躯干模板——body.base/legs.base 永远是 cloth，
+# body.inner/legs.center/arms.shoulder/outer.sleeves/outer.pants 全是 none，
+# patternScale 全是 2。也就是说肩甲、袖子、外裤、内衬、腿部中心条这些最
+# 能拉开剪影的部件一个都没用上，皮肤之间的差异只剩下「颜色值不同」。
+#
+# 实测后果：154 张皮肤两两比对身体正面 8x12 区域，出现了距离 0.0 的配对
+# （crayon-kid 与 peanut-gang-striker 躯干逐像素完全相同）。人眼远看主要靠
+# 躯干+腿+肩的色块分布识别角色，这些恰好 100% 一致，所以「相似度很高」。
+#
+# 渲染器本身对这些字段全部支持（见 pixel_skin_painter.dart 的
+# _fillGarment / shoulder / inner / center 分支），所以问题纯在配方侧。
+#
+# 这里的做法：按「结构母题」给每条配方分配一套结构变体。母题用配方的
+# 文件名做确定性哈希选取——同一份输入永远得到同一套结构，皮肤可复现，
+# 不会「每次生成都不一样」。
+
+STRUCTURE_MOTIFS = [
+    # 每个母题是一组结构变体。字段名对应配方里的实际键。
+    # 设计原则：相邻母题之间至少差 3 个可见部件，避免「换汤不换药」。
+    dict(
+        key="panelled",
+        # 内衬 + 中心条 + 肩甲：经典的「分块式」制服，躯干有纵向分区
+        body_inner="dark", legs_center="dark", arms_shoulder="accent",
+        body_pattern="stripeV", arms_pattern="none", legs_pattern="none",
+        body_symbol="panel", scale=3,
+    ),
+    dict(
+        key="layered",
+        # 外套 + 袖子 + 外裤：整体加一层外壳，剪影最厚
+        body_inner="none", legs_center="none", arms_shoulder="none",
+        body_pattern="none", arms_pattern="none", legs_pattern="none",
+        body_symbol="layered", scale=2,
+    ),
+    dict(
+        key="armoured",
+        # 肩甲 + 菱形鳞甲 + 护腕：机械/骑士感
+        body_inner="dark", legs_center="none", arms_shoulder="accent",
+        body_pattern="diamond", arms_pattern="diamond", legs_pattern="none",
+        body_symbol="armoured", scale=2,
+    ),
+    dict(
+        key="banded",
+        # 横纹 + 腰带 + 下摆压条：横向节奏，和纵向分区明显不同
+        body_inner="none", legs_center="none", arms_shoulder="none",
+        body_pattern="stripeH", arms_pattern="none", legs_pattern="hem",
+        body_symbol="banded", scale=4,
+    ),
+    dict(
+        key="tunic",
+        # 中心条 + 下摆 + 内衬：长袍/束腰上衣的读法
+        body_inner="dark", legs_center="accent", arms_shoulder="none",
+        body_pattern="hem", arms_pattern="hem", legs_pattern="none",
+        body_symbol="tunic", scale=2,
+    ),
+    dict(
+        key="utility",
+        # 肩甲 + 格纹 + 外裤：工装/侦察兵
+        body_inner="none", legs_center="none", arms_shoulder="dark",
+        body_pattern="checker", arms_pattern="none", legs_pattern="checker",
+        body_symbol="utility", scale=3,
+    ),
+]
+
+# 母题到具体配色槽位的映射。渲染器认的是「调色板键名」或十六进制，
+# 但这里刻意用调色板键名（accent/dark/light/trim），让母题跟着角色配色走，
+# 不会因为母题固定颜色而把角色原配色破坏掉。
+_MOTIF_SLOT = {
+    "dark": "dark",
+    "accent": "accent",
+    "light": "light",
+    "trim": "trim",
+}
+
+
+def _motif_for(name: str) -> dict:
+    """按名字确定性选母题。同一名字永远同一母题。"""
+    h = 0
+    for ch in name:
+        h = (h * 131 + ord(ch)) & 0xFFFFFFFF
+    return STRUCTURE_MOTIFS[h % len(STRUCTURE_MOTIFS)]
+
+
+def apply_structure_motifs(entries: list[dict]) -> None:
+    """给每条配方补上结构变体，并保证「不覆盖手写值」。
+
+    手写配方里已经显式写了非 none 的部件（比如某角色确实有肩甲），
+    保留原样，母题只填空缺。这样既补足差异，又不破坏角色的独特设定。
+    """
+    for e in entries:
+        r = e["recipe"]
+        m = _motif_for(e["name"])
+        hd = r["head"]
+        body = r["body"]
+        arms_ = r["arms"]
+        legs_ = r["legs"]
+        outer_ = r["outer"]
+
+        def slot(key: str) -> str | None:
+            return _MOTIF_SLOT.get(key)
+
+        # 眼睛样式：detailed（四行插画眼）只给一部分角色，否则又会变成
+        # 「100 款全一样」。映射原则按母题分：
+        #   panelled / tunic  → 制服/长袍类，人设更「文明」，给 detailed
+        #   armoured / utility → 头盔/工装类，visor 或 narrow 更合适，不强改
+        #   其余保持原样（原本手写的 oval/narrow 保留，尊重角色设定）
+        if m["key"] in ("panelled", "tunic") and hd.get("eyeStyle") == "oval":
+            hd["eyeStyle"] = "detailed"
+
+        # inner：躯干内衬（纵向窄条），只在原本是 none 时填
+        if body.get("inner", "none") == "none" and m["body_inner"] != "none":
+            body["inner"] = slot(m["body_inner"])
+
+        # shoulder：肩甲，剪影最明显的部件之一
+        if arms_.get("shoulder", "none") == "none" and m["arms_shoulder"] != "none":
+            arms_["shoulder"] = slot(m["arms_shoulder"])
+
+        # center：腿部中心条
+        if legs_.get("center", "none") == "none" and m["legs_center"] != "none":
+            legs_["center"] = slot(m["legs_center"])
+
+        # pattern：只在原本 none 时铺，避免盖掉手写的图案
+        if body.get("pattern", "none") == "none" and m["body_pattern"] != "none":
+            body["pattern"] = m["body_pattern"]
+            body["patternColor"] = "accent2"
+        if arms_.get("pattern", "none") == "none" and m["arms_pattern"] != "none":
+            arms_["pattern"] = m["arms_pattern"]
+            arms_["patternColor"] = "accent2"
+        if legs_.get("pattern", "none") == "none" and m["legs_pattern"] != "none":
+            legs_["pattern"] = m["legs_pattern"]
+            legs_["patternColor"] = "accent2"
+
+        # patternScale：手写配方里这个值默认全是 2，setdefault 根本改不动它。
+        # 但 2 是小尺度密纹、4 是大尺度宽条，视觉节奏差别非常大——100 条全
+        # 挤在 2 等于少了一个维度的变化。所以这里对「有图案的区域」按母题
+        # 强制写尺度，并让躯干/手臂/腿各自错开，避免三条纹路同频。
+        if body.get("pattern", "none") != "none":
+            body["patternScale"] = m["scale"]
+        if arms_.get("pattern", "none") != "none":
+            arms_["patternScale"] = max(1, m["scale"] - 1)
+        if legs_.get("pattern", "none") != "none":
+            legs_["patternScale"] = m["scale"] + 1
+
+        # layered 母题：补一层外壳（袖 + 外裤），这是剪影最厚的一种。
+        #
+        # 但只在「本来没有外套」时才补。已经有 jacket 的配方再叠袖 + 外裤，
+        # 就成了外套+袖+外裤三层，UV 不透明覆盖率会冲到 76~79%，内层躯干的
+        # 色阶纹理被完全遮住——体检会报「外层盖满」，而且是真盖满。
+        # 实测 abyssal-sovereign / velvet-catburglar 等 12 张就是这么被叠穿的。
+        has_jacket = outer_.get("jacket", "none") not in ("none", None, "")
+        if m["body_symbol"] == "layered" and not has_jacket:
+            if outer_.get("sleeves", "none") == "none":
+                outer_["sleeves"] = "dark"
+            if outer_.get("pants", "none") == "none":
+                outer_["pants"] = "dark"
+
+        # 图案缩放也要有变化：原先 100 条全是 2，大尺度和小尺度的节奏差别很大
+        if body.get("pattern", "none") != "none":
+            body.setdefault("patternScale", m["scale"])
+
+
+def apply_palette_spread(entries: list[dict]) -> None:
+    """解开调色板里被锁死的重复色，让配色有更多自由度。
+
+    实测 100 条配方里：
+      palette.accent == palette.glow  → 100/100（强调色永远等于发光色）
+      palette.base == palette.cloth   → 94/100
+      body.side == body.lower         → 79/100
+
+    accent 与 glow 同色本身不算错（发光物本来可以是强调色），但 100 条全同
+    就等于整个调色板少了一个可用色。side 与 lower 全同则让身体正面永远只有
+    「主色 + 一块阴影」的两段式，缺少第三段。
+
+    这里按名字确定性决定要不要把 glow 稍微偏移（往亮或往高饱和），并把
+    body.lower 与 side 拆开——注意只在不破坏可读性的前提下做微调，
+    不做大跳变。
+    """
+    for e in entries:
+        pal = e["recipe"]["palette"]
+        body = e["recipe"]["body"]
+        h = 0
+        for ch in e["name"]:
+            h = (h * 131 + ord(ch)) & 0xFFFFFFFF
+
+        # accent 与 glow 同色时，三分之二的配方把 glow 推开一点。
+        # 注意 _lighten 的 factor 是「向白色插值比例」（0~1），不是亮度倍数，
+        # 传大于 1 会直接饱和成纯白——早期版本就踩过这个坑。
+        acc = pal.get("accent")
+        glow = pal.get("glow")
+        if acc and glow and acc.lower() == glow.lower() and h % 3 != 0:
+            # 发光物通常比本体更亮：向上插值 0.18 / 0.34 两档
+            pal["glow"] = _lighten(acc, 0.34 if h % 2 else 0.18)
+
+        # base 与 cloth 同色时，用 base 作为更暗的底层（内衣/衬里）
+        base = pal.get("base")
+        cloth = pal.get("cloth")
+        if base and cloth and base.lower() == cloth.lower() and h % 4 == 0:
+            pal["base"] = _darken(base, 0.82)
+
+        # side 与 lower 同色：把 lower 压暗一档，做出三段式躯干
+        side = body.get("side")
+        lower = body.get("lower")
+        if (isinstance(side, str) and isinstance(lower, str)
+                and side.lower() == lower.lower() and not side.startswith("$")):
+            body["lower"] = _darken(side, 0.80)
+
+
+# ---------------------------------------------------------------- 配色策略
+#
+# 参考真实高质感皮肤的配色手法（从一张 64x64 的成品皮肤反推）：
+#
+#   那张皮肤只有 56 种颜色，而我们平均 547 种。它好看不是因为上色精细，
+#   而是因为「克制」——大面积用同一个色族，靠明度微差分区，只在关键处
+#   放一两个对比色。具体手法：
+#
+#   1. 肤色用「同色相三档微差」而不是单一肤色：
+#      #928680 / #9A8D87 / #A99B94，明度只差 0.02-0.05，但分区清楚。
+#   2. 主色族内收：衣服主色与其阴影、下摆取同一色相，只压明度。
+#   3. 强调色极度克制：整张皮肤真正的高饱和区域只占 3-5%。
+#
+# 这里实现第 1、2 条——它们是「高级感」的主要来源，且能自动化。
+# 第 3 条靠母题系统已经在做（patternColor 只挑一两个槽位）。
+
+def skin_triplet(base_skin: str) -> tuple[str, str, str]:
+    """从一个肤色推出「亮 / 中 / 暗」三档微差肤色。
+
+    参考皮肤用的就是这个路子：三档几乎同色，只差一点点明度，
+    在 8x8 的脸上就能读出「额头/脸颊/下颌」的分区，而不会像
+    单一肤色那样塌成一块平板，也不会像三色强对比那样显得脏。
+    """
+    return (
+        _lighten(base_skin, 0.10),   # 亮：额头/鼻梁
+        base_skin,                    # 中：脸颊
+        _darken(base_skin, 0.88),    # 暗：下颌/鬓角
+    )
+
+
+def apply_restrained_palette(entries: list[dict]) -> None:
+    """把配色从「堆色相」改成「同色族 + 明度分区」。
+
+    只动两处，都是安全的：
+      head.jaw  —— 用肤色第三档（而不是随手写的十六进制），保证下颌
+                   与面部同色族、只差明度
+      body.lower —— 用主色族压暗两档（而不是与 side 同色或异色相）
+
+    不动 palette 本身，避免破坏已被 ensure_* 校好的对比度。
+    """
+    for e in entries:
+        r = e["recipe"]
+        pal = r["palette"]
+        hd = r["head"]
+        body = r["body"]
+
+        # 面部主色：必须按 head.base 实际指向的槽位取，不能无脑取 skin。
+        # 实测踩坑：Future Pocket Cat / Waddling Explorer 的 head.base = 'light'，
+        # 脸底用的是 $light 而不是 $skin，按 skin 算出来的 jaw 与真实脸底色
+        # 明度差接近 0，体检报「脸部上下无明度差」。
+        face_key = hd.get("base", "skin")
+        face_hex = _resolve_pal(pal, face_key) or pal.get("skin")
+        if not isinstance(face_hex, str) or not face_hex.startswith("#"):
+            continue
+
+        # jaw：统一用肤色第三档。原本是十六进制的（手调过的）也重算，
+        # 因为它们几乎全是「随手取一个偏暗的肤色」，色相与脸未必同族。
+        h = 0
+        for ch in e["name"]:
+            h = (h * 131 + ord(ch)) & 0xFFFFFFFF
+        _, mid, dark = skin_triplet(face_hex)
+        # 只取「暗」的两档，绝不取 mid——mid 就是脸底色本身，取到它会
+        # 让下颌与脸明度差为 0，脸下半截塌成一块平板（实测出现过）。
+        #
+        # 压暗幅度要够大：8x8 脸上第 14 行会被嘴和描边的近黑像素占掉约 5 格，
+        # 取中位数时基本由第 15 行的下颌色决定。若只压 0.88~0.92（明度差
+        # 0.06），额头与下巴的中位数会双双落在同一个值上，体检报「脸部上下
+        # 无明度差」——实测 azure-robo-cat 等 6 张就是这样挂的。
+        # 0.72~0.80 能把明度差做到 0.13 以上，肉眼看得出下颌这条分界。
+        hd["jaw"] = (_darken(face_hex, 0.72), _darken(face_hex, 0.80))[h % 2]
+
+        # body.lower：用主色族压暗。主色优先取 chest（胸口板），退回 cloth。
+        main_hex = (_resolve_pal(pal, body.get("chest", ""))
+                    or _resolve_pal(pal, body.get("base", ""))
+                    or pal.get("cloth"))
+        if isinstance(main_hex, str) and main_hex.startswith("#"):
+            # 压暗两档；如果主色已经很暗，改成稍微提亮，避免整片糊成黑
+            if _lum(main_hex) < 0.22:
+                body["lower"] = _lighten(main_hex, 0.18)
+            else:
+                body["lower"] = _darken(main_hex, 0.78)
+
+
 # ---------------------------------------------------------------- 输出
 
 def main():
@@ -2025,6 +2318,29 @@ def main():
         ensure_jaw_contrast(c['recipe']['palette'], c['recipe']['head'])
         # 清理 body 里多余的键（legs 调用误传的 chest）
         c["recipe"]["legs"].pop("chest", None)
+
+    # 结构母题注入：让剪影真正分层，而不是 100 款共用同一个躯干模板。
+    apply_structure_motifs(C)
+
+    # 配色解耦：打破 accent==glow / side==lower / base==cloth 的固定搭配。
+    # 必须放在结构母题之后——母题选用的是调色板「槽位名」（accent/dark/trim），
+    # 先调色再选母题的话，槽位指向的实际颜色会跟着变，母题的视觉意图就走样了。
+    apply_palette_spread(C)
+
+    # 上一步动了 palette 里的实际色值（glow / base / body.lower），必须把
+    # 对比度自适应重跑一遍，否则刚校好的眼睛、下巴、明度下限可能被改坏。
+    # 这几个函数都是幂等的：已经合格的配方再跑一次不会被改动。
+    for c in C:
+        ensure_dark_floor(c['recipe']['palette'])
+        if c['recipe']['head']['eyeStyle'] != 'visor':
+            ensure_eye_contrast(c['name'], c['recipe']['palette'],
+                                c['recipe']['head'])
+        ensure_jaw_contrast(c['recipe']['palette'], c['recipe']['head'])
+
+    # 配色克制化：肤色分三档微差、身体下摆收进主色族。
+    # 必须放在 ensure_jaw_contrast 之后——它要覆盖掉「随手写的偏暗肤色」，
+    # 换成与脸同色族的第三档；放前面会被 ensure_jaw_contrast 再改一次。
+    apply_restrained_palette(C)
 
     # 名称唯一性 + 文件唯一性校验
     names = [c["name"] for c in C]

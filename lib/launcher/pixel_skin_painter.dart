@@ -333,6 +333,50 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r) {
     [16, 52, 16, 12], // 左腿
   ];
   _strokeSeams(b, spans, trim: r.color('trim'), threshold: 0.34);
+
+  // detailed 眼睛必须在描边之后重画。
+  //
+  // 原因：_strokeSeams 在头部整行 (0,8,32,8) 上按「水平相邻明度差 > 0.34」
+  // 描边。而 detailed 眼睛刻意用了四档明度（上睫毛深 / 眼睑高光 / 虹膜 /
+  // 瞳孔更深），每一处阶梯都超过 0.34，于是眼睛内部被描了三四道黑边，
+  // 整只眼碎成竖条。实测原始输出是「黑/高光/黑/虹膜/黑」的碎片。
+  //
+  // 这些阶梯是「眼睛内部的结构」，不是「材质交界」，本就不该被描边。
+  // 所以在这里按最终色重画一次，覆盖掉描边留下的黑格。
+  _repaintDetailedEyesAfterStroke(b, r);
+}
+
+/// 眼睛相对脸部要有明度落差，否则远看就是两个看不见的点。
+///
+/// 抽成独立函数是为了让「描边后重画 detailed 眼睛」也能拿到同一个值——
+/// 抽之前它是 _drawHead 的局部变量，重画时只能拿配方原始色，两处不一致。
+/// 判定依据必须是脸部的实际像素明度（b 里已经画好的脸），不能用配方色。
+ui.Color _adaptiveEyeColor(PixelBuffer b, ui.Color eye, bool rampMode) {
+  if (!rampMode) return eye;
+  final faceLum = _regionLum(b, 8, 8, 8, 3);
+  final eyeLum = _lumOf(eye);
+  if (faceLum >= 0 && (eyeLum - faceLum).abs() < 0.12) {
+    return faceLum > 0.45
+        ? PixelBuffer.darken(eye, 0.55)
+        : PixelBuffer.lighten(eye, 0.35);
+  }
+  return eye;
+}
+
+/// 描边之后重画 detailed 眼睛，抹掉描边在眼睛内部留下的黑格。
+///
+/// 为什么需要这一步：_strokeSeams 按「相邻明度差 > 0.34」描边，而 detailed
+/// 眼睛的四档明度（睫毛 / 眼睑高光 / 虹膜 / 瞳孔）每一档都超过阈值，
+/// 会被逐格描黑。那些阶梯是眼睛内部结构，不是材质交界。
+///
+/// 这里用与 _drawEyes 完全相同的绘制序列重画一遍，确保像素一致；
+/// 脸底色取自 b 中已画好的区域，眼睛色走 _adaptiveEyeColor 保持同步。
+void _repaintDetailedEyesAfterStroke(PixelBuffer b, SkinRecipe r) {
+  if (r.head.eyeStyle != 'detailed') return;
+  if (r.shading != 'ramp') return;
+  final eye = _adaptiveEyeColor(b, r.color(r.head.eye) ?? const ui.Color(0xFF141418), true);
+  final trim = r.color('trim') ?? const ui.Color(0xFF141418);
+  _drawEyes(b, 'detailed', eye, trim);
 }
 
 /// 在给定的矩形区间 [x, y, w, h] 内描材质交界暗边。
@@ -896,16 +940,7 @@ void _drawHead(
   // 脸偏亮就把眼睛压深，脸偏暗就把眼睛提亮。
   //
   // 只对 ramp 配方生效：flat 配方必须保持历史像素输出完全不变。
-  var eyeColor = eye;
-  if (rampMode) {
-    final faceLum = _regionLum(b, 8, 8, 8, 3);
-    final eyeLum = _lumOf(eye);
-    if (faceLum >= 0 && (eyeLum - faceLum).abs() < 0.12) {
-      eyeColor = faceLum > 0.45
-          ? PixelBuffer.darken(eye, 0.55)
-          : PixelBuffer.lighten(eye, 0.35);
-    }
-  }
+  final eyeColor = _adaptiveEyeColor(b, eye, rampMode);
 
   _drawEyes(b, r.head.eyeStyle, eyeColor, trim);
 
@@ -923,6 +958,11 @@ void _drawHead(
       for (final ex0 in [1, 5]) {
         b.fill(8 + ex0, 11, 2, 2, eyeColor);
       }
+    } else if (style == 'detailed') {
+      // 不要在这里重复实现一遍绘制序列——早期版本就是这么写，结果主实现
+      // 改了明度算法、这里没跟着改，两边像素不一致，发冠角色的眼睛和
+      // 普通角色的眼睛长得不一样。直接复用 _drawEyes，天然同步。
+      _drawEyes(b, 'detailed', eyeColor, trim);
     }
     // 眉毛同理：它在第 10 行，也会被发冠盖掉外侧一列。
     // 这里必须用 _browColorFor 而不是 r.color(h.brow)——后者是原始色，
@@ -1097,6 +1137,55 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim) {  if (
     for (final ex0 in [1, 5]) {
       b.fill(8 + ex0, 11, 2, 1, eye);
       b.fill(8 + ex0, 10, 2, 1, trim);
+    }
+    return;
+  }
+  if (style == 'detailed') {
+    // 四行结构眼（插画感），参考真实皮肤的成熟画法：
+    //
+    //   row10  上睫毛/眉压线   —— 深色，托住整只眼
+    //   row11  眼睑高光/眼白   —— 提亮，做出球面感
+    //   row12  虹膜            —— 眼睛主色
+    //   row13  瞳孔 + 反光点   —— 最深，再点缀一个亮像素当高光
+    //
+    // 关键约束：所有「内部结构」必须留在同一个明度族里，靠 ±0.15 的微差
+    // 分层，绝不能一路压到近黑。早期版本用 darken(eye, 0.62/0.80) 一路压，
+    // 结果眼睛主体（本身常是深色）被压成 0.06 的纯黑，四行读出来是
+    // "黑/高光/黑/黑"——比原来的 2x2 方块更碎。正确做法是在眼睛色的
+    // 明度附近做小幅偏移。
+    final eyeL = _lumOf(eye);
+    // 暗侧偏移：最多把明度压到 eyeL 的 70%，且不低于 0.10，避免糊成纯黑
+    ui.Color shade(double toL) {
+      final t = (toL < 0.10 ? 0.10 : toL);
+      return t < eyeL
+          ? PixelBuffer.darken(eye, (t / (eyeL <= 0 ? 1 : eyeL)).clamp(0.30, 1.0))
+          : PixelBuffer.lighten(eye, ((t - eyeL) / (1 - eyeL)).clamp(0.0, 1.0));
+    }
+
+    final lashes = shade(eyeL * 0.55);          // 上睫毛：明显压暗但不死黑
+    final irisDark = shade(eyeL * 0.78);        // 虹膜内圈：只深一点
+    final lidLight = PixelBuffer.lighten(eye, 0.45); // 眼睑高光
+    final glint = PixelBuffer.lighten(eye, 0.75);    // 反光点
+    final lowerLid = shade(eyeL * 0.86);        // 下眼睑：极轻
+
+    for (final ex0 in [1, 5]) {
+      final x0 = 8 + ex0;
+      final inner = ex0 == 1; // 靠鼻梁的那只眼，反光点位置镜像
+      final outer = inner ? x0 + 1 : x0;
+      final near = inner ? x0 : x0 + 1;
+      // 上睫毛线：整条 2px 宽，压住眼睛上沿
+      b.fill(x0, 10, 2, 1, lashes);
+      // 眼睑：外格亮、内格虹膜色，做出球面
+      b.set(outer, 11, lidLight);
+      b.set(near, 11, eye);
+      // 虹膜主体：整行眼睛色
+      b.fill(x0, 12, 2, 1, eye);
+      // 瞳孔：内侧一格只深一点，保留虹膜边缘
+      b.set(near, 12, irisDark);
+      // 反光点：最外侧一格提亮，这是「眼睛有神」的关键
+      b.set(outer, 11, glint);
+      // 下眼睑：极轻压一档，收住眼球下沿
+      b.fill(x0, 13, 2, 1, lowerLid);
     }
     return;
   }

@@ -13,7 +13,7 @@
         "accent": "#F5C518",
         "accent2": "#2B5FA8",
         "eye": "#1A1410",
-        "glow": "#F5C518",
+        "glow": "#F8D967",
         "trim": "#211812",
         "skin": "#F2C08A",
         "hair": "#625C58",
@@ -26,7 +26,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "eye",
-        "jaw": "#AE8A63",
+        "jaw": "#C29A6E",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "grin",
@@ -41,14 +41,14 @@
         "side": "#8A3208",
         "inner": "none",
         "emblem": "accent2",
-        "lower": "#8A3208",
+        "lower": "#BF9A13",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#8A3208",
         "wrist": "#F5C518",
         "lower": "#8A3208",
@@ -63,9 +63,9 @@
         "boot": "#5A2006",
         "trunks": "#2B5FA8",
         "belt": "#F5C518",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#1F1610",
@@ -116,7 +116,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "eye",
-        "jaw": "#AD8D6F",
+        "jaw": "#C09D7B",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -131,10 +131,10 @@
         "side": "#16305E",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#16305E",
+        "lower": "#BD8B28",
         "pattern": "stripeV",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -144,7 +144,7 @@
         "lower": "#16305E",
         "pattern": "stripeV",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "legs": {
         "base": "cloth",
@@ -155,7 +155,7 @@
         "belt": "#F2B233",
         "pattern": "stripeV",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#F2B233",
@@ -206,7 +206,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "eye",
-        "jaw": "#AD9073",
+        "jaw": "#C0A080",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -221,10 +221,10 @@
         "side": "#122A1C",
         "inner": "none",
         "emblem": "none",
-        "lower": "#122A1C",
+        "lower": "#A8B5A2",
         "pattern": "checker",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -234,7 +234,7 @@
         "lower": "#122A1C",
         "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "legs": {
         "base": "cloth",
@@ -245,7 +245,7 @@
         "belt": "#C8A24A",
         "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#1C1610",
@@ -277,13 +277,13 @@
     "recipe": {
       "name": "Emberleaf Breather",
       "palette": {
-        "base": "#1C3A2A",
+        "base": "#173022",
         "dark": "#545D58",
         "light": "#E8DCC0",
         "accent": "#E8892E",
         "accent2": "#7A2E2E",
         "eye": "#120E08",
-        "glow": "#E8892E",
+        "glow": "#EC9E54",
         "trim": "#0A0E0A",
         "skin": "#F2C49C",
         "hair": "#6A5F59",
@@ -309,22 +309,22 @@
         "base": "cloth",
         "chest": "#0A1810",
         "side": "#0A1810",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#0A1810",
+        "lower": "#36423B",
         "pattern": "checker",
         "patternColor": "accent2",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#0A1810",
         "wrist": "#E8DCC0",
         "lower": "#0A1810",
         "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -335,7 +335,7 @@
         "belt": "#E8DCC0",
         "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "outer": {
         "hat": "#2A1A12",
@@ -373,7 +373,7 @@
         "accent": "#9FE0F0",
         "accent2": "#D98FB0",
         "eye": "#0E2028",
-        "glow": "#9FE0F0",
+        "glow": "#B0E6F3",
         "trim": "#102028",
         "skin": "#F4CDA8",
         "hair": "#636E75",
@@ -384,7 +384,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "eye",
         "jaw": "#B09479",
         "brow": "hair",
@@ -399,9 +399,9 @@
         "base": "cloth",
         "chest": "#EAF6FF",
         "side": "#123A52",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#123A52",
+        "lower": "#B7C0C7",
         "pattern": "stripeV",
         "patternColor": "accent",
         "patternScale": 2
@@ -412,13 +412,13 @@
         "side": "#123A52",
         "wrist": "#9FE0F0",
         "lower": "#123A52",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#123A52",
         "boot": "#102028",
         "trunks": "none",
@@ -463,7 +463,7 @@
         "accent": "#F5D547",
         "accent2": "#3A2A5A",
         "eye": "#7F753F",
-        "glow": "#F5D547",
+        "glow": "#F7DD68",
         "trim": "#120E08",
         "skin": "#F0C8A0",
         "hair": "#F5D547",
@@ -489,9 +489,9 @@
         "base": "cloth",
         "chest": "#4A3208",
         "side": "#4A3208",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#4A3208",
+        "lower": "#6B5734",
         "pattern": "stripeH",
         "patternColor": "accent",
         "patternScale": 2
@@ -502,20 +502,20 @@
         "side": "#4A3208",
         "wrist": "#F5D547",
         "lower": "#4A3208",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#4A3208",
         "boot": "#120E08",
         "trunks": "none",
         "belt": "#F5D547",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "outer": {
         "hat": "#F5D547",
@@ -547,13 +547,13 @@
     "recipe": {
       "name": "Reaper Emissary",
       "palette": {
-        "base": "#1A1A22",
+        "base": "#15151C",
         "dark": "#525255",
         "light": "#E8E2D8",
         "accent": "#E8601C",
         "accent2": "#C8C0B0",
         "eye": "#120C08",
-        "glow": "#E8601C",
+        "glow": "#EC7D45",
         "trim": "#08080C",
         "skin": "#F0C8A8",
         "hair": "#E8601C",
@@ -579,9 +579,9 @@
         "base": "cloth",
         "chest": "#08080C",
         "side": "#08080C",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#08080C",
+        "lower": "#343438",
         "pattern": "hem",
         "patternColor": "trim",
         "patternScale": 2
@@ -592,13 +592,13 @@
         "side": "#08080C",
         "wrist": "#E8E2D8",
         "lower": "#08080C",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#08080C",
         "boot": "#08080C",
         "trunks": "#08080C",
@@ -643,7 +643,7 @@
         "accent": "#E8C25A",
         "accent2": "#2E6FA8",
         "eye": "#12100C",
-        "glow": "#E8C25A",
+        "glow": "#F0D792",
         "trim": "#2A1A08",
         "skin": "#EFC49B",
         "hair": "#595855",
@@ -656,7 +656,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "eye",
-        "jaw": "#AC8D70",
+        "jaw": "#BF9D7C",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "grin",
@@ -671,14 +671,14 @@
         "side": "#5A1210",
         "inner": "none",
         "emblem": "none",
-        "lower": "#2E6FA8",
-        "pattern": "none",
+        "lower": "#BA9979",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#5A1210",
         "wrist": "#EFC49B",
         "lower": "#EFC49B",
@@ -693,9 +693,9 @@
         "boot": "#2A1A08",
         "trunks": "#2E6FA8",
         "belt": "#E8C25A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#E8C25A",
@@ -746,7 +746,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "eye",
-        "jaw": "#A7876B",
+        "jaw": "#BA9676",
         "brow": "#0E2A18",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -761,10 +761,10 @@
         "side": "#0E2A18",
         "inner": "none",
         "emblem": "none",
-        "lower": "#1E2A22",
+        "lower": "#B5B5AF",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -783,9 +783,9 @@
         "boot": "#0E1A12",
         "trunks": "#1E2A22",
         "belt": "#2E7A4A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#2E7A4A",
@@ -823,7 +823,7 @@
         "accent": "#B87AF0",
         "accent2": "#8A2E5A",
         "eye": "#8A63B0",
-        "glow": "#B87AF0",
+        "glow": "#D0A7F5",
         "trim": "#120A18",
         "skin": "#E8C8B0",
         "hair": "#5F5863",
@@ -836,7 +836,7 @@
         "foreheadGem": "accent2",
         "eyeStyle": "oval",
         "eye": "#C08AF5",
-        "jaw": "#A7907F",
+        "jaw": "#BAA08D",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -851,7 +851,7 @@
         "side": "#22103A",
         "inner": "none",
         "emblem": "none",
-        "lower": "#22103A",
+        "lower": "#AFA8BB",
         "pattern": "diamond",
         "patternColor": "accent",
         "patternScale": 2
@@ -864,7 +864,7 @@
         "lower": "#22103A",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -875,7 +875,7 @@
         "belt": "#B87AF0",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "outer": {
         "hat": "#1A1020",
@@ -913,7 +913,7 @@
         "accent": "#E88AB0",
         "accent2": "#7AB8E0",
         "eye": "#41A1AD",
-        "glow": "#E88AB0",
+        "glow": "#F0B2CB",
         "trim": "#3A2E38",
         "skin": "#F4D8C8",
         "hair": "#E88AB0",
@@ -926,7 +926,7 @@
         "foreheadGem": "accent",
         "eyeStyle": "oval",
         "eye": "#5AE0F0",
-        "jaw": "#B09C90",
+        "jaw": "#C3ADA0",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "smile",
@@ -941,14 +941,14 @@
         "side": "#7A6A78",
         "inner": "none",
         "emblem": "none",
-        "lower": "#7A6A78",
+        "lower": "#C7C7C7",
         "pattern": "stripeH",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#7A6A78",
         "wrist": "#E88AB0",
         "lower": "#7A6A78",
@@ -963,9 +963,9 @@
         "boot": "#3A2E38",
         "trunks": "none",
         "belt": "#E88AB0",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#E88AB0",
@@ -1003,7 +1003,7 @@
         "accent": "#F5D547",
         "accent2": "#8AB0E0",
         "eye": "#4C90A7",
-        "glow": "#F5D547",
+        "glow": "#F7DD68",
         "trim": "#4A4238",
         "skin": "#F4D4B8",
         "hair": "#E8D8A0",
@@ -1029,22 +1029,22 @@
         "base": "cloth",
         "chest": "#FFFFFF",
         "side": "#8A8068",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#8A8068",
+        "lower": "#C7C7C7",
         "pattern": "stripeV",
         "patternColor": "accent",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#8A8068",
         "wrist": "#F5D547",
         "lower": "#8A8068",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -1093,7 +1093,7 @@
         "accent": "#C84A2E",
         "accent2": "#5A2A6A",
         "eye": "#AD454C",
-        "glow": "#C84A2E",
+        "glow": "#DB8875",
         "trim": "#0A0408",
         "skin": "#D8A890",
         "hair": "#5F5458",
@@ -1106,7 +1106,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#F0606A",
-        "jaw": "#9C7968",
+        "jaw": "#AD8673",
         "brow": "#1A0A10",
         "mouth": "trim",
         "mouthStyle": "fang",
@@ -1121,14 +1121,14 @@
         "side": "#2A060E",
         "inner": "none",
         "emblem": "none",
-        "lower": "#2A060E",
+        "lower": "#503339",
         "pattern": "diamond",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#2A060E",
         "wrist": "#C84A2E",
         "lower": "#2A060E",
@@ -1145,7 +1145,7 @@
         "belt": "#C84A2E",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#1A0A10",
@@ -1183,7 +1183,7 @@
         "accent": "#8AE05A",
         "accent2": "#E84A2E",
         "eye": "#8AE05A",
-        "glow": "#8AE05A",
+        "glow": "#9FE678",
         "trim": "#1A1020",
         "skin": "#E8C8B8",
         "hair": "#4A3A58",
@@ -1196,7 +1196,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#8AE05A",
-        "jaw": "skin",
+        "jaw": "#A79084",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -1209,9 +1209,9 @@
         "base": "cloth",
         "chest": "#D8D0E8",
         "side": "#2A1A38",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent2",
-        "lower": "#2A1A38",
+        "lower": "#A8A2B5",
         "pattern": "stripeH",
         "patternColor": "accent",
         "patternScale": 2
@@ -1222,13 +1222,13 @@
         "side": "#2A1A38",
         "wrist": "#8AE05A",
         "lower": "#2A1A38",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#2A1A38",
         "boot": "#1A1020",
         "trunks": "none",
@@ -1286,7 +1286,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "eye",
-        "jaw": "#AE947F",
+        "jaw": "#C2A48D",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -1301,10 +1301,10 @@
         "side": "#101018",
         "inner": "none",
         "emblem": "none",
-        "lower": "#2A2A38",
+        "lower": "#B5B2BB",
         "pattern": "checker",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -1325,7 +1325,7 @@
         "belt": "#E84A5A",
         "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#3A2A28",
@@ -1357,7 +1357,7 @@
     "recipe": {
       "name": "Cursed Sealbearer",
       "palette": {
-        "base": "#1E2438",
+        "base": "#191E2E",
         "dark": "#52555D",
         "light": "#D8DCE8",
         "accent": "#5AA0E0",
@@ -1389,16 +1389,16 @@
         "base": "cloth",
         "chest": "#080C18",
         "side": "#080C18",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#080C18",
+        "lower": "#343842",
         "pattern": "hem",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#080C18",
         "wrist": "#D8DCE8",
         "lower": "#080C18",
@@ -1408,7 +1408,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#080C18",
         "boot": "#080810",
         "trunks": "none",
@@ -1464,7 +1464,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "accent",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "eye",
         "jaw": "#B09987",
         "brow": "hair",
@@ -1479,16 +1479,16 @@
         "base": "cloth",
         "chest": "#FFFFFF",
         "side": "#8A7A68",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#D8342E",
+        "lower": "#C7C7C7",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#8A7A68",
         "wrist": "#F5D547",
         "lower": "#8A7A68",
@@ -1498,7 +1498,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#8A7A68",
         "boot": "#3A2E28",
         "trunks": "none",
@@ -1556,7 +1556,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "eye",
-        "jaw": "#B09E90",
+        "jaw": "#C3B0A0",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -1571,10 +1571,10 @@
         "side": "#2A0A22",
         "inner": "none",
         "emblem": "none",
-        "lower": "#2A0A22",
+        "lower": "#BBA8B5",
         "pattern": "stripeH",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -1584,7 +1584,7 @@
         "lower": "#2A0A22",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "legs": {
         "base": "cloth",
@@ -1593,9 +1593,9 @@
         "boot": "#1A0812",
         "trunks": "none",
         "belt": "#F05A9A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#1A0812",
@@ -1633,7 +1633,7 @@
         "accent": "#F0A03A",
         "accent2": "#D8342E",
         "eye": "#12100C",
-        "glow": "#F0A03A",
+        "glow": "#F5C07D",
         "trim": "#1A2430",
         "skin": "#EFC49B",
         "hair": "#595855",
@@ -1646,7 +1646,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "eye",
-        "jaw": "#AC8D70",
+        "jaw": "#BF9D7C",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -1661,7 +1661,7 @@
         "side": "#122A44",
         "inner": "none",
         "emblem": "none",
-        "lower": "#122A44",
+        "lower": "#B5BABF",
         "pattern": "stripeH",
         "patternColor": "accent2",
         "patternScale": 2
@@ -1736,7 +1736,7 @@
         "foreheadGem": "accent",
         "eyeStyle": "oval",
         "eye": "#7AD0E8",
-        "jaw": "#B39E90",
+        "jaw": "#C6B0A0",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "smile",
@@ -1751,10 +1751,10 @@
         "side": "#8A2A50",
         "inner": "none",
         "emblem": "none",
-        "lower": "#E87AA8",
+        "lower": "#C7C7C7",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -1773,9 +1773,9 @@
         "boot": "#3A2030",
         "trunks": "none",
         "belt": "#F5D547",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#E87AA8",
@@ -1826,7 +1826,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#5AE0F0",
-        "jaw": "skin",
+        "jaw": "#C0A086",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -1841,10 +1841,10 @@
         "side": "#4A0A14",
         "inner": "none",
         "emblem": "none",
-        "lower": "#4A0A14",
+        "lower": "#BBBBBB",
         "pattern": "stripeH",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -1863,9 +1863,9 @@
         "boot": "#12101A",
         "trunks": "none",
         "belt": "#F5D547",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#3A6AB8",
@@ -1903,7 +1903,7 @@
         "accent": "#8A6A3A",
         "accent2": "#C84A3A",
         "eye": "#4CA141",
-        "glow": "#8A6A3A",
+        "glow": "#9F855D",
         "trim": "#1A1E12",
         "skin": "#E0B890",
         "hair": "#756A5D",
@@ -1914,7 +1914,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#6AE05A",
         "jaw": "#A18468",
         "brow": "hair",
@@ -1929,9 +1929,9 @@
         "base": "cloth",
         "chest": "#D8DCC0",
         "side": "#2A3018",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#2A3018",
+        "lower": "#A8AC96",
         "pattern": "stripeV",
         "patternColor": "accent2",
         "patternScale": 2
@@ -1942,13 +1942,13 @@
         "side": "#2A3018",
         "wrist": "#8A6A3A",
         "lower": "#2A3018",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#2A3018",
         "boot": "#1A1E12",
         "trunks": "none",
@@ -2006,7 +2006,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#8AD8F0",
-        "jaw": "#AE967F",
+        "jaw": "#C2A68D",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -2021,10 +2021,10 @@
         "side": "#12283A",
         "inner": "none",
         "emblem": "none",
-        "lower": "#12283A",
+        "lower": "#ACB5BB",
         "pattern": "diamond",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -2043,9 +2043,9 @@
         "boot": "#101820",
         "trunks": "none",
         "belt": "#F5D547",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#203A4A",
@@ -2096,7 +2096,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#F04A5A",
-        "jaw": "#A78A7F",
+        "jaw": "#BA9A8D",
         "brow": "#100408",
         "mouth": "trim",
         "mouthStyle": "fang",
@@ -2111,10 +2111,10 @@
         "side": "#20040A",
         "inner": "none",
         "emblem": "none",
-        "lower": "#20040A",
+        "lower": "#B5A8A2",
         "pattern": "diamond",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -2133,9 +2133,9 @@
         "boot": "#0A0206",
         "trunks": "none",
         "belt": "#C8A04A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#100408",
@@ -2186,7 +2186,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#E8C84A",
-        "jaw": "#90735C",
+        "jaw": "#A08066",
         "brow": "#3A2E22",
         "mouth": "trim",
         "mouthStyle": "fang",
@@ -2201,10 +2201,10 @@
         "side": "#241C14",
         "inner": "none",
         "emblem": "none",
-        "lower": "#241C14",
+        "lower": "#A89C89",
         "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -2214,7 +2214,7 @@
         "lower": "#241C14",
         "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "legs": {
         "base": "cloth",
@@ -2225,7 +2225,7 @@
         "belt": "#C84A2E",
         "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#3A2E22",
@@ -2276,7 +2276,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "eye",
-        "jaw": "#B39C8A",
+        "jaw": "#C6AD9A",
         "brow": "#1A0A08",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -2291,10 +2291,10 @@
         "side": "#5A0A10",
         "inner": "none",
         "emblem": "none",
-        "lower": "#D8342E",
+        "lower": "#C7C7C7",
         "pattern": "stripeH",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -2304,7 +2304,7 @@
         "lower": "#FFFFFF",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "legs": {
         "base": "cloth",
@@ -2313,9 +2313,9 @@
         "boot": "#5A0A10",
         "trunks": "none",
         "belt": "#F5D547",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#1A0A08",
@@ -2353,7 +2353,7 @@
         "accent": "#5AE0D8",
         "accent2": "#F0A03A",
         "eye": "#5AE0D8",
-        "glow": "#5AE0D8",
+        "glow": "#92EBE5",
         "trim": "#2A3640",
         "skin": "#DCE8F0",
         "hair": "#DCE8F0",
@@ -2366,7 +2366,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#5AE0D8",
-        "jaw": "#C8D8E4",
+        "jaw": "#CCCCCC",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -2381,14 +2381,14 @@
         "side": "#6A7A8A",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#C8D8E4",
+        "lower": "#C7C7C7",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#6A7A8A",
         "wrist": "#5AE0D8",
         "lower": "#C8D8E4",
@@ -2403,9 +2403,9 @@
         "boot": "#2A3640",
         "trunks": "none",
         "belt": "#5AE0D8",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#DCE8F0",
@@ -2456,7 +2456,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "eye",
-        "jaw": "#AD9073",
+        "jaw": "#C0A080",
         "brow": "#2A2218",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -2471,10 +2471,10 @@
         "side": "#2A2218",
         "inner": "none",
         "emblem": "none",
-        "lower": "#2A2218",
+        "lower": "#AFA89C",
         "pattern": "plaid",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -2484,7 +2484,7 @@
         "lower": "#2A2218",
         "pattern": "plaid",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "legs": {
         "base": "cloth",
@@ -2495,7 +2495,7 @@
         "belt": "#2A2218",
         "pattern": "plaid",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#2A2218",
@@ -2527,13 +2527,13 @@
     "recipe": {
       "name": "Petal Medic",
       "palette": {
-        "base": "#E88AA8",
+        "base": "#BE718A",
         "dark": "#8A2A4A",
         "light": "#FFFFFF",
         "accent": "#7AC84A",
         "accent2": "#F5D547",
         "eye": "#3A2A2A",
-        "glow": "#7AC84A",
+        "glow": "#92D26B",
         "trim": "#2A1018",
         "skin": "#F8D8C0",
         "hair": "#E88AA8",
@@ -2559,22 +2559,22 @@
         "base": "cloth",
         "chest": "#FFFFFF",
         "side": "#8A2A4A",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#8A2A4A",
+        "lower": "#C7C7C7",
         "pattern": "hem",
         "patternColor": "accent2",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#8A2A4A",
         "wrist": "#FFFFFF",
         "lower": "#8A2A4A",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -2617,7 +2617,7 @@
     "recipe": {
       "name": "Twin Seal Bearer",
       "palette": {
-        "base": "#3A3A48",
+        "base": "#30303B",
         "dark": "#59595D",
         "light": "#E8E8F0",
         "accent": "#C84A2E",
@@ -2634,7 +2634,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#F0C84A",
         "jaw": "#A7907F",
         "brow": "hair",
@@ -2649,16 +2649,16 @@
         "base": "cloth",
         "chest": "#121218",
         "side": "#121218",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#121218",
+        "lower": "#3D3D42",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#121218",
         "wrist": "#E8E8F0",
         "lower": "#121218",
@@ -2668,7 +2668,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#121218",
         "boot": "#0A0A0E",
         "trunks": "none",
@@ -2713,7 +2713,7 @@
         "accent": "#C8A028",
         "accent2": "#3A5A8A",
         "eye": "#12141A",
-        "glow": "#C8A028",
+        "glow": "#DBC071",
         "trim": "#0A0C12",
         "skin": "#E8C8B0",
         "hair": "#595A5F",
@@ -2726,7 +2726,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#E8E8F0",
-        "jaw": "skin",
+        "jaw": "#BAA08D",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -2741,7 +2741,7 @@
         "side": "#0E1018",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#0E1018",
+        "lower": "#393B42",
         "pattern": "none",
         "patternColor": "accent2",
         "patternScale": 2
@@ -2816,7 +2816,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#F0F0F0",
-        "jaw": "skin",
+        "jaw": "#C0A086",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -2831,10 +2831,10 @@
         "side": "#4A0A14",
         "inner": "none",
         "emblem": "accent2",
-        "lower": "#2A4A8A",
+        "lower": "#213A6C",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -2853,9 +2853,9 @@
         "boot": "#2A0A0E",
         "trunks": "none",
         "belt": "#C82A3A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#8A1A24",
@@ -2893,7 +2893,7 @@
         "accent": "#E8B830",
         "accent2": "#5AE0F0",
         "eye": "#5AE0F0",
-        "glow": "#E8B830",
+        "glow": "#ECC555",
         "trim": "#1A1010",
         "skin": "#E8C8B0",
         "hair": "#755F5D",
@@ -2906,7 +2906,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#5AE0F0",
-        "jaw": "skin",
+        "jaw": "#A7907F",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -2919,9 +2919,9 @@
         "base": "cloth",
         "chest": "#E8B830",
         "side": "#4A0808",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#C82A2A",
+        "lower": "#B59025",
         "pattern": "stripeH",
         "patternColor": "accent",
         "patternScale": 2
@@ -2932,13 +2932,13 @@
         "side": "#4A0808",
         "wrist": "#E8B830",
         "lower": "#C82A2A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#C82A2A",
         "boot": "#1A1010",
         "trunks": "none",
@@ -2983,7 +2983,7 @@
         "accent": "#C82A3A",
         "accent2": "#E8C84A",
         "eye": "#1A2430",
-        "glow": "#C82A3A",
+        "glow": "#DB727D",
         "trim": "#141820",
         "skin": "#F0C8A8",
         "hair": "#E8C84A",
@@ -2996,7 +2996,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "eye",
-        "jaw": "#AD9079",
+        "jaw": "#C0A086",
         "brow": "#E8C84A",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -3011,7 +3011,7 @@
         "side": "#0A1A3A",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#0A1A3A",
+        "lower": "#BBBBBB",
         "pattern": "stripeH",
         "patternColor": "accent2",
         "patternScale": 2
@@ -3073,7 +3073,7 @@
         "accent": "#C82A3A",
         "accent2": "#2A5AA8",
         "eye": "#41A1AD",
-        "glow": "#C82A3A",
+        "glow": "#DB727D",
         "trim": "#1A1A22",
         "skin": "#F0C8A8",
         "hair": "#C8A040",
@@ -3086,7 +3086,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "eye",
-        "jaw": "#AD9079",
+        "jaw": "#C0A086",
         "brow": "#C8A040",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -3101,14 +3101,14 @@
         "side": "#2A2A34",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#2A2A34",
+        "lower": "#B5B5BB",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#2A2A34",
         "wrist": "#C82A3A",
         "lower": "#2A2A34",
@@ -3123,9 +3123,9 @@
         "boot": "#1A1A22",
         "trunks": "none",
         "belt": "#C82A3A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#C8A040",
@@ -3176,7 +3176,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#E8F0C8",
-        "jaw": "#416F35",
+        "jaw": "#487B3B",
         "brow": "#1A2A14",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -3191,10 +3191,10 @@
         "side": "#1A3A14",
         "inner": "none",
         "emblem": "none",
-        "lower": "#5A2A7A",
-        "pattern": "none",
+        "lower": "#46215F",
+        "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "skin",
@@ -3213,9 +3213,9 @@
         "boot": "#141A10",
         "trunks": "none",
         "belt": "#C8A028",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#1A2A14",
@@ -3253,7 +3253,7 @@
         "accent": "#7A4AC8",
         "accent2": "#C8A028",
         "eye": "#C8A028",
-        "glow": "#7A4AC8",
+        "glow": "#926BD2",
         "trim": "#0A0A10",
         "skin": "#8A6A4A",
         "hair": "#545458",
@@ -3266,7 +3266,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#C8A028",
-        "jaw": "skin",
+        "jaw": "#634C35",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -3279,22 +3279,22 @@
         "base": "cloth",
         "chest": "#08080E",
         "side": "#08080E",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#08080E",
+        "lower": "#343439",
         "pattern": "stripeV",
         "patternColor": "accent",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#08080E",
         "wrist": "#C8C8D8",
         "lower": "#08080E",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -3343,7 +3343,7 @@
         "accent": "#C82A3A",
         "accent2": "#E8C84A",
         "eye": "#639CAD",
-        "glow": "#C82A3A",
+        "glow": "#DB727D",
         "trim": "#12182A",
         "skin": "#F0C8A8",
         "hair": "#5F6374",
@@ -3356,7 +3356,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#8AD8F0",
-        "jaw": "#AD9079",
+        "jaw": "#C0A086",
         "brow": "#1A2038",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -3371,7 +3371,7 @@
         "side": "#0A1230",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#0A1230",
+        "lower": "#ACAFBB",
         "pattern": "diamond",
         "patternColor": "accent2",
         "patternScale": 2
@@ -3446,7 +3446,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#5AE0F0",
-        "jaw": "skin",
+        "jaw": "#BAA08D",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -3461,10 +3461,10 @@
         "side": "#2A0808",
         "inner": "none",
         "emblem": "accent2",
-        "lower": "#2A0808",
+        "lower": "#A8A8AF",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -3483,9 +3483,9 @@
         "boot": "#12101A",
         "trunks": "none",
         "belt": "#C8C8D8",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#1A1010",
@@ -3523,7 +3523,7 @@
         "accent": "#C82A3A",
         "accent2": "#8A8A98",
         "eye": "#41A1AD",
-        "glow": "#C82A3A",
+        "glow": "#D2505D",
         "trim": "#2A1E08",
         "skin": "#F4D0B0",
         "hair": "#C8A028",
@@ -3549,22 +3549,22 @@
         "base": "cloth",
         "chest": "#FFF0C8",
         "side": "#4A3208",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent2",
-        "lower": "#4A3208",
+        "lower": "#C7BB9C",
         "pattern": "diamond",
         "patternColor": "accent2",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#4A3208",
         "wrist": "#C82A3A",
         "lower": "#4A3208",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -3607,7 +3607,7 @@
     "recipe": {
       "name": "Krypton Exile",
       "palette": {
-        "base": "#2A4AA8",
+        "base": "#223D8A",
         "dark": "#545F7F",
         "light": "#E8F0FF",
         "accent": "#C82A3A",
@@ -3624,7 +3624,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "eye",
         "jaw": "#AD9079",
         "brow": "hair",
@@ -3639,16 +3639,16 @@
         "base": "cloth",
         "chest": "#E8F0FF",
         "side": "#0A1A48",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#0A1A48",
+        "lower": "#B5BBC7",
         "pattern": "stripeV",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#0A1A48",
         "wrist": "#E8F0FF",
         "lower": "#0A1A48",
@@ -3658,7 +3658,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#0A1A48",
         "boot": "#12182A",
         "trunks": "none",
@@ -3703,7 +3703,7 @@
         "accent": "#C8C8C8",
         "accent2": "#5AE0A0",
         "eye": "#5AE0A0",
-        "glow": "#C8C8C8",
+        "glow": "#D2D2D2",
         "trim": "#0A1A10",
         "skin": "#E8C8B0",
         "hair": "#6A5F5D",
@@ -3716,7 +3716,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#5AE0A0",
-        "jaw": "skin",
+        "jaw": "#A7907F",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -3729,22 +3729,22 @@
         "base": "cloth",
         "chest": "#0A2A14",
         "side": "#0A2A14",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent2",
-        "lower": "#0A2A14",
+        "lower": "#36503E",
         "pattern": "stripeH",
         "patternColor": "accent",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#0A2A14",
         "wrist": "#C8C8C8",
         "lower": "#0A2A14",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -3793,7 +3793,7 @@
         "accent": "#E8C82A",
         "accent2": "#C8C8D8",
         "eye": "#E8C82A",
-        "glow": "#E8C82A",
+        "glow": "#F0DB72",
         "trim": "#1A0A08",
         "skin": "#F0C8A8",
         "hair": "#C82A1A",
@@ -3806,7 +3806,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#E8C82A",
-        "jaw": "skin",
+        "jaw": "#C0A086",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -3821,14 +3821,14 @@
         "side": "#3A0806",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#3A0806",
+        "lower": "#B59C21",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#3A0806",
         "wrist": "#E8C82A",
         "lower": "#3A0806",
@@ -3843,9 +3843,9 @@
         "boot": "#1A0A08",
         "trunks": "none",
         "belt": "#E8C82A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#C82A1A",
@@ -3883,7 +3883,7 @@
         "accent": "#2A8A6A",
         "accent2": "#C8C8D8",
         "eye": "#377468",
-        "glow": "#2A8A6A",
+        "glow": "#72B29D",
         "trim": "#1A1408",
         "skin": "#D8A888",
         "hair": "#C8A028",
@@ -3896,7 +3896,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#6AE0C8",
-        "jaw": "#9C7962",
+        "jaw": "#AD866D",
         "brow": "#4A3208",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -3911,7 +3911,7 @@
         "side": "#4A3208",
         "inner": "none",
         "emblem": "accent2",
-        "lower": "#2A8A6A",
+        "lower": "#BBB590",
         "pattern": "diamond",
         "patternColor": "accent2",
         "patternScale": 2
@@ -3924,7 +3924,7 @@
         "lower": "#2A8A6A",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -3935,7 +3935,7 @@
         "belt": "#C8A028",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "outer": {
         "hat": "#C8A028",
@@ -3973,7 +3973,7 @@
         "accent": "#C82A3A",
         "accent2": "#E8C84A",
         "eye": "#E85AA0",
-        "glow": "#C82A3A",
+        "glow": "#DB727D",
         "trim": "#1A0810",
         "skin": "#F4D0B8",
         "hair": "#8A2A5A",
@@ -3986,7 +3986,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#E85AA0",
-        "jaw": "#B09684",
+        "jaw": "#C3A693",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -4001,7 +4001,7 @@
         "side": "#2A0A1A",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#2A0A1A",
+        "lower": "#BBA8B5",
         "pattern": "stripeV",
         "patternColor": "accent2",
         "patternScale": 2
@@ -4063,7 +4063,7 @@
         "accent": "#C8F0FF",
         "accent2": "#2A4A8A",
         "eye": "#C8F0FF",
-        "glow": "#C8F0FF",
+        "glow": "#D2F3FF",
         "trim": "#12242E",
         "skin": "#E8D0C0",
         "hair": "#DCE8F0",
@@ -4076,7 +4076,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#C8F0FF",
-        "jaw": "skin",
+        "jaw": "#A7968A",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -4089,22 +4089,22 @@
         "base": "cloth",
         "chest": "#EAF8FF",
         "side": "#1A3A4A",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#1A3A4A",
+        "lower": "#B7C1C7",
         "pattern": "diamond",
         "patternColor": "accent",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#1A3A4A",
         "wrist": "#C8F0FF",
         "lower": "#1A3A4A",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -4153,7 +4153,7 @@
         "accent": "#1A1A22",
         "accent2": "#8A8A98",
         "eye": "#F0F0F0",
-        "glow": "#1A1A22",
+        "glow": "#68686D",
         "trim": "#0A0A0E",
         "skin": "#E8C8B0",
         "hair": "#C82A2A",
@@ -4166,7 +4166,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#F0F0F0",
-        "jaw": "skin",
+        "jaw": "#BAA08D",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -4181,14 +4181,14 @@
         "side": "#3A0808",
         "inner": "none",
         "emblem": "accent2",
-        "lower": "#1A1A22",
+        "lower": "#9C2121",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#3A0808",
         "wrist": "#1A1A22",
         "lower": "#3A0808",
@@ -4203,9 +4203,9 @@
         "boot": "#0A0A0E",
         "trunks": "none",
         "belt": "#C82A2A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#C82A2A",
@@ -4243,7 +4243,7 @@
         "accent": "#E88A2A",
         "accent2": "#5A3A7A",
         "eye": "#4B3C0F",
-        "glow": "#E88A2A",
+        "glow": "#EC9F50",
         "trim": "#140E08",
         "skin": "#B08050",
         "hair": "#8A5A3A",
@@ -4269,22 +4269,22 @@
         "base": "cloth",
         "chest": "#D8C0A0",
         "side": "#2A180E",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#2A180E",
+        "lower": "#A8967D",
         "pattern": "stripeH",
         "patternColor": "accent",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#2A180E",
         "wrist": "#E88A2A",
         "lower": "#2A180E",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -4327,13 +4327,13 @@
     "recipe": {
       "name": "Sorcerer Supreme",
       "palette": {
-        "base": "#C8A028",
+        "base": "#A48321",
         "dark": "#4A3208",
         "light": "#F0E8C0",
         "accent": "#2A8A4A",
         "accent2": "#8A2A5A",
         "eye": "#477468",
-        "glow": "#2A8A4A",
+        "glow": "#509F6B",
         "trim": "#1A1408",
         "skin": "#D8B090",
         "hair": "#4A3208",
@@ -4359,22 +4359,22 @@
         "base": "cloth",
         "chest": "#F0E8C0",
         "side": "#4A3208",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent2",
-        "lower": "#4A3208",
+        "lower": "#BBB596",
         "pattern": "diamond",
         "patternColor": "accent2",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#4A3208",
         "wrist": "#2A8A4A",
         "lower": "#4A3208",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -4423,7 +4423,7 @@
         "accent": "#8A4AC8",
         "accent2": "#C8A028",
         "eye": "#8AC84A",
-        "glow": "#8A4AC8",
+        "glow": "#B288DB",
         "trim": "#0A0A10",
         "skin": "#E8C0A8",
         "hair": "#5F5F66",
@@ -4436,7 +4436,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#8AC84A",
-        "jaw": "skin",
+        "jaw": "#BA9A86",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -4451,7 +4451,7 @@
         "side": "#08080E",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#08080E",
+        "lower": "#343439",
         "pattern": "stripeV",
         "patternColor": "accent",
         "patternScale": 2
@@ -4526,7 +4526,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#FFFFFF",
-        "jaw": "skin",
+        "jaw": "#C0A693",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -4541,10 +4541,10 @@
         "side": "#3A3A48",
         "inner": "none",
         "emblem": "accent2",
-        "lower": "#1A1A24",
+        "lower": "#43434B",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -4563,9 +4563,9 @@
         "boot": "#121218",
         "trunks": "none",
         "belt": "#C82A5A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#E8E8F0",
@@ -4616,7 +4616,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#C8A028",
-        "jaw": "skin",
+        "jaw": "#A78A7F",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -4629,16 +4629,16 @@
         "base": "cloth",
         "chest": "#1A0A2A",
         "side": "#1A0A2A",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#1A0A2A",
+        "lower": "#433650",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#1A0A2A",
         "wrist": "#D8C8E8",
         "lower": "#1A0A2A",
@@ -4648,7 +4648,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#1A0A2A",
         "boot": "#0A0410",
         "trunks": "none",
@@ -4687,13 +4687,13 @@
     "recipe": {
       "name": "Solaris Radiance",
       "palette": {
-        "base": "#E8C84A",
+        "base": "#BEA43D",
         "dark": "#5A4008",
         "light": "#FFF8D8",
         "accent": "#C82A1A",
         "accent2": "#E8A02A",
         "eye": "#848170",
-        "glow": "#C82A1A",
+        "glow": "#D25043",
         "trim": "#2A1E08",
         "skin": "#F4D4B0",
         "hair": "#E8C84A",
@@ -4704,7 +4704,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "accent2",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#FFF8D8",
         "jaw": "#B0997F",
         "brow": "#5A4008",
@@ -4719,9 +4719,9 @@
         "base": "cloth",
         "chest": "#FFF8D8",
         "side": "#5A4008",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent2",
-        "lower": "#5A4008",
+        "lower": "#C7C1A8",
         "pattern": "stripeH",
         "patternColor": "accent2",
         "patternScale": 2
@@ -4732,13 +4732,13 @@
         "side": "#5A4008",
         "wrist": "#E8A02A",
         "lower": "#5A4008",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#5A4008",
         "boot": "#2A1E08",
         "trunks": "none",
@@ -4777,13 +4777,13 @@
     "recipe": {
       "name": "Thunderbolt Champion",
       "palette": {
-        "base": "#C82A1A",
+        "base": "#A42215",
         "dark": "#755251",
         "light": "#F0E8C8",
         "accent": "#E8C82A",
         "accent2": "#F0F0F0",
         "eye": "#A7901E",
-        "glow": "#E8C82A",
+        "glow": "#ECD250",
         "trim": "#1A0A08",
         "skin": "#F0C8A8",
         "hair": "#5F5452",
@@ -4794,7 +4794,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#E8C82A",
         "jaw": "#AD9079",
         "brow": "#1A0A08",
@@ -4809,9 +4809,9 @@
         "base": "cloth",
         "chest": "#E8C82A",
         "side": "#3A0806",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#3A0806",
+        "lower": "#B59C21",
         "pattern": "stripeV",
         "patternColor": "accent",
         "patternScale": 2
@@ -4822,13 +4822,13 @@
         "side": "#3A0806",
         "wrist": "#E8C82A",
         "lower": "#3A0806",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#3A0806",
         "boot": "#1A0A08",
         "trunks": "none",
@@ -4886,7 +4886,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#C82A3A",
-        "jaw": "#A78A7F",
+        "jaw": "#BA9A8D",
         "brow": "hair",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -4901,10 +4901,10 @@
         "side": "#08080C",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#08080C",
+        "lower": "#343438",
         "pattern": "stripeH",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -4923,9 +4923,9 @@
         "boot": "#0A0A0E",
         "trunks": "none",
         "belt": "#C82A3A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#C82A3A",
@@ -4957,13 +4957,13 @@
     "recipe": {
       "name": "Pipe Kingdom Plumber",
       "palette": {
-        "base": "#C82A2A",
+        "base": "#A42222",
         "dark": "#755252",
         "light": "#F0E8D0",
         "accent": "#2A4AA8",
         "accent2": "#E8C84A",
         "eye": "#12100C",
-        "glow": "#2A4AA8",
+        "glow": "#506BB8",
         "trim": "#1A1408",
         "skin": "#F0C49B",
         "hair": "#756358",
@@ -4974,7 +4974,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "eye",
         "jaw": "#AD8D70",
         "brow": "#3A2010",
@@ -4989,9 +4989,9 @@
         "base": "cloth",
         "chest": "#2A4AA8",
         "side": "#3A0808",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#2A4AA8",
+        "lower": "#213A83",
         "pattern": "stripeH",
         "patternColor": "accent",
         "patternScale": 2
@@ -5002,13 +5002,13 @@
         "side": "#3A0808",
         "wrist": "#F0E8D0",
         "lower": "#3A0808",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#2A4AA8",
         "boot": "#1A1408",
         "trunks": "#2A4AA8",
@@ -5053,7 +5053,7 @@
         "accent": "#C8A028",
         "accent2": "#8A5A3A",
         "eye": "#41A1AD",
-        "glow": "#C8A028",
+        "glow": "#DBC071",
         "trim": "#1A2A18",
         "skin": "#F0C8A0",
         "hair": "#C8A028",
@@ -5066,7 +5066,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#5AE0F0",
-        "jaw": "#AD9073",
+        "jaw": "#C0A080",
         "brow": "#C8A028",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -5081,14 +5081,14 @@
         "side": "#0A2A18",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#0A2A18",
+        "lower": "#B5BBA8",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#0A2A18",
         "wrist": "#8A5A3A",
         "lower": "#8A5A3A",
@@ -5103,9 +5103,9 @@
         "boot": "#1A2A18",
         "trunks": "none",
         "belt": "#C8A028",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#2A7A4A",
@@ -5143,7 +5143,7 @@
         "accent": "#C82A3A",
         "accent2": "#E8C84A",
         "eye": "#2A2A3A",
-        "glow": "#C82A3A",
+        "glow": "#D2505D",
         "trim": "#5A2030",
         "skin": "#F8DCC8",
         "hair": "#F0A0C0",
@@ -5154,7 +5154,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#2A2A3A",
         "jaw": "#B39E90",
         "brow": "none",
@@ -5169,10 +5169,10 @@
         "base": "cloth",
         "chest": "#F0A0C0",
         "side": "#8A2A50",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#8A2A50",
-        "pattern": "none",
+        "lower": "#BB7D96",
+        "pattern": "hem",
         "patternColor": "accent2",
         "patternScale": 2
       },
@@ -5182,13 +5182,13 @@
         "side": "#8A2A50",
         "wrist": "#FFFFFF",
         "lower": "#8A2A50",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#8A2A50",
         "boot": "#C82A3A",
         "trunks": "none",
@@ -5233,7 +5233,7 @@
         "accent": "#C82A1A",
         "accent2": "#C8A028",
         "eye": "#786826",
-        "glow": "#C82A1A",
+        "glow": "#DB7268",
         "trim": "#1A1A14",
         "skin": "#D8A888",
         "hair": "#C8C0B0",
@@ -5246,7 +5246,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#E8C84A",
-        "jaw": "#9C7962",
+        "jaw": "#AD866D",
         "brow": "#C8C0B0",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -5261,7 +5261,7 @@
         "side": "#2A2A20",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#2A2A20",
+        "lower": "#B5AFA2",
         "pattern": "diamond",
         "patternColor": "accent2",
         "patternScale": 2
@@ -5292,8 +5292,8 @@
         "hatStyle": "hair",
         "hatTrim": "none",
         "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "sleeves": "dark",
+        "pants": "dark",
         "glasses": "none",
         "glassesStyle": "round",
         "cuffs": "#E8E0D0"
@@ -5336,7 +5336,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#E8C84A",
-        "jaw": "#9C7F68",
+        "jaw": "#AD8D73",
         "brow": "#C8C0B0",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -5351,10 +5351,10 @@
         "side": "#1A1A14",
         "inner": "none",
         "emblem": "none",
-        "lower": "#1A1A14",
+        "lower": "#A8A296",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -5364,7 +5364,7 @@
         "lower": "#1A1A14",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "legs": {
         "base": "cloth",
@@ -5373,9 +5373,9 @@
         "boot": "#12120E",
         "trunks": "none",
         "belt": "#8A2A2A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#C8C0B0",
@@ -5413,7 +5413,7 @@
         "accent": "#C82A2A",
         "accent2": "#8A5A3A",
         "eye": "#12100C",
-        "glow": "#C82A2A",
+        "glow": "#DB7272",
         "trim": "#2A2A24",
         "skin": "#E8C0A0",
         "hair": "#75635D",
@@ -5426,7 +5426,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "eye",
-        "jaw": "#A78A73",
+        "jaw": "#BA9A80",
         "brow": "#3A2018",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -5441,14 +5441,14 @@
         "side": "#6A6A60",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#6A6A60",
+        "lower": "#C7C7C7",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#6A6A60",
         "wrist": "#C82A2A",
         "lower": "#6A6A60",
@@ -5463,9 +5463,9 @@
         "boot": "#2A2A24",
         "trunks": "none",
         "belt": "#C82A2A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#E8E8E0",
@@ -5503,7 +5503,7 @@
         "accent": "#8A6A3A",
         "accent2": "#5A7A8A",
         "eye": "#A77335",
-        "glow": "#8A6A3A",
+        "glow": "#9F855D",
         "trim": "#12100C",
         "skin": "#D8B090",
         "hair": "#5A5048",
@@ -5529,9 +5529,9 @@
         "base": "cloth",
         "chest": "#D0C8B8",
         "side": "#1A1612",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#1A1612",
+        "lower": "#A29C90",
         "pattern": "diamond",
         "patternColor": "accent2",
         "patternScale": 2
@@ -5544,18 +5544,18 @@
         "lower": "#1A1612",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#1A1612",
         "boot": "#12100C",
         "trunks": "none",
         "belt": "#8A6A3A",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "outer": {
         "hat": "#5A5048",
@@ -5593,7 +5593,7 @@
         "accent": "#E88A2A",
         "accent2": "#8A2A2A",
         "eye": "#E88A2A",
-        "glow": "#E88A2A",
+        "glow": "#F0B272",
         "trim": "#121A22",
         "skin": "#E8C8B0",
         "hair": "#6A6A71",
@@ -5606,7 +5606,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#E88A2A",
-        "jaw": "skin",
+        "jaw": "#BAA08D",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -5621,14 +5621,14 @@
         "side": "#0A1E30",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#0A1E30",
+        "lower": "#A8B5BB",
         "pattern": "stripeH",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#0A1E30",
         "wrist": "#E88A2A",
         "lower": "#0A1E30",
@@ -5643,9 +5643,9 @@
         "boot": "#121A22",
         "trunks": "none",
         "belt": "#E88A2A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#2A2A34",
@@ -5677,7 +5677,7 @@
     "recipe": {
       "name": "Blockworld Miner",
       "palette": {
-        "base": "#3A8A6A",
+        "base": "#307157",
         "dark": "#566A63",
         "light": "#D8F0E0",
         "accent": "#8A6A3A",
@@ -5694,7 +5694,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "eye",
         "jaw": "#A79079",
         "brow": "#5A4028",
@@ -5709,16 +5709,16 @@
         "base": "cloth",
         "chest": "#D8F0E0",
         "side": "#0E2A20",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#0E2A20",
+        "lower": "#A8BBAF",
         "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#0E2A20",
         "wrist": "#8A6A3A",
         "lower": "#0E2A20",
@@ -5728,14 +5728,14 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#0E2A20",
         "boot": "#1A2018",
         "trunks": "none",
         "belt": "#8A6A3A",
         "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#5A4028",
@@ -5773,7 +5773,7 @@
         "accent": "#C8A028",
         "accent2": "#5A8AC8",
         "eye": "#41A1AD",
-        "glow": "#C8A028",
+        "glow": "#DBC071",
         "trim": "#2A3640",
         "skin": "#F4D0B8",
         "hair": "#E8C84A",
@@ -5786,7 +5786,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#5AE0F0",
-        "jaw": "#B09684",
+        "jaw": "#C3A693",
         "brow": "#E8C84A",
         "mouth": "trim",
         "mouthStyle": "smile",
@@ -5801,14 +5801,14 @@
         "side": "#6A7A8A",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#6A7A8A",
+        "lower": "#C7C7C7",
         "pattern": "stripeH",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#6A7A8A",
         "wrist": "#C8A028",
         "lower": "#6A7A8A",
@@ -5823,9 +5823,9 @@
         "boot": "#2A3640",
         "trunks": "none",
         "belt": "#C8A028",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#E8C84A",
@@ -5876,7 +5876,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#C8A028",
-        "jaw": "#9C7F68",
+        "jaw": "#AD8D73",
         "brow": "#3A2A18",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -5891,10 +5891,10 @@
         "side": "#1E1810",
         "inner": "none",
         "emblem": "none",
-        "lower": "#1E1810",
+        "lower": "#A89C83",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -5904,7 +5904,7 @@
         "lower": "#1E1810",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "legs": {
         "base": "cloth",
@@ -5915,7 +5915,7 @@
         "belt": "#C84A2E",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#3A2A18",
@@ -5947,13 +5947,13 @@
     "recipe": {
       "name": "Hyrule Princess",
       "palette": {
-        "base": "#F0E0E8",
+        "base": "#C5B8BE",
         "dark": "#8A6A78",
         "light": "#FFFFFF",
         "accent": "#C8A028",
         "accent2": "#E88AB0",
         "eye": "#41A1AD",
-        "glow": "#C8A028",
+        "glow": "#D2B14F",
         "trim": "#3A2E38",
         "skin": "#F8DAC0",
         "hair": "#E8C84A",
@@ -5964,7 +5964,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "accent",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#5AE0F0",
         "jaw": "#B39D8A",
         "brow": "#E8C84A",
@@ -5979,9 +5979,9 @@
         "base": "cloth",
         "chest": "#FFFFFF",
         "side": "#8A6A78",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#E88AB0",
+        "lower": "#C7C7C7",
         "pattern": "stripeV",
         "patternColor": "accent",
         "patternScale": 2
@@ -5992,13 +5992,13 @@
         "side": "#8A6A78",
         "wrist": "#C8A028",
         "lower": "#8A6A78",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#8A6A78",
         "boot": "#3A2E38",
         "trunks": "none",
@@ -6043,7 +6043,7 @@
         "accent": "#8A5A3A",
         "accent2": "#C84A2E",
         "eye": "#12100C",
-        "glow": "#8A5A3A",
+        "glow": "#B2927D",
         "trim": "#0E1208",
         "skin": "#E8C0A0",
         "hair": "#756A5D",
@@ -6056,7 +6056,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "eye",
-        "jaw": "#A78A73",
+        "jaw": "#BA9A80",
         "brow": "#3A2A18",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -6071,7 +6071,7 @@
         "side": "#1A2012",
         "inner": "none",
         "emblem": "none",
-        "lower": "#1A2012",
+        "lower": "#A2A896",
         "pattern": "stripeH",
         "patternColor": "accent2",
         "patternScale": 2
@@ -6133,7 +6133,7 @@
         "accent": "#C8A028",
         "accent2": "#C84A2E",
         "eye": "#785326",
-        "glow": "#C8A028",
+        "glow": "#D2B14F",
         "trim": "#0A0A0E",
         "skin": "#B09080",
         "hair": "#6A6A6E",
@@ -6159,9 +6159,9 @@
         "base": "cloth",
         "chest": "#C8C8D0",
         "side": "#0E0E12",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent2",
-        "lower": "#0E0E12",
+        "lower": "#9C9CA2",
         "pattern": "diamond",
         "patternColor": "accent",
         "patternScale": 2
@@ -6174,18 +6174,18 @@
         "lower": "#0E0E12",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#0E0E12",
         "boot": "#0A0A0E",
         "trunks": "none",
         "belt": "#C8A028",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "outer": {
         "hat": "#2A2A30",
@@ -6236,7 +6236,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#5AE0F0",
-        "jaw": "skin",
+        "jaw": "#A7907F",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -6249,16 +6249,16 @@
         "base": "cloth",
         "chest": "#F0F0F0",
         "side": "#4A2808",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#2A4A8A",
+        "lower": "#BBBBBB",
         "pattern": "stripeH",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#4A2808",
         "wrist": "#5AE0F0",
         "lower": "#4A2808",
@@ -6268,7 +6268,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#2A4A8A",
         "boot": "#1A1410",
         "trunks": "none",
@@ -6307,7 +6307,7 @@
     "recipe": {
       "name": "Rift Champion",
       "palette": {
-        "base": "#5A3A8A",
+        "base": "#4A3071",
         "dark": "#5F566A",
         "light": "#D8C8E8",
         "accent": "#C8A028",
@@ -6324,7 +6324,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "accent",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#5AE0D8",
         "jaw": "#A78A7F",
         "brow": "#C8A028",
@@ -6339,16 +6339,16 @@
         "base": "cloth",
         "chest": "#D8C8E8",
         "side": "#1A0E2A",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#1A0E2A",
+        "lower": "#A89CB5",
         "pattern": "diamond",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#1A0E2A",
         "wrist": "#C8A028",
         "lower": "#1A0E2A",
@@ -6358,14 +6358,14 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#1A0E2A",
         "boot": "#120A18",
         "trunks": "none",
         "belt": "#C8A028",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#C8A028",
@@ -6403,7 +6403,7 @@
         "accent": "#C8A028",
         "accent2": "#8A6AC8",
         "eye": "#63A1AD",
-        "glow": "#C8A028",
+        "glow": "#DBC071",
         "trim": "#22343A",
         "skin": "#F8DCC8",
         "hair": "#DCE8F0",
@@ -6416,7 +6416,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#8AE0F0",
-        "jaw": "#B39E90",
+        "jaw": "#C6B0A0",
         "brow": "#DCE8F0",
         "mouth": "trim",
         "mouthStyle": "smile",
@@ -6431,7 +6431,7 @@
         "side": "#2A5A68",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#2A5A68",
+        "lower": "#B7C1C7",
         "pattern": "stripeV",
         "patternColor": "accent",
         "patternScale": 2
@@ -6519,16 +6519,16 @@
         "base": "cloth",
         "chest": "#1A1A22",
         "side": "#08080C",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#08080C",
+        "lower": "#43434A",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#08080C",
         "wrist": "#C8C8D0",
         "lower": "#08080C",
@@ -6538,7 +6538,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#08080C",
         "boot": "#0A0A0E",
         "trunks": "none",
@@ -6583,7 +6583,7 @@
         "accent": "#C82A2A",
         "accent2": "#E8C84A",
         "eye": "#787D84",
-        "glow": "#C82A2A",
+        "glow": "#DB7272",
         "trim": "#12182A",
         "skin": "#E8C8B0",
         "hair": "#2A5AB8",
@@ -6596,7 +6596,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#E8F0FF",
-        "jaw": "#A7907F",
+        "jaw": "#BAA08D",
         "brow": "#0A1E48",
         "mouth": "trim",
         "mouthStyle": "grin",
@@ -6611,14 +6611,14 @@
         "side": "#0A1E48",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#0A1E48",
+        "lower": "#B5BBC7",
         "pattern": "stripeH",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#0A1E48",
         "wrist": "#E8C84A",
         "lower": "#0A1E48",
@@ -6633,9 +6633,9 @@
         "boot": "#12182A",
         "trunks": "none",
         "belt": "#C82A2A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#2A5AB8",
@@ -6673,7 +6673,7 @@
         "accent": "#C82A2A",
         "accent2": "#5A3A7A",
         "eye": "#C82A2A",
-        "glow": "#C82A2A",
+        "glow": "#DB7272",
         "trim": "#2A2420",
         "skin": "#F0D0B8",
         "hair": "#756A68",
@@ -6686,7 +6686,7 @@
         "foreheadGem": "none",
         "eyeStyle": "narrow",
         "eye": "#C82A2A",
-        "jaw": "#AD9684",
+        "jaw": "#C0A693",
         "brow": "#3A2A28",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -6701,14 +6701,14 @@
         "side": "#6A6258",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#6A6258",
+        "lower": "#C7C7C7",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#6A6258",
         "wrist": "#C82A2A",
         "lower": "#6A6258",
@@ -6723,9 +6723,9 @@
         "boot": "#2A2420",
         "trunks": "none",
         "belt": "#C82A2A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#3A2A28",
@@ -6763,7 +6763,7 @@
         "accent": "#C82A2A",
         "accent2": "#5AE0F0",
         "eye": "#5AE0F0",
-        "glow": "#C82A2A",
+        "glow": "#DB7272",
         "trim": "#1A1410",
         "skin": "#E8C8B0",
         "hair": "#C82A2A",
@@ -6776,7 +6776,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#5AE0F0",
-        "jaw": "skin",
+        "jaw": "#BAA08D",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -6791,14 +6791,14 @@
         "side": "#4A2408",
         "inner": "none",
         "emblem": "accent2",
-        "lower": "#4A2408",
+        "lower": "#BBB5A2",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#4A2408",
         "wrist": "#5AE0F0",
         "lower": "#4A2408",
@@ -6813,9 +6813,9 @@
         "boot": "#1A1410",
         "trunks": "none",
         "belt": "#5AE0F0",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#C82A2A",
@@ -6847,13 +6847,13 @@
     "recipe": {
       "name": "Emblem Tactician",
       "palette": {
-        "base": "#3A5A9A",
+        "base": "#304A7E",
         "dark": "#596375",
         "light": "#E0E8F0",
         "accent": "#C8A028",
         "accent2": "#C82A3A",
         "eye": "#41A1AD",
-        "glow": "#C8A028",
+        "glow": "#D2B14F",
         "trim": "#1A2030",
         "skin": "#F4D0B8",
         "hair": "#3A5A9A",
@@ -6864,7 +6864,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#5AE0F0",
         "jaw": "#B09684",
         "brow": "#3A5A9A",
@@ -6879,9 +6879,9 @@
         "base": "cloth",
         "chest": "#E0E8F0",
         "side": "#12203A",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#12203A",
+        "lower": "#AFB5BB",
         "pattern": "stripeV",
         "patternColor": "accent2",
         "patternScale": 2
@@ -6892,13 +6892,13 @@
         "side": "#12203A",
         "wrist": "#C8A028",
         "lower": "#12203A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#12203A",
         "boot": "#1A2030",
         "trunks": "none",
@@ -6937,7 +6937,7 @@
     "recipe": {
       "name": "Bikini Bottom Frycook",
       "palette": {
-        "base": "#E8C84A",
+        "base": "#BEA43D",
         "dark": "#8A6A08",
         "light": "#FFF0A8",
         "accent": "#8A5A2A",
@@ -6954,7 +6954,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#2A2A3A",
         "jaw": "#A79645",
         "brow": "none",
@@ -6969,16 +6969,16 @@
         "base": "cloth",
         "chest": "#FFF0A8",
         "side": "#8A6A08",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#8A6A08",
+        "lower": "#C7BB83",
         "pattern": "dots",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "skin",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#8A6A08",
         "wrist": "#E8D060",
         "lower": "#8A6A08",
@@ -6988,7 +6988,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#8A6A08",
         "boot": "#3A2A18",
         "trunks": "#8A5A2A",
@@ -7033,7 +7033,7 @@
         "accent": "#C82A3A",
         "accent2": "#E8C84A",
         "eye": "#2A2A3A",
-        "glow": "#C82A3A",
+        "glow": "#DB727D",
         "trim": "#5A2030",
         "skin": "#F8B0C8",
         "hair": "#F090B0",
@@ -7046,7 +7046,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#2A2A3A",
-        "jaw": "#B37F90",
+        "jaw": "#C68DA0",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "smile",
@@ -7061,14 +7061,14 @@
         "side": "#8A2A50",
         "inner": "none",
         "emblem": "none",
-        "lower": "#8A2A50",
-        "pattern": "none",
+        "lower": "#C7A8B5",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "skin",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#8A2A50",
         "wrist": "#FFD8E8",
         "lower": "#8A2A50",
@@ -7083,9 +7083,9 @@
         "boot": "#C82A3A",
         "trunks": "none",
         "belt": "#E8C84A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#F090B0",
@@ -7123,7 +7123,7 @@
         "accent": "#3A6AB8",
         "accent2": "#C82A2A",
         "eye": "#2A2A3A",
-        "glow": "#3A6AB8",
+        "glow": "#7D9DD0",
         "trim": "#3A2A18",
         "skin": "#E8D060",
         "hair": "#E8C84A",
@@ -7136,7 +7136,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#2A2A3A",
-        "jaw": "#A79645",
+        "jaw": "#BAA64D",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "line",
@@ -7151,7 +7151,7 @@
         "side": "#8A6A08",
         "inner": "none",
         "emblem": "none",
-        "lower": "#8A6A08",
+        "lower": "#C7BB83",
         "pattern": "stripeH",
         "patternColor": "accent",
         "patternScale": 2
@@ -7182,8 +7182,8 @@
         "hatStyle": "hair",
         "hatTrim": "none",
         "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "sleeves": "dark",
+        "pants": "dark",
         "glasses": "none",
         "glassesStyle": "round",
         "cuffs": "#FFF0A8"
@@ -7213,7 +7213,7 @@
         "accent": "#C82A2A",
         "accent2": "#E8C84A",
         "eye": "#12100C",
-        "glow": "#C82A2A",
+        "glow": "#D25050",
         "trim": "#0A0A0E",
         "skin": "#F0D0B8",
         "hair": "#5F5F64",
@@ -7239,22 +7239,22 @@
         "base": "cloth",
         "chest": "#C82A2A",
         "side": "#08080C",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#C82A2A",
+        "lower": "#9C2121",
         "pattern": "dots",
         "patternColor": "accent2",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#08080C",
         "wrist": "#F0D0B8",
         "lower": "#C82A2A",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -7303,7 +7303,7 @@
         "accent": "#C82A2A",
         "accent2": "#E8C84A",
         "eye": "#2A2A3A",
-        "glow": "#C82A2A",
+        "glow": "#DB7272",
         "trim": "#1A2028",
         "skin": "#C8D0D8",
         "hair": "#7A8A98",
@@ -7316,7 +7316,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#E8C84A",
-        "jaw": "#90969C",
+        "jaw": "#A0A6AD",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "grin",
@@ -7331,7 +7331,7 @@
         "side": "#2A3848",
         "inner": "none",
         "emblem": "none",
-        "lower": "#2A3848",
+        "lower": "#ACB5BB",
         "pattern": "none",
         "patternColor": "accent2",
         "patternScale": 2
@@ -7362,8 +7362,8 @@
         "hatStyle": "hair",
         "hatTrim": "none",
         "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "sleeves": "dark",
+        "pants": "dark",
         "glasses": "none",
         "glassesStyle": "round",
         "cuffs": "#DCE8F0"
@@ -7393,7 +7393,7 @@
         "accent": "#2A3A5A",
         "accent2": "#C82A2A",
         "eye": "#41A1AD",
-        "glow": "#2A3A5A",
+        "glow": "#727D92",
         "trim": "#1A1410",
         "skin": "#F0C49B",
         "hair": "#E8C84A",
@@ -7406,7 +7406,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#5AE0F0",
-        "jaw": "#AD8D70",
+        "jaw": "#C09D7C",
         "brow": "#E8C84A",
         "mouth": "trim",
         "mouthStyle": "grin",
@@ -7421,14 +7421,14 @@
         "side": "#4A2408",
         "inner": "none",
         "emblem": "none",
-        "lower": "#2A3A5A",
+        "lower": "#BBAF9C",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#4A2408",
         "wrist": "#F0E0C8",
         "lower": "#4A2408",
@@ -7443,9 +7443,9 @@
         "boot": "#1A1410",
         "trunks": "none",
         "belt": "#C82A2A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#E8C84A",
@@ -7477,13 +7477,13 @@
     "recipe": {
       "name": "Digital Partner",
       "palette": {
-        "base": "#E8A02A",
+        "base": "#BE8322",
         "dark": "#806A52",
         "light": "#FFF0C8",
         "accent": "#5AE0F0",
         "accent2": "#C82A2A",
         "eye": "#41A1AD",
-        "glow": "#5AE0F0",
+        "glow": "#78E6F3",
         "trim": "#1A1410",
         "skin": "#F0C8A8",
         "hair": "#E8A02A",
@@ -7509,22 +7509,22 @@
         "base": "cloth",
         "chest": "#FFF0C8",
         "side": "#4A2A08",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#4A2A08",
+        "lower": "#C7BB9C",
         "pattern": "stripeH",
         "patternColor": "accent",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#4A2A08",
         "wrist": "#5AE0F0",
         "lower": "#4A2A08",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -7567,7 +7567,7 @@
     "recipe": {
       "name": "Dragonball Warrior",
       "palette": {
-        "base": "#E88A2A",
+        "base": "#BE7122",
         "dark": "#806652",
         "light": "#FFF0D0",
         "accent": "#2A4AA8",
@@ -7584,7 +7584,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#5AE0F0",
         "jaw": "#AD8D70",
         "brow": "#12100C",
@@ -7599,16 +7599,16 @@
         "base": "cloth",
         "chest": "#FFF0D0",
         "side": "#4A2408",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#2A4AA8",
+        "lower": "#C7BBA2",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#4A2408",
         "wrist": "#FFF0D0",
         "lower": "#4A2408",
@@ -7618,7 +7618,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#2A4AA8",
         "boot": "#1A1410",
         "trunks": "#2A4AA8",
@@ -7676,7 +7676,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#2A2A3A",
-        "jaw": "#B39C8A",
+        "jaw": "#C6AD9A",
         "brow": "#12100C",
         "mouth": "trim",
         "mouthStyle": "smile",
@@ -7691,10 +7691,10 @@
         "side": "#4A0A12",
         "inner": "none",
         "emblem": "none",
-        "lower": "#C82A3A",
+        "lower": "#C7C7C7",
         "pattern": "stripeV",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "cloth",
@@ -7713,9 +7713,9 @@
         "boot": "#3A1A18",
         "trunks": "none",
         "belt": "#E8C84A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#12100C",
@@ -7747,13 +7747,13 @@
     "recipe": {
       "name": "Crayon Kid",
       "palette": {
-        "base": "#E8C84A",
+        "base": "#BEA43D",
         "dark": "#8A6A08",
         "light": "#FFF0B8",
         "accent": "#C82A2A",
         "accent2": "#3A6AB8",
         "eye": "#2A2A3A",
-        "glow": "#C82A2A",
+        "glow": "#D25050",
         "trim": "#3A2A18",
         "skin": "#F8D0B0",
         "hair": "#595855",
@@ -7779,22 +7779,22 @@
         "base": "cloth",
         "chest": "#FFF0B8",
         "side": "#8A6A08",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#8A6A08",
+        "lower": "#C7BB90",
         "pattern": "stripeH",
         "patternColor": "accent",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#8A6A08",
         "wrist": "#FFF0B8",
         "lower": "#8A6A08",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -7843,7 +7843,7 @@
         "accent": "#C82A2A",
         "accent2": "#E8C84A",
         "eye": "#12100C",
-        "glow": "#C82A2A",
+        "glow": "#DB7272",
         "trim": "#1A2430",
         "skin": "#E8E8F0",
         "hair": "#3A7AC8",
@@ -7856,7 +7856,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#12100C",
-        "jaw": "#A7A7AD",
+        "jaw": "#BABAC0",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "grin",
@@ -7871,7 +7871,7 @@
         "side": "#122A4A",
         "inner": "none",
         "emblem": "accent2",
-        "lower": "#122A4A",
+        "lower": "#AFBBC7",
         "pattern": "none",
         "patternColor": "accent2",
         "patternScale": 2
@@ -7902,8 +7902,8 @@
         "hatStyle": "hair",
         "hatTrim": "none",
         "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "sleeves": "dark",
+        "pants": "dark",
         "glasses": "none",
         "glassesStyle": "round",
         "cuffs": "#E0F0FF"
@@ -7927,13 +7927,13 @@
     "recipe": {
       "name": "Cybertron Scout",
       "palette": {
-        "base": "#C82A2A",
+        "base": "#A42222",
         "dark": "#755252",
         "light": "#D8D8E0",
         "accent": "#2A5AB8",
         "accent2": "#C8C8D8",
         "eye": "#5AE0F0",
-        "glow": "#2A5AB8",
+        "glow": "#5078C5",
         "trim": "#12101A",
         "skin": "#C8C8D8",
         "hair": "#C82A2A",
@@ -7946,7 +7946,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#5AE0F0",
-        "jaw": "#C8C8D8",
+        "jaw": "#9C9CA1",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -7959,9 +7959,9 @@
         "base": "cloth",
         "chest": "#2A5AB8",
         "side": "#3A0808",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent2",
-        "lower": "#3A0808",
+        "lower": "#214690",
         "pattern": "stripeH",
         "patternColor": "accent2",
         "patternScale": 2
@@ -7972,13 +7972,13 @@
         "side": "#3A0808",
         "wrist": "#C8C8D8",
         "lower": "#3A0808",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#3A0808",
         "boot": "#12101A",
         "trunks": "none",
@@ -8036,7 +8036,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#2A2A3A",
-        "jaw": "skin",
+        "jaw": "#487B3B",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "grim",
@@ -8051,10 +8051,10 @@
         "side": "#14300E",
         "inner": "none",
         "emblem": "none",
-        "lower": "#8A5A3A",
+        "lower": "#A8B596",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "skin",
@@ -8073,9 +8073,9 @@
         "boot": "#141A10",
         "trunks": "none",
         "belt": "#E88A2A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#E88A2A",
@@ -8126,7 +8126,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#12100C",
-        "jaw": "#587396",
+        "jaw": "#6280A6",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "smile",
@@ -8141,10 +8141,10 @@
         "side": "#0A1E48",
         "inner": "none",
         "emblem": "none",
-        "lower": "#0A1E48",
-        "pattern": "none",
+        "lower": "#ACB5C7",
+        "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "arms": {
         "base": "skin",
@@ -8163,9 +8163,9 @@
         "boot": "#1A2430",
         "trunks": "none",
         "belt": "#E8C84A",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 5
       },
       "outer": {
         "hat": "#3A6AB8",
@@ -8203,7 +8203,7 @@
         "accent": "#C82A2A",
         "accent2": "#8A5A3A",
         "eye": "#2A2A3A",
-        "glow": "#C82A2A",
+        "glow": "#DB7272",
         "trim": "#3A2010",
         "skin": "#E8C08A",
         "hair": "#E8B84A",
@@ -8216,7 +8216,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#2A2A3A",
-        "jaw": "#A78A63",
+        "jaw": "#BA9A6E",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "smile",
@@ -8231,7 +8231,7 @@
         "side": "#8A5A08",
         "inner": "none",
         "emblem": "none",
-        "lower": "#8A5A08",
+        "lower": "#C7BB90",
         "pattern": "none",
         "patternColor": "accent2",
         "patternScale": 2
@@ -8287,13 +8287,13 @@
     "recipe": {
       "name": "Astro Boy Frame",
       "palette": {
-        "base": "#C82A2A",
+        "base": "#A42222",
         "dark": "#755252",
         "light": "#D8D8E0",
         "accent": "#1A1A22",
         "accent2": "#5AE0F0",
         "eye": "#41A1AD",
-        "glow": "#1A1A22",
+        "glow": "#43434A",
         "trim": "#12101A",
         "skin": "#C8D0D8",
         "hair": "#5F5F64",
@@ -8304,9 +8304,9 @@
         "crest": "#1A1A22",
         "crestStyle": "horns",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#5AE0F0",
-        "jaw": "#90969C",
+        "jaw": "#9C9CA1",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "smile",
@@ -8319,9 +8319,9 @@
         "base": "cloth",
         "chest": "#D8D8E0",
         "side": "#3A0808",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent2",
-        "lower": "#3A0808",
+        "lower": "#A8A8AF",
         "pattern": "stripeH",
         "patternColor": "accent2",
         "patternScale": 2
@@ -8332,13 +8332,13 @@
         "side": "#3A0808",
         "wrist": "#C8D0D8",
         "lower": "#3A0808",
-        "pattern": "none",
+        "pattern": "hem",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "accent",
         "side": "#3A0808",
         "boot": "#12101A",
         "trunks": "none",
@@ -8383,7 +8383,7 @@
         "accent": "#E88A2A",
         "accent2": "#C82A2A",
         "eye": "#12100C",
-        "glow": "#E88A2A",
+        "glow": "#F0B272",
         "trim": "#0A0A0E",
         "skin": "#E8E8F0",
         "hair": "#5F5F64",
@@ -8396,7 +8396,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#12100C",
-        "jaw": "#A7A7AD",
+        "jaw": "#BABAC0",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "grin",
@@ -8411,14 +8411,14 @@
         "side": "#08080C",
         "inner": "none",
         "emblem": "none",
-        "lower": "#08080C",
-        "pattern": "none",
+        "lower": "#B5B5BB",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "light",
-        "shoulder": "none",
+        "shoulder": "dark",
         "side": "#08080C",
         "wrist": "#E8E8F0",
         "lower": "#08080C",
@@ -8433,9 +8433,9 @@
         "boot": "#E88A2A",
         "trunks": "none",
         "belt": "#C82A2A",
-        "pattern": "none",
+        "pattern": "checker",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#1A1A22",
@@ -8473,7 +8473,7 @@
         "accent": "#E8C84A",
         "accent2": "#C82A2A",
         "eye": "#12100C",
-        "glow": "#E8C84A",
+        "glow": "#F0DB88",
         "trim": "#1A1208",
         "skin": "#E8D8C0",
         "hair": "#8A6A4A",
@@ -8486,7 +8486,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#12100C",
-        "jaw": "#A79C8A",
+        "jaw": "#BAAD9A",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "grin",
@@ -8501,7 +8501,7 @@
         "side": "#2A1E12",
         "inner": "none",
         "emblem": "none",
-        "lower": "#2A1E12",
+        "lower": "#B5A896",
         "pattern": "none",
         "patternColor": "accent2",
         "patternScale": 2
@@ -8532,8 +8532,8 @@
         "hatStyle": "hair",
         "hatTrim": "none",
         "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "sleeves": "dark",
+        "pants": "dark",
         "glasses": "none",
         "glassesStyle": "round",
         "cuffs": "#E8D8C0"
@@ -8557,13 +8557,13 @@
     "recipe": {
       "name": "Dwemer Tinkerer",
       "palette": {
-        "base": "#8A7A5A",
+        "base": "#71644A",
         "dark": "#6A665D",
         "light": "#E0D0B0",
         "accent": "#C8A028",
         "accent2": "#5A7A8A",
         "eye": "#E8C84A",
-        "glow": "#C8A028",
+        "glow": "#D2B14F",
         "trim": "#1A1610",
         "skin": "#D8B090",
         "hair": "#8A7A5A",
@@ -8576,7 +8576,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#E8C84A",
-        "jaw": "skin",
+        "jaw": "#9C7F68",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -8589,22 +8589,22 @@
         "base": "cloth",
         "chest": "#E0D0B0",
         "side": "#2A2418",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#2A2418",
+        "lower": "#AFA289",
         "pattern": "stripeH",
         "patternColor": "accent2",
         "patternScale": 2
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#2A2418",
         "wrist": "#C8A028",
         "lower": "#2A2418",
-        "pattern": "none",
+        "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -8653,7 +8653,7 @@
         "accent": "#C8A028",
         "accent2": "#C84A2E",
         "eye": "#5AE0F0",
-        "glow": "#C8A028",
+        "glow": "#DBC071",
         "trim": "#121A22",
         "skin": "#E8C8B0",
         "hair": "#2A5A7A",
@@ -8666,7 +8666,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#5AE0F0",
-        "jaw": "skin",
+        "jaw": "#BAA08D",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -8681,7 +8681,7 @@
         "side": "#0A1E2A",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#0A1E2A",
+        "lower": "#A8B5BB",
         "pattern": "diamond",
         "patternColor": "accent",
         "patternScale": 2
@@ -8694,7 +8694,7 @@
         "lower": "#0A1E2A",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 1
       },
       "legs": {
         "base": "cloth",
@@ -8737,7 +8737,7 @@
     "recipe": {
       "name": "Voidframe Operative",
       "palette": {
-        "base": "#D8D8E8",
+        "base": "#B1B1BE",
         "dark": "#5A5A6A",
         "light": "#FFFFFF",
         "accent": "#7A4AC8",
@@ -8756,7 +8756,7 @@
         "foreheadGem": "none",
         "eyeStyle": "visor",
         "eye": "#8AE0F0",
-        "jaw": "skin",
+        "jaw": "#B8B8B8",
         "brow": "none",
         "mouth": "none",
         "mouthStyle": "line",
@@ -8769,16 +8769,16 @@
         "base": "cloth",
         "chest": "#FFFFFF",
         "side": "#5A5A6A",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "accent",
-        "lower": "#5A5A6A",
+        "lower": "#C7C7C7",
         "pattern": "diamond",
         "patternColor": "accent",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "light",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#5A5A6A",
         "wrist": "#C8A028",
         "lower": "#5A5A6A",
@@ -8788,14 +8788,14 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#5A5A6A",
         "boot": "#2A2A38",
         "trunks": "none",
         "belt": "#C8A028",
         "pattern": "diamond",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 4
       },
       "outer": {
         "hat": "#7A4AC8",
@@ -8844,7 +8844,7 @@
         "crest": "none",
         "crestStyle": "none",
         "foreheadGem": "none",
-        "eyeStyle": "oval",
+        "eyeStyle": "detailed",
         "eye": "#12100C",
         "jaw": "#AD967F",
         "brow": "#12100C",
@@ -8859,16 +8859,16 @@
         "base": "cloth",
         "chest": "#FFF0B8",
         "side": "#8A6A08",
-        "inner": "none",
+        "inner": "dark",
         "emblem": "none",
-        "lower": "#8A6A08",
+        "lower": "#C7BB90",
         "pattern": "stripeH",
         "patternColor": "accent2",
-        "patternScale": 2
+        "patternScale": 3
       },
       "arms": {
         "base": "cloth",
-        "shoulder": "none",
+        "shoulder": "accent",
         "side": "#8A6A08",
         "wrist": "#FFF0B8",
         "lower": "#8A6A08",
@@ -8878,7 +8878,7 @@
       },
       "legs": {
         "base": "cloth",
-        "center": "none",
+        "center": "dark",
         "side": "#8A6A08",
         "boot": "#1A1A22",
         "trunks": "none",
@@ -8923,7 +8923,7 @@
         "accent": "#C82A2A",
         "accent2": "#E8C84A",
         "eye": "#12100C",
-        "glow": "#C82A2A",
+        "glow": "#DB7272",
         "trim": "#1A2430",
         "skin": "#E8F0FF",
         "hair": "#3A7AC8",
@@ -8936,7 +8936,7 @@
         "foreheadGem": "none",
         "eyeStyle": "oval",
         "eye": "#12100C",
-        "jaw": "#A7ADB8",
+        "jaw": "#B3C0CC",
         "brow": "none",
         "mouth": "trim",
         "mouthStyle": "grin",
@@ -8951,7 +8951,7 @@
         "side": "#122A4A",
         "inner": "none",
         "emblem": "accent",
-        "lower": "#122A4A",
+        "lower": "#AFBBC7",
         "pattern": "none",
         "patternColor": "accent2",
         "patternScale": 2
@@ -8982,8 +8982,8 @@
         "hatStyle": "hair",
         "hatTrim": "none",
         "jacket": "none",
-        "sleeves": "none",
-        "pants": "none",
+        "sleeves": "dark",
+        "pants": "dark",
         "glasses": "none",
         "glassesStyle": "round",
         "cuffs": "#E0F0FF"
