@@ -93,3 +93,5 @@ tool/**/.venv*/
 # - tools/_skin_stats.py 是临时统计探针，结论已写进 tools/ 下的正式审计脚本
 /tool/_read_key.dart
 /tools/_skin_stats.py
+# 50 张重绘验证用的选样快照，属一次性数据。渲染/验证脚本需要它时就地生成。
+/tools/_subset_50.json
