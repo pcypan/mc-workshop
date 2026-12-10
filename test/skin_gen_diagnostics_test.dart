@@ -92,6 +92,42 @@ void main() {
       final gaps = detectFieldGaps(raw, _withField('shading', 'ramp'));
       expect(gaps, isNot(contains(SkinFieldGap.patternColor)));
     });
+
+    test('纹样被本地清空后，不再判 patternColor（这是真踩过的坑）', () {
+      // 实际链路里 `ensurePatternFromDescription` 会在描述没点名花纹时把纹样
+      // 关掉。清空后 patternColor 根本不会被渲染用到，记成「模型缺失」是假信号。
+      // 起初用 raw.pattern 判定，导致 patternColor 缺失率虚高。
+      var raw = _bare();
+      final rawJson = raw.toJson();
+      (rawJson['body'] as Map<String, dynamic>)['pattern'] = 'stripe';
+      raw = SkinRecipe.fromJson(rawJson);
+
+      // 归一化后纹样已被清空。
+      var norm = _withField('shading', 'ramp');
+      final normJson = norm.toJson();
+      (normJson['body'] as Map<String, dynamic>)['pattern'] = 'none';
+      norm = SkinRecipe.fromJson(normJson);
+
+      expect(detectFieldGaps(raw, norm), isNot(contains(SkinFieldGap.patternColor)));
+    });
+
+    test('纹样保留且花纹色被改写时才判 patternColor', () {
+      var raw = _bare();
+      final rawJson = raw.toJson();
+      (rawJson['body'] as Map<String, dynamic>)
+        ..['pattern'] = 'stripe'
+        ..['patternColor'] = 'accent2';
+      raw = SkinRecipe.fromJson(rawJson);
+
+      var norm = _withField('shading', 'ramp');
+      final normJson = norm.toJson();
+      (normJson['body'] as Map<String, dynamic>)
+        ..['pattern'] = 'stripe'
+        ..['patternColor'] = 'accent'; // 自动选取改成了 accent
+      norm = SkinRecipe.fromJson(normJson);
+
+      expect(detectFieldGaps(raw, norm), contains(SkinFieldGap.patternColor));
+    });
   });
 
   group('SkinGenLogSink', () {

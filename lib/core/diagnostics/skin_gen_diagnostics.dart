@@ -431,23 +431,24 @@ List<SkinFieldGap> detectFieldGaps(SkinRecipe raw, SkinRecipe normalized) {
   // 因此这里只在明确为 false 时记一条（模型主动写了 false，被归一化改成 true）。
   if (!raw.outer.trimOutline) gaps.add(SkinFieldGap.trimOutline);
 
-  // 纹样色：只有启用了纹样的部位才有意义。被自动选取改写过也算「模型没选对」，
-  // 因为那个字段的意图就是让模型按底色挑一个能看清的颜色。
-  // 三个部位的类型各不相同（RecipeBody/Arms/Legs），不能塞进同一个列表，
-  // 用 (pattern, patternColor) 元组逐个比对。
-  bool patternColorChanged(
-    String rawPattern,
-    String rawColor,
-    String normColor,
-  ) =>
-      rawPattern != 'none' && rawColor != normColor;
+  // 纹样色：判定必须以**最终配方**（normalized）是否启用纹样为准，不能看 raw。
+  //
+  // 踩过的坑：起初用 `raw.body.pattern != 'none'` 判定，但纹样会在
+  // `ensurePatternFromDescription` 里被本地清空（描述没点名花纹时兜底关闭）。
+  // 清空之后 `patternColor` 根本不会被渲染用到，把它记成「模型缺失」是假信号——
+  // 实际统计出来会发现 patternColor 缺失率虚高，而真相是那些配方的纹样被有意关掉了。
+  //
+  // 正确口径：只有**最终仍然启用纹样**的部位，才谈得上「花纹色选得对不对」。
+  bool patternColorChanged(String rawPattern, String rawColor,
+          String normPattern, String normColor) =>
+      normPattern != 'none' && (rawPattern != 'none' && rawColor != normColor);
 
   if (patternColorChanged(raw.body.pattern, raw.body.patternColor,
-          normalized.body.patternColor) ||
+          normalized.body.pattern, normalized.body.patternColor) ||
       patternColorChanged(raw.arms.pattern, raw.arms.patternColor,
-          normalized.arms.patternColor) ||
+          normalized.arms.pattern, normalized.arms.patternColor) ||
       patternColorChanged(raw.legs.pattern, raw.legs.patternColor,
-          normalized.legs.patternColor)) {
+          normalized.legs.pattern, normalized.legs.patternColor)) {
     gaps.add(SkinFieldGap.patternColor);
   }
 
