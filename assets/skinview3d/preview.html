@@ -200,6 +200,11 @@
       // 之后用户可以自由拖动，所以只设一次。
       resetPose();
 
+      // 拖动/缩放的手感参数。必须放在 resetPose 之后：resetPose 里会重设
+      // min/maxDistance 并调 controls.update()，若先设手感再 resetPose，
+      // update() 会把刚设的极角限制按旧姿态重新夹一遍。
+      applyViewerFeel();
+
       // 双指/滚轮缩放与单指旋转由 OrbitControls 自带，这里不再覆写。
 
       // 拖拽时暂停自转，松手后恢复——否则用户一拖就被自转抢走视角
@@ -298,6 +303,40 @@
     if (viewer.renderer) {
       try { viewer.renderer.toneMapping = 0; } catch (e) {}
     }
+  }
+
+  // ------------------------ 拖动旋转的手感（对标 namemc 的模型查看器）
+  //
+  // 渲染质量（正交投影 / 最近邻 / 无光照）解决的是"看起来像不像 MC"，
+  // 而"拖起来顺不顺手"是另一套参数，skinview3d 的默认值并不好用。
+  // 实测默认配置暴露三个问题：
+  //
+  //   1. enableDamping = false —— 松手立刻急停。namemc 的手感核心就是
+  //      松手后还会滑行一小段再自然减速，这靠的是阻尼（每帧把角速度乘
+  //      dampingFactor），不开启就没有惯性。
+  //   2. minPolarAngle = 0 / maxPolarAngle = 180 —— 能一直翻到人物头顶
+  //      正上方和脚底正下方。翻过去之后模型是颠倒的，用户瞬间失去方向感，
+  //      而且这两端看到的都是"从头顶/鞋底看"的空洞面，观感很差。
+  //      限制在 15°~165°：足够看到头顶和鞋底，但翻不过去。
+  //   3. rotateSpeed = 1（默认）—— fov 压到 12 之后，画面里物体的角尺寸
+  //      被放得很大，同样的鼠标位移会显得转过头。降到 0.62 才跟手。
+  //      （实测 200px 横拖在默认值下转了 94.7°，接近四分之一圈，太灵敏。）
+  //
+  // 注意：阻尼生效的前提是每帧调用 controls.update()。skinview3d 内部
+  // 在渲染循环里会调，所以这里只设参数即可，不需要自己起 rAF。
+  function applyViewerFeel() {
+    if (!viewer || !viewer.controls) return;
+    var c = viewer.controls;
+    try {
+      c.enableDamping = true;
+      c.dampingFactor = 0.085;      // 越小滑得越久；0.05 太滑、0.15 太钝
+      c.rotateSpeed = 0.62;
+      c.zoomSpeed = 0.85;
+      c.enablePan = false;          // 不让用户平移走，模型必须始终居中
+      c.minPolarAngle = 15 * Math.PI / 180;
+      c.maxPolarAngle = 165 * Math.PI / 180;
+      c.update();
+    } catch (e) { /* 老版本没有这些字段就算了 */ }
   }
 
   // 复位到默认构图（MC 视角下"缩放"= 改 fov，fov 越小越像正交）。

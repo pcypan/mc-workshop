@@ -6,6 +6,7 @@
 //
 // 输出：build/skin_contact_sheet/NN.png（每张 5×4 = 20 款皮肤）
 // 单张皮肤按 4 倍放大，格内画正面 + 背面两个视角。
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -111,21 +112,50 @@ class _C {
 
 void main() {
   test('生成皮肤联系表', () async {
-    final dir = Directory('assets/builtin_skins');
-    final files = dir
-        .listSync()
-        .whereType<File>()
-        .where((f) => f.path.endsWith('.png') && !f.path.endsWith('_cape.png'))
-        .map((f) => f.path)
-        .toList()
-      ..sort();
+    // 按 manifest.json 的顺序排，而不是按文件名字母序。
+    //
+    // 原因：manifest 是按分类分组的（animation-classics / casual-and-cozy / …），
+    // 字母序会把同一风格的角色打散到不同页，看的时候毫无节奏。而且只有按
+    // manifest 排，才能把 `name` 正确标到每一格上——字母序根本对不上号。
+    final manifest = (jsonDecode(
+            File('assets/builtin_skins/manifest.json').readAsStringSync())
+        as List<dynamic>)
+        .cast<Map>();
+    final files = <String>[];
+    final names = <String>[];
+    for (final m in manifest) {
+      final f = m['file'].toString();
+      final p = 'assets/builtin_skins/$f';
+      if (File(p).existsSync()) {
+        files.add(p);
+        names.add(m['name'].toString());
+      }
+    }
 
     final outDir = 'build/skin_contact_sheet';
+    // 清掉旧页，避免上次页数更多时留下对不上的残页
+    final od = Directory(outDir);
+    if (od.existsSync()) {
+      for (final f in od.listSync().whereType<File>()) {
+        if (f.path.endsWith('.png')) f.deleteSync();
+      }
+    }
     final pages = (files.length / (_cols * _rows)).ceil();
     for (var p = 0; p < pages; p++) {
       final slice = files.skip(p * _cols * _rows).take(_cols * _rows).toList();
       await _drawSheet(slice, '$outDir/${(p + 1).toString().padLeft(2, "0")}.png');
     }
+    // 格子索引映射：图集里第 p 页第 i 格对应哪个角色。
+    // 页面侧靠它给每格标名字（在 PNG 上烧字要额外塞点阵字体，收益不划算）。
+    File('$outDir/cells.json').writeAsStringSync(jsonEncode([
+      for (var i = 0; i < files.length; i++)
+        {
+          'page': i ~/ (_cols * _rows),
+          'slot': i % (_cols * _rows),
+          'file': files[i].split('/').last,
+          'name': names[i],
+        }
+    ]));
     // ignore: avoid_print
     print('联系表已生成到 $outDir ：${files.length} 张皮肤，共 $pages 页');
 

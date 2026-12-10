@@ -245,7 +245,7 @@ class SkinTabState extends State<SkinTab> {
                       '   https://zh-cn.namemc.com/skin/2629cf54...（64 位）\n'
                       '② 皮肤 hash 或 textures.minecraft.net 直链\n'
                       '③ 任意皮肤站的 PNG 图片地址（.png 结尾）\n'
-                      '   MinecraftSkins / NovaSkin 等作品页右键「复制图片地址」\n'
+                      '   MinecraftSkins 等作品页右键「复制图片地址」\n'
                       '④ 正版玩家昵称 / UUID（可带披风）',
                       style: TextStyle(
                         fontSize: 11.5,
@@ -782,13 +782,30 @@ class SkinTabState extends State<SkinTab> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        current == null ? 'Steve / Alex（默认）' : current.name,
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: c.text,
-                        ),
+                      // 名字与披风徽章同一行：当前皮肤也可能是带披风的，
+                      // 以前这块只显示名字，用户看不出它带披风。
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              current == null
+                                  ? 'Steve / Alex（默认）'
+                                  : current.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                color: c.text,
+                              ),
+                            ),
+                          ),
+                          if (current != null &&
+                              hasCapeBadge(current.capeFileName)) ...[
+                            const SizedBox(width: 8),
+                            _capeBadge(c),
+                          ],
+                        ],
                       ),
                       const SizedBox(height: 4),
                       Text(
@@ -800,12 +817,53 @@ class SkinTabState extends State<SkinTab> {
                     ],
                   ),
                 ),
-                if (current != null)
+                if (current != null) ...[
+                  const SizedBox(width: 8),
+                  // 平面预览（正反面）与 3D 预览并排，图标尺寸与卡片角标一致（16px）。
+                  // 热区仍给 32px：当前皮肤是用户最常看的一块，值得给足点击面积；
+                  // 视觉尺寸统一、热区按各自空间安排，才不会一边显小一边显挤。
+                  IconButton(
+                    key: const Key('skin_current_preview'),
+                    icon: Icon(
+                      Icons.visibility_outlined,
+                      size: 16,
+                      color: c.muted,
+                    ),
+                    tooltip: '预览正反面',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    onPressed: () => showSkinPreviewDialog(
+                      context: context,
+                      name: current.name,
+                      model: current.model,
+                      filePath: _skinPath(current),
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('skin_current_3d'),
+                    icon: Icon(
+                      Icons.view_in_ar_outlined,
+                      size: 16,
+                      color: c.muted,
+                    ),
+                    tooltip: '3D 预览',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    onPressed: () => _openLocal3d(current),
+                  ),
+                  const SizedBox(width: 6),
                   OutlinedButton.icon(
                     onPressed: _busy ? null : _uninstall,
                     icon: const Icon(Icons.restore, size: 16),
                     label: const Text('还原默认'),
                   ),
+                ],
               ],
             ),
           ),
@@ -1190,62 +1248,73 @@ class SkinTabState extends State<SkinTab> {
     child: Column(
       children: [
         Expanded(
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              SkinFigure(
-                assetPath: skin.assetPath,
-                model: skin.skinModel,
-                width: 48,
-                height: 96,
-              ),
-              if (hasCapeBadge(skin.cape))
-                Positioned(top: 0, left: 0, child: _capeBadge(c)),
-              Positioned(
-                top: 0,
-                right: 0,
-                child: IconButton(
-                  icon: Icon(
-                    Icons.visibility_outlined,
-                    size: 15,
-                    color: c.muted,
-                  ),
-                  tooltip: '预览正反面',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 22,
-                    height: 22,
-                  ),
-                  onPressed: () => showSkinPreviewDialog(
-                    context: context,
-                    name: skin.name,
-                    model: skin.skinModel,
-                    assetPath: skin.assetPath,
+          // Stack 必须撑满卡片宽度。Column 默认 crossAxisAlignment.center
+          // 会让子元素按内容收缩，Stack 就只剩皮肤图那么宽（48~64px），
+          // 于是 left:0 / right:0 成了「皮肤图的左右边缘」而不是卡片边缘——
+          // 披风徽章和两个操作按钮全挤在中间那一小块里互相压着。
+          // 这才是「角标挤在一起」的真正原因，改 left 偏移量治不了。
+          child: SizedBox(
+            width: double.infinity,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SkinFigure(
+                  assetPath: skin.assetPath,
+                  model: skin.skinModel,
+                  width: 48,
+                  height: 96,
+                ),
+                if (hasCapeBadge(skin.cape))
+                  Positioned(top: 0, left: 0, child: _capeBadge(c)),
+                // 两个操作按钮打包贴右上角，披风徽章单独占左上角，
+                // 中间整片留白，谁也不碰谁。
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: Icon(
+                          Icons.visibility_outlined,
+                          size: 16,
+                          color: c.muted,
+                        ),
+                        tooltip: '预览正反面',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 24,
+                          height: 24,
+                        ),
+                        onPressed: () => showSkinPreviewDialog(
+                          context: context,
+                          name: skin.name,
+                          model: skin.skinModel,
+                          assetPath: skin.assetPath,
+                        ),
+                      ),
+                      // 3D 预览入口：可拖拽旋转 / 滚轮缩放，能看外层壳与披风。
+                      // 与左边那个「预览正反面」并存：那个是轻量平面图，一眼扫过；
+                      // 这个是交互式，用来确认帽子/外套/披风挂在身上的实际体积。
+                      IconButton(
+                        icon: Icon(
+                          Icons.view_in_ar_outlined,
+                          size: 16,
+                          color: c.muted,
+                        ),
+                        tooltip: '3D 预览',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 24,
+                          height: 24,
+                        ),
+                        onPressed: () => _openBuiltin3d(skin),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              // 3D 预览入口：可拖拽旋转 / 滚轮缩放，能看外层壳与披风。
-              // 与上面那个「预览正反面」并存：那个是轻量平面图，一眼扫过；
-              // 这个是交互式，用来确认帽子/外套/披风挂在身上的实际体积。
-              Positioned(
-                top: 0,
-                left: 24,
-                child: IconButton(
-                  icon: Icon(
-                    Icons.view_in_ar_outlined,
-                    size: 15,
-                    color: c.muted,
-                  ),
-                  tooltip: '3D 预览',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: 22,
-                    height: 22,
-                  ),
-                  onPressed: () => _openBuiltin3d(skin),
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 4),
@@ -1309,59 +1378,65 @@ class SkinTabState extends State<SkinTab> {
       child: Column(
         children: [
           Expanded(
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                SkinFigure(
-                  filePath: _skinPath(e),
-                  model: e.model,
-                  width: 64,
-                  height: 128,
-                ),
-                if (hasCapeBadge(e.capeFileName))
-                  Positioned(top: 0, left: 0, child: _capeBadge(c)),
-                Positioned(
-                  top: 0,
-                  right: 0,
-                  child: IconButton(
-                    icon: Icon(
-                      Icons.visibility_outlined,
-                      size: 17,
-                      color: c.muted,
-                    ),
-                    tooltip: '预览正反面',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 26,
-                      height: 26,
-                    ),
-                    onPressed: () => showSkinPreviewDialog(
-                      context: context,
-                      name: e.name,
-                      model: e.model,
-                      filePath: _skinPath(e),
+            // 同内置卡片：Stack 撑满卡片宽度，left/right 才是卡片边缘。
+            child: SizedBox(
+              width: double.infinity,
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  SkinFigure(
+                    filePath: _skinPath(e),
+                    model: e.model,
+                    width: 64,
+                    height: 128,
+                  ),
+                  if (hasCapeBadge(e.capeFileName))
+                    Positioned(top: 0, left: 0, child: _capeBadge(c)),
+                  // 操作按钮整组贴右上角，披风徽章占左上角，互不遮挡。
+                  Positioned(
+                    top: 0,
+                    right: 0,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: Icon(
+                            Icons.visibility_outlined,
+                            size: 17,
+                            color: c.muted,
+                          ),
+                          tooltip: '预览正反面',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 26,
+                            height: 26,
+                          ),
+                          onPressed: () => showSkinPreviewDialog(
+                            context: context,
+                            name: e.name,
+                            model: e.model,
+                            filePath: _skinPath(e),
+                          ),
+                        ),
+                        IconButton(
+                          icon: Icon(
+                            Icons.view_in_ar_outlined,
+                            size: 17,
+                            color: c.muted,
+                          ),
+                          tooltip: '3D 预览',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 26,
+                            height: 26,
+                          ),
+                          onPressed: () => _openLocal3d(e),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                Positioned(
-                  top: 0,
-                  left: 28,
-                  child: IconButton(
-                    icon: Icon(
-                      Icons.view_in_ar_outlined,
-                      size: 17,
-                      color: c.muted,
-                    ),
-                    tooltip: '3D 预览',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 26,
-                      height: 26,
-                    ),
-                    onPressed: () => _openLocal3d(e),
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
           const SizedBox(height: 8),

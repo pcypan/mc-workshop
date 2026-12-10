@@ -54,13 +54,17 @@ Here is the skin recipe:
       expect(r.legs.center, 'none');
     });
 
-    test('外层配件缺字段时默认全 none（旧配方兼容）', () {
+    test('外层配件缺字段时默认 auto（v10：外层默认全开）', () {
+      // v10 起 `outer` 缺字段不再是 "none"。老语义下模型拿不准就全填 none，
+      // 生成出来的皮肤只有贴身内层，3D 里就是一颗光方块；现在默认按内层
+      // 同材质补一层壳，只有明确写 none 才不画。
       final r = parseRecipeResponse('{"name":"old"}');
-      expect(r.outer.hat, 'none');
-      expect(r.outer.hatStyle, 'helmet');
-      expect(r.outer.jacket, 'none');
-      expect(r.outer.sleeves, 'none');
-      expect(r.outer.pants, 'none');
+      expect(r.outer.hat, 'auto');
+      expect(r.outer.hatStyle, 'auto');
+      expect(r.outer.jacket, 'auto');
+      expect(r.outer.sleeves, 'auto');
+      expect(r.outer.pants, 'auto');
+      expect(r.outer.garmentStyle, 'auto');
     });
 
     test('解析外层配件字段', () {
@@ -286,11 +290,13 @@ Here is the skin recipe:
         }
       }
       expect(hollow, 60, reason: 'outline 中间应整片镂空');
-      // 侧面同样只留两侧各 1 列（x=16 与 x=19），中间 x=17/18 镂空。
-      expect(solid(16, 40), isTrue);
-      expect(solid(19, 40), isTrue);
-      expect(solid(17, 40), isFalse, reason: '侧面中段应镂空');
-      expect(solid(18, 40), isFalse, reason: '侧面中段应镂空');
+      // 侧面整面铺满：4 像素宽的面挖环只剩 2 列悬空在外层壳上，
+      // 渲染出来是一根根竖条（护栏感），所以窄面不做镂空。
+      for (var y = 36; y < 48; y++) {
+        for (var x = 16; x < 20; x++) {
+          expect(solid(x, y), isTrue, reason: '侧面 x=$x y=$y 应铺满');
+        }
+      }
       // 底面在 (28,32) 起 8×4：非 full 时只留 1 格环边，中间 6×2=12 格镂空。
       // （`_fillGarment` 的注释写明了底面镂空是为了仰视角度不出现突兀实心板。）
       var bottomHollow = 0;
@@ -365,28 +371,33 @@ Here is the skin recipe:
       final px = bytes!.buffer.asUint8List();
       bool solid(int x, int y) => px[(y * 64 + x) * 4 + 3] >= 200;
 
-      // 领口 1 行（y=36）整行不透明。
+      // 领口 2 行（y=36..37）整行不透明。
       for (var x = 20; x < 28; x++) {
         expect(solid(x, 36), isTrue, reason: '领口 x=$x 应不透明');
+        expect(solid(x, 37), isTrue, reason: '领口 x=$x 应不透明');
       }
       // 下摆 2 行（y=46..47）不透明，比 outline 的 1 行更厚。
       for (var x = 20; x < 28; x++) {
         expect(solid(x, 46), isTrue, reason: '下摆 x=$x 应不透明');
         expect(solid(x, 47), isTrue, reason: '下摆 x=$x 应不透明');
       }
-      // 两襟 x=20 与 x=27 整列不透明。
+      // 两襟各 2 列（x=20..21 与 x=26..27）整列不透明。
+      //
+      // 门襟从 1 列加厚到 2 列：1 列时 8×12 的胸口只剩一个 6×9 的大洞，
+      // 外套变成一圈细框，渲染出来是「护栏」而不是「敞怀的外套」。
       for (var y = 36; y < 48; y++) {
-        expect(solid(20, y), isTrue, reason: '左襟 y=$y 应不透明');
-        expect(solid(27, y), isTrue, reason: '右襟 y=$y 应不透明');
+        for (final x in [20, 21, 26, 27]) {
+          expect(solid(x, y), isTrue, reason: '门襟 x=$x y=$y 应不透明');
+        }
       }
-      // 胸口 6×9 = 54 格镂空（行 37..45）。
+      // 胸口 4×8 = 32 格镂空（列 22..25，行 38..45）。
       var hollow = 0;
-      for (var y = 37; y < 46; y++) {
-        for (var x = 21; x < 27; x++) {
+      for (var y = 38; y < 46; y++) {
+        for (var x = 22; x < 26; x++) {
           if (!solid(x, y)) hollow++;
         }
       }
-      expect(hollow, 54, reason: 'open 胸口应镂空');
+      expect(hollow, 32, reason: 'open 胸口应镂空');
     });
 
     test('眼镜按外层头 UV 落位，镜片中心透明露出眼睛', () async {

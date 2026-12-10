@@ -71,6 +71,12 @@ class WorkshopTabState extends State<WorkshopTab> {
   String _phase = '';
   String _filter = 'all';
   String _preset = 'deepseek';
+
+  /// 模型下拉选中「自定义（手填）」时为 true，此时额外渲染手填框。
+  bool _customModel = false;
+
+  /// 模型下拉的「自定义」哨兵值。
+  static const String _kCustomModel = '__custom__';
   BackendKind _backend = BackendKind.freeOnline;
   WorkshopTranslateMode _mode = WorkshopTranslateMode.append;
 
@@ -197,12 +203,100 @@ class WorkshopTabState extends State<WorkshopTab> {
       presetIdFromUrlAndModel(base, model);
 
   void _applyPreset(String value) {
-    setState(() => _preset = value);
+    setState(() {
+      _preset = value;
+      // 切供应商后回到「选清单」态，新预设的默认模型确定可用。
+      _customModel = false;
+    });
     final preset = presetById(value);
-    if (preset == null) return; // custom：保留用户手填
+    if (preset == null) {
+      // custom：保留用户手填，但模型要切成手填态才好编辑。
+      setState(() => _customModel = true);
+      return;
+    }
     _baseCtl.text = preset.baseUrl;
     _modelCtl.text = preset.model;
     if (preset.note.isNotEmpty) widget.onWarn('${preset.label}：${preset.note}');
+  }
+
+  /// 模型选择：预设供应商给下拉清单，选「自定义」才出文本框手填。
+  Widget _buildModelPicker(McColors c, bool enabled) {
+    final preset = presetById(_preset);
+    final cur = _modelCtl.text.trim();
+
+    if (preset == null || preset.models.isEmpty) {
+      return TextField(
+        key: const Key('workshop_model_custom'),
+        controller: _modelCtl,
+        enabled: enabled,
+        decoration: const InputDecoration(
+          isDense: true,
+          labelText: '模型',
+          hintText: '自行填写该接口支持的型号',
+          border: OutlineInputBorder(),
+        ),
+      );
+    }
+
+    // 当前型号不在清单里时插到最前，避免 initialValue 不在 items 里的断言。
+    final choices = modelChoicesFor(_preset, cur);
+    final safeSelected = _customModel
+        ? _kCustomModel
+        : (choices.models.contains(cur) ? cur : choices.models.first);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          key: const Key('workshop_model_choice'),
+          isExpanded: true,
+          initialValue: safeSelected,
+          decoration: const InputDecoration(
+            isDense: true,
+            labelText: '模型',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            const DropdownMenuItem(value: _kCustomModel, child: Text('自定义（手填）')),
+            for (final m in choices.models)
+              DropdownMenuItem(value: m, child: Text(m)),
+          ],
+          onChanged: !enabled
+              ? null
+              : (v) {
+                  if (v == null) return;
+                  setState(() {
+                    if (v == _kCustomModel) {
+                      _customModel = true;
+                    } else {
+                      _customModel = false;
+                      _modelCtl.text = v;
+                    }
+                  });
+                },
+        ),
+        if (_customModel) ...[
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('workshop_model_custom'),
+            controller: _modelCtl,
+            enabled: enabled,
+            decoration: const InputDecoration(
+              isDense: true,
+              labelText: '模型名称',
+              hintText: '该供应商支持的任意型号',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ] else if (choices.includesCustom) ...[
+          const SizedBox(height: 4),
+          Text(
+            '当前型号不在预设清单内，已作为选项保留。',
+            style: TextStyle(fontSize: 11, color: c.muted),
+          ),
+        ],
+      ],
+    );
   }
 
   void _persist() {
@@ -1750,15 +1844,7 @@ class WorkshopTabState extends State<WorkshopTab> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          TextField(
-                            controller: _modelCtl,
-                            enabled: !uiBusy,
-                            decoration: const InputDecoration(
-                              isDense: true,
-                              labelText: '模型',
-                              border: OutlineInputBorder(),
-                            ),
-                          ),
+                          _buildModelPicker(c, !uiBusy),
                           const SizedBox(height: 8),
                           TextField(
                             controller: _keyCtl,

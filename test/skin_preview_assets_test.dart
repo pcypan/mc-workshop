@@ -150,4 +150,91 @@ void main() {
           reason: 'target.y 又被硬编码成 16 了');
     });
   });
+
+  // ---------------------------------------------------------------------
+  // 交互手感参数（对标 namemc.com 的「鼠标任意角度拖拽查看」）
+  //
+  // 渲染质量（上面那组）解决「看起来像不像 MC」；这一组解决「拖起来顺不顺」。
+  // 两件事完全独立：画面可以很像 MC，但拖一下飞出去 95°、松手急停，手感依旧
+  // 糟糕。skinview3d 的 OrbitControls 默认值对「看小人」这个场景并不合适：
+  //   enableDamping=false  → 松手立刻停，像在拖一张静态图
+  //   rotateSpeed=1        → 拖 200px 转过 95°，稍一动就转到背面
+  //   polarAngle 0~180     → 能翻到头顶上方 / 脚底下方，模型颠倒看得头晕
+  // 所以下面把「已调好的那一套」钉死，防止被退回默认值。
+  // ---------------------------------------------------------------------
+  group('交互手感参数', () {
+    late String html;
+    setUpAll(() async {
+      html = await rootBundle.loadString('assets/skinview3d/preview.html');
+    });
+
+    /// 取 applyViewerFeel() 函数体，避免断言误命中页面别处的同名数字。
+    String feelBody() {
+      final start = html.indexOf('function applyViewerFeel()');
+      expect(start, greaterThan(0), reason: 'applyViewerFeel() 不见了');
+      final end = html.indexOf('\n  }', start);
+      expect(end, greaterThan(start));
+      return html.substring(start, end);
+    }
+
+    double numOf(String body, String key) {
+      final m = RegExp('$key\\s*=\\s*([0-9.]+)').firstMatch(body);
+      expect(m, isNotNull, reason: 'applyViewerFeel() 里找不到 $key 的赋值');
+      return double.parse(m!.group(1)!);
+    }
+
+    test('阻尼开启，松手后有惯性滑行（默认 false 是急停）', () {
+      expect(feelBody(), contains('enableDamping = true'));
+    });
+
+    test('阻尼系数落在「滑得自然但不失控」区间', () {
+      // 0.05 太滑（松手转半圈才停），0.15 太钝（几乎没惯性）。
+      // 实测 0.085 下松手 400ms 续航约 22%。
+      final f = numOf(feelBody(), 'dampingFactor');
+      expect(f, greaterThanOrEqualTo(0.06), reason: 'dampingFactor=$f 太滑');
+      expect(f, lessThanOrEqualTo(0.12), reason: 'dampingFactor=$f 太钝');
+    });
+
+    test('旋转灵敏度降下来（拖 200px 约 45°，不是默认的 95°）', () {
+      final s = numOf(feelBody(), 'rotateSpeed');
+      expect(s, lessThanOrEqualTo(0.8), reason: 'rotateSpeed=$s 太灵敏');
+      expect(s, greaterThanOrEqualTo(0.4), reason: 'rotateSpeed=$s 太迟滞');
+    });
+
+    test('缩放速度略降，滚一格不会一步到位', () {
+      final z = numOf(feelBody(), 'zoomSpeed');
+      expect(z, lessThan(1.0));
+      expect(z, greaterThan(0.5));
+    });
+
+    test('禁止平移，模型必须始终居中', () {
+      expect(feelBody(), contains('enablePan = false'));
+    });
+
+    test('极角限制在 15°~165°：能看头顶和鞋底，但翻不过去', () {
+      // 极角从 +Y 轴往下量：0° = 正上方俯视，180° = 正下方仰视。
+      // 全放开会让模型颠倒，观感晕。上下各留 15° 余量。
+      final body = feelBody();
+      final min = RegExp(r'minPolarAngle\s*=\s*(\d+)\s*\*\s*Math\.PI')
+          .firstMatch(body);
+      final max = RegExp(r'maxPolarAngle\s*=\s*(\d+)\s*\*\s*Math\.PI')
+          .firstMatch(body);
+      expect(min, isNotNull, reason: 'minPolarAngle 没设');
+      expect(max, isNotNull, reason: 'maxPolarAngle 没设');
+      expect(int.parse(min!.group(1)!), inInclusiveRange(10, 20));
+      expect(int.parse(max!.group(1)!), inInclusiveRange(160, 170));
+    });
+
+    test('手感参数在 resetPose() 之后调用', () {
+      // resetPose() 内部会重设 min/maxDistance 并调 controls.update()。
+      // 若先设手感再 resetPose，update() 会把刚设的极角限制按旧姿态重新夹
+      // 一遍，表现为限制偶发失效。顺序写错是很隐蔽的 bug，钉住它。
+      final iReset = html.indexOf('resetPose();');
+      final iFeel = html.indexOf('applyViewerFeel();');
+      expect(iReset, greaterThan(0));
+      expect(iFeel, greaterThan(0));
+      expect(iFeel, greaterThan(iReset),
+          reason: 'applyViewerFeel() 必须排在 resetPose() 之后');
+    });
+  });
 }

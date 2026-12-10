@@ -1,4 +1,4 @@
-/// 皮肤站入口回归：四个站点必须在皮肤管理页常驻可见，
+/// 皮肤站入口回归：可用的站点必须在皮肤管理页常驻可见，
 /// 而不是只藏在「批量导入」对话框里（用户反馈过"跳转没接上"）。
 ///
 /// 这里断言的是源码里的接线，不是渲染结果——渲染要靠 widget 测试，
@@ -56,5 +56,67 @@ void main() {
     for (final s in kSkinSites) {
       expect(s.url, startsWith('https://'), reason: '${s.label}');
     }
+  });
+
+  test('已下线的站点不得回到清单', () {
+    // NovaSkin / SkinCraft 实际用不了（打不开、拿不到可用链接）。
+    // 留着按钮只会让人点了白等，所以下线。这条防回归。
+    final ids = kSkinSites.map((s) => s.id).toSet();
+    expect(ids.contains('novaskin'), isFalse, reason: 'NovaSkin 已下线');
+    expect(ids.contains('skincraft'), isFalse, reason: 'SkinCraft 已下线');
+  });
+
+  test('当前皮肤区有预览与 3D 入口', () {
+    // 用户反馈：顶部「当前皮肤」只能还原默认，想看正反面或 3D 得去下面
+    // 卡片里找同一个皮肤，很绕。这里断言两处入口都在。
+    expect(
+      src.contains("Key('skin_current_preview')"),
+      isTrue,
+      reason: '当前皮肤区缺少「预览正反面」按钮',
+    );
+    expect(
+      src.contains("Key('skin_current_3d')"),
+      isTrue,
+      reason: '当前皮肤区缺少「3D 预览」按钮',
+    );
+    // 披风标识：当前皮肤带披风时也要显示徽章
+    expect(
+      src.contains('hasCapeBadge(current.capeFileName)'),
+      isTrue,
+      reason: '当前皮肤带披风时应显示「披风」徽章',
+    );
+  });
+
+  test('卡片角标不再用 left 魔法数定位（防与披风徽章重叠）', () {
+    // 曾经 3D 按钮写 `left: 24`（内置）/ `left: 28`（本地），想躲开左上角
+    // 宽约 40px 的披风徽章，但只躲开一半，两个图标叠在一起。
+    // 现在改成「两个操作按钮打包成 Row 贴右」，不该再出现这两个值。
+    expect(
+      src.contains('left: 24,'),
+      isFalse,
+      reason: '3D 按钮又回到 left:24 定位，会和披风徽章重叠',
+    );
+    expect(
+      src.contains('left: 28,'),
+      isFalse,
+      reason: '3D 按钮又回到 left:28 定位，会和披风徽章重叠',
+    );
+  });
+
+  test('卡片里的 Stack 撑满宽度（否则角标全挤在皮肤图那一小块）', () {
+    // 真正的病根：Column 默认 crossAxisAlignment.center 会让子元素按内容
+    // 收缩，Stack 就只剩皮肤图那么宽（48~64px）。此时 left:0 / right:0
+    // 指的是「皮肤图左右边缘」，披风徽章和两个按钮全挤在中间互相压着。
+    // 修法是给 Stack 套 SizedBox(width: double.infinity) 撑满卡片。
+    // 光调 left 偏移量治不了这个，所以这条单独锁住。
+    final flat = src.replaceAll(RegExp(r'\s+'), ' ');
+    final filled = 'width: double.infinity, child: Stack('
+        .allMatches(flat)
+        .length;
+    expect(
+      filled,
+      greaterThanOrEqualTo(2),
+      reason: '内置与本地两种卡片都要用 SizedBox 把 Stack 撑满，实测当前 $filled 处',
+    );
   });
 }

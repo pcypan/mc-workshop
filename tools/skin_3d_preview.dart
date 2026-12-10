@@ -51,6 +51,9 @@ const int _ss = 3;
 /// 投影时把世界 y 减掉这个锚点，让人形竖直居中。
 const double _anchorY = 16.0;
 
+/// 相机俯角（度）。0 = 纯转台（顶面完全看不到），14° = 略俯视。
+const double _pitchDeg = 14.0;
+
 /// 单个角色在拼图里的边长（1× 单位，降采样后的像素）。
 const int _cellSize = 120;
 
@@ -69,6 +72,7 @@ class _Part {
     required this.offX,
     required this.offY,
     required this.offZ,
+    this.inflate = 0,
   });
 
   final String name;
@@ -79,6 +83,15 @@ class _Part {
 
   /// 3D 空间里的偏移（以脚底中心为原点，y 向上）。
   final double offX, offY, offZ;
+
+  /// 几何膨胀量（每侧多少单位）。内层为 0；叠加层按原版模型给
+  /// 头 +0.5（8→9）、躯干/四肢 +0.25。
+  ///
+  /// 只影响几何，不影响 UV 跨度：叠加层贴图分辨率与内层一样是 8×8，
+  /// 拉大的是模型而不是贴图——这正是原版 `CubeDeformation` 的行为。
+  /// 少了这圈膨胀，帽子会与头完全共面，渲染时 z-fighting，
+  /// 看上去仍然是「光头贴了一张纸」。
+  final double inflate;
 }
 
 /// 标准人形六个部件。UV 布局与 pixel_skin_painter 里的 kOuterBlocks 一致，
@@ -108,6 +121,40 @@ const List<_Part> _parts = [
   // 左腿：4×4×12，UV 起点 (16,48)
   _Part(name: 'leftLeg', uvX: 16, uvY: 48, w: 4, d: 4, h: 12,
       offX: 0, offY: 0, offZ: -2),
+];
+
+/// 叠加层（hat / jacket / sleeve / pants）六个部件。
+///
+/// **这一层曾经完全没被渲染**——工具只遍历 `_parts`（内层 UV），
+/// 于是交付图里人物是「光头 + 裸身」，帽子、外套、袖子、裤腿全都不见。
+/// 用它来判皮肤好坏会得到完全错误的结论：外层做得再细也看不见。
+///
+/// 叠加层与原版 `HumanoidModel` 一一对应：
+/// - head  → `hat`   texOffs(32,0)  CubeDeformation(0.5)  8→9
+/// - body  → `jacket` texOffs(16,32) CubeDeformation(0.25) 8→8.5
+/// - 四肢  → 同名 overlay texOffs(40,32)/(48,48)/(0,32)/(0,48)，同样 +0.25
+///
+/// 头部的膨胀量比四肢大一倍不是随手给的：头部是 8 单位的小方块，
+/// 0.25 的膨胀在 120px 的图里只有不到 1 像素，等于没有；原版也是 0.5。
+const List<_Part> _overlayParts = [
+  // 头部叠加层：UV 起点 (32,0)
+  _Part(name: 'head.hat', uvX: 32, uvY: 0, w: 8, d: 8, h: 8,
+      offX: -4, offY: 24, offZ: -4, inflate: 0.5),
+  // 躯干叠加层（夹克）：UV 起点 (16,32)
+  _Part(name: 'body.jacket', uvX: 16, uvY: 32, w: 8, d: 4, h: 12,
+      offX: -4, offY: 12, offZ: -2, inflate: 0.25),
+  // 右臂叠加层（袖子）：UV 起点 (40,32)
+  _Part(name: 'rightArm.sleeve', uvX: 40, uvY: 32, w: 4, d: 4, h: 12,
+      offX: -8, offY: 12, offZ: -2, inflate: 0.25),
+  // 左臂叠加层：UV 起点 (48,48)
+  _Part(name: 'leftArm.sleeve', uvX: 48, uvY: 48, w: 4, d: 4, h: 12,
+      offX: 4, offY: 12, offZ: -2, inflate: 0.25),
+  // 右腿叠加层（裤腿）：UV 起点 (0,32)
+  _Part(name: 'rightLeg.pants', uvX: 0, uvY: 32, w: 4, d: 4, h: 12,
+      offX: -4, offY: 0, offZ: -2, inflate: 0.25),
+  // 左腿叠加层：UV 起点 (0,48)
+  _Part(name: 'leftLeg.pants', uvX: 0, uvY: 48, w: 4, d: 4, h: 12,
+      offX: 0, offY: 0, offZ: -2, inflate: 0.25),
 ];
 
 /// 一个面在 UV 图上的映射。
@@ -197,8 +244,10 @@ class _Face {
 ///   所以 dirS = (1,0)，spanS = w-1；dirT = (0,-1)，spanT = d-1。
 List<_Face> _facesOf(_Part p) {
   final u = p.uvX, v = p.uvY, w = p.w, d = p.d, h = p.h;
-  final x0 = p.offX, y0 = p.offY, z0 = p.offZ;
-  final x1 = x0 + w, y1 = y0 + h, z1 = z0 + d;
+  // 几何尺寸 = UV 尺寸 + 每侧膨胀量；UV 跨度仍按 UV 尺寸算。
+  final inf = p.inflate;
+  final x0 = p.offX - inf, y0 = p.offY - inf, z0 = p.offZ - inf;
+  final x1 = p.offX + w + inf, y1 = p.offY + h + inf, z1 = p.offZ + d + inf;
 
   return [
     // 正面 (+z)
@@ -368,6 +417,9 @@ Uint8List _renderOneView(Uint8List skin, int w, int h, double rotDeg) {
   final buf = Uint8List(w * h * 4); // 全透明
   final rad = rotDeg * math.pi / 180.0;
   final cosR = math.cos(rad), sinR = math.sin(rad);
+  // 俯角：相机略高于模型。14° 足够露出顶面，又不会把脚底板或头顶拉变形。
+  final pitch = _pitchDeg * math.pi / 180.0;
+  final cosP = math.cos(pitch), sinP = math.sin(pitch);
 
   // 人形整体包围盒：x -8..8, y 0..32, z -2..2
   // 正交投影：旋转后丢掉 z，只留 x/y 映射到屏幕。
@@ -391,23 +443,48 @@ Uint8List _renderOneView(Uint8List skin, int w, int h, double rotDeg) {
 
   List<double> rotate(List<double> p) {
     final x = p[0], y = p[1], z = p[2];
-    return [x * cosR + z * sinR, y, -x * sinR + z * cosR];
+    final xr = x * cosR + z * sinR;
+    final zr = -x * sinR + z * cosR;
+    // 再绕 x 轴俯倾一点，让相机略微从上往下看。
+    //
+    // **这一下是「像不像 3D」的分水岭。** 只绕 y 轴转是纯转台视角（俯仰 0），
+    // 所有顶面法线的 n[2] 恒为 0，被背面剔除掉的顶面永远看不到 ——
+    // 帽子最亮的顶面、肩膀的顶面、头顶的轮廓全部消失，整个人只剩正/侧
+    // 两个暗面拼成的板。皮肤站的渲染器默认都带 10~20° 俯角，就是这个原因。
+    final yr = y * cosP - zr * sinP;
+    final zp = y * sinP + zr * cosP;
+    return [xr, yr, zp];
   }
 
-  final collected = <_ProjectedFace>[];
-  for (final part in _parts) {
-    for (final f in _facesOf(part)) {
-      final rc = f.corners.map(rotate).toList();
-      final n = rotate(f.normal);
-      // 背面剔除：观察者在 +z 方向看向 -z，法线 z 分量 > 0 才朝向观察者。
-      if (n[2] <= 0.0001) continue;
-      final depth = rc.map((c) => c[2]).reduce((a, b) => a + b) / 4;
-      collected.add(_ProjectedFace(f, rc, n, depth));
+  /// 收集一组部件的可见面，按深度从远到近排好。
+  List<_ProjectedFace> collect(List<_Part> parts) {
+    final out = <_ProjectedFace>[];
+    for (final part in parts) {
+      for (final f in _facesOf(part)) {
+        final rc = f.corners.map(rotate).toList();
+        final n = rotate(f.normal);
+        // 背面剔除：观察者在 +z 方向看向 -z，法线 z 分量 > 0 才朝向观察者。
+        if (n[2] <= 0.0001) continue;
+        final depth = rc.map((c) => c[2]).reduce((a, b) => a + b) / 4;
+        out.add(_ProjectedFace(f, rc, n, depth));
+      }
     }
+    out.sort((a, b) => a.depth.compareTo(b.depth));
+    return out;
   }
-  collected.sort((a, b) => a.depth.compareTo(b.depth));
 
-  for (final pf in collected) {
+  // **分两趟画，而不是把内外层混在一起排序。**
+  //
+  // 叠加层在几何上完整包住内层（每侧外扩 0.25~0.5），所以像素级结论恒为
+  // 「叠层在前」。混排时靠「面平均深度」排序是个近似——45° 视角下
+  // 帽子侧面与头部正面的平均深度非常接近，偶发误判就会让光头盖住帽子，
+  // 表现为帽檐缺一块、侧面闪一下底色。分趟后这个问题从根上不存在。
+  //
+  // 这也正是原版渲染的顺序：先画内层模型，再画叠加层模型。
+  for (final pf in collect(_parts)) {
+    _rasterizeFace(buf, w, h, pf, skin, cx, cy, scale);
+  }
+  for (final pf in collect(_overlayParts)) {
     _rasterizeFace(buf, w, h, pf, skin, cx, cy, scale);
   }
 
@@ -601,12 +678,36 @@ Future<void> _writePng(Uint8List canvas, int w, int h, String path) async {
   File(path).writeAsBytesSync(bd!.buffer.asUint8List());
 }
 
+/// 输入配方文件路径。
+///
+/// 默认读仓库内的 `tools/character_recipes.json`。设 `RECIPES=路径` 可指向
+/// 别的配方集合——审阅「刚生成的一批皮肤」时不用再把文件塞进仓库那份里
+/// 再改回来（以前为此临时改本文件，改完还得 git checkout，很容易忘掉）。
+/// `PICK=名1,名2` 可只挑其中几个角色渲染。
+String _recipesPath() =>
+    Platform.environment['RECIPES'] ?? 'tools/character_recipes.json';
+
+/// 按 `PICK` 过滤。留空表示全要。
+List<Map> _applyPick(List<Map> all) {
+  final raw = Platform.environment['PICK'];
+  if (raw == null || raw.trim().isEmpty) return all;
+  final want = raw.split(',').map((s) => s.trim()).toSet();
+  return all.where((m) {
+    final r = m['recipe'];
+    final name = (r is Map ? r['name'] : null)?.toString() ?? '';
+    return want.contains(name);
+  }).toList();
+}
+
 void main() {
   test('3D 四视角预览', () async {
-    final list = (jsonDecode(
-            File('tools/character_recipes.json').readAsStringSync())
-        as List<dynamic>)
-        .cast<Map>();
+    final list = _applyPick((jsonDecode(
+                File(_recipesPath()).readAsStringSync())
+            as List<dynamic>)
+        .cast<Map>());
+    if (list.isEmpty) {
+      fail('配方集合为空：RECIPES=${_recipesPath()} PICK=${Platform.environment['PICK']}');
+    }
 
     // 两种模式：
     //   默认（抽样）：每 10 个取 1 个，凑 10 个角色，格子 120px，一张图看完。
@@ -614,9 +715,12 @@ void main() {
     //
     // 为什么要分页：100+ 个角色 × 4 视角排成一张图，高度会到一两万像素，
     // 任何看图工具都会缩到看不清。分页后每张图高度控制在 2000px 内。
+    //
+    // 不足 10 个时全部渲染，否则抽样间隔 10 只会取到第 1 个——
+    // 用 PICK 挑三四个角色审图时正好踩这个坑，图里永远只有一个人。
     final full = Platform.environment['FULL'] == '1';
     final sample = <Map>[];
-    if (full) {
+    if (full || list.length <= 10) {
       sample.addAll(list);
     } else {
       for (var i = 0; i < list.length && sample.length < 10; i += 10) {
@@ -651,12 +755,18 @@ void main() {
         final rendered = renderOrthographic(skin, cellSize, cell);
         // 非全量模式下给前 3 个代表性角色额外输出单角色大图（放大 3×），
         // 拼图格里 120px 看不清脸，单图才够审。
-        if (!full && idx < 3) {
+        //
+        // SOLO=1 时改为**每个**角色都出单图——审阅一小批新皮肤时每张都要看，
+        // 只出前 3 个根本不够。OUTDIR=目录 可把图写到别处（默认 build/）。
+        final soloAll = Platform.environment['SOLO'] == '1';
+        if ((!full && idx < 3) || soloAll) {
           const big = 360;
           final solo = renderOrthographic(skin, big, big);
           final safe =
               recipe.name.replaceAll(RegExp(r'[^\w\u4e00-\u9fa5]+'), '_');
-          await _writePng(solo, big * 4, big, 'build/preview_3d_$safe.png');
+          final dir = Platform.environment['OUTDIR'] ?? 'build';
+          Directory(dir).createSync(recursive: true);
+          await _writePng(solo, big * 4, big, '$dir/preview_3d_$safe.png');
         }
         // 贴到拼图上
         final oy = (idx - lo) * (cell + gap);
@@ -673,9 +783,11 @@ void main() {
         }
       }
 
+      final outDir = Platform.environment['OUTDIR'] ?? 'build';
+      Directory(outDir).createSync(recursive: true);
       final name = full
-          ? 'build/preview_3d_full_p${page + 1}.png'
-          : 'build/preview_3d.png';
+          ? '$outDir/preview_3d_full_p${page + 1}.png'
+          : '$outDir/preview_3d.png';
       await _writePng(sheet, cell, totalH, name);
       // ignore: avoid_print
       print('已写入 $name（第 ${page + 1} 页，$rows 个角色 × 4 视角）');
@@ -690,7 +802,7 @@ void main() {
     //  3. 斜边不能有透明缝——45° 视角下相邻面交界处若漏像素，会露出一条
     //     底色缝，这条最容易暴露光栅化bug。
     final first = (jsonDecode(
-            File('tools/character_recipes.json').readAsStringSync())
+            File(_recipesPath()).readAsStringSync())
         as List<dynamic>)
         .cast<Map>()
         .first;

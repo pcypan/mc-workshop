@@ -41,8 +41,11 @@ class SkinSite {
 ///
 /// 选站口径：优先能让用户**拿到可直接入库的链接或 PNG**的站。
 /// - Namemc：皮肤页 `/skin/<hash>` 的 hash 即官方纹理 SHA256，粘链接即可直下；
-/// - MinecraftSkins / NovaSkin / SkinCraft：老牌社区，作品页都能拿到 PNG 直链；
+/// - MinecraftSkins：老牌社区，作品页能拿到 PNG 直链；
 /// - 中文站放在最前，照顾国内访问。
+///
+/// NovaSkin 与 SkinCraft 已移除：实际使用中打不开/拿不到可用链接，
+/// 留着按钮只会让人点了白等，不如去掉。
 const List<SkinSite> kSkinSites = [
   SkinSite(
     id: 'namemc',
@@ -55,18 +58,6 @@ const List<SkinSite> kSkinSites = [
     label: 'MinecraftSkins',
     url: 'https://www.minecraftskins.com/',
     note: '作品页右键复制图片地址',
-  ),
-  SkinSite(
-    id: 'novaskin',
-    label: 'NovaSkin',
-    url: 'https://novaskin.me/',
-    note: '可在线编辑后导出 PNG',
-  ),
-  SkinSite(
-    id: 'skincraft',
-    label: 'SkinCraft',
-    url: 'https://www.skincraft.net/',
-    note: '老牌站，支持打包下载',
   ),
 ];
 
@@ -138,11 +129,13 @@ class PlayerSkinLookup {
 
   static const _userAgent = 'mc-workshop-skin-lookup';
 
-  Uri _userUri(String name) =>
-      Uri.parse('https://api.mojang.com/users/profiles/minecraft/${Uri.encodeComponent(name)}');
+  Uri _userUri(String name) => Uri.parse(
+    'https://api.mojang.com/users/profiles/minecraft/${Uri.encodeComponent(name)}',
+  );
 
-  Uri _profileUri(String uuid) =>
-      Uri.parse('https://sessionserver.mojang.com/session/minecraft/profile/$uuid');
+  Uri _profileUri(String uuid) => Uri.parse(
+    'https://sessionserver.mojang.com/session/minecraft/profile/$uuid',
+  );
 
   /// 用户名或 32 位 UUID → 规范 UUID（不带横线）。查不到返回 null。
   Future<String?> resolveUuid(String input) async {
@@ -153,8 +146,9 @@ class PlayerSkinLookup {
     if (RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(dashless)) {
       return dashless.toLowerCase();
     }
-    if (RegExp(r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$')
-        .hasMatch(raw)) {
+    if (RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    ).hasMatch(raw)) {
       return dashless.toLowerCase();
     }
     final client = newHttpClient();
@@ -203,7 +197,8 @@ class PlayerSkinLookup {
   }
 
   /// 解析 [sessionserver] 档案 JSON，只取皮肤披风相关字段。
-  static PlayerSkinProfile? _parseProfile(Map j, String uuid) {    final name = (j['name'] as String?) ?? '';
+  static PlayerSkinProfile? _parseProfile(Map j, String uuid) {
+    final name = (j['name'] as String?) ?? '';
     var skinUrl = '';
     var capeUrl = '';
     var model = SkinModel.classic;
@@ -366,7 +361,9 @@ class PlayerSkinLookup {
     if (uri == null || !uri.hasScheme) return '';
     if (!['http', 'https'].contains(uri.scheme)) return '';
     final path = uri.path.toLowerCase();
-    if (path.endsWith('.png') || path.endsWith('.jpg') || path.endsWith('.jpeg')) {
+    if (path.endsWith('.png') ||
+        path.endsWith('.jpg') ||
+        path.endsWith('.jpeg')) {
       return raw;
     }
     return '';
@@ -393,12 +390,17 @@ class PlayerSkinLookup {
       } else {
         final seg = Uri.parse(url).pathSegments;
         final base = seg.isEmpty ? 'skin' : seg.last;
-        final name = base.replaceFirst(RegExp(r'\.(png|jpe?g)$', caseSensitive: false), '');
-        profiles.add(PlayerSkinProfile(
-          username: name.isEmpty ? 'skin' : name,
-          uuid: url,
-          skinUrl: url,
-        ));
+        final name = base.replaceFirst(
+          RegExp(r'\.(png|jpe?g)$', caseSensitive: false),
+          '',
+        );
+        profiles.add(
+          PlayerSkinProfile(
+            username: name.isEmpty ? 'skin' : name,
+            uuid: url,
+            skinUrl: url,
+          ),
+        );
       }
       done++;
       onProgress?.call(done, total, url);
@@ -429,16 +431,24 @@ class PlayerSkinLookup {
       if (shouldCancel?.call() ?? false) break;
       final hash = parseNamemcHash(input);
       if (hash.isEmpty) {
-        failures.add(PlayerSkinFailure(input.trim(), '不是有效的 Namemc 链接或皮肤 hash'));
+        failures.add(
+          PlayerSkinFailure(input.trim(), '不是有效的 Namemc 链接或皮肤 hash'),
+        );
       } else {
-        profiles.add(PlayerSkinProfile(
-          username: 'namemc_${hash.substring(0, 8)}',
-          uuid: hash,
-          skinUrl: textureUrlForHash(hash),
-        ));
+        profiles.add(
+          PlayerSkinProfile(
+            username: 'namemc_${hash.substring(0, 8)}',
+            uuid: hash,
+            skinUrl: textureUrlForHash(hash),
+          ),
+        );
       }
       done++;
-      onProgress?.call(done, total, hash.isEmpty ? input.trim() : hash.substring(0, 8));
+      onProgress?.call(
+        done,
+        total,
+        hash.isEmpty ? input.trim() : hash.substring(0, 8),
+      );
     }
     return PlayerSkinBatchResult(profiles: profiles, failures: failures);
   }
@@ -467,7 +477,9 @@ class PlayerSkinLookup {
             name: p.username,
             model: p.model,
             source: 'mojang-lookup',
-            capeBytes: (capeBytes != null && capeBytes.isNotEmpty) ? capeBytes : null,
+            capeBytes: (capeBytes != null && capeBytes.isNotEmpty)
+                ? capeBytes
+                : null,
           );
           imported.add(entry);
         } on FormatException {
