@@ -82,3 +82,14 @@ tool/**/.venv*/
 /vm.json
 /tool/glossary_import/
 .before_recipes.json
+
+# 探针脚本（tools/*.js）依赖的 node 模块。
+# 本机是用目录联结点（mklink /J）指到临时目录的 puppeteer-core，
+# 绝对路径入不了库，也不该跟着打包。
+/node_modules/
+
+# 一次性诊断脚本，不入库。
+# - tool/_read_key.dart 会读出凭据库里的 API Key，绝不能进版本库
+# - tools/_skin_stats.py 是临时统计探针，结论已写进 tools/ 下的正式审计脚本
+/tool/_read_key.dart
+/tools/_skin_stats.py
