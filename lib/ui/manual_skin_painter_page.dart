@@ -1,0 +1,1080 @@
+/// 手动像素绘制器：直接在 64×64 UV 画布上逐像素画皮肤。
+///
+/// 为什么需要它：AI 生成与图片制作都是「一键出图」，工具链本身没法表达
+/// 「我只想把左袖这里改深一点」这类精确修改。这个页给的是最底层的那层
+/// 界面 —— 真正的 64×64 像素格子，笔刷、取色、撤销、部位定位全部到位，
+/// 画完直接复用现有的保存 / 3D 预览链路。
+///
+/// 坐标系说明（Minecraft 皮肤 UV，64×64）：
+/// - 内层（"base"，就是角色本体）：头部 (0,0)-(32,16)、身体 (16,16)-(40,32)、
+///   右臂 (40,16)-(56,32)、左臂 (32,48)-(48,64)、右腿 (0,16)-(16,32)、
+///   左腿 (16,48)-(32,64)。
+/// - 外层（"outer"，即帽子/外套那层半格厚壳）：见 [kOuterBlocks]。
+///
+/// 两层是同一张 64×64 图的两个「区域」，不是两张图 —— 所以本页只有一块画布，
+/// 靠部位定位按钮跳转。
+library;
+
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../ui/color_picker_dialog.dart';
+import '../ui/theme.dart';
+import '../launcher/pixel_skin_painter.dart';
+import 'uv_paint_ops.dart';
+
+/// UV 区域定义：名字 + 矩形 + 属于内层还是外层。
+class PaintRegion {
+  final String name;
+  final int x;
+  final int y;
+  final int w;
+  final int h;
+  final bool outer;
+
+  const PaintRegion(this.name, this.x, this.y, this.w, this.h,
+      {this.outer = false});
+}
+
+/// 内层区域（角色本体）。
+const List<PaintRegion> kBaseRegions = [
+  PaintRegion('头·顶', 8, 0, 8, 8),
+  PaintRegion('头·下', 16, 0, 8, 8),
+  PaintRegion('头·右', 0, 8, 8, 8),
+  PaintRegion('头·面', 8, 8, 8, 8),
+  PaintRegion('头·左', 16, 8, 8, 8),
+  PaintRegion('头·后', 24, 8, 8, 8),
+  PaintRegion('身·顶', 20, 16, 8, 4),
+  PaintRegion('身·下', 28, 16, 8, 4),
+  PaintRegion('身·右', 16, 20, 4, 12),
+  PaintRegion('身·前', 20, 20, 8, 12),
+  PaintRegion('身·左', 28, 20, 4, 12),
+  PaintRegion('身·后', 32, 20, 8, 12),
+  PaintRegion('右臂·顶', 44, 16, 4, 4),
+  PaintRegion('右臂·下', 48, 16, 4, 4),
+  PaintRegion('右臂·右', 40, 20, 4, 12),
+  PaintRegion('右臂·前', 44, 20, 4, 12),
+  PaintRegion('右臂·左', 48, 20, 4, 12),
+  PaintRegion('右臂·后', 52, 20, 4, 12),
+  PaintRegion('右腿·顶', 4, 16, 4, 4),
+  PaintRegion('右腿·下', 8, 16, 4, 4),
+  PaintRegion('右腿·右', 0, 20, 4, 12),
+  PaintRegion('右腿·前', 4, 20, 4, 12),
+  PaintRegion('右腿·左', 8, 20, 4, 12),
+  PaintRegion('右腿·后', 12, 20, 4, 12),
+  PaintRegion('左臂·顶', 52, 48, 4, 4),
+  PaintRegion('左臂·下', 56, 48, 4, 4),
+  PaintRegion('左臂·右', 48, 52, 4, 12),
+  PaintRegion('左臂·前', 52, 52, 4, 12),
+  PaintRegion('左臂·左', 56, 52, 4, 12),
+  PaintRegion('左臂·后', 60, 52, 4, 12),
+  PaintRegion('左腿·顶', 20, 48, 4, 4),
+  PaintRegion('左腿·下', 24, 48, 4, 4),
+  PaintRegion('左腿·右', 16, 52, 4, 12),
+  PaintRegion('左腿·前', 20, 52, 4, 12),
+  PaintRegion('左腿·左', 24, 52, 4, 12),
+  PaintRegion('左腿·后', 28, 52, 4, 12),
+];
+
+/// 手动绘制结果。
+class ManualPaintResult {
+  final Uint8List png;
+  const ManualPaintResult(this.png);
+}
+
+/// 绘制工具。
+///
+/// 分成两类，交互模型不同：
+/// - **连续笔**（[brush] / [eraser] / [shade]）：按住拖动就一路画下去；
+/// - **拖拽成形**（[line] / [rect] / [filledRect]）：按下记起点，拖动实时
+///   预览，抬手才真正落笔。这类工具拖动中途不能直接改像素，否则没法回退
+///   预览——必须先在草稿层画，抬手时一次性写进正式像素。
+enum PaintTool {
+  brush('画笔', Icons.brush),
+  eraser('橡皮', Icons.cleaning_services),
+  picker('吸管', Icons.colorize),
+  fill('填充', Icons.format_color_fill),
+  line('直线', Icons.show_chart),
+  rect('矩形', Icons.crop_square),
+  filledRect('实心框', Icons.square),
+  shade('明暗', Icons.brightness_6);
+
+  const PaintTool(this.label, this.icon);
+  final String label;
+  final IconData icon;
+
+  /// 是否是「拖拽成形」类：先预览、抬手落笔。
+  bool get isShape =>
+      this == PaintTool.line || this == PaintTool.rect || this == PaintTool.filledRect;
+}
+
+/// 明暗笔方向：加深 / 提亮。
+enum ShadeDirection { darken, lighten }
+
+class ManualSkinPainterPage extends StatefulWidget {
+  const ManualSkinPainterPage({
+    super.key,
+    this.initialPng,
+    this.title = '手动绘制器',
+    this.onWarn,
+  });
+
+  /// 进来时的底图（通常是当前预览里的皮肤）；为空则从透明画布开始。
+  final Uint8List? initialPng;
+  final String title;
+  final void Function(String)? onWarn;
+
+  @override
+  State<ManualSkinPainterPage> createState() => _ManualSkinPainterPageState();
+}
+
+class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
+  /// 64×64×4 的 RGBA 像素。
+  late Uint8List _pixels;
+
+  Color _brush = const Color(0xFF3A6EA5);
+  int _brushSize = 1;
+
+  PaintTool _tool = PaintTool.brush;
+
+  /// 明暗笔方向。只在 [_tool] == shade 时生效。
+  ShadeDirection _shadeDir = ShadeDirection.darken;
+
+  /// 左右镜像：落笔时同时在「以中轴镜像的另一半」落一次。
+  ///
+  /// 皮肤是最讲究对称的东西（脸、双臂、双腿），逐格手动对齐几乎做不到。
+  /// 开关打开后只在**当前视图的中轴**上镜像——聚焦「头·面」时就只在脸上
+  /// 对称，不会莫名其妙画到别的部位去。
+  bool _mirror = false;
+
+  /// 最近用过的颜色（最多 [_paletteLimit] 个，新色插到最前）。
+  final List<Color> _recentColors = [];
+  static const int _paletteLimit = 16;
+
+  /// 当前聚焦的部位；null 表示看全图。
+  PaintRegion? _focus;
+
+  /// 撤销栈（每笔一格）。
+  final List<Uint8List> _undo = [];
+  static const int _undoLimit = 40;
+
+  /// 重做栈：撤销时把当前态压进来，画新的一笔就清空。
+  ///
+  /// 之前只有撤销没重做，误按一次 `Ctrl+Z` 就再也回不来 —— 手绘里这很致命。
+  final List<Uint8List> _redo = [];
+
+  /// 拖动时的当前格，用于跳过重复落笔。
+  int? _dragKey;
+
+  /// 拖拽成形工具的起点（网格坐标）。
+  (int, int)? _shapeStart;
+
+  /// 拖拽成形的实时预览（只在预览里画，不写进 [_pixels]）。
+  (int, int)? _shapeEnd;
+
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _pixels = Uint8List(64 * 64 * 4);
+    if (widget.initialPng != null) {
+      _loadInitial(widget.initialPng!);
+    }
+  }
+
+  Future<void> _loadInitial(Uint8List png) async {
+    try {
+      final codec = await ui.instantiateImageCodec(png);
+      final frame = await codec.getNextFrame();
+      final img = frame.image;
+      final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (bd == null || !mounted) return;
+      final src = bd.buffer.asUint8List();
+      setState(() {
+        // 源图可能不是 64×64（历史皮肤有 128×128 的高清版），最近邻缩到 64。
+        for (var y = 0; y < 64; y++) {
+          for (var x = 0; x < 64; x++) {
+            final sx = (x * img.width ~/ 64).clamp(0, img.width - 1);
+            final sy = (y * img.height ~/ 64).clamp(0, img.height - 1);
+            final si = (sy * img.width + sx) * 4;
+            final di = (y * 64 + x) * 4;
+            _pixels[di] = src[si];
+            _pixels[di + 1] = src[si + 1];
+            _pixels[di + 2] = src[si + 2];
+            _pixels[di + 3] = src[si + 3];
+          }
+        }
+      });
+    } catch (e) {
+      widget.onWarn?.call('读取底图失败，已从空白开始：$e');
+    }
+  }
+
+  // ===== 撤销 / 重做 =====
+
+  void _pushUndo() {
+    _undo.add(Uint8List.fromList(_pixels));
+    if (_undo.length > _undoLimit) _undo.removeAt(0);
+    // 画了新的一笔，重做链就断了 —— 这是所有编辑器的通行约定。
+    _redo.clear();
+  }
+
+  void _undoStep() {
+    if (_undo.isEmpty) return;
+    setState(() {
+      _redo.add(Uint8List.fromList(_pixels));
+      _pixels = Uint8List.fromList(_undo.removeLast());
+    });
+  }
+
+  void _redoStep() {
+    if (_redo.isEmpty) return;
+    setState(() {
+      _undo.add(Uint8List.fromList(_pixels));
+      _pixels = Uint8List.fromList(_redo.removeLast());
+    });
+  }
+
+  // ===== 写像素 =====
+
+  /// 当前视图作为一个 [UvRect]，供镜像与填充限定范围用。
+  ///
+  /// **必须限定范围**：皮肤 UV 图里相邻部位常是同一片底色，不圈范围的话
+  /// 「点在脸上」会把整个身体一起填掉。
+  UvRect get _viewBounds => _focus == null
+      ? const UvRect(0, 0, kCanvasSize, kCanvasSize)
+      : UvRect(_focus!.x, _focus!.y, _focus!.w, _focus!.h);
+
+  /// 笔刷落一格（含镜像）。
+  void _stampCell(int gx, int gy) {
+    final cells = <(int, int)>[(gx, gy)];
+    if (_mirror) {
+      final mx = mirrorX(gx, _viewBounds);
+      if (mx != null) cells.add((mx, gy));
+    }
+    final half = _brushSize ~/ 2;
+    for (final (cx, cy) in cells) {
+      for (var dy = -half; dy <= _brushSize - 1 - half; dy++) {
+        for (var dx = -half; dx <= _brushSize - 1 - half; dx++) {
+          final x = cx + dx, y = cy + dy;
+          switch (_tool) {
+            case PaintTool.eraser:
+              writeCell(_pixels, x, y, null);
+            case PaintTool.shade:
+              shadeCell(
+                _pixels,
+                x,
+                y,
+                delta: _shadeDir == ShadeDirection.darken ? -0.08 : 0.08,
+              );
+            default:
+              writeCell(_pixels, x, y, _brush);
+          }
+        }
+      }
+    }
+  }
+
+  /// 把「拖拽成形」的起点到终点落成正式像素（含镜像）。
+  void _commitShape(int x0, int y0, int x1, int y1) {
+    // 主体 + （可选）镜像各画一份，保证左右对称。
+    final pairs = <((int, int), (int, int))>[((x0, y0), (x1, y1))];
+    if (_mirror) {
+      final mb = _viewBounds;
+      final mx0 = mirrorX(x0, mb);
+      final mx1 = mirrorX(x1, mb);
+      if (mx0 != null && mx1 != null) pairs.add(((mx0, y0), (mx1, y1)));
+    }
+    final color = _brush;
+    for (final ((ax, ay), (bx, by)) in pairs) {
+      switch (_tool) {
+        case PaintTool.line:
+          drawLine(_pixels, ax, ay, bx, by, color);
+        case PaintTool.rect:
+          drawRect(_pixels, ax, ay, bx, by, fill: false, color: color);
+        case PaintTool.filledRect:
+          drawRect(_pixels, ax, ay, bx, by, fill: true, color: color);
+        default:
+          break;
+      }
+    }
+  }
+
+  /// 记住用过的颜色，供调色板一键取。
+  void _rememberColor(Color c) {
+    _recentColors.removeWhere((e) => e.toARGB32() == c.toARGB32());
+    _recentColors.insert(0, c);
+    if (_recentColors.length > _paletteLimit) {
+      _recentColors.removeLast();
+    }
+  }
+
+  void _pickColor(int gx, int gy) {
+    if (gx < 0 || gy < 0 || gx >= 64 || gy >= 64) return;
+    final i = (gy * 64 + gx) * 4;
+    if (_pixels[i + 3] == 0) {
+      widget.onWarn?.call('这个格是透明的，取不到颜色。');
+      return;
+    }
+    setState(() {
+      _brush = Color.fromARGB(
+        255,
+        _pixels[i],
+        _pixels[i + 1],
+        _pixels[i + 2],
+      );
+      _rememberColor(_brush);
+      // 吸管取完色自动回到画笔，符合"拿起来接着画"的直觉。
+      _tool = PaintTool.brush;
+    });
+  }
+
+  // ===== 导出 =====
+
+  Future<Uint8List?> _exportPng() async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(_pixels);
+    final descriptor = ui.ImageDescriptor.raw(
+      buffer,
+      width: 64,
+      height: 64,
+      pixelFormat: ui.PixelFormat.rgba8888,
+    );
+    final codec = await descriptor.instantiateCodec();
+    final frame = await codec.getNextFrame();
+    final bd = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+    frame.image.dispose();
+    return bd?.buffer.asUint8List();
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final png = await _exportPng();
+      if (png == null || !mounted) return;
+      Navigator.of(context).pop(ManualPaintResult(png));
+    } catch (e) {
+      widget.onWarn?.call('导出失败：$e');
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  // ===== UI =====
+
+  @override
+  Widget build(BuildContext context) {
+    final c = McColors.of(context);
+    return CallbackShortcuts(
+      // 手绘时左手几乎不离开键盘，撤销/重做必须有快捷键。
+      // Ctrl+Shift+Z 也接受：这是多数编辑器的另一种重做写法。
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyZ, control: true): _undoStep,
+        const SingleActivator(LogicalKeyboardKey.keyY, control: true): _redoStep,
+        const SingleActivator(LogicalKeyboardKey.keyZ,
+            control: true, shift: true): _redoStep,
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+      backgroundColor: c.page,
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            key: const Key('manual_undo_appbar'),
+            tooltip: '撤销（Ctrl+Z）',
+            onPressed: _undo.isEmpty ? null : _undoStep,
+            icon: const Icon(Icons.undo),
+          ),
+          IconButton(
+            key: const Key('manual_redo_appbar'),
+            tooltip: '重做（Ctrl+Y）',
+            onPressed: _redo.isEmpty ? null : _redoStep,
+            icon: const Icon(Icons.redo),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: FilledButton.icon(
+              key: const Key('manual_save'),
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.check, size: 18),
+              label: const Text('用这张'),
+            ),
+          ),
+        ],
+      ),
+      body: LayoutBuilder(
+        builder: (ctx, cons) {
+          // 画布取「宽度」和「可用高度」的较小者，保证竖屏横屏都能完整显示。
+          final side = (cons.maxWidth - 32).clamp(180.0, 420.0);
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _buildToolbar(c),
+                const SizedBox(height: 12),
+                Center(child: _buildCanvas(c, side)),
+                const SizedBox(height: 12),
+                _buildRegionJumper(c),
+                const SizedBox(height: 16),
+                Text(
+                  '画布就是完整的 64×64 皮肤贴图。内层是角色本体，外层是帽子/外套那一圈半格厚的壳。'
+                  '点「部位」按钮跳到对应区域，放大后逐格画。'
+                  '工具里「直线 / 矩形」是拖出来才落笔，「填充」会把连通的同色块整片换掉。',
+                  style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.6),
+                ),
+              ],
+            ),
+          );
+        },
+        ),      // LayoutBuilder
+        ),    // Scaffold
+      ),      // Focus
+    );        // CallbackShortcuts
+  }
+
+  Widget _buildToolbar(McColors c) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // ── 第一行：工具 ──
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final t in PaintTool.values)
+                _toolChip(c, t),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // ── 第二行：颜色 + 调色板 ──
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              InkWell(
+                key: const Key('manual_color'),
+                onTap: () async {
+                  final picked = await ColorPickerDialog.show(
+                    context,
+                    initialColor: _brush,
+                    title: '笔刷颜色',
+                  );
+                  if (picked != null) {
+                    setState(() {
+                      _brush = picked;
+                      _rememberColor(picked);
+                      if (_tool == PaintTool.picker ||
+                          _tool == PaintTool.eraser) {
+                        _tool = PaintTool.brush;
+                      }
+                    });
+                  }
+                },
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: _brush,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: c.line),
+                  ),
+                ),
+              ),
+              // 最近用色：手绘时反复在两三个颜色之间切换，比每次开调色盘快得多。
+              if (_recentColors.isNotEmpty)
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    for (final col in _recentColors)
+                      InkWell(
+                        key: Key('manual_swatch_${col.toARGB32()}'),
+                        onTap: () => setState(() {
+                          _brush = col;
+                          if (_tool == PaintTool.picker ||
+                              _tool == PaintTool.eraser) {
+                            _tool = PaintTool.brush;
+                          }
+                        }),
+                        borderRadius: BorderRadius.circular(5),
+                        child: Container(
+                          width: 26,
+                          height: 26,
+                          decoration: BoxDecoration(
+                            color: col,
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                              color: col.toARGB32() == _brush.toARGB32()
+                                  ? c.diamond
+                                  : c.line,
+                              width: col.toARGB32() == _brush.toARGB32()
+                                  ? 2
+                                  : 1,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // ── 第三行：笔刷尺寸 / 明暗方向 / 开关 / 撤销重做 ──
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              // 笔刷尺寸只在连续笔与形状工具上有效
+              if (_tool != PaintTool.picker && _tool != PaintTool.fill)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('笔刷', style: TextStyle(fontSize: 12, color: c.muted)),
+                    const SizedBox(width: 6),
+                    for (final s in [1, 2, 3, 4])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: ChoiceChip(
+                          key: Key('manual_size_$s'),
+                          label: Text('$s', style: const TextStyle(fontSize: 12)),
+                          selected: _brushSize == s,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setState(() => _brushSize = s),
+                        ),
+                      ),
+                  ],
+                ),
+              if (_tool == PaintTool.shade)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('方向', style: TextStyle(fontSize: 12, color: c.muted)),
+                    const SizedBox(width: 6),
+                    for (final d in ShadeDirection.values)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: ChoiceChip(
+                          key: Key('manual_shade_${d.name}'),
+                          avatar: Icon(
+                            d == ShadeDirection.darken
+                                ? Icons.dark_mode
+                                : Icons.light_mode,
+                            size: 14,
+                          ),
+                          label: Text(
+                            d == ShadeDirection.darken ? '加深' : '提亮',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          selected: _shadeDir == d,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: (_) => setState(() => _shadeDir = d),
+                        ),
+                      ),
+                  ],
+                ),
+              // 镜像开关
+              FilterChip(
+                key: const Key('manual_mirror'),
+                avatar: const Icon(Icons.flip, size: 14),
+                label: const Text('左右镜像', style: TextStyle(fontSize: 12)),
+                selected: _mirror,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => setState(() => _mirror = v),
+              ),
+              // 撤销 / 重做（AppBar 里也有；这里放在工具栏方便就近点）
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton(
+                    key: const Key('manual_undo_bar'),
+                    onPressed: _undo.isEmpty ? null : _undoStep,
+                    icon: const Icon(Icons.undo, size: 18),
+                    tooltip: '撤销（Ctrl+Z）',
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  IconButton(
+                    key: const Key('manual_redo_bar'),
+                    onPressed: _redo.isEmpty ? null : _redoStep,
+                    icon: const Icon(Icons.redo, size: 18),
+                    tooltip: '重做（Ctrl+Y）',
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      );
+
+  /// 一个工具按钮。
+  Widget _toolChip(McColors c, PaintTool t) {
+    final on = _tool == t;
+    return InkWell(
+      key: Key('manual_tool_${t.name}'),
+      onTap: () => setState(() {
+        _tool = t;
+        // 切换工具时丢弃未落笔的形状预览，避免「换了工具还挂着半截矩形」。
+        _shapeStart = null;
+        _shapeEnd = null;
+        _dragKey = null;
+      }),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+        decoration: BoxDecoration(
+          color: on ? c.diamond.withValues(alpha: 0.18) : c.card,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: on ? c.diamond : c.line),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(t.icon, size: 15, color: on ? c.diamond : c.muted),
+            const SizedBox(width: 5),
+            Text(
+              t.label,
+              style: TextStyle(
+                fontSize: 12,
+                color: on ? c.diamond : c.text,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCanvas(McColors c, double side) {
+    // 聚焦某个部位时把该区域放大到整块画布尺寸，便于逐格画。
+    final region = _focus;
+    final viewW = region?.w ?? 64;
+    final viewH = region?.h ?? 64;
+
+    // 视图边长按区域长宽比计算，保证格子是正方形。
+    final cell = side / (viewW > viewH ? viewW : viewH);
+    final canvasW = cell * viewW;
+    final canvasH = cell * viewH;
+
+    return Container(
+      decoration: BoxDecoration(
+        border: Border.all(color: c.line),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      width: canvasW,
+      height: canvasH,
+      child: GestureDetector(
+        // 所有手势统一走 _toGrid：把画布局部坐标换成全图 64×64 坐标。
+        // 之前每种手势各写一套换算，聚焦态下 offset 还写反了方向，
+        // 现在收成一处，不再有第二套逻辑。
+        onPanStart: (d) {
+          final p = _toGrid(d.localPosition, cell, region, viewW);
+          if (p != null) _strokeBegin(p);
+        },
+        onPanUpdate: (d) {
+          final p = _toGrid(d.localPosition, cell, region, viewW);
+          if (p != null) _strokeContinue(p);
+        },
+        onPanEnd: (_) => _strokeEnd(),
+        onPanCancel: () => _strokeEnd(),
+        onLongPressStart: (d) {
+          // 长按取色：手绘时最常用的动作——「把这块的颜色拿来接着画」。
+          final p = _toGrid(d.localPosition, cell, region, viewW);
+          if (p == null) return;
+          HapticFeedback.mediumImpact();
+          _pickColor(p.$1, p.$2);
+        },
+        child: CustomPaint(
+          painter: _SkinCanvasPainter(
+            pixels: _pixels,
+            region: region,
+            gridLine: c.line.withValues(alpha: 0.35),
+            focusRing: c.diamond,
+            // 形状工具的实时预览：只画在预览层，抬手才写进像素。
+            shapeStart: _shapeStart,
+            shapeEnd: _shapeEnd,
+            shapeTool: _tool,
+            shapeColor: _brush,
+            mirrorAxisX: _mirror ? (region?.x ?? 0) + ((region?.w ?? 64) / 2) : null,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 画布局部坐标 → 全图网格坐标。聚焦态加上区域偏移。
+  ///
+  /// [cell] 是「一格画布像素对应多少逻辑像素」，[viewW] 是当前视图横向格数。
+  /// 全图态下 viewW 就是 64、cell = 画布宽 / 64，和聚焦态形式一致，
+  /// 所以这里只需要一个偏移量区分两种状态。
+  (int, int)? _toGrid(
+    Offset local,
+    double cell,
+    PaintRegion? region,
+    int viewW,
+  ) {
+    final ox = region?.x ?? 0;
+    final oy = region?.y ?? 0;
+    final gx = (local.dx / cell).floor() + ox;
+    final gy = (local.dy / cell).floor() + oy;
+    if (gx < 0 || gy < 0 || gx >= 64 || gy >= 64) return null;
+    return (gx, gy);
+  }
+
+  /// 起笔。
+  ///
+  /// 分两条路：连续笔立刻落格；拖拽成形工具只记起点并进入预览态。
+  void _strokeBegin((int, int) p) {
+    HapticFeedback.selectionClick();
+
+    // 吸管不写像素，也就没有"撤销"可言——单独处理，不压栈。
+    // （压了栈的话，Ctrl+Z 会把像素恢复成"原样"，用户完全看不出发生了什么。）
+    if (_tool == PaintTool.picker) {
+      _pickColor(p.$1, p.$2);
+      return;
+    }
+
+    setState(() {
+      if (_tool.isShape) {
+        _shapeStart = p;
+        _shapeEnd = p;
+        return;
+      }
+      _pushUndo();
+      if (_tool == PaintTool.fill) {
+        floodFill(_pixels, p.$1, p.$2, _brush, bounds: _viewBounds);
+      } else {
+        _stampCell(p.$1, p.$2);
+      }
+      _dragKey = p.$2 * 64 + p.$1;
+    });
+  }
+
+  /// 拖动。
+  void _strokeContinue((int, int) p) {
+    if (_tool.isShape) {
+      if (_shapeEnd == p) return;
+      setState(() => _shapeEnd = p);
+      return;
+    }
+    if (_tool == PaintTool.picker || _tool == PaintTool.fill) {
+      // 取色/填充是一次性动作，拖着不该连续触发。
+      return;
+    }
+    final key = p.$2 * 64 + p.$1;
+    if (key == _dragKey) return;
+    setState(() {
+      _stampCell(p.$1, p.$2);
+      _dragKey = key;
+    });
+  }
+
+  /// 抬手：形状工具到这里才真正写像素。
+  void _strokeEnd() {
+    final start = _shapeStart;
+    final end = _shapeEnd;
+    if (_tool.isShape && start != null && end != null) {
+      setState(() {
+        _pushUndo();
+        _commitShape(start.$1, start.$2, end.$1, end.$2);
+        _shapeStart = null;
+        _shapeEnd = null;
+      });
+    }
+    _dragKey = null;
+  }
+
+  Widget _buildRegionJumper(McColors c) {
+    // 部位按钮很多，横向滚动避免撑爆布局。
+    final all = <PaintRegion>[
+      ...kBaseRegions,
+      for (final e in kOuterBlocks.entries)
+        PaintRegion('外层·${_cnPart(e.key)}', e.value[0], e.value[1],
+            e.value[2] + e.value[2] + e.value[2], e.value[4],
+            outer: true),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Text('部位定位', style: TextStyle(fontSize: 12, color: c.muted)),
+            const SizedBox(width: 8),
+            if (_focus != null)
+              TextButton.icon(
+                key: const Key('manual_focus_clear'),
+                onPressed: () => setState(() => _focus = null),
+                icon: const Icon(Icons.fullscreen_exit, size: 15),
+                label: const Text('看全图', style: TextStyle(fontSize: 12)),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: [
+            for (final r in all)
+              InkWell(
+                key: Key('manual_region_${r.name}'),
+                onTap: () => setState(() => _focus = r),
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: _focus?.name == r.name
+                        ? c.diamond.withValues(alpha: 0.18)
+                        : c.card,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: _focus?.name == r.name ? c.diamond : c.line,
+                    ),
+                  ),
+                  child: Text(
+                    r.name,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: r.outer ? c.grass : c.text,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  String _cnPart(String key) => switch (key) {
+        'head' => '帽子',
+        'body' => '上身',
+        'rightArm' => '右袖',
+        'leftArm' => '左袖',
+        'rightLeg' => '右裤',
+        'leftLeg' => '左裤',
+        _ => key,
+      };
+}
+
+/// 画布绘制：像素块 + 网格线 + 聚焦框 + 形状预览 + 镜像轴。
+class _SkinCanvasPainter extends CustomPainter {
+  _SkinCanvasPainter({
+    required this.pixels,
+    required this.region,
+    required this.gridLine,
+    required this.focusRing,
+    this.shapeStart,
+    this.shapeEnd,
+    this.shapeTool = PaintTool.brush,
+    this.shapeColor = const Color(0xFF3A6EA5),
+    this.mirrorAxisX,
+  });
+
+  final Uint8List pixels;
+  final PaintRegion? region;
+  final Color gridLine;
+  final Color focusRing;
+
+  /// 形状预览的起止点（网格坐标）。
+  final (int, int)? shapeStart;
+  final (int, int)? shapeEnd;
+  final PaintTool shapeTool;
+  final Color shapeColor;
+
+  /// 镜像轴所在的网格 x（可含 .5），null 表示不画轴线。
+  final double? mirrorAxisX;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = region;
+    final viewX = r?.x ?? 0;
+    final viewY = r?.y ?? 0;
+    final viewW = r?.w ?? 64;
+    final viewH = r?.h ?? 64;
+
+    final cell = size.width / viewW;
+    final cellY = size.height / viewH;
+
+    // 透明棋盘底，才能看清「哪里是空的」。
+    final checker = Paint();
+    final cw = cell * 2;
+    for (var y = 0; y < viewH; y += 2) {
+      for (var x = 0; x < viewW; x += 2) {
+        checker.color = ((x ~/ 2 + y ~/ 2) % 2 == 0)
+            ? const Color(0xFF2A2A2E)
+            : const Color(0xFF1E1E22);
+        canvas.drawRect(
+          Rect.fromLTWH(x * cell, y * cellY, cw, cellY * 2),
+          checker,
+        );
+      }
+    }
+
+    // 像素。
+    final p = Paint()..isAntiAlias = false;
+    for (var y = 0; y < viewH; y++) {
+      for (var x = 0; x < viewW; x++) {
+        final gx = viewX + x, gy = viewY + y;
+        if (gx >= 64 || gy >= 64) continue;
+        final i = (gy * 64 + gx) * 4;
+        if (pixels[i + 3] == 0) continue;
+        p.color = Color.fromARGB(
+          pixels[i + 3],
+          pixels[i],
+          pixels[i + 1],
+          pixels[i + 2],
+        );
+        canvas.drawRect(
+          Rect.fromLTWH(x * cell, y * cellY, cell, cellY),
+          p,
+        );
+      }
+    }
+
+    // 网格：格子足够大时才画，否则糊成一片。
+    if (cell >= 5) {
+      final g = Paint()
+        ..color = gridLine
+        ..strokeWidth = 0.6;
+      for (var x = 1; x < viewW; x++) {
+        canvas.drawLine(Offset(x * cell, 0), Offset(x * cell, size.height), g);
+      }
+      for (var y = 1; y < viewH; y++) {
+        canvas.drawLine(Offset(0, y * cellY), Offset(size.width, y * cellY), g);
+      }
+    }
+
+    // 镜像轴线：让用户明确知道对称是绕哪条线做的。
+    final axis = mirrorAxisX;
+    if (axis != null) {
+      final ax = (axis - viewX) * cell;
+      if (ax >= 0 && ax <= size.width) {
+        final a = Paint()
+          ..color = focusRing.withValues(alpha: 0.55)
+          ..strokeWidth = 1
+          ..style = PaintingStyle.stroke;
+        // 虚线，避免和网格线混淆。
+        for (var y = 0.0; y < size.height; y += 6) {
+          canvas.drawLine(Offset(ax, y), Offset(ax, (y + 3).clamp(0, size.height)), a);
+        }
+      }
+    }
+
+    // 形状预览：半透明描出即将落笔的区域。
+    final s = shapeStart;
+    final e = shapeEnd;
+    if (s != null && e != null && shapeTool.isShape) {
+      final pv = Paint()
+        ..color = shapeColor.withValues(alpha: 0.85)
+        ..isAntiAlias = false;
+      final ghost = Paint()
+        ..color = shapeColor.withValues(alpha: 0.30)
+        ..isAntiAlias = false;
+
+      double gxOf(int gx) => (gx - viewX) * cell;
+      double gyOf(int gy) => (gy - viewY) * cellY;
+
+      switch (shapeTool) {
+        case PaintTool.line:
+          // 预览用逐格方块模拟，保证和最终 Bresenham 结果视觉一致。
+          _paintPreviewLine(canvas, pv, s, e, gxOf, gyOf, cell, cellY);
+        case PaintTool.rect:
+        case PaintTool.filledRect:
+          final left = s.$1 < e.$1 ? s.$1 : e.$1;
+          final right = s.$1 < e.$1 ? e.$1 : s.$1;
+          final top = s.$2 < e.$2 ? s.$2 : e.$2;
+          final bottom = s.$2 < e.$2 ? e.$2 : s.$2;
+          final rect = Rect.fromLTWH(
+            gxOf(left),
+            gyOf(top),
+            (right - left + 1) * cell,
+            (bottom - top + 1) * cellY,
+          );
+          if (shapeTool == PaintTool.filledRect) {
+            canvas.drawRect(rect, ghost);
+          }
+          final stroke = Paint()
+            ..color = shapeColor.withValues(alpha: 0.9)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5;
+          canvas.drawRect(rect, stroke);
+        default:
+          break;
+      }
+    }
+
+    // 聚焦框。
+    if (r != null) {
+      final f = Paint()
+        ..color = focusRing
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      canvas.drawRect(
+        Rect.fromLTWH(1, 1, size.width - 2, size.height - 2),
+        f,
+      );
+    }
+  }
+
+  /// 直线预览：用和 Bresenham 一致的走法画方块。
+  void _paintPreviewLine(
+    Canvas canvas,
+    Paint pv,
+    (int, int) a,
+    (int, int) b,
+    double Function(int) gxOf,
+    double Function(int) gyOf,
+    double cell,
+    double cellY,
+  ) {
+    var x0 = a.$1, y0 = a.$2;
+    final x1 = b.$1, y1 = b.$2;
+    final dx = (x1 - x0).abs();
+    final dy = -(y1 - y0).abs();
+    final sx = x0 < x1 ? 1 : -1;
+    final sy = y0 < y1 ? 1 : -1;
+    var err = dx + dy;
+    var guard = 0;
+    while (guard++ < 4096) {
+      pv.color = shapeColor.withValues(alpha: 0.85);
+      canvas.drawRect(
+        Rect.fromLTWH(gxOf(x0), gyOf(y0), cell, cellY),
+        pv,
+      );
+      if (x0 == x1 && y0 == y1) break;
+      final e2 = 2 * err;
+      if (e2 >= dy) {
+        err += dy;
+        x0 += sx;
+      }
+      if (e2 <= dx) {
+        err += dx;
+        y0 += sy;
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SkinCanvasPainter old) =>
+      old.pixels != pixels ||
+      old.region != region ||
+      old.shapeStart != shapeStart ||
+      old.shapeEnd != shapeEnd ||
+      old.shapeTool != shapeTool ||
+      old.mirrorAxisX != mirrorAxisX;
+}

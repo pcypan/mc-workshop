@@ -1,0 +1,101 @@
+/// 手绘器 UI 回归：工具齐备、镜像开关、撤销重做、调色板。
+///
+/// 算法本身的正确性在 `manual_paint_ops_test.dart` 里测；这里只锁定
+/// 「界面上确实有这些入口、点了状态会变」——避免重构时把按钮弄丢。
+library;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/ui/manual_skin_painter_page.dart';
+
+void main() {
+  Future<void> pumpPage(WidgetTester tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(home: ManualSkinPainterPage()),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('八种编辑方式齐备', (tester) async {
+    await pumpPage(tester);
+
+    // 画笔 / 橡皮 / 吸管 / 填充 / 直线 / 矩形 / 实心框 / 明暗
+    const labels = ['画笔', '橡皮', '吸管', '填充', '直线', '矩形', '实心框', '明暗'];
+    for (final l in labels) {
+      expect(find.text(l), findsOneWidget, reason: '缺少工具「$l」');
+    }
+    // 每个工具都有自己的 key，便于脚本定位。
+    for (final t in PaintTool.values) {
+      expect(find.byKey(Key('manual_tool_${t.name}')), findsOneWidget);
+    }
+  });
+
+  testWidgets('笔刷尺寸扩到 4 档', (tester) async {
+    await pumpPage(tester);
+    for (final s in [1, 2, 3, 4]) {
+      expect(find.byKey(Key('manual_size_$s')), findsOneWidget);
+    }
+  });
+
+  testWidgets('镜像开关可切换', (tester) async {
+    await pumpPage(tester);
+    final chip = find.byKey(const Key('manual_mirror'));
+    expect(chip, findsOneWidget);
+
+    final before = tester.widget<FilterChip>(chip).selected;
+    await tester.tap(chip);
+    await tester.pumpAndSettle();
+    final after = tester.widget<FilterChip>(chip).selected;
+
+    expect(after, isNot(before), reason: '点一下应该切换选中态');
+  });
+
+  testWidgets('撤销/重做按钮初始都禁用（没有可回退的操作）', (tester) async {
+    await pumpPage(tester);
+    final undo = tester.widget<IconButton>(
+      find.byKey(const Key('manual_undo_appbar')),
+    );
+    final redo = tester.widget<IconButton>(
+      find.byKey(const Key('manual_redo_appbar')),
+    );
+    expect(undo.onPressed, isNull);
+    expect(redo.onPressed, isNull);
+  });
+
+  testWidgets('切到明暗工具后出现方向选择', (tester) async {
+    await pumpPage(tester);
+
+    // 其它工具下不该显示方向选择。
+    expect(find.byKey(const Key('manual_shade_darken')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('manual_tool_shade')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('manual_shade_darken')), findsOneWidget);
+    expect(find.byKey(const Key('manual_shade_lighten')), findsOneWidget);
+  });
+
+  testWidgets('吸管/填充下隐藏笔刷尺寸（对它们无意义）', (tester) async {
+    await pumpPage(tester);
+    expect(find.byKey(const Key('manual_size_1')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('manual_tool_fill')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('manual_size_1')), findsNothing);
+  });
+
+  testWidgets('部位定位仍在，可进入与退出聚焦', (tester) async {
+    await pumpPage(tester);
+
+    expect(find.text('部位定位'), findsOneWidget);
+    expect(find.byKey(const Key('manual_focus_clear')), findsNothing);
+
+    await tester.tap(find.byKey(const Key('manual_region_头·面')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('manual_focus_clear')), findsOneWidget,
+        reason: '聚焦后要能回到全图');
+  });
+}
