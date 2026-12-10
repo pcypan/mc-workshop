@@ -1017,7 +1017,7 @@ _OuterFaces _baseFaces(String part) {
 ///
 /// 另外 [RecipeOuter.hemCut] 控制下摆形状（锯齿 / 开衩 / 斜摆），
 /// [RecipeOuter.trimOutline] 控制是否描一圈深色轮廓边，
-/// [RecipeOuter.rampSteps] 控制色阶数量（旧版固定 5 阶）。
+/// [RecipeOuter.outer.rampSteps] 控制色阶数量（旧版固定 5 阶）。
 void _fillGarment(
   PixelBuffer b,
   String part,
@@ -1522,19 +1522,35 @@ ShadeRamp _garmentRamp(ui.Color base, int steps, bool ramp) {
 ///
 /// 注意：只收紧**上端**。下端压暗系数（0.46/0.70）不动，暗部层次不受影响。
 ///
-/// `setLegacyInnerRamp` 是给对照工具用的 A/B 开关，生产路径恒为新逻辑。
+/// **色阶阶数跟随 `rampSteps`（2026-12-10）**：旧版 `levels` 写死 5 阶，
+/// 完全无视配方声明的 `rampSteps`。后果是 `rampSteps=6` 的配方外层走 6 阶
+/// （`_garmentRamp` 的 `[0.46,0.58,0.76,1.00,1.30,1.62]`）、内层仍 5 阶，
+/// 内外层阶数不一致 → 相邻区块的明度跳变对不齐，内层看起来比外层「平」。
+/// 现在按阶梯取下端/中段，再统套 `capLighten`。
+///
+/// `setLegacyInnerRamp` / `setInnerRampUsesSteps` 是给对照工具用的 A/B 开关，
+/// 生产路径恒为新逻辑。
 var _legacyInnerRamp = false;
 
 /// 设置内层色阶 A/B 开关（仅测试工具使用，生产不要调用）。
 void setLegacyInnerRamp(bool legacy) => _legacyInnerRamp = legacy;
 
-ShadeRamp _innerSkinRamp(ui.Color base) {
+/// 内层色阶是否感知 `rampSteps`（仅测试工具使用）。
+/// `false` = 旧的写死 5 阶行为，用于对照量化。
+var _innerRampUsesSteps = true;
+
+/// 设置内层色阶是否感知 `rampSteps`（仅测试工具使用，生产不要调用）。
+void setInnerRampUsesSteps(bool uses) => _innerRampUsesSteps = uses;
+
+ShadeRamp _innerSkinRamp(ui.Color base, [int rampSteps = 5]) {
   if (_legacyInnerRamp) return ShadeRamp(base);
   // 主色明度越高，「允许朝白走的比例」越大：
   // L=1.00（纯白）时上限 0.55，L=0.10 时上限 0.20。二次曲线让深色段收得更快。
   final lum = _lumOf(base).clamp(0.0, 1.0);
   final capLighten = 0.20 + 0.35 * lum * lum;
-  const levels = [0.46, 0.70, 1.00, 1.32, 1.62];
+  final levels = _innerRampUsesSteps
+      ? _innerLevelsForSteps(rampSteps, lum)
+      : const [0.46, 0.70, 1.00, 1.32, 1.62];
   final out = <double>[];
   for (final lv in levels) {
     if (lv <= 1.0) {
@@ -1546,6 +1562,78 @@ ShadeRamp _innerSkinRamp(ui.Color base) {
     }
   }
   return ShadeRamp(base, levels: out);
+}
+
+/// 内层色阶按阶数展开。
+///
+/// ## 不是「照抄 [_garmentRamp] 的分档」
+///
+/// 一开始的想法是让内层跟着 `rampSteps` 走 1..6 阶，与 `_garmentRamp` 完全对齐。
+/// **实测否决了「一刀切」（2026-12-10，196 个配方）**：
+///
+/// | rampSteps | 配方数 | 内层层次 | 外层层次 | 改善/退化 |
+/// |---|---|---|---|---|
+/// | 4 | 57 | 0.2703→0.2868 (+1.6pp) | 0.2430→0.2541 | ↑29/↓19/=9 |
+/// | 5 | 88 | 不变 | 不变 | =88 |
+/// | 6 | 51 | 0.2673→0.2728 (+0.5pp) | 0.2921→0.2895 | ↑23/↓20/=8 |
+///
+/// 4 阶那栏看着漂亮，但**是假的**。真正的原因在 `forLight`：
+/// 它把明度线性映射到 `0..n-1` 的档号，而内层扫过的明度范围很窄——
+///
+/// | 部位 | 明度范围 | 5 阶覆盖 | 4 阶覆盖 | 6 阶覆盖 |
+/// |---|---|---|---|---|
+/// | 躯干正面 | ≈0.36~0.92 | 3 档 | 3 档 | 4 档 |
+/// | 肢体(4px) | `facing±0.10` | 2 档 | 2 档 | 2 档 |
+///
+/// 也就是说 4 阶**并没有多出任何一档**，`↑29/↓19` 全部来自档位边界挪动
+/// —— 这是纯噪音，不是层次增加。6 阶才是真把躯干从 3 档推到 4 档，
+/// 但它的 ↑23/↓20 又接近抛硬币（改善与退化几乎相抵）。
+///
+/// ## 现在的策略：只对 6 阶生效，其余一律维持 5 阶
+///
+/// - **6 阶**：躯干真多出一档，值得跟。同时把最亮阶从 `1.62` 收到 `1.52`
+///   —— 外层 `_garmentRamp` 的 6 阶最亮是 1.62，`panel` 会把内层像素乘 0.86
+///   搬到外层，内层再用 1.62 会让外层亮阶叠上亮阶，实测外层层次从
+///   0.2921 掉到 0.2895。收到 1.52 是把这个副作用抵消掉。
+/// - **1~5 阶**：维持原来的 5 阶 `[0.46, 0.70, 1.00, 1.32, 1.62]`。
+///   **不是偷懒**：4 阶及以上躯干都只覆盖 3 档，换档位纯属挪边界；
+///   1~3 阶的语义是「这件衣服少明暗」，那是外层的语言，内层没有这层语义，
+///   内层真按 1 阶画会塌成一张纯色纸。
+List<double> _innerLevelsForSteps(int steps, double lum) {
+  if (steps.clamp(1, 6) != 6) {
+    // 1~5 阶一律维持原来的 5 阶。
+    //
+    // **不是偷懒，是实测**：`forLight` 把明度线性映射到 `0..n-1` 档号，
+    // 而内层扫过的明度范围很窄（见下表）。4 阶相对 5 阶**没有多出任何一档**，
+    // 只是把边界挪了挪 —— 只开 4 阶分支时 57 个配方 ↑29/↓19，
+    // 看起来像改善，实际全是档位边界挪动的噪音。已否决。
+    //
+    // | 部位 | 明度范围 | 5 阶覆盖 | 4 阶覆盖 | 6 阶覆盖 |
+    // |---|---|---|---|---|
+    // | 躯干正面 | ≈0.36~0.92 | 3 档 | 3 档 | 4 档 |
+    // | 肢体(4px) | facing±0.10 | 2 档 | 2 档 | 2 档 |
+    return const [0.46, 0.70, 1.00, 1.32, 1.62];
+  }
+  // 6 阶：躯干确实从 3 档推到 4 档，是真收益。但**只在朝白余量够时才加**。
+  //
+  // 第 6 阶多出来的是最亮档，它要过 `capLighten` 的夹。深色主色 cap 只有
+  // 0.20~0.26，新亮阶被夹到几乎与原第 5 阶同色 —— 等于只把同一明度区间
+  // 切得更碎，相邻像素对反而更容易落进同一档，层次下降。
+  //
+  // 明度分桶实测（196 个配方，只开 6 阶分支）：
+  // | 内层主色 L | 内层层次变化 |
+  // |---|---|
+  // | <0.20 / 0.20-0.35 / 0.35-0.50 | -0.2 ~ -0.6pp |
+  // | 0.50-0.65 | +0.5pp |
+  // | >=0.65 | +1.2pp（↑8 / ↓0）|
+  //
+  // 加门槛后整组从 ↑23/↓20 收敛到 ↑16/↓2，外层也从 0.2895 转正到 0.2945。
+  if (lum >= 0.60) {
+    // 最亮阶收 1.62→1.52：`panel` 会把内层像素乘 0.86 搬到外层，
+    // 内层用 1.62 会让外层「亮阶叠亮阶」，实测外层层次被拉低 0.3pp。
+    return const [0.46, 0.58, 0.76, 1.00, 1.30, 1.52];
+  }
+  return const [0.46, 0.70, 1.00, 1.32, 1.62];
 }
 
 /// 头部配件（帽子 / 头发）专用色阶。
@@ -2606,7 +2694,7 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   // 默认仍是 dark，老配方外观不变；填了新色就能画出腰腹/战衣分区。
   final lower = r.color(r.body.lower) ?? dark;
   final rampMode = r.shading == 'ramp';
-  final bodyRamp = _innerSkinRamp(base);
+  final bodyRamp = _innerSkinRamp(base, r.outer.rampSteps);
 
   /// 取某面某列的基础明度：正面/背面用 front/back，侧面用 side。
   double faceLight(bool isBack) => isBack ? FaceLight.back : FaceLight.front;
@@ -2635,7 +2723,7 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
           } else if (cx == 1 || cx == 6) {
             // 次外侧：上半身可填 inner，否则压暗。
             if (inner != null && row < 5) {
-              b.set(x + col, y + row, _innerSkinRamp(inner).forLight(l - 0.06));
+              b.set(x + col, y + row, _innerSkinRamp(inner, r.outer.rampSteps).forLight(l - 0.06));
             } else {
               b.set(x + col, y + row, bodyRamp.forLight(l - 0.10));
             }
@@ -2644,7 +2732,7 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
             if (row < 8) {
               b.set(x + col, y + row, bodyRamp.forLight(l));
             } else {
-              b.set(x + col, y + row, _innerSkinRamp(lower).forLight(l - 0.04));
+              b.set(x + col, y + row, _innerSkinRamp(lower, r.outer.rampSteps).forLight(l - 0.04));
             }
           }
         }
@@ -2673,7 +2761,7 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
     // 上胸板（2 行），两端保留侧条色。
     if (chest != null) {
       if (rampMode) {
-        final cRamp = _innerSkinRamp(chest);
+        final cRamp = _innerSkinRamp(chest, r.outer.rampSteps);
         // 胸板在躯干最上沿，是受光最强的一处，跟着垂直光照取高位。
         final l = faceLight(mirror) + 0.18;
         for (var row = 0; row < 2; row++) {
@@ -2704,7 +2792,7 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   for (final sx in [16, 28]) {
     if (rampMode) {
       // 侧面整体压暗（受光最少），并在面内做纵向渐变。
-      final sRamp = _innerSkinRamp(side);
+      final sRamp = _innerSkinRamp(side, r.outer.rampSteps);
       for (var row = 0; row < 12; row++) {
         for (var col = 0; col < 4; col++) {
           final t = col / 3; // 0..1
@@ -2752,7 +2840,7 @@ void _drawArms(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   final wrist = r.color(r.arms.wrist);
   final lower = r.color(r.arms.lower) ?? dark;
   final rampMode = r.shading == 'ramp';
-  final armRamp = _innerSkinRamp(base);
+  final armRamp = _innerSkinRamp(base, r.outer.rampSteps);
 
   void face(int x, int y, bool isSide, double facing) {
     if (rampMode) {
@@ -2785,7 +2873,7 @@ void _drawArms(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
     if (isSide && side != null) {
       if (rampMode) {
         // 袖侧条：压暗一阶当轮廓线。
-        final sR = _innerSkinRamp(side);
+        final sR = _innerSkinRamp(side, r.outer.rampSteps);
         for (var row = 0; row < 12; row++) {
           b.set(x, y + row, sR.forLight(facing - 0.20));
         }
@@ -2842,7 +2930,7 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
   final trunks = r.color(r.legs.trunks);
   final belt = r.color(r.legs.belt);
   final rampMode = r.shading == 'ramp';
-  final legRamp = _innerSkinRamp(base);
+  final legRamp = _innerSkinRamp(base, r.outer.rampSteps);
 
   void face(int x, int y, bool isSide, double facing) {
     if (rampMode) {
@@ -2864,7 +2952,7 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
     if (center != null) {
       if (rampMode) {
         // 中央竖条：用自己色阶，上段（大腿）压暗一阶做出深浅对比。
-        final cR = _innerSkinRamp(center);
+        final cR = _innerSkinRamp(center, r.outer.rampSteps);
         for (var row = 0; row < 12; row++) {
           for (var col = 1; col < 3; col++) {
             final lv = row < 4 ? facing - 0.16 : facing - 0.02;
@@ -2878,7 +2966,7 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
     }
     if (isSide && side != null) {
       if (rampMode) {
-        final sR = _innerSkinRamp(side);
+        final sR = _innerSkinRamp(side, r.outer.rampSteps);
         for (var row = 0; row < 12; row++) {
           b.set(x, y + row, sR.forLight(facing - 0.20));
         }
