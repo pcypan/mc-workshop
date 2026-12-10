@@ -159,4 +159,72 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(c.engine.temperature, 0.7);
   });
+
+  testWidgets('汉化模型与皮肤生成模型是两个独立选项，互不串值', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('settings_two_models');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final c = cfg(tmp.path);
+    // 预置两个不同的值：汉化用小模型、皮肤用强模型。
+    // 若两者共用一个下拉/字段，皮肤下拉会显示汉化的值，断言即可抓到串值。
+    c.engine.model = 'cheap-translate-model';
+    c.imageApiExpandModel = 'gpt-6.1-sol';
+    c.saveConfig();
+    final expandField = find.byKey(const Key('settings_expand_model_choice'));
+    await tester.pumpWidget(wrap(c));
+    await tester.pumpAndSettle();
+
+    // 两个下拉都必须存在（各自独立的选择项）。ListView 懒加载，
+    // 汉化下拉在上方、皮肤下拉在下方，需分别滚入视口后再断言。
+    final translateField = find.byKey(const Key('settings_model_choice'));
+    await scrollTo(tester, translateField);
+    await tester.pumpAndSettle();
+    expect(translateField, findsOneWidget);
+
+    await scrollTo(tester, expandField);
+    await tester.pumpAndSettle();
+    expect(expandField, findsOneWidget);
+
+    // 皮肤下拉显示的是皮肤字段的值（GPT-6.1 Sol），不是汉化模型的值。
+    final expandText = find.descendant(
+      of: expandField,
+      matching: find.textContaining('GPT-6.1 Sol'),
+    );
+    expect(expandField, findsOneWidget);
+    expect(expandText, findsOneWidget,
+        reason: '皮肤下拉应显示皮肤生成模型字段的值');
+    expect(
+      find.descendant(
+        of: expandField,
+        matching: find.textContaining('cheap-translate-model'),
+      ),
+      findsNothing,
+      reason: '皮肤下拉不该串到汉化模型的值',
+    );
+  });
+
+  testWidgets('切换供应商预设不会联动覆盖皮肤生成模型', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('settings_preset_no_link');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final c = cfg(tmp.path);
+    // 用户自己选的皮肤模型（别家 ID），切供应商也不应被覆盖。
+    c.imageApiExpandModel = 'my-custom-strong-model';
+    c.saveConfig();
+
+    await tester.pumpWidget(wrap(c));
+    await tester.pumpAndSettle();
+
+    final presetField = find.byKey(const Key('settings_api_preset'));
+    await scrollTo(tester, presetField);
+    await tester.pumpAndSettle();
+
+    await tester.tap(presetField);
+    await tester.pumpAndSettle();
+    // 切到 deepseek 预设。
+    await tester.tap(find.textContaining('DeepSeek').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(c.imageApiExpandModel, 'my-custom-strong-model',
+        reason: '供应商 API 不变，切预设不应覆盖用户自选的皮肤模型');
+  });
 }

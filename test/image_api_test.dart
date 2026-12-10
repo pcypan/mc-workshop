@@ -162,7 +162,12 @@ void main() {
           isA<ImageApiException>().having(
             (e) => e.message,
             'message',
-            contains('CogView 暂不支持图生图'),
+            allOf(
+              contains('不支持图生图'),
+              // 措辞必须给出**可执行的下一步**，否则用户会误判成 Key 问题。
+              contains('硅基流动'),
+              contains('Qwen/Qwen-Image-Edit'),
+            ),
           ),
         ),
       );
@@ -214,6 +219,58 @@ void main() {
             (e) => e.message,
             'message',
             contains('500'),
+          ),
+        ),
+      );
+      client.close();
+    });
+  });
+
+  group('错误归因（diagnoseApiError）', () {
+    test('中文鉴权报文 → 指向 Key 归属，保留原文', () {
+      final s = diagnoseApiError('令牌已过期或验证不正确');
+      expect(s, contains('令牌已过期或验证不正确'), reason: '原始报文不能丢');
+      expect(s, contains('鉴权失败'));
+      expect(s, contains('当前所选供应商'), reason: '要说明 Key 必须同源');
+    });
+
+    test('英文 invalid api key → 同样归为鉴权', () {
+      final s = diagnoseApiError(
+        'Authentication Fails, Your api key: ****gsmc is invalid',
+      );
+      expect(s, contains('鉴权失败'));
+    });
+
+    test('模型不存在 → 指向「模型名与供应商不匹配」而不是 Key 问题', () {
+      final s = diagnoseApiError('model Qwen/Qwen-Image-Edit-2509 not found');
+      expect(s, contains('模型不可用'));
+      expect(s, contains('硅基流动'));
+      // 关键：不能误导用户去改 Key
+      expect(s.contains('鉴权失败'), isFalse);
+    });
+
+    test('余额不足与限流分别归因', () {
+      expect(diagnoseApiError('insufficient balance'), contains('余额不足'));
+      expect(diagnoseApiError('rate limit exceeded'), contains('限流'));
+    });
+
+    test('无法识别的报文原样返回，不瞎猜', () {
+      const raw = 'some totally unknown failure xyz';
+      expect(diagnoseApiError(raw), raw);
+    });
+
+    test('HTTP 401 的最终消息带 actionable hint', () async {
+      final client = MockClient((req) async => http.Response(
+            jsonEncode({'error': {'message': 'invalid api key'}}),
+            401,
+          ));
+      expect(
+        () => ImageApiClient(client: client).textToImage(_cfg('openai'), 'x'),
+        throwsA(
+          isA<ImageApiException>().having(
+            (e) => e.message,
+            'message',
+            allOf(contains('401'), contains('鉴权失败')),
           ),
         ),
       );

@@ -324,8 +324,13 @@ class ImageApiClient {
   }) async {
     _validate(cfg, prompt);
     if (cfg.provider == 'zhipu') {
+      // 智谱的 CogView 只有文生图接口，没有 /images/edits。
+      // 这里不能只说「暂不支持」，要给出**具体怎么改**，否则用户会以为是
+      // Key 或网络问题，去反复重填 Key（实测日志里就是这样循环的）。
       throw const ImageApiException(
-        '智谱 CogView 暂不支持图生图，请在设置里切换到硅基流动或通义万相。',
+        '智谱 CogView 不支持图生图（没有 images/edits 接口）。'
+        '请到「图像接口设置」把供应商切换为「硅基流动」，'
+        '图生图模型填 Qwen/Qwen-Image-Edit-2509；或者直接用文生图。',
       );
     }
     final base = cfg.baseUrl.trim().replaceFirst(RegExp(r'/+$'), '');
@@ -567,8 +572,18 @@ class ImageApiClient {
         )
         .timeout(timeout);
     if (resp.statusCode < 200 || resp.statusCode >= 300) {
+      // 401/403 的原始报文（「令牌已过期」「invalid api key」）对用户没有
+      // 可操作信息，光看只会反复去重填 Key。这里补一句「该去改哪里」。
+      final detail = _errorText(resp.body);
+      final hint = switch (resp.statusCode) {
+        401 || 403 => '（鉴权失败：请检查「图像接口设置」里的 API Key，'
+            '确认它的归属与当前供应商一致）',
+        404 => '（地址或模型名不对：请确认接口地址路径与模型名属于同一家供应商）',
+        429 => '（触发限流：稍后再试，或降低并发）',
+        _ => '',
+      };
       throw ImageApiException(
-        '图像接口失败（${resp.statusCode}）：${_errorText(resp.body)}',
+        '图像接口失败（${resp.statusCode}）：$detail$hint',
       );
     }
     return resp;
@@ -635,12 +650,14 @@ class ImageApiClient {
       final msg = error is Map
           ? (error['message'] ?? error.toString())
           : error.toString();
-      throw ImageApiException('接口错误：$msg');
+      throw ImageApiException('接口错误：${diagnoseApiError(msg.toString())}');
     }
     final code = map['code'];
     final message = map['message'];
     if (code != null && message != null && code != 200) {
-      throw ImageApiException('接口错误（$code）：$message');
+      throw ImageApiException(
+        '接口错误（$code）：${diagnoseApiError(message.toString())}',
+      );
     }
   }
 
@@ -694,4 +711,49 @@ class ImageApiClient {
     } catch (_) {}
     return body.length > 200 ? body.substring(0, 200) : body;
   }
+}
+
+/// 把接口原始错误翻译成「用户该做什么」。
+///
+/// 各家报错措辞不统一，但语义只有几类。实测最容易踩的是两种：
+/// ① Key 有效但**不属于这个供应商**（拿智谱的 Key 去调硅基流动，或反过来），
+///    两家都回 401，报文一个是中文「令牌已过期或验证不正确」、一个是英文
+///    「invalid api key」，用户根本分不清是自己填错了还是 Key 过期了。
+/// ② 模型名与供应商不匹配（例如把 Qwen 的模型名填到智谱地址下），
+///    常表现为 400/404「model not found」，但被笼统报成「接口错误」。
+///
+/// 这里做的是**纯字符串归因**，不改异常类型，也不吞原始报文。
+String diagnoseApiError(String raw) {
+  final s = raw.toLowerCase();
+  // 鉴权类
+  if (s.contains('401') ||
+      s.contains('unauthorized') ||
+      s.contains('invalid api key') ||
+      s.contains('api key') && s.contains('invalid') ||
+      s.contains('令牌') ||
+      s.contains('验证不正确') ||
+      s.contains('authentication')) {
+    return '$raw —— 这是鉴权失败。请检查「图像接口设置」里的 API Key：'
+        '它必须是**当前所选供应商**签发的 Key（拿 A 家的 Key 去调 B 家一律 401），'
+        '且未过期、未欠费。';
+  }
+  // 模型不存在 / 无权使用
+  if (s.contains('model') &&
+      (s.contains('not found') ||
+          s.contains('does not exist') ||
+          s.contains('invalid') ||
+          s.contains('no permission') ||
+          s.contains('不支持'))) {
+    return '$raw —— 这是模型不可用。请确认模型名属于当前供应商：'
+        '智谱只有 cogview 系列（不支持图生图），'
+        'Qwen/Qwen-Image-Edit 系列属于硅基流动。';
+  }
+  // 余额 / 限流
+  if (s.contains('insufficient') || s.contains('balance') || s.contains('欠费')) {
+    return '$raw —— 账户余额不足，请充值后重试。';
+  }
+  if (s.contains('rate limit') || s.contains('429') || s.contains('限流')) {
+    return '$raw —— 触发限流，请稍后重试或降低并发。';
+  }
+  return raw;
 }

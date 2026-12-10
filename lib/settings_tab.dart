@@ -15,6 +15,14 @@ import '../core/backup/config_backup.dart';
 import '../core/diagnostics/crash_logger.dart';
 import '../core/diagnostics/diagnostic_bundle.dart';
 import '../core/engines.dart';
+import '../core/prompt_expander.dart'
+    show
+        ExpandStrength,
+        defaultExpandModelFor,
+        expandProviderForPreset,
+        expandStrengthHint,
+        expandModelOptionsForUi,
+        strengthOfExpandModel;
 import '../core/glossary.dart';
 import '../core/help_entries.dart' show HelpCategory, kHelpEntries;
 import '../core/modpack_resources.dart'
@@ -72,6 +80,9 @@ const String kSystemPromptEditWarning =
     '导致游戏内文本显示异常，也会让已有翻译缓存与新提示词不匹配。\n\n'
     '修改后必须点「保存」才会生效；直接离开设置页不会保存本次修改。'
     '不确定怎么改时请点「恢复默认」。';
+
+/// 模型列表拉取状态（设置页）。
+enum _ModelFetchState { idle, loading, ok, error }
 
 /// 设置 tab：后端选择 + 各后端参数 + 翻译选项
 /// 在独立 isolate 里删除历史快照（纯文件 IO，可发送 plan）。
@@ -170,6 +181,22 @@ class _SettingsTabState extends State<SettingsTab> {
   /// 当前 OpenAI 兼容接口预设（由已保存的地址/模型反推）。
   late String _apiPreset;
 
+  /// 模型下拉里选中「自定义（手填）」时为 true，此时额外渲染手填文本框。
+  bool _customModel = false;
+
+  /// 皮肤生成模型：与汉化模型分开选。汉化要省钱用小模型，
+  /// 皮肤扩写却需要强模型才认得出中文 IP、配色才不飘。
+  late final TextEditingController _expandModelCtl;
+  bool _customExpandModel = false;
+
+  /// 模型下拉里代表「自定义」的哨兵值。用不可能与真实模型重名的字符串。
+  static const String _kCustomModel = '__custom__';
+
+  /// 从接口拉到的真实模型列表（空 = 没拉过）。
+  List<RemoteModel> _remoteModels = const [];
+  _ModelFetchState _modelFetchState = _ModelFetchState.idle;
+  bool _fetchingModels = false;
+
   /// 快照清理计划（进入设置页时扫描一次）。
   SnapshotCleanupPlan _snapPlan = const SnapshotCleanupPlan();
   String _snapResult = '';
@@ -197,6 +224,22 @@ class _SettingsTabState extends State<SettingsTab> {
     _baseCtl = TextEditingController(text: e.baseUrl);
     _modelCtl = TextEditingController(text: e.model);
     _apiPreset = presetIdFromUrlAndModel(e.baseUrl, e.model);
+    // 已存的模型不在预设清单里 → 直接进「自定义」态，避免下拉显示成清单第一项
+    // 从而让人误以为配置被改过。
+    final initPreset = presetById(_apiPreset);
+    final initModel = e.model.trim();
+    _customModel = initPreset != null &&
+        initPreset.models.isNotEmpty &&
+        !initPreset.models.contains(initModel);
+
+    // 皮肤生成模型：老配置没填过就不预设具体值（留空 = 跟随汉化接口的强模型兜底），
+    // 但界面要能显示当前 provider 的推荐项作为占位提示。填过则原样恢复。
+    final savedExpand = widget.cfg.imageApiExpandModel.trim();
+    _expandModelCtl = TextEditingController(text: savedExpand);
+    final expandOpts = expandModelOptionsForUi(expandProviderForPreset(_apiPreset));
+    final expandIds = expandOpts.map((o) => o.model).toList();
+    _customExpandModel = savedExpand.isNotEmpty && !expandIds.contains(savedExpand);
+
     _tempCtl = TextEditingController(text: e.temperature.toString());
     _workersCtl = TextEditingController(text: e.maxWorkers.toString());
     _timeoutCtl = TextEditingController(text: e.timeoutSeconds.toString());
@@ -333,6 +376,7 @@ class _SettingsTabState extends State<SettingsTab> {
       _cfKeyCtl,
       _baseCtl,
       _modelCtl,
+      _expandModelCtl,
       _tempCtl,
       _workersCtl,
       _timeoutCtl,
@@ -701,6 +745,8 @@ class _SettingsTabState extends State<SettingsTab> {
     e.model = _modelCtl.text.trim().isEmpty
         ? 'gpt-4o-mini'
         : _modelCtl.text.trim();
+    // 皮肤生成模型独立存储；留空表示跟随 provider 的强模型兜底（兼容老配置）。
+    widget.cfg.imageApiExpandModel = _expandModelCtl.text.trim();
     final temp = double.tryParse(_tempCtl.text.trim());
     if (temp != null || !strictNumbers) e.temperature = temp ?? 0.3;
     final workers = int.tryParse(_workersCtl.text.trim());
@@ -809,6 +855,334 @@ class _SettingsTabState extends State<SettingsTab> {
       if (!mounted) return;
       _persist();
     });
+  }
+
+  /// 模型选择：预设供应商给下拉清单，选「自定义」才出文本框手填。
+  ///
+  /// 为什么要两态而不是「下拉里塞一个可编辑项」：Flutter 的 DropdownButtonFormField
+  /// 没有内置可编辑模式，硬做要自己起 Overlay。宁可显式切成两态，行为更好理解。
+  Widget _buildModelPicker() {
+    final preset = presetById(_apiPreset);
+    final cur = _modelCtl.text.trim();
+
+    // 预设为「自定义」或该预设没有清单：只出手填框。
+    if (preset == null || preset.models.isEmpty) {
+      return TextField(
+        key: const Key('settings_model_custom'),
+        controller: _modelCtl,
+        onChanged: (_) => _schedulePersist(),
+        decoration: const InputDecoration(
+          labelText: '模型名称',
+          hintText: '自行填写，例如 gpt-4o-mini / deepseek-flash',
+          border: OutlineInputBorder(),
+        ),
+      );
+    }
+
+    // 值不在清单里（早先手填的 / 厂商新增型号）时把它插到最前，
+    // 否则 DropdownButtonFormField 会因为 initialValue 不在 items 里而断言失败。
+    final choices = modelChoicesFor(_apiPreset, cur);
+    final selected = _customModel ? _kCustomModel : cur;
+    final safeSelected = selected.isNotEmpty && selected != _kCustomModel
+        ? (choices.models.contains(selected) ? selected : choices.models.first)
+        : _kCustomModel;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          key: const Key('settings_model_choice'),
+          isExpanded: true,
+          initialValue: safeSelected,
+          decoration: const InputDecoration(
+            labelText: '模型',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            const DropdownMenuItem(value: _kCustomModel, child: Text('自定义（手填）')),
+            for (final m in choices.models)
+              DropdownMenuItem(value: m, child: Text(m)),
+          ],
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() {
+              if (v == _kCustomModel) {
+                _customModel = true;
+                // 进入手填时保留原值作起点，用户可改可删。
+              } else {
+                _customModel = false;
+                _modelCtl.text = v;
+              }
+            });
+            _schedulePersist();
+          },
+        ),
+        if (_customModel) ...[
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('settings_model_custom'),
+            controller: _modelCtl,
+            onChanged: (_) => _schedulePersist(),
+            decoration: const InputDecoration(
+              labelText: '模型名称',
+              hintText: '该供应商支持的任意型号',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ] else if (choices.includesCustom) ...[
+          const SizedBox(height: 6),
+          Text(
+            '当前型号不在预设清单内，已作为选项保留；重新选一项即可覆盖。',
+            style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                _modelFetchHint,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: _modelFetchState == _ModelFetchState.error
+                      ? McColors.of(context).gold
+                      : McColors.of(context).muted,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              key: const Key('settings_refresh_models'),
+              onPressed: _fetchingModels ? null : _fetchModels,
+              icon: _fetchingModels
+                  ? const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.refresh, size: 15),
+              label: const Text('刷新列表', style: TextStyle(fontSize: 12)),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+            ),
+          ],
+        ),
+        if (_remoteModels.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final m in _remoteModels.take(30))
+                InkWell(
+                  key: Key('settings_remote_model_${m.id}'),
+                  onTap: () {
+                    setState(() {
+                      _modelCtl.text = m.id;
+                      _customModel = false;
+                    });
+                    _schedulePersist();
+                  },
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: m.id == _modelCtl.text.trim()
+                          ? McColors.of(context).grass.withValues(alpha: 0.18)
+                          : McColors.of(context).card,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: m.id == _modelCtl.text.trim()
+                            ? McColors.of(context).grass
+                            : McColors.of(context).line,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          m.id,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
+                        if (m.priceLabel.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Text(
+                            m.priceLabel,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: McColors.of(context).muted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          if (_remoteModels.length > 30)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '（只显示最新 30 个，共 ${_remoteModels.length} 个；'
+                '已按新→旧排序；价格为 ¥/百万 token 参考值）',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: McColors.of(context).muted,
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
+  /// 皮肤生成模型选择：与汉化模型分开。
+  ///
+  /// 汉化追求省钱用小模型没问题，但皮肤扩写要认中文 IP、锁配色，
+  /// 小模型（如 Qwen2.5-7B）实测同一角色多次扩写配色会飘。这里单独选强模型，
+  /// 并对弱模型给出明确提醒。
+  Widget _buildExpandModelPicker(McColors c) {
+    final provider = expandProviderForPreset(_apiPreset);
+    final opts = expandModelOptionsForUi(provider);
+    final ids = opts.map((o) => o.model).toList();
+    final cur = _expandModelCtl.text.trim();
+    // 没填过 → 显示推荐强模型作为占位（真正落地由皮肤页兜底逻辑负责）。
+    // 不能用 ids.first：那是按价格排的最便宜项，可能是弱模型，会误导用户。
+    final recommended = defaultExpandModelFor(provider);
+    final effective = cur.isEmpty ? (ids.isEmpty ? '' : recommended) : cur;
+    final selected = _customExpandModel ? _kCustomModel : effective;
+    final safeSelected = selected.isNotEmpty &&
+            selected != _kCustomModel &&
+            ids.contains(selected)
+        ? selected
+        : (ids.isEmpty ? _kCustomModel : (_customExpandModel ? _kCustomModel : recommended));
+    final strength = strengthOfExpandModel(effective);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          key: const Key('settings_expand_model_choice'),
+          isExpanded: true,
+          initialValue: safeSelected,
+          decoration: const InputDecoration(
+            labelText: '皮肤生成模型（扩写角色描述）',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            const DropdownMenuItem(
+                value: _kCustomModel, child: Text('自定义（手填）')),
+            for (final o in opts)
+              DropdownMenuItem(
+                value: o.model,
+                child: Text('${o.valuePick ? '⭐ ' : ''}${o.label}'),
+              ),
+          ],
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() {
+              if (v == _kCustomModel) {
+                _customExpandModel = true;
+              } else {
+                _customExpandModel = false;
+                _expandModelCtl.text = v;
+              }
+            });
+            _schedulePersist();
+          },
+        ),
+        if (_customExpandModel) ...[
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('settings_expand_model_custom'),
+            controller: _expandModelCtl,
+            onChanged: (_) => _schedulePersist(),
+            decoration: const InputDecoration(
+              labelText: '皮肤生成模型名称',
+              hintText: '兼容 chat 接口的模型 id',
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+        const SizedBox(height: 6),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              strength == ExpandStrength.weak
+                  ? Icons.warning_amber_rounded
+                  : Icons.check_circle_outline,
+              size: 14,
+              color: strength == ExpandStrength.weak ? c.gold : c.grass,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                '${expandStrengthHint(strength)}${cur.isEmpty ? '（当前为推荐默认值）' : ''}',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: strength == ExpandStrength.weak ? c.gold : c.muted,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (opts.any((o) => o.priceLabel.isNotEmpty)) ...[
+          const SizedBox(height: 4),
+          Text(
+            '价格为 ¥/百万 token 参考值；汉化模型可以省钱用小模型，皮肤生成建议用⭐强模型锁配色。',
+            style: TextStyle(fontSize: 10.5, color: c.muted),
+          ),
+        ],
+      ],
+    );
+  }
+
+  String get _modelFetchHint => switch (_modelFetchState) {
+        _ModelFetchState.idle => '预设清单是内置的；点「刷新列表」可读取该账号真实可用的型号（按新→旧排序，带价格）。',
+        _ModelFetchState.loading => '正在请求模型列表…',
+        _ModelFetchState.ok => '已读取 ${_remoteModels.length} 个型号，最新的排在最前，点一下即可切换。',
+        _ModelFetchState.error => '拉取失败（该接口可能不提供 /models，或 Key 无权读取）。',
+      };
+
+  /// 拉取当前接口的真实模型列表。
+  ///
+  /// **不消耗推理额度**：`/models` 只是元数据接口，不计 token。
+  Future<void> _fetchModels() async {
+    final base = _baseCtl.text.trim();
+    final key = _keyCtl.text.trim().isEmpty
+        ? widget.cfg.engine.apiKey.trim()
+        : _keyCtl.text.trim();
+    if (base.isEmpty || key.isEmpty) {
+      widget.onLog('请先填写 API 地址与密钥，再刷新模型列表。');
+      return;
+    }
+    setState(() {
+      _fetchingModels = true;
+      _modelFetchState = _ModelFetchState.loading;
+    });
+    try {
+      final models = await fetchModelList(baseUrl: base, apiKey: key);
+      if (!mounted) return;
+      setState(() {
+        _remoteModels = models;
+        _modelFetchState = _ModelFetchState.ok;
+      });
+      widget.onLog('已读取 ${models.length} 个可用模型（按新→旧排序）。');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _modelFetchState = _ModelFetchState.error);
+      widget.onLog('拉取模型列表失败：$e');
+    } finally {
+      if (mounted) setState(() => _fetchingModels = false);
+    }
   }
 
   /// 点「编辑」：先弹出风险警告，确认后才解锁输入框。
@@ -2342,6 +2716,7 @@ class _SettingsTabState extends State<SettingsTab> {
           ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
+            key: const Key('settings_api_preset'),
             isExpanded: true,
             initialValue: _apiPreset,
             decoration: const InputDecoration(
@@ -2359,9 +2734,13 @@ class _SettingsTabState extends State<SettingsTab> {
               final preset = presetById(v);
               setState(() {
                 _apiPreset = v;
+                // 切供应商后汉化模型一律回到「选清单」态：新预设的默认模型确定可用。
+                _customModel = false;
                 if (preset != null) {
                   _baseCtl.text = preset.baseUrl;
                   _modelCtl.text = preset.model;
+                  // 皮肤生成模型是用户独立选择，不随供应商切换而联动覆盖。
+                  // 供应商 API（baseUrl/key）本就是同一套，两个模型各选各的。
                 }
               });
               if (preset != null && preset.note.isNotEmpty) {
@@ -2393,15 +2772,9 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _modelCtl,
-            onChanged: (_) => _schedulePersist(),
-            decoration: const InputDecoration(
-              labelText: '模型名称',
-              hintText: 'gpt-4o-mini / deepseek-chat / qwen-plus（以平台最新为准）',
-              border: OutlineInputBorder(),
-            ),
-          ),
+          _buildModelPicker(),
+          const SizedBox(height: 8),
+          _buildExpandModelPicker(McColors.of(context)),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             key: const Key('settings_target_language'),

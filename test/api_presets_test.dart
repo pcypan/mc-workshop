@@ -48,4 +48,53 @@ void main() {
           reason: '$id 预设填入后应能被反推回自身');
     }
   });
+
+  group('模型清单（下拉选择）', () {
+    test('每个预设都有非空模型清单，model 取第一项', () {
+      for (final p in kApiPresets) {
+        expect(p.models, isNotEmpty, reason: '${p.id} 必须有可选模型');
+        expect(p.model, p.models.first);
+        for (final m in p.models) {
+          expect(m.trim(), isNotEmpty, reason: '${p.id} 清单里不应有空模型名');
+        }
+        expect(p.models.toSet().length, p.models.length,
+            reason: '${p.id} 清单不应有重复型号');
+      }
+    });
+
+    test('DeepSeek 默认是 deepseek-flash，且清单不含已停用的 chat/reasoner 作首选', () {
+      final p = presetById('deepseek')!;
+      expect(p.model, 'deepseek-flash');
+    });
+
+    test('modelChoicesFor：当前型号在清单内 → 原样返回，不标 custom', () {
+      final r = modelChoicesFor('openai', 'gpt-4o');
+      expect(r.models, contains('gpt-4o'));
+      expect(r.models.first, 'gpt-4o-mini', reason: '清单顺序不应因当前值而变');
+      expect(r.includesCustom, isFalse);
+    });
+
+    test('modelChoicesFor：当前型号不在清单内 → 插到最前并标 custom', () {
+      final r = modelChoicesFor('openai', 'gpt-5-preview');
+      expect(r.includesCustom, isTrue);
+      expect(r.models.first, 'gpt-5-preview',
+          reason: '不在清单的值要排最前，否则 Dropdown 的 initialValue 会断言失败');
+      expect(r.models, contains('gpt-4o-mini'));
+    });
+
+    test('modelChoicesFor：custom 预设 → 只保留当前型号', () {
+      final r = modelChoicesFor('custom', 'my-model');
+      expect(r.models, ['my-model']);
+      expect(r.includesCustom, isTrue);
+
+      final empty = modelChoicesFor('custom', '');
+      expect(empty.models, isEmpty);
+    });
+
+    test('modelChoicesFor：空当前值不污染清单', () {
+      final r = modelChoicesFor('glm', '   ');
+      expect(r.includesCustom, isFalse);
+      expect(r.models, presetById('glm')!.models);
+    });
+  });
 }
