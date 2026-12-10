@@ -458,6 +458,17 @@ class RecipeGenException implements Exception {
   String toString() => message;
 }
 
+/// 观察**归一化之前**的原始配方，用于生成链路埋点。
+///
+/// 存在的理由：模型在哪些字段上「没给值」是提示词质量的核心指标，而这个信息
+/// 只在 `normalizeRenderFields()` 执行**之前**存在——那一步会把缺失字段补全，
+/// 补完就再也分不清「模型给了」和「代码兜底」。所以这里开一个只读回调，
+/// 让调用方在补全前截获一份。
+///
+/// 刻意设计成纯数据回调而不是直接依赖日志模块：核心层保持零磁盘依赖，
+/// 埋点要不要落盘、落哪里，由 UI 层决定。
+typedef RawRecipeObserver = void Function(SkinRecipe raw);
+
 /// 明确知道标准配色的角色直接走本地模板，不再让模型自由发挥。
 ///
 /// 用户只输入「超人 / 迪迦奥特曼」这种 canonical 角色名时，模型很容易把
@@ -1517,6 +1528,7 @@ Future<SkinRecipe> generateRecipe(
   bool slim = false,
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
+  RawRecipeObserver? onRawRecipe,
 }) {
   final chatCfg = recipeChatConfig(cfg, model);
   if (!chatCfg.configured) {
@@ -1528,6 +1540,7 @@ Future<SkinRecipe> generateRecipe(
     slim: slim,
     client: client,
     timeout: timeout,
+    onRawRecipe: onRawRecipe,
   );
 }
 
@@ -1545,6 +1558,7 @@ Future<SkinRecipe> generateRecipeFromEngine(
   bool slim = false,
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
+  RawRecipeObserver? onRawRecipe,
 }) {
   final chatCfg =
       recipeChatConfigFromEngine(engine, modelOverride: modelOverride);
@@ -1559,6 +1573,7 @@ Future<SkinRecipe> generateRecipeFromEngine(
     slim: slim,
     client: client,
     timeout: timeout,
+    onRawRecipe: onRawRecipe,
   );
 }
 
@@ -1569,6 +1584,7 @@ Future<SkinRecipe> _generateRecipeWithChat(
   required bool slim,
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
+  RawRecipeObserver? onRawRecipe,
 }) async {
   final t = character.trim();
   if (t.isEmpty) throw const RecipeGenException('角色描述为空。');
@@ -1644,6 +1660,13 @@ Future<SkinRecipe> _generateRecipeWithChat(
     // 顺序很重要：先把非法枚举值归一化，再做描述兜底。
     // 否则 "detailed|none" 这类值会绕过后面的判定。
     final recipe = normalizeEnumFields(ensureInnerDetail(parseRecipeResponse(content)));
+    // 埋点钩子在补全之前触发：此刻的配方还保留着模型「没给值」的原貌。
+    // 回调内部若抛异常不能影响主流程——埋点是旁路，不是必经之路。
+    if (onRawRecipe != null) {
+      try {
+        onRawRecipe(recipe);
+      } catch (_) {}
+    }
     // 确定性兜底：披风按描述双向判定，纹样未点名则清空（防模型脑补格纹）。
     // 最后注入「已移出提示词」的恒定字段并挑花纹色 —— 必须排在清空之后，
     // 否则会给已被清掉的部位选色。

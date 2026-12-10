@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 
 import '../core/app_config.dart';
 import '../core/api_presets.dart';
+import '../core/diagnostics/skin_gen_diagnostics.dart';
 import '../core/prompt_expander.dart';
 import '../core/recipe_generator.dart';
 import '../core/skin_recipe.dart';
@@ -82,6 +83,16 @@ class SkinCraftPage extends StatefulWidget {
 }
 
 class _SkinCraftPageState extends State<SkinCraftPage> {
+  /// 生成链路埋点。懒建：只有真正生成过才会创建文件。
+  ///
+  /// 目的不是「做个日志」，而是让后续优化有真实基准——此前所有画质判断都建立在
+  /// 开发期造的 208 个测试配方上，真实用户数据是空的。埋点记录模型在哪些字段上
+  /// 没给值（靠 `normalizeRenderFields` 兜底），这是复核「决策槽该设哪些」的唯一依据。
+  SkinGenLogSink? _logSink;
+  SkinGenLogSink get _genLog => _logSink ??= SkinGenLogSink(
+        '${widget.cfg.dataDir}${Platform.pathSeparator}skin_gen_log.jsonl',
+      );
+
   _Source _source = _Source.image;
   Uint8List? _sourceImage; // 图片制作模式选的本地图片
   Uint8List? _aiImage; // AI 生成的原图
@@ -288,6 +299,112 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     }
   }
 
+  /// 写一条成功的生成记录。
+  ///
+  /// [raw] 是 `normalizeRenderFields` **之前**的模型原始配方，[recipe] 是补全后的。
+  /// 两者对比得出「模型没给值的字段」——这是埋点最想拿到的东西，因为它是复核
+  /// 「十二个决策槽该不该设、该说多细」的唯一真实依据。
+  ///
+  /// [raw] 为空（走了 canonical 预设、或旧路径没回传）时不记猜错字段，
+  /// 但仍记一条基础记录，保证分母准确。
+  void _recordGen({
+    required String input,
+    required String recipePrompt,
+    required SkinGenTrigger trigger,
+    required String model,
+    required bool expanded,
+    required int? expandMs,
+    required String? expandError,
+    required int? recipeMs,
+    required bool fromPreset,
+    required SkinRecipe? raw,
+    required SkinRecipe recipe,
+    required bool ok,
+  }) {
+    try {
+      _genLog.append(
+        SkinGenRecord(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          time: DateTime.now(),
+          trigger: trigger,
+          input: input,
+          recipePrompt: recipePrompt,
+          expanded: expanded,
+          model: model,
+          expandMs: expandMs,
+          expandChars: expanded ? recipePrompt.length : null,
+          expandError: expandError,
+          recipeMs: recipeMs,
+          fromPreset: fromPreset,
+          gaps: raw == null ? const [] : detectFieldGaps(raw, recipe),
+          patternCleared: _countPatternCleared(raw, recipe),
+          capeOverride: _capeOverrideHint(input, recipe),
+          paletteCount: recipe.palette.length,
+          ok: ok,
+        ),
+      );
+    } catch (_) {
+      // 埋点写盘失败静默：绝不影响用户拿皮肤。
+    }
+  }
+
+  /// 写一条失败记录，让「模型老是失败」也能被统计到。
+  void _recordGenFail({
+    required String input,
+    required String prompt,
+    required SkinGenTrigger trigger,
+    required String model,
+    required String reason,
+    required bool ok,
+  }) {
+    try {
+      _genLog.append(
+        SkinGenRecord(
+          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          time: DateTime.now(),
+          trigger: trigger,
+          input: input,
+          recipePrompt: prompt,
+          expanded: prompt != input,
+          model: model,
+          fromPreset: false,
+          gaps: const [],
+          patternCleared: 0,
+          paletteCount: 0,
+          ok: ok,
+          failPhase: 'recipe',
+          failReason: reason,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  /// 统计有几个部位的纹样被本地清空（模型脑补花纹被兜底）。
+  ///
+  /// 只在 [raw] 有值时有效：清空发生在 `ensurePatternFromDescription`，
+  /// 拿原始与最终配方对比即可。
+  static int _countPatternCleared(SkinRecipe? raw, SkinRecipe after) {
+    if (raw == null) return 0;
+    var n = 0;
+    if (raw.body.pattern != 'none' && after.body.pattern == 'none') n++;
+    if (raw.arms.pattern != 'none' && after.arms.pattern == 'none') n++;
+    if (raw.legs.pattern != 'none' && after.legs.pattern == 'none') n++;
+    return n;
+  }
+
+  /// 披风是否被本地强制改写（描述里明说要/不要，和模型给的相反）。
+  static String? _capeOverrideHint(String input, SkinRecipe after) {
+    final lower = input.toLowerCase();
+    final saysNo = lower.contains('不要披风') ||
+        lower.contains('无披风') ||
+        lower.contains('no cape') ||
+        lower.contains('without a cape');
+    if (saysNo && !after.cape.enabled) return 'forcedOff';
+    // 强制开启只在描述里明确要求、且模型原本该给 false 时才有意义；
+    // 这里无法回溯模型原值，所以只标记「描述要求 + 最终开启」这一种确定情形。
+    return null;
+  }
+
   Future<void> _generateAi() async {
     // 皮肤生成与汉化共用同一套接口配置（cfg.engine）。
     //
@@ -334,6 +451,15 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       // 问题。现在失败就如实报错，让人一眼看出是哪一步、为什么。
       _beginProgress('内置技能 ${SkinGenSkill.name} ${SkinGenSkill.version} 正在设计像素皮肤…');
       _advanceProgress(0.1, '${SkinGenSkill.phases[1].label}：规划角色配色与零件…');
+
+      // —— 埋点采集（旁路，任何异常都不得影响生成）——
+      final watch = Stopwatch()..start();
+      var expandMs = 0;
+      var didExpand = false;
+      String? expandError;
+      SkinRecipe? rawRecipe;
+      var fromPreset = false;
+
       // 主流程必须用扩写后的英文外观描述：原始短输入（如「红发女骑士」）
       // 信息量太少，模型会套用默认英雄配色，画出来跟提示词对不上。
       // 已有本地标准配方的角色（如「超人」）跳过扩写，保持标准造型且省一次调用。
@@ -354,22 +480,46 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             slim: slim,
           );
           sourceText = expanded;
+          didExpand = true;
           if (mounted) setState(() => _expandedPrompt = expanded);
           widget.onLog('角色描述已扩写：$expanded');
         } catch (e) {
           // 扩写失败不阻断主流程：原输入往往足以让配方模型工作。
           widget.onWarn('扩写失败，改用原提示词直接生成配方：$e');
+          expandError = '$e';
           sourceText = input;
         }
+        expandMs = watch.elapsedMilliseconds;
       }
+      fromPreset = canonicalRecipeFor(input) != null;
+      watch
+        ..reset()
+        ..start();
+
       _lastPrompt = sourceText;
       final recipe = await generateRecipeFromEngine(
         engine,
         sourceText,
         modelOverride: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
         slim: slim,
+        onRawRecipe: (raw) => rawRecipe = raw,
       );
+      final recipeMs = watch.elapsedMilliseconds;
       if (!mounted) return;
+      _recordGen(
+        input: input,
+        recipePrompt: sourceText,
+        trigger: SkinGenTrigger.create,
+        model: designModel,
+        expanded: didExpand,
+        expandMs: didExpand ? expandMs : null,
+        expandError: expandError,
+        recipeMs: recipeMs,
+        fromPreset: fromPreset,
+        raw: rawRecipe,
+        recipe: recipe,
+        ok: true,
+      );
       await _finishRecipe(recipe, slim, label: '生成');
     } on RecipeGenException catch (e) {
       // 配方失败先用原输入重试一次：扩写后的文本可能丢了否定词或过于冗长。
@@ -391,6 +541,14 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           _clearProgress();
           final msg = '配方生成失败：${e2.message}';
           widget.onWarn(msg);
+          _recordGenFail(
+            input: input,
+            prompt: _promptCtrl.text.trim(),
+            trigger: SkinGenTrigger.retry,
+            model: designModel,
+            reason: e2.message,
+            ok: false,
+          );
           if (mounted) setState(() => _status = msg);
           return;
         }
@@ -398,6 +556,14 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       _clearProgress();
       final msg = '配方生成失败：${e.message}';
       widget.onWarn(msg);
+      _recordGenFail(
+        input: input,
+        prompt: sourceText,
+        trigger: SkinGenTrigger.create,
+        model: designModel,
+        reason: e.message,
+        ok: false,
+      );
       if (mounted) setState(() => _status = msg);
     } catch (e) {
       _clearProgress();
@@ -488,13 +654,34 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     try {
       final slim = _gender == CharacterGender.female;
       // 重试直接用上次送模型的文本（含扩写结果），省一次扩写调用。
+      SkinRecipe? rawRecipe;
+      final watch = Stopwatch()..start();
       final recipe = await generateRecipeFromEngine(
         engine,
         prompt,
         modelOverride: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
         slim: slim,
+        onRawRecipe: (raw) => rawRecipe = raw,
       );
+      final recipeMs = watch.elapsedMilliseconds;
       if (!mounted) return;
+      // 换一批同样会调模型，是猜错率的有效样本，必须记下来——
+      // 否则统计会系统性偏向「首次生成」这一种情境。
+      _recordGen(
+        input: _promptCtrl.text.trim(),
+        recipePrompt: prompt,
+        trigger: SkinGenTrigger.regenerate,
+        model: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
+        // 文本是复用上次扩写结果，本次没再调扩写接口。
+        expanded: false,
+        expandMs: null,
+        expandError: null,
+        recipeMs: recipeMs,
+        fromPreset: canonicalRecipeFor(prompt) != null,
+        raw: rawRecipe,
+        recipe: recipe,
+        ok: true,
+      );
       await _finishRecipe(recipe, slim, label: '重试');
     } catch (e) {
       _clearProgress();
