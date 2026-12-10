@@ -36,7 +36,7 @@ void main() {
     expect(find.text('用提示词直接生成皮肤，或把图片做成皮肤'), findsOneWidget);
 
     // 切到 AI 生成页。
-    await tester.tap(find.text('AI 生成'));
+    await tester.tap(find.text('AI 设计'));
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('skin_ai_prompt')), findsOneWidget);
@@ -53,19 +53,12 @@ void main() {
     expect(find.byKey(const Key('skin_ai_tune')), findsNothing);
     // 自动扩写开关默认开；未生成时无扩写结果卡。
     expect(find.byKey(const Key('skin_ai_auto_expand')), findsOneWidget);
-    // API 设置区对应 v5 流程：文本模型为主力、生图模型降级为兜底。
-    expect(
-      find.text('扩写提示词模型（文本 · 按价格低→高，⭐ 性价比首选）'),
-      findsOneWidget,
-    );
-    expect(
-      find.text('备用生图模型（仅配方失败时兜底，一般不用改）'),
-      findsOneWidget,
-    );
-    // 扩写模型下拉列表存在，默认硅基流动自家模型；下拉按供应商过滤，
-    // 不显示别家模型（如官方 deepseek-flash / glm-5.3-flash）。
-    expect(find.byKey(const Key('skin_ai_expand_model')), findsOneWidget);
-    expect(find.text('GLM-5.3（硅基）'), findsOneWidget);
+    // 皮肤生成已改为「跟随翻译接口」：不再有皮肤独立的扩写模型下拉，
+    // 也不再有「备用生图模型」兜底 —— 图生图那条路整条移除了。
+    expect(find.byKey(const Key('skin_ai_expand_model')), findsNothing);
+    expect(find.text('备用生图模型（仅配方失败时兜底，一般不用改）'), findsNothing);
+    // 取而代之的是只读的接口展示 + 模型列表刷新入口。
+    expect(find.textContaining('接口配置 · 跟随翻译'), findsOneWidget);
     expect(
       tester.widget<Checkbox>(find.byKey(const Key('skin_ai_auto_expand'))).value,
       isTrue,
@@ -96,12 +89,14 @@ void main() {
     expect(find.byKey(const Key('skin_craft_figure_back')), findsNothing);
     await tester.tap(find.byKey(const Key('skin_ai_generate')));
     await tester.pumpAndSettle();
-    expect(warns.any((w) => w.contains('API Key')), isTrue);
+    // 未配置时必须是「指向翻译设置」的提示，而不是笼统的「填 API Key」。
+    expect(warns.any((w) => w.contains('翻译接口')), isTrue,
+        reason: '皮肤生成现在跟随翻译配置，提示应指明去哪配');
     expect(find.byKey(const Key('skin_ai_progress')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('API 设置区提示与翻译共用，一键共用可清空独立 Key', (tester) async {
+  testWidgets('接口配置区只读展示翻译配置，并提供刷新模型列表入口', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('skin_craft_shared_ui');
     addTearDown(() {
       try {
@@ -111,11 +106,12 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(1100, 900));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    // 翻译配置已填 Key/地址，皮肤自己留空 → 应提示继承翻译。
+    // 翻译配置已填 Key/地址 → 皮肤生成直接复用，不再需要皮肤自己填。
     final cfg = AppConfig(dataDir: tmp.path);
     cfg.engine
       ..apiKey = 'sk-translate'
-      ..baseUrl = 'https://api.deepseek.com/v1';
+      ..baseUrl = 'https://api.deepseek.com/v1'
+      ..model = 'deepseek-flash';
     await tester.pumpWidget(
       MaterialApp(
         home: SkinCraftPage(
@@ -127,30 +123,26 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('AI 生成'));
+    await tester.tap(find.text('AI 设计'));
     await tester.pumpAndSettle();
 
-    // 继承翻译 Key 后 configured=true，API 设置区默认折叠，先展开。
+    // 已配置 → 设置区默认折叠，先展开。
     await tester.tap(find.byKey(const Key('skin_ai_settings')));
     await tester.pumpAndSettle();
 
-    expect(find.text('与翻译共用 API'), findsOneWidget);
-    expect(find.text('共用翻译配置'), findsOneWidget);
-    expect(find.textContaining('当前生效：Key 来自翻译'), findsOneWidget);
-    expect(find.text('已继承翻译配置，留空即可'), findsOneWidget);
-
-    // 填一个独立 Key → 来源提示切换为「皮肤独立」；点一键共用后清空回到继承。
-    final keyField = find.byWidgetPredicate(
-      (w) => w is TextField && w.decoration?.labelText == 'API Key（留空 = 用翻译的）',
+    expect(find.text('与汉化共用同一套接口'), findsOneWidget);
+    // 只读展示：地址与模型都能看到，但**不再有可编辑的 Key/地址输入框**。
+    expect(find.textContaining('https://api.deepseek.com/v1'), findsOneWidget);
+    expect(find.textContaining('deepseek-flash'), findsWidgets);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is TextField && w.decoration?.labelText == 'API Key（留空 = 用翻译的）',
+      ),
+      findsNothing,
+      reason: '皮肤独立的 Key 输入框必须已移除',
     );
-    expect(keyField, findsOneWidget);
-    await tester.enterText(keyField, 'sk-skin-only');
-    await tester.pumpAndSettle();
-    expect(find.textContaining('当前生效：Key 皮肤独立'), findsOneWidget);
-
-    await tester.tap(find.text('共用翻译配置'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('当前生效：Key 来自翻译'), findsOneWidget);
+    // 刷新模型列表按钮存在。
+    expect(find.byKey(const Key('skin_ai_refresh_models')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

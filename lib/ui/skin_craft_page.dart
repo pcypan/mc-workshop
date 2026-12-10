@@ -1,10 +1,14 @@
-/// 皮肤生成器：用提示词直接生成 64×64 皮肤，或把本地图片做成皮肤。
+/// 皮肤生成器：用提示词设计 64×64 皮肤，或把本地图片做成皮肤，或手动逐格画。
 ///
-/// 两条来源：
-/// - AI 生成（推荐）：输入英文提示词 + 选择角色性别 → 出图 → 自动转皮肤贴图。
-/// - 图片制作（全程离线）：选本地图片 → 三种处理方式 → 64×64 皮肤贴图。
+/// 三条来源（2026-12-10 修正：旧注释写「AI 生成 → 出图 → 自动转贴图」，
+/// 那是已移除的文生图主流程，与实际代码相反）：
+/// - AI 设计（推荐）：输入描述 + 选角色性别 → 文本模型出 JSON 配方
+///   → **本机按 UV 逐像素绘制**。全程不生成图片，失败直接报错不降级。
+/// - 图片制作（全程离线）：选本地图片 → 四种处理方式 → 64×64 贴图。
+/// - 手动绘制：逐格编辑，改 AI 设计稿里个别笔触。
 ///
-/// 两条路最后都走 craftSkinFromImage + 皮肤库导入，保存逻辑完全共用。
+/// 三条路的保存逻辑共用（写皮肤库 + 同步到实例），但绘制路径不同：
+/// AI 设计走 `paintPixelSkin`，图片制作走 `craftSkinFromImage`。
 library;
 
 import 'dart:async';
@@ -15,21 +19,25 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../core/app_config.dart';
-import '../core/api_key_store.dart';
-import '../core/image_api.dart';
+import '../core/api_presets.dart';
 import '../core/prompt_expander.dart';
 import '../core/recipe_generator.dart';
 import '../core/skin_recipe.dart';
 import '../core/skin_prompt.dart';
 import '../launcher/pixel_skin_painter.dart';
+import 'manual_skin_painter_page.dart';
 import '../launcher/skin_craft_service.dart';
+import '../launcher/skin_preview_page.dart';
 import '../launcher/skin_gen_skill.dart';
 import '../launcher/skin_service.dart';
 import 'skin_preview.dart';
 import 'skin_tutorial.dart';
 import 'theme.dart';
 
-enum _Source { image, ai }
+enum _Source { image, ai, manual }
+
+/// 模型列表拉取状态。
+enum _ModelRefreshState { idle, loading, ok, error }
 
 /// 一次生成结果。历史、重试、微调共用同一份数据，切换时按配方重绘即可。
 class _CraftResult {
@@ -101,92 +109,74 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   double _genProgress = 0;
   String _genStage = '';
 
-  // AI 配置临时态（点保存配置才写回 cfg + 凭据库）
-  late String _provider;
-  late TextEditingController _baseCtrl;
-  late TextEditingController _t2iCtrl;
-  late TextEditingController _keyCtrl;
-  late String _expandModel;
-  bool _showKey = false;
+  // 皮肤生成不再维护自己的接口配置：
+  //
+  // 之前这里有一整套 _provider / _baseCtrl / _t2iCtrl / _keyCtrl / _expandModel，
+  // 与翻译那套并存。后果是极易出现「Key 是 A 家的、地址是 B 家的、模型名是
+  // C 家的」三重错配，且出了问题用户根本不知道改哪一处 —— 实测日志里 401
+  // 反复出现就是这么来的。现在一律跟随 cfg.engine（设置 → 翻译接口）。
 
-  @override
-  void initState() {
-    super.initState();
-    _provider = widget.cfg.imageApiProvider.isEmpty
-        ? 'siliconflow'
-        : widget.cfg.imageApiProvider;
-    _baseCtrl = TextEditingController(text: widget.cfg.imageApiBaseUrl);
-    final savedT2i = widget.cfg.imageApiT2iModel.trim();
-    _t2iCtrl = TextEditingController(
-      text: savedT2i.isEmpty ? defaultT2iModelFor(_provider) : savedT2i,
-    );
-    _keyCtrl = TextEditingController(text: widget.cfg.imageApiKey);
-    final savedExpand = widget.cfg.imageApiExpandModel.trim();
-    if (savedExpand.isEmpty) {
-      _expandModel = defaultExpandModelFor(_provider);
-    } else {
-      // 老配置可能存了跨供应商的模型 id（下拉混排时代的产物）。现在模型列表
-      // 按供应商过滤，必须把供应商与接口地址一起切到模型所属那家，否则会出现
-      // 「模型是 A 家、地址是 B 家」必然请求失败的错配。
-      final owner = providerForExpandModel(savedExpand);
-      if (owner != null && owner != _provider) {
-        _provider = owner;
-        final ownerPreset = imagePresetById(owner);
-        if (ownerPreset != null) _baseCtrl.text = ownerPreset.baseUrl;
-        _t2iCtrl.text = defaultT2iModelFor(owner);
-      }
-      _expandModel = savedExpand;
+  // ===== 模型列表刷新 =====
+
+  /// 从接口拉到 /models 后的候选列表（空表示还没拉过）。
+  ///
+  /// 用 [RemoteModel] 而非纯字符串：需要顺带显示价格，且列表已按新→旧排序
+  /// ——只拿名字的话界面只能按字母序排，用户看到的第一屏全是旧型号。
+  List<RemoteModel> _remoteModels = const [];
+  _ModelRefreshState _modelRefreshState = _ModelRefreshState.idle;
+  bool _refreshingModels = false;
+
+  String get _modelRefreshHint => switch (_modelRefreshState) {
+        _ModelRefreshState.idle =>
+          '没拉过列表时可以先用翻译里配的模型直接生成；拉一次能看到该账号实际可用的全部型号。',
+        _ModelRefreshState.loading => '正在向接口请求模型列表…',
+        _ModelRefreshState.ok =>
+          '已从接口读取 ${_remoteModels.length} 个型号，最新的排在最前。点一下即切换。',
+        _ModelRefreshState.error =>
+          '拉取失败。常见原因：该供应商不提供 /models 接口、Key 无权读取模型列表，或网络不通。',
+      };
+
+  /// 向当前接口请求 `/models`。
+  ///
+  /// **不消耗推理额度**：这是元数据接口，只列模型名，不计 token。
+  /// 供应商不实现 `/models` 时返回 404，这里如实报错而不是假装成功。
+  Future<void> _refreshModels() async {
+    final engine = widget.cfg.engine;
+    if (engine.baseUrl.trim().isEmpty || engine.apiKey.trim().isEmpty) {
+      widget.onWarn('请先在「设置 → 翻译接口」填好 API 地址与 Key。');
+      return;
+    }
+    setState(() {
+      _refreshingModels = true;
+      _modelRefreshState = _ModelRefreshState.loading;
+    });
+    try {
+      final models = await fetchModelList(
+        baseUrl: engine.baseUrl,
+        apiKey: engine.apiKey,
+      );
+      if (!mounted) return;
+      setState(() {
+        _remoteModels = models;
+        _modelRefreshState = _ModelRefreshState.ok;
+      });
+      widget.onLog('已读取模型列表：${models.length} 个（按新→旧排序）');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _modelRefreshState = _ModelRefreshState.error);
+      widget.onWarn('拉取模型列表失败：$e');
+    } finally {
+      if (mounted) setState(() => _refreshingModels = false);
     }
   }
 
-  @override
-  void dispose() {
-    _progressTimer?.cancel();
-    _nameCtrl.dispose();
-    _promptCtrl.dispose();
-    _baseCtrl.dispose();
-    _t2iCtrl.dispose();
-    _keyCtrl.dispose();
-    super.dispose();
+  /// 点远程模型 → 写回翻译配置并保存（皮肤生成立刻用它）。
+  Future<void> _applyRemoteModel(String model) async {
+    widget.cfg.engine.model = model;
+    widget.cfg.saveConfig();
+    setState(() {});
+    widget.onLog('模型已切换为 $model');
   }
-
-  /// Key / 接口地址留空时继承翻译（engine）那套配置，用户只需填一次。
-  /// 皮肤页单独填过的值优先。模型字段仍各自独立。
-  ({String baseUrl, String apiKey}) get _connection {
-    final preset = imagePresetById(_provider);
-    final resolved = AppConfig.resolveApiConnection(
-      ownBaseUrl: _baseCtrl.text,
-      ownApiKey: _keyCtrl.text,
-      sharedBaseUrl: widget.cfg.engine.baseUrl,
-      sharedApiKey: widget.cfg.engine.apiKey,
-    );
-    // 地址回退链：皮肤输入 → 翻译地址 → 当前供应商预设地址。
-    final base = resolved.baseUrl.isNotEmpty
-        ? resolved.baseUrl
-        : (preset?.baseUrl ?? '');
-    return (baseUrl: base, apiKey: resolved.apiKey);
-  }
-
-  ImageApiConfig get _aiConfig {
-    final preset = imagePresetById(_provider);
-    final conn = _connection;
-    final t2i = _t2iCtrl.text.trim().isEmpty
-        ? (preset?.t2iModel ?? '')
-        : _t2iCtrl.text.trim();
-    return ImageApiConfig(
-      provider: _provider,
-      baseUrl: conn.baseUrl,
-      t2iModel: t2i,
-      i2iModel: preset?.i2iModel ?? '',
-      apiKey: conn.apiKey,
-    );
-  }
-
-  /// 当前 Key / 地址是否来自翻译配置（用于 UI 提示）。
-  bool get _keyInherited => _keyCtrl.text.trim().isEmpty;
-  bool get _baseInherited => _baseCtrl.text.trim().isEmpty;
-
-  ImageApiPreset? get _preset => imagePresetById(_provider);
 
   // ===== 图片制作（本地转换）=====
 
@@ -215,6 +205,11 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
 
   /// [manageBusy] 为 false 时由调用方（AI 生成）自己管理 busy 与进度。
   /// [mode] 用于 AI 生成强制走「角色效果」映射，图片制作仍用界面选的 [_mode]。
+  ///
+  /// 图片制作这条路在 [craftSkinFromImage] 之后多走一步 [craftSkinFromImageStyled]：
+  /// 先把贴片结果拿去反推配方，再交给绘制器重绘。**不接绘制器的话，出来
+  /// 的是「原图裁块糊在 UV 上」** —— 没有色阶、没有结构光、没有外层壳，
+  /// 3D 预览里就是一块贴纸，和 AI 生成那条路的质感差两个档次。
   Future<void> _craftFrom(
     Uint8List bytes, {
     bool manageBusy = true,
@@ -227,9 +222,23 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       });
     }
     try {
-      final png = await craftSkinFromImage(bytes, mode ?? _mode);
+      final useMode = mode ?? _mode;
+      final png = manageBusy
+          // 图片制作：贴片 → 配方 → 绘制器（保形状、补层次、长外层）。
+          ? await craftSkinFromImageStyled(
+              bytes,
+              useMode,
+              name: _nameCtrl.text.trim().isEmpty
+                  ? '图片皮肤'
+                  : _nameCtrl.text.trim(),
+              keepBase: true,
+            )
+          // AI 生成走配方那条路，这里只负责「参考图 → 贴图」的降级转换。
+          : await craftSkinFromImage(bytes, useMode);
       await _applySkinPng(png);
-      if (manageBusy) setState(() => _status = '转换完成：64×64 皮肤贴图');
+      if (manageBusy) {
+        setState(() => _status = '转换完成：64×64 皮肤贴图（已套用色阶与外层）');
+      }
     } catch (e) {
       widget.onWarn('图片转皮肤失败：$e');
       if (manageBusy) setState(() => _status = '转换失败：$e');
@@ -280,9 +289,16 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   }
 
   Future<void> _generateAi() async {
-    final cfg = _aiConfig;
-    if (!cfg.configured) {
-      widget.onWarn('请先填写 API Key 和接口地址（下方「API 设置」）。');
+    // 皮肤生成与汉化共用同一套接口配置（cfg.engine）。
+    //
+    // 为什么彻底换成 engine：原先皮肤生成自己维护一份 imageApiKey /
+    // imageApiBaseUrl / imageApiProvider，和翻译那套并存，于是极易出现
+    // 「Key 是 A 家的、地址是 B 家的、模型名是 C 家的」三重错配 —— 实测
+    // 日志里 401 反复出现就是这么来的。现在只认一个配置源，配一次两边都能用。
+    final engine = widget.cfg.engine;
+    if (engine.baseUrl.trim().isEmpty || engine.apiKey.trim().isEmpty) {
+      widget.onWarn('未配置翻译接口：请先到「设置 → 翻译接口」填好 API 地址与 Key，'
+          '皮肤生成与汉化共用这一套配置。');
       return;
     }
     final input = _promptCtrl.text.trim();
@@ -292,6 +308,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     }
 
     final slim = _gender == CharacterGender.female;
+    // 皮肤生成模型独立于汉化模型：默认走设置里选的强模型，老配置回退汉化模型。
+    final designModel = skinDesignModel(engine, widget.cfg.imageApiExpandModel);
+    if (strengthOfExpandModel(designModel) == ExpandStrength.weak) {
+      widget.onWarn('当前皮肤生成模型是 ${expandStrengthHint(ExpandStrength.weak)}；'
+          '建议到「设置 → 皮肤生成模型」换⭐强模型，配色才稳。');
+    }
     setState(() {
       _busy = true;
       _status = '';
@@ -302,13 +324,14 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       _skinCacheKey = null;
     });
 
-    // 配方实际消费的文本：先扩写再出配方，降级时也复用，避免二次扩写/收费。
+    // 配方实际消费的文本：先扩写再出配方，重试时也复用，避免二次扩写/收费。
     var sourceText = input;
 
     try {
-      // === 主流程：文本模型出 JSON 配方 → 本地按 UV 精确画皮肤 ===
-      // 复刻豆包 make_tiga_skin.py：不调用生图模型，按 UV 坐标填色块，
-      // 彻底避免「概念图拆到 64×64 上糊成一团」的问题。
+      // === 唯一流程：文本模型出 JSON 配方 → 本地按 UV 精确画皮肤 ===
+      // 不再有「配方失败 → 改用文生图」的降级：那条路出来的图是「概念图
+      // 硬拆到 64×64」，质感与配方路差两个档次，且会静默掩盖真正的配置
+      // 问题。现在失败就如实报错，让人一眼看出是哪一步、为什么。
       _beginProgress('内置技能 ${SkinGenSkill.name} ${SkinGenSkill.version} 正在设计像素皮肤…');
       _advanceProgress(0.1, '${SkinGenSkill.phases[1].label}：规划角色配色与零件…');
       // 主流程必须用扩写后的英文外观描述：原始短输入（如「红发女骑士」）
@@ -319,8 +342,14 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           shouldExpandPrompt(sourceText)) {
         _advanceProgress(0.16, '${SkinGenSkill.phases[0].label}…');
         try {
+          // 用独立的「皮肤生成模型」（强模型）扩写；老配置没填过才回退
+          // 汉化模型。汉化省钱用的 7B 会让同一角色配色乱跳，不能拿来扩写。
           final expanded = await PromptExpander().expand(
-            PromptExpandConfig.fromImageApi(cfg, modelOverride: _expandModel),
+            PromptExpandConfig(
+              apiKey: engine.apiKey.trim(),
+              baseUrl: engine.baseUrl.trim(),
+              model: designModel,
+            ),
             sourceText,
             slim: slim,
           );
@@ -328,45 +357,48 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           if (mounted) setState(() => _expandedPrompt = expanded);
           widget.onLog('角色描述已扩写：$expanded');
         } catch (e) {
-          // 扩写失败不再直接降级文生图：原输入往往足以让配方模型工作。
+          // 扩写失败不阻断主流程：原输入往往足以让配方模型工作。
           widget.onWarn('扩写失败，改用原提示词直接生成配方：$e');
           sourceText = input;
         }
       }
       _lastPrompt = sourceText;
-      final recipe = await generateRecipe(
-        cfg,
+      final recipe = await generateRecipeFromEngine(
+        engine,
         sourceText,
-        model: _expandModel,
+        modelOverride: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
         slim: slim,
       );
       if (!mounted) return;
       await _finishRecipe(recipe, slim, label: '生成');
     } on RecipeGenException catch (e) {
       // 配方失败先用原输入重试一次：扩写后的文本可能丢了否定词或过于冗长。
-      // 仍失败才降级回旧文生图流程，不让用户卡住。
+      // 仍失败就**直接报错**，不再降级到文生图。
       if (_lastPrompt.isNotEmpty && _lastPrompt != _promptCtrl.text.trim()) {
         widget.onWarn('配方生成失败（${e.message}），用原输入重试一次…');
         _advanceProgress(0.12, '配方失败，原输入重试…');
         try {
-          final retried = await generateRecipe(
-            cfg,
+          final retried = await generateRecipeFromEngine(
+            engine,
             _promptCtrl.text.trim(),
-            model: _expandModel,
-            slim: _gender == CharacterGender.female,
+            slim: slim,
           );
           if (!mounted) return;
           _lastPrompt = _promptCtrl.text.trim();
-          await _finishRecipe(retried, _gender == CharacterGender.female, label: '生成');
+          await _finishRecipe(retried, slim, label: '生成');
           return;
-        } catch (e2) {
-          widget.onWarn('原输入重试仍失败（$e2），改用图像模型出图。');
+        } on RecipeGenException catch (e2) {
+          _clearProgress();
+          final msg = '配方生成失败：${e2.message}';
+          widget.onWarn(msg);
+          if (mounted) setState(() => _status = msg);
+          return;
         }
-      } else {
-        widget.onWarn('配方生成失败（${e.message}），已改用图像模型出图。');
       }
-      _advanceProgress(0.12, '配方失败，改用图像模型…');
-      await _generateFallbackImage(cfg, sourceText, slim, needExpand: false);
+      _clearProgress();
+      final msg = '配方生成失败：${e.message}';
+      widget.onWarn(msg);
+      if (mounted) setState(() => _status = msg);
     } catch (e) {
       _clearProgress();
       widget.onWarn('皮肤生成失败：$e');
@@ -376,76 +408,14 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     }
   }
 
-  /// 兜底：旧文生图 + figure 拆件流程（配方接口不可用时使用）。
-  Future<void> _generateFallbackImage(
-    ImageApiConfig cfg,
-    String input,
-    bool slim, {
-    required bool needExpand,
-  }) async {
-    const skill = SkinGenSkill();
-    var sourceText = input;
-    if (needExpand && shouldExpandPrompt(sourceText)) {
-      try {
-        final expanded = await PromptExpander().expand(
-          PromptExpandConfig.fromImageApi(cfg, modelOverride: _expandModel),
-          sourceText,
-          slim: slim,
-        );
-        sourceText = expanded;
-        if (mounted) setState(() => _expandedPrompt = expanded);
-        widget.onLog('角色描述已扩写：$expanded');
-      } catch (e) {
-        widget.onWarn('扩写失败，已用原提示词继续生成：$e');
-      }
-    }
-    final plan = skill.plan(sourceText, _gender);
-    try {
-      _advanceProgress(0.3, '等待图像服务出图（通常 10–60 秒）…');
-      final bytes = await ImageApiClient().textToImage(
-        cfg,
-        plan.prompt,
-        negativePrompt: plan.negativePrompt,
-      );
-      _advanceProgress(0.75, '出图成功，正在转换为皮肤贴图…');
-      if (!mounted) return;
-      setState(() => _aiImage = bytes);
-      await _craftFrom(bytes, manageBusy: false, mode: plan.mode);
-      if (_skinPng == null) {
-        _clearProgress();
-        return;
-      }
-      _advanceProgress(1, '生成完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型');
-      widget.onLog('图像模型兜底生成完成。');
-    } on ImageApiException catch (e) {
-      _clearProgress();
-      widget.onWarn('AI 生成失败：${e.message}');
-      if (mounted) setState(() => _status = '生成失败：${e.message}');
-    } catch (e) {
-      _clearProgress();
-      widget.onWarn('AI 生成失败：$e');
-      if (mounted) setState(() => _status = '生成失败：$e');
-    }
+  /// 当前生效的接口描述（给 UI 用）：皮肤生成不再有自己的供应商，
+  /// 一律跟随翻译接口，这里只显示翻译配置实际生效的那家。
+  String get provider {
+    final b = widget.cfg.engine.baseUrl.trim();
+    if (b.isEmpty) return '跟随翻译配置';
+    final id = presetIdFromUrlAndModel(b, widget.cfg.engine.model);
+    return presetById(id)?.label.split('（').first ?? '自定义接口';
   }
-
-  Future<void> _saveAiConfig() async {
-    widget.cfg
-      ..imageApiProvider = _provider
-      ..imageApiBaseUrl = _baseCtrl.text.trim()
-      ..imageApiT2iModel = _t2iCtrl.text.trim()
-      ..imageApiKey = _keyCtrl.text.trim()
-      ..imageApiExpandModel = _expandModel.trim();
-    final ok = await saveApiKeys(widget.cfg);
-    if (!ok) {
-      widget.onWarn('API Key 未能安全保存，请重试；配置未写入。');
-      return;
-    }
-    widget.cfg.saveConfig();
-    setState(() => _status = 'API 设置已保存（Key 存系统凭据库，不写配置文件）。');
-    widget.onLog('皮肤生成器 API 设置已保存：$_provider');
-  }
-
-  String get provider => _preset?.label ?? _provider;
 
   // ===== 共用：应用贴图 / 保存 =====
 
@@ -498,9 +468,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
 
   /// 换一批：复用已扩写的提示词重新出配方，不再重复扩写扣费。
   Future<void> _regenerate() async {
-    final cfg = _aiConfig;
-    if (!cfg.configured) {
-      widget.onWarn('请先填写 API Key 和接口地址（下方「API 设置」）。');
+    final engine = widget.cfg.engine;
+    if (engine.baseUrl.trim().isEmpty || engine.apiKey.trim().isEmpty) {
+      widget.onWarn('未配置翻译接口：请先到「设置 → 翻译接口」填好 API 地址与 Key。');
       return;
     }
     final prompt = _lastPrompt.isNotEmpty
@@ -518,10 +488,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     try {
       final slim = _gender == CharacterGender.female;
       // 重试直接用上次送模型的文本（含扩写结果），省一次扩写调用。
-      final recipe = await generateRecipe(
-        cfg,
+      final recipe = await generateRecipeFromEngine(
+        engine,
         prompt,
-        model: _expandModel,
+        modelOverride: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
         slim: slim,
       );
       if (!mounted) return;
@@ -555,6 +525,29 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 打开当前结果的 3D 交互预览（与皮肤库里的 3D 按钮同一条链路）。
+  ///
+  /// 为什么生成器必须有这个入口：平面正背面图看不出「外层壳与内层之间的
+  /// 0.5 格空隙」，也看不到帽檐顶面。帽子的厚度、外套的悬空感只有在 3D 里
+  /// 才成立，光看平面图会误判「这块颜色不对」，实际是视角问题。
+  Future<void> _open3d() async {
+    final png = _skinPng;
+    if (png == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => SkinPreviewPage(
+          request: SkinPreviewRequest(
+            name: _nameCtrl.text.trim().isEmpty ? '未命名皮肤' : _nameCtrl.text.trim(),
+            skinPng: png,
+            capePng: _capePng,
+            slim: _gender == CharacterGender.female,
+          ),
+        ),
+      ),
+    );
   }
 
   /// 配方微调：修改调色板色键后本地重绘，不调用模型、不产生费用。
@@ -654,8 +647,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      'AI 生成直接产出 64×64 皮肤贴图；图片制作全程离线。'
-                      '生成时选的角色性别决定皮肤模型：男 Steve（classic）、女 Alex（slim）。',
+                      '用一句话描述角色，AI 负责设计配色与零件，本机按 UV 逐格绘制成 64×64 贴图。'
+                      '全程不生成参考图，所以没有「等出图」这一步；图片制作走离线拆件。',
                       style: TextStyle(fontSize: 12, color: c.muted, height: 1.5),
                     ),
                   ],
@@ -674,10 +667,13 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             child: Row(
               children: [
                 Expanded(
-                  child: _sourceTab(c, _Source.ai, Icons.auto_awesome_outlined, 'AI 生成'),
+                  child: _sourceTab(c, _Source.ai, Icons.auto_awesome_outlined, 'AI 设计'),
                 ),
                 Expanded(
                   child: _sourceTab(c, _Source.image, Icons.image_outlined, '图片制作'),
+                ),
+                Expanded(
+                  child: _sourceTab(c, _Source.manual, Icons.draw_outlined, '手动绘制'),
                 ),
               ],
             ),
@@ -686,8 +682,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
 
           if (_source == _Source.ai) ...[
             _buildAiSource(c),
-          ] else ...[
+          ] else if (_source == _Source.image) ...[
             _buildImageSource(c),
+          ] else ...[
+            _buildManualSource(c),
           ],
           const SizedBox(height: 20),
 
@@ -835,6 +833,63 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           _genderSelector(c),
           const SizedBox(height: 20),
           _sectionLabel(c, Icons.visibility_outlined, '4 · 预览'),
+          const SizedBox(height: 10),
+          _buildPreview(c),
+        ],
+      );
+
+  // ===== 手动绘制区 =====
+
+  /// 打开手动绘制器：以当前预览的皮肤作底图（没有就从空白开始）。
+  Future<void> _openManualPainter() async {
+    final result = await Navigator.of(context).push<ManualPaintResult>(
+      MaterialPageRoute<ManualPaintResult>(
+        fullscreenDialog: true,
+        builder: (_) => ManualSkinPainterPage(
+          initialPng: _skinPng,
+          onWarn: widget.onWarn,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    await _applySkinPng(result.png);
+    if (mounted) {
+      setState(() => _status = '手动绘制完成：64×64 皮肤贴图');
+    }
+  }
+
+  Widget _buildManualSource(McColors c) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _sectionLabel(c, Icons.draw_outlined, '1 · 像素绘制器'),
+          const SizedBox(height: 10),
+          Text(
+            '直接在 64×64 UV 画布上逐格画。有笔刷、橡皮、长按取色、撤销和部位定位；'
+            '要改 AI 设计里哪一笔不对，这条路最快。',
+            style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            key: const Key('skin_craft_manual_open'),
+            onPressed: _busy ? null : _openManualPainter,
+            icon: const Icon(Icons.edit, size: 18),
+            label: Text(_skinPng == null ? '打开绘制器（空白画布）' : '打开绘制器（以当前皮肤为底图）'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 48),
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (_skinPng != null)
+            Text(
+              '当前已有绘制结果，再打开会以它为底图继续改。',
+              style: TextStyle(fontSize: 11.5, color: c.grass, height: 1.5),
+            ),
+          const SizedBox(height: 20),
+          _sectionLabel(c, Icons.person_outline, '2 · 角色性别'),
+          const SizedBox(height: 10),
+          _genderSelector(c),
+          const SizedBox(height: 20),
+          _sectionLabel(c, Icons.visibility_outlined, '3 · 预览'),
           const SizedBox(height: 10),
           _buildPreview(c),
         ],
@@ -1070,18 +1125,28 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         ),
       );
 
+  /// 接口配置：**只读展示**翻译接口的实际生效值。
+  ///
+  /// 这里原本是一整块可编辑的「皮肤独立 API 设置」（供应商 Chip 组、Key、
+  /// 地址、备用生图模型、扩写模型下拉、保存按钮）。全部删掉了，原因：
+  /// 皮肤生成与汉化本来就该用同一套接口，维护两套只会制造错配。
+  /// 现在这块只负责「告诉你正在用什么」+「刷新可用模型」。
   Widget _buildApiSettings(McColors c) {
+    final engine = widget.cfg.engine;
+    final configured =
+        engine.baseUrl.trim().isNotEmpty && engine.apiKey.trim().isNotEmpty;
     return ExpansionTile(
       key: const Key('skin_ai_settings'),
-      initiallyExpanded: !_aiConfig.configured,
+      initiallyExpanded: !configured,
       leading: Icon(Icons.settings_outlined, size: 18, color: c.grass),
       title: Text(
-        'API 设置 · $provider',
+        '接口配置 · 跟随翻译 · $provider',
         style: TextStyle(fontSize: 13, color: c.text),
       ),
       subtitle: Text(
-        _aiConfig.configured ? '已配置' : '未配置，需填写后才能生成',
-        style: TextStyle(fontSize: 11, color: _aiConfig.configured ? c.grass : c.gold),
+        configured ? '已配置（与汉化共用）' : '未配置，请先去设置页填翻译接口',
+        style:
+            TextStyle(fontSize: 11, color: configured ? c.grass : c.gold),
       ),
       children: [
         Padding(
@@ -1089,42 +1154,6 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '供应商',
-                style: TextStyle(fontSize: 12, color: c.text2),
-              ),
-              const SizedBox(height: 6),
-              Wrap(
-                spacing: 8,
-                children: [
-                  for (final p in kImageApiPresets)
-                    ChoiceChip(
-                      label: Text(p.label.split('（').first),
-                      selected: _provider == p.id,
-                      onSelected: _busy
-                          ? null
-                          : (_) {
-                              setState(() {
-                                _provider = p.id;
-                                _baseCtrl.text = p.baseUrl;
-                                _t2iCtrl.text = defaultT2iModelFor(p.id);
-                                // 模型列表按供应商过滤，切供应商必须同步切到
-                                // 该家默认扩写模型，避免旧模型 id 留在别家列表里。
-                                _expandModel = defaultExpandModelFor(p.id);
-                              });
-                            },
-                    ),
-                ],
-              ),
-              if (_preset?.note.isNotEmpty ?? false) ...[
-                const SizedBox(height: 8),
-                Text(
-                  _preset!.note,
-                  style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
-                ),
-              ],
-              const SizedBox(height: 12),
-              // 与翻译 API 共用连接配置的说明 + 一键继承入口。
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
@@ -1140,7 +1169,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                         Icon(Icons.link_rounded, size: 15, color: c.grass),
                         const SizedBox(width: 6),
                         Text(
-                          '与翻译共用 API',
+                          '与汉化共用同一套接口',
                           style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w600,
@@ -1149,143 +1178,143 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 6),
+                    _kvRow(c, '接口地址', engine.baseUrl.trim().isEmpty
+                        ? '未填写'
+                        : engine.baseUrl.trim()),
+                    _kvRow(c, '模型',
+                        engine.model.trim().isEmpty ? '未填写' : engine.model.trim()),
+                    _kvRow(c, 'API Key',
+                        engine.apiKey.trim().isEmpty ? '未填写' : '已配置（存系统凭据库）'),
+                    const SizedBox(height: 6),
                     Text(
-                      '下面 Key 和接口地址留空即自动使用「翻译」里的配置，只需填一次；'
-                      '单独填写则只用于皮肤生成。模型各自独立。',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: c.muted,
-                        height: 1.5,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '当前生效：Key ${_keyInherited ? "来自翻译" : "皮肤独立"} · '
-                            '地址 ${_baseInherited ? "来自翻译/预设" : "皮肤独立"}',
-                            style: TextStyle(fontSize: 11, color: c.text2),
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: _busy
-                              ? null
-                              : () => setState(() {
-                                  _keyCtrl.clear();
-                                  _baseCtrl.clear();
-                                }),
-                          icon: const Icon(Icons.link_off_rounded, size: 15),
-                          label: const Text('共用翻译配置'),
-                          style: TextButton.styleFrom(
-                            foregroundColor: c.grass,
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                          ),
-                        ),
-                      ],
+                      '要改这些值请到「设置 → 翻译接口」。皮肤生成不再单独维护 Key，'
+                      '避免出现「Key 是 A 家、地址是 B 家」的错配。',
+                      style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 12),
-              TextField(
-                controller: _keyCtrl,
-                obscureText: !_showKey,
-                onChanged: (_) => setState(() {}), // 刷新「当前生效来源」提示。
-                decoration: InputDecoration(
-                  labelText: 'API Key（留空 = 用翻译的）',
-                  hintText: widget.cfg.engine.apiKey.trim().isNotEmpty
-                      ? '已继承翻译配置，留空即可'
-                      : 'sk-...',
-                  border: const OutlineInputBorder(),
-                  suffixIcon: IconButton(
-                    icon: Icon(
-                      _showKey ? Icons.visibility_off : Icons.visibility,
-                      size: 18,
-                    ),
-                    onPressed: () => setState(() => _showKey = !_showKey),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: _baseCtrl,
-                onChanged: (_) => setState(() {}), // 刷新「当前生效来源」提示。
-                decoration: InputDecoration(
-                  labelText: '接口地址（留空 = 用翻译的/预设）',
-                  hintText: widget.cfg.engine.baseUrl.trim().isNotEmpty
-                      ? widget.cfg.engine.baseUrl
-                      : 'https://api.deepseek.com/v1',
-                  border: const OutlineInputBorder(),
-                ),
-              ),
-              const SizedBox(height: 12),
               Text(
-                '生成方式：文本模型设计皮肤 → 本地按 UV 精确绘制',
+                '生成方式',
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
                   color: c.text,
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 4),
               Text(
-                '主流程不调用生图模型：文本模型输出配色/零件配方后，本地画成硬边像素皮肤。'
-                '只有配方接口失败时才用下面的备用生图模型兜底。'
-                '扩写模型列表只显示上方所选供应商自家的模型（按参考价从低到高，⭐ 为性价比首选），'
-                '切换供应商会自动换成本家的接口地址和默认模型，不会混进别家的模型。',
+                '文本模型输出配色/零件配方 → 本地按 UV 精确绘制硬边像素皮肤。'
+                '**不调用生图模型**：图生图那条路出来的图是「概念图硬拆到 64×64」，'
+                '质感差一个档次，已经整条移除。配方失败会直接报错，不再静默兜底。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
               const SizedBox(height: 12),
-              Text(
-                '扩写提示词模型（文本 · 按价格低→高，⭐ 性价比首选）',
-                style: TextStyle(fontSize: 12, color: c.text2),
+              Row(
+                children: [
+                  Text(
+                    '可用模型',
+                    style: TextStyle(fontSize: 12, color: c.text2),
+                  ),
+                  const SizedBox(width: 8),
+                  if (_modelRefreshState == _ModelRefreshState.loading)
+                    const SizedBox(
+                      width: 12,
+                      height: 12,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  const Spacer(),
+                  OutlinedButton.icon(
+                    key: const Key('skin_ai_refresh_models'),
+                    onPressed: _busy || _refreshingModels
+                        ? null
+                        : _refreshModels,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('刷新模型列表'),
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 6),
-              _buildExpandModelSelector(c),
-              const SizedBox(height: 6),
               Text(
-                isWeakExpandModel(_expandModel)
-                    ? '当前是旧版小模型：不认识「迪迦奥特曼」这类角色名，配色容易画错。建议换成推荐项。'
-                    : '强模型认得知名角色并保留标志性配色；一次生成只占很少文本额度。',
+                _modelRefreshHint,
                 style: TextStyle(
                   fontSize: 11,
-                  color: isWeakExpandModel(_expandModel) ? c.gold : c.muted,
+                  color: _modelRefreshState == _ModelRefreshState.error
+                      ? c.gold
+                      : c.muted,
                   height: 1.5,
                 ),
               ),
-              const SizedBox(height: 14),
-              Divider(color: c.line2, height: 1),
-              const SizedBox(height: 12),
-              Text(
-                '备用生图模型（仅配方失败时兜底，一般不用改）',
-                style: TextStyle(fontSize: 12, color: c.text2),
-              ),
-              const SizedBox(height: 6),
-              TextField(
-                controller: _t2iCtrl,
-                decoration: const InputDecoration(
-                  labelText: '生图模型（可留空用预设）',
-                  border: OutlineInputBorder(),
+              if (_remoteModels.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  '接口返回 ${_remoteModels.length} 个型号（新→旧，点一下直接选用）',
+                  style: TextStyle(fontSize: 11, color: c.muted),
                 ),
-              ),
-              const SizedBox(height: 6),
-              _buildT2iModelSelector(c),
-              const SizedBox(height: 10),
-              Text(
-                'Key 存系统凭据管理器，不写 config.json；主流程消耗的是文本额度，'
-                '只有兜底生图才会消耗图像额度。',
-                style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
-              ),
-              const SizedBox(height: 8),
-              OutlinedButton.icon(
-                key: const Key('skin_ai_save_config'),
-                onPressed: _busy ? null : _saveAiConfig,
-                icon: const Icon(Icons.save_outlined, size: 16),
-                label: const Text('保存 API 设置'),
-              ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final m in _remoteModels.take(40))
+                      InkWell(
+                        key: Key('skin_ai_remote_model_${m.id}'),
+                        onTap:
+                            _busy ? null : () => _applyRemoteModel(m.id),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: m.id == widget.cfg.engine.model
+                                ? c.grass.withValues(alpha: 0.18)
+                                : c.card,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: m.id == widget.cfg.engine.model
+                                  ? c.grass
+                                  : c.line,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                m.id,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: c.text,
+                                  fontFamily: 'monospace',
+                                ),
+                              ),
+                              if (m.priceLabel.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Text(
+                                  m.priceLabel,
+                                  style: TextStyle(fontSize: 10, color: c.muted),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                if (_remoteModels.length > 40)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      '（只显示最新 40 个，共 ${_remoteModels.length} 个；'
+                      '价格为 ¥/百万 token 参考值，仅用于比较量级）',
+                      style: TextStyle(fontSize: 10.5, color: c.muted),
+                    ),
+                  ),
+              ],
             ],
           ),
         ),
@@ -1293,145 +1322,32 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     );
   }
 
-  /// 备用生图模型下拉列表：只在文本配方接口失败时兜底，可自定义。
-  Widget _buildT2iModelSelector(McColors c) {
-    final options = <T2iModelOption>[
-      ...(kT2iModelOptions[_provider] ?? const <T2iModelOption>[]),
-    ];
-    final typed = _t2iCtrl.text.trim();
-    if (typed.isNotEmpty && !options.any((o) => o.model == typed)) {
-      options.add(T2iModelOption(typed, '自定义：$typed', '使用上面填写的模型名'));
-    }
-    if (options.isEmpty) {
-      options.add(
-        T2iModelOption(
-          defaultT2iModelFor(_provider),
-          '默认（${defaultT2iModelFor(_provider)}）',
-          '当前供应商未配置推荐列表，使用默认模型',
-        ),
-      );
-    }
-    final selected = options.any((o) => o.model == typed)
-        ? typed
-        : options.first.model;
-    return Container(
-      key: const Key('skin_ai_t2i_model'),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        border: Border.all(color: c.line2),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: DropdownButton<String>(
-        key: ValueKey('t2i_$selected'),
-        value: selected,
-        isExpanded: true,
-        underline: const SizedBox.shrink(),
-        style: TextStyle(fontSize: 12, color: c.text),
-        dropdownColor: c.card,
-        items: [
-          for (final o in options)
-            DropdownMenuItem<String>(
-              value: o.model,
-              child: Tooltip(
-                message: o.note,
-                child: Text(
-                  o.label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: c.text),
+  Widget _kvRow(McColors c, String k, String v) => Padding(
+        padding: const EdgeInsets.only(top: 3),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+              width: 62,
+              child: Text(
+                k,
+                style: TextStyle(fontSize: 11, color: c.muted),
+              ),
+            ),
+            Expanded(
+              child: Text(
+                v,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: c.text,
+                  fontFamily: 'monospace',
                 ),
               ),
             ),
-        ],
-        onChanged: _busy
-            ? null
-            : (v) {
-                if (v == null) return;
-                setState(() => _t2iCtrl.text = v);
-              },
-      ),
-    );
-  }
+          ],
+        ),
+      );
 
-  /// 扩写提示词模型下拉：只列当前供应商自家的在售文本模型，按参考价低→高排序，
-  /// ⭐ 标出该家性价比首选。不同家的模型不会混排，避免选到别家模型却用本家 Key。
-  Widget _buildExpandModelSelector(McColors c) {
-    final options = <ExpandModelOption>[...expandModelOptionsForUi(_provider)];
-    // 用户填了列表外的模型名时，补一个临时项，避免下拉显示空白。
-    if (_expandModel.trim().isNotEmpty &&
-        !options.any((o) => o.model == _expandModel.trim())) {
-      options.add(
-        ExpandModelOption(
-          _expandModel.trim(),
-          '自定义：${_expandModel.trim()}',
-          '使用上面填写的兼容 chat 接口模型名',
-        ),
-      );
-    }
-    final selected = options.any((o) => o.model == _expandModel)
-        ? _expandModel
-        : options.first.model;
-    return Container(
-      key: const Key('skin_ai_expand_model'),
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        border: Border.all(color: c.line2),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: DropdownButton<String>(
-        key: ValueKey(selected),
-        value: selected,
-        isExpanded: true,
-        underline: const SizedBox.shrink(),
-        style: TextStyle(fontSize: 12, color: c.text),
-        dropdownColor: c.card,
-        items: [
-          for (final o in options)
-            DropdownMenuItem<String>(
-              value: o.model,
-              child: Tooltip(
-                message: o.valuePick
-                    ? '⭐ 性价比首选 · ${o.note}\n参考价 ${o.priceLabel} / 百万 token（输入/输出）'
-                    : '${o.note}\n参考价 ${o.priceLabel} / 百万 token（输入/输出）',
-                child: Row(
-                  children: [
-                    if (o.valuePick) ...[
-                      Icon(Icons.star_rounded, size: 14, color: c.gold),
-                      const SizedBox(width: 4),
-                    ],
-                    Expanded(
-                      child: Text(
-                        o.label,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: o.valuePick ? c.gold : c.text,
-                          fontWeight:
-                              o.valuePick ? FontWeight.w600 : FontWeight.normal,
-                        ),
-                      ),
-                    ),
-                    if (o.priceLabel.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(left: 6),
-                        child: Text(
-                          o.priceLabel,
-                          style: TextStyle(fontSize: 10, color: c.muted),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-        onChanged: _busy
-            ? null
-            : (v) {
-                if (v == null) return;
-                setState(() => _expandModel = v);
-              },
-      ),
-    );
-  }
 
   /// 生成历史：横向缩略图，点选即回溯；「微调配色」走本地重绘不扣费。
   Widget _buildHistory(McColors c) {
@@ -1447,6 +1363,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               style: TextStyle(fontSize: 11, color: c.muted),
             ),
             const Spacer(),
+            TextButton.icon(
+              key: const Key('skin_ai_3d'),
+              onPressed: _busy || _skinPng == null ? null : _open3d,
+              icon: const Icon(Icons.view_in_ar_outlined, size: 14),
+              label: const Text('3D 预览'),
+            ),
             TextButton.icon(
               key: const Key('skin_ai_tune'),
               onPressed: _busy || _historyIndex < 0
@@ -1598,9 +1520,28 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       ),
       child: Column(
         children: [
-          Text(
-            '${model.label} · 正面 / 背面',
-            style: TextStyle(fontSize: 12, color: c.muted),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                '${model.label} · 正面 / 背面',
+                style: TextStyle(fontSize: 12, color: c.muted),
+              ),
+              const SizedBox(width: 10),
+              // 平面图看不出帽子顶面和外套悬空，3D 才能判断质感对不对。
+              OutlinedButton.icon(
+                key: const Key('skin_craft_3d'),
+                onPressed: _busy || _skinPng == null ? null : _open3d,
+                icon: const Icon(Icons.view_in_ar_outlined, size: 15),
+                label: const Text('3D 预览'),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  minimumSize: const Size(0, 30),
+                  textStyle: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 10),
           Row(

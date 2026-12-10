@@ -9,10 +9,12 @@
 library;
 
 import 'dart:convert';
+import 'dart:ui' show Color;
 
 import 'package:http/http.dart' as http;
 
 import 'chat_completion.dart';
+import 'engines.dart';
 import 'http_client.dart' show newHttpClient;
 import 'image_api.dart' show ImageApiConfig;
 import 'prompt_expander.dart' show PromptExpandConfig, isWeakExpandModel;
@@ -34,41 +36,122 @@ const String kRecipeGenSystem =
     '"glow":"#RRGGBB","trim":"#RRGGBB","skin":"#RRGGBB"},\n'
     '  "head": {"base":"base","crest":"accent|none",'
     '"crestStyle":"center|horns|stripe|none","foreheadGem":"glow|none",'
-    '"eyeStyle":"oval|narrow|visor|none","eye":"eye","jaw":"dark",'
+    '"eyeStyle":"detailed|oval|narrow|visor|none","eye":"eye","jaw":"dark",'
     '"brow":"dark|none","mouth":"dark|none",'
     '"mouthStyle":"line|smile|grim|grin|fang","blush":"none",'
     '"nose":"dark|none","scar":"none","beard":"none"},\n'
-    '  "body": {"base":"base","chest":"accent|none","side":"accent2",'
+    '  "body": {"chest":"accent|none","side":"accent2",'
     '"inner":"accent|none","emblem":"glow|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
-    '"patternColor":"accent2|none","patternScale":2},\n'
-    '  "arms": {"base":"base","shoulder":"accent|none","side":"accent2|none",'
+    '"patternScale":2},\n'
+    '  "arms": {"shoulder":"accent|none","side":"accent2|none",'
     '"wrist":"accent|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
-    '"patternColor":"accent2|none","patternScale":2},\n'
-    '  "legs": {"base":"base","center":"accent|none","side":"accent2|none",'
+    '"patternScale":2},\n'
+    '  "legs": {"center":"accent|none","side":"accent2|none",'
     '"boot":"dark","trunks":"accent|none","belt":"accent2|none",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
-    '"patternColor":"accent2|none","patternScale":2},\n'
-    '  "outer": {"hat":"base|accent|dark|none",'
-    '"hatStyle":"helmet|hair|cap","hatTrim":"accent|none",'
-    '"jacket":"base|accent|none","sleeves":"base|accent|none",'
-    '"pants":"base|accent|none","glasses":"trim|none",'
-    '"glassesStyle":"round|square|visor","cuffs":"accent|none"},\n'
+    '"patternScale":2},\n'
+    '  "outer": {"hat":"auto|base|accent|dark|none",'
+    '"hatStyle":"auto|helmet|hair|cap|hood","hatTrim":"accent|none",'
+    '"jacket":"auto|base|accent|none","sleeves":"auto|base|accent|none",'
+    '"pants":"auto|base|accent|none","glasses":"trim|none",'
+    '"glassesStyle":"round|square|visor","cuffs":"accent|none",'
+    '"garmentStyle":"auto|panel|full|outline|open|sleeve",'
+    '"hemCut":"none|ragged|split|asym",'
+    '"armStyle":"auto|panel|short|full|outline|open|sleeve",'
+    '"legStyle":"auto|panel|short|full|outline|open|sleeve",'
+    '"shoulder":"accent|none","sash":"accent2|none","belt":"dark|none",'
+    '"buckle":"glow|none","collar":"accent|none","chestEmblem":"glow|none",'
+    '"cuffStyle":"band|frill|none",'
+    '"rampSteps":5,"recess":1.9,"edgeLight":true},\n'
     '  "cape": {"enabled":true|false,"base":"accent|none",'
     '"trim":"trim|none","emblem":"glow|none","style":"plain|border|emblem"},\n'
-    '  "shading": "ramp",\n'
-    '  "noise": 0.07\n'
+    '  "noise": 0.07,\n'
+    '  "colorLimit": 22\n'
     '}\n'
-    'SHADING: always set "shading":"ramp" and "noise" 0.05–0.10.\n'
-    'ramp makes the renderer derive a 5-step light/dark ramp per material and '
-    'light the six faces by orientation (top brightest, sides darkest), plus a '
-    'little material grain. This is what gives skins depth; flat output looks '
-    'like a single-color paint bucket. Use higher noise (0.08–0.10) for cloth '
-    'and fur, lower (0.04–0.06) for metal and glass.\n'
-    'Because ramp generates the shades automatically, you do NOT need to list '
+    'SHADING — do NOT emit a "shading" field. It is fixed to ramp on the '
+    'renderer side (it derives a light/dark ramp per material, lights the six '
+    'faces by orientation and adds material grain). Same for "trimOutline" '
+    '(always on). Emitting them is wasted output. Only "noise" 0.05–0.10 is '
+    'yours to decide: higher (0.08–0.10) for cloth and fur, lower (0.04–0.06) '
+    'for metal and glass.\n'
+    'Because the ramp generates shades automatically, you do NOT need to list '
     'dark/light variants of every material yourself — one #RRGGBB per material '
     'is enough. Still fill dark/light (they frame the outline and jaw).\n'
+    'PATTERN COLOR — do NOT emit "patternColor" either. It is picked '
+    'automatically from your palette by maximum contrast against the part base '
+    'color, which guarantees the print is actually visible.\n'
+    'RENDER QUALITY FIELDS — these six control how finished the skin looks. '
+    'They are NOT optional; a skin that leaves them at the wrong value reads '
+    'as flat and amateur. Set every one deliberately:\n'
+    '  * head.eyeStyle = "detailed" IS THE DEFAULT CHOICE for any visible face. '
+    'It renders a four-row structured eye (lash row / lid highlight / iris / '
+    'pupil + a bright glint pixel). "oval" is a plain 2x2 block that reads as '
+    'two dots with no expression — only fall back to it for a deliberately '
+    'expressionless background character. Use "narrow" for cold, stern or '
+    'villain faces, and "visor" when the whole face is covered by a helmet, '
+    'mask or goggles.\n'
+    '  * outer.garmentStyle decides how the outer shell is cut. "panel" (the '
+    'default) = a solid cloth face with a brightened shoulder line and a '
+    'darkened hem — this is what most real skins use: the outer layer IS the '
+    'garment, not a rim around the body. "full" = one solid sheet without the '
+    'shoulder/hem steps (tight suit, whole-plate armor). '
+    '"outline" = only the outer 1px ring, the middle shows the inner layer. '
+    'Use it ONLY when the inner body already carries a chest emblem or pattern '
+    'that must stay visible; used everywhere it turns the torso into a frame. '
+    '"open" = a real open-front coat: 2-row collar, '
+    '2-row hem, 2-column plackets, 4 transparent columns down the middle. '
+    '"sleeve" = a tube shape: shoulder line + cuff + two side columns — use it '
+    'for a jacket or coat worn OVER something, never for a tight suit. '
+    'NOTE: "sleeves" (the color field) is the sleeve COLOUR; garmentStyle is '
+    'the sleeve SHAPE. They are different fields — set both when a jacket has '
+    'a sleeve shape in its own colour.\n'
+    '  * outer.hemCut cuts the bottom edge of the outer shell. "none" = clean '
+    'straight hem (uniforms, modern casual). "ragged" = a jagged saw-tooth hem '
+    '(tattered cloth, battle damage, beast hide, fur skirt). "split" = a back '
+    'vent slit (long coat, knight surcoat). "asym" = a diagonal hem (draped '
+    'garment, asymmetric design).\n'
+    '  * outer.rampSteps = how many light/dark steps each material gets '
+    '(1–6). Cloth, fur, knit and leather benefit from 6 (fine material '
+    'gradation). Metal, glass and glossy armor want 4 — more steps on a smooth '
+    'surface just reads as dirty. Mixed armor+cloth outfits: 5.\n'
+    '  * outer.edgeLight = the subtle rim light along the outer contour. Keep '
+    'true for dark and mid-tone characters (measured gain: a dark knight goes '
+    'from 1.3% to 13.6% bright pixels — this is what makes dark skins readable '
+    'in game). Set false ONLY for a near-white body (luminance above 0.80): '
+    'the rim step is dimmer than the brightest step, so a white character gains '
+    'nothing and can look washed out.\n'
+    'IDENTITY PARTS — the outer shell alone (cut + shading) reads as a plain '
+    'coloured box. These small parts are what make a character recognisable at '
+    'a glance. They are drawn ON TOP of the outer shell, so they stay visible '
+    'whatever garmentStyle is. All default to "none": only set what the '
+    'character actually has. NEVER invent a signature part from the character '
+    'name (no auto gold band for monkeys, no auto cape for knights):\n'
+    '  * outer.shoulder = a pair of shoulder plates / a mantle over the upper '
+    'arms. Set to an accent colour for armor, heroes, epaulettes, mantles.\n'
+    '  * outer.sash = a diagonal strap crossing the torso shoulder-to-hip. '
+    'Use for bandoliers, cross-body bags, sashes, pirate/oriental costumes.\n'
+    '  * outer.belt + outer.buckle = a waist belt and its centre clasp. Belt '
+    'colour on dark clothing, buckle on glow/accent for a bright focal point.\n'
+    '  * outer.collar = a V-shaped turned-back collar at the neck. Use for '
+    'coats, capes, uniforms, jackets with visible lapels.\n'
+    '  * outer.chestEmblem = a small 2x2 badge at the centre of the chest. '
+    'Use for heroes, teams, ordered factions — a glow colour makes it pop.\n'
+    '  * outer.cuffStyle = "band" (plain solid cuff, default) or "frill" '
+    '(alternating light/dark ruffle for cloth or decorative sleeves).\n'
+    '  * outer.armStyle / outer.legStyle = the cut of the limb shells, '
+    'independent of garmentStyle. "auto" (default) follows garmentStyle, which '
+    'means panel -> solid long sleeves/trousers. Use "short" for a T-shirt, '
+    'shorts or rolled sleeves: the lower third of the limb stays bare skin. '
+    '"full" = tight solid, "sleeve" = a hollow tube worn over the limb. Only '
+    'set these when the limbs differ from the torso.\n'
+    '  * colorLimit = a global cap on distinct colours (4–24). This is the '
+    'single biggest factor in whether a skin looks like pixel art or mud. '
+    'Uncapped output from ramp + noise proliferates to 300+ near-identical '
+    'shades and reads as frosted plastic. Use 16 for a single-colour '
+    'character, 20–22 for a normal 2–3 colour design, 24 for a busy design '
+    'with a print, trim and a glow. Always set it.\n'
     'V9 PALETTE BLUEPRINT (write the palette BEFORE the parts, with 10+ keys):\n'
     'The 9 built-in keys are only the MINIMUM. Define extra role-named '
     'material shades as #RRGGBB and reuse them, never repeat raw hex in parts:\n'
@@ -85,12 +168,36 @@ const String kRecipeGenSystem =
     'A typical strong palette has 11–14 keys. Referencing roles by name is '
     'what keeps the 4-step ladder consistent across head/body/arms/legs.\n'
     'Rules:\n'
+    '- INPUT MAY HAVE TWO PARTS: a prose appearance description, then a block '
+    'of lines in the form "key = value - reason" (motif, rampSteps, edgeLight, '
+    'eyeStyle, garmentStyle, hemCut, colorLimit, ladder, materials, seams, '
+    'face, pattern). That second block is a STRUCTURAL DECISION LIST, not part '
+    'of the character description — do not describe it in "name" or palette. '
+    'Honour every value in it, mapping them straight onto the JSON fields of '
+    'the same name (eyeStyle → head.eyeStyle, garmentStyle/hemCut/rampSteps/'
+    'edgeLight → outer.*, colorLimit → top-level colorLimit). A decision '
+    'overrides your own guess whenever both exist; only fall back to your own '
+    'judgement for slots that are absent or obviously invalid for this body '
+    'type. If there is no such block, decide everything yourself.\n'
+    '- CRITICAL — THE "a|b|c" NOTATION IN THE SCHEMA IS A LIST OF ALLOWED '
+    'VALUES, NOT A VALUE. The pipe character must NEVER appear in any emitted '
+    'field value. Write exactly ONE alternative: eyeStyle="detailed", never '
+    '"detailed|none"; crest="accent", never "accent|none"; '
+    'mouthStyle="smile", never "smile|none". A value containing "|" is invalid '
+    'and renders as if the field were missing. Resolve such declarations from '
+    'the character description before writing JSON.\n'
+    '- ALL colors must be a palette KEY or a single "#RRGGBB" hex — never a '
+    'color WORD like "red", "gold" or "dark_red" that is not defined in the '
+    'palette. If you need a color word, add it to "palette" as a role-named '
+    'key first, then reference that key everywhere.\n'
     '- Base/dark/light are the main suit color and its shading; '
     'accent is the main trim color; accent2 is the secondary side color. '
     'skin is the exposed face color when the hero does not wear a mask.\n'
     '- FOUR-TONE LIGHTNESS LADDER (the #1 rule of community-rated skins): '
-    'head.base is SKIN (or the helmet color); body.base / arms.base / legs.base '
-    'are the CLOTHING color and must be set — never leave them "none". '
+    'head.base is SKIN (or the helmet color). '
+    '(body.base / arms.base / legs.base are all fixed to the clothing color on '
+    'the renderer side; do not emit them. Only set body.base to "skin" if the '
+    'hero is bare-chested.) '
     'Torso is one step darker than the head, arms/legs one step darker than '
     'the torso, boots the deepest. Use dark/light shades for side/lower/boot '
     'so the four parts separate in GRAYSCALE, not just by hue. '
@@ -153,8 +260,9 @@ const String kRecipeGenSystem =
     'When a print IS described, map it: plaid = lumberjack / kilt, '
     'stripeH = sailor shirt / tee, stripeV = pinstripe suit, checker = '
     'harlequin / knit, dots = polka dress, diamond = quilted armor / scales, '
-    'hem = contrasting bottom band. Set patternColor to a shade readable '
-    'against base, patternScale 2 by default (1 = fine, 4 = bold).\n'
+    'hem = contrasting bottom band. Set patternScale 2 by default '
+    '(1 = fine, 4 = bold); the print color is chosen automatically for '
+    'maximum contrast, so you do not need to name it.\n'
     '- PALETTE MAY GROW: beyond the 9 named keys you may add material colors '
     'as "#RRGGBB" (e.g. "hair":"#3A2A1C", "steel":"#8A929E", '
     '"leather":"#6B4A2F"), up to 24 extra keys, lowercase names. Reference '
@@ -169,11 +277,20 @@ const String kRecipeGenSystem =
     'if the profession is unreadable, fix the silhouette before adding pixels.\n'
     '- OUTER LAYER (the second, slightly larger skin layer) = hats, hair, '
     'jackets, sleeves, pants, glasses, cuffs. Drawn on top of the base layer; '
-    'transparent parts reveal the base:\n'
+    'transparent parts reveal the base.\n'
+    '  * OUTER IS ON BY DEFAULT: "auto" is the default for hat/jacket/'
+    'sleeves/pants, and the painter derives the shell from the base layer '
+    '(hat = hair; jacket/sleeves/pants inherit the colour AND the pattern '
+    'regions already on that body part, darkened one step, then get a '
+    'shoulder highlight, a hem shadow and an outline — so the garment is '
+    'solid cloth but keeps the inner colour separation). You can simply '
+    'omit those four keys. Give an explicit palette colour ONLY when the '
+    'coat / sleeve / trouser colour DIFFERS from the body underneath.\n'
+    '  * Use "none" ONLY for a part the description says is absent — '
+    'sleeveless, shorts, bare legs, bald, or a head fully covered by a mask. '
+    'Never write "none" just because the description did not mention it.\n'
     '  * hat: "hair" for hair/hood/long hair, "cap" for a peaked cap, '
     '"helmet" for a full face-covering helmet/mask; hatTrim = visor/hairband.\n'
-    '  * jacket/sleeves/pants: color only when the character wears an outer '
-    'coat / long sleeves / over-pants; otherwise "none".\n'
     '  * glasses: "trim" (or any dark color) when the character wears glasses; '
     'glassesStyle round/square/visor. Lens centers stay transparent so the '
     'eyes show through.\n'
@@ -200,16 +317,27 @@ const String kRecipeGenSystem =
     'boot seams, outer hat/jacket/sleeves/cuffs, and a separate cape texture. '
     'Design for that.\n'
     '- SELF-CHECK before emitting JSON (do it silently, do NOT print it): '
-    '(1) head.base=skin/helmet while body/arms/legs.base=clothing and none '
+    '(1) head.base=skin/helmet while body/arms.base=clothing and none '
     'of them is "none"; (2) grayscale test: head brighter than torso, '
     'torso brighter than limbs, boots darkest; (3) at least 6 of the 8 seams '
-    'filled; (4) hair/hood/helmet characters have outer.hat set with the '
-    'right hatStyle; (5) visible faces have brow+mouth, masked faces use '
+    'filled; (4) outer.hat/hatStyle match the description (hair/cap/helmet) and '
+    'are "none" ONLY for a bald or fully masked head, while jacket/sleeves/'
+    'pants stay "auto" unless the description says that piece is absent; '
+    '(5) visible faces have brow+mouth, masked faces use '
     'visor; (6) all patterns "none" unless the user explicitly named a '
     'print; (7) every color field references a key that exists in palette; '
     '(8) cape.enabled matches the text: explicit negation = false, no '
     'mention = false, only a written cape/cloak = true, never inferred from '
-    'the character type. If any check fails, fix the JSON before output.\n'
+    'the character type; (9) eyeStyle="detailed" unless the face is masked '
+    '(visor) or the character is deliberately stern (narrow); (10) '
+    'garmentStyle, hemCut, rampSteps and colorLimit are all set to a '
+    'deliberate value — never left at a default just because nothing was '
+    'said; (11) edgeLight is false only for a near-white body; (12) the '
+    'identity parts (shoulder/sash/belt/buckle/collar/chestEmblem) are set '
+    'ONLY for accessories actually described — never invented from the '
+    'character name (no automatic gold band, no automatic cape emblem), and '
+    'all left "none" when the description does not name them. '
+    'If any check fails, fix the JSON before output.\n'
     '- Respect body type if stated (slim = narrower, but the JSON is the same).';
 
 /// 弱模型精简版配方提示词：保留完整 schema 与核心规则，砍掉冗长示例。
@@ -225,41 +353,78 @@ const String kRecipeGenSystemLite =
     '"accent2":"","eye":"","glow":"","trim":"","skin":""},'
     '"head":{"base":"base","crest":"accent|none",'
     '"crestStyle":"center|horns|stripe|none","foreheadGem":"glow|none",'
-    '"eyeStyle":"oval|narrow|visor|none","eye":"eye","jaw":"dark",'
+    '"eyeStyle":"detailed|oval|narrow|visor|none","eye":"eye","jaw":"dark",'
     '"brow":"dark|none","mouth":"dark|none",'
     '"mouthStyle":"line|smile|grim|grin|fang","blush":"none",'
     '"nose":"dark|none","scar":"none","beard":"none"},'
-    '"body":{"base":"base","chest":"accent|none","side":"accent2",'
+    '"body":{"chest":"accent|none","side":"accent2",'
     '"inner":"accent|none","emblem":"glow|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
-    '"patternColor":"accent2|none","patternScale":2},'
-    '"arms":{"base":"base","shoulder":"accent|none","side":"accent2|none",'
+    '"patternScale":2},'
+    '"arms":{"shoulder":"accent|none","side":"accent2|none",'
     '"wrist":"accent|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
-    '"patternColor":"accent2|none","patternScale":2},'
-    '"legs":{"base":"base","center":"accent|none","side":"accent2|none",'
+    '"patternScale":2},'
+    '"legs":{"center":"accent|none","side":"accent2|none",'
     '"boot":"dark","trunks":"accent|none","belt":"accent2|none",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
-    '"patternColor":"accent2|none","patternScale":2},'
-    '"outer":{"hat":"base|accent|dark|none","hatStyle":"helmet|hair|cap",'
-    '"hatTrim":"accent|none","jacket":"base|accent|none",'
-    '"sleeves":"base|accent|none","pants":"base|accent|none",'
+    '"patternScale":2},'
+    '"outer":{"hat":"auto|base|accent|dark|none",'
+    '"hatStyle":"auto|helmet|hair|cap|hood","hatTrim":"accent|none",'
+    '"jacket":"auto|base|accent|none",'
+    '"sleeves":"auto|base|accent|none","pants":"auto|base|accent|none",'
     '"glasses":"trim|none","glassesStyle":"round|square|visor",'
-    '"cuffs":"accent|none"},'
+    '"cuffs":"accent|none","garmentStyle":"auto|panel|full|outline|open|sleeve",'
+    '"armStyle":"auto|panel|short|full|outline|open|sleeve",'
+    '"legStyle":"auto|panel|short|full|outline|open|sleeve",'
+    '"shoulder":"accent|none","sash":"accent2|none","belt":"dark|none",'
+    '"buckle":"glow|none","collar":"accent|none","chestEmblem":"glow|none",'
+    '"cuffStyle":"band|frill|none",'
+    '"hemCut":"none|ragged|split|asym","rampSteps":5,"edgeLight":true},'
     '"cape":{"enabled":true|false,"base":"accent|none","trim":"trim|none",'
     '"emblem":"glow|none","style":"plain|border|emblem"},'
-    '"shading":"ramp","noise":0.07}\n'
+    '"noise":0.07,"colorLimit":22}\n'
     'Rules:\n'
-    '- Always "shading":"ramp" (renderer derives a 5-step light/dark ramp per '
-    'material and lights faces by orientation; flat looks like paint buckets).\n'
+    '- Do NOT emit "shading" or "trimOutline": both are fixed on the renderer '
+    'side (ramp shading is always on). Do NOT emit "patternColor" either - it '
+    'is auto-picked from the palette by contrast against the part base color.\n'
+    '- INPUT MAY HAVE TWO PARTS: prose, then a block of "key = value - reason" '
+    'lines. That block is a DECISION LIST that maps 1:1 onto JSON fields '
+    '(eyeStyle→head.eyeStyle, garmentStyle/hemCut/rampSteps/edgeLight→outer.*, '
+    'colorLimit→top-level). Honour it; fall back to your own judgement only '
+    'for absent slots.\n'
+    '- NEVER emit "|" in a field value. "a|b|c" in the schema means CHOOSE ONE, '
+    'not a literal value. eyeStyle must be "detailed" or "oval" or "visor", '
+    'never "detailed|none". Colors must be palette keys or "#RRGGBB", never a '
+    'bare word like "red"/"gold". Add a role-named palette key first if needed.\n'
+    '- RENDER QUALITY (set all four, never leave default): '
+    'head.eyeStyle="detailed" for any visible face (four-row structured eye '
+    'with lash/iris/glint — "oval" looks like two dead dots); '
+    'outer.garmentStyle = auto/panel(solid cloth face, the default and what '
+    'most real skins use) / full(tight suit) / outline(vest, middle shows '
+    'inner) / open(open-front coat) / sleeve(jacket tube worn OVER something); '
+    'outer.hemCut = none / ragged(tattered, hide) / split(long coat vent) / '
+    'asym(draped); outer.rampSteps = 6 for cloth-fur-leather, 4 for '
+    'metal-glass, 5 for mixed. ALWAYS set "colorLimit": 16 for single-colour, '
+    '20-22 normal, 24 busy — uncapped ramp+noise explodes to 300+ shades and '
+    'reads as frosted plastic.\n'
+    '- IDENTITY PARTS (drawn on top of the shell, all default "none"): set '
+    'outer.shoulder for shoulder plates/a mantle, outer.sash for a diagonal '
+    'cross-body strap, outer.belt+buckle for a waist belt, outer.collar for '
+    'a V lapel, outer.chestEmblem for a chest badge, only when the description '
+    'actually names them. NEVER invent a part from the character name. '
+    'outer.cuffStyle band(plain)/frill(ruffle). armStyle/legStyle default auto '
+    '(non-full→sleeve); set full for tight sleeves/trousers.\n'
     '- Write 10+ palette keys, not just 9: add role shades skinShade (face '
     'shadow), hair, and one per material; reference them by key everywhere.\n'
     '- Give every visible face a brow and a mouth (a face with eyes only looks '
     'blank); jaw=skinShade, brow=hair, mouth=trim. Default pattern to "none" '
     'on body/arms/legs. Use a pattern ONLY when the user explicitly named a '
     'plaid/stripe/checker/dots print.\n'
-    '- head.base = skin/helmet color; body/arms/legs.base = CLOTHING color '
-    '(never "none"). Torso darker than head, limbs darker than torso, boots '
+    '- head.base = skin/helmet color. body.base / arms.base / legs.base are all '
+    'fixed to the clothing color on the renderer side, so do not emit them '
+    '(only set body.base="skin" for a bare-chested hero). '
+    'Torso darker than head, limbs darker than torso, boots '
     'darkest. Use dark/light shades so parts separate in grayscale.\n'
     '- Fill the seams — at least 6 of 8: neckline(chest), side panels, emblem, '
     'shoulder, wrist, belt, boots, cuffs. All-"none" accessories look like a '
@@ -268,17 +433,21 @@ const String kRecipeGenSystemLite =
     '- Every color MUST come from the user description. A single-color character '
     'uses DARK/LIGHT shades of that color for side/lower parts; never add red, '
     'purple or gold unless described.\n'
-    '- Include the accessories the user named (cape/hat/glasses/emblem); use '
-    '"none" only for parts truly not worn. Keep it flat and blocky.\n'
+    '- Include the accessories the user named (cape/hat/glasses/emblem). '
+    'outer.hat/jacket/sleeves/pants DEFAULT to "auto" — just omit them and '
+    'the painter adds hair plus a matching outer shell; write "none" only for '
+    'a piece the description says is absent (sleeveless, shorts, bald, full '
+    'mask). Keep it flat and blocky.\n'
     '- cape.enabled = true ONLY when a cape/cloak/mantle is explicitly '
     'described; "no cape"/"不要披风"/"without a cape" forces false; no '
     'mention = false. Never infer a cape from the character type.\n'
     '- Named characters use their canonical colors; original characters use only '
     'the described colors.\n'
     '- SELF-CHECK silently before output: clothing bases set, 4-step grayscale '
-    'ladder, 6+ seams filled, outer.hat for hair/helmet, brow+mouth for visible '
-    'faces, patterns none unless named, every color key defined, cape matches '
-    'text (negation and silence both mean false).';
+    'ladder, 6+ seams filled, outer defaults left as "auto" unless a piece is '
+    'explicitly absent, brow+mouth for visible faces, patterns none unless '
+    'named, every color key defined, cape matches text (negation and silence '
+    'both mean false).';
 
 /// 配方生成异常。
 class RecipeGenException implements Exception {
@@ -742,6 +911,102 @@ const Map<String, dynamic> _ultramanRecipe = {
   'noise': 0.06,
 };
 
+/// 把模型写出的非法枚举值收敛回渲染器认识的范围。
+///
+/// 实测的两种幻觉：
+///   1. 把 schema 里的枚举**说明**当成值抄下来：`eyeStyle="detailed|none"`、
+///      `crest="accent|none"`、`mouthStyle="smile|none"`。带竖线的值渲染器
+///      一律不认识，等于这些字段全失效——比留空还糟，因为日志看不出错。
+///   2. 发明新枚举：`pattern="dragon"`。渲染器只认 8 种固定花纹，其它值
+///      静默变成「无花纹」。
+///
+/// 这里按字段白名单做确定性归一化：合法值原样保留，非法值回退到安全默认。
+/// 只动枚举字段，不碰配色——配色有自己的兜底逻辑。
+SkinRecipe normalizeEnumFields(SkinRecipe r) {
+  final json = r.toJson();
+
+  String pick(String raw, List<String> allowed, String fallback) {
+    // 去掉模型偶尔带的引号/空白；带 | 的说明串先切成候选，取第一个合法的。
+    for (final part in raw.split('|')) {
+      final v = part.trim().replaceAll('"', '').replaceAll("'", '');
+      if (allowed.contains(v)) return v;
+    }
+    return fallback;
+  }
+
+  final head = json['head'] as Map<String, dynamic>;
+  head['eyeStyle'] = pick(head['eyeStyle'] as String? ?? '',
+      const ['detailed', 'oval', 'narrow', 'visor', 'none'], 'detailed');
+  head['crestStyle'] = pick(head['crestStyle'] as String? ?? '',
+      const ['center', 'horns', 'stripe', 'none'], 'none');
+  head['mouthStyle'] = pick(head['mouthStyle'] as String? ?? '',
+      const ['line', 'smile', 'grim', 'grin', 'fang'], 'line');
+
+  const patterns = ['none', 'stripeH', 'stripeV', 'checker', 'plaid', 'dots', 'diamond', 'hem'];
+  for (final part in ['body', 'arms', 'legs']) {
+    final m = json[part] as Map<String, dynamic>;
+    m['pattern'] = pick(m['pattern'] as String? ?? '', patterns, 'none');
+  }
+
+  final outer = json['outer'] as Map<String, dynamic>;
+  outer['garmentStyle'] = pick(outer['garmentStyle'] as String? ?? '',
+      const ['auto', 'panel', 'full', 'outline', 'open', 'sleeve'], 'auto');
+  outer['hemCut'] = pick(outer['hemCut'] as String? ?? '',
+      const ['none', 'ragged', 'split', 'asym'], 'none');
+  outer['hatStyle'] = pick(outer['hatStyle'] as String? ?? '',
+      const ['auto', 'helmet', 'hair', 'cap', 'hood'], 'auto');
+  outer['glassesStyle'] = pick(outer['glassesStyle'] as String? ?? '',
+      const ['round', 'square', 'visor'], 'round');
+  outer['rampSteps'] = (outer['rampSteps'] is num)
+      ? (outer['rampSteps'] as num).round().clamp(1, 6)
+      : 5;
+  // 局部部件 / 四肢造型（v11）。部件色写错就当没这个部件（none），
+  // 造型写错回退 auto——都比猜一个错误枚举值安全。
+  outer['cuffStyle'] =
+      pick(outer['cuffStyle'] as String? ?? '', const ['band', 'frill', 'none'], 'band');
+  outer['armStyle'] = pick(outer['armStyle'] as String? ?? '',
+      const ['auto', 'panel', 'short', 'full', 'outline', 'open', 'sleeve'],
+      'auto');
+  outer['legStyle'] = pick(outer['legStyle'] as String? ?? '',
+      const ['auto', 'panel', 'short', 'full', 'outline', 'open', 'sleeve'],
+      'auto');
+  // 部件色只要不是合法调色板键或 #hex 就清空，避免幻觉色名进渲染器。
+  // 模型常把 schema 的说明串（"detailed|none"）或枚举词当成色名抄进来。
+  const enumWords = <String>{
+    'none', 'auto', 'true', 'false', 'detailed', 'oval', 'narrow', 'visor',
+    'full', 'outline', 'open', 'sleeve', 'ragged', 'split', 'asym', 'band',
+    'frill', 'plaid', 'checker', 'dots', 'diamond', 'stripeH', 'stripeV',
+    'hem', 'center', 'horns', 'stripe', 'line', 'smile', 'grim', 'grin',
+    'fang', 'hair', 'cap', 'hood', 'helmet', 'round', 'square', 'plain',
+    'border', 'emblem', 'ramp',
+  };
+  final partColor = RegExp(r'^#?[0-9A-Fa-f]{3,8}$|^[A-Za-z][A-Za-z0-9_]*$');
+  bool validColorName(Object? v) {
+    if (v is! String) return false;
+    final s = v.trim();
+    if (s.isEmpty || enumWords.contains(s)) return false;
+    return partColor.hasMatch(s);
+  }
+
+  for (final key in [
+    'shoulder',
+    'sash',
+    'belt',
+    'buckle',
+    'collar',
+    'chestEmblem'
+  ]) {
+    final v = outer[key];
+    outer[key] = validColorName(v) ? v : 'none';
+  }
+
+  final cape = json['cape'] as Map<String, dynamic>;
+  cape['style'] = pick(cape['style'] as String? ?? '',
+      const ['plain', 'border', 'emblem'], 'plain');
+
+  return SkinRecipe.fromJson(json);
+}
+
 /// 模型把整套内层都写成同一个色时，强制补出暗部/强调色分区。
 /// 只处理「几乎全是同色」的退化配方，正常配方原样返回。
 SkinRecipe ensureInnerDetail(SkinRecipe r) {
@@ -995,6 +1260,201 @@ SkinRecipe ensurePatternFromDescription(SkinRecipe r, String description) {
   return SkinRecipe.fromJson(json);
 }
 
+/// 把「已从提示词移除、由渲染侧固定」的字段统一注入，再顺手挑花纹色。
+///
+/// **为什么要这个函数**：2026-12-10 把 `shading` / `trimOutline` /
+/// `legs.base` / `patternColor` 四类字段从配方提示词里移除了——实测它们
+/// 在 146 个真实配方里取值恒定（shading 全 ramp、trimOutline 全 true、
+/// legs.base 全 cloth、patternColor 全 accent2），已经不再表达任何决策，
+/// 留着只占模型的输出预算。
+///
+/// 但「不移除渲染行为」是前提：字段不写，就必须在这里补上恒定的正确值。
+/// 不能靠 `SkinRecipe` 的默认值——它的默认是 flat/base，那是历史语义，
+/// 大量最小配方与测试以它为基准，改默认值会引发大面积静默变化。
+///
+/// 顺序要求：先注入恒定字段，再挑花纹色（挑色要看 base 与 palette）。
+SkinRecipe normalizeRenderFields(SkinRecipe r) {
+  final json = r.toJson();
+
+  // ramp 着色：不写就等于平涂，皮肤会塌成 8–12 色的色板。
+  json['shading'] = 'ramp';
+
+  // 衣服色底盘：body.base / arms.base / legs.base 三个字段实测在 208 个配方里
+  // 恒定写成同一个「衣服色」，已经从提示词移除，这里补回来。
+  //
+  // 但不能无条件覆盖：`Emberfist Fighter` 把 body.base 写成 `skin`（裸露上身，
+  // 胸口另给了具体 hex），那是**真实决策**。所以规则是「缺失或为占位符时才填」，
+  // 并且按 body.base → arms.base → legs.base 的顺序推导，保证三者一致。
+  //
+  // 也不硬编码 'cloth'：cloth 是模型自起的材质色名，别的调色板不一定有。
+  // 只有三个部位都没给出有效值时，才落到 'cloth' 这个约定俗成的布料色名。
+  final body = json['body'] as Map<String, dynamic>;
+  final arms = json['arms'] as Map<String, dynamic>;
+  final legs = json['legs'] as Map<String, dynamic>;
+
+  String? valid(Object? v) {
+    if (v is! String || v.isEmpty || v == 'base') return null;
+    return v;
+  }
+
+  // 推导「衣服色」时不能拿 body.base 当唯一来源：它可能被写成 `skin`
+  // （裸露上身，如 Emberfist Fighter），那是个特例，不该传染给四肢。
+  // 所以先看 arms/legs 有没有给出色名，都没有才回落到 body.base；若 body.base
+  // 本身是 skin，四肢改落到约定俗成的 'cloth'。
+  final limbGiven = valid(arms['base']) ?? valid(legs['base']);
+  final bodyBase = valid(body['base']) ?? limbGiven ?? 'cloth';
+  final limbBase =
+      limbGiven ?? (bodyBase == 'skin' ? 'cloth' : bodyBase);
+
+  body['base'] = bodyBase;
+  arms['base'] = valid(arms['base']) ?? limbBase;
+  legs['base'] = valid(legs['base']) ?? limbBase;
+
+  // trimOutline 恒为 true：外层描一圈深色轮廓，是「像成品」的关键之一。
+  final outer = json['outer'] as Map<String, dynamic>;
+  outer['trimOutline'] = true;
+
+  // 花纹色：按与底色的区分度自动挑，只处理已启用纹样的部位。
+  for (final part in ['body', 'arms', 'legs']) {
+    final map = json[part] as Map<String, dynamic>;
+    if ((map['pattern'] as String? ?? 'none') == 'none') continue;
+    final baseName = map['base'] as String? ?? 'base';
+    final picked = pickPatternColorName(
+      r.palette,
+      baseName: baseName,
+      current: map['patternColor'] as String? ?? 'accent',
+    );
+    map['patternColor'] = picked;
+  }
+  return SkinRecipe.fromJson(json);
+}
+
+/// 兼容旧名：只做花纹色自动选取（不含恒定字段注入）。
+///
+/// 保留是因为已有单测与调用点提到这个名字；新代码请用 [normalizeRenderFields]。
+SkinRecipe autoPickPatternColors(SkinRecipe r) {
+  final json = r.toJson();
+  for (final part in ['body', 'arms', 'legs']) {
+    final map = json[part] as Map<String, dynamic>;
+    if ((map['pattern'] as String? ?? 'none') == 'none') continue;
+    final baseName = map['base'] as String? ?? 'base';
+    final picked = pickPatternColorName(
+      r.palette,
+      baseName: baseName,
+      current: map['patternColor'] as String? ?? 'accent',
+    );
+    map['patternColor'] = picked;
+  }
+  return SkinRecipe.fromJson(json);
+}
+
+/// 按区分度从调色板里挑花纹色，返回**色名**（不返回 hex，便于日志阅读）。
+///
+/// [baseName] 是部位的底色色名；解析不到就退回 [current] 原值。
+/// 所有候选项都区分不出时同样退回 [current]，保证「至少不会更差」。
+String pickPatternColorName(
+  Map<String, String> palette, {
+  required String baseName,
+  String current = 'accent',
+}) {
+  // 语义上不适合做花纹色的键：肤色像裸露皮肤，眼色属于脸部。
+  const candidates = ['accent', 'accent2', 'glow', 'light', 'trim', 'dark', 'hair'];
+
+  final baseHex = palette[baseName] ?? palette['base'];
+  if (baseHex == null) return current;
+
+  var bestName = '';
+  var bestScore = double.negativeInfinity;
+  for (final name in candidates) {
+    final hex = palette[name];
+    if (hex == null || hex == baseHex) continue;
+    final s = _patternContrastScore(baseHex, hex);
+    if (s > bestScore) {
+      bestScore = s;
+      bestName = name;
+    }
+  }
+  // 区分度不够（所有候选都糊在底色上）时保留原值，不要为了「自动」而降级。
+  if (bestName.isEmpty || bestScore <= 0) return current;
+  return bestName;
+}
+
+/// 花纹色区分度打分。返回 <=0 表示「看不出是花纹」或「不该当花纹」。
+///
+/// 三条判据，缺一条都会选出看着不对的颜色：
+///
+/// ① **可辨下限**：明度差 28 或色相差 25° 是肉眼在 4×12 窄面上还能分辨的
+///    大致下限；两者都不达标直接淘汰，避免选出「和底色几乎一样」的花纹色。
+///
+/// ② **不能比底色暗太多**：花纹是叠在布面上的图案，不是破洞。实测
+///    `Honey Cardigan`（底色亮土黄 #D9A44C）会选到 `trim` 极黑 #141418，
+///    纯按明度差它能拿 236.8 分——但画出来是满身黑色格子，把开衫压成了
+///    棋盘，实测可辨对比占比反而从 39.3% 掉到 34.4%。深色只允许比底色
+///    暗到「仍是同一种布料」的程度，超过就淘汰。
+///
+/// ③ **同色相只靠明度差要打折**：那种组合读起来是「脏」而不是花纹。
+double _patternContrastScore(String baseHex, String candHex) {
+  // parseRecipeColor 自带 fallback（无效串 → 灰 #808080），不返回 null，
+  // 所以不必判空。若两个 hex 都解析失败，它们会同时变成同一个灰，
+  // 打分自然算出「无区分度」并淘汰候选，最终保留原值——是安全行为。
+  final b = parseRecipeColor(baseHex);
+  final c = parseRecipeColor(candHex);
+
+  double lum(Color x) =>
+      0.2126 * (x.r * 255) + 0.7152 * (x.g * 255) + 0.0722 * (x.b * 255);
+  double sat(Color x) {
+    final mx = [x.r, x.g, x.b].reduce((p, q) => p > q ? p : q);
+    final mn = [x.r, x.g, x.b].reduce((p, q) => p < q ? p : q);
+    return mx <= 0 ? 0 : (mx - mn) / mx;
+  }
+
+  double hue(Color x) {
+    final mx = [x.r, x.g, x.b].reduce((p, q) => p > q ? p : q);
+    final mn = [x.r, x.g, x.b].reduce((p, q) => p < q ? p : q);
+    final d = mx - mn;
+    if (d <= 0) return 0;
+    final r = x.r * 255, g = x.g * 255, bl = x.b * 255;
+    double h;
+    if (mx == x.r) {
+      h = 60 * (((g - bl) / (d * 255)) % 6);
+    } else if (mx == x.g) {
+      h = 60 * (((bl - r) / (d * 255)) + 2);
+    } else {
+      h = 60 * (((r - g) / (d * 255)) + 4);
+    }
+    return h < 0 ? h + 360 : h;
+  }
+
+  final lb = lum(b);
+  final dlSigned = lum(c) - lb;
+  final dl = dlSigned.abs();
+  final hb = hue(b);
+  final hc = hue(c);
+  var dh = (hb - hc).abs();
+  if (dh > 180) dh = 360 - dh;
+  final sc = sat(c);
+
+  if (dl < 28 && dh < 25) return -1;
+
+  // 判据②：过暗的候选不当花纹。
+  // 允许「往下走」的空间比「往上走」小——深色格子比浅色格子更容易读成
+  // 破洞/描边，而浅色图案天然像布上的印花。相对亮度 -0.55 倍以内视为
+  // 可接受（#D9A44C→#141418 是 -0.93 倍，会被这里拦掉）。
+  if (dlSigned < 0 && lb > 0 && -dlSigned / lb > 0.55) return -1;
+
+  var v = dl * 0.5 + dh * 1.0;
+  // 判据③：同色相只靠明度差，打折。
+  if (dh < 20) v *= 0.55;
+  // 高饱和优先：花纹要跳出来。上限 30 分，避免压过明度/色相这两个主判据。
+  v += sc * 30;
+  return v;
+}
+
+/// 对外暴露花纹色打分，仅供离线审计脚本（`tools/skin_pattern_audit.dart` 等）
+/// 诊断用。生产代码不要直接调——用 [normalizeRenderFields] 走完整流程。
+double debugPatternScore(String baseHex, String candHex) =>
+    _patternContrastScore(baseHex, candHex);
+
 String _shadeHex(int argb, double factor) {
   final r = ((argb >> 16) & 0xFF) * factor;
   final g = ((argb >> 8) & 0xFF) * factor;
@@ -1018,6 +1478,37 @@ String _liftHex(int argb) {
 PromptExpandConfig recipeChatConfig(ImageApiConfig cfg, String model) =>
     PromptExpandConfig.fromImageApi(cfg, modelOverride: model);
 
+/// 从**翻译引擎配置**构造 chat 配置。
+///
+/// 这是皮肤生成的主路：和汉化共用同一套 baseUrl / apiKey / model，
+/// 用户只需在设置页配一次，不用再为皮肤生成单独维护一份 Key。
+/// 这样也彻底避开「皮肤 Key 是 A 家的、地址是 B 家的」这类归属错配。
+///
+/// [modelOverride] 为空时用翻译自己的模型。配方对模型的要求是「能稳定
+/// 输出 JSON」，翻译模型通常都满足。
+/// 皮肤生成实际使用的文本模型。
+///
+/// 优先用独立的「皮肤生成模型」（强模型，锁配色/认 IP），老配置没填过
+/// 才回退到汉化模型——这样升级前后行为都成立，不会突然要求用户重配。
+String skinDesignModel(EngineConfig engine, String expandModel) {
+  final e = expandModel.trim();
+  return e.isNotEmpty ? e : engine.model.trim();
+}
+
+PromptExpandConfig recipeChatConfigFromEngine(
+  EngineConfig engine, {
+  String modelOverride = '',
+}) {
+  final m = modelOverride.trim().isNotEmpty
+      ? modelOverride.trim()
+      : engine.model.trim();
+  return PromptExpandConfig(
+    baseUrl: engine.baseUrl.trim(),
+    apiKey: engine.apiKey.trim(),
+    model: m,
+  );
+}
+
 /// 用文本模型给角色名生成 JSON 皮肤配方。
 Future<SkinRecipe> generateRecipe(
   ImageApiConfig cfg,
@@ -1026,11 +1517,59 @@ Future<SkinRecipe> generateRecipe(
   bool slim = false,
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
-}) async {
+}) {
   final chatCfg = recipeChatConfig(cfg, model);
   if (!chatCfg.configured) {
     throw const RecipeGenException('配写服务未配置：请先填写图像 API Key。');
   }
+  return _generateRecipeWithChat(
+    chatCfg,
+    character,
+    slim: slim,
+    client: client,
+    timeout: timeout,
+  );
+}
+
+/// 用**翻译引擎配置**生成配方 —— 皮肤生成的主路。
+///
+/// 与 [generateRecipe] 的唯一区别是连接配置的来源：这条路直接吃
+/// 汉化那套（`cfg.engine`），不再需要皮肤自己的 Key / 地址 / 模型。
+/// 之所以单独开一个入口而不是复用 [generateRecipe]，是因为后者签名
+/// 要的是 `ImageApiConfig`，硬塞 engine 得先造一个假的 presets，
+/// 反而更容易出错。
+Future<SkinRecipe> generateRecipeFromEngine(
+  EngineConfig engine,
+  String character, {
+  String modelOverride = '',
+  bool slim = false,
+  http.Client? client,
+  Duration timeout = const Duration(seconds: 90),
+}) {
+  final chatCfg =
+      recipeChatConfigFromEngine(engine, modelOverride: modelOverride);
+  if (!chatCfg.configured) {
+    throw const RecipeGenException(
+      '未配置翻译接口：请先到「设置 → 翻译接口」填好 API 地址与 Key。',
+    );
+  }
+  return _generateRecipeWithChat(
+    chatCfg,
+    character,
+    slim: slim,
+    client: client,
+    timeout: timeout,
+  );
+}
+
+/// 两个公开入口共用的实现：只管「拿 chat 配置去要 JSON 配方」。
+Future<SkinRecipe> _generateRecipeWithChat(
+  PromptExpandConfig chatCfg,
+  String character, {
+  required bool slim,
+  http.Client? client,
+  Duration timeout = const Duration(seconds: 90),
+}) async {
   final t = character.trim();
   if (t.isEmpty) throw const RecipeGenException('角色描述为空。');
 
@@ -1102,10 +1641,14 @@ Future<SkinRecipe> generateRecipe(
     throw const RecipeGenException('配方接口返回内容为空。');
   }
   try {
-    final recipe = ensureInnerDetail(parseRecipeResponse(content));
+    // 顺序很重要：先把非法枚举值归一化，再做描述兜底。
+    // 否则 "detailed|none" 这类值会绕过后面的判定。
+    final recipe = normalizeEnumFields(ensureInnerDetail(parseRecipeResponse(content)));
     // 确定性兜底：披风按描述双向判定，纹样未点名则清空（防模型脑补格纹）。
+    // 最后注入「已移出提示词」的恒定字段并挑花纹色 —— 必须排在清空之后，
+    // 否则会给已被清掉的部位选色。
     return ensureCapeFromDescription(
-      ensurePatternFromDescription(recipe, t),
+      normalizeRenderFields(ensurePatternFromDescription(recipe, t)),
       t,
     );
   } on FormatException catch (e) {

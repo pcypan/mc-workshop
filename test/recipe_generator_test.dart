@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:mc_localizer_flutter/core/engines.dart' show EngineConfig;
 import 'package:mc_localizer_flutter/core/image_api.dart';
 import 'package:mc_localizer_flutter/core/prompt_expander.dart'
     show kPromptExpandSystem;
@@ -294,24 +295,57 @@ void main() {
     expect(kRecipeGenSystem, isNot(contains('stay distinct')));
     expect(kRecipeGenSystemLite, contains('Default pattern to "none"'));
     expect(kRecipeGenSystemLite, contains('explicitly named'));
-    // schema 示例不能把 patternColor 写成必填色名，否则模型倾向于填纹样。
+    // 2026-12-10：patternColor 已从 schema 移除（改由对比度规则自动选），
+    // 所以断言反过来——两版提示词都不该再要求模型输出它。
     for (final p in [kRecipeGenSystem, kRecipeGenSystemLite]) {
-      expect(p, contains('"patternColor":"accent2|none"'));
-      expect(p, isNot(contains('"patternColor":"accent2","patternScale"')));
+      expect(p, isNot(contains('"patternColor":"accent2|none"')),
+          reason: 'schema 不该再让模型填 patternColor');
     }
   });
 
   test('v8 提示词要求部位底色分层并填满配饰接缝', () {
-    // 完整版：肤色只给头，衣服色给躯干四肢；接缝全 none 会像没穿衣服。
+    // 完整版：肤色只给头，衣服色底盘已改为渲染侧固定，不再让模型输出。
     expect(kRecipeGenSystem, contains('head.base is SKIN'));
-    expect(kRecipeGenSystem, contains('body.base / arms.base / legs.base'));
+    expect(kRecipeGenSystem,
+        contains('body.base / arms.base / legs.base are all fixed'));
+    expect(kRecipeGenSystem, contains('bare-chested'));
     expect(kRecipeGenSystem, contains('FILL THE SEAMS'));
     expect(kRecipeGenSystem, contains('SILHOUETTE FIRST'));
     expect(kRecipeGenSystem, contains('GRAYSCALE'));
-    // 弱模型精简版也要拿到这两条，否则照样出光秃秃的皮肤。
-    expect(kRecipeGenSystemLite, contains('body/arms/legs.base = CLOTHING color'));
+    // 弱模型精简版也要拿到这条，否则照样出光秃秃的皮肤。
+    expect(kRecipeGenSystemLite,
+        contains('body.base / arms.base / legs.base are all'));
     expect(kRecipeGenSystemLite, contains('Fill the seams'));
     expect(kRecipeGenSystemLite, contains('silhouette reads at a distance'));
+  });
+
+  test('v10 提示词补齐 6 个被漏掉的渲染画质字段', () {
+    // 根因：渲染器支持这些字段，但提示词一次没提 → 模型只能靠猜。
+    // 实测 196 条内置配方里 garmentStyle/hemCut/rampSteps 有 170 条在用、
+    // colorLimit 196 条全在用，全是模型撞对的；edgeLight/recess 则从未被
+    // 主动设置过。eyeStyle=detailed 只有 21 条用到，79% 的皮肤错失最高画质眼睛。
+    for (final p in [kRecipeGenSystem, kRecipeGenSystemLite]) {
+      expect(p, contains('"garmentStyle"'), reason: '外层造型必须进 schema');
+      expect(p, contains('"hemCut"'), reason: '下摆处理必须进 schema');
+      expect(p, contains('"rampSteps"'), reason: '明暗阶数必须进 schema');
+      expect(p, contains('"colorLimit"'), reason: '限色是画质第一决定因素');
+      expect(p, contains('"detailed"'), reason: 'detailed 眼睛必须可选');
+      expect(p, contains('garmentStyle'), reason: '要点明这是造型枚举');
+    }
+    // 完整版要解释每个取值的含义，而不只是列出来。
+    expect(kRecipeGenSystem, contains('RENDER QUALITY FIELDS'));
+    expect(kRecipeGenSystem, contains('four-row structured eye'));
+    expect(kRecipeGenSystem, contains('2-row collar'));
+    expect(kRecipeGenSystem, contains('back vent slit'));
+    expect(kRecipeGenSystem, contains('near-white body'));
+    expect(kRecipeGenSystem, contains('frosted plastic'));
+    // 自检清单要把这些字段纳入，否则模型仍会漏。
+    expect(kRecipeGenSystem, contains('(9) eyeStyle="detailed"'));
+    expect(kRecipeGenSystem, contains('(10) garmentStyle'));
+    expect(kRecipeGenSystem, contains('(11) edgeLight'));
+    // 精简版必须给默认值指导，弱模型照抄 schema 示例即可。
+    expect(kRecipeGenSystemLite, contains('RENDER QUALITY'));
+    expect(kRecipeGenSystemLite, contains('16 for single-colour'));
   });
 
   test('v9 提示词给出调色板蓝图、接缝清单与输出前自检', () {
@@ -616,6 +650,376 @@ void main() {
       contains('word-for-word'),
       reason: '扩写提示词应要求点名配件逐字保留',
     );
+  });
+
+  test('误放进 outer 的 colorLimit 被提到顶层，限色不失效', () {
+    // 真实 API 实测：模型把 "colorLimit": 22 写进了 outer 对象，
+    // 顶层没有。解析器只读顶层 → 限色失效 → 色数从 30 膨胀到 300+。
+    const raw = '''{
+      "name": "机械师", "palette": {"base": "#2A4A32"},
+      "head": {"base": "base"}, "body": {"base": "base"},
+      "arms": {"base": "base"}, "legs": {"base": "base"},
+      "outer": {"colorLimit": 22, "garmentStyle": "open"},
+      "cape": {"enabled": false}, "shading": "ramp"
+    }''';
+    final r = parseRecipeResponse(raw);
+    expect(r.colorLimit, 22);
+    expect(r.outer.garmentStyle, 'open');
+  });
+
+  test('非法枚举值归一化：带竖线的说明串和发明的花纹都不生效', () async {
+    // 真实 API 实测：模型把 schema 的枚举说明当值抄下来
+    // eyeStyle="detailed|none"、crest="accent|none"、pattern="dragon"。
+    // 这些值渲染器一律不认识，静默失效比报错更难排查。
+    final bad = <String, dynamic>{
+      'name': '测试',
+      'palette': {'base': '#C8CCD4'},
+      'head': {
+        'base': 'skin',
+        'eyeStyle': 'detailed|none',
+        'crestStyle': 'center|none',
+        'mouthStyle': 'smile|none',
+      },
+      'body': {'base': 'base', 'pattern': 'dragon'},
+      'arms': {'base': 'base', 'pattern': 'none'},
+      'legs': {'base': 'base', 'pattern': 'none'},
+      'outer': {'garmentStyle': 'full|outline', 'hemCut': 'ragged|none', 'rampSteps': 9},
+      'cape': {'style': 'plain|emblem'},
+      'shading': 'ramp',
+    };
+    final client = _MockClient((req) async {
+      return jsonResponse({
+        'choices': [
+          {
+            'message': {'content': jsonEncode(bad)}
+          }
+        ]
+      });
+    });
+    final r = await generateRecipe(cfgFor('siliconflow'), '测试',
+        model: 'm', client: client);
+    expect(r.head.eyeStyle, 'detailed', reason: '取竖线前第一个合法值');
+    expect(r.head.crestStyle, 'center');
+    expect(r.head.mouthStyle, 'smile');
+    expect(r.body.pattern, 'none', reason: 'dragon 不是渲染器认识的花纹');
+    expect(r.outer.garmentStyle, 'full');
+    expect(r.outer.hemCut, 'ragged');
+    expect(r.outer.rampSteps, 6, reason: '9 越界，夹到上限 6');
+    expect(r.cape.style, 'plain');
+  });
+
+  test('决策槽端到端：扩写的渲染决策整段传入配方请求', () async {
+    // 扩写产出两段，第二段是「key = value - reason」决策列表。
+    // 它必须原样带到配方请求里，否则前面的扩写等于白做。
+    http.Request? captured;
+    final client = _MockClient((req) async {
+      captured = req as http.Request;
+      return jsonResponse({
+        'choices': [
+          {
+            'message': {'content': jsonEncode(recipeJson)}
+          }
+        ]
+      });
+    });
+    const brief = 'Sun Wukong, golden monkey king, tiger-skin skirt.\n'
+        'motif = monkey - round head + fur outline + circlet\n'
+        'rampSteps = 6 - fur needs fine gradation\n'
+        'edgeLight = true - dark fur body\n'
+        'eyeStyle = detailed - visible expressive face\n'
+        'garmentStyle = open - open tiger-skin skirt\n'
+        'hemCut = ragged - fur trim\n'
+        'colorLimit = 20 - fur + gold + red\n'
+        'seams = chest=accent, shoulder=accent, belt=accent2, boot=dark\n'
+        'pattern = none - no print described';
+    await generateRecipe(cfgFor('siliconflow'), brief, model: 'm',
+        client: client);
+    final body = jsonDecode(captured!.body) as Map<String, dynamic>;
+    final userContent =
+        ((body['messages'] as List).last as Map)['content'] as String;
+    expect(userContent, contains('eyeStyle = detailed'));
+    expect(userContent, contains('garmentStyle = open'));
+    expect(userContent, contains('hemCut = ragged'));
+    expect(userContent, contains('colorLimit = 20'));
+  });
+
+  test('决策槽端到端：模型按决策槽填出的字段被正确解析', () async {
+    // 决策槽只有落进 JSON 才算生效。这条锁定「槽位名 → 字段名」的映射：
+    // eyeStyle→head，garmentStyle/hemCut/rampSteps/edgeLight→outer，
+    // colorLimit→顶层。
+    final decided = <String, dynamic>{
+      'name': 'Sun Wukong',
+      'palette': {
+        'base': '#B8763C',
+        'dark': '#6E4220',
+        'light': '#D8A870',
+        'accent': '#D4A82C',
+        'accent2': '#8E6E1C',
+        'eye': '#3C2410',
+        'glow': '#F0D060',
+        'trim': '#2A1808',
+        'skin': '#E8C098',
+        'fur': '#8A5A32',
+      },
+      'head': {
+        'base': 'skin',
+        'crest': 'accent',
+        'crestStyle': 'stripe',
+        'eyeStyle': 'detailed',
+        'jaw': 'dark',
+        'brow': 'fur',
+        'mouth': 'trim',
+        'mouthStyle': 'grin',
+      },
+      'body': {'base': 'base', 'chest': 'accent', 'side': 'dark'},
+      'arms': {'base': 'dark', 'shoulder': 'accent'},
+      'legs': {'base': 'dark', 'boot': 'trim', 'belt': 'accent2'},
+      'outer': {
+        'hat': 'fur',
+        'hatStyle': 'hair',
+        'garmentStyle': 'open',
+        'hemCut': 'ragged',
+        'rampSteps': 6,
+        'edgeLight': true,
+      },
+      'cape': {'enabled': false},
+      'shading': 'ramp',
+      'noise': 0.08,
+      'colorLimit': 20,
+    };
+    final client = _MockClient((req) async {
+      return jsonResponse({
+        'choices': [
+          {
+            'message': {'content': jsonEncode(decided)}
+          }
+        ]
+      });
+    });
+    final r = await generateRecipe(cfgFor('siliconflow'), '孙悟空',
+        model: 'm', client: client);
+    expect(r.head.eyeStyle, 'detailed');
+    expect(r.outer.garmentStyle, 'open');
+    expect(r.outer.hemCut, 'ragged');
+    expect(r.outer.rampSteps, 6);
+    expect(r.outer.edgeLight, isTrue);
+    expect(r.colorLimit, 20);
+  });
+
+  group('皮肤生成模型独立取值', () {
+    test('填了皮肤生成模型就用它，不用汉化模型', () {
+      final e = EngineConfig()..model = 'Qwen/Qwen2.5-7B-Instruct';
+      expect(
+        skinDesignModel(e, 'deepseek-ai/DeepSeek-V4.1-Flash'),
+        'deepseek-ai/DeepSeek-V4.1-Flash',
+      );
+    });
+
+    test('老配置没填皮肤模型时回退汉化模型，保持升级前行为', () {
+      final e = EngineConfig()..model = 'glm-4-flash';
+      expect(skinDesignModel(e, ''), 'glm-4-flash');
+      expect(skinDesignModel(e, '   '), 'glm-4-flash');
+    });
+
+    test('modelOverride 传空字符串时仍回退，不误覆盖', () {
+      final e = EngineConfig()..model = 'gpt-4o-mini';
+      expect(skinDesignModel(e, ''), 'gpt-4o-mini');
+    });
+  });
+
+  group('花纹色自动选取（不再由模型输出）', () {
+    Map<String, String> pal(Map<String, String> extra) => {
+          'base': '#3A3230',
+          'cloth': '#3A3230',
+          'dark': '#242020',
+          'light': '#E8E0D8',
+          'accent': '#F2B233',
+          'accent2': '#2B5FA8',
+          'eye': '#12100C',
+          'glow': '#8A929E',
+          'trim': '#0A0A0E',
+          'skin': '#E8C8B0',
+          'hair': '#625C58',
+          ...extra,
+        };
+
+    test('深棕底会选到色相明显不同的强调色，而不是同色系明度档', () {
+      final picked = pickPatternColorName(pal({}), baseName: 'cloth');
+      // dark 与底色同色相只差明度，按规则应被「同色相打折」，不该胜出
+      expect(picked, isNot('dark'));
+      expect(picked, isNot('skin'), reason: '肤色不该当花纹色');
+      expect(picked, isNot('eye'), reason: '眼色不该当花纹色');
+    });
+
+    test('底色极暗时选浅色，极亮时选深色（保证肉眼可见）', () {
+      final darkBase = pickPatternColorName(
+          {...pal({}), 'cloth': '#0A0A10'}, baseName: 'cloth');
+      final lightBase = pickPatternColorName(
+          {...pal({}), 'cloth': '#F0EEE8'}, baseName: 'cloth');
+      expect(darkBase, isNot(lightBase),
+          reason: '一深一浅的底色应选出不同的方向');
+    });
+
+    test('所有候选都区分不出时保留原值，不为了「自动」而降级', () {
+      final flat = {
+        'base': '#808080',
+        'cloth': '#808080',
+        'dark': '#7E7E7E',
+        'light': '#828282',
+        'accent': '#7F7F7F',
+        'accent2': '#818181',
+        'glow': '#808080',
+        'trim': '#7D7D7D',
+        'skin': '#808080',
+        'hair': '#808080',
+        'eye': '#808080',
+      };
+      expect(pickPatternColorName(flat, baseName: 'cloth', current: 'accent2'),
+          'accent2');
+    });
+
+    test('autoPickPatternColors 只改已启用纹样的部位', () {
+      final recipe = parseRecipeResponse(jsonEncode({
+        'name': 't',
+        'palette': pal({}),
+        'body': {'base': 'cloth', 'pattern': 'stripeH', 'patternColor': 'accent2'},
+        'arms': {'base': 'cloth', 'pattern': 'none', 'patternColor': 'accent2'},
+        'legs': {'base': 'cloth', 'pattern': 'none', 'patternColor': 'accent2'},
+      }));
+      final out = autoPickPatternColors(recipe);
+      expect(out.body.pattern, 'stripeH');
+      // 未启用纹样的部位：原值不动
+      expect(out.arms.patternColor, 'accent2');
+      expect(out.legs.patternColor, 'accent2');
+      // 启用了纹样的部位：必须换成调色板里真实存在的色名
+      expect(out.palette.containsKey(out.body.patternColor), isTrue);
+    });
+
+    test('normalizeRenderFields 注入 ramp / trimOutline / legs.base', () {
+      // 提示词里已删掉这三个恒定字段，模型不会再写；生成路径必须补回来。
+      final r = parseRecipeResponse(jsonEncode({
+        'name': '注入',
+        'palette': pal({}),
+        'body': {'base': 'cloth'},
+        'legs': {'base': 'cloth'},
+      }));
+      final out = normalizeRenderFields(r);
+      expect(out.shading, 'ramp');
+      expect(out.outer.trimOutline, isTrue);
+      expect(out.legs.base, 'cloth');
+    });
+
+    test('legs.base 缺失时回落到 body.base，不硬编码 cloth', () {
+      // cloth 是模型自起的材质色名，别的调色板不一定有；回落到 body.base
+      // 才是「同为衣服色」的正确表达。
+      final r = parseRecipeResponse(jsonEncode({
+        'name': '回落',
+        'palette': pal({'rust': '#8A4B2A'}),
+        'body': {'base': 'rust'},
+        'legs': {},
+      }));
+      expect(normalizeRenderFields(r).legs.base, 'rust');
+    });
+
+    test('显式写的 legs.base 不被覆盖', () {
+      final r = parseRecipeResponse(jsonEncode({
+        'name': '保留',
+        'palette': pal({}),
+        'body': {'base': 'cloth'},
+        'legs': {'base': 'dark'},
+      }));
+      expect(normalizeRenderFields(r).legs.base, 'dark');
+    });
+
+    test('三个衣服色底盘缺失时统一注入，且三部位一致', () {
+      // body/arms/legs.base 已从提示词移除，模型不再写；必须由渲染侧补齐，
+      // 否则会落到 Dart 默认值 'base'（那不是调色板里的色名，会画成灰）。
+      final r = parseRecipeResponse(jsonEncode({
+        'name': '全缺',
+        'palette': pal({}),
+        'body': {},
+        'arms': {},
+        'legs': {},
+      }));
+      final out = normalizeRenderFields(r);
+      expect(out.body.base, 'cloth');
+      expect(out.arms.base, 'cloth');
+      expect(out.legs.base, 'cloth');
+    });
+
+    test('三部位底盘以首个有效值为准，保证不出现两块不同的衣服色', () {
+      final r = parseRecipeResponse(jsonEncode({
+        'name': '推导',
+        'palette': pal({'rust': '#8A4B2A'}),
+        'body': {'base': 'rust'},
+        'arms': {},
+        'legs': {},
+      }));
+      final out = normalizeRenderFields(r);
+      expect(out.body.base, 'rust');
+      expect(out.arms.base, 'rust');
+      expect(out.legs.base, 'rust');
+    });
+
+    test('bare-chested 的 body.base=skin 是真实决策，必须保留', () {
+      // Emberfist Fighter 就是这种配方：上身裸露，胸口另给具体 hex。
+      // 这是 208 个配方里 body.base 唯一的例外，不能被注入逻辑抹平。
+      final r = parseRecipeResponse(jsonEncode({
+        'name': '裸露上身',
+        'palette': pal({}),
+        'body': {'base': 'skin', 'chest': '#D8502A'},
+        'arms': {},
+        'legs': {},
+      }));
+      final out = normalizeRenderFields(r);
+      expect(out.body.base, 'skin');
+      // skin 是上身的特例，不能传染给四肢——四肢仍是衣服色。
+      expect(out.arms.base, 'cloth');
+      expect(out.legs.base, 'cloth');
+    });
+
+    test('normalizeRenderFields 对已启用纹样的部位挑出可见花纹色', () {
+      final recipe = parseRecipeResponse(jsonEncode({
+        'name': 'thief',
+        'palette': pal({}),
+        'body': {'base': 'cloth', 'pattern': 'stripeH', 'patternColor': 'accent'},
+        'arms': {'base': 'cloth', 'pattern': 'none'},
+        'legs': {'base': 'cloth', 'pattern': 'none'},
+      }));
+      final out = normalizeRenderFields(recipe);
+      expect(out.body.pattern, 'stripeH');
+      expect(out.palette.containsKey(out.body.patternColor), isTrue);
+      // 未启用纹样的部位不该被动到
+      expect(out.arms.pattern, 'none');
+      expect(out.legs.pattern, 'none');
+    });
+  });
+
+  group('恒定字段不再由模型输出', () {
+    test('配方提示词要求模型不要写 shading / trimOutline / patternColor', () {
+      expect(kRecipeGenSystem.contains('do NOT emit a "shading" field'), isTrue);
+      expect(kRecipeGenSystem.contains('do NOT emit "patternColor"'), isTrue);
+      expect(kRecipeGenSystem.contains('do not emit them'), isTrue);
+    });
+
+    test('精简提示词同样声明这三个字段不归模型管', () {
+      expect(kRecipeGenSystemLite.contains('Do NOT emit "shading"'), isTrue);
+      expect(kRecipeGenSystemLite.contains('patternColor'), isTrue);
+    });
+
+    test('解析层不偷偷改语义：缺 shading 仍是 flat', () {
+      // 默认值必须保持 flat。`const SkinRecipe()` 与大量最小配方以它为基准，
+      // 把默认值改成 ramp 会在渲染层引发大面积静默变化（21 条渲染测试会挂）。
+      // ramp 由生成路径的 normalizeRenderFields() 注入，不归解析层管。
+      final r = parseRecipeResponse(jsonEncode({'name': 'x'}));
+      expect(r.shading, 'flat');
+    });
+
+    test('解析层同样不改 legs.base 语义：缺失仍是 base', () {
+      final r = parseRecipeResponse(jsonEncode({'name': 'x'}));
+      expect(r.legs.base, 'base');
+    });
+
   });
 }
 

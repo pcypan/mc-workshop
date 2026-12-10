@@ -84,11 +84,12 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
       priceLabel: '¥8 / ¥28',
     ),
     ExpandModelOption(
-      'deepseek-ai/DeepSeek-V4-Flash',
-      'DeepSeek V4 Flash（硅基）',
-      '硅基上架版 V4 Flash，速度快；注意与官方 deepseek-flash 不是同一 ID',
+      'deepseek-ai/DeepSeek-V4.1-Flash',
+      'DeepSeek V4.1 Flash（硅基）',
+      '硅基在售 V4.1 Flash，认角色/配色远稳于 7B；与官方 deepseek-flash 不是同一 ID',
       priceScore: 12,
       priceLabel: '¥3 / ¥9',
+      valuePick: true,
     ),
     ExpandModelOption(
       'Qwen/Qwen3.8-27B',
@@ -259,6 +260,42 @@ List<ExpandModelOption> expandModelOptionsForUi(String provider) {
   return result;
 }
 
+/// 设置页的「服务商预设 id」→ 扩写模型表的 provider key。
+///
+/// 两套表用了不同命名（设置页 glm/qwen，扩写表 zhipu/dashscope），
+/// 这里集中映射，避免 UI 里散落 if-else。无扩写选项的供应商（kimi）
+/// 返回原 id，由 [expandModelOptionsForUi] 兜底到自定义选项。
+String expandProviderForPreset(String presetId) => switch (presetId.trim()) {
+      'glm' => 'zhipu',
+      'qwen' => 'dashscope',
+      _ => presetId.trim(),
+    };
+
+/// 模型的强度档位标签，用于 UI 提醒「小模型会跑偏配色」。
+///
+/// - weak：旧默认小模型，实测同一角色多次扩写配色不一致
+/// - strong：旗舰/新一代，认得知名 IP、配色稳定
+/// - normal：介于两者之间
+enum ExpandStrength { weak, normal, strong }
+
+ExpandStrength strengthOfExpandModel(String model) {
+  final m = model.trim();
+  if (isWeakExpandModel(m)) return ExpandStrength.weak;
+  if (kValuePickModels.contains(m)) return ExpandStrength.strong;
+  // 已知旗舰：各家表里的第一项（默认推荐）。
+  for (final opts in kExpandModelOptions.values) {
+    if (opts.isNotEmpty && opts.first.model == m) return ExpandStrength.strong;
+  }
+  return ExpandStrength.normal;
+}
+
+/// 强度档位对应的 UI 提示文案。
+String expandStrengthHint(ExpandStrength s) => switch (s) {
+      ExpandStrength.weak => '小模型：认角色/配色不稳定，建议换下方⭐强模型',
+      ExpandStrength.normal => '中等：常见角色够用，知名 IP 可能跑偏',
+      ExpandStrength.strong => '强模型：认得出知名角色，配色更稳',
+    };
+
 /// 反查某个模型 id 属于哪家供应商；老配置里的跨供应商模型据此自动对齐
 /// 供应商与接口地址，避免「模型是 A 家、地址是 B 家」的错配。
 String? providerForExpandModel(String model) {
@@ -271,7 +308,14 @@ String? providerForExpandModel(String model) {
 }
 
 /// 下拉中打 ⭐ 的性价比首选模型 id（顺序即推荐顺序）。
-const List<String> kValuePickModels = ['deepseek-flash', 'glm-5.3-flash'];
+///
+/// 三个都是「强模型里便宜档」：认得出知名角色、配色稳，价格又远低于旗舰。
+/// 目标是把用户从 Qwen2.5-7B 这类「便宜但配色乱跳」的小模型上引开。
+const List<String> kValuePickModels = [
+  'deepseek-flash',
+  'glm-5.3-flash',
+  'deepseek-ai/DeepSeek-V4.1-Flash',
+];
 
 /// 自定义接口的兜底选项。
 const List<ExpandModelOption> kExpandModelCustomOptions = [
@@ -299,40 +343,102 @@ bool isWeakExpandModel(String model) => const {
   'deepseek-reasoner',
 }.contains(model.trim());
 
-/// 扩写系统提示词：明确只要英文外观描述，禁止展开图/UV 等术语。
+/// 扩写系统提示词：产出「英文外观描述 + 十二条渲染决策」两段。
+///
+/// 为什么要加第二段：配方生成器支持 garmentStyle / hemCut / rampSteps /
+/// colorLimit / edgeLight / eyeStyle=detailed 这些决定画质的字段，但旧版扩写
+/// 被明确要求「绝不提及 UV / 图集 / 渲染」，等于把最该传递的结构信息主动
+/// 屏蔽了。结果模型只能靠猜——实测 196 条内置配方里这些字段 170–196 条被
+/// 撞对，eyeStyle=detailed 仅 21 条命中，79% 的皮肤错失了最高画质眼睛。
+///
+/// 第一段保留自然语言：它会被显示在界面上、写进日志，用户要能读懂。
+/// 第二段是给配方模型的结构决策，用固定槽位而非散文，信息不会在转译时流失。
 const String kPromptExpandSystem =
     'You are a Minecraft skin design assistant. Expand the user\'s short '
-    'character name or rough description into a detailed ENGLISH visual '
-    'description for an in-game Minecraft player skin.\n'
+    'character name or rough description into a two-part design brief for an '
+    'in-game Minecraft player skin.\n'
+    'PART 1 - APPEARANCE (English, plain prose on ONE line): '
+    'describe how the character looks in this order: hair and visible face, '
+    'top clothing with main colors, trousers, shoes, EVERY distinctive accent '
+    'the user named, and how the BACK of the outfit looks. Keep the face '
+    'visible. Use simple concrete words and bold color names. Length is set by '
+    'content, not by a word count: a plain character needs 60-80 words, a '
+    'detailed one with many named parts may need 150 or more. Stop when every '
+    'detail the user supplied is covered - never pad with filler to reach a '
+    'length, never drop a named detail to stay short. Keep every detail the '
+    'user supplied — named garments, colors, scars, jewellery, emblems, '
+    'glasses, mechanical parts. Never compress this part to make room for '
+    'Part 2. Never invent a cape: if cape/cloak is not written '
+    'by the user, say "NO cape".\n'
+    'PART 2 - RENDER DECISIONS (twelve fixed slots, one per line, format '
+    '"key = value - one short reason"). These are NOT prose; they are structural '
+    'choices the renderer reads directly. Fill EVERY slot:\n'
+    '  motif = ... - what the 32x32 silhouette reads as, and which fields carry it\n'
+    '  rampSteps = 4|5|6 - 6 for cloth/fur/leather, 4 for metal/glass, 5 mixed\n'
+    '  edgeLight = true|false - false ONLY for a near-white body (luminance 0.80+)\n'
+    '  eyeStyle = detailed|narrow|visor|oval - detailed for any visible face '
+    '(four-row structured eye with glint); narrow for cold/stern; visor when '
+    'the face is fully covered by helmet/mask/goggles\n'
+    '  garmentStyle = auto|panel|full|outline|open|sleeve - auto/panel=a solid '
+    'cloth garment (the default; what most real skins are: the outer layer IS '
+    'the clothes, not a rim around the body); full=tight suit/whole plate; '
+    'outline=vest/tabard (middle shows inner - only when the inner body already '
+    'has a chest emblem); open=open-front coat; sleeve=jacket tube worn OVER. '
+    'If the character wears a T-shirt, shorts or rolled sleeves, say so in the '
+    'seams line ("short sleeves, bare forearms") so the recipe can set '
+    'armStyle/legStyle = short\n'
+    '  hemCut = none|ragged|split|asym - ragged=tattered/hide/fur hem; '
+    'split=long coat back vent; asym=draped diagonal\n'
+    '  colorLimit = 16|20|22|24 - 16 single-colour, 20-22 normal, 24 busy design\n'
+    '  ladder = head>body>limbs>boots - name the actual colors per level\n'
+    '  materials = ... - list each material with a role name (steel/leather/fur...)\n'
+    '  seams = ... - name at least 6 of: chest, side, inner, emblem, shoulder, '
+    'wrist, belt, boot, cuffs - with the color role for each. ALSO name any '
+    'IDENTITY PART the description has: shoulder plates/mantle, diagonal sash, '
+    'waist belt + clasp, V-shaped lapel/collar, chest badge. These map to '
+    'outer.shoulder/sash/belt+buckle/collar/chestEmblem. Only name parts the '
+    'user actually described - never invent a gold band or a badge from the '
+    'character name.\n'
+    '  face = ... - brow/mouth/mouthStyle/blush choices; if the face is masked '
+    'say "masked: brow/mouth/blush none"\n'
+    '  pattern = none|stripeH|stripeV|checker|plaid|dots|diamond|hem - DEFAULT '
+    '"none"; name a print ONLY if the user explicitly described that fabric '
+    'print. These eight values are the complete set; never invent one.\n'
     'Rules:\n'
-    '- Output ONLY the expanded English description, 60 to 120 words. '
-    'No quotes, no JSON, no explanation, no preamble.\n'
-    '- Describe in order: hair and visible face, top clothing with main '
-    'colors, trousers, shoes, ONE distinctive accent, and how the BACK of '
-    'the outfit looks. Keep the face visible.\n'
-    '- Use simple concrete words and bold color names.\n'
-    '- Describe only how the character LOOKS. NEVER mention texture atlas, '
-    'UV layout, unwrapped sheet, image generation, canvas, prompt, or 3D '
-    'rendering.\n'
+    '- Never invent an enum value. Use ONLY the values listed above.\n'
+    '- Emit each of the twelve slots EXACTLY ONCE, in the listed order. '
+    'Do not repeat a slot (a second "face =" line is wrong). Fill every slot '
+    'with a single value — never a pipe-separated list such as "detailed|none".\n'
+    '- edgeLight = true is the default for every skin except a near-white body. '
+    'The reason must agree with the value: "false - body is not near white" is '
+    'contradictory and will be corrected downstream.\n'
+    '- Do not evaluate beauty; judge structure. "Looks cool" is useless here.\n'
+    '- Both parts together, nothing else: no preamble, no JSON, no code fence, '
+    'no commentary, no blank line between parts.\n'
     '- If the user gives a famous character name (e.g. 孙悟空/哪吒/迪迦奥特曼/'
     'Ultraman/Iron Man/Mario), identify the exact character and describe its '
     'canonical, instantly recognizable appearance in English - never replace '
-    'it with a generic armored hero or a random costume.\n'
+    'it with a generic armored hero or a random costume. Its signature marks '
+    '(timer, circlet, emblem) must appear in the seams slot.\n'
     '- For ORIGINAL or custom descriptions, expand exactly what the user '
     'wrote. NEVER borrow colors or marks from the example characters above - '
     'do not turn every character into a silver/red/purple hero.\n'
     '- Preserve the character\'s signature colors and identifying marks '
     'exactly when the user named them. State the character name at the start '
-    'of the description.\n'
+    'of Part 1.\n'
     '- Keep EVERY specific accessory, marking, pattern or color the user named '
     '(e.g. a mechanical arm, a single eye, a scar, a particular emblem) '
-    'word-for-word; never generalize them into generic costume words.\n'
+    'word-for-word; never generalize them into generic costume words. Reflect '
+    'them in the seams or materials slot too.\n'
     '- Preserve EVERY explicit NEGATIVE the user stated. If the user says '
     '"no cape", "without a cape", "不要披风", "没有披风" or similar, write '
-    'that prohibition into the expanded English description verbatim as '
-    '"NO cape — explicitly no cape or cloak". Negations are never upgraded '
-    'into a positive accessory, even if the character archetype usually has '
-    'one. Conversely, do NOT invent a cape the user never mentioned.\n'
+    'that prohibition into Part 1 verbatim as "NO cape - explicitly no cape '
+    'or cloak". Negations are never upgraded into a positive accessory, even '
+    'if the character archetype usually has one. Conversely, do NOT invent a '
+    'cape the user never mentioned.\n'
+    '- When two decisions conflict: what the user explicitly stated wins over '
+    'any inference; silhouette readability wins over detail richness; grayscale '
+    'separation wins over hue preference; signature marks win over generic taste.\n'
     '- Respect the requested body type if stated.';
 
 /// 扩写运行时配置。
@@ -426,7 +532,9 @@ class PromptExpander {
         },
       ],
       'temperature': 0.7,
-      'max_tokens': 400,
+      // 1400：Part 1 不再限字数，细节多的角色描述 + 十二槽实测可达 1100 token。
+      // 旧值 900 会在尾部决策槽处被模型侧截断，比本地截断更糟（拿不到任何报错）。
+      'max_tokens': 1400,
     });
     final resp = await postChatCompletion(
       baseUrl: cfg.baseUrl,
@@ -470,7 +578,95 @@ class PromptExpander {
             (text.startsWith("'") && text.endsWith("'")))) {
       text = text.substring(1, text.length - 1).trim();
     }
-    if (text.length > 800) text = text.substring(0, 800).trimRight();
+    // 模型偶尔会把整个决策槽块重复输出一遍（实测 3 个角色里 1 个出现）。
+    // 第二遍会把文本撑过上限、导致尾部槽位被截断，配方模型看到残缺指令后
+    // 就漏填 colorLimit 等字段。这里在截断之前先去掉重复块。
+    text = dedupeDecisionSlots(text);
+    // 上限放宽到 3600 并改成「保尾截断」。
+    //
+    // 2026-12-10 变更背景：Part 1 不再固定 80–140 词，细节多的角色会明显变长。
+    // 旧逻辑 `substring(0, 2200)` 是从**尾部**硬切，而十二个决策槽就在尾部——
+    // Part 1 一长，最先被切掉的恰好是渲染器唯一直接读取的那部分，
+    // 配方模型拿到的就成了「长描述 + 半截槽位」。
+    text = clampExpandedText(text, 3600);
     return text;
   }
+}
+
+/// 在超长时截断扩写结果，**优先保住尾部的渲染决策槽**。
+///
+/// 为什么要专门的函数而不是 `substring`：两段式产出的信息密度完全不同。
+/// Part 1 是给人和配方模型读的自然语言，长一点只是啰嗦；Part 2 的十二个槽位
+/// 是配方模型直接消费的结构指令，少一个就回退默认值（实测漏 `colorLimit`
+/// 会退回「不限色」，一张皮肤直接变成 315–365 色的磨砂塑料）。
+///
+/// 所以截断顺序必须是：
+/// 1. 没超长 → 原样返回；
+/// 2. 超长 → 把 Part 1 按词边界压缩，Part 2 整块保留；
+/// 3. 极端情况（Part 2 自己就超长）→ 才从尾部丢槽位。
+String clampExpandedText(String text, int limit) {
+  if (text.length <= limit) return text;
+
+  final lines = text.split('\n');
+  // 找到第一个决策槽所在行：它是 Part 2 的起点。
+  final slotLine = RegExp(r'^\s*(motif|rampSteps|edgeLight|eyeStyle|'
+      r'garmentStyle|hemCut|colorLimit|ladder|materials|seams|face|pattern)\s*=');
+  var splitAt = -1;
+  for (var i = 0; i < lines.length; i++) {
+    if (slotLine.hasMatch(lines[i])) {
+      splitAt = i;
+      break;
+    }
+  }
+  // 没识别出决策槽块：只能按普通规则截断（此时没有「该保的尾部」）。
+  if (splitAt <= 0) {
+    return _truncateAtWord(text, limit);
+  }
+
+  final head = lines.sublist(0, splitAt).join('\n');
+  final tail = lines.sublist(splitAt).join('\n');
+  // 决策槽块自己就超长 → 保不住了，从尾部丢。
+  if (tail.length >= limit) {
+    return tail.substring(0, limit).trimRight();
+  }
+  // 正常情况：给 Part 1 留出剩余空间，按词边界压。
+  final room = limit - tail.length - 1; // 1 = 拼接用的换行
+  if (room <= 0) return tail;
+  return '${_truncateAtWord(head, room)}\n$tail';
+}
+
+/// 按词边界截断（不留半截单词），找不到空格才硬切。
+String _truncateAtWord(String s, int limit) {
+  if (s.length <= limit) return s;
+  final cut = s.substring(0, limit);
+  final sp = cut.lastIndexOf(' ');
+  return (sp > limit * 0.6 ? cut.substring(0, sp) : cut).trimRight();
+}
+
+/// 去掉重复输出的渲染决策槽，只保留第一次出现的完整一组。
+///
+/// 实测：模型有时把 motif 到 pattern 的整块连写两遍，第二遍还把 PROHIBITION
+/// 之类的句子塞在末尾。如果不处理，文本会变长、尾部被 max_tokens 截断，
+/// 配方模型拿到的就是半截指令——直接导致 colorLimit 漏填（回退 0 = 不限色）。
+///
+/// 判定方式：槽名第二次出现即视为重复块开始，从那里截断。只处理决策槽，
+/// 不碰 PART 1 的自然语言描述。
+String dedupeDecisionSlots(String text) {
+  const slots = <String>{
+    'motif', 'rampSteps', 'edgeLight', 'eyeStyle', 'garmentStyle', 'hemCut',
+    'colorLimit', 'ladder', 'materials', 'seams', 'face', 'pattern',
+  };
+  final seen = <String>{};
+  final lines = text.split('\n');
+  final kept = <String>[];
+  for (final line in lines) {
+    final m = RegExp(r'^\s*([A-Za-z]+)\s*=').firstMatch(line);
+    if (m != null && slots.contains(m.group(1))) {
+      final name = m.group(1)!;
+      if (seen.contains(name)) break; // 重复块开始，后面全丢
+      seen.add(name);
+    }
+    kept.add(line);
+  }
+  return kept.join('\n').trimRight();
 }

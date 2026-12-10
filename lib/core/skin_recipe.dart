@@ -359,22 +359,43 @@ class RecipeLegs {
 /// palette，'none' 表示这一项不画（保持透明）。
 class RecipeOuter {
   const RecipeOuter({
-    this.hat = 'none',
-    this.hatStyle = 'helmet',
+    this.hat = 'auto',
+    this.hatStyle = 'auto',
     this.hatTrim = 'none',
-    this.jacket = 'none',
-    this.sleeves = 'none',
-    this.pants = 'none',
+    this.jacket = 'auto',
+    this.sleeves = 'auto',
+    this.pants = 'auto',
     this.glasses = 'none',
     this.glassesStyle = 'round',
     this.cuffs = 'none',
-    this.garmentStyle = 'full',
+    this.garmentStyle = 'auto',
     this.hemCut = 'none',
     this.trimOutline = true,
     this.rampSteps = 5,
+    this.recess = 1.9,
+    this.edgeLight = true,
+    this.shoulder = 'none',
+    this.sash = 'none',
+    this.belt = 'none',
+    this.buckle = 'none',
+    this.collar = 'none',
+    this.chestEmblem = 'none',
+    this.cuffStyle = 'band',
+    this.armStyle = 'auto',
+    this.legStyle = 'auto',
   });
 
-  /// 帽子/头发主色；'none' 表示不戴帽子。
+  /// 帽子/头发主色。
+  ///
+  /// - `auto`（默认）：按内层自动补一层头发 —— 只有「提示词里写了没有」才不画。
+  /// - `none`：明确不戴帽子/光头。
+  /// - 其他：调色板键或 `#RRGGBB`。
+  ///
+  /// **为什么默认值从 `none` 改成 `auto`**：配方由模型生成，模型在拿不准时
+  /// 一律填 `none`，于是生成出来的皮肤是「一颗光方块 + 一层贴身色块」。外层
+  /// 壳与内层之间本来有 0.5 格空隙，画满时能读出厚度；空着就完全没有轮廓起伏。
+  /// 改成默认全开后，模型只需要描述「哪里没有」（无袖 / 短裤 / 光头），
+  /// 不用再逐个部位点名「有」。
   final String hat;
 
   /// 造型：helmet（全覆盖）/ hair（顶部+后发+两侧刘海）/ cap（顶+帽檐）/
@@ -384,13 +405,13 @@ class RecipeOuter {
   /// 帽檐/发带/装饰色；'none' 无。
   final String hatTrim;
 
-  /// 夹克（身体外层）色；'none' 无。
+  /// 夹克（身体外层）色；语义同 [hat]（`auto` 默认 / `none` 不画）。
   final String jacket;
 
-  /// 袖子（双臂外层）色；'none' 无。
+  /// 袖子（双臂外层）色；语义同 [hat]。
   final String sleeves;
 
-  /// 裤腿（双腿外层）色；'none' 无。
+  /// 裤腿（双腿外层）色；语义同 [hat]。
   final String pants;
 
   /// 眼镜颜色；'none' 表示不戴眼镜。
@@ -410,6 +431,9 @@ class RecipeOuter {
   ///   中间会透出内层，视觉上就是「一层布料罩在身体上」而不是「身体换了颜色」。
   /// - `open`：正面大面积留空（只留领口、下摆、两侧竖条），透出内层胸口，
   ///   适合「敞怀的外套 / 开襟风衣」。
+  /// - `auto`（默认）：有 `auto` 部位时按 `outline` 画，否则按 `full`。
+  ///   自动补出来的外层与内层同色，若按 `full` 画会整块盖住内层的胸记 /
+  ///   腰带 / 花纹，所以给 `auto` 部位默认走 `outline`。
   final String garmentStyle;
 
   /// 下摆镂空形状，配合 [garmentStyle] 使用。
@@ -432,6 +456,66 @@ class RecipeOuter {
   /// 「高光 / 亮面 / 本色 / 暗面 / 更暗 / 阴影」六档，接近手绘皮肤的层次。
   final int rampSteps;
 
+  /// 外层凹凸强度（结构光照倍数）。
+  ///
+  /// 作用是让外层壳「凸出来」：把每个面按「上亮下暗 + 竖向褶皱」重着色的幅度
+  /// 放大。1.5 左右时同一顶帽子上会同时出现近白高光和近黑阴影，边缘开始有
+  /// 硬转折，读起来是「有厚度的实体」而不是「贴上去的色板」。
+  ///
+  /// **默认 1.9**：四组对照实测（`Output/_outer_variants.html`），1.9 配合
+  /// [edgeLight] 是观感最好的一组 —— 头部邻差 +43%、躯干 +56%。
+  /// 1.0 是历史行为（不放大），只在需要逐像素兼容老皮肤时才用。
+  ///
+  /// 代价：调太高（>2.0）会让窄面（4px 的袖子/裤腿）只剩两档色，褶皱反而
+  /// 消失，整块料变成一条亮一条暗的竖条纹。
+  final double recess;
+
+  /// 是否给外层画一圈 1px 边缘反光（手绘皮肤常见的「描边 + 内高光」）。
+  ///
+  /// 做法：沿外层**实际轮廓**（不是 UV 矩形）的内侧补一道比本体亮一档的
+  /// 1px 线，让布料边缘产生「翻起来」的受光。它和已有的深色描边
+  /// （[trimOutline]）是一对：深色在外、亮色在内，厚度感才成立。
+  ///
+  /// **默认开**：这组对照里它才是质感主力（单独开就有头 +36% / 躯干 +52%），
+  /// 远比单调 [recess] 有效。老配方若需精确复现可显式写 `edgeLight: false`。
+  final bool edgeLight;
+
+  /// —— 局部部件层（v11）——
+  ///
+  /// 旧版外层只有「一块壳 + 挖空 + 打光」，能认出角色的肩甲、斜挎带、腰扣、
+  /// 翻领、胸徽全部缺席——它们此前只在内层 body/arms/legs 上，被外层一盖就
+  /// 看不见。这组字段把辨识度提到外层之上，画在衣物壳之后、脸之前，
+  /// 因此无论 [garmentStyle] 怎么挖，部件都在。全部默认 'none'，
+  /// 老配方一个字段不写，外观完全不变。
+
+  /// 肩甲 / 披肩色：给左右臂顶端各画一块肩部覆盖。色名 / 'none'。
+  final String shoulder;
+
+  /// 斜挎带色：从肩到对侧腰的一条斜带，穿过躯干正面。色名 / 'none'。
+  final String sash;
+
+  /// 腰带色：躯干腰部一圈。色名 / 'none'。
+  final String belt;
+
+  /// 腰扣色：腰带正中的一块亮色扣。色名 / 'none'；需 [belt] 同时有值。
+  final String buckle;
+
+  /// 翻领色：领口左右两片 V 形翻领。色名 / 'none'。
+  final String collar;
+
+  /// 胸徽色：胸口正中的小徽记（比 body.emblem 更靠上层）。色名 / 'none'。
+  final String chestEmblem;
+
+  /// 袖口样式：'band'（一圈实带，旧行为）/ 'frill'（褶边，交替亮暗）。
+  final String cuffStyle;
+
+  /// 手臂外层的造型，独立于躯干的 [garmentStyle]。
+  /// 'auto' = 沿用旧规则（非 full 一律 sleeve）；可显式写 full/outline/open/sleeve。
+  final String armStyle;
+
+  /// 腿外层的造型，语义同 [armStyle]。
+  final String legStyle;
+
   factory RecipeOuter.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
@@ -445,19 +529,34 @@ class RecipeOuter {
     }
 
     return RecipeOuter(
-      hat: s('hat', 'none'),
-      hatStyle: s('hatStyle', 'helmet'),
+      hat: s('hat', 'auto'),
+      hatStyle: s('hatStyle', 'auto'),
       hatTrim: s('hatTrim', 'none'),
-      jacket: s('jacket', 'none'),
-      sleeves: s('sleeves', 'none'),
-      pants: s('pants', 'none'),
+      jacket: s('jacket', 'auto'),
+      sleeves: s('sleeves', 'auto'),
+      pants: s('pants', 'auto'),
       glasses: s('glasses', 'none'),
       glassesStyle: s('glassesStyle', 'round'),
       cuffs: s('cuffs', 'none'),
-      garmentStyle: s('garmentStyle', 'full'),
+      garmentStyle: s('garmentStyle', 'auto'),
       hemCut: s('hemCut', 'none'),
       trimOutline: b('trimOutline', true),
       rampSteps: i('rampSteps', 5, 1, 6),
+      recess: () {
+        final v = d!['recess'];
+        if (v is num) return v.toDouble().clamp(0.5, 3.0);
+        return 1.9;
+      }(),
+      edgeLight: b('edgeLight', true),
+      shoulder: s('shoulder', 'none'),
+      sash: s('sash', 'none'),
+      belt: s('belt', 'none'),
+      buckle: s('buckle', 'none'),
+      collar: s('collar', 'none'),
+      chestEmblem: s('chestEmblem', 'none'),
+      cuffStyle: s('cuffStyle', 'band'),
+      armStyle: s('armStyle', 'auto'),
+      legStyle: s('legStyle', 'auto'),
     );
   }
 
@@ -475,6 +574,17 @@ class RecipeOuter {
         'hemCut': hemCut,
         'trimOutline': trimOutline,
         'rampSteps': rampSteps,
+        'recess': recess,
+        'edgeLight': edgeLight,
+        'shoulder': shoulder,
+        'sash': sash,
+        'belt': belt,
+        'buckle': buckle,
+        'collar': collar,
+        'chestEmblem': chestEmblem,
+        'cuffStyle': cuffStyle,
+        'armStyle': armStyle,
+        'legStyle': legStyle,
       };
 }
 
@@ -571,10 +681,16 @@ class SkinRecipe {
   /// 着色模式。
   ///
   /// - `flat`（默认）：每个材质一个纯色平涂——历史行为，像素输出与旧版一致；
-  /// - `ramp`：每个材质派生 5 阶明暗色阶，按面的朝向导光，并叠加噪声与描边。
+  /// - `ramp`：每个材质派生明暗色阶，按面的朝向导光，并叠加噪声与描边。
   ///
   /// 实测对比：flat 生成的皮肤只有 8–12 种颜色，真实手绘皮肤有 124–672 种，
   /// 这是「层次不够分明」的根因。ramp 模式就是补这块差距。
+  ///
+  /// **默认值保持 flat（2026-12-10 明确）**：146 个生产配方的 `shading` 全部
+  /// 显式写了 `ramp`，所以这个字段已不再表达决策，遂从配方提示词里移除。
+  /// 但生成路径不会因此失去 ramp——`normalizeRenderFields()` 会统一注入。
+  /// 之所以不把默认值改成 ramp：`const SkinRecipe()` 的语义是 flat，大量
+  /// 最小配方与测试以它为基准，改默认值会在渲染层引发大面积静默变化。
   final String shading;
 
   /// 噪声幅度（0..0.2）。仅 `shading: ramp` 时生效，0 表示不加噪声。
@@ -676,6 +792,10 @@ class SkinRecipe {
 }
 
 /// 解析着色模式：只接受 ramp，其余（含缺失）一律走 flat 以兼容旧配方。
+///
+/// 注意：**不要**把它改成「缺失=ramp」。`const SkinRecipe()` 的默认语义是 flat，
+/// 大量测试与最小配方依赖这个基准；改默认值会在渲染层引发大面积断言变化。
+/// 「生成路径必须走 ramp」这件事由 `normalizeRenderFields()` 显式注入，不靠默认值。
 String _parseShading(Object? v) {
   if (v is! String) return 'flat';
   return v.trim().toLowerCase() == 'ramp' ? 'ramp' : 'flat';
@@ -737,7 +857,18 @@ SkinRecipe parseRecipeResponse(String raw) {
   s = s.substring(start, last + 1);
   final decoded = parseJsonLoose(s);
   if (decoded is! Map) throw const FormatException('JSON 顶层不是对象');
-  return SkinRecipe.fromJson(Map<String, dynamic>.from(decoded));
+  final map = Map<String, dynamic>.from(decoded);
+
+  // 实测：模型偶尔把顶层 colorLimit 误塞进 outer 对象里。
+  // 解析器只读顶层，限色就静默失效（色数从 30 多膨胀到 300 多，质感变磨砂塑料）。
+  // 必须在 fromJson 之前提上来——一旦 fromJson 跑完，这个信息就丢了。
+  final misplacedOuter = map['outer'];
+  if (misplacedOuter is Map && misplacedOuter.containsKey('colorLimit')) {
+    final v = misplacedOuter.remove('colorLimit');
+    final top = map['colorLimit'];
+    if (top == null || top == 0 || top == '0') map['colorLimit'] = v;
+  }
+  return SkinRecipe.fromJson(map);
 }
 
 /// 宽松 JSON 解析：先标准解析，失败则去掉尾随逗号再试（模型常见小毛病）。

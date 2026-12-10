@@ -128,14 +128,14 @@ void main() {
     // 硅基流动：只有硅基自家 4 款，没有别家模型。
     final sf = expandModelOptionsForUi('siliconflow').map((o) => o.model).toSet();
     expect(sf, contains('zai-org/GLM-5.3'));
-    expect(sf, contains('deepseek-ai/DeepSeek-V4-Flash'));
+    expect(sf, contains('deepseek-ai/DeepSeek-V4.1-Flash'));
     expect(sf, isNot(contains('deepseek-flash')), reason: '官方 deepseek-flash 属于 DeepSeek 家，不该出现在硅基下拉');
     expect(sf, isNot(contains('glm-5.3-flash')), reason: '官方 glm-5.3-flash 属于智谱家，不该出现在硅基下拉');
     expect(sf, isNot(contains('qwen3.8-flash')));
     expect(sf, isNot(contains('gpt-6.1-sol')));
-    // 硅基自家最便宜的是 DeepSeek V4 Flash（价 12）。
+    // 硅基自家最便宜的是 DeepSeek V4.1 Flash（价 12）。
     expect(expandModelOptionsForUi('siliconflow').first.model,
-        'deepseek-ai/DeepSeek-V4-Flash');
+        'deepseek-ai/DeepSeek-V4.1-Flash');
 
     // DeepSeek 官方：四款自家模型，⭐ 首选在其中。
     final ds = expandModelOptionsForUi('deepseek');
@@ -157,8 +157,32 @@ void main() {
     expect(zp.first.valuePick, isTrue);
     expect(zp.map((o) => o.model), isNot(contains('deepseek-flash')));
 
-    // 两款性价比首选分别落在各自的供应商下拉里。
-    expect(kValuePickModels.toSet(), {'deepseek-flash', 'glm-5.3-flash'});
+    // 三款性价比首选分别落在各自的供应商下拉里。
+    expect(
+      kValuePickModels.toSet(),
+      {
+        'deepseek-flash',
+        'glm-5.3-flash',
+        'deepseek-ai/DeepSeek-V4.1-Flash',
+      },
+    );
+    // 硅基在售 V4.1 Flash 必须出现在硅基下拉，且带 ⭐ 标记。
+    final sfOpts = expandModelOptionsForUi('siliconflow');
+    expect(
+      sfOpts.map((o) => o.model),
+      contains('deepseek-ai/DeepSeek-V4.1-Flash'),
+    );
+    expect(
+      sfOpts
+          .firstWhere((o) => o.model == 'deepseek-ai/DeepSeek-V4.1-Flash')
+          .valuePick,
+      isTrue,
+    );
+    // 旧版 V4 Flash ID 已下架，不应再出现在下拉里误导用户。
+    expect(
+      sfOpts.map((o) => o.model),
+      isNot(contains('deepseek-ai/DeepSeek-V4-Flash')),
+    );
 
     // 本轮新增的模型都归属正确供应商，且没有改变各家默认推荐/排序第一项。
     final added = <String, String>{
@@ -183,7 +207,7 @@ void main() {
     }
     expect(defaultExpandModelFor('siliconflow'), 'zai-org/GLM-5.3');
     expect(expandModelOptionsForUi('siliconflow').first.model,
-        'deepseek-ai/DeepSeek-V4-Flash');
+        'deepseek-ai/DeepSeek-V4.1-Flash');
     expect(expandModelOptionsForUi('deepseek').first.model, 'deepseek-flash');
     expect(expandModelOptionsForUi('zhipu').first.model, 'glm-5.3-flash');
   });
@@ -262,10 +286,15 @@ void main() {
       final msgs = body['messages'] as List;
       expect((msgs.first as Map)['role'], 'system');
       expect((msgs.last as Map)['content'], contains('slim (Alex) model'));
-      expect(
-        (msgs.first as Map)['content'],
-        contains('NEVER mention texture atlas'),
-      );
+      // v2 起扩写要同时产出渲染决策槽，不再禁止提及结构术语——
+      // 旧版那句「NEVER mention texture atlas」正是让模型无从选择
+      // detailed 眼睛 / garmentStyle 等字段的原因。
+      final sys = (msgs.first as Map)['content'] as String;
+      expect(sys, contains('RENDER DECISIONS'));
+      expect(sys, contains('eyeStyle = detailed'));
+      expect(sys, contains('garmentStyle = auto|panel|full|outline|open|sleeve'));
+      expect(sys, contains('colorLimit = 16|20|22|24'));
+      expect(sys, isNot(contains('NEVER mention texture atlas')));
     });
   });
 
@@ -286,5 +315,128 @@ void main() {
       ),
       throwsA(isA<PromptExpandException>()),
     );
+  });
+
+  test('重复输出的决策槽只保留第一组，避免尾部被截断', () {
+    // 真实 API 实测：3 个角色里 1 个把 12 槽整块连写两遍，
+    // 第二遍把文本撑长、colorLimit 之后的槽位被截断。
+    const first = 'PART 1 - APPERANCE: Red hair, dark red tunic.\n\n'
+        'PART 2 - RENDER DECISIONS:\n'
+        'motif = knight - silhouette\n'
+        'rampSteps = 6 - cloth\n'
+        'edgeLight = false - body is not near white\n'
+        'eyeStyle = detailed - visible face\n'
+        'garmentStyle = full - tight suit\n'
+        'hemCut = split - long coat vent\n'
+        'colorLimit = 22 - normal\n'
+        'ladder = red>black>brown>gold\n'
+        'materials = cloth, leather, metal\n'
+        'seams = chest:gold, side:gold\n'
+        'face = brow:high, mouth:smile\n'
+        'pattern = none - no print';
+    final duplicated = '$first\n'
+        'motif = knight - silhouette\n'
+        'rampSteps = 6 - cloth\n'
+        'colorLimit = 22 - normal\n';
+
+    final cleaned = dedupeDecisionSlots(duplicated);
+    expect(cleaned, first);
+    expect(cleaned.split('\n').where((l) => l.startsWith('motif')).length, 1);
+    expect(cleaned, contains('colorLimit = 22'));
+
+    // 没有重复时要原样返回，不能误伤。
+    expect(dedupeDecisionSlots(first), first);
+    // 纯自然语言描述（旧格式）也不受影响。
+    const prose = 'Sun Wukong, golden monkey king, red cape.';
+    expect(dedupeDecisionSlots(prose), prose);
+  });
+
+  group('设置页预设 → 皮肤生成模型映射与强度提示', () {
+    test('预设 id 映射到扩写表 provider，命名差异集中处理', () {
+      expect(expandProviderForPreset('glm'), 'zhipu');
+      expect(expandProviderForPreset('qwen'), 'dashscope');
+      expect(expandProviderForPreset('deepseek'), 'deepseek');
+      expect(expandProviderForPreset('siliconflow'), 'siliconflow');
+      expect(expandProviderForPreset('openai'), 'openai');
+      // 没有扩写选项的供应商原样返回，由兜底选项接住，不崩。
+      expect(expandProviderForPreset('kimi'), 'kimi');
+    });
+
+    test('弱模型判为 weak，强模型判为 strong', () {
+      expect(strengthOfExpandModel('Qwen/Qwen2.5-7B-Instruct'),
+          ExpandStrength.weak);
+      expect(strengthOfExpandModel('glm-4-flash'), ExpandStrength.weak);
+      expect(strengthOfExpandModel('deepseek-ai/DeepSeek-V4.1-Flash'),
+          ExpandStrength.strong);
+      expect(strengthOfExpandModel('deepseek-flash'), ExpandStrength.strong);
+      expect(strengthOfExpandModel('zai-org/GLM-5.3'), ExpandStrength.strong);
+    });
+
+    test('强度提示文案对弱模型明确建议换强模型', () {
+      expect(expandStrengthHint(ExpandStrength.weak), contains('强模型'));
+      expect(expandStrengthHint(ExpandStrength.strong), contains('配色更稳'));
+    });
+
+    test('各供应商的默认推荐项都判为强模型，不落入未分类', () {
+      for (final provider in kExpandModelOptions.keys) {
+        final recommended = defaultExpandModelFor(provider);
+        expect(strengthOfExpandModel(recommended), ExpandStrength.strong,
+            reason: '$provider 推荐项 $recommended 应是强模型');
+      }
+    });
+  });
+
+  group('clampExpandedText 保尾截断', () {
+    const slots = 'motif = a hooded silhouette - carried by hat\n'
+        'rampSteps = 6 - cloth\n'
+        'edgeLight = true - not near white\n'
+        'eyeStyle = detailed - visible face\n'
+        'garmentStyle = panel - solid garment\n'
+        'hemCut = none - clean hem\n'
+        'colorLimit = 22 - normal\n'
+        'ladder = head>body>limbs>boots - as planned\n'
+        'materials = steel, leather - two materials\n'
+        'seams = chest, side, belt, boot, wrist, shoulder - six filled\n'
+        'face = brow/mouth drawn - visible\n'
+        'pattern = none - no print named';
+
+    test('未超长时原样返回', () {
+      const t = 'short appearance\n$slots';
+      expect(clampExpandedText(t, 3600), t);
+    });
+
+    test('超长时保住全部十二槽，只压 Part 1', () {
+      final head = List.filled(400, 'word').join(' ');
+      final t = '$head\n$slots';
+      expect(t.length, greaterThan(2200));
+      final out = clampExpandedText(t, 2200);
+      expect(out.length, lessThanOrEqualTo(2200));
+      // 十二个槽位一个都不能少 —— 这是本函数的唯一目的
+      for (final k in [
+        'motif =', 'rampSteps =', 'edgeLight =', 'eyeStyle =',
+        'garmentStyle =', 'hemCut =', 'colorLimit =', 'ladder =',
+        'materials =', 'seams =', 'face =', 'pattern =',
+      ]) {
+        expect(out.contains(k), isTrue, reason: '缺少槽位 $k');
+      }
+      // Part 1 被压短了
+      expect(out.length, lessThan(t.length));
+    });
+
+    test('槽位块自身超长时才丢尾部', () {
+      final t = slots;
+      final out = clampExpandedText(t, 100);
+      expect(out.length, lessThanOrEqualTo(100));
+      expect(out.startsWith('motif ='), isTrue);
+    });
+
+    test('识别不出槽位块时按词边界截断，不留半截单词', () {
+      final t = List.filled(200, 'lorem').join(' ');
+      final out = clampExpandedText(t, 50);
+      expect(out.length, lessThanOrEqualTo(50));
+      // 每个词都必须是完整的 'lorem'，不能出现 'lor' / 'lore' 这类残词。
+      expect(out.trim().split(RegExp(r'\s+')).every((w) => w == 'lorem'), isTrue,
+          reason: '截断后出现了半个单词：${out.trim().split(RegExp(r'\s+')).last}');
+    });
   });
 }
