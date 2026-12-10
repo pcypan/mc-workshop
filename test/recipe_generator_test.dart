@@ -345,7 +345,9 @@ void main() {
     expect(kRecipeGenSystem, contains('(11) edgeLight'));
     // 精简版必须给默认值指导，弱模型照抄 schema 示例即可。
     expect(kRecipeGenSystemLite, contains('RENDER QUALITY'));
-    expect(kRecipeGenSystemLite, contains('16 for single-colour'));
+    expect(kRecipeGenSystemLite, contains('16 for a single-colour character'));
+    // colorLimit 区间只有一处定义：12–24，与扩写槽对齐。
+    expect(kRecipeGenSystemLite, contains('inside 12-24'));
   });
 
   test('v9 提示词给出调色板蓝图、接缝清单与输出前自检', () {

@@ -293,7 +293,10 @@ void main() {
       expect(sys, contains('RENDER DECISIONS'));
       expect(sys, contains('eyeStyle = detailed'));
       expect(sys, contains('garmentStyle = auto|panel|full|outline|open|sleeve'));
-      expect(sys, contains('colorLimit = 16|20|22|24'));
+      expect(sys, contains('colorLimit = 12-24'));
+      // 区间须与实测取值一致：208 个配方实取 12–22，旧枚举 16|20|22|24
+      // 与配方侧「4–24」自相矛盾，模型才自己跑去写 12/14/15/17/18。
+      expect(sys, isNot(contains('colorLimit = 16|20|22|24')));
       expect(sys, isNot(contains('NEVER mention texture atlas')));
     });
   });
