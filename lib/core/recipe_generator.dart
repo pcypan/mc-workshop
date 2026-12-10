@@ -1601,6 +1601,8 @@ Future<SkinRecipe> generateRecipe(
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
   RawRecipeObserver? onRawRecipe,
+  /// 采样温度。生产链路不要传，保持 0.3（见 [generateRecipeFromEngine] 同名参数）。
+  double temperature = 0.3,
 }) {
   final chatCfg = recipeChatConfig(cfg, model);
   if (!chatCfg.configured) {
@@ -1613,6 +1615,7 @@ Future<SkinRecipe> generateRecipe(
     client: client,
     timeout: timeout,
     onRawRecipe: onRawRecipe,
+    temperature: temperature,
   );
 }
 
@@ -1631,6 +1634,11 @@ Future<SkinRecipe> generateRecipeFromEngine(
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
   RawRecipeObserver? onRawRecipe,
+  /// 采样温度。生产链路不要传，保持 0.3。
+  ///
+  /// 做成参数是为了 A/B 实测时能固定输出（见 `expand()` 同名参数注释）：
+  /// 写死 0.3 时同一份样本两次生成会有 7–8 个字段同时不同，改动无法归因。
+  double temperature = 0.3,
 }) {
   final chatCfg =
       recipeChatConfigFromEngine(engine, modelOverride: modelOverride);
@@ -1646,6 +1654,7 @@ Future<SkinRecipe> generateRecipeFromEngine(
     client: client,
     timeout: timeout,
     onRawRecipe: onRawRecipe,
+    temperature: temperature,
   );
 }
 
@@ -1657,6 +1666,7 @@ Future<SkinRecipe> _generateRecipeWithChat(
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
   RawRecipeObserver? onRawRecipe,
+  double temperature = 0.3,
 }) async {
   final t = character.trim();
   if (t.isEmpty) throw const RecipeGenException('角色描述为空。');
@@ -1681,7 +1691,7 @@ Future<SkinRecipe> _generateRecipeWithChat(
       },
     ],
     // 低温度让配色/结构稳定，避免旗舰模型自由发挥破坏 JSON。
-    'temperature': 0.3,
+    'temperature': temperature,
     'max_tokens': 1200,
   });
   final ownsClient = client == null;

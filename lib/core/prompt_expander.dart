@@ -370,28 +370,48 @@ const String kPromptExpandSystem =
     'glasses, mechanical parts. Never compress this part to make room for '
     'Part 2. Never invent a cape: if cape/cloak is not written '
     'by the user, say "NO cape".\n'
-    'PART 2 - RENDER DECISIONS (twelve fixed slots, one per line, format '
+    'PART 2 - RENDER DECISIONS (fifteen fixed slots, one per line, format '
     '"key = value - one short reason"). These are NOT prose; they are structural '
     'choices the renderer reads directly. Fill EVERY slot:\n'
     '  motif = ... - what the 32x32 silhouette reads as, and which fields carry it\n'
     '  rampSteps = 4|5|6 - 6 for cloth/fur/leather, 4 for metal/glass, 5 mixed\n'
-    '  edgeLight = true|false - the 1px inner rim light on the outer garment. '
-    'Set false ONLY when the body material is near-white (luminance 0.80+): on '
-    'a white/ivory/pale-silver body the rim light sits on top of an already '
-    'bright surface and reads as a harsh white frame instead of fabric with '
-    'thickness. For every other body colour keep true - it is the single '
-    'biggest contributor to perceived depth.\n'
+    '  edgeLight = true|false - a 1px rim light inside the outer garment edge, '
+    'reading as folded fabric catching light. This is a DECISION, not a default: '
+    'set true when the outer layer is thick cloth, leather or fur whose edge '
+    'would visibly fold and catch light; set false when the outer layer is flat '
+    'painted fabric with no thickness (tight suit, tank top), metal plate '
+    '(already has specular bands), or a near-white body (luminance 0.80+) where '
+    'the rim would read as a harsh white frame. Most real player skins shade the '
+    'outer edge darker (a trim outline) rather than brighter, so do not turn '
+    'this on out of habit - only when the garment really has folded thickness.\n'
     '  eyeStyle = detailed|narrow|visor|oval - detailed for any visible face '
     '(four-row structured eye with glint); narrow for cold/stern; visor when '
     'the face is fully covered by helmet/mask/goggles\n'
-    '  garmentStyle = auto|panel|full|outline|open|sleeve - auto/panel=a solid '
-    'cloth garment (the default; what most real skins are: the outer layer IS '
-    'the clothes, not a rim around the body); full=tight suit/whole plate; '
-    'outline=vest/tabard (middle shows inner - only when the inner body already '
-    'has a chest emblem); open=open-front coat; sleeve=jacket tube worn OVER. '
-    'If the character wears a T-shirt, shorts or rolled sleeves, say so in the '
-    'seams line ("short sleeves, bare forearms") so the recipe can set '
-    'armStyle/legStyle = short\n'
+    '  headwear = hair|cap|hood|helmet - what sits on the head, which decides '
+    'the entire top silhouette. hair=exposed hair only (the default when nobody '
+    'described headgear); cap=baseball/bucket cap with a brim line; hood=cloth '
+    'hood that leaves an alpha hole around the face; helmet=enclosed metal/armor '
+    'shell. Never leave this blank: pick the one the description actually '
+    'implies, and write it through to outer.hatStyle.\n'
+    '  garmentStyle = auto|panel|full|outline|open|sleeve - auto/panel=solid '
+    'cloth garment (default; the outer layer IS the clothes); full=tight '
+    'suit/plate; outline=vest/tabard showing inner (only with a chest emblem); '
+    'open=open-front coat; sleeve=jacket worn OVER.\n'
+    '  limbStyle = auto|short|full|sleeve - what covers the ARMS and LEGS. This '
+    'is the ONLY slot that can say "bare forearms": the limb default is a solid '
+    '4px sleeve with no inner layer showing, which is only right when nobody '
+    'described the sleeve or trouser length. full=solid long sleeve + trouser. '
+    'sleeve=long sleeve that shows a 1px inner edge at the sides. short=short '
+    'sleeve + shorts, forearms and knees bare. If the description mentions a '
+    'T-shirt, shorts, rolled or bare sleeves, a tank top or swimwear, you MUST '
+    'set short instead of auto. Read this slot as a decision, and write it '
+    'through to BOTH outer.armStyle and outer.legStyle.\n'
+    '  cuffStyle = none|band|frill - the 2px ring at the end of each sleeve. '
+    'none=no distinct cuff (bare or continuous fabric); band=a solid colour '
+    'band (default when the description names a contrasting cuff); frill='
+    'alternating light/dark ruffle, for decorative or historical sleeves. Only '
+    'meaningful when limbStyle is not short. Write it through to '
+    'outer.cuffStyle.\n'
     '  hemCut = none|ragged|split|asym - ragged=tattered/hide/fur hem; '
     'split=long coat back vent; asym=draped diagonal\n'
     '  colorLimit = 12-24 - a global cap on distinct colours; the single '
@@ -435,15 +455,14 @@ const String kPromptExpandSystem =
     'eyes=same. Do not invent a pointed chin or a vertical pupil for a '
     'character nobody described that way.\n'
     '  pattern = none|stripeH|stripeV|checker|plaid|dots|diamond|hem - DEFAULT '
-    '"none"; name a print ONLY if the user explicitly described that fabric '
-    'print. These eight values are the complete set; never invent one.\n'
+    '"none"; use a print ONLY if the fabric print was explicitly described. '
+    'These eight are the complete set; never invent one.\n'
     'Rules:\n'
     '- Never invent an enum value. Use ONLY the values listed above.\n'
-    '- Emit each of the twelve slots EXACTLY ONCE, in the listed order. '
+    '- Emit each of the fifteen slots EXACTLY ONCE, in the listed order. '
     'Do not repeat a slot (a second "face =" line is wrong). Fill every slot '
     'with a single value — never a pipe-separated list such as "detailed|none".\n'
-    '- edgeLight = true is the default for every skin except a near-white body. '
-    'The reason must agree with the value: "false - body is not near white" is '
+    '- The reason must agree with the value: "false - body is not near white" is '
     'contradictory and will be corrected downstream.\n'
     '- Do not evaluate beauty; judge structure. "Looks cool" is useless here.\n'
     '- Both parts together, nothing else: no preamble, no JSON, no code fence, '
@@ -545,6 +564,13 @@ class PromptExpander {
     String input, {
     bool slim = false,
     String? systemPrompt,
+    /// 采样温度。生产链路不要传，保持 0.7。
+    ///
+    /// **为什么做成参数（2026-12-11）**：A/B 实测措辞时发现，`temperature`
+    /// 写死 0.7 会让同一份样本每次输出的配方有 7–8 个字段同时不同
+    /// （`rampSteps`/`jacket`/`cuffStyle`/`belt`…），于是单次 A/B 对比
+    /// **无法把改动归因到被测字段上**。传 0 可以固定输出，让对照变干净。
+    double temperature = 0.7,
   }) async {
     if (!cfg.configured) {
       throw const PromptExpandException('扩写服务未配置：请先在皮肤生成器里填写图像 API Key。');
@@ -564,7 +590,7 @@ class PromptExpander {
               '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}',
         },
       ],
-      'temperature': 0.7,
+      'temperature': temperature,
       // 1400：Part 1 不再限字数，细节多的角色描述 + 十二槽实测可达 1100 token。
       // 旧值 900 会在尾部决策槽处被模型侧截断，比本地截断更糟（拿不到任何报错）。
       'max_tokens': 1400,
@@ -621,7 +647,14 @@ class PromptExpander {
     // 旧逻辑 `substring(0, 2200)` 是从**尾部**硬切，而十二个决策槽就在尾部——
     // Part 1 一长，最先被切掉的恰好是渲染器唯一直接读取的那部分，
     // 配方模型拿到的就成了「长描述 + 半截槽位」。
-    text = clampExpandedText(text, 3600);
+    //
+    // 4000 的来源：3600 曾约等于「十二槽实测峰值 1100 token」，而槽块本身
+    // 常年占掉 3200+ 字符，Part 1 只剩 375 的余量——描述被压得极薄，恰好
+    // 和「让皮肤更有特点」的目标相反。所以这一轮先压缩了 edgeLight /
+    // garmentStyle / pattern 三个槽的重复说理（省下约 700 字符），再把上限
+    // 提到 4000，让 Part 1 的余量从 375 恢复到约 1100。
+    // 注意 4000 字符 ≈ 1220 token，仍在 max_tokens 1400 以内。
+    text = clampExpandedText(text, 4000);
     return text;
   }
 }
@@ -642,8 +675,9 @@ String clampExpandedText(String text, int limit) {
 
   final lines = text.split('\n');
   // 找到第一个决策槽所在行：它是 Part 2 的起点。
-  final slotLine = RegExp(r'^\s*(motif|rampSteps|edgeLight|eyeStyle|'
-      r'garmentStyle|hemCut|colorLimit|ladder|materials|seams|face|pattern)\s*=');
+  final slotLine = RegExp(r'^\s*(motif|rampSteps|edgeLight|eyeStyle|headwear|'
+      r'garmentStyle|limbStyle|cuffStyle|hemCut|colorLimit|ladder|materials|'
+      r'seams|face|pattern)\s*=');
   var splitAt = -1;
   for (var i = 0; i < lines.length; i++) {
     if (slotLine.hasMatch(lines[i])) {
@@ -686,8 +720,9 @@ String _truncateAtWord(String s, int limit) {
 /// 不碰 PART 1 的自然语言描述。
 String dedupeDecisionSlots(String text) {
   const slots = <String>{
-    'motif', 'rampSteps', 'edgeLight', 'eyeStyle', 'garmentStyle', 'hemCut',
-    'colorLimit', 'ladder', 'materials', 'seams', 'face', 'pattern',
+    'motif', 'rampSteps', 'edgeLight', 'eyeStyle', 'headwear', 'garmentStyle',
+    'limbStyle', 'cuffStyle', 'hemCut', 'colorLimit', 'ladder', 'materials',
+    'seams', 'face', 'pattern',
   };
   final seen = <String>{};
   final lines = text.split('\n');
