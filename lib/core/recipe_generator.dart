@@ -39,7 +39,9 @@ const String kRecipeGenSystem =
     '"eyeStyle":"detailed|oval|narrow|visor|none","eye":"eye","jaw":"dark",'
     '"brow":"dark|none","mouth":"dark|none",'
     '"mouthStyle":"line|smile|grim|grin|fang","blush":"none",'
-    '"nose":"dark|none","scar":"none","beard":"none"},\n'
+    '"nose":"dark|none","scar":"none","beard":"none",'
+    '"faceAccent":"none","jawStyle":"plain","eyeShape":"auto",'
+    '"pupilStyle":"auto","eyeColorL":"none","eyeColorR":"none"},\n'
     '  "body": {"chest":"accent|none","side":"accent2",'
     '"inner":"accent|none","emblem":"glow|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
@@ -251,6 +253,34 @@ const String kRecipeGenSystem =
     '"none" because they would be covered; any VISIBLE face must have '
     'brow AND mouth set. Never write a raw hex in a face field when the '
     'same shade already exists as a palette key.\n'
+    '- FACE STRUCTURE (v12, the four fields that stop two faces looking alike). '
+    'These are OPTIONAL and all default to the off state, so only set them when '
+    'the description actually implies them:\n'
+    '  * jawStyle = plain|round|jawline|chin. plain is the flat chin block and '
+    'is the default. round = soft young/feminine lower face. jawline = hard '
+    'square jaw for soldiers, mecha and heavy armour. chin = pointed lower face '
+    'for elves and sharp villains. It only reshapes the SAME jaw colour, so it '
+    'costs no extra colour slots.\n'
+    '  * eyeShape = auto|almond|round|sharp|wide|half. auto is the default '
+    'detailed eye. almond adds a double-eyelid line. round = big round youthful '
+    'eye. sharp = upturned fierce eye (fox, killer, arrogant noble). wide = '
+    'vertically enlarged eye. half = half-closed eye (lazy, cold, bored). Only '
+    'applies when eyeStyle="detailed".\n'
+    '  * pupilStyle = auto|vertical|round|none|slit. Only applies when '
+    'eyeStyle="detailed". vertical = beast/dragon vertical slit iris — the '
+    'strongest single non-human signal, use it for dragons, beasts, demon '
+    'kin. none = solid glowing eye with no pupil (constructs, undead, gods). '
+    'slit = narrow off-centre pupil.\n'
+    '  * eyeColorL / eyeColorR = heterochromia. Fill BOTH with different '
+    'palette colours or leave BOTH "none" — a single one is invalid and gets '
+    'dropped downstream. Only use when the description names two different '
+    'eye colours. Remember L/R are the character\'s own left and right.\n'
+    '  * faceAccent = a palette colour that draws a 2px cheekbone/brow-ridge '
+    'mark on row 9 next to the forehead gem. Use a light or glow colour on '
+    'faces that need cheekbone structure, otherwise "none".\n'
+    '  Never invent a pointed chin, a vertical pupil or odd eyes for a '
+    'character the user did not describe that way. Clothes-only descriptions '
+    'keep jawStyle=plain / eyeShape=auto / pupilStyle=auto.\n'
     '- PATTERN IS OPTIONAL AND DEFAULTS TO "none". Add a pattern ONLY when '
     'the user explicitly described a fabric print or the named character has '
     'a signature one — otherwise leave ALL THREE body/arms/legs patterns as '
@@ -952,6 +982,14 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
       const ['center', 'horns', 'stripe', 'none'], 'none');
   head['mouthStyle'] = pick(head['mouthStyle'] as String? ?? '',
       const ['line', 'smile', 'grim', 'grin', 'fang'], 'line');
+  // v12 面部特征：A 组填空白行、B 组眼型结构化。
+  // 全部回退到「不生效」值（plain / auto / none），所以旧配方解析进来外观不变。
+  head['jawStyle'] = pick(head['jawStyle'] as String? ?? '',
+      const ['plain', 'round', 'jawline', 'chin'], 'plain');
+  head['eyeShape'] = pick(head['eyeShape'] as String? ?? '',
+      const ['auto', 'almond', 'round', 'sharp', 'wide', 'half'], 'auto');
+  head['pupilStyle'] = pick(head['pupilStyle'] as String? ?? '',
+      const ['auto', 'vertical', 'round', 'none', 'slit'], 'auto');
 
   const patterns = ['none', 'stripeH', 'stripeV', 'checker', 'plaid', 'dots', 'diamond', 'hem'];
   for (final part in ['body', 'arms', 'legs']) {
@@ -990,6 +1028,10 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
     'hem', 'center', 'horns', 'stripe', 'line', 'smile', 'grim', 'grin',
     'fang', 'hair', 'cap', 'hood', 'helmet', 'round', 'square', 'plain',
     'border', 'emblem', 'ramp',
+    // v12 新增枚举：不列进来，validColorName 会把 'vertical'/'almond' 这类词
+    // 当成合法色名放行，污染 outer 的部件色（那一步只做正则 + 黑名单）。
+    'jawline', 'chin', 'almond', 'wide', 'half', 'sharp', 'vertical',
+    'pupil', 'slit',
   };
   final partColor = RegExp(r'^#?[0-9A-Fa-f]{3,8}$|^[A-Za-z][A-Za-z0-9_]*$');
   bool validColorName(Object? v) {
@@ -1324,6 +1366,36 @@ SkinRecipe normalizeRenderFields(SkinRecipe r) {
   // trimOutline 恒为 true：外层描一圈深色轮廓，是「像成品」的关键之一。
   final outer = json['outer'] as Map<String, dynamic>;
   outer['trimOutline'] = true;
+
+  // v12 异色瞳：只给一只眼等于配置不全，两只都清空回退到 eye。
+  //
+  // 半残的异色瞳在游戏里读作「一只眼睛坏了」，比不画异色更糟。而模型很爱
+  // 只填一个槽（因为描述里常说「左眼泛着金光」），所以这里必须强制成对。
+  final head = json['head'] as Map<String, dynamic>;
+  String pickHead(String k, String def) {
+    final v = head[k];
+    return (v is String && v.isNotEmpty) ? v : def;
+  }
+
+  final hl = pickHead('eyeColorL', 'none');
+  final hr = pickHead('eyeColorR', 'none');
+  if (hl == 'none' || hr == 'none') {
+    head['eyeColorL'] = 'none';
+    head['eyeColorR'] = 'none';
+  }
+  // 眼睛本身是 none（eyeStyle=none，没有眼睛可画）时，异色瞳无从谈起。
+  if (pickHead('eyeStyle', 'detailed') == 'none') {
+    head['eyeColorL'] = 'none';
+    head['eyeColorR'] = 'none';
+    head['pupilStyle'] = 'auto';
+    head['eyeShape'] = 'auto';
+  }
+  // 面罩（visor）是整条横带，没有"左右眼"概念，异色瞳与瞳孔样式一律失效。
+  if (pickHead('eyeStyle', 'detailed') == 'visor') {
+    head['eyeColorL'] = 'none';
+    head['eyeColorR'] = 'none';
+    head['pupilStyle'] = 'auto';
+  }
 
   // 花纹色：按与底色的区分度自动挑，只处理已启用纹样的部位。
   for (final part in ['body', 'arms', 'legs']) {

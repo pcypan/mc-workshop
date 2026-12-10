@@ -9,6 +9,7 @@ library;
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/recipe_generator.dart';
 import 'package:mc_localizer_flutter/core/skin_recipe.dart';
 import 'package:mc_localizer_flutter/launcher/pixel_skin_painter.dart';
 
@@ -281,6 +282,122 @@ void main() {
       expect(fang.hex(12, 15), '#E8BD93'); // 只有单颗獠牙
     });
 
+    test('v12 面部特征：默认值零变化，非默认值必须真实生效', () async {
+      // 这批字段最大的风险是「接上了但被后续绘制静默覆盖」——实测确实发生过：
+      // 描边后的 `_repaintDetailedEyesAfterStroke` 会用单色重画一遍眼睛，
+      // 把 eyeShape / pupilStyle / 异色瞳全部抹掉，而单元测试若只看
+      // 「字段被解析出来」是发现不了的。所以这里逐项比对像素。
+      String detailed(String extra) => '''
+{
+  "palette": {"base":"#7A8CA8","dark":"#3A4354","light":"#C9D4E2",
+              "accent":"#E0B45C","accent2":"#5C87C0","eye":"#3FA9D8",
+              "glow":"#F5E27A","trim":"#232833","skin":"#E8BC96"},
+  "head": {"base":"skin","crest":"none","foreheadGem":"none",
+           "eyeStyle":"detailed","eye":"eye","jaw":"#C99A76",
+           "brow":"trim","mouth":"trim","mouthStyle":"line"$extra}
+}
+''';
+
+      Future<_Skin> build(String extra) async {
+        final r = normalizeRenderFields(
+          ensurePatternFromDescription(
+            normalizeEnumFields(
+              ensureInnerDetail(parseRecipeResponse(detailed(extra))),
+            ),
+            '',
+          ),
+        );
+        return _Skin.paint(r);
+      }
+
+      int diff(_Skin a, _Skin b) {
+        var n = 0;
+        for (var y = 8; y < 16; y++) {
+          for (var x = 8; x < 16; x++) {
+            if (a.argb(x, y) != b.argb(x, y)) n++;
+          }
+        }
+        return n;
+      }
+
+      final base = await build('');
+
+      // auto / plain / none 显式写出时，必须与完全不写等价。
+      final explicitOff = await build(',"jawStyle":"plain","eyeShape":"auto",'
+          '"pupilStyle":"auto","eyeColorL":"none","eyeColorR":"none",'
+          '"faceAccent":"none"');
+      expect(diff(base, explicitOff), 0, reason: '默认值显式写出不该改变像素');
+
+      // 每一项都必须真实改变正面脸。
+      final cases = <String, String>{
+        'faceAccent': ',"faceAccent":"glow"',
+        'jawRound': ',"jawStyle":"round"',
+        'jawChin': ',"jawStyle":"chin"',
+        'eyeAlmond': ',"eyeShape":"almond"',
+        'eyeHalf': ',"eyeShape":"half"',
+        'eyeRound': ',"eyeShape":"round"',
+        'pupilVertical': ',"pupilStyle":"vertical"',
+        'pupilNone': ',"pupilStyle":"none"',
+        'hetero': ',"eyeColorL":"glow","eyeColorR":"accent"',
+      };
+      for (final e in cases.entries) {
+        final s = await build(e.value);
+        expect(diff(base, s), greaterThan(0),
+            reason: '${e.key} 没有改变任何正面脸像素（被后续绘制覆盖了）');
+      }
+
+      // 落位检查：jawStyle 只能动 14–15 行，faceAccent 只能动第 9 行。
+      final jaw = await build(',"jawStyle":"chin"');
+      for (var y = 8; y < 14; y++) {
+        for (var x = 8; x < 16; x++) {
+          expect(jaw.argb(x, y), base.argb(x, y),
+              reason: 'jawStyle 改到了 $x,$y（不该动眼睛区）');
+        }
+      }
+      final accent = await build(',"faceAccent":"glow"');
+      expect(accent.hex(9, 9), isNot(base.hex(9, 9)));
+      expect(accent.hex(13, 9), isNot(base.hex(13, 9)));
+      // 中间 2px 始终留给额头水晶。
+      expect(accent.hex(11, 9), base.hex(11, 9));
+    });
+
+    test('v12 异色瞳只给一只时被忽略（配置不全不画）', () {
+      final half = normalizeRenderFields(parseRecipeResponse('''
+      {
+        "palette": {"eye":"#3FA9D8","glow":"#F5E27A"},
+        "head": {"eyeStyle":"detailed","eyeColorL":"glow"}
+      }
+      '''));
+      expect(half.head.eyeColorL, 'none');
+      expect(half.head.eyeColorR, 'none');
+
+      final both = normalizeRenderFields(parseRecipeResponse('''
+      {
+        "palette": {"eye":"#3FA9D8","glow":"#F5E27A"},
+        "head": {"eyeStyle":"detailed","eyeColorL":"glow",
+                 "eyeColorR":"eye"}
+      }
+      '''));
+      expect(both.head.eyeColorL, 'glow');
+      expect(both.head.eyeColorR, 'eye');
+    });
+
+    test('v12 面罩角色下眼型与瞳孔样式一律失效', () {
+      final visor = normalizeRenderFields(parseRecipeResponse('''
+      {
+        "palette": {"eye":"#3FA9D8","glow":"#F5E27A"},
+        "head": {"eyeStyle":"visor","eyeShape":"almond",
+                 "pupilStyle":"vertical",
+                 "eyeColorL":"glow","eyeColorR":"eye"}
+      }
+      '''));
+      expect(visor.head.pupilStyle, 'auto');
+      expect(visor.head.eyeColorL, 'none');
+      expect(visor.head.eyeColorR, 'none');
+      // eyeShape 保留（面罩也可能是个带形状的面板），但它只对 detailed 生效。
+      expect(visor.head.eyeStyle, 'visor');
+    });
+
     test('不写面部字段时像素与 v6 完全一致（默认 none）', () async {
       final r = parseRecipeResponse('''
       {
@@ -296,6 +413,13 @@ void main() {
       expect(r.head.mouthStyle, 'line');
       expect(r.head.scar, 'none');
       expect(r.head.beard, 'none');
+      // v12 面部特征字段的默认值必须是「不生效」值。
+      expect(r.head.faceAccent, 'none');
+      expect(r.head.jawStyle, 'plain');
+      expect(r.head.eyeShape, 'auto');
+      expect(r.head.pupilStyle, 'auto');
+      expect(r.head.eyeColorL, 'none');
+      expect(r.head.eyeColorR, 'none');
       final s = await _Skin.paint(r);
       // 与 pixel_skin_test 里既有的 v6 逐像素断言保持一致。
       expect(s.hex(11, 8), '#C4182C');

@@ -101,6 +101,12 @@ class RecipeHead {
     this.nose = 'none',
     this.scar = 'none',
     this.beard = 'none',
+    this.faceAccent = 'none',
+    this.jawStyle = 'plain',
+    this.eyeShape = 'auto',
+    this.pupilStyle = 'auto',
+    this.eyeColorL = 'none',
+    this.eyeColorR = 'none',
   });
 
   final String base;
@@ -132,6 +138,53 @@ class RecipeHead {
   /// 胡须颜色；'none' 无。盖住下半张脸。
   final String beard;
 
+  // —— v12 面部特征扩展：A 组（填满空白行） + B 组（眼型结构化） ——
+  //
+  // 设计前提：正面脸只有 8×8，每行语义写死。此前 row 9 除了 foreheadGem 的 2px
+  // 全长年空着，row 14–15 被 jaw 无条件铺满 16px 纯色。这一批字段就是为了把
+  // 这两块浪费掉的像素利用起来，同时给眼睛以真正的形状变化。
+  //
+  // **所有新字段的默认值必须让绘制分支完全短路**（'none' / 'auto' / 'plain'），
+  // 这样一个旧配方解析进来，像素输出与加这批字段之前逐位相同。
+
+  /// 面部点缀色；'none' 无。
+  ///
+  /// 画在 row 9（额头行）两侧，给颧骨/眉骨一副"骨相"。
+  /// 这是面部唯一一条此前完全没被利用的行——除了 [foreheadGem] 占中间 2px，
+  /// 其余 6px 从来不画。视觉上读作高光或阴影，用来把扁平的脸推出立体感。
+  final String faceAccent;
+
+  /// 下颌结构：plain（默认，纯色铺满）/ round / jawline / chin。
+  ///
+  /// row 14–15 原本被 [jaw] 无条件填满 16px 单色，是面部最大的一块"死色"。
+  /// 这里在不引入新颜色的前提下（仍用 [jaw] 同一个色），只改变**形状**：
+  /// 让脸的下沿不再是齐齐一条，而是有收角、有下巴。因为不涉及新色，
+  /// 对 `colorLimit` 零压力。
+  final String jawStyle;
+
+  /// 眼部轮廓形状，在 [eyeStyle] 的基础上再细一层。
+  ///
+  /// auto（默认，完全沿用 [eyeStyle] 的历史画法）/ almond / round / sharp /
+  /// wide / half. [eyeStyle] 决定"用哪套结构"（四行结构眼 / 椭圆 / 细缝 / 面罩），
+  /// 本字段决定"这套结构的轮廓怎么收边"。auto 时一个像素都不额外写，
+  /// 所以旧配方不受影响。
+  final String eyeShape;
+
+  /// 瞳孔样式：auto（默认）/ vertical（竖瞳）/ round / none / slit。
+  ///
+  /// 只在 `eyeStyle='detailed'` 时生效（那是唯一真正画出瞳孔的结构眼）。
+  /// 竖瞳是兽类/龙类角色最省格子的辨识符号，此前完全没有表达途径。
+  final String pupilStyle;
+
+  /// 左眼颜色（角色自身视角的左）；'none' 表示跟随 [eye]。
+  ///
+  /// 与 [eyeColorR] 配合做异色瞳。只有两只眼都给出不同色时才生效，
+  /// 单独给一只会被渲染侧当作配置不全而忽略（见 normalizeRenderFields）。
+  final String eyeColorL;
+
+  /// 右眼颜色（角色自身视角的右）；'none' 表示跟随 [eye]。
+  final String eyeColorR;
+
   factory RecipeHead.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
@@ -152,6 +205,12 @@ class RecipeHead {
       nose: s('nose', 'none'),
       scar: s('scar', 'none'),
       beard: s('beard', 'none'),
+      faceAccent: s('faceAccent', 'none'),
+      jawStyle: s('jawStyle', 'plain'),
+      eyeShape: s('eyeShape', 'auto'),
+      pupilStyle: s('pupilStyle', 'auto'),
+      eyeColorL: s('eyeColorL', 'none'),
+      eyeColorR: s('eyeColorR', 'none'),
     );
   }
 
@@ -170,6 +229,12 @@ class RecipeHead {
         'nose': nose,
         'scar': scar,
         'beard': beard,
+        'faceAccent': faceAccent,
+        'jawStyle': jawStyle,
+        'eyeShape': eyeShape,
+        'pupilStyle': pupilStyle,
+        'eyeColorL': eyeColorL,
+        'eyeColorR': eyeColorR,
       };
 }
 

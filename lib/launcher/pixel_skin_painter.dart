@@ -868,7 +868,28 @@ void _repaintDetailedEyesAfterStroke(PixelBuffer b, SkinRecipe r) {
   if (r.shading != 'ramp') return;
   final eye = _adaptiveEyeColor(b, r.color(r.head.eye) ?? const ui.Color(0xFF141418), true);
   final trim = r.color('trim') ?? const ui.Color(0xFF141418);
-  _drawEyes(b, 'detailed', eye, trim);
+
+  // 异色瞳与瞳孔样式必须原样带上，否则这里会用「单色 + 无瞳孔」重画一遍，
+  // 把 `_drawHead` 里刚画好的异色瞳直接抹掉。这个函数是本项目最容易漏改的
+  // 地方之一：它是一条「重画序列」，凡是影响眼睛外观的新字段都必须同步到这里。
+  final hetL0 = r.color(r.head.eyeColorL);
+  final hetR0 = r.color(r.head.eyeColorR);
+  ui.Color? hetL, hetR;
+  if (hetL0 != null && hetR0 != null && hetL0 != hetR0) {
+    hetL = _adaptiveEyeColor(b, hetL0, true);
+    hetR = _adaptiveEyeColor(b, hetR0, true);
+    if (hetL == hetR) {
+      hetL = null;
+      hetR = null;
+    }
+  }
+  _drawEyes(b, 'detailed', eye, trim,
+      pupilStyle: r.head.pupilStyle, eyeL: hetL, eyeR: hetR);
+
+  // 眼型轮廓同理：它在 `_drawHead` 里画在眉毛之后，这里重画眼睛之后必须
+  // 再补一次，否则半个字段都不生效（实测 eyeShape 全部变体最终像素与 auto
+  // 完全一致——就是被这个函数抹掉的）。
+  _applyEyeShape(b, r, eye, hetL, hetR);
 }
 
 /// 在给定的矩形区间 [x, y, w, h] 内描材质交界暗边。
@@ -2419,6 +2440,17 @@ void _drawHead(
     b.set(11, 9, gem);
     b.set(12, 9, gem);
   }
+  // 面部点缀（A 组）：row 9 是面部唯一一条此前完全空着的行——只有 foreheadGem
+  // 占中间 2px（x11–12），其余 6px 从来不画。这里在两侧各铺 2px，读作颧骨高光
+  // 或眉骨阴影，把扁平的脸推出骨相。
+  //
+  // 刻意让开中间那 2px：额头水晶是「发光核心」，位置语义固定，不能被底色盖掉。
+  // 也刻意不覆盖 x8 / x15——那是脸的最外缘，压上去会让脸看起来变窄。
+  final faceAccent = r.color(r.head.faceAccent);
+  if (faceAccent != null && r.head.faceAccent != 'none') {
+    b.fill(9, 9, 2, 1, faceAccent);
+    b.fill(13, 9, 2, 1, faceAccent);
+  }
   // 眼睛相对脸部必须有明度落差，否则远看就是两个看不见的点。
   //
   // 实测问题：迪迦式「黄色眼 + 银白脸」、某些「亮绿眼 + 亮灰脸」的配方，
@@ -2429,7 +2461,27 @@ void _drawHead(
   // 只对 ramp 配方生效：flat 配方必须保持历史像素输出完全不变。
   final eyeColor = _adaptiveEyeColor(b, eye, rampMode);
 
-  _drawEyes(b, r.head.eyeStyle, eyeColor, trim);
+  // B 组：异色瞳。**必须两只眼都给且不同才生效**——只给一只说明模型把槽位
+  // 填了一半，这时按"配置不全"忽略，比画出一只异色眼更安全（半残的异色瞳
+  // 在远处看就是"一个眼睛坏了"）。
+  //
+  // 异色瞳的两色同样要过自适应：否则可能一只和脸撞色、一只不撞，左右明度
+  // 结构不对称，看起来像贴错图。
+  final eyeLPick = r.color(r.head.eyeColorL);
+  final eyeRPick = r.color(r.head.eyeColorR);
+  ui.Color? hetL, hetR;
+  if (eyeLPick != null && eyeRPick != null && eyeLPick != eyeRPick) {
+    hetL = _adaptiveEyeColor(b, eyeLPick, rampMode);
+    hetR = _adaptiveEyeColor(b, eyeRPick, rampMode);
+    if (hetL == hetR) {
+      hetL = null;
+      hetR = null;
+    }
+  }
+  final pupilStyle = r.shading == 'ramp' ? r.head.pupilStyle : 'auto';
+
+  _drawEyes(b, r.head.eyeStyle, eyeColor, trim,
+      pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR);
 
   // 眼睛必须后画、盖回发冠：horns 发冠是 x9 / x14 竖条（第 8–12 行），
   // narrow 眼睛正好也占 x9–10 / x13–14 的第 11 行。发冠先画的话会把每只
@@ -2449,7 +2501,8 @@ void _drawHead(
       // 不要在这里重复实现一遍绘制序列——早期版本就是这么写，结果主实现
       // 改了明度算法、这里没跟着改，两边像素不一致，发冠角色的眼睛和
       // 普通角色的眼睛长得不一样。直接复用 _drawEyes，天然同步。
-      _drawEyes(b, 'detailed', eyeColor, trim);
+      _drawEyes(b, 'detailed', eyeColor, trim,
+          pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR);
     }
     // 眉毛同理：它在第 10 行，也会被发冠盖掉外侧一列。
     // 这里必须用 _browColorFor 而不是 r.color(h.brow)——后者是原始色，
@@ -2461,13 +2514,17 @@ void _drawHead(
     }
   }
 
-  b.fill(8, 14, 8, 2, jaw);
+  _fillJaw(b, 8, r.head.jawStyle, jaw);
   // 面部细节必须画在 jaw 之后：嘴在 14 行、胡须盖 13–15 行，
   // 先画会被下巴底色抹掉。默认全部 'none'，旧配方像素输出不变。
   // 传 eyeColor 而不是让 _drawFaceDetails 自己去 r.color(h.eye)：
   // 眼睛在这里已经被 _drawHead 的自适应推过一档，眉毛必须按「实际画上去的
   // 眼睛色」来避让，否则算出来的差值对不上真实像素（实测会差 0.05-0.08）。
   _drawFaceDetails(b, r, light, eyeColor);
+
+  // B 组眼部轮廓必须在眉毛之后画：眉毛在 row 10 重画 x9–10 / x13–14，
+  // 正好是眼型轮廓要覆盖的位置。放在这里保证字段真正可见。
+  _applyEyeShape(b, r, eyeColor, hetL, hetR);
 
   // —— 背面 (24,8) ——
   faceFill(24, 8, 8, 8, FaceLight.back);
@@ -2477,7 +2534,9 @@ void _drawHead(
       b.set(28, 8 + j, crest);
     }
   }
-  b.fill(24, 14, 8, 2, jaw);
+  // 背面 / 侧面同样走 jawStyle：下颌形状必须六个面一致，否则左右转视角时
+  // 下沿一会儿方一会儿圆，比不做更糟。
+  _fillJaw(b, 24, r.head.jawStyle, jaw);
 
   // —— 左右侧 (0,8) (16,8) ——
   for (final sx in [0, 16]) {
@@ -2487,7 +2546,7 @@ void _drawHead(
         b.set(sx + 1, 8 + j, crest);
       }
     }
-    b.fill(sx, 14, 8, 2, jaw);
+    _fillJaw(b, sx, r.head.jawStyle, jaw);
   }
 
   // —— 顶(8,0) / 底(16,0) ——
@@ -2510,6 +2569,123 @@ void _drawHead(
         gradient: true, gradientAmount: 0.16);
   } else {
     b.fill(16, 0, 8, 8, dark);
+  }
+}
+
+/// 下巴底块（row 14–15，x0..x0+7）。
+///
+/// 这是面部最大的一块「死色」——原实现无条件 `fill(8,14,8,2)`，16 个像素
+/// 一块纯色，占整张脸的 25%。这里在不引入任何新颜色的前提下（仍用 jaw
+/// 同一个色），只改变**形状**，让脸的下沿有结构。
+///
+/// `plain` 必须与历史行为逐像素等价（整块 8×2 填满），否则 208 份旧配方全变。
+/// 其余三种造型都只做「减法」——把该是底色的地方留空，不再额外上色，
+/// 所以 `colorLimit` 一个色都不会多出来。
+void _fillJaw(PixelBuffer b, int x0, String style, ui.Color jaw) {
+  switch (style) {
+    case 'round':
+      // 圆下颌：两角切掉，中段收窄。读作少年感 / 女性角色。
+      //   row14  x+1..x+6  （两侧各空 1）
+      //   row15  x+2..x+5  （两侧各空 2）
+      b.fill(x0 + 1, 14, 6, 1, jaw);
+      b.fill(x0 + 2, 15, 4, 1, jaw);
+      return;
+    case 'jawline':
+      // 方下颌 + 下颌线：row14 铺满，row15 只留中间，形成一道"折角"。
+      // 读作硬汉 / 机甲 / 重甲角色。注意 row15 两边留空是为了让轮廓收进去，
+      // 而不是漏出底色——底色由下层内层像素提供，视觉上就是"脸收窄了"。
+      b.fill(x0, 14, 8, 1, jaw);
+      b.fill(x0 + 2, 15, 4, 1, jaw);
+      return;
+    case 'chin':
+      // 尖下巴：row14 两侧各空 1，row15 只留最中间 2px。
+      // 读作精灵 / 妖精 / 锐利反派。
+      b.fill(x0 + 1, 14, 6, 1, jaw);
+      b.fill(x0 + 3, 15, 2, 1, jaw);
+      return;
+    default:
+      // plain：历史行为，整块铺满。
+      b.fill(x0, 14, 8, 2, jaw);
+  }
+}
+
+/// B 组：眼部轮廓形状。**必须在 `_drawFaceDetails` 之后调用**。
+///
+/// 顺序原因见 `_drawEyes` 里 detailed 分支末尾的注释：眉毛在 row 10 重画，
+/// 会把这里在 row 10 的覆盖像素吃掉。放到眉毛之后再画，half / round / sharp
+/// 才真正可见。
+///
+/// 只对 `detailed` 生效——它是唯一有四行结构的眼型，其余眼型（oval / narrow /
+/// visor）本身只有 1–2 行，再叠轮廓会把眼睛糊成一块。
+void _applyEyeShape(PixelBuffer b, SkinRecipe r, ui.Color eyeColor,
+    ui.Color? eyeL, ui.Color? eyeR) {
+  final shape = r.head.eyeShape;
+  if (shape == 'auto') return;
+  if (r.head.eyeStyle != 'detailed') return;
+
+  final hetero = eyeL != null && eyeR != null && eyeL != eyeR;
+  ui.Color eyeFor(bool canvasLeft) {
+    final c = canvasLeft ? eyeR : eyeL;
+    return (c == null || _lumOf(c) == 0) ? eyeColor : c;
+  }
+
+  for (final ex0 in [1, 5]) {
+    final x0 = 8 + ex0;
+    final ec = hetero ? eyeFor(ex0 == 1) : eyeColor;
+    final lum = _lumOf(ec);
+
+    // **不要直接 `PixelBuffer.darken(ec, k)`**：那个函数是按通道乘以 k，
+    // 而 `_drawEyes` 里的睫毛/下眼睑是经 `shade()` 按**明度**换算出来的。
+    // 两者口径不同，裸乘出来的色往往比原像素更亮，覆盖上去等于没变——
+    // eye round 变体就是因此被判「零像素变化」。这里统一按明度算。
+    ui.Color shadeTo(double toL) {
+      final t = (toL < 0.10 ? 0.10 : toL);
+      return t < lum
+          ? PixelBuffer.darken(ec, (t / (lum <= 0 ? 1 : lum)).clamp(0.30, 1.0))
+          : PixelBuffer.lighten(ec, ((t - lum) / (1 - lum)).clamp(0.0, 1.0));
+    }
+
+    switch (shape) {
+      case 'almond':
+        // 双眼皮：在 row 9（睫毛上方一格）补一道折线。row 9 是 faceAccent
+        // 的地盘，但那只占 x9–10 与 x13–14，与眼睛列完全重合——两者同时存在时
+        // 眼型优先（它描述的是眼睛本身，比颧骨高光更必须准确）。
+        b.fill(x0, 9, 2, 1, shadeTo(lum * 0.60));
+        break;
+      case 'wide':
+        // 竖向拉宽：row 13 下眼睑整行提亮成眼白，再把 row 11 内格提亮，
+        // 眼睛上下各撑开一格，读作"眼睛很大"的少年/少女脸。
+        b.fill(x0, 13, 2, 1, PixelBuffer.lighten(ec, 0.30));
+        b.set(x0 + (ex0 == 1 ? 0 : 1), 11, PixelBuffer.lighten(ec, 0.18));
+        break;
+      case 'half':
+        // 半闭眼：row 10 的睫毛盖掉一半，内格提亮成"眼皮"。
+        // 读作半睁 / 慵懒 / 冷漠，比直接删掉睫毛更有语义。
+        b.set(x0, 10, shadeTo(lum * 0.42));
+        b.set(x0 + 1, 10, PixelBuffer.lighten(ec, 0.22));
+        break;
+      case 'sharp':
+        // 锐角眼：上眼睑内低外高，形成一道上扬的斜线。读作凶悍 / 狐狸眼。
+        //
+        // 早期版本只在 row 13 压 1 像素——实测正面脸变化 0，等于没做。
+        // 原因是那一格本来就被下眼睑占着，颜色几乎一样。现在改成动 row 10
+        // 的睫毛线：外眼角那格压深、内眼角那格提亮成脸底色，斜线的落差才读得出来。
+        b.set(x0 + (ex0 == 1 ? 0 : 1), 10, shadeTo(lum * 0.45));
+        b.set(x0 + (ex0 == 1 ? 1 : 0), 10, PixelBuffer.lighten(ec, 0.40));
+        // 下眼睑外角再压一档，强化斜向收势。
+        b.set(x0 + (ex0 == 1 ? 1 : 0), 13, shadeTo(lum * 0.62));
+        break;
+      case 'round':
+        // 圆眼：上下四角都收圆，中段保持虹膜色，读作"圆滚滚"的少年眼。
+        // 压深基准必须低于原睫毛（lum*0.55）与下眼睑（lum*0.86），才看得出变化。
+        b.set(x0, 10, shadeTo(lum * 0.38));
+        b.set(x0 + 1, 10, shadeTo(lum * 0.38));
+        b.set(x0, 13, shadeTo(lum * 0.66));
+        b.set(x0 + 1, 13, shadeTo(lum * 0.66));
+        break;
+      default:
+        break;
+    }
   }
 }
 
@@ -2614,7 +2790,8 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   }
 }
 
-void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim) {  if (style == 'none') return;
+void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
+    {String pupilStyle = 'auto', ui.Color? eyeL, ui.Color? eyeR}) {  if (style == 'none') return;
   if (style == 'visor') {
     b.fill(9, 11, 6, 2, eye);
     b.fill(9, 10, 6, 1, trim);
@@ -2640,40 +2817,105 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim) {  if (
     // 结果眼睛主体（本身常是深色）被压成 0.06 的纯黑，四行读出来是
     // "黑/高光/黑/黑"——比原来的 2x2 方块更碎。正确做法是在眼睛色的
     // 明度附近做小幅偏移。
-    final eyeL = _lumOf(eye);
-    // 暗侧偏移：最多把明度压到 eyeL 的 70%，且不低于 0.10，避免糊成纯黑
+    final eyeLum = _lumOf(eye);
+    // 暗侧偏移：最多把明度压到 eyeLum 的 70%，且不低于 0.10，避免糊成纯黑
     ui.Color shade(double toL) {
       final t = (toL < 0.10 ? 0.10 : toL);
-      return t < eyeL
-          ? PixelBuffer.darken(eye, (t / (eyeL <= 0 ? 1 : eyeL)).clamp(0.30, 1.0))
-          : PixelBuffer.lighten(eye, ((t - eyeL) / (1 - eyeL)).clamp(0.0, 1.0));
+      return t < eyeLum
+          ? PixelBuffer.darken(eye, (t / (eyeLum <= 0 ? 1 : eyeLum)).clamp(0.30, 1.0))
+          : PixelBuffer.lighten(eye, ((t - eyeLum) / (1 - eyeLum)).clamp(0.0, 1.0));
     }
 
-    final lashes = shade(eyeL * 0.55);          // 上睫毛：明显压暗但不死黑
-    final irisDark = shade(eyeL * 0.78);        // 虹膜内圈：只深一点
+    final lashes = shade(eyeLum * 0.55);          // 上睫毛：明显压暗但不死黑
+    final irisDark = shade(eyeLum * 0.78);        // 虹膜内圈：只深一点
     final lidLight = PixelBuffer.lighten(eye, 0.45); // 眼睑高光
     final glint = PixelBuffer.lighten(eye, 0.75);    // 反光点
-    final lowerLid = shade(eyeL * 0.86);        // 下眼睑：极轻
+    final lowerLid = shade(eyeLum * 0.86);        // 下眼睑：极轻
+
+    // B 组：异色瞳。左眼（角色自身视角的左）在画布右侧，右眼在左侧——
+    // 面向观众时角色的左手边是我们的右边。这里按「观众视角」的左/右落位，
+    // 与模型描述「左眼蓝右眼金」的直觉一致。
+    ui.Color eyeFor(bool isCanvasLeft) {
+      final c = isCanvasLeft ? eyeR : eyeL;
+      return (c == null || _lumOf(c) == 0) ? eye : c;
+    }
+    bool hetero = (eyeL != null && eyeR != null) && eyeL != eyeR;
 
     for (final ex0 in [1, 5]) {
       final x0 = 8 + ex0;
       final inner = ex0 == 1; // 靠鼻梁的那只眼，反光点位置镜像
       final outer = inner ? x0 + 1 : x0;
       final near = inner ? x0 : x0 + 1;
+      // 异色瞳时每只眼用自己的色重算结构，否则左右明度结构会错位。
+      final ec = hetero ? eyeFor(inner || ex0 == 1) : eye;
+      final lum = hetero ? _lumOf(ec) : eyeLum;
+      ui.Color shadeC(double toL) {
+        if (!hetero) return shade(toL);
+        final t = (toL < 0.10 ? 0.10 : toL);
+        return t < lum
+            ? PixelBuffer.darken(ec, (t / (lum <= 0 ? 1 : lum)).clamp(0.30, 1.0))
+            : PixelBuffer.lighten(ec, ((t - lum) / (1 - lum)).clamp(0.0, 1.0));
+      }
+      final lashesC = hetero ? shadeC(lum * 0.55) : lashes;
+      final irisDarkC = hetero ? shadeC(lum * 0.78) : irisDark;
+      final lidLightC = hetero ? PixelBuffer.lighten(ec, 0.45) : lidLight;
+      final glintC = hetero ? PixelBuffer.lighten(ec, 0.75) : glint;
+      final lowerLidC = hetero ? shadeC(lum * 0.86) : lowerLid;
+
       // 上睫毛线：整条 2px 宽，压住眼睛上沿
-      b.fill(x0, 10, 2, 1, lashes);
+      b.fill(x0, 10, 2, 1, lashesC);
       // 眼睑：外格亮、内格虹膜色，做出球面
-      b.set(outer, 11, lidLight);
-      b.set(near, 11, eye);
+      b.set(outer, 11, lidLightC);
+      b.set(near, 11, ec);
       // 虹膜主体：整行眼睛色
-      b.fill(x0, 12, 2, 1, eye);
+      b.fill(x0, 12, 2, 1, ec);
       // 瞳孔：内侧一格只深一点，保留虹膜边缘
-      b.set(near, 12, irisDark);
+      b.set(near, 12, irisDarkC);
       // 反光点：最外侧一格提亮，这是「眼睛有神」的关键
-      b.set(outer, 11, glint);
+      b.set(outer, 11, glintC);
       // 下眼睑：极轻压一档，收住眼球下沿
-      b.fill(x0, 13, 2, 1, lowerLid);
+      b.fill(x0, 13, 2, 1, lowerLidC);
     }
+
+    // B 组：瞳孔样式。只在 detailed 生效——它是唯一真正画出瞳孔的结构眼。
+    // 全部落在 row 12（虹膜行），默认 auto 时一个像素都不写。
+    if (pupilStyle != 'auto') {
+      for (final ex0 in [1, 5]) {
+        final x0 = 8 + ex0;
+        final ec = hetero ? eyeFor(ex0 == 1) : eye;
+        final pupil = PixelBuffer.darken(ec, 0.42);
+        // 竖瞳：外格深、内格更深的"竖条"，兽类/龙类辨识符号。
+        // 圆瞳：外格深、内格回到虹膜色，读作圆孔。
+        // 无瞳：整行虹膜色，做成"发光"或"空洞"眼——很省色，也很抢戏。
+        switch (pupilStyle) {
+          case 'vertical':
+            b.set(x0, 12, ec);
+            b.set(x0 + 1, 12, pupil);
+            b.set(x0 + 1, 11, pupil);
+            break;
+          case 'round':
+            b.set(x0, 12, ec);
+            b.set(x0 + 1, 12, pupil);
+            break;
+          case 'slit':
+            b.set(x0, 12, pupil);
+            b.set(x0 + 1, 12, ec);
+            break;
+          case 'none':
+            b.fill(x0, 12, 2, 1, ec);
+            break;
+          default:
+            break;
+        }
+      }
+    }
+
+    // B 组：眼部轮廓形状交给外层 `_applyEyeShape` 统一处理。
+    //
+    // 不能在这里画：眉毛紧接着会在 row 10 重画（x9–10 / x13–14），
+    // 正好吃掉 half / round / sharp 的覆盖像素。实测直接把 half 变体
+    // 压成「零像素变化」——字段接上了但完全没生效。这是本项目踩过多次的
+    // 同类坑：**绘制顺序决定了字段是否真的可见**，不是接上字段就完事。
     return;
   }
   // oval：迪迦式黄色椭圆眼 + 深色上轮廓（cols 1-2 / 5-6, rows 3-4）。
