@@ -21,6 +21,7 @@ import 'package:flutter/services.dart';
 import '../launcher/pixel_skin_painter.dart' show kOuterBlocks;
 import '../launcher/skin_service.dart' show SkinLibrary, SkinEntry;
 import 'color_picker_dialog.dart';
+import 'draggable_app_bar.dart';
 import 'manual_skin_painter_page.dart' show PaintRegion, kBaseRegions;
 import 'theme.dart';
 import 'uv_paint_ops.dart';
@@ -295,7 +296,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
         autofocus: true,
         child: Scaffold(
           backgroundColor: c.page,
-          appBar: AppBar(
+          appBar: DraggableAppBar(
             title: const Text('皮肤编辑 · 换色'),
             actions: [
               IconButton(

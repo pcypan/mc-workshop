@@ -25,6 +25,7 @@ import '../core/recipe_generator.dart';
 import '../core/skin_recipe.dart';
 import '../core/skin_prompt.dart';
 import '../launcher/pixel_skin_painter.dart';
+import 'draggable_app_bar.dart';
 import 'manual_skin_painter_page.dart';
 import 'skin_editor_page.dart';
 import '../launcher/skin_preview_page.dart';
@@ -751,7 +752,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     return Scaffold(
-      appBar: AppBar(
+      appBar: DraggableAppBar(
         title: const Text('皮肤生成器'),
         actions: [
           IconButton(

@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ui/color_picker_dialog.dart';
+import '../ui/draggable_app_bar.dart';
 import '../ui/theme.dart';
 import '../launcher/pixel_skin_painter.dart';
 import 'uv_paint_ops.dart';
@@ -381,7 +382,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         autofocus: true,
         child: Scaffold(
       backgroundColor: c.page,
-      appBar: AppBar(
+      appBar: DraggableAppBar(
         title: Text(widget.title),
         actions: [
           IconButton(
