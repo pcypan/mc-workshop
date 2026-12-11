@@ -6,23 +6,27 @@
 ///   全图同色系的像素（含明暗阴影变体）一起换成新颜色，且保留明暗层次。
 ///   画笔/填充只作为换色后的细节补救。
 ///
-/// 来源两条：皮肤库（SkinLibrary.shared）、本地文件夹或单张 PNG（FilePicker）。
-/// 两者统一解码成 64×64 RGBA，走同一套编辑与导出链路。
+/// 两个图层：皮肤（64×64）与可选披风（真实 64×32，内部放 64×64 缓冲前 32 行）。
+/// 载入皮肤库条目时若带披风（capeFileName）会一并载入；切层后换色/取色作用于
+/// 当前层。导出时两层各自编码，回传给生成器一起保存。
+///
+/// 来源两条：皮肤库（SkinLibrary.shared）、本地单个 PNG（FilePicker）。
 /// 导出后由调用方复用皮肤生成器的「保存并启用」链路（写库 + setCurrent）。
 library;
 
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../launcher/pixel_skin_painter.dart' show kOuterBlocks;
-import '../launcher/skin_service.dart' show SkinLibrary, SkinEntry;
+import '../launcher/skin_service.dart' show SkinLibrary, SkinEntry, SkinModel;
 import 'color_picker_dialog.dart';
 import 'draggable_app_bar.dart';
 import 'manual_skin_painter_page.dart' show PaintRegion, kBaseRegions;
+import 'skin_edit_layers.dart';
+import 'skin_edit_preview.dart';
 import 'theme.dart';
 import 'uv_paint_ops.dart';
 
@@ -30,7 +34,19 @@ import 'uv_paint_ops.dart';
 class SkinEditResult {
   final Uint8List png;
   final String name;
-  const SkinEditResult(this.png, {required this.name});
+
+  /// 编辑后的披风 PNG（64×32）；为空表示这次没有披风。
+  final Uint8List? capePng;
+
+  /// 皮肤模型（随库条目带回，保存时沿用，避免 slim 被存成 classic）。
+  final SkinModel model;
+
+  const SkinEditResult(
+    this.png, {
+    required this.name,
+    this.capePng,
+    this.model = SkinModel.classic,
+  });
 }
 
 /// 加载来源。
@@ -41,6 +57,8 @@ class SkinEditorPage extends StatefulWidget {
     super.key,
     required this.dataDir,
     this.initialPng,
+    this.initialCapePng,
+    this.initialModel = SkinModel.classic,
     this.onWarn,
   });
 
@@ -49,6 +67,11 @@ class SkinEditorPage extends StatefulWidget {
 
   /// 进入时如果已有皮肤（生成器当前预览），可作为「当前皮肤」快捷载入。
   final Uint8List? initialPng;
+
+  /// 当前已有的披风 PNG（若生成器当前结果带披风）。
+  final Uint8List? initialCapePng;
+
+  final SkinModel initialModel;
   final void Function(String)? onWarn;
 
   @override
@@ -56,8 +79,23 @@ class SkinEditorPage extends StatefulWidget {
 }
 
 class _SkinEditorPageState extends State<SkinEditorPage> {
-  Uint8List? _pixels; // 64×64×4 RGBA
+  Uint8List? _skinPixels; // 64×64×4 RGBA
+  Uint8List? _capePixels; // 64×64×4 RGBA，仅前 32 行有效；null = 无披风
+  SkinEditLayer _layer = SkinEditLayer.skin;
+  SkinModel _model = SkinModel.classic;
   String _skinName = '';
+
+  /// 当前编辑层的像素。换色/取色/画布都读它，切层只需改 [_layer]。
+  Uint8List? get _pixels =>
+      _layer == SkinEditLayer.cape ? _capePixels : _skinPixels;
+
+  void _setActivePixels(Uint8List v) {
+    if (_layer == SkinEditLayer.cape) {
+      _capePixels = v;
+    } else {
+      _skinPixels = v;
+    }
+  }
 
   // ===== 来源 =====
   late final SkinLibrary _library;
@@ -72,7 +110,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
   double _saturationTolerance = 0.20;
   bool _limitToRegion = true; // 默认限定当前部位，避免肤色/暖色衣服互伤
 
-  /// 当前聚焦部位（null = 全图）。用于换色范围限定 + 画布放大。
+  /// 当前聚焦部位（null = 全图）。仅皮肤层有意义。
   PaintRegion? _focus;
 
   /// 最近从皮肤提取的主色（供一键选源色）。
@@ -85,13 +123,23 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
   bool _busy = false;
   String _status = '';
 
+  // ===== 实时预览 =====
+  Uint8List? _previewPng;
+  Uint8List? _capePreviewPng;
+  String _previewKey = '';
+
   @override
   void initState() {
     super.initState();
     _library = SkinLibrary.shared(widget.dataDir);
+    _model = widget.initialModel;
     _loadLibrary();
     if (widget.initialPng != null) {
-      _decodeIntoPixels(widget.initialPng!, currentOnly: true);
+      _decodeInto(widget.initialPng!, layer: SkinEditLayer.skin,
+          currentOnly: true);
+    }
+    if (widget.initialCapePng != null) {
+      _decodeInto(widget.initialCapePng!, layer: SkinEditLayer.cape);
     }
   }
 
@@ -105,42 +153,30 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     }
   }
 
-  /// 把 PNG 字节解码到 64×64 像素（最近邻缩放，兼容 64×32 / 64×128）。
-  Future<void> _decodeIntoPixels(Uint8List png,
-      {bool currentOnly = false}) async {
+  /// PNG 字节 → 指定层的 64×64 缓冲（披风只填前 32 行）。
+  Future<void> _decodeInto(Uint8List png,
+      {required SkinEditLayer layer, bool currentOnly = false}) async {
     setState(() => _busy = true);
     try {
-      final codec = await ui.instantiateImageCodec(png);
-      final frame = await codec.getNextFrame();
-      final img = frame.image;
-      final bd = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
-      if (bd == null || !mounted) return;
-      final src = bd.buffer.asUint8List();
-      final out = Uint8List(64 * 64 * 4);
-      for (var y = 0; y < 64; y++) {
-        for (var x = 0; x < 64; x++) {
-          final sx = (x * img.width ~/ 64).clamp(0, img.width - 1);
-          final sy = (y * img.height ~/ 64).clamp(0, img.height - 1);
-          final si = (sy * img.width + sx) * 4;
-          final di = (y * 64 + x) * 4;
-          out[di] = src[si];
-          out[di + 1] = src[si + 1];
-          out[di + 2] = src[si + 2];
-          out[di + 3] = src[si + 3];
-        }
-      }
-      if (!mounted) return;
+      final out = await decodeLayerPng(png, layer);
+      if (out == null || !mounted) return;
       setState(() {
-        _pixels = out;
+        if (layer == SkinEditLayer.cape) {
+          _capePixels = out;
+        } else {
+          _skinPixels = out;
+        }
         _undo.clear();
         _redo.clear();
         _focus = null;
         _sourceColor = null;
+        _layer = layer;
         _dominants = extractDominantColors(out);
         if (currentOnly) {
           _status = '已载入当前皮肤，可点画布取色后换色';
         }
       });
+      await _refreshPreview();
     } catch (e) {
       widget.onWarn?.call('解码皮肤失败：$e');
     } finally {
@@ -148,9 +184,10 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     }
   }
 
-  /// 从皮肤库载入一条。
+  /// 从皮肤库载入一条；带披风则一并载入。
   Future<void> _loadEntry(SkinEntry e) async {
-    final file = File('${_library.rootDir}${Platform.pathSeparator}${e.fileName}');
+    final file =
+        File('${_library.rootDir}${Platform.pathSeparator}${e.fileName}');
     if (!file.existsSync()) {
       widget.onWarn?.call('皮肤文件不存在：${e.fileName}');
       return;
@@ -158,35 +195,79 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     setState(() {
       _selectedEntry = e;
       _skinName = e.name;
+      _model = e.model;
     });
-    await _decodeIntoPixels(await file.readAsBytes());
-    if (mounted) setState(() => _status = '已载入「${e.name}」');
+    await _decodeInto(await file.readAsBytes(), layer: SkinEditLayer.skin);
+    if (e.capeFileName.isNotEmpty) {
+      final capeFile =
+          File('${_library.rootDir}${Platform.pathSeparator}${e.capeFileName}');
+      if (capeFile.existsSync()) {
+        await _decodeInto(await capeFile.readAsBytes(),
+            layer: SkinEditLayer.cape);
+      }
+    } else if (mounted) {
+      setState(() {
+        _capePixels = null;
+        _capePreviewPng = null;
+        _layer = SkinEditLayer.skin;
+      });
+    }
+    if (mounted) {
+      final withCape = e.capeFileName.isNotEmpty && _capePixels != null;
+      setState(() =>
+          _status = '已载入「${e.name}」${withCape ? '（含披风）' : ''}');
+    }
   }
 
-  /// 从文件夹 / 单张 PNG 载入。文件夹时列出其中所有 png 供选。
-  Future<void> _pickFromFolder() async {
+  /// 从单个 PNG 载入皮肤，或单独追加一张披风。
+  Future<void> _pickFromFolder({bool cape = false}) async {
     final res = await FilePicker.platform.pickFiles(
       type: FileType.custom,
       allowedExtensions: const ['png'],
       allowMultiple: false,
-      dialogTitle: '选择皮肤 PNG（也可从皮肤文件夹里选）',
+      dialogTitle: cape ? '选择披风 PNG（64×32）' : '选择皮肤 PNG',
     );
     final path = res?.files.single.path;
     if (path == null) return;
     final file = File(path);
     if (!file.existsSync()) return;
+    if (!cape) {
+      setState(() {
+        _selectedEntry = null;
+        _skinName = file.uri.pathSegments.last.replaceFirst(RegExp(r'\.png$'), '');
+      });
+    }
+    final layer = cape ? SkinEditLayer.cape : SkinEditLayer.skin;
+    await _decodeInto(await file.readAsBytes(), layer: layer);
+    if (mounted) {
+      setState(() => _status = cape
+          ? '已载入披风：${file.uri.pathSegments.last}'
+          : '已载入本地文件：${file.uri.pathSegments.last}');
+    }
+  }
+
+  void _switchLayer(SkinEditLayer to) {
+    if (to == SkinEditLayer.cape && _capePixels == null) {
+      widget.onWarn?.call('当前皮肤没有披风，请先点「载入披风 PNG」。');
+      return;
+    }
     setState(() {
-      _selectedEntry = null;
-      _skinName = file.uri.pathSegments.last.replaceFirst(RegExp(r'\.png$'), '');
+      _layer = to;
+      _focus = null;
+      _sourceColor = null;
+      _undo.clear();
+      _redo.clear();
+      final p = _pixels;
+      if (p != null) _dominants = extractDominantColors(p);
+      _status = '当前编辑：${to.label}';
     });
-    await _decodeIntoPixels(await file.readAsBytes());
-    if (mounted) setState(() => _status = '已载入本地文件：${file.uri.pathSegments.last}');
   }
 
   // ===== 撤销 / 重做 =====
   void _pushUndo() {
-    if (_pixels == null) return;
-    _undo.add(Uint8List.fromList(_pixels!));
+    final p = _pixels;
+    if (p == null) return;
+    _undo.add(Uint8List.fromList(p));
     if (_undo.length > _undoLimit) _undo.removeAt(0);
     _redo.clear();
   }
@@ -195,18 +276,20 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     if (_undo.isEmpty || _pixels == null) return;
     setState(() {
       _redo.add(Uint8List.fromList(_pixels!));
-      _pixels = Uint8List.fromList(_undo.removeLast());
+      _setActivePixels(Uint8List.fromList(_undo.removeLast()));
       _dominants = extractDominantColors(_pixels!);
     });
+    _refreshPreview();
   }
 
   void _redoStep() {
     if (_redo.isEmpty || _pixels == null) return;
     setState(() {
       _undo.add(Uint8List.fromList(_pixels!));
-      _pixels = Uint8List.fromList(_redo.removeLast());
+      _setActivePixels(Uint8List.fromList(_redo.removeLast()));
       _dominants = extractDominantColors(_pixels!);
     });
+    _refreshPreview();
   }
 
   // ===== 换色 =====
@@ -214,8 +297,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
       ? null
       : UvRect(_focus!.x, _focus!.y, _focus!.w, _focus!.h);
 
-  /// 点击画布取色：作为换色源色。取到后自动把「目标色」设为对比明显的色，
-  /// 省得用户还要手动开拾色器才有得换。
+  /// 点击画布取色：作为换色源色。
   void _pickSource(int gx, int gy) {
     final p = _pixels;
     if (p == null) return;
@@ -249,36 +331,47 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     setState(() {
       _dominants = extractDominantColors(p);
       _status = changed == 0
-          ? '没有匹配的像素：试试放宽色相容差，或关掉「限定部位」'
-          : '已换色 $changed 格${_limitToRegion && _focus != null ? '（${_focus!.name}）' : '（全图）'}';
+          ? '没有匹配的像素：试试放宽色相容差，或关掉「只换当前部位」'
+          : '已换色 $changed 格（${_layer.label}'
+              '${_limitToRegion && _focus != null ? ' · ${_focus!.name}' : ''}）';
+    });
+    _refreshPreview();
+  }
+
+  // ===== 实时预览 / 导出 =====
+  Future<void> _refreshPreview() async {
+    final s = _skinPixels;
+    final cp = _capePixels;
+    final sPng = s == null ? null : await encodeLayerPng(s, SkinEditLayer.skin);
+    final cPng =
+        cp == null ? null : await encodeLayerPng(cp, SkinEditLayer.cape);
+    if (!mounted) return;
+    setState(() {
+      _previewPng = sPng;
+      _capePreviewPng = cPng;
+      _previewKey = 'p${DateTime.now().microsecondsSinceEpoch}';
     });
   }
 
-  // ===== 导出 =====
-  Future<Uint8List?> _exportPng() async {
-    final p = _pixels;
-    if (p == null) return null;
-    final buffer = await ui.ImmutableBuffer.fromUint8List(p);
-    final descriptor = ui.ImageDescriptor.raw(
-      buffer,
-      width: 64,
-      height: 64,
-      pixelFormat: ui.PixelFormat.rgba8888,
-    );
-    final codec = await descriptor.instantiateCodec();
-    final frame = await codec.getNextFrame();
-    final bd = await frame.image.toByteData(format: ui.ImageByteFormat.png);
-    frame.image.dispose();
-    return bd?.buffer.asUint8List();
+  Future<Uint8List?> _exportLayer(SkinEditLayer layer) async {
+    final b = layer == SkinEditLayer.cape ? _capePixels : _skinPixels;
+    if (b == null) return null;
+    return encodeLayerPng(b, layer);
   }
 
   Future<void> _useIt() async {
     if (_busy) return;
-    final png = await _exportPng();
+    final png = await _exportLayer(SkinEditLayer.skin);
     if (png == null || !mounted) return;
+    final capePng = _capePixels == null
+        ? null
+        : await _exportLayer(SkinEditLayer.cape);
+    if (!mounted) return;
     Navigator.of(context).pop(SkinEditResult(
       png,
       name: _skinName.trim().isEmpty ? '编辑皮肤' : _skinName.trim(),
+      capePng: capePng,
+      model: _model,
     ));
   }
 
@@ -315,7 +408,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
                 padding: const EdgeInsets.only(right: 8),
                 child: FilledButton.icon(
                   key: const Key('skin_edit_use'),
-                  onPressed: _pixels == null || _busy ? null : _useIt,
+                  onPressed: _skinPixels == null || _busy ? null : _useIt,
                   icon: const Icon(Icons.check, size: 18),
                   label: const Text('用这张'),
                 ),
@@ -361,19 +454,83 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        _sectionLabel(c, Icons.layers, '编辑图层'),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(child: _layerChip(c, SkinEditLayer.skin)),
+            const SizedBox(width: 8),
+            Expanded(child: _layerChip(c, SkinEditLayer.cape)),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _layer == SkinEditLayer.skin
+              ? '皮肤贴图 64×64，含内层本体与外层配件。'
+              : '披风贴图 64×32，编辑时会显示在下方预览的背面小人上。',
+          style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+        ),
+        const SizedBox(height: 16),
         _sectionLabel(c, Icons.colorize, '画布 · 点一下取要改的颜色'),
         const SizedBox(height: 10),
         Center(child: _buildCanvas(c, side)),
-        const SizedBox(height: 12),
-        _buildRegionJumper(c),
+        if (_layer == SkinEditLayer.skin) ...[
+          const SizedBox(height: 12),
+          _buildRegionJumper(c),
+        ],
+        const SizedBox(height: 20),
+        SkinEditPreview(
+          skinPng: _previewPng,
+          capePng: _capePreviewPng,
+          cacheKey: _previewKey,
+          slim: _model == SkinModel.slim,
+          name: _skinName.isEmpty ? '编辑中的皮肤' : _skinName,
+        ),
       ],
+    );
+  }
+
+  Widget _layerChip(McColors c, SkinEditLayer layer) {
+    final on = _layer == layer;
+    final disabled = layer == SkinEditLayer.cape && _capePixels == null;
+    return InkWell(
+      key: Key('skin_edit_layer_${layer.name}'),
+      onTap: disabled ? null : () => _switchLayer(layer),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: on
+              ? c.diamond.withValues(alpha: 0.18)
+              : disabled
+                  ? c.card2.withValues(alpha: 0.5)
+                  : c.card,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: on ? c.diamond : c.line),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(layer == SkinEditLayer.skin
+                ? Icons.person_outline
+                : Icons.flag_outlined,
+                size: 15,
+                color: on ? c.diamond : c.muted),
+            const SizedBox(width: 6),
+            Text(
+              disabled ? '无披风' : layer.label,
+              style: TextStyle(fontSize: 12, color: on ? c.diamond : c.muted),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
   Widget _buildCanvas(McColors c, double side) {
     final region = _focus;
     final viewW = region?.w ?? 64;
-    final viewH = region?.h ?? 64;
+    final viewH = region?.h ?? _layer.bufferRows;
     final cell = side / (viewW > viewH ? viewW : viewH);
     return Container(
       decoration: BoxDecoration(
@@ -392,6 +549,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
           painter: _EditorCanvasPainter(
             pixels: _pixels,
             region: region,
+            bufferHeight: _layer.bufferRows,
             gridLine: c.line.withValues(alpha: 0.35),
             focusRing: c.diamond,
             sourceColor: _sourceColor,
@@ -406,7 +564,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     final oy = region?.y ?? 0;
     final gx = (local.dx / cell).floor() + ox;
     final gy = (local.dy / cell).floor() + oy;
-    if (gx < 0 || gy < 0 || gx >= 64 || gy >= 64) return null;
+    if (gx < 0 || gy < 0 || gx >= 64 || gy >= _layer.bufferRows) return null;
     return (gx, gy);
   }
 
@@ -505,12 +663,21 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
           if (_loadSource == _LoadSource.folder)
             OutlinedButton.icon(
               key: const Key('skin_edit_pick_folder'),
-              onPressed: _busy ? null : _pickFromFolder,
+              onPressed: _busy ? null : () => _pickFromFolder(),
               icon: const Icon(Icons.folder_open, size: 18),
               label: const Text('选择皮肤 PNG 文件'),
               style: OutlinedButton.styleFrom(
                   minimumSize: const Size(double.infinity, 44)),
             ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const Key('skin_edit_pick_cape'),
+            onPressed: _busy ? null : () => _pickFromFolder(cape: true),
+            icon: const Icon(Icons.flag_outlined, size: 18),
+            label: Text(_capePixels == null ? '追加披风 PNG（可选）' : '重新载入披风 PNG'),
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 40)),
+          ),
           const SizedBox(height: 6),
           if (_pixels == null)
             Text('先从皮肤库或文件夹载入一张皮肤，就能开始换色。',
@@ -545,7 +712,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
           ),
           if (_dominants.isNotEmpty) ...[
             const SizedBox(height: 12),
-            Text('皮肤主色（点一下设为源色）：',
+            Text('主色（点一下设为源色，当前 ${_layer.label}）：',
                 style: TextStyle(fontSize: 11.5, color: c.muted)),
             const SizedBox(height: 6),
             Wrap(
@@ -585,8 +752,9 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
           FilterChip(
             key: const Key('skin_edit_limit_region'),
             avatar: const Icon(Icons.center_focus_strong, size: 14),
-            label: const Text('只换当前部位', style: TextStyle(fontSize: 12)),
-            selected: _limitToRegion,
+            label: const Text('只换当前部位（仅皮肤层）',
+                style: TextStyle(fontSize: 12)),
+            selected: _limitToRegion && _layer == SkinEditLayer.skin,
             visualDensity: VisualDensity.compact,
             onSelected: (v) => setState(() => _limitToRegion = v),
           ),
@@ -612,7 +780,8 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
           Text(
             '换色只在内存里改，导出后点右上「用这张」回到生成器，'
             '再点「保存并启用」才写入皮肤库。原皮肤不会被覆盖。'
-            '肤色和衣服都是暖色时，建议开「只换当前部位」避免互伤。',
+            '肤色和衣服都是暖色时，建议开「只换当前部位」避免互伤；'
+            '披风是独立图层，需单独切换后换色。',
             style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.6),
           ),
         ],
@@ -675,8 +844,17 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
             key: Key('skin_edit_entry_${e.id}'),
             dense: true,
             selected: on,
-            leading: Icon(Icons.person_outline,
-                size: 18, color: on ? c.diamond : c.muted),
+            leading: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.person_outline,
+                    size: 18, color: on ? c.diamond : c.muted),
+                if (e.capeFileName.isNotEmpty) ...[
+                  const SizedBox(width: 2),
+                  Icon(Icons.flag, size: 13, color: c.diamond),
+                ],
+              ],
+            ),
             title: Text(e.name,
                 style: TextStyle(fontSize: 12, color: c.text),
                 maxLines: 1,
@@ -754,6 +932,7 @@ class _EditorCanvasPainter extends CustomPainter {
     required this.region,
     required this.gridLine,
     required this.focusRing,
+    this.bufferHeight = 64,
     this.sourceColor,
   });
 
@@ -761,6 +940,7 @@ class _EditorCanvasPainter extends CustomPainter {
   final PaintRegion? region;
   final Color gridLine;
   final Color focusRing;
+  final int bufferHeight;
   final Color? sourceColor;
 
   @override
@@ -769,7 +949,7 @@ class _EditorCanvasPainter extends CustomPainter {
     final viewX = r?.x ?? 0;
     final viewY = r?.y ?? 0;
     final viewW = r?.w ?? 64;
-    final viewH = r?.h ?? 64;
+    final viewH = r?.h ?? bufferHeight;
     final cell = size.width / viewW;
     final cellY = size.height / viewH;
 
@@ -791,7 +971,7 @@ class _EditorCanvasPainter extends CustomPainter {
       for (var y = 0; y < viewH; y++) {
         for (var x = 0; x < viewW; x++) {
           final gx = viewX + x, gy = viewY + y;
-          if (gx >= 64 || gy >= 64) continue;
+          if (gx >= 64 || gy >= bufferHeight) continue;
           final i = (gy * 64 + gx) * 4;
           if (px[i + 3] == 0) continue;
           p.color = Color.fromARGB(px[i + 3], px[i], px[i + 1], px[i + 2]);
@@ -826,5 +1006,6 @@ class _EditorCanvasPainter extends CustomPainter {
   bool shouldRepaint(covariant _EditorCanvasPainter old) =>
       old.pixels != pixels ||
       old.region != region ||
+      old.bufferHeight != bufferHeight ||
       old.sourceColor != sourceColor;
 }

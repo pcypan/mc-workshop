@@ -159,7 +159,7 @@ void main() {
     expect(src, contains("Key('skin_craft_figure_back')"));
   });
 
-  testWidgets('皮肤编辑页有打开编辑器入口、性别选择与预览', (tester) async {
+  testWidgets('皮肤编辑页只有打开编辑器入口，性别/预览已移入编辑器', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('skin_craft_edit');
     addTearDown(() {
       try {
@@ -181,10 +181,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 默认进「皮肤编辑」页（原「图片制作」入口已替换）。
+    // 默认进「皮肤编辑」页，只有一个打开编辑器入口。
     expect(find.byKey(const Key('skin_craft_edit_open')), findsOneWidget);
-    expect(find.byKey(const Key('skin_craft_gender_female')), findsOneWidget);
-    expect(find.text('3 · 预览'), findsOneWidget);
+    // 性别选择 + 预览已移入编辑器，入口页不再重复展示。
+    expect(find.byKey(const Key('skin_craft_gender_female')), findsNothing);
+    expect(find.text('3 · 预览'), findsNothing);
     // 旧的「选图 + 处理方式」入口应彻底消失。
     expect(find.byKey(const Key('skin_craft_pick')), findsNothing);
     expect(find.byKey(const Key('skin_craft_mode_cover')), findsNothing);

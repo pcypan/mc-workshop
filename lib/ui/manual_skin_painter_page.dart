@@ -24,6 +24,9 @@ import '../ui/color_picker_dialog.dart';
 import '../ui/draggable_app_bar.dart';
 import '../ui/theme.dart';
 import '../launcher/pixel_skin_painter.dart';
+import '../launcher/skin_service.dart' show SkinModel;
+import 'skin_edit_layers.dart';
+import 'skin_edit_preview.dart';
 import 'uv_paint_ops.dart';
 
 /// UV 区域定义：名字 + 矩形 + 属于内层还是外层。
@@ -82,7 +85,10 @@ const List<PaintRegion> kBaseRegions = [
 /// 手动绘制结果。
 class ManualPaintResult {
   final Uint8List png;
-  const ManualPaintResult(this.png);
+
+  /// 编辑后的披风 PNG（64×32）；为空表示没有披风。
+  final Uint8List? capePng;
+  const ManualPaintResult(this.png, {this.capePng});
 }
 
 /// 绘制工具。
@@ -118,12 +124,18 @@ class ManualSkinPainterPage extends StatefulWidget {
   const ManualSkinPainterPage({
     super.key,
     this.initialPng,
+    this.initialCapePng,
+    this.initialModel = SkinModel.classic,
     this.title = '手动绘制器',
     this.onWarn,
   });
 
   /// 进来时的底图（通常是当前预览里的皮肤）；为空则从透明画布开始。
   final Uint8List? initialPng;
+
+  /// 进来时的披风底图（64×32）；为空则无披风图层。
+  final Uint8List? initialCapePng;
+  final SkinModel initialModel;
   final String title;
   final void Function(String)? onWarn;
 
@@ -132,8 +144,23 @@ class ManualSkinPainterPage extends StatefulWidget {
 }
 
 class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
-  /// 64×64×4 的 RGBA 像素。
+  /// 64×64×4 的 RGBA 像素——始终指向**当前活动图层**的缓冲。
+  /// 所有绘制函数直接改它；切层时把当前缓冲存回 [_skinPixels]/[_capePixels]
+  /// 再换上目标层，绘制代码因此无需关心图层。
   late Uint8List _pixels;
+
+  /// 两层各自的持久缓冲。皮肤永远存在；披风为 null 表示这张皮肤没有披风。
+  Uint8List? _skinPixels;
+  Uint8List? _capePixels;
+  SkinEditLayer _layer = SkinEditLayer.skin;
+  SkinModel _model = SkinModel.classic;
+
+  // 实时预览（换笔后重新编码 PNG）。
+  Uint8List? _previewPng;
+  Uint8List? _capePreviewPng;
+  String _previewKey = '';
+
+  bool get _hasCape => _capePixels != null;
 
   Color _brush = const Color(0xFF3A6EA5);
   int _brushSize = 1;
@@ -180,10 +207,58 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   @override
   void initState() {
     super.initState();
-    _pixels = Uint8List(64 * 64 * 4);
+    _model = widget.initialModel;
+    _skinPixels = newLayerBuffer();
+    _pixels = _skinPixels!; // 当前活动层 = 皮肤
     if (widget.initialPng != null) {
       _loadInitial(widget.initialPng!);
     }
+    if (widget.initialCapePng != null) {
+      _loadCape(widget.initialCapePng!);
+    }
+  }
+
+  /// 载入披风底图到独立缓冲（不影响当前皮肤画布）。
+  Future<void> _loadCape(Uint8List png) async {
+    final buf = await decodeLayerPng(png, SkinEditLayer.cape);
+    if (buf == null || !mounted) return;
+    setState(() => _capePixels = buf);
+    _refreshPreview();
+  }
+
+  /// 切换编辑图层：把当前缓冲存回原层，再换上目标层。绘制代码无需感知。
+  void _switchLayer(SkinEditLayer to) {
+    if (to == SkinEditLayer.cape && _capePixels == null) return;
+    setState(() {
+      if (_layer == SkinEditLayer.skin) {
+        _skinPixels = _pixels;
+      } else {
+        _capePixels = _pixels;
+      }
+      _layer = to;
+      _pixels = to == SkinEditLayer.cape ? _capePixels! : _skinPixels!;
+      _focus = null; // 披风没有皮肤的部位划分，回全图
+      _undo.clear();
+      _redo.clear();
+    });
+  }
+
+  /// 重新编码当前两层，供实时预览刷新。
+  Future<void> _refreshPreview() async {
+    final skinBuf = _layer == SkinEditLayer.skin ? _pixels : _skinPixels;
+    final capeBuf = _layer == SkinEditLayer.cape ? _pixels : _capePixels;
+    final sPng = skinBuf == null
+        ? null
+        : await encodeLayerPng(skinBuf, SkinEditLayer.skin);
+    final cPng = capeBuf == null
+        ? null
+        : await encodeLayerPng(capeBuf, SkinEditLayer.cape);
+    if (!mounted) return;
+    setState(() {
+      _previewPng = sPng;
+      _capePreviewPng = cPng;
+      _previewKey = 'p${DateTime.now().microsecondsSinceEpoch}';
+    });
   }
 
   Future<void> _loadInitial(Uint8List png) async {
@@ -209,6 +284,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           }
         }
       });
+      _refreshPreview();
     } catch (e) {
       widget.onWarn?.call('读取底图失败，已从空白开始：$e');
     }
@@ -229,6 +305,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       _redo.add(Uint8List.fromList(_pixels));
       _pixels = Uint8List.fromList(_undo.removeLast());
     });
+    _refreshPreview();
   }
 
   void _redoStep() {
@@ -237,6 +314,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       _undo.add(Uint8List.fromList(_pixels));
       _pixels = Uint8List.fromList(_redo.removeLast());
     });
+    _refreshPreview();
   }
 
   // ===== 写像素 =====
@@ -335,28 +413,29 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   // ===== 导出 =====
 
-  Future<Uint8List?> _exportPng() async {
-    final buffer = await ui.ImmutableBuffer.fromUint8List(_pixels);
-    final descriptor = ui.ImageDescriptor.raw(
-      buffer,
-      width: 64,
-      height: 64,
-      pixelFormat: ui.PixelFormat.rgba8888,
-    );
-    final codec = await descriptor.instantiateCodec();
-    final frame = await codec.getNextFrame();
-    final bd = await frame.image.toByteData(format: ui.ImageByteFormat.png);
-    frame.image.dispose();
-    return bd?.buffer.asUint8List();
+  Future<Uint8List?> _exportLayer(SkinEditLayer layer) async {
+    final buffer = layer == SkinEditLayer.cape ? _capePixels : _skinPixels;
+    if (buffer == null) return null;
+    return encodeLayerPng(buffer, layer);
   }
 
   Future<void> _save() async {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      final png = await _exportPng();
+      // 先把当前活动层存回对应缓冲，保证导出的是最新像素。
+      if (_layer == SkinEditLayer.skin) {
+        _skinPixels = _pixels;
+      } else {
+        _capePixels = _pixels;
+      }
+      final png = await _exportLayer(SkinEditLayer.skin);
       if (png == null || !mounted) return;
-      Navigator.of(context).pop(ManualPaintResult(png));
+      final capePng = _capePixels == null
+          ? null
+          : await _exportLayer(SkinEditLayer.cape);
+      if (!mounted) return;
+      Navigator.of(context).pop(ManualPaintResult(png, capePng: capePng));
     } catch (e) {
       widget.onWarn?.call('导出失败：$e');
     } finally {
@@ -423,16 +502,45 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                _sectionLabel(c, Icons.layers, '编辑图层'),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(child: _manualLayerChip(c, SkinEditLayer.skin)),
+                    const SizedBox(width: 8),
+                    Expanded(child: _manualLayerChip(c, SkinEditLayer.cape)),
+                  ],
+                ),
+                if (!_hasCape)
+                  TextButton.icon(
+                    key: const Key('manual_add_cape'),
+                    onPressed: () => setState(() => _capePixels = newLayerBuffer()),
+                    icon: const Icon(Icons.add, size: 15),
+                    label: const Text('新建空白披风（64×32）',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                const SizedBox(height: 16),
                 _buildToolbar(c),
                 const SizedBox(height: 12),
                 Center(child: _buildCanvas(c, side)),
-                const SizedBox(height: 12),
-                _buildRegionJumper(c),
+                if (_layer == SkinEditLayer.skin) ...[
+                  const SizedBox(height: 12),
+                  _buildRegionJumper(c),
+                ],
+                const SizedBox(height: 20),
+                SkinEditPreview(
+                  skinPng: _previewPng,
+                  capePng: _capePreviewPng,
+                  cacheKey: _previewKey,
+                  slim: _model == SkinModel.slim,
+                  name: '手绘皮肤',
+                ),
                 const SizedBox(height: 16),
                 Text(
-                  '画布就是完整的 64×64 皮肤贴图。内层是角色本体，外层是帽子/外套那一圈半格厚的壳。'
-                  '点「部位」按钮跳到对应区域，放大后逐格画。'
-                  '工具里「直线 / 矩形」是拖出来才落笔，「填充」会把连通的同色块整片换掉。',
+                  _layer == SkinEditLayer.skin
+                      ? '画布就是完整的 64×64 皮肤贴图。内层是角色本体，外层是帽子/外套那一圈半格厚的壳。'
+                          '点「部位」按钮跳到对应区域，放大后逐格画。'
+                      : '当前画的是披风贴图（64×32）。披风是独立图层，画完切回皮肤层可继续画本体；两层会一起保存。',
                   style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.6),
                 ),
               ],
@@ -443,6 +551,53 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         ),    // Scaffold
       ),      // Focus
     );        // CallbackShortcuts
+  }
+
+  Widget _sectionLabel(McColors c, IconData icon, String text) => Row(
+        children: [
+          Icon(icon, size: 17, color: c.grass),
+          const SizedBox(width: 8),
+          Text(text,
+              style: TextStyle(
+                  fontSize: 14, fontWeight: FontWeight.w600, color: c.text)),
+        ],
+      );
+
+  Widget _manualLayerChip(McColors c, SkinEditLayer layer) {
+    final on = _layer == layer;
+    final disabled = layer == SkinEditLayer.cape && !_hasCape;
+    return InkWell(
+      key: Key('manual_layer_${layer.name}'),
+      onTap: disabled ? null : () => _switchLayer(layer),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(
+          color: on
+              ? c.diamond.withValues(alpha: 0.18)
+              : disabled
+                  ? c.card2.withValues(alpha: 0.5)
+                  : c.card,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: on ? c.diamond : c.line),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(layer == SkinEditLayer.skin
+                ? Icons.person_outline
+                : Icons.flag_outlined,
+                size: 15,
+                color: on ? c.diamond : c.muted),
+            const SizedBox(width: 6),
+            Text(
+              disabled ? '无披风' : layer.label,
+              style: TextStyle(fontSize: 12, color: on ? c.diamond : c.muted),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildToolbar(McColors c) => Column(
@@ -664,7 +819,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     // 聚焦某个部位时把该区域放大到整块画布尺寸，便于逐格画。
     final region = _focus;
     final viewW = region?.w ?? 64;
-    final viewH = region?.h ?? 64;
+    final viewH = region?.h ?? _layer.bufferRows;
 
     // 视图边长按区域长宽比计算，保证格子是正方形。
     final cell = side / (viewW > viewH ? viewW : viewH);
@@ -703,6 +858,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           painter: _SkinCanvasPainter(
             pixels: _pixels,
             region: region,
+            bufferHeight: _layer.bufferRows,
             gridLine: c.line.withValues(alpha: 0.35),
             focusRing: c.diamond,
             // 形状工具的实时预览：只画在预览层，抬手才写进像素。
@@ -732,7 +888,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     final oy = region?.y ?? 0;
     final gx = (local.dx / cell).floor() + ox;
     final gy = (local.dy / cell).floor() + oy;
-    if (gx < 0 || gy < 0 || gx >= 64 || gy >= 64) return null;
+    if (gx < 0 || gy < 0 || gx >= 64 || gy >= _layer.bufferRows) return null;
     return (gx, gy);
   }
 
@@ -797,6 +953,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       });
     }
     _dragKey = null;
+    _refreshPreview(); // 抬笔后刷新实时预览（皮肤/披风各自编码）
   }
 
   Widget _buildRegionJumper(McColors c) {
@@ -879,6 +1036,7 @@ class _SkinCanvasPainter extends CustomPainter {
     required this.region,
     required this.gridLine,
     required this.focusRing,
+    this.bufferHeight = 64,
     this.shapeStart,
     this.shapeEnd,
     this.shapeTool = PaintTool.brush,
@@ -890,6 +1048,9 @@ class _SkinCanvasPainter extends CustomPainter {
   final PaintRegion? region;
   final Color gridLine;
   final Color focusRing;
+
+  /// 当前图层的缓冲行数：皮肤 64、披风 32。
+  final int bufferHeight;
 
   /// 形状预览的起止点（网格坐标）。
   final (int, int)? shapeStart;
@@ -906,7 +1067,7 @@ class _SkinCanvasPainter extends CustomPainter {
     final viewX = r?.x ?? 0;
     final viewY = r?.y ?? 0;
     final viewW = r?.w ?? 64;
-    final viewH = r?.h ?? 64;
+    final viewH = r?.h ?? bufferHeight;
 
     final cell = size.width / viewW;
     final cellY = size.height / viewH;

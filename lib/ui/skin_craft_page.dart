@@ -198,14 +198,23 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         builder: (_) => SkinEditorPage(
           dataDir: widget.cfg.dataDir,
           initialPng: _skinPng,
+          initialCapePng: _capePng,
+          initialModel: _gender.expectedModel,
           onWarn: widget.onWarn,
         ),
       ),
     );
     if (result == null || !mounted) return;
     if (_nameCtrl.text.trim().isEmpty) _nameCtrl.text = result.name;
-    await _applySkinPng(result.png);
-    if (mounted) setState(() => _status = '皮肤编辑完成：已载入换色结果');
+    setState(() => _gender = result.model == SkinModel.slim
+        ? CharacterGender.female
+        : CharacterGender.male);
+    await _applySkinPng(result.png,
+        updateCape: true, capePng: result.capePng);
+    if (mounted) {
+      setState(() => _status = '皮肤编辑完成：已载入换色结果'
+          '${result.capePng != null ? '（含披风）' : ''}');
+    }
   }
 
   // ===== 提示词直接生成皮肤 =====
@@ -707,11 +716,15 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     }
   }
 
-  Future<void> _applySkinPng(Uint8List png) async {
+  Future<void> _applySkinPng(Uint8List png,
+      {bool updateCape = false, Uint8List? capePng}) async {
     if (!mounted) return;
     setState(() {
       _skinPng = png;
       _skinCacheKey = 'skin_craft_${DateTime.now().microsecondsSinceEpoch}';
+      // 编辑器/手绘回传时 updateCape=true，按回传值同步（null 即清空披风）。
+      // 其它调用不传，保持当前披风不变。
+      if (updateCape) _capePng = capePng;
     });
   }
 
@@ -911,33 +924,34 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   Widget _buildImageSource(McColors c) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _sectionLabel(c, Icons.swap_horiz, '1 · 打开皮肤编辑器'),
+          _sectionLabel(c, Icons.swap_horiz, '皮肤编辑'),
           const SizedBox(height: 10),
           Text(
-            '从皮肤库或文件夹里载入一张现成皮肤，点一下要改的颜色，'
-            '全图同色系（连同明暗阴影）一起换成新颜色。',
+            '从皮肤库或文件夹载入现成皮肤，智能换色（同色系连阴影一起换），'
+            '还能编辑披风、看实时 3D 预览。改完点「用这张」回来，'
+            '在页面底部保存并启用。',
             style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 14),
           OutlinedButton.icon(
             key: const Key('skin_craft_edit_open'),
             onPressed: _busy ? null : _openSkinEditor,
             icon: const Icon(Icons.edit, size: 18),
             label: Text(_skinPng == null
-                ? '打开编辑器（选皮肤库 / 文件夹里的 PNG）'
-                : '打开编辑器（以当前皮肤为底图）'),
+                ? '打开皮肤编辑器（选皮肤库 / 文件夹里的 PNG）'
+                : '打开皮肤编辑器（以当前皮肤为底图）'),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(double.infinity, 48),
             ),
           ),
-          const SizedBox(height: 20),
-          _sectionLabel(c, Icons.person_outline, '2 · 角色性别'),
-          const SizedBox(height: 10),
-          _genderSelector(c),
-          const SizedBox(height: 20),
-          _sectionLabel(c, Icons.visibility_outlined, '3 · 预览'),
-          const SizedBox(height: 10),
-          _buildPreview(c),
+          if (_skinPng != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              '当前已有皮肤${_capePng != null ? '（含披风）' : ''}；打开编辑器会以它为底图，'
+              '不带走则直接打开空白选择。',
+              style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.5),
+            ),
+          ],
         ],
       );
 
@@ -950,14 +964,18 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         fullscreenDialog: true,
         builder: (_) => ManualSkinPainterPage(
           initialPng: _skinPng,
+          initialCapePng: _capePng,
+          initialModel: _gender.expectedModel,
           onWarn: widget.onWarn,
         ),
       ),
     );
     if (result == null || !mounted) return;
-    await _applySkinPng(result.png);
+    await _applySkinPng(result.png,
+        updateCape: true, capePng: result.capePng);
     if (mounted) {
-      setState(() => _status = '手动绘制完成：64×64 皮肤贴图');
+      setState(() => _status = '手动绘制完成'
+          '${result.capePng != null ? '（含披风）' : ''}');
     }
   }
 
