@@ -213,6 +213,57 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('货架最前面「无」：取消选择、不贴部件', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pool = SkinPartPool.fromJsonString(
+      File('assets/skin_part_pool.json').readAsStringSync(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ManualSkinPainterPage(partPoolOverride: pool),
+    ));
+    await tester.pumpAndSettle();
+
+    final none = find.byKey(const Key('manual_part_slot_none'));
+    expect(none, findsOneWidget);
+    // 初始无选中：按钮禁用且"无"高亮（通过文案判断）。
+    expect(find.text('先点一个部件'), findsOneWidget);
+
+    // 点第一个部件后按钮进入可贴入态。
+    await tester.tap(find.byKey(const Key('manual_part_slot_0')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('并换成当前色'), findsOneWidget);
+
+    // 再点"无"取消：回到未选状态。
+    await tester.tap(none);
+    await tester.pumpAndSettle();
+    expect(find.text('先点一个部件'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('货架「无」在联动壳模式同样可取消选择', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pool = SkinPartPool.fromJsonString(
+      File('assets/skin_part_pool.json').readAsStringSync(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ManualSkinPainterPage(partPoolOverride: pool),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('manual_part_mode_shell')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('manual_part_slot_0')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('整套六面'), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('manual_part_slot_none')));
+    await tester.pumpAndSettle();
+    expect(find.text('先选一套联动壳'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('部件联想横向货架：滚轮转横向滚动 + 可拖动滚动条', (tester) async {
     await tester.binding.setSurfaceSize(const Size(760, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));

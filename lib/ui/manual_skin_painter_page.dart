@@ -1189,7 +1189,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                     ? '整面替换：用真实皮肤的整块面替换当前面（全不透明，整块覆盖，可撤销）。'
                     : (_activeRegion == null
                         ? '在画布上落笔后，会按部位和当前颜色把最合适的部件标为推荐。'
-                        : '当前落笔部位：${_regionCn(_activeRegion!)} · 绿色描边为推荐，点一下贴入（可撤销）。')),
+                        : '当前落笔部位：${_regionCn(_activeRegion!)} · 绿色描边为推荐，点一下贴入（可撤销）。')) +
+            ' 最前面「无」= 取消选择、不贴部件。',
             style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
           ),
           const SizedBox(height: 8),
@@ -1200,12 +1201,20 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                     key: const Key('manual_part_shelf'),
                     controller: ctrl,
                     scrollDirection: Axis.horizontal,
-                    itemCount: pool.shells(_shellName).length,
+                    itemCount: pool.shells(_shellName).length + 1,
                     itemBuilder: (ctx, i) {
-                      final kit = pool.shells(_shellName)[i];
+                      // 第 0 格固定为"无"：取消当前联动壳选择。
+                      if (i == 0) {
+                        return _noneSlot(
+                          c: c,
+                          selected: _selectedKit == null,
+                          onTap: () => setState(() => _selectedKit = null),
+                        );
+                      }
+                      final kit = pool.shells(_shellName)[i - 1];
                       final selected = _selectedKit?.id == kit.id;
                       return GestureDetector(
-                        key: Key('manual_part_slot_$i'),
+                        key: Key('manual_part_slot_${i - 1}'),
                         onTap: () => setState(() => _selectedKit = kit),
                         child: Container(
                           width: 60,
@@ -1246,13 +1255,21 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                     key: const Key('manual_part_shelf'),
                     controller: ctrl,
                     scrollDirection: Axis.horizontal,
-                    itemCount: _orderedParts(pool).length,
+                    itemCount: _orderedParts(pool).length + 1,
                     itemBuilder: (ctx, i) {
-                      final p = _orderedParts(pool)[i];
+                      // 第 0 格固定为"无"：取消当前部件选择（不贴任何部件）。
+                      if (i == 0) {
+                        return _noneSlot(
+                          c: c,
+                          selected: _selectedPart == null,
+                          onTap: () => setState(() => _selectedPart = null),
+                        );
+                      }
+                      final p = _orderedParts(pool)[i - 1];
                       final recommended = _isRecommended(p);
                       final selected = _selectedPart?.id == p.id;
                       return GestureDetector(
-                        key: Key('manual_part_slot_$i'),
+                        key: Key('manual_part_slot_${i - 1}'),
                         onTap: () => setState(() => _selectedPart = p),
                         child: Container(
                           width: 60,
@@ -1308,6 +1325,43 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           ),
         ),
       ],
+    );
+  }
+
+  /// 货架第 0 格"无"：点它取消当前部件/联动壳选择，表示不贴任何部件。
+  Widget _noneSlot({
+    required McColors c,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      key: const Key('manual_part_slot_none'),
+      onTap: onTap,
+      child: Container(
+        width: 60,
+        margin: const EdgeInsets.only(right: 6),
+        padding: const EdgeInsets.all(3),
+        decoration: BoxDecoration(
+          color: selected ? c.diamond.withValues(alpha: 0.18) : c.card2,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: selected ? c.diamond : c.line2,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.block_outlined,
+                size: 20, color: selected ? c.diamond : c.muted),
+            const SizedBox(height: 2),
+            Text('无',
+                style: TextStyle(
+                    fontSize: 10,
+                    color: selected ? c.diamond : c.muted)),
+          ],
+        ),
+      ),
     );
   }
 
@@ -1684,21 +1738,21 @@ class _PartThumbPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final cell = size.width / part.w;
+    // 等比居中：4×12 这类竖长部件若按宽度铺满会被高度裁掉，缩略图几乎不可见。
+    final cell = size.width / part.w < size.height / part.h
+        ? size.width / part.w
+        : size.height / part.h;
+    final offX = (size.width - cell * part.w) / 2;
+    final offY = (size.height - cell * part.h) / 2;
     final hsl = HSLColor.fromColor(Color(color));
     for (var y = 0; y < part.h; y++) {
       for (var x = 0; x < part.w; x++) {
         final p = part.pixels[y * part.w + x];
         if (p.transparent) continue;
         final px = mirror ? part.w - 1 - x : x;
-        final c = HSLColor.fromAHSL(
-          1.0,
-          (hsl.hue + p.h + 360) % 360,
-          (hsl.saturation * p.s).clamp(0.0, 1.0),
-          (hsl.lightness + p.l * 0.09).clamp(0.0, 1.0),
-        ).toColor();
+        final c = _thumbColor(hsl, p);
         canvas.drawRect(
-          Rect.fromLTWH(px * cell, y * cell, cell + 0.5, cell + 0.5),
+          Rect.fromLTWH(offX + px * cell, offY + y * cell, cell + 0.5, cell + 0.5),
           Paint()..color = c,
         );
       }
@@ -1708,6 +1762,24 @@ class _PartThumbPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PartThumbPainter old) =>
       old.part != part || old.color != color || old.mirror != mirror;
+}
+
+/// 缩略图着色：以画笔色为基调叠加部件的相对明度/色相/饱和偏移。
+///
+/// 画笔若为中性色（s≈0）或接近纯白（l≈1），照搬 recolor 公式会让所有像素
+/// 塌成同一个白/灰色，缩略图看不出形状。这里给饱和与明度留一个可辨下限，
+/// 让"深色描边 + 亮部"的层次在缩略图里依然看得见（仅影响缩略图，不影响贴入）。
+Color _thumbColor(HSLColor base, SkinPartPixel p) {
+  final sat = base.saturation < 0.18 ? 0.35 : base.saturation;
+  final lum = base.lightness > 0.85
+      ? 0.55
+      : (base.lightness < 0.15 ? 0.30 : base.lightness);
+  return HSLColor.fromAHSL(
+    1.0,
+    (base.hue + p.h + 360) % 360,
+    (sat * p.s).clamp(0.0, 1.0),
+    (lum + p.l * 0.12).clamp(0.06, 0.94),
+  ).toColor();
 }
 
 /// 联动壳缩略图：画一个面的模板 + 当前画笔色（kit 六面共用一套基色）。
@@ -1724,21 +1796,20 @@ class _KitThumbPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final cellW = size.width / face.w;
-    final cellH = size.height / face.h;
+    // 等比居中，与 _PartThumbPainter 一致。
+    final cell = size.width / face.w < size.height / face.h
+        ? size.width / face.w
+        : size.height / face.h;
+    final offX = (size.width - cell * face.w) / 2;
+    final offY = (size.height - cell * face.h) / 2;
     final hsl = HSLColor.fromColor(Color(color));
     for (var y = 0; y < face.h; y++) {
       for (var x = 0; x < face.w; x++) {
         final p = pixels[y * face.w + x];
         if (p.transparent) continue;
-        final c = HSLColor.fromAHSL(
-          1.0,
-          (hsl.hue + p.h + 360) % 360,
-          (hsl.saturation * p.s).clamp(0.0, 1.0),
-          (hsl.lightness + p.l * 0.09).clamp(0.0, 1.0),
-        ).toColor();
+        final c = _thumbColor(hsl, p);
         canvas.drawRect(
-          Rect.fromLTWH(x * cellW, y * cellH, cellW + 0.5, cellH + 0.5),
+          Rect.fromLTWH(offX + x * cell, offY + y * cell, cell + 0.5, cell + 0.5),
           Paint()..color = c,
         );
       }
