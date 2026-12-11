@@ -340,7 +340,20 @@ void main() {
     expect(kRecipeGenSystem, contains('near-white body'));
     expect(kRecipeGenSystem, contains('frosted plastic'));
     // 自检清单要把这些字段纳入，否则模型仍会漏。
-    expect(kRecipeGenSystem, contains('(9) eyeStyle="detailed"'));
+    //
+    // 第 9 条在 2026-12-11 改写过：原断言钉的是 `(9) eyeStyle="detailed"`，
+    // 但那条措辞正是 detailed 只占 14.4% 的原因（「除非面罩或冷峻」给了
+    // 两个过大的逃逸口）。现在改成「detailed 是通常答案 + 三档各给判据」，
+    // 断言随之改为校验新结构：必须写明 detailed 是多数派，且 none/visor 分开。
+    expect(kRecipeGenSystem, contains('(9) eyeStyle is "detailed"'));
+    // v15：eyeStyle 判据改成「计数式」而非「默认 + 例外」。
+    // 旧写法「detailed 是默认，除非面罩或冷峻」给了两个过大的逃逸口，
+    // 实测 146 份配方里 detailed 只占 14.4%，而真实皮肤是 54.4%。
+    // 下面三条钉住新结构，防止有人改回宽松写法：
+    expect(kRecipeGenSystem, contains('MORE THAN HALF'));
+    expect(kRecipeGenSystem, contains('a counted choice, not a'));
+    // none（无脸）必须与 visor（遮盖）明确分开，否则无脸头会被判 visor。
+    expect(kRecipeGenSystem, contains('NO FACE AT ALL'));
     expect(kRecipeGenSystem, contains('(10) garmentStyle'));
     expect(kRecipeGenSystem, contains('(11) edgeLight'));
     // 精简版必须给默认值指导，弱模型照抄 schema 示例即可。
