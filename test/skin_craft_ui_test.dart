@@ -41,7 +41,7 @@ void main() {
 
     expect(find.byKey(const Key('skin_ai_prompt')), findsOneWidget);
     expect(find.byKey(const Key('skin_ai_generate')), findsOneWidget);
-    expect(find.text('生成皮肤'), findsOneWidget);
+    expect(find.text('生成 3 张候选皮肤'), findsOneWidget);
     // 重试入口常驻，未生成前禁用（_lastPrompt 为空）。
     expect(find.byKey(const Key('skin_ai_regenerate')), findsOneWidget);
     final regen = tester.widget<OutlinedButton>(
@@ -81,6 +81,28 @@ void main() {
     await tester.tap(female);
     await tester.pumpAndSettle();
     expect(tester.widget<ChoiceChip>(female).selected, isTrue);
+
+    // 一次出几张：默认 3 张，可切到 1/2/3，按钮文案随数量变。
+    for (final n in [1, 2, 3]) {
+      expect(find.byKey(Key('skin_ai_batch_$n')), findsOneWidget);
+    }
+    expect(
+      tester.widget<ChoiceChip>(find.byKey(const Key('skin_ai_batch_3'))).selected,
+      isTrue,
+      reason: '默认一次出 3 张候选',
+    );
+    expect(find.text('生成 3 张候选皮肤'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('skin_ai_batch_1')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<ChoiceChip>(find.byKey(const Key('skin_ai_batch_1'))).selected,
+      isTrue,
+    );
+    expect(find.text('只出 1 张，最省额度。'), findsOneWidget);
+    expect(find.text('生成皮肤'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('skin_ai_batch_2')));
+    await tester.pumpAndSettle();
+    expect(find.text('生成 2 张候选皮肤'), findsOneWidget);
 
     // 未生成时不显示进度条和预览；未配置 API 时点击生成给明确提示。
     expect(find.byKey(const Key('skin_ai_progress')), findsNothing);

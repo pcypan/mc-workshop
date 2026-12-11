@@ -22,6 +22,7 @@ import '../core/api_presets.dart';
 import '../core/diagnostics/skin_gen_diagnostics.dart';
 import '../core/prompt_expander.dart';
 import '../core/recipe_generator.dart';
+import '../core/skin_batch.dart';
 import '../core/skin_recipe.dart';
 import '../core/skin_prompt.dart';
 import '../launcher/pixel_skin_painter.dart';
@@ -112,6 +113,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   // AI 自动扩写：短输入/中文角色名先让文本模型补成完整英文角色形象。
   bool _autoExpand = true;
   String _expandedPrompt = ''; // 最近一次扩写结果（展示 + 让用户微调）
+
+  // 一次生成出几张候选：扩写只做一次，配方并发 N 次，结果全进历史任挑。
+  // 上限 3：再多会瞬间吃掉 N 倍额度、且容易撞供应商限流（429）。
+  int _batchCount = 3;
 
   // 生成进度：接口是同步请求，没有服务端进度回调，用阶段 + 缓动给可见反馈。
   Timer? _progressTimer;
@@ -279,11 +284,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     required SkinRecipe? raw,
     required SkinRecipe recipe,
     required bool ok,
+    String idSuffix = '',
   }) {
     try {
       _genLog.append(
         SkinGenRecord(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          id: DateTime.now().microsecondsSinceEpoch.toString() + idSuffix,
           time: DateTime.now(),
           trigger: trigger,
           input: input,
@@ -315,11 +321,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     required String model,
     required String reason,
     required bool ok,
+    String idSuffix = '',
   }) {
     try {
       _genLog.append(
         SkinGenRecord(
-          id: DateTime.now().microsecondsSinceEpoch.toString(),
+          id: DateTime.now().microsecondsSinceEpoch.toString() + idSuffix,
           time: DateTime.now(),
           trigger: trigger,
           input: input,
@@ -416,8 +423,6 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       var expandMs = 0;
       var didExpand = false;
       String? expandError;
-      SkinRecipe? rawRecipe;
-      var fromPreset = false;
 
       // 主流程必须用扩写后的英文外观描述：原始短输入（如「红发女骑士」）
       // 信息量太少，模型会套用默认英雄配色，画出来跟提示词对不上。
@@ -450,80 +455,64 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         }
         expandMs = watch.elapsedMilliseconds;
       }
-      fromPreset = canonicalRecipeFor(input) != null;
-      watch
-        ..reset()
-        ..start();
-
       _lastPrompt = sourceText;
-      final recipe = await generateRecipeFromEngine(
+      final batch = await generateSkinBatch(
         engine,
         sourceText,
+        count: _batchCount,
         modelOverride: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
         slim: slim,
-        onRawRecipe: (raw) => rawRecipe = raw,
+        onProgress: (done, total) {
+          if (mounted) {
+            _advanceProgress(
+              0.2 + 0.35 * done / total,
+              '配方已返回 $done/$total 张，正在绘制…',
+            );
+          }
+        },
       );
-      final recipeMs = watch.elapsedMilliseconds;
       if (!mounted) return;
-      _recordGen(
+      // 批量里每张的 raw / 耗时 / 成败独立埋点，见 _finishBatch。
+      final okCount = await _finishBatch(
+        batch,
+        slim,
+        label: '生成',
         input: input,
-        recipePrompt: sourceText,
-        trigger: SkinGenTrigger.create,
+        prompt: sourceText,
         model: designModel,
         expanded: didExpand,
         expandMs: didExpand ? expandMs : null,
         expandError: expandError,
-        recipeMs: recipeMs,
-        fromPreset: fromPreset,
-        raw: rawRecipe,
-        recipe: recipe,
-        ok: true,
       );
-      await _finishRecipe(recipe, slim, label: '生成');
-    } on RecipeGenException catch (e) {
-      // 配方失败先用原输入重试一次：扩写后的文本可能丢了否定词或过于冗长。
-      // 仍失败就**直接报错**，不再降级到文生图。
-      if (_lastPrompt.isNotEmpty && _lastPrompt != _promptCtrl.text.trim()) {
-        widget.onWarn('配方生成失败（${e.message}），用原输入重试一次…');
+      // 全失败且刚才扩写过：扩写文本可能丢了否定词或过于冗长，用原输入再试一批。
+      // 部分成功不重试——已有候选可挑，重试只会重复扣费。
+      if (okCount == 0 &&
+          sourceText != input &&
+          input.trim().isNotEmpty) {
+        widget.onWarn('扩写后的配方全部失败，用原输入重试一批…');
         _advanceProgress(0.12, '配方失败，原输入重试…');
-        try {
-          final retried = await generateRecipeFromEngine(
-            engine,
-            _promptCtrl.text.trim(),
-            slim: slim,
-          );
-          if (!mounted) return;
-          _lastPrompt = _promptCtrl.text.trim();
-          await _finishRecipe(retried, slim, label: '生成');
-          return;
-        } on RecipeGenException catch (e2) {
-          _clearProgress();
-          final msg = '配方生成失败：${e2.message}';
-          widget.onWarn(msg);
-          _recordGenFail(
-            input: input,
-            prompt: _promptCtrl.text.trim(),
-            trigger: SkinGenTrigger.retry,
-            model: designModel,
-            reason: e2.message,
-            ok: false,
-          );
-          if (mounted) setState(() => _status = msg);
-          return;
-        }
+        final retryBatch = await generateSkinBatch(
+          engine,
+          input,
+          count: _batchCount,
+          modelOverride: designModel,
+          slim: slim,
+        );
+        if (!mounted) return;
+        _lastPrompt = input;
+        await _finishBatch(
+          retryBatch,
+          slim,
+          label: '生成',
+          input: input,
+          prompt: input,
+          model: designModel,
+          expanded: false,
+          expandMs: null,
+          expandError: expandError,
+          trigger: SkinGenTrigger.retry,
+        );
       }
-      _clearProgress();
-      final msg = '配方生成失败：${e.message}';
-      widget.onWarn(msg);
-      _recordGenFail(
-        input: input,
-        prompt: sourceText,
-        trigger: SkinGenTrigger.create,
-        model: designModel,
-        reason: e.message,
-        ok: false,
-      );
-      if (mounted) setState(() => _status = msg);
     } catch (e) {
       _clearProgress();
       widget.onWarn('皮肤生成失败：$e');
@@ -545,29 +534,26 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   // ===== 共用：应用贴图 / 保存 =====
 
   /// 配方 → 皮肤/披风 PNG → 写入历史并展示。生成、重试、微调共用这条出口。
+  /// [select] 为 false 时只渲染并入历史，不切当前预览、不推进度条——批量生成
+  /// 时由调用方在全部完成后统一选第一张并收尾，避免 N 次 setState 互相覆盖。
   Future<_CraftResult> _finishRecipe(
     SkinRecipe recipe,
     bool slim, {
     required String label,
+    bool select = true,
   }) async {
-    _advanceProgress(0.55, '配方已生成，${SkinGenSkill.phases[2].label}…');
+    if (select) {
+      _advanceProgress(0.55, '配方已生成，${SkinGenSkill.phases[2].label}…');
+    }
     widget.onLog('皮肤配方：${recipe.name}（${recipe.palette.length} 色调色板）');
     final png = await paintPixelSkin(recipe);
     Uint8List? capePng;
     if (recipe.cape.enabled) {
-      _advanceProgress(0.75, '角色带披风，正在绘制 64×32 披风贴图…');
+      if (select) {
+        _advanceProgress(0.75, '角色带披风，正在绘制 64×32 披风贴图…');
+      }
       capePng = await paintCape(recipe);
       widget.onLog('已为该角色生成披风（${recipe.cape.style}），进游戏自动穿戴。');
-    }
-    if (!mounted) {
-      return _CraftResult(
-        recipe: recipe,
-        png: png,
-        capePng: capePng,
-        prompt: _lastPrompt,
-        gender: _gender,
-        label: label,
-      );
     }
     final result = _CraftResult(
       recipe: recipe,
@@ -577,18 +563,107 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       gender: _gender,
       label: label,
     );
+    if (!mounted) return result;
     setState(() {
       _history.add(result);
-      _historyIndex = _history.length - 1;
-      _skinPng = png;
-      _capePng = capePng;
-      _skinCacheKey = 'skin_craft_${DateTime.now().microsecondsSinceEpoch}';
-      _aiImage = null; // 切回配方路线，避免误走图片预览文案
-      _status = '${result.label}完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型';
+      if (select) {
+        _historyIndex = _history.length - 1;
+        _skinPng = png;
+        _capePng = capePng;
+        _skinCacheKey = 'skin_craft_${DateTime.now().microsecondsSinceEpoch}';
+        _aiImage = null; // 切回配方路线，避免误走图片预览文案
+        _status = '${result.label}完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型';
+      }
     });
-    _advanceProgress(1, '生成完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型');
+    if (select) {
+      _advanceProgress(1, '生成完成 · ${_gender.label}性 ${slim ? 'Alex' : 'Steve'} 模型');
+    }
     widget.onLog('${recipe.name} 按 UV 精确绘制完成，硬边色块可直接进游戏。');
     return result;
+  }
+
+  /// 批量生成：把 N 个配方逐张渲染进历史，全部完成后统一选第一张展示。
+  ///
+  /// 埋点按张分别记（每张的 raw / 耗时 / 成败独立），这样「一次出多张」不会
+  /// 让字段缺口统计的分母失真。canonical 角色由核心层自动降为 1 张。
+  Future<int> _finishBatch(
+    List<SkinBatchOutcome> outcomes,
+    bool slim, {
+    required String label,
+    required String input,
+    required String prompt,
+    required String model,
+    required bool expanded,
+    required int? expandMs,
+    required String? expandError,
+    SkinGenTrigger trigger = SkinGenTrigger.create,
+  }) async {
+    final firstIndex = _history.length;
+    var okCount = 0;
+    for (final o in outcomes) {
+      final suffix = '_b${o.index}';
+      if (!o.ok) {
+        if (o.fromPreset) continue; // canonical 降级掉的那张，不算失败
+        final msg = '第 ${o.index + 1} 张配方失败：${o.error}';
+        widget.onWarn(msg);
+        _recordGenFail(
+          input: input,
+          prompt: prompt,
+          trigger: trigger,
+          model: model,
+          reason: '${o.error}',
+          ok: false,
+          idSuffix: suffix,
+        );
+        continue;
+      }
+      final recipe = o.recipe!;
+      _recordGen(
+        input: input,
+        recipePrompt: prompt,
+        trigger: trigger,
+        model: model,
+        expanded: expanded,
+        expandMs: expandMs,
+        expandError: expandError,
+        recipeMs: o.elapsedMs,
+        fromPreset: o.fromPreset,
+        raw: o.raw,
+        recipe: recipe,
+        ok: true,
+        idSuffix: suffix,
+      );
+      await _finishRecipe(recipe, slim, label: label, select: false);
+      okCount++;
+      if (mounted) {
+        _advanceProgress(
+          0.55 + 0.35 * okCount / outcomes.length,
+          '已绘制 $okCount/${outcomes.length} 张…',
+        );
+      }
+    }
+    if (!mounted) return okCount;
+    if (okCount == 0) {
+      _clearProgress();
+      setState(() => _status = '本批全部失败，已保留上一次结果');
+      return 0;
+    }
+    // 选中本批第一张：缩略图里它高亮，用户点其它张即切换。
+    final first = _history[firstIndex];
+    setState(() {
+      _historyIndex = firstIndex;
+      _skinPng = first.png;
+      _capePng = first.capePng;
+      _skinCacheKey = 'skin_craft_${DateTime.now().microsecondsSinceEpoch}';
+      _aiImage = null;
+      final preset = outcomes.any((o) => o.fromPreset);
+      _status = preset
+          ? '生成完成 · 标准配色角色只有 1 张固定造型'
+          : '生成 $okCount 张候选 · 点下方缩略图任挑一张';
+    });
+    _advanceProgress(1, '生成完成 · $okCount 张候选可挑');
+    widget.onLog('本批 $okCount 张已按 UV 绘制完成，硬边色块可直接进游戏。');
+    return okCount;
   }
 
   /// 换一批：复用已扩写的提示词重新出配方，不再重复扩写扣费。
@@ -612,36 +687,34 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     _beginProgress('内置技能 ${SkinGenSkill.name} ${SkinGenSkill.version} 重新设计…');
     try {
       final slim = _gender == CharacterGender.female;
-      // 重试直接用上次送模型的文本（含扩写结果），省一次扩写调用。
-      SkinRecipe? rawRecipe;
-      final watch = Stopwatch()..start();
-      final recipe = await generateRecipeFromEngine(
+      // 换一批同样按「一次 N 张」批量出图，文本复用上次扩写结果不再扣费。
+      final designModel = skinDesignModel(engine, widget.cfg.imageApiExpandModel);
+      final batch = await generateSkinBatch(
         engine,
         prompt,
-        modelOverride: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
+        count: _batchCount,
+        modelOverride: designModel,
         slim: slim,
-        onRawRecipe: (raw) => rawRecipe = raw,
+        onProgress: (done, total) {
+          if (mounted) {
+            _advanceProgress(0.2 + 0.5 * done / total, '换一批：已返回 $done/$total 张…');
+          }
+        },
       );
-      final recipeMs = watch.elapsedMilliseconds;
       if (!mounted) return;
-      // 换一批同样会调模型，是猜错率的有效样本，必须记下来——
-      // 否则统计会系统性偏向「首次生成」这一种情境。
-      _recordGen(
+      // 每张都埋点：换一批也是猜错率的有效样本，不能只统计首次生成。
+      await _finishBatch(
+        batch,
+        slim,
+        label: '重试',
         input: _promptCtrl.text.trim(),
-        recipePrompt: prompt,
-        trigger: SkinGenTrigger.regenerate,
-        model: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
-        // 文本是复用上次扩写结果，本次没再调扩写接口。
+        prompt: prompt,
+        model: designModel,
         expanded: false,
         expandMs: null,
         expandError: null,
-        recipeMs: recipeMs,
-        fromPreset: canonicalRecipeFor(prompt) != null,
-        raw: rawRecipe,
-        recipe: recipe,
-        ok: true,
+        trigger: SkinGenTrigger.regenerate,
       );
-      await _finishRecipe(recipe, slim, label: '重试');
     } catch (e) {
       _clearProgress();
       widget.onWarn('重试失败：$e（上次结果已保留）');
@@ -1110,6 +1183,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         const SizedBox(height: 10),
         _genderSelector(c),
         const SizedBox(height: 20),
+        _sectionLabel(c, Icons.grid_view_outlined, '3 · 一次出几张'),
+        const SizedBox(height: 10),
+        _batchCountSelector(c),
+        const SizedBox(height: 20),
         Container(
           decoration: BoxDecoration(
             color: c.card2,
@@ -1162,7 +1239,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           key: const Key('skin_ai_generate'),
           onPressed: _busy ? null : _generateAi,
           icon: const Icon(Icons.auto_awesome, size: 18),
-          label: Text(_busy ? '正在生成皮肤…' : '生成皮肤'),
+          label: Text(_busy
+              ? '正在生成皮肤…'
+              : (_batchCount > 1 ? '生成 $_batchCount 张候选皮肤' : '生成皮肤')),
           style: FilledButton.styleFrom(
             minimumSize: const Size(double.infinity, 44),
           ),
@@ -1223,6 +1302,36 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           Text(
             '男 = classic（宽肩宽臂），女 = slim（细臂）；保存的皮肤会用对应模型。',
             style: TextStyle(fontSize: 12, color: c.muted, height: 1.5),
+          ),
+        ],
+      );
+
+  /// 一次生成出几张候选：扩写只做一次，配方并发 N 次，结果全进历史任挑。
+  /// 上限 3——再多会瞬间吃掉 N 倍额度、且容易撞供应商限流。
+  Widget _batchCountSelector(McColors c) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final n in const [1, 2, 3])
+                ChoiceChip(
+                  key: Key('skin_ai_batch_$n'),
+                  label: Text('$n 张'),
+                  selected: _batchCount == n,
+                  onSelected: _busy
+                      ? null
+                      : (_) => setState(() => _batchCount = n),
+                ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _batchCount == 1
+                ? '只出 1 张，最省额度。'
+                : '一次并发出 $_batchCount 张不同候选（扩写只扣一次费），生成后点下方缩略图任挑；'
+                    '会同时消耗 $_batchCount 倍配方额度。',
+            style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
           ),
         ],
       );
@@ -1480,7 +1589,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             Icon(Icons.history, size: 14, color: c.muted),
             const SizedBox(width: 6),
             Text(
-              '生成历史（${_history.length} 次）',
+              '生成历史（${_history.length} 张）',
               style: TextStyle(fontSize: 11, color: c.muted),
             ),
             const Spacer(),
@@ -1540,7 +1649,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         ),
         const SizedBox(height: 4),
         Text(
-          '点缩略图可回溯任意一次结果；换一批与微调都会追加新记录，不覆盖旧图。',
+          '点缩略图可任挑本批候选、也能回溯历史；换一批与微调都会追加新记录，不覆盖旧图。',
           style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
         ),
         const SizedBox(height: 10),
