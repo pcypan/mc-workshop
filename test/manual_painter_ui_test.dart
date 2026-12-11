@@ -6,6 +6,7 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/skin_part_pool.dart';
@@ -209,6 +210,55 @@ void main() {
     await tester.tap(find.byKey(const Key('manual_part_cat_pants')));
     await tester.pumpAndSettle();
     expect(find.text('先选一套联动壳'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('部件联想横向货架：滚轮转横向滚动 + 可拖动滚动条', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(760, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pool = SkinPartPool.fromJsonString(
+      File('assets/skin_part_pool.json').readAsStringSync(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ManualSkinPainterPage(partPoolOverride: pool),
+    ));
+    await tester.pumpAndSettle();
+
+    final shelf = find.byKey(const Key('manual_part_shelf'));
+    expect(shelf, findsOneWidget);
+
+    // 有可拖动的滚动条叠在横向列表上。
+    expect(
+      find.ancestor(of: shelf, matching: find.byType(Scrollbar)),
+      findsWidgets,
+    );
+
+    // 找到最近的带滚轮监听的 Listener（_WheelHScrollView 内置）。
+    final listenerFinder = find.ancestor(
+      of: shelf,
+      matching: find.byWidgetPredicate(
+        (w) => w is Listener && w.onPointerSignal != null,
+      ),
+    );
+    expect(listenerFinder, findsWidgets);
+    final listener = tester.widget<Listener>(listenerFinder.first);
+
+    final controller = tester.widget<ListView>(shelf).controller;
+    expect(controller, isNotNull);
+    expect(controller!.offset, 0.0);
+
+    // 向下滚轮 dy>0 应转成横向 offset 增加；向上滚轮回到 0。
+    listener.onPointerSignal!(
+      PointerScrollEvent(scrollDelta: const Offset(0, 240)),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.offset, greaterThan(0.0));
+
+    listener.onPointerSignal!(
+      PointerScrollEvent(scrollDelta: const Offset(0, -240)),
+    );
+    await tester.pumpAndSettle();
+    expect(controller.offset, 0.0);
     expect(tester.takeException(), isNull);
   });
 }

@@ -17,6 +17,7 @@ library;
 
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -1089,9 +1090,10 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         ),
         const SizedBox(height: 8),
         // 形态切换：贴片（透明不覆盖）/ 整面（整块替换）/ 联动壳（六面配套）。
-        SizedBox(
+        _WheelHScrollView(
           height: 30,
-          child: ListView(
+          builder: (ctrl) => ListView(
+            controller: ctrl,
             scrollDirection: Axis.horizontal,
             children: [
               for (final mode in _PartMode.values)
@@ -1126,9 +1128,10 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         ),
         const SizedBox(height: 6),
         // 类别行（贴片/整面共用类别 chip；壳用套装名）。
-        SizedBox(
+        _WheelHScrollView(
           height: 32,
-          child: ListView(
+          builder: (ctrl) => ListView(
+            controller: ctrl,
             scrollDirection: Axis.horizontal,
             children: [
               if (_partMode == _PartMode.shell)
@@ -1190,11 +1193,12 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
             style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
           ),
           const SizedBox(height: 8),
-          SizedBox(
+          _WheelHScrollView(
             height: 68,
-            child: _partMode == _PartMode.shell
+            builder: (ctrl) => _partMode == _PartMode.shell
                 ? ListView.builder(
                     key: const Key('manual_part_shelf'),
+                    controller: ctrl,
                     scrollDirection: Axis.horizontal,
                     itemCount: pool.shells(_shellName).length,
                     itemBuilder: (ctx, i) {
@@ -1240,6 +1244,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   )
                 : ListView.builder(
                     key: const Key('manual_part_shelf'),
+                    controller: ctrl,
                     scrollDirection: Axis.horizontal,
                     itemCount: _orderedParts(pool).length,
                     itemBuilder: (ctx, i) {
@@ -1743,4 +1748,56 @@ class _KitThumbPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _KitThumbPainter old) =>
       old.face != face || old.pixels != pixels || old.color != color;
+}
+
+/// 横向滚动容器：可见拖动条 + 鼠标滚轮转横向滚动。
+///
+/// 桌面端鼠标滚轮默认只发垂直方向的 PointerScrollEvent，横向 ListView 收不到，
+/// 窗口窄时后面的类别/部件就选不上。这里把 dy 转成横向 offset，并叠加一条
+/// 可拖动的滚动条；Scrollbar 是叠绘控件，不占布局宽度，不影响 chip 排布。
+class _WheelHScrollView extends StatefulWidget {
+  const _WheelHScrollView({
+    required this.height,
+    required this.builder,
+  });
+
+  final double height;
+  final Widget Function(ScrollController controller) builder;
+
+  @override
+  State<_WheelHScrollView> createState() => _WheelHScrollViewState();
+}
+
+class _WheelHScrollViewState extends State<_WheelHScrollView> {
+  final ScrollController _ctrl = ScrollController();
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: widget.height,
+      child: Scrollbar(
+        controller: _ctrl,
+        thumbVisibility: true,
+        child: Listener(
+          onPointerSignal: (event) {
+            if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
+              final max = _ctrl.hasClients
+                  ? _ctrl.position.maxScrollExtent
+                  : 0.0;
+              if (max <= 0) return;
+              final target = (_ctrl.offset + event.scrollDelta.dy).clamp(0.0, max);
+              _ctrl.jumpTo(target);
+            }
+          },
+          child: widget.builder(_ctrl),
+        ),
+      ),
+    );
+  }
 }
