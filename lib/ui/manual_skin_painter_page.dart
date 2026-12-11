@@ -483,15 +483,30 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       } else {
         final colored = recolorPart(part, brush);
         final (ax, ay) = _partAnchor(part.category);
-        placePart(
-          _pixels,
-          colored,
-          w: part.w,
-          h: part.h,
-          anchorX: ax,
-          anchorY: ay,
-          mirror: _partMirror,
-        );
+        final mirrorTo = part.category.mirrorAnchor;
+        if (_partMirror && mirrorTo != null) {
+          // 四肢镜像：左右臂/腿是 y16 / y48 两个独立 UV 区，原锚点 + 对侧锚点各贴一份，
+          // 对侧那份像素左右翻转。和画笔"两边都落笔"一致，画面另一半才会跟着有部件。
+          placePart(_pixels, colored,
+              w: part.w, h: part.h, anchorX: ax, anchorY: ay);
+          placePart(_pixels, colored,
+              w: part.w,
+              h: part.h,
+              anchorX: mirrorTo.$1,
+              anchorY: mirrorTo.$2,
+              mirror: true);
+        } else {
+          // 非四肢（脸/身/帽）仍按块内翻转；单侧部件未开镜像时保持原样贴一份。
+          placePart(
+            _pixels,
+            colored,
+            w: part.w,
+            h: part.h,
+            anchorX: ax,
+            anchorY: ay,
+            mirror: _partMirror && mirrorTo == null,
+          );
+        }
         hint = '已${part.category.isPanel ? '替换整面' : '贴入'}「${part.category.label}」并换成当前画笔色';
       }
     }

@@ -113,16 +113,21 @@ void main() {
     expect(tester.widget<Tooltip>(hatTip).message, contains('第二层壳'));
   });
 
-  testWidgets('部件联想侧栏：17 类切换、镜像、贴入入口常驻', (tester) async {
+  testWidgets('部件联想侧栏：23 类切换（含左侧四肢）、镜像、贴入入口常驻', (tester) async {
     await pumpPage(tester);
+    // 类别 chip 是横向懒加载列表：加宽视口让全部 23 类都进视口，避免视口外不渲染。
+    await tester.binding.setSurfaceSize(const Size(3600, 1000));
+    await tester.pumpAndSettle();
 
     expect(find.textContaining('部件联想 · 真实皮肤提取'), findsOneWidget);
     for (final wire in [
       'brow', 'eye', 'mouth', 'collar', 'chest', 'hem', 'sleeve', 'glove',
-      'belt', 'shoe', 'hatTop', 'hatFront', 'hatSide', 'hatBack', 'jacket',
-      'outerSleeve', 'pants',
+      'belt', 'shoe', 'leftSleeve', 'leftGlove', 'leftBelt', 'leftShoe',
+      'hatTop', 'hatFront', 'hatSide', 'hatBack', 'jacket', 'outerSleeve',
+      'pants', 'leftOuterSleeve', 'leftPants',
     ]) {
-      expect(find.byKey(Key('manual_part_cat_$wire')), findsOneWidget);
+      expect(find.byKey(Key('manual_part_cat_$wire')), findsOneWidget,
+          reason: '缺少类别 chip: $wire');
     }
     expect(find.byKey(const Key('manual_part_mirror')), findsOneWidget);
     expect(find.byKey(const Key('manual_part_apply')), findsOneWidget);

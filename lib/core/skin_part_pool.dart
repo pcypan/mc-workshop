@@ -24,28 +24,36 @@ enum SkinPartCategory {
   collar('collar', '衣领', 8, 3, 20, 20),
   chest('chest', '胸腹', 8, 6, 20, 23),
   hem('hem', '下摆', 8, 3, 20, 29),
-  // 内层·四肢（右臂/右腿正面）
-  sleeve('sleeve', '短袖', 4, 4, 44, 20),
-  glove('glove', '手套', 4, 3, 44, 29),
-  belt('belt', '腰带', 4, 3, 4, 20),
-  shoe('shoe', '鞋', 4, 3, 4, 29),
+  // 内层·四肢（右臂/右腿在 y16 区，左臂/左腿在 y48 区——两套独立 UV）
+  sleeve('sleeve', '右臂短袖', 4, 4, 44, 20),
+  glove('glove', '右手套', 4, 3, 44, 29),
+  belt('belt', '右腿腰带', 4, 3, 4, 20),
+  shoe('shoe', '右鞋', 4, 3, 4, 29),
+  leftSleeve('leftSleeve', '左臂短袖', 4, 4, 36, 52),
+  leftGlove('leftGlove', '左手套', 4, 3, 36, 61),
+  leftBelt('leftBelt', '左腿腰带', 4, 3, 20, 52),
+  leftShoe('leftShoe', '左鞋', 4, 3, 20, 61),
   // 外层·帽子
   hatTop('hatTop', '帽顶', 8, 8, 40, 0),
   hatFront('hatFront', '帽檐', 8, 4, 32, 8),
   hatSide('hatSide', '帽侧', 8, 8, 40, 8),
   hatBack('hatBack', '帽后', 8, 8, 56, 8),
-  // 外层·衣袖/裤
+  // 外层·衣袖/裤（左右各一套）
   jacket('jacket', '外套', 8, 6, 20, 36),
-  outerSleeve('outerSleeve', '外袖', 4, 6, 44, 36),
-  pants('pants', '外裤', 4, 6, 4, 36),
+  outerSleeve('outerSleeve', '右臂外袖', 4, 6, 44, 36),
+  pants('pants', '右腿外裤', 4, 6, 4, 36),
+  leftOuterSleeve('leftOuterSleeve', '左臂外袖', 4, 6, 44, 52),
+  leftPants('leftPants', '左腿外裤', 4, 6, 4, 52),
   // 整面：完整 UV 面，整块替换（区别于上方"透明不覆盖"的贴片）
   headFace('headFace', '整面·头正', 8, 8, 8, 8),
   headSide('headSide', '整面·头侧', 8, 8, 0, 8),
   headBack('headBack', '整面·头后', 8, 8, 24, 8),
   bodyFront('bodyFront', '整面·身正', 8, 12, 20, 20),
   bodyBack('bodyBack', '整面·身背', 8, 12, 32, 20),
-  armFront('armFront', '整面·臂正', 4, 12, 44, 20),
-  legFront('legFront', '整面·腿正', 4, 12, 4, 20);
+  armFront('armFront', '整面·右臂正', 4, 12, 44, 20),
+  legFront('legFront', '整面·右腿正', 4, 12, 4, 20),
+  leftArmFront('leftArmFront', '整面·左臂正', 4, 12, 36, 52),
+  leftLegFront('leftLegFront', '整面·左腿正', 4, 12, 20, 52);
 
   const SkinPartCategory(
     this.wire,
@@ -82,12 +90,19 @@ enum SkinPartCategory {
           const ['body'],
         SkinPartCategory.sleeve ||
         SkinPartCategory.glove ||
-        SkinPartCategory.outerSleeve =>
+        SkinPartCategory.outerSleeve ||
+        SkinPartCategory.leftSleeve ||
+        SkinPartCategory.leftGlove ||
+        SkinPartCategory.leftOuterSleeve =>
           const ['arms'],
         SkinPartCategory.belt ||
         SkinPartCategory.shoe ||
         SkinPartCategory.pants ||
-        SkinPartCategory.legFront =>
+        SkinPartCategory.legFront ||
+        SkinPartCategory.leftBelt ||
+        SkinPartCategory.leftShoe ||
+        SkinPartCategory.leftPants ||
+        SkinPartCategory.leftLegFront =>
           const ['legs'],
         SkinPartCategory.headFace ||
         SkinPartCategory.headSide ||
@@ -96,7 +111,9 @@ enum SkinPartCategory {
         SkinPartCategory.bodyFront ||
         SkinPartCategory.bodyBack =>
           const ['body'],
-        SkinPartCategory.armFront => const ['arms'],
+        SkinPartCategory.armFront ||
+        SkinPartCategory.leftArmFront =>
+          const ['arms'],
       };
 
   /// 是否为整面（整块替换，区别于透明不覆盖的贴片）。
@@ -107,9 +124,34 @@ enum SkinPartCategory {
         SkinPartCategory.bodyFront ||
         SkinPartCategory.bodyBack ||
         SkinPartCategory.armFront ||
-        SkinPartCategory.legFront =>
+        SkinPartCategory.legFront ||
+        SkinPartCategory.leftArmFront ||
+        SkinPartCategory.leftLegFront =>
           true,
         _ => false,
+      };
+
+  /// 镜像落点：四肢部件镜像时贴到对侧身体的 UV 锚点。
+  /// 左右臂/腿不是同一块的左右翻转，而是 y16 / y48 两个独立 UV 区，
+  /// 所以不能只在块内翻像素——必须换锚点。非四肢（脸/身/帽）返回 null。
+  (int, int)? get mirrorAnchor => switch (this) {
+        SkinPartCategory.sleeve => (36, 52),
+        SkinPartCategory.glove => (36, 61),
+        SkinPartCategory.belt => (20, 52),
+        SkinPartCategory.shoe => (20, 61),
+        SkinPartCategory.outerSleeve => (44, 52),
+        SkinPartCategory.pants => (4, 52),
+        SkinPartCategory.armFront => (36, 52),
+        SkinPartCategory.legFront => (20, 52),
+        SkinPartCategory.leftSleeve => (44, 20),
+        SkinPartCategory.leftGlove => (44, 29),
+        SkinPartCategory.leftBelt => (4, 20),
+        SkinPartCategory.leftShoe => (4, 29),
+        SkinPartCategory.leftOuterSleeve => (44, 36),
+        SkinPartCategory.leftPants => (4, 36),
+        SkinPartCategory.leftArmFront => (44, 20),
+        SkinPartCategory.leftLegFront => (4, 20),
+        _ => null,
       };
 }
 

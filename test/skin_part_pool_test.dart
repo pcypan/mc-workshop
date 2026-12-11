@@ -20,10 +20,10 @@ int lumAt(Uint8List buf, int stride, int x, int y) {
 }
 
 void main() {
-  test('资产解析：24 类各 24 份，w/h 与类别一致', () {
+  test('资产解析：32 类各 24 份，w/h 与类别一致', () {
     final pool = loadPool();
-    expect(SkinPartCategory.values, hasLength(24));
-    expect(pool.count, 24 * 24);
+    expect(SkinPartCategory.values, hasLength(32));
+    expect(pool.count, 32 * 24);
     for (final cat in SkinPartCategory.values) {
       final list = pool.get(cat);
       expect(list, hasLength(24), reason: '${cat.label} 应有 24 份');
@@ -140,6 +140,56 @@ void main() {
       expect(parts.first.pixels, hasLength(cat.w * cat.h));
     }
     expect(SkinPartCategory.eye.isPanel, isFalse, reason: '眼睛是贴片不是整面');
+  });
+
+  test('左右四肢成对：左侧类别有款式，镜像锚点落在对侧身体', () {
+    final pool = loadPool();
+    const pairs = <(SkinPartCategory, SkinPartCategory)>[
+      (SkinPartCategory.sleeve, SkinPartCategory.leftSleeve),
+      (SkinPartCategory.glove, SkinPartCategory.leftGlove),
+      (SkinPartCategory.belt, SkinPartCategory.leftBelt),
+      (SkinPartCategory.shoe, SkinPartCategory.leftShoe),
+      (SkinPartCategory.outerSleeve, SkinPartCategory.leftOuterSleeve),
+      (SkinPartCategory.pants, SkinPartCategory.leftPants),
+      (SkinPartCategory.armFront, SkinPartCategory.leftArmFront),
+      (SkinPartCategory.legFront, SkinPartCategory.leftLegFront),
+    ];
+    for (final (r, l) in pairs) {
+      expect(pool.get(l), hasLength(24), reason: '${l.label} 应有独立款式');
+      final rAnchor = (r.anchorX, r.anchorY);
+      final lAnchor = (l.anchorX, l.anchorY);
+      expect(r.mirrorAnchor, lAnchor, reason: '${r.label} 镜像应落到 ${l.label} 的 UV');
+      expect(l.mirrorAnchor, rAnchor, reason: '${l.label} 镜像应落到 ${r.label} 的 UV');
+    }
+    // 非四肢类不该有镜像落点（走块内翻转）。
+    expect(SkinPartCategory.eye.mirrorAnchor, isNull);
+    expect(SkinPartCategory.collar.mirrorAnchor, isNull);
+  });
+
+  test('四肢镜像贴入：原锚点与对侧锚点都留下像素', () {
+    final pool = loadPool();
+    final part = pool.get(SkinPartCategory.sleeve).firstWhere(
+          (p) => p.pixels.any((c) => !c.transparent),
+          orElse: () => pool.get(SkinPartCategory.sleeve).first,
+        );
+    final colored = recolorPart(part, argb(30, 90, 200));
+    final buf = Uint8List(64 * 64 * 4);
+    // 右臂原锚点 + 左臂镜像锚点，各贴一份。
+    placePart(buf, colored,
+        w: part.w, h: part.h, anchorX: 44, anchorY: 20);
+    final mA = part.category.mirrorAnchor!;
+    placePart(buf, colored,
+        w: part.w, h: part.h, anchorX: mA.$1, anchorY: mA.$2, mirror: true);
+    var rightPainted = 0;
+    var leftPainted = 0;
+    for (var y = 0; y < part.h; y++) {
+      for (var x = 0; x < part.w; x++) {
+        if (buf[((20 + y) * 64 + 44 + x) * 4 + 3] > 0) rightPainted++;
+        if (buf[((mA.$2 + y) * 64 + mA.$1 + x) * 4 + 3] > 0) leftPainted++;
+      }
+    }
+    expect(rightPainted, greaterThan(0), reason: '右臂应有像素');
+    expect(leftPainted, greaterThan(0), reason: '左臂镜像也应有像素');
   });
 
   test('联动壳：4 套各 24 款，每套六面锚点齐全且配套', () {
