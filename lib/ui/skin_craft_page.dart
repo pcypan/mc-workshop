@@ -1,21 +1,20 @@
-/// 皮肤生成器：用提示词设计 64×64 皮肤，或把本地图片做成皮肤，或手动逐格画。
+/// 皮肤生成器：用提示词设计 64×64 皮肤，或编辑现成皮肤换色，或手动逐格画。
 ///
-/// 三条来源（2026-12-10 修正：旧注释写「AI 生成 → 出图 → 自动转贴图」，
-/// 那是已移除的文生图主流程，与实际代码相反）：
+/// 三条来源（2026-12-11：「图片制作」入口已替换为「皮肤编辑」——把皮肤库/
+/// 文件夹里的现成 PNG 加载进来智能换色，不再做「普通照片转贴图」）：
 /// - AI 设计（推荐）：输入描述 + 选角色性别 → 文本模型出 JSON 配方
 ///   → **本机按 UV 逐像素绘制**。全程不生成图片，失败直接报错不降级。
-/// - 图片制作（全程离线）：选本地图片 → 四种处理方式 → 64×64 贴图。
+/// - 皮肤编辑：加载现成皮肤 → 智能换色（同色系含阴影一起换）→ 改色结果。
 /// - 手动绘制：逐格编辑，改 AI 设计稿里个别笔触。
 ///
-/// 三条路的保存逻辑共用（写皮肤库 + 同步到实例），但绘制路径不同：
-/// AI 设计走 `paintPixelSkin`，图片制作走 `craftSkinFromImage`。
+/// 三条路的保存逻辑共用（写皮肤库 + 同步到实例）：都先落到 [_skinPng]，
+/// 再由「保存并启用」统一 `importBytes` + `setCurrent`。
 library;
 
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../core/app_config.dart';
@@ -27,7 +26,7 @@ import '../core/skin_recipe.dart';
 import '../core/skin_prompt.dart';
 import '../launcher/pixel_skin_painter.dart';
 import 'manual_skin_painter_page.dart';
-import '../launcher/skin_craft_service.dart';
+import 'skin_editor_page.dart';
 import '../launcher/skin_preview_page.dart';
 import '../launcher/skin_gen_skill.dart';
 import '../launcher/skin_service.dart';
@@ -93,13 +92,11 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         '${widget.cfg.dataDir}${Platform.pathSeparator}skin_gen_log.jsonl',
       );
 
-  _Source _source = _Source.image;
-  Uint8List? _sourceImage; // 图片制作模式选的本地图片
-  Uint8List? _aiImage; // AI 生成的原图
-  Uint8List? _skinPng; // 最终 64×64 皮肤贴图
+  _Source _source = _Source.image; // 默认「皮肤编辑」入口（原图片制作位）
+  Uint8List? _aiImage; // 废弃：图片制作时代的字段，保留避免大范围改动
+  Uint8List? _skinPng; // 最终 64×64 皮肤贴图（三条来源统一落到这张）
   Uint8List? _capePng; // 可选 64×32 披风贴图
   String? _skinCacheKey; // 每次生成换新 key，确保 SkinFigure 刷新缓存
-  SkinCraftMode _mode = SkinCraftMode.cover;
   CharacterGender _gender = CharacterGender.male;
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _promptCtrl = TextEditingController();
@@ -189,73 +186,25 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     widget.onLog('模型已切换为 $model');
   }
 
-  // ===== 图片制作（本地转换）=====
+  // ===== 皮肤编辑（加载现成皮肤换色）=====
 
-  Future<void> _pickImage() async {
-    final res = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['png', 'jpg', 'jpeg', 'webp', 'bmp'],
-      dialogTitle: '选择一张图片（PNG / JPG / WEBP）',
+  /// 打开皮肤编辑器：从皮肤库 / 文件夹载入 PNG，智能换色后回传贴图。
+  /// 结果走 [_applySkinPng] 落到公共的「保存并启用」链路。
+  Future<void> _openSkinEditor() async {
+    final result = await Navigator.of(context).push<SkinEditResult>(
+      MaterialPageRoute<SkinEditResult>(
+        fullscreenDialog: true,
+        builder: (_) => SkinEditorPage(
+          dataDir: widget.cfg.dataDir,
+          initialPng: _skinPng,
+          onWarn: widget.onWarn,
+        ),
+      ),
     );
-    final path = res?.files.single.path;
-    if (path == null) return;
-    try {
-      final bytes = await File(path).readAsBytes();
-      final base = path.split(Platform.pathSeparator).last;
-      final name = base.replaceFirst(RegExp(r'\.[^.]+$'), '');
-      setState(() {
-        _sourceImage = bytes;
-        if (_nameCtrl.text.trim().isEmpty) _nameCtrl.text = name;
-        _status = '';
-      });
-      await _craftFrom(bytes);
-    } catch (e) {
-      widget.onWarn('读取图片失败：$e');
-    }
-  }
-
-  /// [manageBusy] 为 false 时由调用方（AI 生成）自己管理 busy 与进度。
-  /// [mode] 用于 AI 生成强制走「角色效果」映射，图片制作仍用界面选的 [_mode]。
-  ///
-  /// 图片制作这条路在 [craftSkinFromImage] 之后多走一步 [craftSkinFromImageStyled]：
-  /// 先把贴片结果拿去反推配方，再交给绘制器重绘。**不接绘制器的话，出来
-  /// 的是「原图裁块糊在 UV 上」** —— 没有色阶、没有结构光、没有外层壳，
-  /// 3D 预览里就是一块贴纸，和 AI 生成那条路的质感差两个档次。
-  Future<void> _craftFrom(
-    Uint8List bytes, {
-    bool manageBusy = true,
-    SkinCraftMode? mode,
-  }) async {
-    if (manageBusy) {
-      setState(() {
-        _busy = true;
-        _status = '正在转换…';
-      });
-    }
-    try {
-      final useMode = mode ?? _mode;
-      final png = manageBusy
-          // 图片制作：贴片 → 配方 → 绘制器（保形状、补层次、长外层）。
-          ? await craftSkinFromImageStyled(
-              bytes,
-              useMode,
-              name: _nameCtrl.text.trim().isEmpty
-                  ? '图片皮肤'
-                  : _nameCtrl.text.trim(),
-              keepBase: true,
-            )
-          // AI 生成走配方那条路，这里只负责「参考图 → 贴图」的降级转换。
-          : await craftSkinFromImage(bytes, useMode);
-      await _applySkinPng(png);
-      if (manageBusy) {
-        setState(() => _status = '转换完成：64×64 皮肤贴图（已套用色阶与外层）');
-      }
-    } catch (e) {
-      widget.onWarn('图片转皮肤失败：$e');
-      if (manageBusy) setState(() => _status = '转换失败：$e');
-    } finally {
-      if (manageBusy && mounted) setState(() => _busy = false);
-    }
+    if (result == null || !mounted) return;
+    if (_nameCtrl.text.trim().isEmpty) _nameCtrl.text = result.name;
+    await _applySkinPng(result.png);
+    if (mounted) setState(() => _status = '皮肤编辑完成：已载入换色结果');
   }
 
   // ===== 提示词直接生成皮肤 =====
@@ -825,7 +774,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      '用提示词直接生成皮肤，或把图片做成皮肤',
+                      '用提示词生成皮肤，或编辑现成皮肤换色',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w600,
@@ -835,7 +784,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                     const SizedBox(height: 5),
                     Text(
                       '用一句话描述角色，AI 负责设计配色与零件，本机按 UV 逐格绘制成 64×64 贴图。'
-                      '全程不生成参考图，所以没有「等出图」这一步；图片制作走离线拆件。',
+                      '全程不生成参考图，没有「等出图」这一步；皮肤编辑则可加载库里现成的皮肤直接换色。',
                       style: TextStyle(fontSize: 12, color: c.muted, height: 1.5),
                     ),
                   ],
@@ -857,7 +806,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                   child: _sourceTab(c, _Source.ai, Icons.auto_awesome_outlined, 'AI 设计'),
                 ),
                 Expanded(
-                  child: _sourceTab(c, _Source.image, Icons.image_outlined, '图片制作'),
+                  child: _sourceTab(c, _Source.image, Icons.swap_horiz, '皮肤编辑'),
                 ),
                 Expanded(
                   child: _sourceTab(c, _Source.manual, Icons.draw_outlined, '手动绘制'),
@@ -956,70 +905,36 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     );
   }
 
-  // ===== 图片制作区 =====
+  // ===== 皮肤编辑区 =====
 
   Widget _buildImageSource(McColors c) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _sectionLabel(c, Icons.image_outlined, '1 · 选择图片'),
+          _sectionLabel(c, Icons.swap_horiz, '1 · 打开皮肤编辑器'),
           const SizedBox(height: 10),
+          Text(
+            '从皮肤库或文件夹里载入一张现成皮肤，点一下要改的颜色，'
+            '全图同色系（连同明暗阴影）一起换成新颜色。',
+            style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
+          ),
+          const SizedBox(height: 12),
           OutlinedButton.icon(
-            key: const Key('skin_craft_pick'),
-            onPressed: _busy ? null : _pickImage,
-            icon: const Icon(Icons.folder_open, size: 18),
-            label: const Text('选择本地图片（PNG / JPG / WEBP）'),
+            key: const Key('skin_craft_edit_open'),
+            onPressed: _busy ? null : _openSkinEditor,
+            icon: const Icon(Icons.edit, size: 18),
+            label: Text(_skinPng == null
+                ? '打开编辑器（选皮肤库 / 文件夹里的 PNG）'
+                : '打开编辑器（以当前皮肤为底图）'),
             style: OutlinedButton.styleFrom(
               minimumSize: const Size(double.infinity, 48),
             ),
           ),
-          if (_sourceImage != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              '已选择图片 · ${_sourceImage!.length ~/ 1024} KB',
-              style: TextStyle(fontSize: 12, color: c.muted),
-            ),
-          ],
           const SizedBox(height: 20),
-          _sectionLabel(c, Icons.tune, '2 · 处理方式'),
-          const SizedBox(height: 10),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final mode in SkinCraftMode.values)
-                ChoiceChip(
-                  key: Key('skin_craft_mode_${mode.name}'),
-                  label: Text(mode.label),
-                  selected: _mode == mode,
-                  onSelected: _busy
-                      ? null
-                      : (_) {
-                          setState(() => _mode = mode);
-                          if (_sourceImage != null) _craftFrom(_sourceImage!);
-                        },
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            _mode.description,
-            style: TextStyle(fontSize: 12, color: c.muted, height: 1.5),
-          ),
-          if (_mode == SkinCraftMode.head || _mode == SkinCraftMode.figure)
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                _mode == SkinCraftMode.figure
-                    ? '推荐：用正面站姿角色图，头/身/手/腿会被贴到皮肤对应部位，正面背面都有图案。'
-                    : '推荐：图片只占头部，身体是默认配色，进游戏后效果最清楚。',
-                style: TextStyle(fontSize: 12, color: c.grass, height: 1.5),
-              ),
-            ),
-          const SizedBox(height: 20),
-          _sectionLabel(c, Icons.person_outline, '3 · 角色性别'),
+          _sectionLabel(c, Icons.person_outline, '2 · 角色性别'),
           const SizedBox(height: 10),
           _genderSelector(c),
           const SizedBox(height: 20),
-          _sectionLabel(c, Icons.visibility_outlined, '4 · 预览'),
+          _sectionLabel(c, Icons.visibility_outlined, '3 · 预览'),
           const SizedBox(height: 10),
           _buildPreview(c),
         ],

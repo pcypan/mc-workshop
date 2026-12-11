@@ -33,7 +33,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('用提示词直接生成皮肤，或把图片做成皮肤'), findsOneWidget);
+    expect(find.text('用提示词生成皮肤，或编辑现成皮肤换色'), findsOneWidget);
 
     // 切到 AI 生成页。
     await tester.tap(find.text('AI 设计'));
@@ -126,7 +126,10 @@ void main() {
     await tester.tap(find.text('AI 设计'));
     await tester.pumpAndSettle();
 
-    // 已配置 → 设置区默认折叠，先展开。
+    // 已配置 → 设置区默认折叠，先展开。AI 页内容较长，设置区可能在视口外，
+    // 先滚到可见再点，避免 tap 落空（之前高度 900 时 y=913 点不到）。
+    await tester.ensureVisible(find.byKey(const Key('skin_ai_settings')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('skin_ai_settings')));
     await tester.pumpAndSettle();
 
@@ -156,8 +159,8 @@ void main() {
     expect(src, contains("Key('skin_craft_figure_back')"));
   });
 
-  testWidgets('图片制作页仍有选图入口、处理方式与性别选择', (tester) async {
-    final tmp = Directory.systemTemp.createTempSync('skin_craft_img');
+  testWidgets('皮肤编辑页有打开编辑器入口、性别选择与预览', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('skin_craft_edit');
     addTearDown(() {
       try {
         tmp.deleteSync(recursive: true);
@@ -178,10 +181,13 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('skin_craft_pick')), findsOneWidget);
-    expect(find.byKey(const Key('skin_craft_mode_cover')), findsOneWidget);
+    // 默认进「皮肤编辑」页（原「图片制作」入口已替换）。
+    expect(find.byKey(const Key('skin_craft_edit_open')), findsOneWidget);
     expect(find.byKey(const Key('skin_craft_gender_female')), findsOneWidget);
-    expect(find.text('4 · 预览'), findsOneWidget);
+    expect(find.text('3 · 预览'), findsOneWidget);
+    // 旧的「选图 + 处理方式」入口应彻底消失。
+    expect(find.byKey(const Key('skin_craft_pick')), findsNothing);
+    expect(find.byKey(const Key('skin_craft_mode_cover')), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

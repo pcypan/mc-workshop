@@ -260,4 +260,113 @@ void main() {
       expect(c.computeLuminance(), 0.0);
     });
   });
+
+  group('recolorFamily 智能换色', () {
+    // 用 HSL 造红/蓝：换色算法在 HSL 空间工作，断言用色相而非精确 RGB。
+    const source = Color(0xFFCC2222); // 深红，饱和度高
+    const target = Color(0xFF2266CC); // 蓝
+
+    double hueOf(Color c) => HSLColor.fromColor(c).hue;
+    double lightOf(Color c) => HSLColor.fromColor(c).lightness;
+
+    test('同色系像素被换成目标色相', () {
+      final p = _blank();
+      writeCell(p, 3, 3, source);
+      final n = recolorFamily(p, source: source, target: target);
+      expect(n, 1);
+      final got = readCell(p, 3, 3)!;
+      expect(hueOf(got), closeTo(hueOf(target), 12),
+          reason: '红衣服应换成蓝色相');
+    });
+
+    test('保留明暗层次：暗红比亮红换后仍更暗', () {
+      final p = _blank();
+      // 用 HSL 造同色相的深红/浅红，模拟衣服的阴影与高光。
+      final dark = HSLColor.fromAHSL(1, 0, 0.8, 0.25).toColor();
+      final light = HSLColor.fromAHSL(1, 0, 0.8, 0.65).toColor();
+      writeCell(p, 1, 1, dark);
+      writeCell(p, 2, 1, light);
+      // 源色相是 0（红），两格都在色相容差内。
+      recolorFamily(p, source: HSLColor.fromAHSL(1, 0, 0.8, 0.45).toColor(),
+          target: target);
+      final gotDark = readCell(p, 1, 1)!;
+      final gotLight = readCell(p, 2, 1)!;
+      expect(lightOf(gotDark), lessThan(lightOf(gotLight)),
+          reason: '阴影换后仍应比高光暗，不能被压成同一块');
+      expect(hueOf(gotDark), closeTo(hueOf(target), 15));
+      expect(hueOf(gotLight), closeTo(hueOf(target), 15));
+    });
+
+    test('色相相差大的像素不误伤（绿不被红换掉）', () {
+      final p = _blank();
+      writeCell(p, 0, 0, source);
+      writeCell(p, 1, 0, green);
+      final n = recolorFamily(p, source: source, target: target);
+      expect(n, 1, reason: '绿色不应被算进红色系');
+      expect(readCell(p, 1, 0)?.toARGB32(), green.toARGB32());
+    });
+
+    test('中性色（黑轮廓/白高光）保留不被换', () {
+      final p = _blank();
+      writeCell(p, 0, 0, source);
+      writeCell(p, 1, 0, const Color(0xFF000000));
+      writeCell(p, 2, 0, const Color(0xFFFFFFFF));
+      recolorFamily(p, source: source, target: target);
+      expect(readCell(p, 1, 0)?.toARGB32(), const Color(0xFF000000).toARGB32(),
+          reason: '黑轮廓线不应被换色');
+      expect(readCell(p, 2, 0)?.toARGB32(), const Color(0xFFFFFFFF).toARGB32(),
+          reason: '白高光不应被换色');
+      expect(hueOf(readCell(p, 0, 0)!), closeTo(hueOf(target), 12));
+    });
+
+    test('透明格跳过，换色不填空隙', () {
+      final p = _blank();
+      writeCell(p, 0, 0, source); // (0,0) 有色
+      // (1,0) 保持透明
+      recolorFamily(p, source: source, target: target);
+      expect(readCell(p, 1, 0)?.a, 0);
+    });
+
+    test('bounds 限定：只换指定部位内的像素', () {
+      final p = _blank();
+      const r = UvRect(8, 8, 8, 8); // 模拟「头·面」
+      _fillRect(p, r, source);
+      writeCell(p, 0, 0, source); // 区域外也放一格红
+      final n = recolorFamily(p, source: source, target: target, bounds: r);
+      expect(n, 64, reason: '只应换区域里 8×8=64 格');
+      expect(readCell(p, 0, 0)?.toARGB32(), source.toARGB32(),
+          reason: '区域外的红不该被换');
+      expect(hueOf(readCell(p, 8, 8)!), closeTo(hueOf(target), 12));
+    });
+
+    test('容差放宽可覆盖更大色系，收紧则更精确', () {
+      // 造一个色相离源色 30° 的橙红。两次试验各用独立画布——
+      // 否则第一次已经把源格换成了蓝色，第二次就没源色可换了。
+      final orange = HSLColor.fromAHSL(1, 30, 0.8, 0.45).toColor();
+      final pNarrow = _blank();
+      writeCell(pNarrow, 0, 0, orange);
+      writeCell(pNarrow, 1, 0, source);
+      final narrow = recolorFamily(pNarrow, source: source, target: target,
+          hueTolerance: 18);
+      expect(narrow, 1, reason: '18° 容差下 30° 的橙红不该被换');
+
+      final pWide = _blank();
+      writeCell(pWide, 0, 0, orange);
+      writeCell(pWide, 1, 0, source);
+      final wide = recolorFamily(pWide, source: source, target: target,
+          hueTolerance: 40);
+      expect(wide, 2, reason: '40° 容差下两格都该被换');
+    });
+
+    test('extractDominantColors 提取主色并按数量降序', () {
+      final p = _blank();
+      _fillRect(p, const UvRect(0, 0, 8, 8), source); // 64 格红
+      _fillRect(p, const UvRect(20, 0, 2, 2), green); // 4 格绿
+      final top = extractDominantColors(p);
+      expect(top.length, 2);
+      expect(top[0].count, greaterThan(top[1].count));
+      expect(top[0].color.r, greaterThan(top[0].color.b), reason: '第一主色是红');
+      expect(top[1].color.g, greaterThan(top[1].color.r), reason: '第二主色是绿');
+    });
+  });
 }
