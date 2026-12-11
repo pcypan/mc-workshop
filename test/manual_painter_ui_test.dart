@@ -6,7 +6,6 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/skin_part_pool.dart';
@@ -264,7 +263,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('部件联想横向货架：滚轮转横向滚动 + 可拖动滚动条', (tester) async {
+  testWidgets('部件货架：2-3 列网格、40+无 41 格、纵向滚动可拖动', (tester) async {
     await tester.binding.setSurfaceSize(const Size(760, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final pool = SkinPartPool.fromJsonString(
@@ -278,36 +277,32 @@ void main() {
     final shelf = find.byKey(const Key('manual_part_shelf'));
     expect(shelf, findsOneWidget);
 
-    // 有可拖动的滚动条叠在横向列表上。
+    // 每类 40 款 + 第 0 格"无" = 41 格。
+    expect(find.byKey(const Key('manual_part_slot_none')), findsOneWidget);
+    expect(find.byKey(const Key('manual_part_slot_39')), findsOneWidget);
+    expect(find.byKey(const Key('manual_part_slot_40')), findsNothing);
+
+    // Wrap 网格：760 宽应排 3 列（格子 68+间距 6）。
+    final wrap = tester.widget<Wrap>(
+      find.descendant(of: shelf, matching: find.byType(Wrap)),
+    );
+    expect(wrap.spacing, 6.0);
+    expect(wrap.runSpacing, 6.0);
+
+    // 有可拖动的滚动条，且纵向 SingleChildScrollView 初始 offset 为 0。
     expect(
       find.ancestor(of: shelf, matching: find.byType(Scrollbar)),
       findsWidgets,
     );
-
-    // 找到最近的带滚轮监听的 Listener（_WheelHScrollView 内置）。
-    final listenerFinder = find.ancestor(
-      of: shelf,
-      matching: find.byWidgetPredicate(
-        (w) => w is Listener && w.onPointerSignal != null,
-      ),
-    );
-    expect(listenerFinder, findsWidgets);
-    final listener = tester.widget<Listener>(listenerFinder.first);
-
-    final controller = tester.widget<ListView>(shelf).controller;
+    final controller = tester.widget<SingleChildScrollView>(shelf).controller;
     expect(controller, isNotNull);
     expect(controller!.offset, 0.0);
 
-    // 向下滚轮 dy>0 应转成横向 offset 增加；向上滚轮回到 0。
-    listener.onPointerSignal!(
-      PointerScrollEvent(scrollDelta: const Offset(0, 240)),
-    );
+    // 纵向网格天然响应滚轮，直接滚 controller 验证可滚动范围。
+    controller.jumpTo(240);
     await tester.pumpAndSettle();
     expect(controller.offset, greaterThan(0.0));
-
-    listener.onPointerSignal!(
-      PointerScrollEvent(scrollDelta: const Offset(0, -240)),
-    );
+    controller.jumpTo(0);
     await tester.pumpAndSettle();
     expect(controller.offset, 0.0);
     expect(tester.takeException(), isNull);

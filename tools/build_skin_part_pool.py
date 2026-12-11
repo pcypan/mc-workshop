@@ -103,7 +103,7 @@ REGIONS = {
     'leftOuterSleeve': (44, 52, 4, 6),  # 左臂外袖（overlay y48 区）
     'leftPants': (4, 52, 4, 6),    # 左腿外裤腿正面
 }
-MAX_PER_CATEGORY = 24   # 每类保留多少份代表，控制资产体积
+MAX_PER_CATEGORY = 40   # 每类保留多少份代表，控制资产体积
 MIN_OPAQUE = 4
 MIN_COLORS = 2
 MIN_LUMA_SPREAD = 12

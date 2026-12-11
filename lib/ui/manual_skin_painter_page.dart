@@ -1194,122 +1194,98 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
             style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
           ),
           const SizedBox(height: 8),
-          _WheelHScrollView(
-            height: 68,
-            builder: (ctrl) => _partMode == _PartMode.shell
-                ? ListView.builder(
-                    key: const Key('manual_part_shelf'),
-                    controller: ctrl,
-                    scrollDirection: Axis.horizontal,
-                    itemCount: pool.shells(_shellName).length + 1,
-                    itemBuilder: (ctx, i) {
-                      // 第 0 格固定为"无"：取消当前联动壳选择。
-                      if (i == 0) {
-                        return _noneSlot(
-                          c: c,
-                          selected: _selectedKit == null,
-                          onTap: () => setState(() => _selectedKit = null),
-                        );
-                      }
-                      final kit = pool.shells(_shellName)[i - 1];
-                      final selected = _selectedKit?.id == kit.id;
-                      return GestureDetector(
-                        key: Key('manual_part_slot_${i - 1}'),
-                        onTap: () => setState(() => _selectedKit = kit),
-                        child: Container(
-                          width: 60,
-                          margin: const EdgeInsets.only(right: 6),
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? c.diamond.withValues(alpha: 0.18)
-                                : c.card2,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: selected ? c.diamond : c.line2,
-                              width: selected ? 2 : 1,
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              Expanded(
-                                child: kit.faces.isEmpty
-                                    ? const SizedBox()
-                                    : CustomPaint(
-                                        painter: _KitThumbPainter(
-                                          face: kit.faces.first,
-                                          pixels: kit.faces.first.pixels,
-                                          color: _brush.toARGB32(),
-                                        ),
-                                      ),
-                              ),
-                              Text(kit.id.split('_').last,
-                                  style: TextStyle(fontSize: 9, color: c.muted)),
-                            ],
-                          ),
+          _PartGrid(
+            layoutKey: Object.hash(_partMode, _partCategory, _shellName),
+            itemCount: (_partMode == _PartMode.shell
+                    ? pool.shells(_shellName).length
+                    : _orderedParts(pool).length) +
+                1,
+            itemBuilder: (ctx, i) {
+              // 第 0 格固定为"无"：取消当前选择，不贴任何部件。
+              if (i == 0) {
+                return _noneSlot(
+                  c: c,
+                  selected: _partMode == _PartMode.shell
+                      ? _selectedKit == null
+                      : _selectedPart == null,
+                  onTap: () => setState(() {
+                    if (_partMode == _PartMode.shell) {
+                      _selectedKit = null;
+                    } else {
+                      _selectedPart = null;
+                    }
+                  }),
+                );
+              }
+              final index = i - 1;
+              final bool recommended;
+              final bool selected;
+              final Widget thumb;
+              final String label;
+              if (_partMode == _PartMode.shell) {
+                final kit = pool.shells(_shellName)[index];
+                selected = _selectedKit?.id == kit.id;
+                recommended = false;
+                label = kit.id.split('_').last;
+                thumb = kit.faces.isEmpty
+                    ? const SizedBox()
+                    : CustomPaint(
+                        painter: _KitThumbPainter(
+                          face: kit.faces.first,
+                          pixels: kit.faces.first.pixels,
+                          color: _brush.toARGB32(),
                         ),
                       );
-                    },
-                  )
-                : ListView.builder(
-                    key: const Key('manual_part_shelf'),
-                    controller: ctrl,
-                    scrollDirection: Axis.horizontal,
-                    itemCount: _orderedParts(pool).length + 1,
-                    itemBuilder: (ctx, i) {
-                      // 第 0 格固定为"无"：取消当前部件选择（不贴任何部件）。
-                      if (i == 0) {
-                        return _noneSlot(
-                          c: c,
-                          selected: _selectedPart == null,
-                          onTap: () => setState(() => _selectedPart = null),
-                        );
-                      }
-                      final p = _orderedParts(pool)[i - 1];
-                      final recommended = _isRecommended(p);
-                      final selected = _selectedPart?.id == p.id;
-                      return GestureDetector(
-                        key: Key('manual_part_slot_${i - 1}'),
-                        onTap: () => setState(() => _selectedPart = p),
-                        child: Container(
-                          width: 60,
-                          margin: const EdgeInsets.only(right: 6),
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: selected
-                                ? c.diamond.withValues(alpha: 0.18)
-                                : c.card2,
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(
-                              color: selected
-                                  ? c.diamond
-                                  : (recommended ? c.grass : c.line2),
-                              width: selected || recommended ? 2 : 1,
-                            ),
-                          ),
-                          child: Column(
-                            children: [
-                              Expanded(
-                                child: CustomPaint(
-                                  painter: _PartThumbPainter(
-                                    part: p,
-                                    color: _brush.toARGB32(),
-                                    mirror: _partMirror,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                recommended ? '推荐' : p.id.split('_').last,
-                                style: TextStyle(
-                                    fontSize: 9,
-                                    color: recommended ? c.grass : c.muted),
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
+              } else {
+                final p = _orderedParts(pool)[index];
+                recommended = _isRecommended(p);
+                selected = _selectedPart?.id == p.id;
+                label = recommended ? '推荐' : p.id.split('_').last;
+                thumb = CustomPaint(
+                  painter: _PartThumbPainter(
+                    part: p,
+                    color: _brush.toARGB32(),
+                    mirror: _partMirror,
                   ),
+                );
+              }
+              return GestureDetector(
+                key: Key('manual_part_slot_$index'),
+                onTap: () => setState(() {
+                  if (_partMode == _PartMode.shell) {
+                    _selectedKit = pool.shells(_shellName)[index];
+                  } else {
+                    _selectedPart = _orderedParts(pool)[index];
+                  }
+                }),
+                child: Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? c.diamond.withValues(alpha: 0.18)
+                        : c.card2,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: selected
+                          ? c.diamond
+                          : (recommended ? c.grass : c.line2),
+                      width: selected || recommended ? 2 : 1,
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Expanded(child: thumb),
+                      Text(
+                        label,
+                        style: TextStyle(
+                            fontSize: 9,
+                            color: recommended ? c.grass : c.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
         ],
         const SizedBox(height: 8),
@@ -1338,8 +1314,6 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       key: const Key('manual_part_slot_none'),
       onTap: onTap,
       child: Container(
-        width: 60,
-        margin: const EdgeInsets.only(right: 6),
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
           color: selected ? c.diamond.withValues(alpha: 0.18) : c.card2,
@@ -1870,5 +1844,87 @@ class _WheelHScrollViewState extends State<_WheelHScrollView> {
         ),
       ),
     );
+  }
+}
+
+/// 部件候选网格：按可用宽度自动排 2-3 列，超出高度纵向滚动。
+///
+/// 部件扩到每类 40 款后，单行横向货架太长；改成网格后一屏能看到更多、
+/// 推荐高亮对比更直观。第 0 格是"无"取消项，由 itemBuilder 负责。
+/// [layoutKey] 变化时（切模式/类别/壳名）滚动位置归零，避免停在空白区。
+class _PartGrid extends StatefulWidget {
+  const _PartGrid({
+    required this.layoutKey,
+    required this.itemCount,
+    required this.itemBuilder,
+  });
+
+  final Object layoutKey;
+  final int itemCount;
+  final Widget Function(BuildContext, int) itemBuilder;
+
+  @override
+  State<_PartGrid> createState() => _PartGridState();
+}
+
+class _PartGridState extends State<_PartGrid> {
+  final ScrollController _ctrl = ScrollController();
+
+  @override
+  void didUpdateWidget(covariant _PartGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.layoutKey != widget.layoutKey && _ctrl.hasClients) {
+      _ctrl.jumpTo(0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (ctx, cons) {
+      const cellW = 68.0;
+      const cellH = 72.0;
+      const gap = 6.0;
+      // 2-3 列：窄屏至少 2 列，宽屏最多 3 列。
+      final cols = (cons.maxWidth / (cellW + gap)).floor().clamp(2, 3);
+      final rows = (widget.itemCount / cols).ceil();
+      // 最多显示 5 行，超出纵向滚动；行数不足时按实际高度收缩。
+      final shownRows = rows < 5 ? rows : 5;
+      final gridH = (shownRows * (cellH + gap)).toDouble();
+      // 关键：Wrap 按传入宽度排布，必须把宽度限制为 cols 列，否则它会用满
+      // cons.maxWidth 排成 8-9 列，行数与 cols 脱节、也没有纵向滚动。
+      final gridW = (cols * (cellW + gap) - gap).toDouble();
+      return SizedBox(
+        height: gridH,
+        child: Scrollbar(
+          controller: _ctrl,
+          thumbVisibility: rows > shownRows,
+          child: SingleChildScrollView(
+            key: const Key('manual_part_shelf'),
+            controller: _ctrl,
+            child: SizedBox(
+              width: gridW,
+              child: Wrap(
+                spacing: gap,
+                runSpacing: gap,
+                children: [
+                  for (var i = 0; i < widget.itemCount; i++)
+                    SizedBox(
+                      width: cellW,
+                      height: cellH,
+                      child: widget.itemBuilder(ctx, i),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    });
   }
 }

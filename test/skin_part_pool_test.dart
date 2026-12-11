@@ -20,13 +20,13 @@ int lumAt(Uint8List buf, int stride, int x, int y) {
 }
 
 void main() {
-  test('资产解析：32 类各 24 份，w/h 与类别一致', () {
+  test('资产解析：32 类各 40 份，w/h 与类别一致', () {
     final pool = loadPool();
     expect(SkinPartCategory.values, hasLength(32));
-    expect(pool.count, 32 * 24);
+    expect(pool.count, 32 * 40);
     for (final cat in SkinPartCategory.values) {
       final list = pool.get(cat);
-      expect(list, hasLength(24), reason: '${cat.label} 应有 24 份');
+      expect(list, hasLength(40), reason: "${cat.label} 应有 40 份");
       for (final p in list) {
         expect(p.w, cat.w);
         expect(p.h, cat.h);
@@ -136,7 +136,7 @@ void main() {
       expect(cat.anchorX + cat.w, lessThanOrEqualTo(64), reason: '${cat.label} 面宽越界');
       expect(cat.anchorY + cat.h, lessThanOrEqualTo(64), reason: '${cat.label} 面高越界');
       final parts = loadPool().get(cat);
-      expect(parts, hasLength(24));
+      expect(parts, hasLength(40));
       expect(parts.first.pixels, hasLength(cat.w * cat.h));
     }
     expect(SkinPartCategory.eye.isPanel, isFalse, reason: '眼睛是贴片不是整面');
@@ -155,7 +155,7 @@ void main() {
       (SkinPartCategory.legFront, SkinPartCategory.leftLegFront),
     ];
     for (final (r, l) in pairs) {
-      expect(pool.get(l), hasLength(24), reason: '${l.label} 应有独立款式');
+      expect(pool.get(l), hasLength(40), reason: '${l.label} 应有独立款式');
       final rAnchor = (r.anchorX, r.anchorY);
       final lAnchor = (l.anchorX, l.anchorY);
       expect(r.mirrorAnchor, lAnchor, reason: '${r.label} 镜像应落到 ${l.label} 的 UV');
@@ -192,15 +192,15 @@ void main() {
     expect(leftPainted, greaterThan(0), reason: '左臂镜像也应有像素');
   });
 
-  test('联动壳：4 套各 24 款，每套六面锚点齐全且配套', () {
+  test('联动壳：8 套各 40 款，每套六面锚点齐全且配套', () {
     final pool = loadPool();
-    expect(pool.shellCount, 8 * 24);
+    expect(pool.shellCount, 8 * 40);
     for (final name in [
       'hat', 'jacket', 'outerSleeve', 'pants',
       'baseRightArm', 'baseLeftArm', 'baseRightLeg', 'baseLeftLeg',
     ]) {
       final kits = pool.shells(name);
-      expect(kits, hasLength(24), reason: '$name 应有 24 款');
+      expect(kits, hasLength(40), reason: '$name 应有 40 款');
       for (final kit in kits) {
         expect(kit.faces, hasLength(6), reason: '${kit.id} 应有六面');
         for (final f in kit.faces) {
