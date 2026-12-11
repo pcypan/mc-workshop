@@ -20,6 +20,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../core/skin_part_pool.dart';
 import '../ui/color_picker_dialog.dart';
 import '../ui/draggable_app_bar.dart';
 import '../ui/theme.dart';
@@ -128,6 +129,7 @@ class ManualSkinPainterPage extends StatefulWidget {
     this.initialModel = SkinModel.classic,
     this.title = '手动绘制器',
     this.onWarn,
+    this.partPoolOverride,
   });
 
   /// 进来时的底图（通常是当前预览里的皮肤）；为空则从透明画布开始。
@@ -138,6 +140,9 @@ class ManualSkinPainterPage extends StatefulWidget {
   final SkinModel initialModel;
   final String title;
   final void Function(String)? onWarn;
+
+  /// 仅测试注入：跳过 asset 加载直接给部件池。生产留空走 load()。
+  final SkinPartPool? partPoolOverride;
 
   @override
   State<ManualSkinPainterPage> createState() => _ManualSkinPainterPageState();
@@ -204,9 +209,29 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   bool _saving = false;
 
+  // ===== 真实皮肤部件池：常驻侧栏 + 落笔联想 =====
+  SkinPartPool? _partPool;
+  bool _partPoolFailed = false;
+  SkinPartCategory _partCategory = SkinPartCategory.eye;
+  SkinPart? _selectedPart;
+  bool _partMirror = false;
+
+  /// 最近落笔落在哪个身体部位，决定侧栏推荐排序。null 表示还没落笔。
+  String? _activeRegion;
+
   @override
   void initState() {
     super.initState();
+    // 部件池是离线 asset，加载失败只影响侧栏，不影响绘制主流程。
+    if (widget.partPoolOverride != null) {
+      _partPool = widget.partPoolOverride;
+    } else {
+      SkinPartPool.load().then((pool) {
+        if (mounted) setState(() => _partPool = pool);
+      }).catchError((_) {
+        if (mounted) setState(() => _partPoolFailed = true);
+      });
+    }
     _model = widget.initialModel;
     _skinPixels = newLayerBuffer();
     _pixels = _skinPixels!; // 当前活动层 = 皮肤
@@ -329,6 +354,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   /// 笔刷落一格（含镜像）。
   void _stampCell(int gx, int gy) {
+    _noteActiveRegion(gx, gy);
     final cells = <(int, int)>[(gx, gy)];
     if (_mirror) {
       final mx = mirrorX(gx, _viewBounds);
@@ -357,8 +383,18 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     }
   }
 
+  /// 落笔时记住身体部位，供部件侧栏重排推荐。只在部位变化时 setState，
+  /// 避免拖动每一格都重建整页。
+  void _noteActiveRegion(int gx, int gy) {
+    if (_layer != SkinEditLayer.skin) return;
+    final r = regionAt(gx, gy);
+    if (r.isEmpty || r == _activeRegion) return;
+    setState(() => _activeRegion = r);
+  }
+
   /// 把「拖拽成形」的起点到终点落成正式像素（含镜像）。
   void _commitShape(int x0, int y0, int x1, int y1) {
+    _noteActiveRegion(x0, y0);
     // 主体 + （可选）镜像各画一份，保证左右对称。
     final pairs = <((int, int), (int, int))>[((x0, y0), (x1, y1))];
     if (_mirror) {
@@ -410,6 +446,41 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       _tool = PaintTool.brush;
     });
   }
+
+  // ===== 部件池：贴入 =====
+
+  /// 部件的默认落点：按类别贴到对应的身体区域。
+  (int, int) _partAnchor(SkinPartCategory cat) => switch (cat) {
+        SkinPartCategory.eye => (8, 10),
+        SkinPartCategory.collar => (20, 20),
+        SkinPartCategory.hem => (20, 29),
+      };
+
+  /// 把当前选中的部件按画笔色重着色后贴到画布。走 undo/预览链路，
+  /// 和手动画的一笔完全一样可撤销。
+  Future<void> _applyPart() async {
+    final part = _selectedPart;
+    if (part == null || _layer != SkinEditLayer.skin) return;
+    _pushUndo();
+    final colored = recolorPart(part, _brush.toARGB32());
+    final (ax, ay) = _partAnchor(part.category);
+    placePart(
+      _pixels,
+      colored,
+      w: part.w,
+      h: part.h,
+      anchorX: ax,
+      anchorY: ay,
+      mirror: _partMirror,
+    );
+    _rememberColor(_brush);
+    await _refreshPreview();
+    if (mounted) {
+      setState(() => _statusHint = '已贴入「${part.category.label}」并换成当前画笔色');
+    }
+  }
+
+  String _statusHint = '';
 
   // ===== 导出 =====
 
@@ -526,6 +597,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 if (_layer == SkinEditLayer.skin) ...[
                   const SizedBox(height: 12),
                   _buildRegionJumper(c),
+                  const SizedBox(height: 16),
+                  _buildPartShelf(c),
                 ],
                 const SizedBox(height: 20),
                 SkinEditPreview(
@@ -956,6 +1029,171 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     _refreshPreview(); // 抬笔后刷新实时预览（皮肤/披风各自编码）
   }
 
+  /// 部件侧栏：类别切换 + 候选网格 + 落笔联想高亮。
+  /// 候选按「当前部位是否适用 + 画笔色相接近」排序，匹配的加草绿边框。
+  Widget _buildPartShelf(McColors c) {
+    final pool = _partPool;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(Icons.auto_awesome_outlined, size: 16, color: c.grass),
+            const SizedBox(width: 8),
+            Text('部件联想 · 真实皮肤提取',
+                style: TextStyle(
+                    fontSize: 13, fontWeight: FontWeight.w600, color: c.text)),
+            const Spacer(),
+            if (_statusHint.isNotEmpty)
+              Flexible(
+                child: Text(_statusHint,
+                    style: TextStyle(fontSize: 10, color: c.grass),
+                    overflow: TextOverflow.ellipsis),
+              ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 6,
+          children: [
+            for (final cat in SkinPartCategory.values)
+              ChoiceChip(
+                key: Key('manual_part_cat_${cat.wire}'),
+                label: Text(cat.label, style: const TextStyle(fontSize: 11)),
+                selected: _partCategory == cat,
+                onSelected: (_) => setState(() {
+                  _partCategory = cat;
+                  _selectedPart = null;
+                }),
+              ),
+            const SizedBox(width: 4),
+            FilterChip(
+              key: const Key('manual_part_mirror'),
+              label: const Text('镜像', style: TextStyle(fontSize: 11)),
+              selected: _partMirror,
+              onSelected: (v) => setState(() => _partMirror = v),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        if (pool == null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Text(
+              _partPoolFailed ? '部件池读取失败，绘制功能不受影响。' : '部件池加载中…',
+              style: TextStyle(fontSize: 11, color: c.muted),
+            ),
+          )
+        else ...[
+          Text(
+            _activeRegion == null
+                ? '在画布上落笔后，会按部位和当前颜色把最合适的部件标为推荐。'
+                : '当前落笔部位：${_regionCn(_activeRegion!)} · 绿色描边为推荐，点一下贴入（可撤销）。',
+            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 68,
+            child: ListView.builder(
+              key: const Key('manual_part_shelf'),
+              scrollDirection: Axis.horizontal,
+              itemCount: _orderedParts(pool).length,
+              itemBuilder: (ctx, i) {
+                final p = _orderedParts(pool)[i];
+                final recommended = _isRecommended(p);
+                final selected = _selectedPart?.id == p.id;
+                return GestureDetector(
+                  key: Key('manual_part_slot_$i'),
+                  onTap: () => setState(() => _selectedPart = p),
+                  child: Container(
+                    width: 60,
+                    margin: const EdgeInsets.only(right: 6),
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: selected ? c.diamond.withValues(alpha: 0.18) : c.card2,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: selected
+                            ? c.diamond
+                            : (recommended ? c.grass : c.line2),
+                        width: selected || recommended ? 2 : 1,
+                      ),
+                    ),
+                    child: Column(
+                      children: [
+                        Expanded(
+                          child: CustomPaint(
+                            painter: _PartThumbPainter(
+                              part: p,
+                              color: _brush.toARGB32(),
+                              mirror: _partMirror,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          recommended ? '推荐' : p.id.split('_').last,
+                          style: TextStyle(
+                              fontSize: 9,
+                              color: recommended ? c.grass : c.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+        const SizedBox(height: 8),
+        SizedBox(
+          width: double.infinity,
+          child: FilledButton.icon(
+            key: const Key('manual_part_apply'),
+            onPressed: _selectedPart == null || _busyForPart ? null : _applyPart,
+            icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
+            label: Text(_selectedPart == null
+                ? '先点一个部件'
+                : '贴入「${_selectedPart!.category.label}」并换成当前色'),
+            style: FilledButton.styleFrom(
+                minimumSize: const Size(double.infinity, 38)),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 侧栏忙标识：部件贴入走 _refreshPreview，复用 _saving 避免并发。
+  bool get _busyForPart => _saving;
+
+  String _regionCn(String r) => switch (r) {
+        'head' => '头部',
+        'body' => '上身',
+        'arms' => '手臂',
+        'legs' => '腿部',
+        _ => r,
+      };
+
+  /// 当前类别部件，按色相接近画笔色排序（联想高亮用）。
+  List<SkinPart> _orderedParts(SkinPartPool pool) {
+    final list = List<SkinPart>.of(pool.get(_partCategory));
+    final brushHue = HSLColor.fromColor(_brush).hue;
+    list.sort((a, b) {
+      final da = (a.baseHue - brushHue).abs();
+      final db = (b.baseHue - brushHue).abs();
+      return (da > 180 ? 360 - da : da).compareTo(db > 180 ? 360 - db : db);
+    });
+    return list;
+  }
+
+  /// 是否推荐：部件适用当前落笔部位且色相与画笔接近。
+  bool _isRecommended(SkinPart p) {
+    final region = _activeRegion;
+    if (region == null || !p.category.regions.contains(region)) return false;
+    final brushHue = HSLColor.fromColor(_brush).hue;
+    final gap = (p.baseHue - brushHue).abs();
+    return (gap > 180 ? 360 - gap : gap) <= 40;
+  }
+
   Widget _buildRegionJumper(McColors c) {
     // 部位按钮很多，横向滚动避免撑爆布局。
     final all = <PaintRegion>[
@@ -1247,4 +1485,40 @@ class _SkinCanvasPainter extends CustomPainter {
       old.shapeEnd != shapeEnd ||
       old.shapeTool != shapeTool ||
       old.mirrorAxisX != mirrorAxisX;
+}
+
+/// 部件缩略图：按模板 + 当前画笔色直接画像素格，不编码 PNG。
+class _PartThumbPainter extends CustomPainter {
+  _PartThumbPainter({required this.part, required this.color, required this.mirror});
+
+  final SkinPart part;
+  final int color;
+  final bool mirror;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cell = size.width / part.w;
+    final hsl = HSLColor.fromColor(Color(color));
+    for (var y = 0; y < part.h; y++) {
+      for (var x = 0; x < part.w; x++) {
+        final p = part.pixels[y * part.w + x];
+        if (p.transparent) continue;
+        final px = mirror ? part.w - 1 - x : x;
+        final c = HSLColor.fromAHSL(
+          1.0,
+          (hsl.hue + p.h + 360) % 360,
+          (hsl.saturation * p.s).clamp(0.0, 1.0),
+          (hsl.lightness + p.l * 0.09).clamp(0.0, 1.0),
+        ).toColor();
+        canvas.drawRect(
+          Rect.fromLTWH(px * cell, y * cell, cell + 0.5, cell + 0.5),
+          Paint()..color = c,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PartThumbPainter old) =>
+      old.part != part || old.color != color || old.mirror != mirror;
 }

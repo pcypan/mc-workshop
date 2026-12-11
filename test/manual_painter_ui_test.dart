@@ -4,8 +4,11 @@
 /// 「界面上确实有这些入口、点了状态会变」——避免重构时把按钮弄丢。
 library;
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/skin_part_pool.dart';
 import 'package:mc_localizer_flutter/ui/manual_skin_painter_page.dart';
 
 void main() {
@@ -108,5 +111,43 @@ void main() {
     );
     expect(hatTip, findsOneWidget);
     expect(tester.widget<Tooltip>(hatTip).message, contains('第二层壳'));
+  });
+
+  testWidgets('部件联想侧栏：三类切换、镜像、贴入入口常驻', (tester) async {
+    await pumpPage(tester);
+
+    expect(find.textContaining('部件联想 · 真实皮肤提取'), findsOneWidget);
+    for (final wire in ['eye', 'collar', 'hem']) {
+      expect(find.byKey(Key('manual_part_cat_$wire')), findsOneWidget);
+    }
+    expect(find.byKey(const Key('manual_part_mirror')), findsOneWidget);
+    expect(find.byKey(const Key('manual_part_apply')), findsOneWidget);
+    // 未选中部件时贴入按钮禁用，提示先点一个。
+    expect(find.text('先点一个部件'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('部件候选可点选并贴入（注入真实池）', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 1100));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pool = SkinPartPool.fromJsonString(
+      File('assets/skin_part_pool.json').readAsStringSync(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ManualSkinPainterPage(partPoolOverride: pool),
+    ));
+    await tester.pumpAndSettle();
+
+    // 候选网格出现（默认眼睛类，24 份），点第一个后按钮从"先点一个"变为贴入。
+    expect(find.byKey(const Key('manual_part_shelf')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('manual_part_slot_0')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('贴入「眼睛」'), findsOneWidget);
+
+    // 切换类别后选中清空，按钮回到未选状态。
+    await tester.tap(find.byKey(const Key('manual_part_cat_collar')));
+    await tester.pumpAndSettle();
+    expect(find.text('先点一个部件'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

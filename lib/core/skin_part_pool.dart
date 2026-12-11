@@ -1,0 +1,231 @@
+/// 真实皮肤部件池：从 588 张 NameMC 皮肤挖出的眼睛/衣领/下摆小件。
+///
+/// 部件存的是**相对模板**（明度档 l、相对色相 h、相对饱和 s、alpha），不是死色。
+/// 这样重着色时给一个基色，就能还原"高光/主色/描边"的层次，换色不散架。
+/// 资产由 `tools/build_skin_part_pool.py` 生成，本机离线、不联网。
+library;
+
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart' show Color, HSLColor;
+import 'package:flutter/services.dart' show rootBundle;
+
+/// 部件类别。第一版只做样本充足的三类小件。
+enum SkinPartCategory {
+  eye('eye', '眼睛', 8, 4),
+  collar('collar', '衣领', 8, 3),
+  hem('hem', '下摆', 8, 3);
+
+  const SkinPartCategory(this.wire, this.label, this.w, this.h);
+  final String wire;
+  final String label;
+  final int w;
+  final int h;
+
+  static SkinPartCategory fromWire(String s) =>
+      values.firstWhere((c) => c.wire == s, orElse: () => SkinPartCategory.eye);
+
+  /// 该部件适合贴在哪个身体部位（用于落笔联想）。
+  List<String> get regions => switch (this) {
+        SkinPartCategory.eye => const ['head'],
+        SkinPartCategory.collar => const ['body'],
+        SkinPartCategory.hem => const ['body'],
+      };
+}
+
+/// 一个像素的模板：l 明度档(-2..2)、h 相对色相偏移(度)、s 相对饱和(0..2)、a alpha。
+class SkinPartPixel {
+  const SkinPartPixel(this.l, this.h, this.s, this.a)
+      : assert(l >= -2 && l <= 2),
+        assert(s >= 0 && s <= 2);
+
+  final int l;
+  final int h;
+  final int s;
+  final int a;
+
+  bool get transparent => a < 8;
+}
+
+class SkinPart {
+  SkinPart({
+    required this.id,
+    required this.category,
+    required this.w,
+    required this.h,
+    required this.baseHue,
+    required this.baseSat,
+    required this.baseLight,
+    required this.pixels,
+  });
+
+  final String id;
+  final SkinPartCategory category;
+  final int w;
+  final int h;
+  final double baseHue;
+  final double baseSat;
+  final double baseLight;
+  final List<SkinPartPixel> pixels;
+
+  bool get hasStructure => pixels.any((p) => !p.transparent && p.l != 0);
+
+  static SkinPart fromJson(Map<String, dynamic> j) {
+    final cat = SkinPartCategory.fromWire(j['category'] as String? ?? 'eye');
+    final base = (j['base'] as Map<String, dynamic>?) ?? const {};
+    final raw = (j['pixels'] as List?) ?? const [];
+    return SkinPart(
+      id: j['id'] as String? ?? 'part',
+      category: cat,
+      w: (j['w'] as num?)?.toInt() ?? cat.w,
+      h: (j['h'] as num?)?.toInt() ?? cat.h,
+      baseHue: (base['h'] as num?)?.toDouble() ?? 0,
+      baseSat: (base['s'] as num?)?.toDouble() ?? 0,
+      baseLight: (base['l'] as num?)?.toDouble() ?? 128,
+      pixels: raw.map((e) {
+        final m = e as Map<String, dynamic>;
+        return SkinPartPixel(
+          (m['l'] as num?)?.toInt() ?? 0,
+          (m['h'] as num?)?.toInt() ?? 0,
+          (m['s'] as int?) ?? 0,
+          (m['a'] as int?) ?? 0,
+        );
+      }).toList(growable: false),
+    );
+  }
+}
+
+/// 部件池：一次加载，全程复用。
+class SkinPartPool {
+  SkinPartPool(this._byCategory);
+
+  final Map<SkinPartCategory, List<SkinPart>> _byCategory;
+
+  factory SkinPartPool.fromJson(Map<String, dynamic> root) {
+    final cats = root['categories'] as Map<String, dynamic>? ?? const {};
+    final map = <SkinPartCategory, List<SkinPart>>{};
+    for (final entry in cats.entries) {
+      final cat = SkinPartCategory.fromWire(entry.key);
+      final list = (entry.value as List? ?? const [])
+          .map((e) => SkinPart.fromJson(e as Map<String, dynamic>))
+          .toList(growable: false);
+      map[cat] = list;
+    }
+    return SkinPartPool(map);
+  }
+
+  static Future<SkinPartPool> load() async {
+    final raw = await rootBundle.loadString('assets/skin_part_pool.json');
+    return fromJsonString(raw);
+  }
+
+  static SkinPartPool fromJsonString(String raw) =>
+      SkinPartPool.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+
+  List<SkinPart> get(SkinPartCategory cat) => _byCategory[cat] ?? const [];
+
+  int get count => _byCategory.values.fold(0, (n, l) => n + l.length);
+}
+
+/// 换色：把模板按目标基色还原成 RGBA 像素。
+///
+/// [base] 决定主色相/饱和/明度，模板的 l 档叠在基色明度上（每档 0.09），
+/// h/s 是相对偏移，所以"瞳孔比眼白暗两档"这类层次会保留。
+/// [shadeStep] 每档明度跨度，默认 0.09。
+Uint8List recolorPart(
+  SkinPart part,
+  int baseColor, {
+  double shadeStep = 0.09,
+  double saturation = 1.0,
+}) {
+  final base = HSLColor.fromColor(_rgb(baseColor));
+  final out = Uint8List(part.w * part.h * 4);
+  for (var i = 0; i < part.pixels.length; i++) {
+    final p = part.pixels[i];
+    final o = i * 4;
+    if (p.transparent) continue;
+    final hsl = HSLColor.fromAHSL(
+      1.0,
+      (base.hue + p.h + 360) % 360,
+      (base.saturation * saturation * p.s).clamp(0.0, 1.0),
+      (base.lightness + p.l * shadeStep).clamp(0.0, 1.0),
+    );
+    final c = hsl.toColor();
+    out[o] = (c.r * 255.0).round().clamp(0, 255);
+    out[o + 1] = (c.g * 255.0).round().clamp(0, 255);
+    out[o + 2] = (c.b * 255.0).round().clamp(0, 255);
+    out[o + 3] = p.a;
+  }
+  return out;
+}
+
+Color _rgb(int argb) => Color(argb);
+
+/// 把重着色后的部件贴进 64×64 RGBA 缓冲。透明像素不覆盖已有内容。
+/// [mirror] 左右翻转。[anchorX]/[anchorY] 是部件左上角在目标上的位置。
+void placePart(
+  Uint8List buffer,
+  Uint8List partPixels, {
+  required int w,
+  required int h,
+  required int anchorX,
+  required int anchorY,
+  bool mirror = false,
+}) {
+  for (var y = 0; y < h; y++) {
+    final ty = anchorY + y;
+    if (ty < 0 || ty >= 64) continue;
+    for (var x = 0; x < w; x++) {
+      final sx = mirror ? w - 1 - x : x;
+      final tx = anchorX + x;
+      if (tx < 0 || tx >= 64) continue;
+      final so = (y * w + sx) * 4;
+      final alpha = partPixels[so + 3];
+      if (alpha < 8) continue;
+      final to = (ty * 64 + tx) * 4;
+      buffer[to] = partPixels[so];
+      buffer[to + 1] = partPixels[so + 1];
+      buffer[to + 2] = partPixels[so + 2];
+      buffer[to + 3] = alpha;
+    }
+  }
+}
+
+/// 64×64 贴图坐标 → 身体部位（用于落笔联想）。
+///
+/// 用简化的 UV 分区而非精确 SURFACES：联想只需要知道"在头/身/四肢哪一块"，
+/// 精确边界没意义还会让规则变脆。y<16 头，16<=y<32 身/臂，y>=32 腿。
+String regionAt(int x, int y) {
+  if (x < 0 || x >= 64 || y < 0 || y >= 64) return '';
+  if (y < 16) return 'head';
+  if (y < 32) {
+    if (x < 16 || x >= 36) return 'arms';
+    return 'body';
+  }
+  return 'legs';
+}
+
+/// 落笔联想：按"部位是否适用 + 色相接近度"给部件排序，返回前 [limit] 个。
+///
+/// [region] 是身体部位 wire（head/body/arms/legs）；[brushColor] 是当前画笔色。
+/// 部位不匹配的部件排后面但仍保留（用户可能想破例用），色相越接近越靠前。
+List<SkinPart> suggestParts(
+  SkinPartPool pool, {
+  required String region,
+  required int brushColor,
+  int limit = 8,
+}) {
+  final hue = HSLColor.fromColor(_rgb(brushColor)).hue;
+  final scored = <(SkinPart, double)>[];
+  for (final cat in SkinPartCategory.values) {
+    final fit = cat.regions.contains(region) ? 0.0 : 100.0;
+    for (final p in pool.get(cat)) {
+      final gap = (p.baseHue - hue).abs();
+      final hueGap = gap > 180 ? 360 - gap : gap;
+      scored.add((p, fit + hueGap));
+    }
+  }
+  scored.sort((a, b) => a.$2.compareTo(b.$2));
+  return scored.take(limit).map((e) => e.$1).toList(growable: false);
+}
