@@ -971,6 +971,11 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         Row(
           children: [
             Text('部位定位', style: TextStyle(fontSize: 12, color: c.muted)),
+            const SizedBox(width: 6),
+            const Tooltip(
+              message: kOuterLayerHint,
+              child: Icon(Icons.info_outline, size: 14),
+            ),
             const SizedBox(width: 8),
             if (_focus != null)
               TextButton.icon(
@@ -987,27 +992,30 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           runSpacing: 6,
           children: [
             for (final r in all)
-              InkWell(
-                key: Key('manual_region_${r.name}'),
-                onTap: () => setState(() => _focus = r),
-                borderRadius: BorderRadius.circular(6),
-                child: Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: _focus?.name == r.name
-                        ? c.diamond.withValues(alpha: 0.18)
-                        : c.card,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: _focus?.name == r.name ? c.diamond : c.line,
+              Tooltip(
+                message: r.outer ? kOuterLayerHint : '内层：角色本体。',
+                child: InkWell(
+                  key: Key('manual_region_${r.name}'),
+                  onTap: () => setState(() => _focus = r),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 8, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: _focus?.name == r.name
+                          ? c.diamond.withValues(alpha: 0.18)
+                          : c.card,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: _focus?.name == r.name ? c.diamond : c.line,
+                      ),
                     ),
-                  ),
-                  child: Text(
-                    r.name,
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: r.outer ? c.grass : c.text,
+                    child: Text(
+                      r.name,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: r.outer ? c.grass : c.text,
+                      ),
                     ),
                   ),
                 ),

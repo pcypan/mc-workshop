@@ -98,4 +98,15 @@ void main() {
     expect(find.byKey(const Key('manual_focus_clear')), findsOneWidget,
         reason: '聚焦后要能回到全图');
   });
+
+  testWidgets('外层部位按钮带「第二层壳」提示', (tester) async {
+    await pumpPage(tester);
+
+    final hatTip = find.ancestor(
+      of: find.byKey(const Key('manual_region_外层·帽子')),
+      matching: find.byType(Tooltip),
+    );
+    expect(hatTip, findsOneWidget);
+    expect(tester.widget<Tooltip>(hatTip).message, contains('第二层壳'));
+  });
 }

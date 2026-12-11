@@ -59,6 +59,17 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('皮肤库还是空的'), findsOneWidget);
 
+    // 外层部位按钮带「第二层壳」提示，避免把 3D 双层误认成镜像重复绘制。
+    final hatTip = find.ancestor(
+      of: find.byKey(const Key('skin_edit_region_外层·帽子')),
+      matching: find.byType(Tooltip),
+    );
+    expect(hatTip, findsOneWidget);
+    expect(
+      tester.widget<Tooltip>(hatTip).message,
+      contains('第二层壳'),
+    );
+
     expect(warns, isEmpty);
     expect(tester.takeException(), isNull);
   });
