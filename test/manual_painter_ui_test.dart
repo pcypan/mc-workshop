@@ -6,6 +6,7 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/skin_part_pool.dart';
@@ -305,6 +306,97 @@ void main() {
     controller.jumpTo(0);
     await tester.pumpAndSettle();
     expect(controller.offset, 0.0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('部件缩略图有实际绘制尺寸（不是 0 宽的空白）', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(760, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pool = SkinPartPool.fromJsonString(
+      File('assets/skin_part_pool.json').readAsStringSync(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ManualSkinPainterPage(partPoolOverride: pool),
+    ));
+    await tester.pumpAndSettle();
+
+    // 无 child 的 CustomPaint 会取 constraints.constrain(Size.zero)，
+    // Expanded 的宽松宽度约束下会塌成 0 宽，缩略图整块空白。
+    final thumb = find.descendant(
+      of: find.byKey(const Key('manual_part_slot_0')),
+      matching: find.byType(CustomPaint),
+    );
+    expect(thumb, findsWidgets);
+    final size = tester.getSize(thumb.first);
+    expect(size.width, greaterThan(20), reason: '缩略图画布宽度不能是 0');
+    expect(size.height, greaterThan(20), reason: '缩略图画布高度不能是 0');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('「无」整格可点：点格子空白角也能取消选择', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(760, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pool = SkinPartPool.fromJsonString(
+      File('assets/skin_part_pool.json').readAsStringSync(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ManualSkinPainterPage(partPoolOverride: pool),
+    ));
+    await tester.pumpAndSettle();
+
+    // 先选一个部件，此时按钮文案不再是"先点一个部件"。
+    await tester.tap(find.byKey(const Key('manual_part_slot_0')));
+    await tester.pumpAndSettle();
+    expect(find.text('先点一个部件'), findsNothing);
+
+    // 点「无」格子的右下角：避开图标和文字，只有 opaque 命中才生效。
+    final rect = tester.getRect(find.byKey(const Key('manual_part_slot_none')));
+    await tester.tapAt(Offset(rect.right - 3, rect.bottom - 3));
+    await tester.pumpAndSettle();
+    expect(find.text('先点一个部件'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('滚轮在缩略图上只滚网格，不带着外层页面一起滚', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(760, 520));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pool = SkinPartPool.fromJsonString(
+      File('assets/skin_part_pool.json').readAsStringSync(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ManualSkinPainterPage(partPoolOverride: pool),
+    ));
+    await tester.pumpAndSettle();
+
+    final shelf = find.byKey(const Key('manual_part_shelf'));
+    final grid = tester.widget<SingleChildScrollView>(shelf).controller!;
+    final outer = find
+        .ancestor(of: shelf, matching: find.byType(SingleChildScrollView))
+        .last;
+    final outerState = tester.state<ScrollableState>(
+      find.descendant(of: outer, matching: find.byType(Scrollable)).first,
+    );
+
+    await tester.ensureVisible(shelf);
+    await tester.pumpAndSettle();
+    final outerBefore = outerState.position.pixels;
+
+    // 鼠标停在网格上滚轮：网格滚，外层页面不动。
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(pointer.hover(tester.getCenter(shelf)));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 120)));
+    await tester.pumpAndSettle();
+    expect(grid.offset, greaterThan(0), reason: '网格应纵向滚动');
+    expect(outerState.position.pixels, outerBefore,
+        reason: '外层页面不应跟着滚');
+
+    // 鼠标不在网格上滚轮：网格不滚（外层该滚就滚）。
+    final gridBefore = grid.offset;
+    final away = TestPointer(2, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(away.hover(const Offset(10, 10)));
+    await tester.sendEventToBinding(away.scroll(const Offset(0, 120)));
+    await tester.pumpAndSettle();
+    expect(grid.offset, gridBefore, reason: '不在网格上时网格不应滚');
     expect(tester.takeException(), isNull);
   });
 }

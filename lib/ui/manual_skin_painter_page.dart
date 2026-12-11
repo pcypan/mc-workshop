@@ -1230,6 +1230,9 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 thumb = kit.faces.isEmpty
                     ? const SizedBox()
                     : CustomPaint(
+                        // 无 child 时尺寸取 constraints.constrain(preferredSize)，
+                        // Expanded 给的宽度是宽松约束会塌成 0，缩略图就空白了。
+                        size: Size.infinite,
                         painter: _KitThumbPainter(
                           face: kit.faces.first,
                           pixels: kit.faces.first.pixels,
@@ -1242,6 +1245,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 selected = _selectedPart?.id == p.id;
                 label = recommended ? '推荐' : p.id.split('_').last;
                 thumb = CustomPaint(
+                  size: Size.infinite,
                   painter: _PartThumbPainter(
                     part: p,
                     color: _brush.toARGB32(),
@@ -1251,6 +1255,9 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
               }
               return GestureDetector(
                 key: Key('manual_part_slot_$index'),
+                // deferToChild 只有点到文字/图标才算命中，格子空白处点不动；
+                // opaque 让整格 68×72 都是可点区域。
+                behavior: HitTestBehavior.opaque,
                 onTap: () => setState(() {
                   if (_partMode == _PartMode.shell) {
                     _selectedKit = pool.shells(_shellName)[index];
@@ -1312,6 +1319,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   }) {
     return GestureDetector(
       key: const Key('manual_part_slot_none'),
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: Container(
         padding: const EdgeInsets.all(3),
@@ -1904,22 +1912,41 @@ class _PartGridState extends State<_PartGrid> {
         child: Scrollbar(
           controller: _ctrl,
           thumbVisibility: rows > shownRows,
-          child: SingleChildScrollView(
-            key: const Key('manual_part_shelf'),
-            controller: _ctrl,
-            child: SizedBox(
-              width: gridW,
-              child: Wrap(
-                spacing: gap,
-                runSpacing: gap,
-                children: [
-                  for (var i = 0; i < widget.itemCount; i++)
-                    SizedBox(
-                      width: cellW,
-                      height: cellH,
-                      child: widget.itemBuilder(ctx, i),
-                    ),
-                ],
+          child: Listener(
+            // 滚轮只滚这个网格：PointerSignalResolver 保证同一个滚轮事件
+            // 只有一个回调生效，这里先注册就抢在外层页面 ScrollView 前面，
+            // 鼠标不在网格上时不命中，事件照常交给外层页面滚动。
+            onPointerSignal: (event) {
+              if (event is PointerScrollEvent && _ctrl.hasClients) {
+                GestureBinding.instance.pointerSignalResolver
+                    .register(event, (PointerSignalEvent e) {
+                  final pos = _ctrl.position;
+                  final target = (pos.pixels + event.scrollDelta.dy)
+                      .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+                  if (target != pos.pixels) pos.jumpTo(target);
+                });
+              }
+            },
+            child: SingleChildScrollView(
+              key: const Key('manual_part_shelf'),
+              controller: _ctrl,
+              // 关掉内置滚动手势，滚动完全由上面的 Listener 接管，
+              // 否则内置 Scrollable 也会响应同一事件、和外层页面一起滚。
+              physics: const NeverScrollableScrollPhysics(),
+              child: SizedBox(
+                width: gridW,
+                child: Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (var i = 0; i < widget.itemCount; i++)
+                      SizedBox(
+                        width: cellW,
+                        height: cellH,
+                        child: widget.itemBuilder(ctx, i),
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
