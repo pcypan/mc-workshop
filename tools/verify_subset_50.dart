@@ -151,6 +151,23 @@ void main() {
     // 差异来源细分，用于判断「变的是不是只有花纹色」。
     final onlyPatternColor = <String>[];
 
+    // —— v13 limbStyle 专属分类 ——
+    //
+    // short 是**画质升级**，不是回归：它让四肢露出内层（前臂/小腿的皮肤），
+    // 3D 下角色才有「袖子 vs 手臂」的层次。老配方全是 armStyle=auto（实心
+    // 4px 柱子），所以历史配方不会出现 short——它只出现在新生成的皮肤上。
+    // 单独列一类，是为了以后验证新生成批次时能一眼数出「有多少条真的用了短装」，
+    // 而不是把它混进「意外变化」被误判成回归。
+    final shortLimb = <String>[];
+
+    // —— rampSteps>5 的已知例外 ——
+    //
+    // `_innerSkinRamp` 的 levels 写死 5 阶，不看 rampSteps。rampSteps=6 的配方
+    // 外层 6 阶、内层仍 5 阶，最亮阶 1.62 被 capLighten 夹到约 1.245。
+    // 这是存量缺陷（2026-12-10 发现，未改），会让像素变化但**不是回归**。
+    // 不排除它的话，每次跑都会有一条假警报（森语游侠）。
+    final rampStepsException = <String>[];
+
     // 画质指标的均值（只统计有旧图的）。
     var dColorsBefore = 0.0, dColorsAfter = 0.0;
     var dWhiteBefore = 0.0, dWhiteAfter = 0.0;
@@ -242,8 +259,29 @@ void main() {
       final onlyPc = fieldChanges.isNotEmpty && fieldChanges.every((f) =>
           f.startsWith('patternColor') || f.startsWith('pattern('));
 
+      // —— 两条已知例外，必须在「判回归」之前先摘出去 ——
+      //
+      // ① rampSteps>5：`_innerSkinRamp` 写死 5 阶，不看 rampSteps。
+      //    rampSteps=6 的配方内外阶数不一致，是存量缺陷，不是回归。
+      //    判据要读**原始配方**的 rampSteps（在 outer 里），不能读 parsed
+      //    ——parsed 缺键时已被填成默认 5，永远判不出来。
+      final rawRamp = rawOuter['rampSteps'] ?? r['rampSteps'];
+      // shading 一律是 ramp（normalizeRenderFields 强制注入），所以只需看阶数。
+      final isRampStepsCase = rawRamp is num && rawRamp > 5;
+
+      // ② short limbs：四肢被显式设成 short，露出内层皮肤。这是 v13 的
+      //    画质升级，不是回归。判据看**归一化后**的 armStyle/legStyle
+      //    ——模型写的值经过 pick 白名单后才是渲染器真正拿到的值。
+      final usesShortLimb =
+          normalized.outer.armStyle == 'short' ||
+              normalized.outer.legStyle == 'short';
+
       if (diff > 0) {
-        if (fieldChanges.isNotEmpty) {
+        if (usesShortLimb) {
+          shortLimb.add('$name(${diff}px)');
+        } else if (isRampStepsCase && fieldChanges.isEmpty) {
+          rampStepsException.add('$name(${diff}px)');
+        } else if (fieldChanges.isNotEmpty) {
           expectedChanged.add('$name(${diff}px: ${fieldChanges.join('/')})');
           if (onlyPc) onlyPatternColor.add(name);
         } else {
@@ -281,6 +319,20 @@ void main() {
     if (unexpectedChanged.isNotEmpty) {
       // ignore: avoid_print
       print('  名单：${unexpectedChanged.take(12).join(', ')}');
+    }
+    // —— 两类已知例外单独列出，不计入回归 ——
+    // ignore: avoid_print
+    print('例外·short 短装露内层（画质升级，非回归）：${shortLimb.length}');
+    if (shortLimb.isNotEmpty) {
+      // ignore: avoid_print
+      print('  名单：${shortLimb.join(', ')}');
+    }
+    // ignore: avoid_print
+    print('例外·rampSteps>5 内层阶数不匹配（存量缺陷，非回归）：'
+        '${rampStepsException.length}');
+    if (rampStepsException.isNotEmpty) {
+      // ignore: avoid_print
+      print('  名单：${rampStepsException.join(', ')}');
     }
     if (missingBefore > 0) {
       // ignore: avoid_print

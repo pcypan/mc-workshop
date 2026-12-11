@@ -293,6 +293,17 @@ void main() {
       expect(sys, contains('RENDER DECISIONS'));
       expect(sys, contains('eyeStyle = detailed'));
       expect(sys, contains('garmentStyle = auto|panel|full|outline|open|sleeve'));
+      // v13：limbStyle 是唯一能表达「露前臂/短裤」的槽。208 份配方里
+      // armStyle/legStyle 100% 缺失，四肢恒为实心柱子，3D 下没有层次。
+      expect(sys, contains('limbStyle = auto|short|full|sleeve'));
+      expect(sys, contains('outer.armStyle and outer.legStyle'));
+      expect(sys, contains('fifteen fixed slots'));
+      // v14：headwear 决定整个顶部剪影（208 份里四值全用，却一直没有槽引导）；
+      // cuffStyle 在 196 份配方里 100% 缺失，和 armStyle 同级的真缺口。
+      expect(sys, contains('headwear = hair|cap|hood|helmet'));
+      expect(sys, contains('outer.hatStyle'));
+      expect(sys, contains('cuffStyle = none|band|frill'));
+      expect(sys, contains('outer.cuffStyle'));
       expect(sys, contains('colorLimit = 12-24'));
       // 区间须与实测取值一致：208 个配方实取 12–22，旧枚举 16|20|22|24
       // 与配方侧「4–24」自相矛盾，模型才自己跑去写 12/14/15/17/18。
@@ -329,7 +340,10 @@ void main() {
         'rampSteps = 6 - cloth\n'
         'edgeLight = false - body is not near white\n'
         'eyeStyle = detailed - visible face\n'
+        'headwear = helmet - covered head\n'
         'garmentStyle = full - tight suit\n'
+        'limbStyle = short - bare forearms\n'
+        'cuffStyle = band - solid cuff\n'
         'hemCut = split - long coat vent\n'
         'colorLimit = 22 - normal\n'
         'ladder = red>black>brown>gold\n'
@@ -352,6 +366,32 @@ void main() {
     // 纯自然语言描述（旧格式）也不受影响。
     const prose = 'Sun Wukong, golden monkey king, red cape.';
     expect(dedupeDecisionSlots(prose), prose);
+  });
+
+  test('limbStyle 参与去重：重复出现时必须连同其后槽位一起截断', () {
+    // dedupeDecisionSlots 判定重复后用 break（不是 continue），后面全部丢弃。
+    // 如果槽名清单漏了 limbStyle，它重复出现就不会被识别，第二组会原样留下，
+    // 文本变长 → 尾部槽位被 max_tokens 切掉 → 配方模型静默漏填 colorLimit。
+    const head = 'PART 1: Red hoodie.\n'
+        'motif = hooded - silhouette\n'
+        'rampSteps = 6 - cloth\n'
+        'edgeLight = true - not near white\n'
+        'eyeStyle = detailed - visible\n'
+        'garmentStyle = panel - solid\n';
+    const limb = 'limbStyle = short - bare forearms\n';
+    const tailPart = 'hemCut = none - clean\n'
+        'colorLimit = 20 - normal\n'
+        'pattern = none - no print';
+
+    // 正常无重复：limbStyle 原样保留，后面的槽也在。
+    final normal = '$head$limb$tailPart';
+    expect(dedupeDecisionSlots(normal), normal);
+
+    // 从 limbStyle 开始重复整块：第二组必须被丢掉。
+    final dup = '$head$limb$tailPart\n$limb$tailPart';
+    final cleaned = dedupeDecisionSlots(dup);
+    expect(cleaned, normal, reason: 'limbStyle 重复块未被截断');
+    expect(cleaned.split('\n').where((l) => l.startsWith('limbStyle')).length, 1);
   });
 
   group('设置页预设 → 皮肤生成模型映射与强度提示', () {
@@ -394,7 +434,10 @@ void main() {
         'rampSteps = 6 - cloth\n'
         'edgeLight = true - not near white\n'
         'eyeStyle = detailed - visible face\n'
+        'headwear = hood - cloth hood\n'
         'garmentStyle = panel - solid garment\n'
+        'limbStyle = sleeve - long sleeve\n'
+        'cuffStyle = band - solid cuff\n'
         'hemCut = none - clean hem\n'
         'colorLimit = 22 - normal\n'
         'ladder = head>body>limbs>boots - as planned\n'
@@ -405,20 +448,39 @@ void main() {
 
     test('未超长时原样返回', () {
       const t = 'short appearance\n$slots';
-      expect(clampExpandedText(t, 3600), t);
+      expect(clampExpandedText(t, 4000), t);
     });
 
-    test('超长时保住全部十二槽，只压 Part 1', () {
+    test('实际调用上限是 4000，且能容下一个饱满的 Part 1', () {
+      // 3600 时代槽块常年占 3200+，Part 1 只剩 375 余量，描述被压得极薄。
+      // 这一条钉住「上限足够装下 ~1100 字符的描述 + 完整十二槽」。
+      // 若以后有人改回小值，这里会直接失败。
+      final head = List.filled(180, 'word').join(' '); // ≈ 900 字符
+      final t = '$head\n$slots';
+      expect(t.length, lessThan(4000), reason: '样例本身不该超长');
+      expect(clampExpandedText(t, 4000), t);
+
+      // 明显超长的文本仍然只压 Part 1、保全部槽位。
+      final long = List.filled(600, 'word').join(' ');
+      final out = clampExpandedText('$long\n$slots', 4000);
+      expect(out.length, lessThanOrEqualTo(4000));
+      for (final k in ['motif =', 'face =', 'pattern =']) {
+        expect(out.contains(k), isTrue, reason: '缺少槽位 $k');
+      }
+    });
+
+    test('超长时保住全部十五槽，只压 Part 1', () {
       final head = List.filled(400, 'word').join(' ');
       final t = '$head\n$slots';
       expect(t.length, greaterThan(2200));
       final out = clampExpandedText(t, 2200);
       expect(out.length, lessThanOrEqualTo(2200));
-      // 十二个槽位一个都不能少 —— 这是本函数的唯一目的
+      // 十五个槽位一个都不能少 —— 这是本函数的唯一目的
       for (final k in [
-        'motif =', 'rampSteps =', 'edgeLight =', 'eyeStyle =',
-        'garmentStyle =', 'hemCut =', 'colorLimit =', 'ladder =',
-        'materials =', 'seams =', 'face =', 'pattern =',
+        'motif =', 'rampSteps =', 'edgeLight =', 'eyeStyle =', 'headwear =',
+        'garmentStyle =', 'limbStyle =', 'cuffStyle =', 'hemCut =',
+        'colorLimit =', 'ladder =', 'materials =', 'seams =', 'face =',
+        'pattern =',
       ]) {
         expect(out.contains(k), isTrue, reason: '缺少槽位 $k');
       }
