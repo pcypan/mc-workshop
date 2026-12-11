@@ -22,8 +22,8 @@ const String _configPath =
 const double _temperature = 0;
 
 /// 每条样本：期望的 armStyle/legStyle 与 cuffStyle。
-/// `wantCuff` 为 null 表示「不强求具体值，只要不是 auto 之外的东西」。
-const List<({String id, String text, String arm, String leg, String? cuff})>
+/// leg/cuff 为 null 表示「该描述没约束这个部位，不下断言」（宽袖样本的腿/袖口）。
+const List<({String id, String text, String arm, String? leg, String? cuff})>
     _cases = [
   (
     id: 'tshirt',
@@ -47,6 +47,23 @@ const List<({String id, String text, String arm, String leg, String? cuff})>
     arm: 'full',
     leg: 'full',
     cuff: 'frill',
+  ),
+  (
+    id: 'kimono',
+    text: '穿宽袖和服的少女，袖口宽大飘垂，能看到袖子内侧',
+    // 宽松/垂坠的袖筒 -> limbStyle=sleeve，让 4px 手臂挖出内边层次。
+    // leg/cuff 不下断言：宽袖描述没约束下装，强求反而制造假失败。
+    arm: 'sleeve',
+    leg: null,
+    cuff: null,
+  ),
+  (
+    id: 'robe',
+    text: '身披宽大长袍的学者，袖筒宽松，衣袖随动作摆动',
+    // 「宽大长袍+袖筒宽松」最容易误判成 full，是 sleeve 判据的关键样本。
+    arm: 'sleeve',
+    leg: null,
+    cuff: null,
   ),
   (
     id: 'longcoat',
@@ -115,7 +132,7 @@ void main() {
       final gotLeg = rec.outer.legStyle;
       final gotCuff = rec.outer.cuffStyle;
       final armOk = gotArm == c.arm;
-      final legOk = gotLeg == c.leg;
+      final legOk = c.leg == null || gotLeg == c.leg;
       final cuffOk = c.cuff == null || gotCuff == c.cuff;
       // ignore: avoid_print
       print('${c.id}: brief(limb=$briefLimb cuff=$briefCuff) -> '
@@ -123,8 +140,10 @@ void main() {
           '${armOk && legOk && cuffOk ? 'PASS' : 'FAIL'}');
       expect(armOk, isTrue,
           reason: '${c.id} armStyle 得到 "$gotArm"，期望 "${c.arm}"');
-      expect(legOk, isTrue,
-          reason: '${c.id} legStyle 得到 "$gotLeg"，期望 "${c.leg}"');
+      if (c.leg != null) {
+        expect(legOk, isTrue,
+            reason: '${c.id} legStyle 得到 "$gotLeg"，期望 "${c.leg}"');
+      }
       if (c.cuff != null) {
         expect(cuffOk, isTrue,
             reason: '${c.id} cuffStyle 得到 "$gotCuff"，期望 "${c.cuff}"');
