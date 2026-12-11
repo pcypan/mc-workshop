@@ -66,7 +66,7 @@ const String kRecipeGenSystem =
     '"shoulder":"accent|none","sash":"accent2|none","belt":"dark|none",'
     '"buckle":"glow|none","collar":"accent|none","chestEmblem":"glow|none",'
     '"cuffStyle":"band|frill|none",'
-    '"rampSteps":5,"recess":1.9,"edgeLight":true},\n'
+    '"rampSteps":5,"edgeLight":true},\n'
     '  "cape": {"enabled":true|false,"base":"accent|none",'
     '"trim":"trim|none","emblem":"glow|none","style":"plain|border|emblem"},\n'
     '  "noise": 0.07,\n'
@@ -75,7 +75,8 @@ const String kRecipeGenSystem =
     'SHADING — do NOT emit a "shading" field. It is fixed to ramp on the '
     'renderer side (it derives a light/dark ramp per material, lights the six '
     'faces by orientation and adds material grain). Same for "trimOutline" '
-    '(always on). Emitting them is wasted output. Only "noise" 0.05–0.10 is '
+    '(always on) and "recess" (fixed to 1.9). Emitting them is wasted output. '
+    'Only "noise" 0.05–0.10 is '
     'yours to decide: higher (0.08–0.10) for cloth and fur, lower (0.04–0.06) '
     'for metal and glass.\n'
     'Because the ramp generates shades automatically, you do NOT need to list '
@@ -141,13 +142,29 @@ const String kRecipeGenSystem =
     '  * outer.chestEmblem = a small 2x2 badge at the centre of the chest. '
     'Use for heroes, teams, ordered factions — a glow colour makes it pop.\n'
     '  * outer.cuffStyle = "band" (plain solid cuff, default) or "frill" '
-    '(alternating light/dark ruffle for cloth or decorative sleeves).\n'
+    '(alternating light/dark ruffle for cloth or decorative sleeves). '
+    '"none" when the sleeve ends in continuous fabric with no distinct ring, '
+    'or when the arms are bare.\n'
     '  * outer.armStyle / outer.legStyle = the cut of the limb shells, '
     'independent of garmentStyle. "auto" (default) follows garmentStyle, which '
     'means panel -> solid long sleeves/trousers. Use "short" for a T-shirt, '
     'shorts or rolled sleeves: the lower third of the limb stays bare skin. '
     '"full" = tight solid, "sleeve" = a hollow tube worn over the limb. Only '
     'set these when the limbs differ from the torso.\n'
+    '  * LIMB MAPPING — when the design brief has a "limbStyle" line, it is '
+    'a DIRECT INSTRUCTION for these two fields, not a hint. Write BOTH '
+    'armStyle and legStyle from it, do not leave them "auto":\n'
+    '      limbStyle=short   -> armStyle="short",  legStyle="short"\n'
+    '      limbStyle=full    -> armStyle="full",   legStyle="full"\n'
+    '      limbStyle=sleeve  -> armStyle="sleeve", legStyle="sleeve"\n'
+    '      limbStyle=auto    -> armStyle="auto",   legStyle="auto"\n'
+    '    and when the brief has a "cuffStyle" line, write outer.cuffStyle with '
+    'the SAME value (none|band|frill), unless limbStyle is "short" — bare '
+    'forearms have no cuff, so a short-sleeve outfit MUST use cuffStyle="none" '
+    'even if the brief says frill. This mapping is the only path by which the '
+    'brief reaches the limb shell; a missing armStyle/legStyle silently falls '
+    'back to "auto", which is why short-sleeve characters were drawing as '
+    'long-sleeve ones.\n'
     '  * colorLimit = a global cap on distinct colours (12-24). This is the '
     'single biggest factor in whether a skin looks like pixel art or mud. '
     'Uncapped output from ramp + noise proliferates to 300+ near-identical '
@@ -397,7 +414,10 @@ const String kRecipeGenSystem =
     'identity parts (shoulder/sash/belt/buckle/collar/chestEmblem) are set '
     'ONLY for accessories actually described — never invented from the '
     'character name (no automatic gold band, no automatic cape emblem), and '
-    'all left "none" when the description does not name them. '
+    'all left "none" when the description does not name them; (13) armStyle '
+    'and legStyle are WRITTEN (never omitted) whenever the brief carries a '
+    'limbStyle line, and cuffStyle is "none" whenever armStyle="short" '
+    'because bare forearms have no cuff. '
     'If any check fails, fix the JSON before output.\n'
     '- Respect body type if stated (slim = narrower, but the JSON is the same).';
 
@@ -1397,6 +1417,22 @@ SkinRecipe normalizeRenderFields(SkinRecipe r) {
   // trimOutline 恒为 true：外层描一圈深色轮廓，是「像成品」的关键之一。
   final outer = json['outer'] as Map<String, dynamic>;
   outer['trimOutline'] = true;
+
+  // recess 恒为 1.9：外层壳的凹凸放大系数。
+  //
+  // **为什么移出提示词（2026-12-11）**：208 份开发期配方里 **100% 缺失**，
+  // schema 示例又把值写死成 1.9，等于模型从来没做过这个决策。
+  // `tools/verify_recess_range.dart` 量化了它的真实取值空间（196 份配方）：
+  //   1.0 → 32.14% / 1.3 → 32.29% / 1.6 → 32.37% / **1.9 → 32.73%** / 2.4 → 32.73%
+  // 即从历史行为 1.0 抬到 1.9 只换来 **+0.59pp** 的层次，且 1.9 之后已饱和
+  // （sculpt = 0.40*recess 被 clamp 到 1.6）。它不是「有取舍的决策」，
+  // 而是一条单调爬到饱和的曲线 —— 留着占模型输出预算不划算。
+  //
+  // 为什么不是 1.0：源码注释里的四组对照（`Output/_outer_variants.html`）
+  // 实测 1.9 配合 edgeLight 观感最好（头部邻差 +43%、躯干 +56%），
+  // 1.0 只是历史行为。实测这 30 份配方在 1.0 vs 1.9 下有 11692 个像素不同，
+  // 说明它**确实在改变画面**，只是方向单一（越陡越有体积，直到饱和）。
+  outer['recess'] = 1.9;
 
   // v12 异色瞳：只给一只眼等于配置不全，两只都清空回退到 eye。
   //
