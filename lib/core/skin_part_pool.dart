@@ -11,26 +11,75 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart' show Color, HSLColor;
 import 'package:flutter/services.dart' show rootBundle;
 
-/// 部件类别。第一版只做样本充足的三类小件。
+/// 部件类别：从真实皮肤挖出的局部贴片（内层小块 + 外层半透明片）。
+/// 不做整面（头正/身正整块填满，属整块替换，不是贴片）。
+/// 每类的 [w]/[h] 与挖件脚本 tools/build_skin_part_pool.py 的 REGIONS 一致，
+/// [anchorX]/[anchorY] 是贴入 64×64 缓冲时的默认左上角。
 enum SkinPartCategory {
-  eye('eye', '眼睛', 8, 4),
-  collar('collar', '衣领', 8, 3),
-  hem('hem', '下摆', 8, 3);
+  // 内层·头
+  brow('brow', '眉毛', 8, 2, 8, 8),
+  eye('eye', '眼睛', 8, 4, 8, 10),
+  mouth('mouth', '嘴鼻', 8, 2, 8, 14),
+  // 内层·躯干
+  collar('collar', '衣领', 8, 3, 20, 20),
+  chest('chest', '胸腹', 8, 6, 20, 23),
+  hem('hem', '下摆', 8, 3, 20, 29),
+  // 内层·四肢（右臂/右腿正面）
+  sleeve('sleeve', '短袖', 4, 4, 44, 20),
+  glove('glove', '手套', 4, 3, 44, 29),
+  belt('belt', '腰带', 4, 3, 4, 20),
+  shoe('shoe', '鞋', 4, 3, 4, 29),
+  // 外层·帽子
+  hatTop('hatTop', '帽顶', 8, 8, 40, 0),
+  hatFront('hatFront', '帽檐', 8, 4, 32, 8),
+  hatSide('hatSide', '帽侧', 8, 8, 40, 8),
+  hatBack('hatBack', '帽后', 8, 8, 56, 8),
+  // 外层·衣袖/裤
+  jacket('jacket', '外套', 8, 6, 20, 36),
+  outerSleeve('outerSleeve', '外袖', 4, 6, 44, 36),
+  pants('pants', '外裤', 4, 6, 4, 36);
 
-  const SkinPartCategory(this.wire, this.label, this.w, this.h);
+  const SkinPartCategory(
+    this.wire,
+    this.label,
+    this.w,
+    this.h,
+    this.anchorX,
+    this.anchorY,
+  );
   final String wire;
   final String label;
   final int w;
   final int h;
+  final int anchorX;
+  final int anchorY;
 
   static SkinPartCategory fromWire(String s) =>
       values.firstWhere((c) => c.wire == s, orElse: () => SkinPartCategory.eye);
 
   /// 该部件适合贴在哪个身体部位（用于落笔联想）。
   List<String> get regions => switch (this) {
-        SkinPartCategory.eye => const ['head'],
-        SkinPartCategory.collar => const ['body'],
-        SkinPartCategory.hem => const ['body'],
+        SkinPartCategory.brow ||
+        SkinPartCategory.eye ||
+        SkinPartCategory.mouth ||
+        SkinPartCategory.hatTop ||
+        SkinPartCategory.hatFront ||
+        SkinPartCategory.hatSide ||
+        SkinPartCategory.hatBack =>
+          const ['head'],
+        SkinPartCategory.collar ||
+        SkinPartCategory.chest ||
+        SkinPartCategory.hem ||
+        SkinPartCategory.jacket =>
+          const ['body'],
+        SkinPartCategory.sleeve ||
+        SkinPartCategory.glove ||
+        SkinPartCategory.outerSleeve =>
+          const ['arms'],
+        SkinPartCategory.belt ||
+        SkinPartCategory.shoe ||
+        SkinPartCategory.pants =>
+          const ['legs'],
       };
 }
 

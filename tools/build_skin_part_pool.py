@@ -1,9 +1,8 @@
 # 从 588 张真实 NameMC 皮肤挖"高辨识度小件"，生成可重着色的部件池 JSON。
 #
-# 三类小件（第一版，实测有足够样本，见 skin_part_feasibility 的结果）：
-#   eye     8×4  头部正面眼睛带 (8,10)
-#   collar  8×3  躯干正面最上三行 (20,20)
-#   hem     8×3  躯干正面最下三行 (20,29)
+# 局部贴片类别（内层小块 + 外层半透明片）。
+# 不做整面（头正/身正 8×8/8×12）——整面填满，是整块替换，不是贴片（见 skin_feature_census）。
+# 外层片锚点落在 overlay UV（帽 32-56,0-8 / 外套 20,36 / 外袖 44,36 / 外裤 4,36）。
 #
 # ## 部件为什么存"模板"而不是死 RGB
 # 重着色的前提是保留结构（眼睛的高光/瞳孔/描边三档不能糊成一片），所以每个像素
@@ -33,10 +32,30 @@ RAW = 'D:/MCWorkshop/namemc_raw'
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                    '..', 'assets', 'skin_part_pool.json')
 
+# (x0, y0, w, h)。内层是矩形替换块，外层是半透明叠加片。
 REGIONS = {
-    'eye':    (8, 10, 8, 4),
-    'collar': (20, 20, 8, 3),
-    'hem':    (20, 29, 8, 3),
+    # —— 内层·头 ——
+    'brow':      (8, 8, 8, 2),     # 眉眼上方
+    'eye':       (8, 10, 8, 4),    # 眼睛带
+    'mouth':     (8, 14, 8, 2),    # 嘴/胡须
+    # —— 内层·躯干 ——
+    'collar':    (20, 20, 8, 3),   # 衣领
+    'chest':     (20, 23, 8, 6),   # 胸腹印花
+    'hem':       (20, 29, 8, 3),   # 下摆
+    # —— 内层·四肢（只取右臂/右腿正面，左臂/左腿 UV 对称）——
+    'sleeve':    (44, 20, 4, 4),   # 短袖口（上臂顶段）
+    'glove':     (44, 29, 4, 3),   # 手套
+    'belt':      (4, 20, 4, 3),    # 腰带
+    'shoe':      (4, 29, 4, 3),    # 鞋
+    # —— 外层·帽子（overlay UV）——
+    'hatTop':    (40, 0, 8, 8),    # 帽顶
+    'hatFront':  (32, 8, 8, 4),    # 帽檐/前
+    'hatSide':   (40, 8, 8, 8),    # 帽侧
+    'hatBack':   (56, 8, 8, 8),    # 帽后
+    # —— 外层·衣袖/裤 ——
+    'jacket':    (20, 36, 8, 6),   # 外套胸前片
+    'outerSleeve': (44, 36, 4, 6), # 外袖
+    'pants':     (4, 36, 4, 6),    # 外裤腿正面
 }
 MAX_PER_CATEGORY = 24   # 每类保留多少份代表，控制资产体积
 MIN_OPAQUE = 4
@@ -113,10 +132,9 @@ def signature(tpl):
     return json.dumps([[c['a'] > 8, c['l']] for c in tpl], separators=(',', ':'))
 
 
-def quality(tpl):
+def quality(tpl, w):
     """结构分：明度档越丰富、左右越对称越高（好部件的特征）。"""
     cells = tpl
-    w = REGIONS['eye'][2]  # 三类都是 8 宽
     levels = set(c['l'] for c in cells if c['a'] > 8)
     h = len(levels)
     sym = 0
@@ -152,7 +170,7 @@ def main():
             seen += 1
             tpl, base, _ = got
             sig = signature(tpl)
-            score = quality(tpl)
+            score = quality(tpl, box[2])
             old = best.get(sig)
             if old is None or score > old['score']:
                 best[sig] = {

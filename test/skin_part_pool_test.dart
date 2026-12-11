@@ -20,9 +20,10 @@ int lumAt(Uint8List buf, int stride, int x, int y) {
 }
 
 void main() {
-  test('资产解析：三类各 24 份，w/h 与类别一致', () {
+  test('资产解析：17 类各 24 份，w/h 与类别一致', () {
     final pool = loadPool();
-    expect(pool.count, 72);
+    expect(SkinPartCategory.values, hasLength(17));
+    expect(pool.count, 17 * 24);
     for (final cat in SkinPartCategory.values) {
       final list = pool.get(cat);
       expect(list, hasLength(24), reason: '${cat.label} 应有 24 份');
@@ -94,16 +95,27 @@ void main() {
     expect(diff, greaterThan(0), reason: '镜像应改变非对称部件的位置');
   });
 
-  test('落笔联想：头部优先推眼睛，身体推衣领/下摆', () {
+  test('落笔联想：头部候选都在头部类，身体候选都在身体类', () {
     final pool = loadPool();
     final head = suggestParts(pool, region: 'head', brushColor: argb(200, 60, 60));
     final body = suggestParts(pool, region: 'body', brushColor: argb(60, 120, 200));
     expect(head, isNotEmpty);
     expect(body, isNotEmpty);
-    expect(head.first.category, SkinPartCategory.eye);
-    expect(body.first.category, isIn([SkinPartCategory.collar, SkinPartCategory.hem]));
-    // 前 8 个里眼睛占多数（部位匹配优先于色相）。
-    expect(head.where((p) => p.category == SkinPartCategory.eye).length, greaterThan(4));
+    // 部位匹配优先于色相：全部候选都应适用该部位。
+    expect(head.every((p) => p.category.regions.contains('head')), isTrue);
+    expect(body.every((p) => p.category.regions.contains('body')), isTrue);
+    expect(head.first.category.regions, contains('head'));
+    expect(body.first.category.regions, contains('body'));
+  });
+
+  test('类别锚点落在 64×64 内且部件不越界', () {
+    for (final cat in SkinPartCategory.values) {
+      expect(cat.anchorX, greaterThanOrEqualTo(0), reason: '${cat.label} 锚点 X<0');
+      expect(cat.anchorX, lessThanOrEqualTo(64 - cat.w), reason: '${cat.label} 锚点 X 越界');
+      expect(cat.anchorY, greaterThanOrEqualTo(0), reason: '${cat.label} 锚点 Y<0');
+      expect(cat.anchorY, lessThanOrEqualTo(64 - cat.h), reason: '${cat.label} 锚点 Y 越界');
+      expect(cat.regions, isNotEmpty, reason: '${cat.label} 应有联想部位');
+    }
   });
 
   test('色相接近的部件排在前面（同部位内）', () {
@@ -111,7 +123,7 @@ void main() {
     final eyes = pool.get(SkinPartCategory.eye);
     final redEye = eyes.reduce((a, b) =>
         (a.baseHue - 10).abs() < (b.baseHue - 10).abs() ? a : b);
-    final suggested = suggestParts(pool, region: 'head', brushColor: argb(220, 40, 40), limit: 24)
+    final suggested = suggestParts(pool, region: 'head', brushColor: argb(220, 40, 40), limit: 200)
         .where((p) => p.category == SkinPartCategory.eye)
         .toList();
     expect(suggested.first.baseHue, closeTo(redEye.baseHue, 60),

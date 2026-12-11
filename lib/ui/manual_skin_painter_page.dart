@@ -449,12 +449,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   // ===== 部件池：贴入 =====
 
-  /// 部件的默认落点：按类别贴到对应的身体区域。
-  (int, int) _partAnchor(SkinPartCategory cat) => switch (cat) {
-        SkinPartCategory.eye => (8, 10),
-        SkinPartCategory.collar => (20, 20),
-        SkinPartCategory.hem => (20, 29),
-      };
+  /// 部件的默认落点：类别自带锚点（与挖件脚本 UV 一致）。
+  (int, int) _partAnchor(SkinPartCategory cat) => (cat.anchorX, cat.anchorY);
 
   /// 把当前选中的部件按画笔色重着色后贴到画布。走 undo/预览链路，
   /// 和手动画的一笔完全一样可撤销。
@@ -1053,27 +1049,33 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           ],
         ),
         const SizedBox(height: 8),
-        Wrap(
-          spacing: 6,
-          children: [
-            for (final cat in SkinPartCategory.values)
-              ChoiceChip(
-                key: Key('manual_part_cat_${cat.wire}'),
-                label: Text(cat.label, style: const TextStyle(fontSize: 11)),
-                selected: _partCategory == cat,
-                onSelected: (_) => setState(() {
-                  _partCategory = cat;
-                  _selectedPart = null;
-                }),
+        // 17 类用横向滚动单行，避免换行把画布挤出首屏。
+        SizedBox(
+          height: 32,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final cat in SkinPartCategory.values)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    key: Key('manual_part_cat_${cat.wire}'),
+                    label: Text(cat.label, style: const TextStyle(fontSize: 11)),
+                    selected: _partCategory == cat,
+                    onSelected: (_) => setState(() {
+                      _partCategory = cat;
+                      _selectedPart = null;
+                    }),
+                  ),
+                ),
+              FilterChip(
+                key: const Key('manual_part_mirror'),
+                label: const Text('镜像', style: TextStyle(fontSize: 11)),
+                selected: _partMirror,
+                onSelected: (v) => setState(() => _partMirror = v),
               ),
-            const SizedBox(width: 4),
-            FilterChip(
-              key: const Key('manual_part_mirror'),
-              label: const Text('镜像', style: TextStyle(fontSize: 11)),
-              selected: _partMirror,
-              onSelected: (v) => setState(() => _partMirror = v),
-            ),
-          ],
+            ],
+          ),
         ),
         const SizedBox(height: 8),
         if (pool == null)
