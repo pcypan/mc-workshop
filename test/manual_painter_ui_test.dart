@@ -154,4 +154,56 @@ void main() {
     expect(find.text('先点一个部件'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('模式切换：贴片/整面替换/联动壳三态齐备', (tester) async {
+    await pumpPage(tester);
+
+    for (final mode in ['patch', 'panel', 'shell']) {
+      expect(find.byKey(Key('manual_part_mode_$mode')), findsOneWidget);
+    }
+    // 默认贴片模式：17 类贴片 chip 在，整面类别 chip 不在。
+    expect(find.byKey(const Key('manual_part_cat_eye')), findsOneWidget);
+    expect(find.byKey(const Key('manual_part_cat_headFace')), findsNothing);
+
+    // 切到整面：出现整面类别，贴片类别消失。
+    await tester.tap(find.byKey(const Key('manual_part_mode_panel')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('manual_part_cat_headFace')), findsOneWidget);
+    expect(find.byKey(const Key('manual_part_cat_bodyFront')), findsOneWidget);
+    expect(find.byKey(const Key('manual_part_cat_eye')), findsNothing);
+
+    // 切到联动壳：出现四套壳名，按钮初始禁用。
+    await tester.tap(find.byKey(const Key('manual_part_mode_shell')));
+    await tester.pumpAndSettle();
+    for (final name in ['hat', 'jacket', 'outerSleeve', 'pants']) {
+      expect(find.byKey(Key('manual_part_cat_$name')), findsOneWidget);
+    }
+    expect(find.text('先选一套联动壳'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('联动壳：选一套后可贴入整套六面（注入真实池）', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1100, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final pool = SkinPartPool.fromJsonString(
+      File('assets/skin_part_pool.json').readAsStringSync(),
+    );
+    await tester.pumpWidget(MaterialApp(
+      home: ManualSkinPainterPage(partPoolOverride: pool),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('manual_part_mode_shell')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('manual_part_shelf')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('manual_part_slot_0')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('整套六面'), findsOneWidget);
+
+    // 切换壳套名后选中清空，按钮回到未选。
+    await tester.tap(find.byKey(const Key('manual_part_cat_pants')));
+    await tester.pumpAndSettle();
+    expect(find.text('先选一套联动壳'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

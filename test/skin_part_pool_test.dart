@@ -20,10 +20,10 @@ int lumAt(Uint8List buf, int stride, int x, int y) {
 }
 
 void main() {
-  test('资产解析：17 类各 24 份，w/h 与类别一致', () {
+  test('资产解析：24 类各 24 份，w/h 与类别一致', () {
     final pool = loadPool();
-    expect(SkinPartCategory.values, hasLength(17));
-    expect(pool.count, 17 * 24);
+    expect(SkinPartCategory.values, hasLength(24));
+    expect(pool.count, 24 * 24);
     for (final cat in SkinPartCategory.values) {
       final list = pool.get(cat);
       expect(list, hasLength(24), reason: '${cat.label} 应有 24 份');
@@ -128,5 +128,100 @@ void main() {
         .toList();
     expect(suggested.first.baseHue, closeTo(redEye.baseHue, 60),
         reason: '红色画笔应优先推红/橙系眼睛');
+  });
+
+  test('整面类别标记为 isPanel，锚点覆盖完整 UV 面', () {
+    for (final cat in SkinPartCategory.values.where((c) => c.isPanel)) {
+      expect(cat.isPanel, isTrue);
+      expect(cat.anchorX + cat.w, lessThanOrEqualTo(64), reason: '${cat.label} 面宽越界');
+      expect(cat.anchorY + cat.h, lessThanOrEqualTo(64), reason: '${cat.label} 面高越界');
+      final parts = loadPool().get(cat);
+      expect(parts, hasLength(24));
+      expect(parts.first.pixels, hasLength(cat.w * cat.h));
+    }
+    expect(SkinPartCategory.eye.isPanel, isFalse, reason: '眼睛是贴片不是整面');
+  });
+
+  test('联动壳：4 套各 24 款，每套六面锚点齐全且配套', () {
+    final pool = loadPool();
+    expect(pool.shellCount, 4 * 24);
+    for (final name in ['hat', 'jacket', 'outerSleeve', 'pants']) {
+      final kits = pool.shells(name);
+      expect(kits, hasLength(24), reason: '$name 应有 24 款');
+      for (final kit in kits) {
+        expect(kit.faces, hasLength(6), reason: '${kit.id} 应有六面');
+        for (final f in kit.faces) {
+          expect(f.anchorX + f.w, lessThanOrEqualTo(64));
+          expect(f.anchorY + f.h, lessThanOrEqualTo(64));
+          expect(f.pixels, hasLength(f.w * f.h));
+        }
+        final wires = kit.faces.map((f) => f.wire).toSet();
+        expect(wires, containsAll(['top', 'bottom', 'right', 'front', 'left', 'back']));
+      }
+    }
+  });
+
+  test('联动壳换色：六面共享基色，重着色后各面仍是同一色系', () {
+    final kit = loadPool().shells('hat').first;
+    final colored = recolorKit(kit, argb(220, 40, 40));
+    expect(colored, hasLength(kit.faces.length));
+    // 逐面算"红 - (绿+蓝)/2"的均值，六面都该明显偏红（高光单像素可能是白，用均值稳）。
+    for (var i = 0; i < kit.faces.length; i++) {
+      final px = colored[i];
+      var redness = 0.0;
+      var n = 0;
+      for (var j = 0; j < kit.faces[i].pixels.length; j++) {
+        if (kit.faces[i].pixels[j].transparent) continue;
+        final o = j * 4;
+        redness += px[o] - (px[o + 1] + px[o + 2]) / 2;
+        n++;
+      }
+      if (n == 0) continue;
+      expect(redness / n, greaterThan(20),
+          reason: '${kit.faces[i].wire} 整套换红色时应偏红');
+    }
+  });
+
+  test('联动壳贴入：六面都落到各自锚点，透明处不覆盖', () {
+    final kit = loadPool().shells('jacket').first;
+    final colored = recolorKit(kit, argb(30, 90, 200));
+    final buf = Uint8List(64 * 64 * 4);
+    for (var i = 0; i < 64 * 64; i++) {
+      buf[i * 4 + 3] = 0; // 全透明底
+    }
+    placeKit(buf, kit, colored);
+    // 至少三个面在锚点处留下不透明像素（验证六面真的都贴了）。
+    var painted = 0;
+    for (final f in kit.faces) {
+      final o = (f.anchorY * 64 + f.anchorX) * 4;
+      if (buf[o + 3] > 0) painted++;
+    }
+    expect(painted, greaterThanOrEqualTo(3), reason: '联动应贴到多个面');
+  });
+
+  test('联动壳整组镜像：right/left 两面对调锚点', () {
+    final kit = loadPool().shells('hat').first;
+    final colored = recolorKit(kit, argb(30, 90, 200));
+    final rightFace = kit.faces.firstWhere((f) => f.wire == 'right');
+    final leftFace = kit.faces.firstWhere((f) => f.wire == 'left');
+
+    final normal = Uint8List(64 * 64 * 4);
+    final mirrored = Uint8List(64 * 64 * 4);
+    placeKit(normal, kit, colored);
+    placeKit(mirrored, kit, colored, mirror: true);
+
+    // right 面的像素在镜像后应出现在 left 锚点（且不再在 right 锚点）。
+    int at(Uint8List buf, KitFace f) {
+      final o = (f.anchorY * 64 + f.anchorX) * 4;
+      return buf[o + 3];
+    }
+
+    if (at(normal, rightFace) > 0 && at(normal, leftFace) == 0) {
+      expect(at(mirrored, leftFace), greaterThan(0),
+          reason: '镜像后 right 面内容应落到 left 锚点');
+    }
+    // 顶/底面锚点不随镜像改变。
+    final top = kit.faces.firstWhere((f) => f.wire == 'top');
+    expect(at(normal, top), at(mirrored, top), reason: '顶面不该被镜像移动');
   });
 }

@@ -30,6 +30,9 @@ import 'skin_edit_layers.dart';
 import 'skin_edit_preview.dart';
 import 'uv_paint_ops.dart';
 
+/// 部件侧栏的三种形态。
+enum _PartMode { patch, panel, shell }
+
 /// UV 区域定义：名字 + 矩形 + 属于内层还是外层。
 class PaintRegion {
   final String name;
@@ -215,6 +218,10 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   SkinPartCategory _partCategory = SkinPartCategory.eye;
   SkinPart? _selectedPart;
   bool _partMirror = false;
+  // 部件模式：贴片（透明不覆盖）/ 整面（整块替换）/ 联动壳（六面配套）。
+  _PartMode _partMode = _PartMode.patch;
+  String _shellName = 'hat';
+  SkinKit? _selectedKit;
 
   /// 最近落笔落在哪个身体部位，决定侧栏推荐排序。null 表示还没落笔。
   String? _activeRegion;
@@ -453,27 +460,44 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   (int, int) _partAnchor(SkinPartCategory cat) => (cat.anchorX, cat.anchorY);
 
   /// 把当前选中的部件按画笔色重着色后贴到画布。走 undo/预览链路，
-  /// 和手动画的一笔完全一样可撤销。
+  /// 和手动画的一笔完全一样可撤销。三种形态分派：
+  /// 贴片/整面走单块 placePart（整面全不透明即整块覆盖）；联动壳走六面 placeKit。
   Future<void> _applyPart() async {
-    final part = _selectedPart;
-    if (part == null || _layer != SkinEditLayer.skin) return;
+    if (_layer != SkinEditLayer.skin) return;
+    final brush = _brush.toARGB32();
     _pushUndo();
-    final colored = recolorPart(part, _brush.toARGB32());
-    final (ax, ay) = _partAnchor(part.category);
-    placePart(
-      _pixels,
-      colored,
-      w: part.w,
-      h: part.h,
-      anchorX: ax,
-      anchorY: ay,
-      mirror: _partMirror,
-    );
+    String hint;
+    if (_partMode == _PartMode.shell) {
+      final kit = _selectedKit;
+      if (kit == null) {
+        hint = '先选一套联动壳';
+      } else {
+        final colored = recolorKit(kit, brush);
+        placeKit(_pixels, kit, colored, mirror: _partMirror);
+        hint = '已换「${kit.name}」整套六面并成套着色';
+      }
+    } else {
+      final part = _selectedPart;
+      if (part == null) {
+        hint = '先选一个部件';
+      } else {
+        final colored = recolorPart(part, brush);
+        final (ax, ay) = _partAnchor(part.category);
+        placePart(
+          _pixels,
+          colored,
+          w: part.w,
+          h: part.h,
+          anchorX: ax,
+          anchorY: ay,
+          mirror: _partMirror,
+        );
+        hint = '已${part.category.isPanel ? '替换整面' : '贴入'}「${part.category.label}」并换成当前画笔色';
+      }
+    }
     _rememberColor(_brush);
     await _refreshPreview();
-    if (mounted) {
-      setState(() => _statusHint = '已贴入「${part.category.label}」并换成当前画笔色');
-    }
+    if (mounted) setState(() => _statusHint = hint);
   }
 
   String _statusHint = '';
@@ -1049,25 +1073,78 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           ],
         ),
         const SizedBox(height: 8),
-        // 17 类用横向滚动单行，避免换行把画布挤出首屏。
+        // 形态切换：贴片（透明不覆盖）/ 整面（整块替换）/ 联动壳（六面配套）。
+        SizedBox(
+          height: 30,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            children: [
+              for (final mode in _PartMode.values)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    key: Key('manual_part_mode_${mode.name}'),
+                    label: Text(
+                      switch (mode) {
+                        _PartMode.patch => '贴片',
+                        _PartMode.panel => '整面替换',
+                        _PartMode.shell => '联动壳',
+                      },
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    selected: _partMode == mode,
+                    onSelected: (_) => setState(() {
+                      _partMode = mode;
+                      _selectedPart = null;
+                      _selectedKit = null;
+                      if (mode == _PartMode.panel) {
+                        _partCategory = SkinPartCategory.headFace;
+                      } else if (mode == _PartMode.patch &&
+                          _partCategory.isPanel) {
+                        _partCategory = SkinPartCategory.eye;
+                      }
+                    }),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        // 类别行（贴片/整面共用类别 chip；壳用套装名）。
         SizedBox(
           height: 32,
           child: ListView(
             scrollDirection: Axis.horizontal,
             children: [
-              for (final cat in SkinPartCategory.values)
-                Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    key: Key('manual_part_cat_${cat.wire}'),
-                    label: Text(cat.label, style: const TextStyle(fontSize: 11)),
-                    selected: _partCategory == cat,
-                    onSelected: (_) => setState(() {
-                      _partCategory = cat;
-                      _selectedPart = null;
-                    }),
+              if (_partMode == _PartMode.shell)
+                for (final name in _shellNames)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      key: Key('manual_part_cat_$name'),
+                      label: Text(_shellLabel(name),
+                          style: const TextStyle(fontSize: 11)),
+                      selected: _shellName == name,
+                      onSelected: (_) => setState(() {
+                        _shellName = name;
+                        _selectedKit = null;
+                      }),
+                    ),
+                  )
+              else
+                for (final cat in _visibleCategories)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      key: Key('manual_part_cat_${cat.wire}'),
+                      label: Text(cat.label, style: const TextStyle(fontSize: 11)),
+                      selected: _partCategory == cat,
+                      onSelected: (_) => setState(() {
+                        _partCategory = cat;
+                        _selectedPart = null;
+                      }),
+                    ),
                   ),
-                ),
               FilterChip(
                 key: const Key('manual_part_mirror'),
                 label: const Text('镜像', style: TextStyle(fontSize: 11)),
@@ -1088,62 +1165,114 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           )
         else ...[
           Text(
-            _activeRegion == null
-                ? '在画布上落笔后，会按部位和当前颜色把最合适的部件标为推荐。'
-                : '当前落笔部位：${_regionCn(_activeRegion!)} · 绿色描边为推荐，点一下贴入（可撤销）。',
+            _partMode == _PartMode.shell
+                ? '联动壳：帽/外套/外袖/外裤各六面从同一套皮肤挖出，贴入时六面成套换色（可撤销）。'
+                : (_partMode == _PartMode.panel
+                    ? '整面替换：用真实皮肤的整块面替换当前面（全不透明，整块覆盖，可撤销）。'
+                    : (_activeRegion == null
+                        ? '在画布上落笔后，会按部位和当前颜色把最合适的部件标为推荐。'
+                        : '当前落笔部位：${_regionCn(_activeRegion!)} · 绿色描边为推荐，点一下贴入（可撤销）。')),
             style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
           ),
           const SizedBox(height: 8),
           SizedBox(
             height: 68,
-            child: ListView.builder(
-              key: const Key('manual_part_shelf'),
-              scrollDirection: Axis.horizontal,
-              itemCount: _orderedParts(pool).length,
-              itemBuilder: (ctx, i) {
-                final p = _orderedParts(pool)[i];
-                final recommended = _isRecommended(p);
-                final selected = _selectedPart?.id == p.id;
-                return GestureDetector(
-                  key: Key('manual_part_slot_$i'),
-                  onTap: () => setState(() => _selectedPart = p),
-                  child: Container(
-                    width: 60,
-                    margin: const EdgeInsets.only(right: 6),
-                    padding: const EdgeInsets.all(3),
-                    decoration: BoxDecoration(
-                      color: selected ? c.diamond.withValues(alpha: 0.18) : c.card2,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: selected
-                            ? c.diamond
-                            : (recommended ? c.grass : c.line2),
-                        width: selected || recommended ? 2 : 1,
-                      ),
-                    ),
-                    child: Column(
-                      children: [
-                        Expanded(
-                          child: CustomPaint(
-                            painter: _PartThumbPainter(
-                              part: p,
-                              color: _brush.toARGB32(),
-                              mirror: _partMirror,
+            child: _partMode == _PartMode.shell
+                ? ListView.builder(
+                    key: const Key('manual_part_shelf'),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: pool.shells(_shellName).length,
+                    itemBuilder: (ctx, i) {
+                      final kit = pool.shells(_shellName)[i];
+                      final selected = _selectedKit?.id == kit.id;
+                      return GestureDetector(
+                        key: Key('manual_part_slot_$i'),
+                        onTap: () => setState(() => _selectedKit = kit),
+                        child: Container(
+                          width: 60,
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? c.diamond.withValues(alpha: 0.18)
+                                : c.card2,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: selected ? c.diamond : c.line2,
+                              width: selected ? 2 : 1,
                             ),
                           ),
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: kit.faces.isEmpty
+                                    ? const SizedBox()
+                                    : CustomPaint(
+                                        painter: _KitThumbPainter(
+                                          face: kit.faces.first,
+                                          pixels: kit.faces.first.pixels,
+                                          color: _brush.toARGB32(),
+                                        ),
+                                      ),
+                              ),
+                              Text(kit.id.split('_').last,
+                                  style: TextStyle(fontSize: 9, color: c.muted)),
+                            ],
+                          ),
                         ),
-                        Text(
-                          recommended ? '推荐' : p.id.split('_').last,
-                          style: TextStyle(
-                              fontSize: 9,
-                              color: recommended ? c.grass : c.muted),
+                      );
+                    },
+                  )
+                : ListView.builder(
+                    key: const Key('manual_part_shelf'),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _orderedParts(pool).length,
+                    itemBuilder: (ctx, i) {
+                      final p = _orderedParts(pool)[i];
+                      final recommended = _isRecommended(p);
+                      final selected = _selectedPart?.id == p.id;
+                      return GestureDetector(
+                        key: Key('manual_part_slot_$i'),
+                        onTap: () => setState(() => _selectedPart = p),
+                        child: Container(
+                          width: 60,
+                          margin: const EdgeInsets.only(right: 6),
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: selected
+                                ? c.diamond.withValues(alpha: 0.18)
+                                : c.card2,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: selected
+                                  ? c.diamond
+                                  : (recommended ? c.grass : c.line2),
+                              width: selected || recommended ? 2 : 1,
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              Expanded(
+                                child: CustomPaint(
+                                  painter: _PartThumbPainter(
+                                    part: p,
+                                    color: _brush.toARGB32(),
+                                    mirror: _partMirror,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                recommended ? '推荐' : p.id.split('_').last,
+                                style: TextStyle(
+                                    fontSize: 9,
+                                    color: recommended ? c.grass : c.muted),
+                              ),
+                            ],
+                          ),
                         ),
-                      ],
-                    ),
+                      );
+                    },
                   ),
-                );
-              },
-            ),
           ),
         ],
         const SizedBox(height: 8),
@@ -1151,11 +1280,9 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           width: double.infinity,
           child: FilledButton.icon(
             key: const Key('manual_part_apply'),
-            onPressed: _selectedPart == null || _busyForPart ? null : _applyPart,
+            onPressed: _partHasSelection && !_busyForPart ? _applyPart : null,
             icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
-            label: Text(_selectedPart == null
-                ? '先点一个部件'
-                : '贴入「${_selectedPart!.category.label}」并换成当前色'),
+            label: Text(_applyLabel),
             style: FilledButton.styleFrom(
                 minimumSize: const Size(double.infinity, 38)),
           ),
@@ -1166,6 +1293,37 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   /// 侧栏忙标识：部件贴入走 _refreshPreview，复用 _saving 避免并发。
   bool get _busyForPart => _saving;
+
+  bool get _partHasSelection => switch (_partMode) {
+        _PartMode.shell => _selectedKit != null,
+        _ => _selectedPart != null,
+      };
+
+  String get _applyLabel {
+    if (_partMode == _PartMode.shell) {
+      return _selectedKit == null
+          ? '先选一套联动壳'
+          : '换「${_shellLabel(_selectedKit!.name)}」整套六面并着色';
+    }
+    if (_selectedPart == null) return '先点一个部件';
+    final verb = _selectedPart!.category.isPanel ? '替换整面' : '贴入';
+    return '$verb「${_selectedPart!.category.label}」并换成当前色';
+  }
+
+  /// 贴片模式只看非整面类别；整面模式只看整面类别。
+  List<SkinPartCategory> get _visibleCategories => SkinPartCategory.values
+      .where((c) => _partMode == _PartMode.panel ? c.isPanel : !c.isPanel)
+      .toList(growable: false);
+
+  static const List<String> _shellNames = ['hat', 'jacket', 'outerSleeve', 'pants'];
+
+  String _shellLabel(String name) => switch (name) {
+        'hat' => '帽子',
+        'jacket' => '外套',
+        'outerSleeve' => '外袖',
+        'pants' => '外裤',
+        _ => name,
+      };
 
   String _regionCn(String r) => switch (r) {
         'head' => '头部',
@@ -1523,4 +1681,44 @@ class _PartThumbPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _PartThumbPainter old) =>
       old.part != part || old.color != color || old.mirror != mirror;
+}
+
+/// 联动壳缩略图：画一个面的模板 + 当前画笔色（kit 六面共用一套基色）。
+class _KitThumbPainter extends CustomPainter {
+  _KitThumbPainter({
+    required this.face,
+    required this.pixels,
+    required this.color,
+  });
+
+  final KitFace face;
+  final List<SkinPartPixel> pixels;
+  final int color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cellW = size.width / face.w;
+    final cellH = size.height / face.h;
+    final hsl = HSLColor.fromColor(Color(color));
+    for (var y = 0; y < face.h; y++) {
+      for (var x = 0; x < face.w; x++) {
+        final p = pixels[y * face.w + x];
+        if (p.transparent) continue;
+        final c = HSLColor.fromAHSL(
+          1.0,
+          (hsl.hue + p.h + 360) % 360,
+          (hsl.saturation * p.s).clamp(0.0, 1.0),
+          (hsl.lightness + p.l * 0.09).clamp(0.0, 1.0),
+        ).toColor();
+        canvas.drawRect(
+          Rect.fromLTWH(x * cellW, y * cellH, cellW + 0.5, cellH + 0.5),
+          Paint()..color = c,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _KitThumbPainter old) =>
+      old.face != face || old.pixels != pixels || old.color != color;
 }

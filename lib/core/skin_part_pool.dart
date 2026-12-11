@@ -37,7 +37,15 @@ enum SkinPartCategory {
   // 外层·衣袖/裤
   jacket('jacket', '外套', 8, 6, 20, 36),
   outerSleeve('outerSleeve', '外袖', 4, 6, 44, 36),
-  pants('pants', '外裤', 4, 6, 4, 36);
+  pants('pants', '外裤', 4, 6, 4, 36),
+  // 整面：完整 UV 面，整块替换（区别于上方"透明不覆盖"的贴片）
+  headFace('headFace', '整面·头正', 8, 8, 8, 8),
+  headSide('headSide', '整面·头侧', 8, 8, 0, 8),
+  headBack('headBack', '整面·头后', 8, 8, 24, 8),
+  bodyFront('bodyFront', '整面·身正', 8, 12, 20, 20),
+  bodyBack('bodyBack', '整面·身背', 8, 12, 32, 20),
+  armFront('armFront', '整面·臂正', 4, 12, 44, 20),
+  legFront('legFront', '整面·腿正', 4, 12, 4, 20);
 
   const SkinPartCategory(
     this.wire,
@@ -78,8 +86,30 @@ enum SkinPartCategory {
           const ['arms'],
         SkinPartCategory.belt ||
         SkinPartCategory.shoe ||
-        SkinPartCategory.pants =>
+        SkinPartCategory.pants ||
+        SkinPartCategory.legFront =>
           const ['legs'],
+        SkinPartCategory.headFace ||
+        SkinPartCategory.headSide ||
+        SkinPartCategory.headBack =>
+          const ['head'],
+        SkinPartCategory.bodyFront ||
+        SkinPartCategory.bodyBack =>
+          const ['body'],
+        SkinPartCategory.armFront => const ['arms'],
+      };
+
+  /// 是否为整面（整块替换，区别于透明不覆盖的贴片）。
+  bool get isPanel => switch (this) {
+        SkinPartCategory.headFace ||
+        SkinPartCategory.headSide ||
+        SkinPartCategory.headBack ||
+        SkinPartCategory.bodyFront ||
+        SkinPartCategory.bodyBack ||
+        SkinPartCategory.armFront ||
+        SkinPartCategory.legFront =>
+          true,
+        _ => false,
       };
 }
 
@@ -147,7 +177,8 @@ class SkinPart {
 
 /// 部件池：一次加载，全程复用。
 class SkinPartPool {
-  SkinPartPool(this._byCategory);
+  SkinPartPool(this._byCategory, [Map<String, List<SkinKit>>? shells])
+      : _shells = shells ?? const {};
 
   final Map<SkinPartCategory, List<SkinPart>> _byCategory;
 
@@ -161,7 +192,14 @@ class SkinPartPool {
           .toList(growable: false);
       map[cat] = list;
     }
-    return SkinPartPool(map);
+    final shellMap = <String, List<SkinKit>>{};
+    final shells = root['shells'] as Map<String, dynamic>? ?? const {};
+    for (final entry in shells.entries) {
+      shellMap[entry.key] = (entry.value as List? ?? const [])
+          .map((e) => SkinKit.fromJson(e as Map<String, dynamic>))
+          .toList(growable: false);
+    }
+    return SkinPartPool(map, shellMap);
   }
 
   static Future<SkinPartPool> load() async {
@@ -175,6 +213,90 @@ class SkinPartPool {
   List<SkinPart> get(SkinPartCategory cat) => _byCategory[cat] ?? const [];
 
   int get count => _byCategory.values.fold(0, (n, l) => n + l.length);
+
+  /// 联动壳：按 name 取整套。
+  List<SkinKit> shells(String name) =>
+      (_shells[name] ?? const []).toList(growable: false);
+
+  int get shellCount => _shells.values.fold(0, (n, l) => n + l.length);
+
+  final Map<String, List<SkinKit>> _shells;
+}
+
+/// 联动壳：从同一张皮肤挖出的一整套面（帽/外套/外袖/外裤各六面）。
+/// 换色时六面共享一个基色，保证配套；贴入时逐面贴到各自锚点。
+class SkinKit {
+  SkinKit({
+    required this.id,
+    required this.name,
+    required this.baseHue,
+    required this.baseSat,
+    required this.baseLight,
+    required this.faces,
+  });
+
+  final String id;
+  final String name;
+  final double baseHue;
+  final double baseSat;
+  final double baseLight;
+  final List<KitFace> faces;
+
+  static SkinKit fromJson(Map<String, dynamic> j) {
+    final base = (j['base'] as Map<String, dynamic>?) ?? const {};
+    final rawFaces = (j['faces'] as List?) ?? const [];
+    return SkinKit(
+      id: j['id'] as String? ?? 'kit',
+      name: j['name'] as String? ?? '',
+      baseHue: (base['h'] as num?)?.toDouble() ?? 0,
+      baseSat: (base['s'] as num?)?.toDouble() ?? 0,
+      baseLight: (base['l'] as num?)?.toDouble() ?? 128,
+      faces: rawFaces
+          .where((e) => e != null)
+          .map((e) => KitFace.fromJson(e as Map<String, dynamic>))
+          .toList(growable: false),
+    );
+  }
+}
+
+/// 壳的一个面：锚点 + 尺寸 + 相对模板像素。
+class KitFace {
+  KitFace({
+    required this.wire,
+    required this.anchorX,
+    required this.anchorY,
+    required this.w,
+    required this.h,
+    required this.pixels,
+  });
+
+  final String wire;
+  final int anchorX;
+  final int anchorY;
+  final int w;
+  final int h;
+  final List<SkinPartPixel> pixels;
+
+  static KitFace fromJson(Map<String, dynamic> j) {
+    final anchor = (j['anchor'] as List?) ?? const [0, 0];
+    final raw = (j['pixels'] as List?) ?? const [];
+    return KitFace(
+      wire: j['wire'] as String? ?? '',
+      anchorX: (anchor[0] as num?)?.toInt() ?? 0,
+      anchorY: (anchor[1] as num?)?.toInt() ?? 0,
+      w: (j['w'] as num?)?.toInt() ?? 0,
+      h: (j['h'] as num?)?.toInt() ?? 0,
+      pixels: raw.map((e) {
+        final m = e as Map<String, dynamic>;
+        return SkinPartPixel(
+          (m['l'] as num?)?.toInt() ?? 0,
+          (m['h'] as num?)?.toInt() ?? 0,
+          (m['s'] as int?) ?? 0,
+          (m['a'] as int?) ?? 0,
+        );
+      }).toList(growable: false),
+    );
+  }
 }
 
 /// 换色：把模板按目标基色还原成 RGBA 像素。
@@ -187,11 +309,24 @@ Uint8List recolorPart(
   int baseColor, {
   double shadeStep = 0.09,
   double saturation = 1.0,
+}) =>
+    _recolorPixels(
+      part.pixels,
+      HSLColor.fromColor(_rgb(baseColor)),
+      shadeStep: shadeStep,
+      saturation: saturation,
+    );
+
+/// 把一组相对模板像素按同一基色还原成 RGBA。recolorPart / recolorKit 共用。
+Uint8List _recolorPixels(
+  List<SkinPartPixel> pixels,
+  HSLColor base, {
+  double shadeStep = 0.09,
+  double saturation = 1.0,
 }) {
-  final base = HSLColor.fromColor(_rgb(baseColor));
-  final out = Uint8List(part.w * part.h * 4);
-  for (var i = 0; i < part.pixels.length; i++) {
-    final p = part.pixels[i];
+  final out = Uint8List(pixels.length * 4);
+  for (var i = 0; i < pixels.length; i++) {
+    final p = pixels[i];
     final o = i * 4;
     if (p.transparent) continue;
     final hsl = HSLColor.fromAHSL(
@@ -238,6 +373,56 @@ void placePart(
       buffer[to + 2] = partPixels[so + 2];
       buffer[to + 3] = alpha;
     }
+  }
+}
+
+/// 联动壳换色：整套六面共享 [baseColor] 基色，各面保留自己的明暗档。
+/// 返回每面重着色后的 RGBA，顺序与 [kit.faces] 一致。
+List<Uint8List> recolorKit(
+  SkinKit kit,
+  int baseColor, {
+  double shadeStep = 0.09,
+  double saturation = 1.0,
+}) {
+  final base = HSLColor.fromColor(_rgb(baseColor));
+  return kit.faces
+      .map((f) => _recolorPixels(
+            f.pixels,
+            base,
+            shadeStep: shadeStep,
+            saturation: saturation,
+          ))
+      .toList(growable: false);
+}
+
+/// 联动壳贴入：把六面按各自锚点贴进 64×64 缓冲，透明处不覆盖。
+/// [colored] 顺序须与 [kit.faces] 一致（来自 [recolorKit]）。
+/// [mirror] 是**整组镜像**：right↔left 两面对调锚点（前后/顶底不动），
+/// 不是每面内部左右翻转——后者会把 right 面的内容翻了却还贴在 right，是错的。
+void placeKit(
+  Uint8List buffer,
+  SkinKit kit,
+  List<Uint8List> colored, {
+  bool mirror = false,
+}) {
+  // wire → 对调后的目标锚点。非镜像时用自身锚点。
+  final anchorByWire = <String, (int, int)>{
+    for (final f in kit.faces) f.wire: (f.anchorX, f.anchorY)
+  };
+  const swap = {'right': 'left', 'left': 'right'};
+  for (var i = 0; i < kit.faces.length; i++) {
+    final f = kit.faces[i];
+    final targetWire = mirror ? (swap[f.wire] ?? f.wire) : f.wire;
+    final (ax, ay) = anchorByWire[targetWire] ?? (f.anchorX, f.anchorY);
+    placePart(
+      buffer,
+      colored[i],
+      w: f.w,
+      h: f.h,
+      anchorX: ax,
+      anchorY: ay,
+      mirror: false,
+    );
   }
 }
 

@@ -1,8 +1,10 @@
 # 从 588 张真实 NameMC 皮肤挖"高辨识度小件"，生成可重着色的部件池 JSON。
 #
-# 局部贴片类别（内层小块 + 外层半透明片）。
-# 不做整面（头正/身正 8×8/8×12）——整面填满，是整块替换，不是贴片（见 skin_feature_census）。
-# 外层片锚点落在 overlay UV（帽 32-56,0-8 / 外套 20,36 / 外袖 44,36 / 外裤 4,36）。
+# 三类资产：
+#   categories.REGIONS —— 局部贴片（内层小块 + 外层半透明片），透明处不覆盖。
+#   categories.PANELS  —— 完整 UV 面（头正/身正等），整块替换。
+#   shells.SHELLS      —— 帽/外套/外袖/外裤的整套六面，从同一张皮肤挖，配套换色。
+# 外层锚点按 kOuterBlocks 六面布局（见 pixel_skin_painter.dart 的 _OuterFaces）。
 #
 # ## 部件为什么存"模板"而不是死 RGB
 # 重着色的前提是保留结构（眼睛的高光/瞳孔/描边三档不能糊成一片），所以每个像素
@@ -31,6 +33,28 @@ from skin_texture_decode import load_png, luminance
 RAW = 'D:/MCWorkshop/namemc_raw'
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                    '..', 'assets', 'skin_part_pool.json')
+
+# 整面：单个完整 UV 面（全填满，整块替换，不是贴片）。
+# 从 skin_feature_census 挑结构丰富的六面：头正88%/身正80%/头侧70% 等。
+PANELS = {
+    'headFace':  (8, 8, 8, 8),
+    'headSide':  (0, 8, 8, 8),
+    'headBack':  (24, 8, 8, 8),
+    'bodyFront': (20, 20, 8, 12),
+    'bodyBack':  (32, 20, 8, 12),
+    'armFront':  (44, 20, 4, 12),
+    'legFront':  (4, 20, 4, 12),
+}
+
+# 联动壳：从同一张皮肤挖整套六面，保证颜色配套。
+# 块起点 (x,y,w,d,h)，六面布局见 pixel_skin_painter.dart 的 _OuterFaces。
+# key 对应 kOuterBlocks，只做 Steve 模型（宽4的袖/裤用右臂/右腿）。
+SHELLS = {
+    'hat':      (32, 0, 8, 8, 8),
+    'jacket':   (16, 32, 8, 4, 12),
+    'outerSleeve': (40, 32, 4, 4, 12),
+    'pants':    (0, 32, 4, 4, 12),
+}
 
 # (x0, y0, w, h)。内层是矩形替换块，外层是半透明叠加片。
 REGIONS = {
@@ -150,11 +174,86 @@ def quality(tpl, w):
     return h * 10 + (sym / max(total, 1)) * 20
 
 
+def outer_faces(block):
+    """块起点 (x,y,w,d,h) → 六面 [(wire,x,y,w,h)]，与 _OuterFaces 一致。
+    顶底是 w×d，四个侧面是 (d或w)×h。"""
+    x, y, w, d, h = block
+    side_y = y + d
+    front_x = x + d
+    left_x = x + d + w
+    back_x = x + 2 * d + w
+    return [
+        ('top',   x + d, y,      w, d),
+        ('bottom',x + d + w, y,  w, d),
+        ('right', x,      side_y, d, h),
+        ('front', front_x,side_y, w, h),
+        ('left',  left_x, side_y, d, h),
+        ('back',  back_x, side_y, w, h),
+    ]
+
+
+def extract_shell(px, block):
+    """从同一张皮肤挖整套六面。任一关键面全空则退回 None（该皮肤没穿这层）。"""
+    faces = []
+    opaque_total = 0
+    for wire, x, y, w, h in outer_faces(block):
+        got = extract(px, (x, y, w, h))
+        if got is None:
+            faces.append(None)
+            continue
+        tpl, base, score = got
+        opaque_total += sum(1 for c in tpl if c['a'] > 8)
+        faces.append({'wire': wire, 'w': w, 'h': h, 'pixels': tpl,
+                      'base': base, 'score': score, 'anchor': [x, y]})
+    # 至少要有一半面有内容，才算"这套壳真的存在"。
+    present_idx = [i for i, f in enumerate(faces) if f is not None]
+    if len(present_idx) < 3 or opaque_total < 16:
+        return None
+    # 缺失的面用同套最接近面的主色填一个纯色块（按该面自己的 w×h），保证六面齐全且配套。
+    # 真实皮肤里帽子侧面常因纯色被 quality 过滤，但 3D 上那一面仍要有颜色。
+    face_boxes = outer_faces(block)
+    for i in range(len(faces)):
+        if faces[i] is None:
+            donor = faces[min(present_idx, key=lambda j: abs(j - i))]
+            fw, fh = face_boxes[i][3], face_boxes[i][4]
+            # 纯色模板：全不透明、明度档0、无偏移，重着色时跟整套一个基色。
+            solid = [{'a': 255, 'l': 0, 'h': 0, 's': 1} for _ in range(fw * fh)]
+            faces[i] = {
+                'wire': face_boxes[i][0],
+                'w': fw, 'h': fh,
+                'pixels': solid,
+                'base': dict(donor['base']), 'score': 0,
+                'anchor': list(face_boxes[i][1:3]),
+            }
+    # 整套主色 = 各面 base 按不透明像素数加权的中位色相；明度/饱和取中位。
+    present = [f for f in faces if f is not None]
+    hues = [f['base']['h'] for f in present if f['base']['s'] >= 0.12]
+    base_h = quant(collections.Counter(int(h // 20) * 20 for h in hues).most_common(1)[0][0] + 10
+                   if hues else 0, 10) % 360
+    base_s = round(sorted(f['base']['s'] for f in present)[len(present) // 2], 3)
+    base_l = round(sorted(f['base']['l'] for f in present)[len(present) // 2], 1)
+    # 中性色帽/外套的 base_s 很低，extract 会把像素 s 算成 0 → 重着色全灰无反应。
+    # 壳是整套换色用的，至少给每像素 s=1，换色才生效（明度层次仍保留）。
+    for f in faces:
+        for c in f['pixels']:
+            if c['a'] > 8 and c['s'] < 1:
+                c['s'] = 1
+    # 整套签名：六面的明度骨架拼起来，保证去重重的是"配套款式"。
+    sig = json.dumps([[f['wire'], [[c['a'] > 8, c['l']] for c in f['pixels']]]
+                      for f in faces if f is not None], separators=(',', ':'))
+    score = sum(f['score'] for f in present)
+    return faces, {'h': base_h, 's': base_s, 'l': base_l}, sig, score
+
+
 def main():
     files = sorted(f for f in os.listdir(RAW) if f.endswith('.png'))
     print(f'样本 {len(files)} 张')
-    pool = {'version': 1, 'source': 'NameMC real skins', 'categories': {}}
-    for cat, box in REGIONS.items():
+    pool = {'version': 1, 'source': 'NameMC real skins', 'categories': {}, 'shells': {}}
+    # 整面与贴片共用一套挖件/去重/评分，只是 REGIONS 不同。
+    all_regions = {}
+    all_regions.update(PANELS)
+    all_regions.update(REGIONS)
+    for cat, box in all_regions.items():
         best = {}
         seen = 0
         for fn in files:
@@ -188,6 +287,44 @@ def main():
             p.pop('score', None)
         pool['categories'][cat] = ranked
         print(f'  {cat}: 有 {seen} 张合格, 去重 {len(best)} 种, 保留 {len(ranked)} 份')
+
+    # —— 联动壳：同一张皮肤的六面成套 ——
+    for name, block in SHELLS.items():
+        best = {}
+        seen = 0
+        for fn in files:
+            try:
+                w, h, px = load_png(os.path.join(RAW, fn))
+            except Exception:
+                continue
+            if w != 64 or h != 64:
+                continue
+            got = extract_shell(px, block)
+            if got is None:
+                continue
+            seen += 1
+            faces, base, sig, score = got
+            old = best.get(sig)
+            if old is None or score > old['score']:
+                best[sig] = {
+                    'id': f'{name}_{len(best):03d}',
+                    'name': name,
+                    'base': base,
+                    'score': score,
+                    'faces': faces,
+                    'from': fn,
+                }
+        ranked = sorted(best.values(), key=lambda p: -p['score'])[:MAX_PER_CATEGORY]
+        for p in ranked:
+            p.pop('score', None)
+            # 每面清掉自己的 score/base 冗余（整套统一用外层 base）。
+            for f in p['faces']:
+                if f is None:
+                    continue
+                f.pop('score', None)
+                f.pop('base', None)
+        pool['shells'][name] = ranked
+        print(f'  [壳]{name}: 有 {seen} 张合格, 去重 {len(best)} 种, 保留 {len(ranked)} 份')
 
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, 'w', encoding='utf-8') as f:
