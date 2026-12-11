@@ -1330,13 +1330,20 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       .where((c) => _partMode == _PartMode.panel ? c.isPanel : !c.isPanel)
       .toList(growable: false);
 
-  static const List<String> _shellNames = ['hat', 'jacket', 'outerSleeve', 'pants'];
+  static const List<String> _shellNames = [
+    'hat', 'jacket', 'outerSleeve', 'pants',
+    'baseRightArm', 'baseLeftArm', 'baseRightLeg', 'baseLeftLeg',
+  ];
 
   String _shellLabel(String name) => switch (name) {
         'hat' => '帽子',
         'jacket' => '外套',
         'outerSleeve' => '外袖',
         'pants' => '外裤',
+        'baseRightArm' => '整肢·右臂',
+        'baseLeftArm' => '整肢·左臂',
+        'baseRightLeg' => '整肢·右腿',
+        'baseLeftLeg' => '整肢·左腿',
         _ => name,
       };
 

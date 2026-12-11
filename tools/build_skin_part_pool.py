@@ -60,6 +60,17 @@ SHELLS = {
     'pants':    (0, 32, 4, 4, 12),
 }
 
+# 内层整肢：四肢是立方体六面，只补 front 单面时侧面/背面仍黑。
+# 块起点与 kBaseBlocks（pixel_skin_painter.dart）一一对应，六面布局与外层同构。
+# rightArm[40,16,4,4,12] / leftArm[32,48,4,4,12]
+# rightLeg[0,16,4,4,12]  / leftLeg[16,48,4,4,12]
+LIMB_SHELLS = {
+    'baseRightArm':  (40, 16, 4, 4, 12),
+    'baseLeftArm':   (32, 48, 4, 4, 12),
+    'baseRightLeg':  (0, 16, 4, 4, 12),
+    'baseLeftLeg':   (16, 48, 4, 4, 12),
+}
+
 # (x0, y0, w, h)。内层是矩形替换块，外层是半透明叠加片。
 REGIONS = {
     # —— 内层·头 ——
@@ -299,8 +310,11 @@ def main():
         pool['categories'][cat] = ranked
         print(f'  {cat}: 有 {seen} 张合格, 去重 {len(best)} 种, 保留 {len(ranked)} 份')
 
-    # —— 联动壳：同一张皮肤的六面成套 ——
-    for name, block in SHELLS.items():
+    # —— 联动壳：同一张皮肤的六面成套（含内层四肢整肢）——
+    all_shells = {}
+    all_shells.update(SHELLS)
+    all_shells.update(LIMB_SHELLS)
+    for name, block in all_shells.items():
         best = {}
         seen = 0
         for fn in files:

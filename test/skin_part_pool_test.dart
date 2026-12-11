@@ -194,8 +194,11 @@ void main() {
 
   test('联动壳：4 套各 24 款，每套六面锚点齐全且配套', () {
     final pool = loadPool();
-    expect(pool.shellCount, 4 * 24);
-    for (final name in ['hat', 'jacket', 'outerSleeve', 'pants']) {
+    expect(pool.shellCount, 8 * 24);
+    for (final name in [
+      'hat', 'jacket', 'outerSleeve', 'pants',
+      'baseRightArm', 'baseLeftArm', 'baseRightLeg', 'baseLeftLeg',
+    ]) {
       final kits = pool.shells(name);
       expect(kits, hasLength(24), reason: '$name 应有 24 款');
       for (final kit in kits) {
@@ -209,6 +212,63 @@ void main() {
         expect(wires, containsAll(['top', 'bottom', 'right', 'front', 'left', 'back']));
       }
     }
+  });
+
+  test('内层整肢：六面锚点覆盖前/后/两侧/顶/底，不只是 front 单面', () {
+    final pool = loadPool();
+    // 与 pixel_skin_painter.dart 的 kBaseBlocks 一一对应（块起点 x,y,w,d,h）。
+    // _OuterFaces 同构六面：顶(topX,y)、底(topX+w,y)、右(x,sideY)、
+    // 前(topX,sideY)、左(leftX,sideY)、后(backX,sideY)。
+    const blocks = <String, List<int>>{
+      'baseRightArm': [40, 16, 4, 4, 12],
+      'baseLeftArm': [32, 48, 4, 4, 12],
+      'baseRightLeg': [0, 16, 4, 4, 12],
+      'baseLeftLeg': [16, 48, 4, 4, 12],
+    };
+    for (final entry in blocks.entries) {
+      final name = entry.key;
+      final (x, y, w, d, h) = (
+        entry.value[0], entry.value[1], entry.value[2], entry.value[3], entry.value[4]
+      );
+      final sideY = y + d;
+      final topX = x + d;
+      final expected = <String, (int, int)>{
+        'top': (topX, y),
+        'bottom': (topX + w, y),
+        'right': (x, sideY),
+        'front': (topX, sideY),
+        'left': (topX + w, sideY),
+        'back': (topX + 2 * d, sideY),
+      };
+      final kit = pool.shells(name).first;
+      final byWire = {for (final f in kit.faces) f.wire: f};
+      expect(byWire.keys, containsAll(expected.keys), reason: '$name 六面齐全');
+      for (final e in expected.entries) {
+        final f = byWire[e.key]!;
+        expect((f.anchorX, f.anchorY), e.value,
+            reason: '$name ${e.key} 锚点应在 ${e.value}');
+      }
+    }
+  });
+
+  test('内层整肢贴入：六个面的锚点区都留下像素（侧面/背面不再是黑）', () {
+    final pool = loadPool();
+    final kit = pool.shells('baseRightArm').first;
+    final colored = recolorKit(kit, argb(30, 90, 200));
+    final buf = Uint8List(64 * 64 * 4);
+    placeKit(buf, kit, colored);
+    var painted = 0;
+    for (final f in kit.faces) {
+      var facePainted = 0;
+      for (var y = 0; y < f.h; y++) {
+        for (var x = 0; x < f.w; x++) {
+          final o = ((f.anchorY + y) * 64 + f.anchorX + x) * 4;
+          if (buf[o + 3] > 0) facePainted++;
+        }
+      }
+      if (facePainted > 0) painted++;
+    }
+    expect(painted, 6, reason: '整肢六面都应有像素，不能只贴 front 留黑侧面');
   });
 
   test('联动壳换色：六面共享基色，重着色后各面仍是同一色系', () {
