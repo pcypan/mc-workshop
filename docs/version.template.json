@@ -3,7 +3,7 @@
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
   "notes": "v1.7.46：内置皮肤库换代——剔旧、重画、并补入 100 张社区热门，同时修掉两处会让皮肤「整身发灰 / 披风像没加载」的渲染缺陷。① 内置库结构：剔除 100 张无披风皮肤（45 张披风全留 + 55 张无披风按 8 个分类配额取优，保证每个分类都不空），新增 NameMC 全时热搜前 100 名作为「社区热门」分类（按星标降序、只取 64×64、md5 去重，含 45 张独立披风贴图），内置共 200 张 = 100 自研 + 100 社区；② 96 张自研皮肤用当前生成器从「短提示词 → AI 扩写 → AI 出配方 → 本地 64×64 渲染」全链路重画（不是改旧配方参数），平均配色数 18.7 → 28.4 种、UV 覆盖像素 2343 → 2971，画风与一键生成保持一致；③ 修衣服色无效引用：日前把衣服色从提示词移出、改由代码注入 `cloth` 后，模型仍写 `cloth` 却不再定义该键，渲染层静默回退中性灰——96 份新配方里 94 份整身衣服是灰的。现在色名必须能在调色板里解析，解析不到就用调色板主色兜底；④ 修披风徽记：`border`/`plain` 样式配空徽记在 64×32 披风上只画一条边，进游戏读作「披风没加载」，39 份如此，统一升到 emblem 样式（徽记色也过有效性校验）；⑤ 奥特曼四款保留 canonical 模板：AI 重画版会丢角色特征（赛罗的蓝红金头镖、迪迦的紫配色全无），身份准确优先于色阶丰富度；⑥ 全量测试 2779 项通过。",
-  "sha256": "79e2bab34ce45cb9b6ea96935ff76269985726c8938761231d9c907cd45d387a",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.45/MCWorkshop_Setup_v1.7.45.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.45/MCWorkshop_Setup_v1.7.45.exe"
+  "sha256": "c641a8e3e07f61f73e08698696cfaa15e04b38f022644e81d6136fbccf7aff1a",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.46/MCWorkshop_Setup_v1.7.46.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.46/MCWorkshop_Setup_v1.7.46.exe"
 }

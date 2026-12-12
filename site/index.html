@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 汉化启动器 · 启动、下载、汉化、皮肤，一个窗口</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.7.45 起支持应用内检查更新与自动下载安装。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.7.46 起支持应用内检查更新与自动下载安装。">
 <meta name="theme-color" content="#F7F4EC">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 汉化启动器</span>
-      <span class="ver">v1.7.45</span>
+      <span class="ver">v1.7.46</span>
     </a>
     <nav aria-label="主导航">
       <a href="#chain">链路</a>
@@ -34,14 +34,14 @@
   <section class="hero">
     <div class="wrap">
       <div class="hero-copy">
-        <p class="edition">Windows 桌面工具 · 免费非商业 · 2026.12.09 更新</p>
+        <p class="edition">Windows 桌面工具 · 免费非商业 · 2026.12.12 更新</p>
         <h1>装游戏、下整合包、翻成中文，<br><span class="mark">全在你自己的电脑上</span></h1>
         <p class="lede">
           一个本地程序管完整条链路：扫描实例与 Java、按中文检索下载 Mod、把模组和任务书翻成中文、进游戏验证效果。
           翻译走你自己配的接口，文件改写只在本机完成。
         </p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.7.45</a>
+          <a class="btn btn-solid" href="#download">下载 v1.7.46</a>
           <a class="btn btn-line" href="#caps">看看能翻什么</a>
         </div>
         <dl class="facts">
@@ -55,7 +55,7 @@
       <figure class="shot">
         <img src="assets/screenshot-workbench-v1727.png"
              alt="MC 汉化启动器工作台界面：左侧分组导航，顶部内置词条 100,410、我的词条 144,093、后台任务 0、Java 环境四张统计卡，下方快速开始入口">
-        <span class="window-tag">v1.7.45</span>
+        <span class="window-tag">v1.7.46</span>
         <span class="pin" style="--x:11.4%;--y:13.8%">1</span>
         <span class="pin" style="--x:33.4%;--y:13.8%">2</span>
         <span class="pin" style="--x:2.5%;--y:48%">3</span>
@@ -175,29 +175,29 @@
     <div class="wrap">
       <div class="dl-card">
         <div class="dl-main">
-          <h2>下载 v1.7.45</h2>
+          <h2>下载 v1.7.46</h2>
           <p class="dl-sub">两个文件都在同一个夸克分享页里，按需选一个。</p>
           <ul class="file-list">
             <li>
               <span class="file-kind">安装版</span>
-              <code>MCWorkshop_Setup_v1.7.45.exe</code>
+              <code>MCWorkshop_Setup_v1.7.46.exe</code>
               <small>约 22.8 MB · 装到用户目录，带卸载项</small>
             </li>
             <li>
               <span class="file-kind">便携版</span>
-              <code>MC汉化启动器_便携版_v1.7.45.zip</code>
+              <code>MC汉化启动器_便携版_v1.7.46.zip</code>
               <small>解压即用，配置跟着文件夹走</small>
             </li>
           </ul>
           <div class="hash">
             <span>安装包 SHA256</span>
-            <code id="sha">79e2bab34ce45cb9b6ea96935ff76269985726c8938761231d9c907cd45d387a</code>
+            <code id="sha">c641a8e3e07f61f73e08698696cfaa15e04b38f022644e81d6136fbccf7aff1a</code>
             <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
           </div>
         </div>
         <div class="dl-side">
           <a class="btn btn-solid wide" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘</a>
-          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.45" target="_blank" rel="noopener">GitHub Release 与校验值</a>
+          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.7.46" target="_blank" rel="noopener">GitHub Release 与校验值</a>
           <p class="dl-tip">装好后打开软件会自己检查更新，有新版本直接在应用里下载安装。</p>
         </div>
       </div>
@@ -223,16 +223,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.7.46 <span>2026-12-12</span></div>
+          <p>v1.7.46：内置皮肤库换代——剔旧、重画、并补入 100 张社区热门，同时修掉两处会让皮肤「整身发灰 / 披风像没加载」的渲染缺陷。① 内置库结构：剔除 100 张无披风皮肤（45 张披风全留 + 55 张无披风按 8 个分类配额取优，保证每个分类都不空），新增 NameMC 全时热搜前 100 名作为「社区热门」分类（按星标降序、只取 64×64、md5 去重，含 45 张独立披风贴图），内置共 200 张 = 100 自研 + 100 社区；② 96 张自研皮肤用当前生成器从「短提示词 → AI 扩写 → AI 出配方 → 本地 64×64 渲染」全链路重画（不是改旧配方参数），平均配色数 18.7 → 28.4 种、UV 覆盖像素 2343 → 2971，画风与一键生成保持一致；③ 修衣服色无效引用：日前把衣服色从提示词移出、改由代码注入 `cloth` 后，模型仍写 `cloth` 却不再定义该键，渲染层静默回退中性灰——96 份新配方里 94 份整身衣服是灰的。现在色名必须能在调色板里解析，解析不到就用调色板主色兜底；④ 修披风徽记：`border`/`plain` 样式配空徽记在 64×32 披风上只画一条边，进游戏读作「披风没加载」，39 份如此，统一升到 emblem 样式（徽记色也过有效性校验）；⑤ 奥特曼四款保留 canonical 模板：AI 重画版会丢角……</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.7.45 <span>2026-12-09</span></div>
           <p>v1.7.45：3D 预览改为「MC 观感」渲染，内置皮肤扩到 200 张并补上层次感。① 3D 预览改用近正交投影：fov 从 45° 压到 12°（skinview3d 的 set fov 会自动拉远相机保持角尺寸），像素皮肤不再被强透视拉歪；② 材质压掉 PBR 高光（metalness=0 / roughness=1 / flatShading），贴图改用最近邻采样（magFilter=1003、关 mipmap），像素画不再被插值糊成渐变块；③ 重调光照：环境光从强度 3（把所有面拉平）降到 1.05，相机点光从 0.6 降到 0.45 并归一到 (0.55,1.0,0.72)——原来点光在模型体内导致明暗全反；关色调映射让贴图 1:1 呈现；④ 构图改为按玩家真实包围盒中心取景（原来硬编码 target.y=16，但实际包围盒中心只有 2.85，脚被裁掉）；⑤ 效果量化：同一张皮肤占屏 3.6%→15.5%、颜色数 58→175、主色从纯黑 #000000 变回皮肤本色；⑥ 顺带修掉三个硬缺陷：WebGL 后备缓冲停在 300×150（构造未传 width/height）、人物占屏只有 49%（dist 公式重复除以 zoom 多退 39%）、窗口缩放后比例错乱（补 resize/orientationchange/ResizeObserver）；⑦ 内置皮肤 154→……</p>
         </article>
         <article class="log">
           <div class="log-v">v1.7.44 <span>2026-12-09</span></div>
           <p>v1.7.44：彻底修复「版本不一致」误报，并补上版本号漏改的根因。① 启动自检判据从「字符串不等就拦」改为分层判定——只有真损坏才拦（data 目录缺失、app.so 体积异常偏小、icudtl.dat 过小、跨大版本混用），同一大版本内的陈旧标记改为只警告并把详情写进诊断包，不再把能正常运行的安装挡在门外；② 新增 checkBuildCoherence，比对 app.so 与 flutter_assets 的修改时间差（阈值 5 分钟），抓住版本字符串查不出的真损坏——「覆盖安装只替换了一半文件」正是此状态，实测已安装目录 app.so 与 flutter_assets 相差 22 分钟；③ 新增 scripts/version_sync.py，版本号收敛到 pubspec.yaml 单一源头，打包第一步即校验一致性，不一致直接中止，从流程上杜绝「改了版本号忘同步，装出来的包自相矛盾」；④ 修复眉毛与眼睛糊成一条黑带、horns 发冠啃掉眼睛外半边——由新增的 12 款极限配方压力测试发现，100 款人工调过的正式配方此前都未暴露；眉毛按眼睛明度自动避让（明度差 ≥ 0.14），眼睛与眉毛改为后画盖回发冠；⑤ 154 张皮肤 + 38 张披风全量重绘，三套体检全部清零：外观抽检 0 项、质量审计可疑 0 张、压力测试 0 项，平均颜色数 516.8、平均明度桶 9.06；⑥……</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.7.43 <span>2026-12-09</span></div>
-          <p>v1.7.43：内置皮肤全面自研，剔除全部外部抓取皮肤，新增 100 款知名角色原创演绎皮肤。① 移除早期从第三方站点抓取的 58 张皮肤，内置资源不再含任何外部素材，可自由分发；② 新增 100 款角色皮肤 + 24 张披风，分「日漫风格 30 / 超英风格 25 / 游戏主角 25 / 动画经典 20」四个分类，皮肤页按新分类自动分组；③ 版权按原创演绎处理——不使用任何原作角色名、作品名、商标名，不复刻官方 Logo 与标志物，仅用配色气质 + 轮廓剪影 + 抽象几何标志物做风格暗示，不含真人肖像；④ 渲染管线四处关键修复：接缝描边改两遍扫描（此前黑边连锁扩散会把整块区域刷成 #0a090e，有角色整张脸变黑）、描边阈值参数化（ramp 模式 0.34）、外层衣物补色阶分支（此前会盖掉内层纹理导致身体纯色）、披风补色阶/噪声/描边（2-3 色提升到 58-86 色）；⑤ 配方新增三套自适应兜底：明度下限、眼睛对比度、下巴对比度，以及 visor 面罩与眉毛互斥；⑥ 新增两套皮肤体检脚本，可疑皮肤 144 张清零、外观问题 65 项清零，平均颜色数 363.5 → 516.5。现内置 154 张皮肤（classic 82 + slim 72）+ 38 张披风，全量 2540 项测试通过。</p>
         </article>
       </div>
     </div>
@@ -260,7 +260,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 汉化启动器</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.7.45</p>
+    <p>免费非商业工具 · Windows x64 · v1.7.46</p>
   </div>
 </footer>
 
