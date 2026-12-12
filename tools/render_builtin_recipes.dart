@@ -82,6 +82,10 @@ void main() {
     final noiseCov =
         double.tryParse(Platform.environment['SKIN_NOISE_COVERAGE'] ?? '');
     if (noiseCov != null) setNoiseCoverage(noiseCov);
+    // 全局限色最小色距注入：扫「色数上不去」这条线用，默认不动。
+    final minDist = double.tryParse(
+        Platform.environment['SKIN_MIN_COLOR_DIST'] ?? '');
+    if (minDist != null) setMinColorDist(minDist);
     // 外层覆盖率 A/B：'' / limbs / limbsBody。
     final outerDrop = Platform.environment['SKIN_OUTER_DROP'] ?? '';
     var painted = 0;

@@ -604,6 +604,20 @@ void setNoiseCoverage(double? v) {
   _noiseCoverage = (v ?? kSkinNoiseCoverage).clamp(0.0, 1.0);
 }
 
+/// 全局限色的最小色距（`_colorDistanceSq` 量纲），默认见 `_limitGlobal`。
+///
+/// 这个值才是「色数上不去」的真正天花板：实测把配方 colorLimit 从 22 提到 32，
+/// 成品色数只从 22 升到 24——因为真正决定保留几个颜色的是色距闸门（260），
+/// 不是名额。放开到 0 则色数回到 678（等于没限色）。
+const double kSkinMinColorDist = 260.0;
+
+double _minColorDist = kSkinMinColorDist;
+
+/// 覆盖最小色距（扫参 / 测试用）；传 null 回到默认。
+void setMinColorDist(double? v) {
+  _minColorDist = (v ?? kSkinMinColorDist).clamp(0.0, 4000.0);
+}
+
 /// 方向光烘焙的最小面宽：短边小于它的面跳过。
 ///
 /// 4px 宽的面（臂/腿的正面与四个侧面）纵向插值本身没问题，但配合 2 阶色阶
@@ -780,7 +794,8 @@ void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
   final chosen = <ui.Color>[];
   // 最小色距阈值：明度尺度上约等同于「两阶色阶之间的差」。
   // 太小会把相邻色阶也保留下来（等于没限色），太大会把明暗层次一起削平。
-  const minDist = 260.0; // _colorDistanceSq 的量纲
+  // 可用 setMinColorDist 注入扫参；默认见 kSkinMinColorDist。
+  final minDist = _minColorDist;
   for (final e in reps) {
     if (chosen.length >= limit) break;
     final c = ui.Color(e.key);
