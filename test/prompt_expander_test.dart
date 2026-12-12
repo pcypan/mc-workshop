@@ -297,7 +297,11 @@ void main() {
       // armStyle/legStyle 100% 缺失，四肢恒为实心柱子，3D 下没有层次。
       expect(sys, contains('limbStyle = auto|short|full|sleeve'));
       expect(sys, contains('outer.armStyle and outer.legStyle'));
-      expect(sys, contains('seventeen fixed slots'));
+      expect(sys, contains('eighteen fixed slots'));
+      // v15：garmentDetail 决定躯干正面有没有纽扣/拉链/口袋这类小件。
+      // 100 条配方零使用（字段刚加），brief 里必须有一行强制模型做决策。
+      expect(sys, contains('garmentDetail = none|buttons|zipper|pocket|stitch|patch'));
+      expect(sys, contains('A BELT IS NOT THIS FIELD'));
       // v14：headwear 决定整个顶部剪影（208 份里四值全用，却一直没有槽引导）；
       // cuffStyle 在 196 份配方里 100% 缺失，和 armStyle 同级的真缺口。
       expect(sys, contains('headwear = hair|cap|hood|helmet'));
