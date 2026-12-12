@@ -2959,9 +2959,13 @@ void _drawHead(
 /// 整张脸读成一坨暗色。这里把差距兜到 0.17（约 43/255）：脸亮就压暗头发，
 /// 脸暗就提亮头发，最多推 6 次防止死循环。
 ui.Color _hairVsFace(ui.Color hair, double faceLum) {
-  if (faceLum < 0) return hair;
-  const gap = 0.17;
-  var out = hair;
+  return _markVsFace(hair, faceLum, 0.17);
+}
+
+/// 任意「脸上标记色」与脸色的明度差下限（伤疤/胡须/发色共用）。
+ui.Color _markVsFace(ui.Color c, double faceLum, double gap) {
+  if (faceLum < 0) return c;
+  var out = c;
   for (var i = 0; i < 6; i++) {
     if ((_lumOf(out) - faceLum).abs() >= gap) break;
     out = faceLum > 0.5
@@ -3225,6 +3229,10 @@ ui.Color? _browColorFor(SkinRecipe r, ui.Color eyeColor) {
 void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
     ui.Color eyeColor) {
   final h = r.head;
+  // 脸上的「标记色」（伤疤/胡须）必须与脸色拉开明度：它们原先直接取 accent /
+  // accent2，遇到亮黄、亮紫时会变成一条横贯全脸的彩色贴纸（实测紫色横条、
+  // 金色横条各出现一次），比不画还糟。
+  final faceLum = _lumOf(r.color(r.head.base) ?? light);
 
   // 眉毛：压在眼睛上沿，各 2px，中间留出鼻梁。
   //
@@ -3252,7 +3260,8 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   if (nose != null) b.fill(11, 13, 2, 1, nose);
 
   // 伤疤：位置由 scarStyle 决定（默认 cheekL 与历史完全一致）。
-  final scar = r.color(h.scar);
+  final scar0 = r.color(h.scar);
+  final scar = scar0 == null ? null : _markVsFace(scar0, faceLum, 0.16);
   if (scar != null) {
     switch (h.scarStyle) {
       case 'cheekR':
@@ -3268,9 +3277,10 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
         b.set(10, 11, scar);
         break;
       case 'cross':
-        // 交叉两道：横过鼻梁 + 一道竖痕，最重的战斗感。
-        b.fill(9, 12, 6, 1, scar);
-        b.fill(11, 12, 1, 3, scar);
+        // 交叉两道：横过鼻梁 + 一道竖痕。横的那道只给 3px（原先 6px 等于在
+        // 脸上画一条横贯色带，8×8 里直接盖掉双颊）。
+        b.fill(11, 12, 3, 1, scar);
+        b.fill(12, 11, 1, 3, scar);
         break;
       default:
         b.set(10, 12, scar);
@@ -3280,8 +3290,12 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   }
 
   // 胡须：下半张脸铺色（只占 2 行，留出第 13 行给鼻子），嘴稍后重画。
-  final beard = r.color(h.beard);
-  if (beard != null) b.fill(8, 14, 8, 2, beard);
+  // 宽度收窄到 6px（col 9–14），色彩同样要跟脸拉开明度——原先 8px 满宽 + 
+  // 金色 accent 就是一条横贯下巴的亮带。
+  final beard0 = r.color(h.beard);
+  if (beard0 != null) {
+    b.fill(9, 14, 6, 2, _markVsFace(beard0, faceLum, 0.14));
+  }
 
   // 嘴：最后画，任何样式都不会被下巴/胡须盖住。
   final mouth = r.color(h.mouth);
