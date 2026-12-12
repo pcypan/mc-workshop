@@ -78,6 +78,8 @@ void main() {
     final sideBias =
         double.tryParse(Platform.environment['SKIN_INNER_SIDE_BIAS'] ?? '');
     if (sideBias != null) setInnerSideBias(sideBias);
+    // 外层覆盖率 A/B：'' / limbs / limbsBody。
+    final outerDrop = Platform.environment['SKIN_OUTER_DROP'] ?? '';
     var painted = 0;
     var capes = 0;
     for (final item in batch) {
@@ -91,6 +93,7 @@ void main() {
         bakeAo: bakeAo ?? kSkinBakeAo,
         limbRampCap: limbCap ?? kSkinLimbRampCap,
         bakeMinFaceWidth: bakeMinW ?? kSkinBakeMinFaceWidth,
+        outerDrop: outerDrop,
       ));
       painted++;
 

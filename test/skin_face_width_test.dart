@@ -116,5 +116,32 @@ void main() {
     final cFlat = await colorsIn(flat, 20, 20, 8, 12);
     expect(cFlat, lessThanOrEqualTo(cFull), reason: '缩放为 0 时不该更花');
   });
+
+  test('外层覆盖率 A/B 开关只清空对应区域', () async {
+    final raw = jsonDecode(
+        File('tools/replacement_recipes.json').readAsStringSync()) as List;
+    final recipe = parseRecipeResponse(
+        jsonEncode((raw.first as Map)['recipe'] as Map));
+
+    // limbsBody = 躯干外套 + 四肢外层都不要，只留头部。
+    final full = await paintPixelSkin(recipe);
+    final bare = await paintPixelSkin(recipe, outerDrop: 'limbsBody');
+    // 臂部 UV 区还可能被配件（袖扣/披风/肩甲）写到，所以只钉"明显变少"，
+    // 不钉"必须为 0"——那是配件层的事，不属于这个开关。
+    expect(await colorsIn(bare, 44, 36, 4, 12),
+        lessThan(await colorsIn(full, 44, 36, 4, 12)),
+        reason: '四肢外层没减少');
+    // 躯干 UV 区同理：徽记 / 腰带 / 下摆这些配件层不归这个开关管，
+    // 所以钉"明显变少"，而不是"必须清零"。
+    expect(await colorsIn(bare, 20, 36, 8, 12),
+        lessThan(await colorsIn(full, 20, 36, 8, 12)),
+        reason: '躯干外套没减少');
+
+    // limbs = 只去四肢，躯干外套原样保留。
+    final noLimbs = await paintPixelSkin(recipe, outerDrop: 'limbs');
+    expect(await colorsIn(noLimbs, 20, 36, 8, 12),
+        await colorsIn(full, 20, 36, 8, 12),
+        reason: 'limbs 档不该动躯干外套');
+  });
 }
 

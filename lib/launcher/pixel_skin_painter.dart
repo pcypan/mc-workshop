@@ -123,7 +123,8 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
     {double bakeStrength = kSkinBakeStrength,
     double bakeAo = kSkinBakeAo,
     int bakeMinFaceWidth = kSkinBakeMinFaceWidth,
-    int limbRampCap = kSkinLimbRampCap}) async {
+    int limbRampCap = kSkinLimbRampCap,
+    String outerDrop = ''}) async {
   final b = PixelBuffer();
   final base = r.color(r.head.base) ?? const ui.Color(0xFFC8CCD4);
   final dark = r.color('dark') ?? const ui.Color(0xFF969CA6);
@@ -144,7 +145,7 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
   _drawBody(b, r, bodyBase, dark, light);
   _drawArms(b, r, armsBase, dark, light);
   _drawLegs(b, r, legsBase, dark, light);
-  _drawOuter(b, r, limbRampCap: limbRampCap);
+  _drawOuter(b, r, limbRampCap: limbRampCap, outerDrop: outerDrop);
 
   // 色阶模式下，在零件都画完之后统一加一层细节（噪声 + 材质交界描边）。
   // 放在最后是因为它要读回已画好的像素：纹样、徽记、眼睛这些细节
@@ -1867,8 +1868,15 @@ ui.Color _deriveAutoGarment(ui.Color inner) {
 
 /// 画外层配件。没有配件时一个像素都不写，外层保持全透明（露出内层）。
 void _drawOuter(PixelBuffer b, SkinRecipe r,
-    {int limbRampCap = kSkinLimbRampCap}) {
+    {int limbRampCap = kSkinLimbRampCap, String outerDrop = ''}) {
   final o = r.outer;
+  // 外层覆盖率 A/B 用：只做对照，默认不丢任何部件。
+  //
+  // 为什么要它：外层覆盖率我们 88%、583 张真人样本 18%（其中 22% 整层全空）。
+  // 密度本身两层已经接近真人（外层 0.705 对 0.727），差距全在"铺得多满"。
+  // 这条是产品取舍——整件外套 vs 只留帽子和装饰，得看效果才能定。
+  final dropBody = outerDrop == 'limbsBody';
+  final dropLimbs = outerDrop == 'limbs' || dropBody;
   // 外层衣物同样要跟着配方的着色模式走：ramp 配方下用色阶，
   // 否则外层会以纯色盖住内层，整块正面变成死平板。
   final rampMode = r.shading == 'ramp';
@@ -2054,7 +2062,7 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   final jacket = o.jacket == 'auto'
       ? (jacketInner == null ? null : _deriveAutoGarment(jacketInner))
       : r.color(o.jacket);
-  if (jacket != null && o.jacket != 'none') {
+  if (jacket != null && o.jacket != 'none' && !dropBody) {
     if (garmentStyle == 'panel') {
       // panel 走「继承内层分区的实心衣面」，见 [_fillPanelFromInner]。
       // 不能再先调 _fillGarment：那会先铺一层单色再被继承整面覆写，
@@ -2112,7 +2120,7 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       : r.color(o.sleeves);
   // 四肢只有 4 列宽，色阶要封顶（见 kSkinLimbRampCap 的注释）。
   final limbSteps = o.rampSteps > limbRampCap ? limbRampCap : o.rampSteps;
-  if (sleeves != null && o.sleeves != 'none') {
+  if (sleeves != null && o.sleeves != 'none' && !dropLimbs) {
     for (final key in ['rightArm', 'leftArm']) {
       _fillGarment(b, key, sleeves,
           ramp: rampMode,
@@ -2130,7 +2138,7 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   final pants = o.pants == 'auto'
       ? (pantsInner == null ? null : _deriveAutoGarment(pantsInner))
       : r.color(o.pants);
-  if (pants != null && o.pants != 'none') {
+  if (pants != null && o.pants != 'none' && !dropLimbs) {
     for (final key in ['rightLeg', 'leftLeg']) {
       _fillGarment(b, key, pants,
           ramp: rampMode,
