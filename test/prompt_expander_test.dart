@@ -297,7 +297,7 @@ void main() {
       // armStyle/legStyle 100% 缺失，四肢恒为实心柱子，3D 下没有层次。
       expect(sys, contains('limbStyle = auto|short|full|sleeve'));
       expect(sys, contains('outer.armStyle and outer.legStyle'));
-      expect(sys, contains('fifteen fixed slots'));
+      expect(sys, contains('seventeen fixed slots'));
       // v14：headwear 决定整个顶部剪影（208 份里四值全用，却一直没有槽引导）；
       // cuffStyle 在 196 份配方里 100% 缺失，和 armStyle 同级的真缺口。
       expect(sys, contains('headwear = hair|cap|hood|helmet'));

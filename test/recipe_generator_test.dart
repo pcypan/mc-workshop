@@ -309,13 +309,13 @@ void main() {
     expect(kRecipeGenSystem,
         contains('body.base / arms.base / legs.base are all fixed'));
     expect(kRecipeGenSystem, contains('bare-chested'));
-    expect(kRecipeGenSystem, contains('FILL THE SEAMS'));
+    expect(kRecipeGenSystem, contains('SEAMS — draw the ones'));
     expect(kRecipeGenSystem, contains('SILHOUETTE FIRST'));
     expect(kRecipeGenSystem, contains('GRAYSCALE'));
     // 弱模型精简版也要拿到这条，否则照样出光秃秃的皮肤。
     expect(kRecipeGenSystemLite,
         contains('body.base / arms.base / legs.base are all'));
-    expect(kRecipeGenSystemLite, contains('Fill the seams'));
+    expect(kRecipeGenSystemLite, contains('Seams: draw the ones'));
     expect(kRecipeGenSystemLite, contains('silhouette reads at a distance'));
   });
 
@@ -369,10 +369,10 @@ void main() {
     expect(kRecipeGenSystem, contains('skinShade'));
     expect(kRecipeGenSystem, contains('FACE WIRING'));
     expect(kRecipeGenSystem, contains('jaw = skinShade'));
-    expect(kRecipeGenSystem, contains('CHECKLIST, fill at least 6 of these 8'));
+    expect(kRecipeGenSystem, contains('SEAMS — draw the ones'));
     expect(kRecipeGenSystem, contains('SELF-CHECK before emitting JSON'));
     expect(kRecipeGenSystemLite, contains('Write 10+ palette keys'));
-    expect(kRecipeGenSystemLite, contains('at least 6 of 8'));
+    expect(kRecipeGenSystemLite, contains('Seams: draw the ones'));
     expect(kRecipeGenSystemLite, contains('SELF-CHECK silently before output'));
   });
 
