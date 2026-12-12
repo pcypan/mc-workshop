@@ -10,7 +10,8 @@ exec(_src.split('def main()')[0], _ns)
 decode_png = _ns['decode_png']
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-R3D = os.path.join(ROOT, 'build', 'review3d')
+# 可用 argv[1] 指定渲染目录（默认 build/review3d）
+R3D = os.path.join(ROOT, sys.argv[1] if len(sys.argv) > 1 else 'build/review3d')
 SKIN = os.path.join(ROOT, 'assets', 'builtin_skins')
 
 

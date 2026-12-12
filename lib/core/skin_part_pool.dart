@@ -35,14 +35,17 @@ enum SkinPartCategory {
   leftShoe('leftShoe', '左鞋', 4, 3, 20, 61),
   // 外层·帽子
   hatTop('hatTop', '帽顶', 8, 8, 40, 0),
-  hatFront('hatFront', '帽檐', 8, 4, 32, 8),
-  hatSide('hatSide', '帽侧', 8, 8, 40, 8),
+  // 帽子层六面 = 头层 +32：top(40,0) right(32,8) front(40,8) left(48,8) back(56,8)。
+  // 旧值是 hatFront(32,8) / hatSide(40,8)，标签与 UV 面正好对调——点"帽檐"
+  // 花纹会长在帽子侧面，点"帽侧"长在正面。
+  hatFront('hatFront', '帽子正面', 8, 8, 40, 8),
+  hatSide('hatSide', '帽子侧面', 8, 8, 32, 8),
   hatBack('hatBack', '帽后', 8, 8, 56, 8),
   // 外层·衣袖/裤（左右各一套）
   jacket('jacket', '外套', 8, 6, 20, 36),
   outerSleeve('outerSleeve', '右臂外袖', 4, 6, 44, 36),
   pants('pants', '右腿外裤', 4, 6, 4, 36),
-  leftOuterSleeve('leftOuterSleeve', '左臂外袖', 4, 6, 44, 52),
+  leftOuterSleeve('leftOuterSleeve', '左臂外袖', 4, 6, 52, 52),
   leftPants('leftPants', '左腿外裤', 4, 6, 4, 52),
   // 整面：完整 UV 面，整块替换（区别于上方"透明不覆盖"的贴片）
   headFace('headFace', '整面·头正', 8, 8, 8, 8),
@@ -139,7 +142,7 @@ enum SkinPartCategory {
         SkinPartCategory.glove => (36, 61),
         SkinPartCategory.belt => (20, 52),
         SkinPartCategory.shoe => (20, 61),
-        SkinPartCategory.outerSleeve => (44, 52),
+        SkinPartCategory.outerSleeve => (52, 52),
         SkinPartCategory.pants => (4, 52),
         SkinPartCategory.armFront => (36, 52),
         SkinPartCategory.legFront => (20, 52),
@@ -497,7 +500,11 @@ List<SkinPart> suggestParts(
   for (final cat in SkinPartCategory.values) {
     final fit = cat.regions.contains(region) ? 0.0 : 100.0;
     for (final p in pool.get(cat)) {
-      final gap = (p.baseHue - hue).abs();
+      // 中性色部件（黑/白/灰的描边、纯色块）的 baseHue 被记成 0，也就是红色。
+      // 直接比色相会让它们永远排到"红色画笔"那一侧——中性色其实配任何画笔色
+      // 都成立，所以给一个居中的固定距离：排在"色相匹配的部件"之后、
+      // "色相冲突的部件"之前，而不是被当成红色。
+      final gap = p.baseSat < 0.12 ? 60.0 : (p.baseHue - hue).abs();
       final hueGap = gap > 180 ? 360 - gap : gap;
       scored.add((p, fit + hueGap));
     }

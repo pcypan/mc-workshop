@@ -122,10 +122,13 @@ void main() {
       expect(html, contains('generateMipmaps = false'));
     });
 
-    test('环境光被压到接近 1（默认 3 会把所有面拉平）', () {
+    test('环境光按 1/π 补偿（不是 1.05，那个值只有贴图三成亮度）', () {
       expect(html, contains('globalLight'));
-      expect(html, contains('intensity = 1.05'),
-          reason: '环境光强度被改动，默认 3 会让方块看不出明暗');
+      // three.js 的 AmbientLight 是 Lambert 漫反射，输出乘 1/π；
+      // 写裸 1.05 实测渲染/贴图亮度比只有 0.22~0.32。
+      // 现在的值是 π×1.05 ≈ 3.30，详见 test/preview_lighting_test.dart。
+      expect(html, contains('Math.PI * 1.05'),
+          reason: '环境光强度被改动：1/π 补偿丢了会把所有皮肤压暗成黑块');
     });
 
     test('相机点光被调低（默认 0.6 在模型体内，明暗全反）', () {

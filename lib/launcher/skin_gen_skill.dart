@@ -51,38 +51,8 @@
 /// - 皮肤 API 留空时继承翻译 API 的 Key/地址，模型各自独立。
 ///
 /// 本类是以上规则的唯一展示入口：[description] 为界面短说明，[methodology]
-/// 为可在界面展开的完整方法论，[plan] 为兜底图像流程的执行方案。
+/// 为可在界面展开的完整方法论。
 library;
-
-import '../core/skin_prompt.dart';
-import 'skin_craft_service.dart';
-import 'skin_service.dart';
-
-/// 一次生成的完整方案（技能产出，UI 只负责执行）。
-class SkinGenPlan {
-  const SkinGenPlan({
-    required this.prompt,
-    required this.negativePrompt,
-    required this.mode,
-    required this.slim,
-    required this.skillName,
-  });
-
-  /// 发给图像接口的完整提示词。
-  final String prompt;
-
-  /// 负面提示词（供应商支持时传入）。
-  final String negativePrompt;
-
-  /// 出图后使用的皮肤转换模式。
-  final SkinCraftMode mode;
-
-  /// 是否按 slim（Alex）模型出图。
-  final bool slim;
-
-  /// 技能名（进度/日志里展示，让用户知道用的是内置技能）。
-  final String skillName;
-}
 
 /// 方法论的一个板块（界面可展开阅读）。
 class SkinGenMethodSection {
@@ -209,20 +179,6 @@ class SkinGenSkill {
   ];
 
   const SkinGenSkill();
-
-  /// 根据用户输入与角色性别，产出一次完整生成方案（兜底图像流程用）。
-  ///
-  /// 这是纯函数，便于单测：不联网、不读盘、不依赖 Flutter binding。
-  SkinGenPlan plan(String userInput, CharacterGender gender) {
-    final slim = gender == CharacterGender.female;
-    return SkinGenPlan(
-      prompt: buildSkinPrompt(userInput, slim: slim),
-      negativePrompt: kSkinNegativePrompt,
-      mode: SkinCraftMode.figure,
-      slim: slim,
-      skillName: '$name $version',
-    );
-  }
 
   /// 技能标识（日志/状态里显示）。
   String get label => '$name $version';

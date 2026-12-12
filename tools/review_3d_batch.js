@@ -43,7 +43,7 @@ const VIEW = { width: 460, height: 620 };
   });
 
   for (const n of names) {
-    const p = path.join(ROOT, 'assets/builtin_skins', n);
+    const p = path.join(process.env.SRCDIR ? path.resolve(process.env.SRCDIR) : path.join(ROOT, 'assets/builtin_skins'), n);
     if (!fs.existsSync(p)) { console.log('skip', n); continue; }
     const dataUrl = 'data:image/png;base64,' + fs.readFileSync(p).toString('base64');
     await page.evaluate((u) => window.loadSkin({
@@ -65,6 +65,7 @@ const VIEW = { width: 460, height: 620 };
   }
   await browser.close();
 })();
+
 
 
 

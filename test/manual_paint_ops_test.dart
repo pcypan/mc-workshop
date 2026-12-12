@@ -358,6 +358,53 @@ void main() {
       expect(wide, 2, reason: '40° 容差下两格都该被换');
     });
 
+    test('换成很亮的目标色不会被压成一片纯白（层次保留）', () {
+      // 回归：旧实现 newL = dst.l + (px.l - src.l) 直接 clamp，
+      // 红衣服(l≈0.27) 换亮橙(l=0.85) 时 91% 的像素撞到 1.0，明度标准差
+      // 0.154→0.043，衣服塌成一块没有阴影的白板。现在整体偏移要收进
+      // 「最亮的格也不越界」的范围，宁可少亮一点也不能抹平层次。
+      final p = _blank();
+      for (var y = 0; y < 8; y++) {
+        for (var x = 0; x < 8; x++) {
+          final l = 0.15 + (y * 8 + x) / 63.0 * 0.75;
+          writeCell(p, x, y, HSLColor.fromAHSL(1, 0, 0.75, l).toColor());
+        }
+      }
+      final before = <double>[
+        for (var y = 0; y < 8; y++)
+          for (var x = 0; x < 8; x++) lightOf(readCell(p, x, y)!)
+      ];
+
+      final n = recolorFamily(
+        p,
+        source: HSLColor.fromAHSL(1, 0, 0.75, 0.45).toColor(),
+        target: HSLColor.fromAHSL(1, 25, 1.0, 0.85).toColor(),
+      );
+      expect(n, 64);
+
+      final after = <double>[
+        for (var y = 0; y < 8; y++)
+          for (var x = 0; x < 8; x++) lightOf(readCell(p, x, y)!)
+      ];
+      for (final v in after) {
+        expect(v, lessThan(0.99), reason: '不该有任何一格被压成纯白');
+      }
+      double stdOf(List<double> v) {
+        final m = v.reduce((a, b) => a + b) / v.length;
+        final s = v.map((e) => (e - m) * (e - m)).reduce((a, b) => a + b);
+        return (s / v.length);
+      }
+
+      expect(stdOf(after), greaterThan(stdOf(before) * 0.7),
+          reason: '明度方差至少保留七成，衣服不能塌成一块');
+      expect(lightOf(readCell(p, 7, 7)!),
+          greaterThan(lightOf(readCell(p, 0, 0)!)),
+          reason: '单调性：原来的高光换后仍比阴影亮');
+      for (final v in after) {
+        expect(v, greaterThan(0.15), reason: '整体不该被压到接近黑');
+      }
+    });
+
     test('extractDominantColors 提取主色并按数量降序', () {
       final p = _blank();
       _fillRect(p, const UvRect(0, 0, 8, 8), source); // 64 格红

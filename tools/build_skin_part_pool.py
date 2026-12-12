@@ -92,16 +92,33 @@ REGIONS = {
     'leftBelt':   (20, 52, 4, 3),  # 左腿腰带
     'leftShoe':   (20, 61, 4, 3),  # 左鞋
     # —— 外层·帽子（overlay UV）——
+    # 帽子层六面 = 头层 +32：top(40,0) right(32,8) front(40,8) left(48,8) back(56,8)。
+    # 之前 hatFront 挖的是 (32,8)（帽子右面、只 4 高）、hatSide 挖的是 (40,8)（正面），
+    # 标签与 UV 面错位——用户点"帽檐"，花纹长在帽子侧面。
     'hatTop':    (40, 0, 8, 8),    # 帽顶
-    'hatFront':  (32, 8, 8, 4),    # 帽檐/前
-    'hatSide':   (40, 8, 8, 8),    # 帽侧
+    'hatFront':  (40, 8, 8, 8),    # 帽子正面
+    'hatSide':   (32, 8, 8, 8),    # 帽子右侧
     'hatBack':   (56, 8, 8, 8),    # 帽后
     # —— 外层·衣袖/裤 ——
     'jacket':    (20, 36, 8, 6),   # 外套胸前片
     'outerSleeve': (44, 36, 4, 6), # 右臂外袖
     'pants':     (4, 36, 4, 6),    # 右腿外裤腿正面
-    'leftOuterSleeve': (44, 52, 4, 6),  # 左臂外袖（overlay y48 区）
+    # 左臂 outer 层在 x48 区：base 左臂 front (36,52)，outer 层再 +16 → (52,52)。
+    # 原值 (44,52) 是左臂**背面**，贴上去后袖口出现在手臂后侧。
+    'leftOuterSleeve': (52, 52, 4, 6),  # 左臂外袖（overlay x48 区）
     'leftPants': (4, 52, 4, 6),    # 左腿外裤腿正面
+}
+
+# 内层贴片所属的整面：用该面外圈的底色当"背景色"，把贴片里跟背景同色的
+# 像素抠成透明。眼睛/衣领挖出来时带着原皮肤的肤色/布料底色，整块矩形贴到
+# 别的肤色上就会留一圈方块边——这是"一眼看出是贴上去的"的根源。
+PANEL_FOR = {
+    'brow': 'headFace', 'eye': 'headFace', 'mouth': 'headFace',
+    'collar': 'bodyFront', 'chest': 'bodyFront', 'hem': 'bodyFront',
+    'sleeve': 'armFront', 'glove': 'armFront',
+    'belt': 'legFront', 'shoe': 'legFront',
+    'leftSleeve': 'leftArmFront', 'leftGlove': 'leftArmFront',
+    'leftBelt': 'leftLegFront', 'leftShoe': 'leftLegFront',
 }
 MAX_PER_CATEGORY = 40   # 每类保留多少份代表，控制资产体积
 MIN_OPAQUE = 4
@@ -123,11 +140,47 @@ def quant(v, step):
     return int(round(v / step)) * step
 
 
-def extract(px, box):
-    """返回 (模板 list, 主色 hsl, 质量分) 或 None。"""
+def panel_background(px, box):
+    """取整面「边框环」的中位色，作为该面的背景色（肤色/布料底色）。
+
+    贴片是从脸上/衣服上直接裁下来的矩形，四周裹着一圈它原本贴在什么底色上。
+    用整面最外一圈像素做估计：脸的边缘是脸颊/额头，身体边缘是布料。
+    """
+    x0, y0, w, h = box
+    ring = []
+    for y in range(y0, y0 + h):
+        for x in range(x0, x0 + w):
+            if x not in (x0, x0 + w - 1) and y not in (y0, y0 + h - 1):
+                continue
+            o = (y * 64 + x) * 4
+            if px[o + 3] < 128:
+                continue
+            hh, ss, ll = rgb_hsl(px[o], px[o + 1], px[o + 2])
+            ring.append((hh, ss, ll))
+    if len(ring) < 4:
+        return None
+    ring.sort(key=lambda c: c[2])
+    return ring[len(ring) // 2]
+
+
+def is_background(hh, ss, ll, bg):
+    """该像素是不是背景（该抠掉的底色）。色相/饱和接近，明度容差放宽。"""
+    bh, bs, bl = bg
+    if ss >= 0.12 and bs >= 0.12 and hue_delta(hh, bh) > 16:
+        return False
+    if abs(ss - bs) > 0.18:
+        return False
+    return abs(ll - bl) <= 26  # 明度按 0..255 计
+
+
+def extract(px, box, bg=None):
+    """返回 (模板 list, 主色 hsl, 质量分) 或 None。
+
+    [bg] 给出时，与底色接近的像素会被抠成透明（见 PANEL_FOR）。"""
     x0, y0, w, h = box
     cells = []
     opaque_colors = []
+    keyed = 0
     for y in range(y0, y0 + h):
         for x in range(x0, x0 + w):
             o = (y * 64 + x) * 4
@@ -136,6 +189,10 @@ def extract(px, box):
                 cells.append((0, 0, 0, 0, 0))
                 continue
             hh, ss, ll = rgb_hsl(r, g, b)
+            if bg is not None and is_background(hh, ss, ll, bg):
+                cells.append((0, 0, 0, 0, 0))
+                keyed += 1
+                continue
             cells.append((hh, ss, ll, a, luminance((r, g, b))))
             opaque_colors.append((r, g, b, hh, ss, ll))
 
@@ -267,6 +324,36 @@ def extract_shell(px, block):
     return faces, {'h': base_h, 's': base_s, 'l': base_l}, sig, score
 
 
+def clip_background(px, cat, box):
+    """给[该贴片]算一个可用的背景色；判不准就返回 None（保持原样）。
+
+    抠掉的多是正常情况（眼睛四周本来就是脸），所以不按比例否决——
+    只剩骨架时 extract 的 MIN_OPAQUE / MIN_COLORS 门槛会自然淘汰它。
+    只有"几乎整块都是背景"（>95%）才认为估计错了，直接放弃。
+    """
+    panel = PANEL_FOR.get(cat)
+    if panel is None:
+        return None
+    bg = panel_background(px, PANELS[panel])
+    if bg is None:
+        return None
+    x0, y0, w, h = box
+    total = 0
+    hit = 0
+    for y in range(y0, y0 + h):
+        for x in range(x0, x0 + w):
+            o = (y * 64 + x) * 4
+            if px[o + 3] < 128:
+                continue
+            total += 1
+            hh, ss, ll = rgb_hsl(px[o], px[o + 1], px[o + 2])
+            if is_background(hh, ss, ll, bg):
+                hit += 1
+    if total == 0 or hit / total > 0.95:
+        return None
+    return bg
+
+
 def main():
     files = sorted(f for f in os.listdir(RAW) if f.endswith('.png'))
     print(f'样本 {len(files)} 张')
@@ -285,7 +372,8 @@ def main():
                 continue
             if w != 64 or h != 64:
                 continue
-            got = extract(px, box)
+            bg = clip_background(px, cat, box)
+            got = extract(px, box, bg=bg)
             if got is None:
                 continue
             seen += 1

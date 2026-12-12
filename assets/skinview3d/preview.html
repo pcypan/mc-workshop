@@ -277,13 +277,20 @@
       }
     });
 
-    // ---- 3. 光照：环境光降到接近 1，主光改成"正面偏上"的弱定向光
+    // ---- 3. 光照：环境光要按 1/π 补偿，否则整体亮度只有贴图的三成
     //
     // MC 的打光本质很简单：每个面按法线跟自己固定的光照方向做一次
-    // 常数乘算（顶面最亮、侧面次之、底面最暗），没有衰减、没有高光。
-    // 这里用 AmbientLight 打底 + PointLight 拉远当"方向光"来近似。
+    // 常数乘算。而且皮肤贴图里**已经烤好了明暗**（阴影/高光都在像素里），
+    // 所以预览该做的是「把贴图原色 1:1 显示」，不该再叠一层方向光。
+    //
+    // three.js 的 AmbientLight 是 Lambert 漫反射，输出要乘 1/π ——
+    // 强度 1.0 只能得到 0.318 的反照率。之前默认 1.05，实测改前 22 张
+    // 皮肤渲染/贴图亮度比 **0.32**，渲染后 90% 以上像素是暗块。
+    // 标定结果（tools/calibrate_light.py，3 张皮肤平均）：
+    //   1.05 → 0.32   2.10 → 0.63   2.73 → 0.82   3.36 → 1.02   3.99 → 1.17
+    // 取 π×1.05 ≈ 3.30，让渲染亮度落在贴图亮度 ±3% 内。
     if (viewer.globalLight) {
-      viewer.globalLight.intensity = 1.05;
+      viewer.globalLight.intensity = Math.PI * 1.05;
       if (viewer.globalLight.color) viewer.globalLight.color.setHex(0xffffff);
     }
     if (viewer.cameraLight) {

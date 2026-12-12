@@ -9,6 +9,7 @@
 /// 越界一律静默忽略——调用方（手势）本来就可能给出边缘坐标。
 library;
 
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -231,6 +232,27 @@ double _hueGap(double a, double b) {
   return d > 180 ? 360 - d : d;
 }
 
+/// 软拐点压缩明度：超出 [0.18, 0.82] 的部分以指数方式渐近地挤进 0 / 1，
+/// 而不是直接 `clamp`。
+///
+/// 直接 clamp 的后果是"换到很亮的目标色时整片像素撞到 1.0"——红衣服(l≈0.27)
+/// 换成亮橙(l=0.85) 实测 91% 的像素被压成纯白，明度标准差 0.154→0.043，
+/// 阴影和高光全部塌成一块没有层次的死白。软拐点保住了单调性（更亮的还是更亮），
+/// 把层次压扁但不抹平，色相也留在可见范围内。
+double _softLightness(double v) {
+  const kneeHigh = 0.82;
+  const kneeLow = 0.18;
+  if (v > kneeHigh) {
+    final t = (v - kneeHigh) / (1.0 - kneeHigh);
+    return kneeHigh + (1.0 - kneeHigh) * (1.0 - math.exp(-t));
+  }
+  if (v < kneeLow) {
+    final t = (kneeLow - v) / kneeLow;
+    return kneeLow - kneeLow * (1.0 - math.exp(-t));
+  }
+  return v;
+}
+
 /// 智能换色：把 [pixels] 里与 [source] 同色系的像素换成 [target] 色系，
 /// 保留每格相对源色的明暗偏移（阴影换后仍是阴影，高光仍是高光）。
 ///
@@ -251,35 +273,73 @@ int recolorFamily(
   final src = HSLColor.fromColor(source);
   final dst = HSLColor.fromColor(target);
   final srcNeutral = _isNeutral(src);
-  var changed = 0;
 
+  bool matches(HSLColor px, bool pxNeutral) {
+    if (srcNeutral) {
+      // 源是灰/黑/白：按明度接近匹配所有中性色，色相无意义。
+      return pxNeutral && (px.lightness - src.lightness).abs() <= 0.30;
+    }
+    // 源是彩色：只匹配有彩色且色相/饱和度都接近的格。
+    // 中性色（轮廓/高光）不换，保住皮肤的黑白骨架。
+    return !pxNeutral &&
+        _hueGap(px.hue, src.hue) <= hueTolerance &&
+        (px.saturation - src.saturation).abs() <= saturationTolerance;
+  }
+
+  // —— 第一遍：量出这批像素的明度跨度 ——
+  //
+  // 目标是「换色不换明暗骨架」：源色系的阴影/高光相对 src 的偏移要整段搬过去。
+  // 但目标色两侧的空间可能装不下这一段——红衣服(l≈0.27) 换成亮橙(l=0.85) 时，
+  // 直接把偏移加过去，最亮的那些格全部撞到 1.0，实测 91% 的像素变成纯白，
+  // 明度标准差 0.154→0.043，衣服塌成一块没有阴影的白板。
+  // 这里先量出 [minDelta, maxDelta]，再把整体偏移压到「最亮的格也不越界」为止：
+  // 装不下就少抬一点（结果比选的颜色略暗，但层次完整），而不是压成白色。
+  var minDelta = double.infinity;
+  var maxDelta = -double.infinity;
+  var matched = 0;
   for (var y = 0; y < kCanvasSize; y++) {
     for (var x = 0; x < kCanvasSize; x++) {
       if (bounds != null && !bounds.contains(x, y)) continue;
       final i = (y * kCanvasSize + x) * 4;
       final a = pixels[i + 3];
-      if (a == 0) continue; // 透明格跳过，换色不该把空隙填上
+      if (a == 0) continue;
+      final px = HSLColor.fromColor(
+          ui.Color.fromARGB(a, pixels[i], pixels[i + 1], pixels[i + 2]));
+      if (!matches(px, _isNeutral(px))) continue;
+      final d = px.lightness - src.lightness;
+      if (d < minDelta) minDelta = d;
+      if (d > maxDelta) maxDelta = d;
+      matched++;
+    }
+  }
+  if (matched == 0) return 0;
+
+  // 允许的整体偏移：先按「目标色 - 源色」的理想值，再收进不越界的范围。
+  const ceiling = 0.98;
+  const floor = 0.02;
+  var offset = dst.lightness - src.lightness;
+  if (src.lightness + maxDelta + offset > ceiling) {
+    offset = ceiling - src.lightness - maxDelta;
+  }
+  if (src.lightness + minDelta + offset < floor) {
+    offset = floor - src.lightness - minDelta;
+  }
+
+  // —— 第二遍：按定好的偏移整体搬移明度，色相/饱和度换成目标色系 ——
+  var changed = 0;
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (bounds != null && !bounds.contains(x, y)) continue;
+      final i = (y * kCanvasSize + x) * 4;
+      final a = pixels[i + 3];
+      if (a == 0) continue;
 
       final px = HSLColor.fromColor(
           ui.Color.fromARGB(a, pixels[i], pixels[i + 1], pixels[i + 2]));
-      final pxNeutral = _isNeutral(px);
+      if (!matches(px, _isNeutral(px))) continue;
 
-      final bool match;
-      if (srcNeutral) {
-        // 源是灰/黑/白：按明度接近匹配所有中性色，色相无意义。
-        match = pxNeutral && (px.lightness - src.lightness).abs() <= 0.30;
-      } else {
-        // 源是彩色：只匹配有彩色且色相/饱和度都接近的格。
-        // 中性色（轮廓/高光）不换，保住皮肤的黑白骨架。
-        match = !pxNeutral &&
-            _hueGap(px.hue, src.hue) <= hueTolerance &&
-            (px.saturation - src.saturation).abs() <= saturationTolerance;
-      }
-      if (!match) continue;
-
-      // 相对明度偏移保留层次：深红阴影 -> 深蓝阴影，浅红高光 -> 浅蓝高光。
-      final deltaL = px.lightness - src.lightness;
-      final newL = (dst.lightness + deltaL).clamp(0.0, 1.0).toDouble();
+      // 跨度已整体搬移，理论上不越界；软拐点只作为极端情况的兜底。
+      final newL = _softLightness(px.lightness + offset);
       // 色相/饱和度以目标为主，只保留一小部分原像素的微差，让换色后
       // 同色系内部仍有细微变化，而不是糊成一块死板的纯色。
       final newH = srcNeutral
