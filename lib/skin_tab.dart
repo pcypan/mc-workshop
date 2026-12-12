@@ -1150,6 +1150,8 @@ class SkinTabState extends State<SkinTab> {
     'super-heroes' => '超英风格',
     'game-protagonists' => '游戏主角',
     'animation-classics' => '动画经典',
+    // 社区热门：从 NameMC 全时热搜榜抓取的真实玩家皮肤（非自研，来源见 credit）
+    'community-picks' => '社区热门',
     _ => cat,
   };
 

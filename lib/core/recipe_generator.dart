@@ -1494,20 +1494,34 @@ SkinRecipe normalizeRenderFields(SkinRecipe r) {
   final body = json['body'] as Map<String, dynamic>;
   final arms = json['arms'] as Map<String, dynamic>;
   final legs = json['legs'] as Map<String, dynamic>;
+  final palette = (json['palette'] as Map?) ?? const <String, dynamic>{};
+
+  // 色名必须真的能在调色板里解析。否则 `parseRecipeColor` 会静默回退成中性灰
+  // （#808080 / #969CA6），画面上表现为「整身衣服是灰的」——2026-12-12 实测：
+  // 96 份新配方里 94 份把衣服色写成 `cloth`，而提示词改版后模型不再定义
+  // cloth 键，这批皮肤的衣服全部灰掉。这不是配色偏好问题，是无效引用。
+  bool resolvable(String v) =>
+      v.startsWith('#') ||
+      kDefaultPalette.containsKey(v) ||
+      palette.containsKey(v);
 
   String? valid(Object? v) {
     if (v is! String || v.isEmpty || v == 'base') return null;
+    if (!resolvable(v)) return null;
     return v;
   }
 
   // 推导「衣服色」时不能拿 body.base 当唯一来源：它可能被写成 `skin`
   // （裸露上身，如 Emberfist Fighter），那是个特例，不该传染给四肢。
-  // 所以先看 arms/legs 有没有给出色名，都没有才回落到 body.base；若 body.base
-  // 本身是 skin，四肢改落到约定俗成的 'cloth'。
+  // 所以先看 arms/legs 有没有给出色名，都没有才回落到 body.base。
+  //
+  // 兜底色两级：palette 真有 `cloth` 就继续用（模型自起的布料键）；
+  // 否则用调色板主色 `base`——它一定存在，且就是角色主色，比灰色兜底合理。
+  final fallbackBase = resolvable('cloth') ? 'cloth' : 'base';
   final limbGiven = valid(arms['base']) ?? valid(legs['base']);
-  final bodyBase = valid(body['base']) ?? limbGiven ?? 'cloth';
+  final bodyBase = valid(body['base']) ?? limbGiven ?? fallbackBase;
   final limbBase =
-      limbGiven ?? (bodyBase == 'skin' ? 'cloth' : bodyBase);
+      limbGiven ?? (bodyBase == 'skin' ? fallbackBase : bodyBase);
 
   body['base'] = bodyBase;
   arms['base'] = valid(arms['base']) ?? limbBase;
@@ -1574,6 +1588,21 @@ SkinRecipe normalizeRenderFields(SkinRecipe r) {
       current: map['patternColor'] as String? ?? 'accent',
     );
     map['patternColor'] = picked;
+  }
+
+  // 披风：只要启用了，就必须有可辨识的中央徽记。
+  //
+  // `border` / `plain` 在 64×32 披风上只画一条边或一片纯色，进游戏读作
+  // 「披风没加载」。2026-12-12 从扩写重生成的 96 份配方里有 39 份是
+  // border+none——`border` 是合法设计，但空徽记不是，这里统一升到 emblem。
+  // 模型给的 emblem 色名同样要过 resolvable：自定义材质名解析不到会变灰块。
+  final cape = json['cape'] as Map<String, dynamic>;
+  if (cape['enabled'] == true) {
+    final em = cape['emblem'];
+    final emOk =
+        em is String && em.isNotEmpty && em != 'none' && resolvable(em);
+    cape['style'] = 'emblem';
+    cape['emblem'] = emOk ? em : 'glow';
   }
   return SkinRecipe.fromJson(json);
 }

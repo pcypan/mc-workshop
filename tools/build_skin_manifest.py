@@ -32,6 +32,9 @@ RECIPE_FILES = [
     "tools/demo_recipes.json",
     "tools/character_recipes.json",
 ]
+# 社区热门：从 NameMC 全时热搜榜抓取的真实玩家皮肤，没有配方（不重绘），
+# 条目自带完整 manifest 字段。生成脚本 tools/import_community_picks.py。
+COMMUNITY_PICKS = "tools/community_picks.json"
 
 # 走 canonical 模板、不在任何 JSON 配方里的皮肤。
 # 文件名 -> (显示名, 模型, 分类, 来源)
@@ -123,6 +126,23 @@ def main():
                        "（形象与名称版权归圆谷制作，粉丝向示例）",
         })
         seen_files.add(file)
+
+    # 社区热门（NameMC 抓取，无配方，条目字段已齐）
+    if os.path.exists(COMMUNITY_PICKS):
+        for item in json.load(open(COMMUNITY_PICKS, encoding="utf-8")):
+            file = item["file"]
+            if file in seen_files:
+                print(f"警告：{file} 与配方重复，保留配方条目")
+                continue
+            seen_files.add(file)
+            entries.append({
+                "file": file,
+                "name": item["name"],
+                "model": item.get("model", "classic"),
+                "category": item.get("category", "community-picks"),
+                "source": item.get("source", "NameMC"),
+                "credit": item.get("credit", ""),
+            })
 
     entries.sort(key=lambda e: (e["category"], e["name"]))
 

@@ -22,19 +22,23 @@ void main() {
   test('内置皮肤清单可读取且模型解析正确', () async {
     final list = await BuiltinSkinCatalog.load();
 
-    // 清单规模：42 首轮 + 8 演示 + 146 知名角色演绎 + 4 奥特曼 = 200。
+    // 清单规模：100 张自研原创（8 分类）+ 100 张 NameMC 社区热门 = 200。
     // 这里断言具体数字是有意的：清单和 assets 目录必须严格同步，
     // 一旦有人只删 PNG 不重跑 tools/build_skin_manifest.py，这条就会挂。
     expect(list.length, 200);
 
-    // 全部内置皮肤都是自研生成（外部抓取的 MC Seed Maps 皮肤已按
-    // 用户要求剔除，改为 146 张原创演绎皮肤）。
-    expect(list.every((s) => s.source == 'MC 汉化启动器'), isTrue);
+    // 自研 100 张 + 社区热门 100 张（社区热门来自 NameMC 全时热搜榜抓取，
+    // 条目由 tools/community_picks.json 提供，不做任何重绘）。
+    final selfMade = list.where((s) => s.source == 'MC 汉化启动器').toList();
+    final community = list.where((s) => s.source == 'NameMC').toList();
+    expect(selfMade.length, 100);
+    expect(community.length, 100);
+    expect(community.every((s) => s.category == 'community-picks'), isTrue);
     expect(list.any((s) => s.source == 'MC Seed Maps'), isFalse);
 
     // 经典 / 纤细两种模型都要有，且 model 字段能被正确解析。
     expect(
-      list.firstWhere((s) => s.file == 'sunfire-voyager.png').skinModel,
+      list.firstWhere((s) => s.file == 'astro-boy-frame.png').skinModel,
       SkinModel.slim,
     );
     expect(
@@ -52,18 +56,18 @@ void main() {
       expect(list.any((s) => s.file == file), isTrue, reason: file);
     }
 
-    // 八个分类的分布（4 原有 + 4 知名角色演绎系列，v1.7.45 扩充到 200 张）。
-    expect(list.where((s) => s.category == 'casual-and-cozy').length, 21);
+    // 自研八分类的分布（披风优先保留，无披风按分类配额取优，共 100 张）。
+    expect(selfMade.where((s) => s.category == 'casual-and-cozy').length, 7);
     expect(
-      list.where((s) => s.category == 'explorers-and-adventurers').length,
-      19,
+      selfMade.where((s) => s.category == 'explorers-and-adventurers').length,
+      7,
     );
-    expect(list.where((s) => s.category == 'knights-and-warriors').length, 20);
-    expect(list.where((s) => s.category == 'sci-fi-and-tech').length, 29);
-    expect(list.where((s) => s.category == 'manga-legends').length, 34);
-    expect(list.where((s) => s.category == 'super-heroes').length, 27);
-    expect(list.where((s) => s.category == 'game-protagonists').length, 28);
-    expect(list.where((s) => s.category == 'animation-classics').length, 22);
+    expect(selfMade.where((s) => s.category == 'knights-and-warriors').length, 16);
+    expect(selfMade.where((s) => s.category == 'sci-fi-and-tech').length, 14);
+    expect(selfMade.where((s) => s.category == 'manga-legends').length, 17);
+    expect(selfMade.where((s) => s.category == 'super-heroes').length, 17);
+    expect(selfMade.where((s) => s.category == 'game-protagonists').length, 14);
+    expect(selfMade.where((s) => s.category == 'animation-classics').length, 8);
 
     // 每个条目的 PNG 必须真实存在（缺文件是启动期最严重的错误）。
     for (final s in list) {
