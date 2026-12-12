@@ -1,5 +1,106 @@
 # 第三方数据授权与致谢
 
+## 本软件的使用条件（总述）
+
+**MC 模组工坊（MC 汉化启动器）免费使用，不收取任何费用，不允许商业用途。**
+
+整体授权 **CC BY-NC-SA 4.0**（见根目录 `LICENSE`）：署名、非商业、相同方式共享。
+本文档所列各项第三方数据**同样受此约束**，且其中多项本身另有限制（见各节「合规声明」）。
+**转商业用途前，必须逐项处理本文档标记为「需移除」的内容。**
+
+---
+
+## ⚠️ NameMC 用户投稿皮肤（内置皮肤库 `community-picks`）
+
+- **来源**：NameMC（<https://namemc.com>）全时热搜榜（`https://namemc.com/minecraft-skins/top`）
+  及皮肤图片域名 `https://s.namemc.com/i/<hash>.png`
+- **采集方式**：`tools/namemc_fetch.py` 直连图片域名下载 64×64 原始纹理，按星标数降序、
+  只取 64×64 模型、md5 去重后取前 100 张，存为 `assets/builtin_skins/hot-<hash>.png`
+- **数量**：100 张（清单 `category: community-picks`），**不含披风**
+- **权利归属**：皮肤著作权归**各投稿玩家**所有。NameMC 服务条款原文：
+  「Minecraft skins, names and other game data shown on the Service remain the property of their
+  respective owners.」本软件对这些皮肤**不主张任何权利，也未取得任何授权**。
+
+### 与 NameMC 服务条款的冲突（须如实记录）
+
+NameMC 条款第 6 条「Scraping and automated access」明确禁止：
+
+> You may not use any robot, spider, scraper, crawler or other automated means to access the Service
+> or to copy, extract or collect data from it, and you may not reproduce, republish or redistribute
+> any substantial portion of the data available on the Service.
+
+该条仅豁免「其公开 API（按文档与限额使用）」与「按 robots.txt 索引公开页面的通用搜索引擎」。
+本软件的采集**不属于任一豁免**：脚本直连图片域名并伪造 `User-Agent` 与 `Referer`，
+且再分发规模（100 张原图 + 588 张衍生取样）远超「substantial portion」。
+
+**这是一项已知的合规缺陷**，不因在本文档中声明而消除。
+
+### 合规声明
+
+1. **仅限个人非商业使用**，随本免费软件分发。
+2. **不得用于任何商业场景**：不得随产品捆绑销售、不得作为付费服务赠品、
+   不得在含广告或收费墙的渠道上架、不得以之换取任何对价。
+3. **不得单独抽取再分发**，不得声称拥有其权利。
+4. **权利人异议即移除**：任何投稿玩家或权利人提出异议，应立即删除对应文件并重建清单，
+   流程见 `assets/builtin_skins/SOURCE.md` 第五节。
+5. **标注缺陷（如实记录）**：清单 `credit` 记录的是「首次使用该皮肤的玩家」与 NameMC 热搜排名，
+   **不是作者**。Mojang 皮肤系统不记录作者，技术上无法追溯真正作者，故无法逐件署名。
+
+---
+
+## ⚠️ 部件池 `skin_part_pool.json`（同属 NameMC 衍生数据）
+
+- **文件**：`assets/skin_part_pool.json`（约 3.9 MB）
+- **生成脚本**：`tools/build_skin_part_pool.py`
+- **数据来源**：从 **588 张 NameMC 真实皮肤**中裁切眼睛/衣领/下摆等局部贴片，
+  经「明度档 + 相对色相 + 相对饱和 + alpha」量化为可重着色模板，
+  去重合并后得 **1280 个部件贴片 + 320 套联动壳（8 个壳位 × 40 套）**
+  （壳位：hat / jacket / outerSleeve / pants / baseRightArm / baseLeftArm /
+  baseRightLeg / baseLeftLeg）
+- **权利归属**：衍生自第三方玩家作品，权利归原投稿玩家。文件内仅有
+  `source: "NameMC real skins"` 一句，**无逐件署名**（技术上无法追溯）
+- **法律性质**：与上述 NameMC 皮肤一致——**仅限个人非商业使用，权利人异议即应移除**
+
+### 合规声明
+
+1. 仅限个人非商业使用。
+2. 不得商业使用；不得单独抽取再分发。
+3. 权利人异议即移除。移除后需将 `tools/build_skin_part_pool.py` 的输入源改为
+   `assets/builtin_skins/` 下的自研 PNG，重跑生成。
+
+---
+
+## EasyTier（一键联机组件）
+
+- **项目**：EasyTier/EasyTier（<https://github.com/EasyTier/EasyTier>）
+- **官网 / 文档**：<https://www.easytier.top/>
+- **授权协议**：**GNU Lesser General Public License v3.0（LGPL-3.0）**
+  - 协议全文：<https://github.com/EasyTier/EasyTier/blob/main/LICENSE>
+- **随包分发的文件**（`components/easytier/2.6.4/`，安装包内落到 `{app}\easytier`）：
+  `easytier-core.exe` / `easytier-cli.exe` / `wintun.dll` / `Packet.dll` / `manifest.json`。
+  每个文件的 SHA-256 登记在 `manifest.json`，构建时校验。
+- **使用方式**：以**未经修改的独立可执行程序**形式随包分发，由本软件以独立进程调用
+  （命令行 + RPC Portal 通信），**不链接进本软件代码、不修改其二进制**。
+- **合规依据**：LGPL-3.0 允许以独立程序形式随非 LGPL 应用分发；义务为
+  ① 声明使用了该库及其许可证（本节即为声明）；② 提供许可证文本；③ 允许用户替换该组件。
+  本软件满足 ①②；③ 由「组件以独立 exe 放在 `easytier` 目录、可整体替换」自然满足。
+- **致谢**：感谢 EasyTier 项目及其贡献者。
+
+---
+
+## skinview3d（3D 皮肤预览）
+
+- **项目**：skinview3d（<https://github.com/bs-community/skinview3d>）
+- **授权协议**：MIT License，Copyright (c) 2014-2018 Kent Rasmussen；
+  Copyright (c) 2017-2022 Haowei Wen, Sean Boult and contributors
+- **许可证全文**：随资源保留在 `assets/skinview3d/LICENSE.skinview3d.txt`
+- **使用方式**：离线 bundle `assets/skinview3d/skinview3d.bundle.js`
+  （v3.x，随包分发，未修改）+ 本软件自写的 `preview.html` 宿主页；
+  在 App 内通过 WebView2 加载，用于皮肤页的 3D 预览。
+- **合规声明**：MIT 允许自由使用与再分发，保留上述版权与许可声明即可。
+
+---
+
 ## CFPA 简体中文标准译名词库
 
 本软件内置一份 Minecraft 模组简体中文标准译名词库，数据来源为：

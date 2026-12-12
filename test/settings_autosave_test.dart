@@ -34,7 +34,18 @@ void main() {
       // finder 非空即目标已滚入视口（懒加载 ListView 只构建可见项）；
       // 此处不要再 ensureVisible + pumpAndSettle——二次布局会把刚好在
       // 视口边缘的项回收，导致紧接着的 tap/enterText 找不到该 widget。
-      if (finder.evaluate().isNotEmpty) return;
+      if (finder.evaluate().isNotEmpty) {
+        // 命中不等于可点：懒加载在目标刚进视口边缘时就构建它，
+        // 中心点仍可能在视口外，tap 会静默落空。再往下压一段把目标推进
+        // 视口中部；已在列表底部时 drag 无效，目标必然在视口内，可接受。
+        await tester.drag(find.byType(ListView).first, const Offset(0, -160));
+        await tester.pumpAndSettle();
+        if (finder.evaluate().isNotEmpty) return;
+        // 压过头把目标滚出了视口，回退一段让它重新进入。
+        await tester.drag(find.byType(ListView).first, const Offset(0, 120));
+        await tester.pumpAndSettle();
+        return;
+      }
       await tester.drag(find.byType(ListView).first, const Offset(0, -240));
       await tester.pumpAndSettle();
     }

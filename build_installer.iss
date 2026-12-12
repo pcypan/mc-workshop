@@ -86,6 +86,10 @@ Source: "build\windows\x64\runner\Release\data\*"; DestDir: "{app}\data"; Flags:
 Source: "components\easytier\*"; DestDir: "{app}\easytier"; Flags: recursesubdirs createallsubdirs
 ; 首次运行说明：SmartScreen / 杀软误报的处理步骤，装在根目录方便找到
 Source: "components\首次运行说明.txt"; DestDir: "{app}"
+; 授权与第三方声明必须随装分发：设置页与 README 都指向安装目录里的这两份文件，
+; 不装进包用户就找不到，等于声明只存在于仓库里。
+Source: "THIRD_PARTY_DATA.md"; DestDir: "{app}"
+Source: "LICENSE"; DestDir: "{app}"
 
 [InstallDelete]
 ; 只清历次安装中断留下的 Inno 临时文件（is-*.tmp）。

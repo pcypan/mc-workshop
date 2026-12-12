@@ -175,6 +175,15 @@ def stage(staging: Path):
     shutil.copytree(components_src, components_dst)
     print(f"+ 内置联机组件: {components_dst}")
 
+    # 授权与第三方声明：与安装版一致放在根目录。
+    # 设置页「关于与更新日志」和 README 都指向这里，缺了用户就找不到。
+    for doc in ("THIRD_PARTY_DATA.md", "LICENSE"):
+        src_doc = ROOT / doc
+        if not src_doc.is_file():
+            raise RuntimeError(f"授权文档缺失: {src_doc}")
+        shutil.copy2(src_doc, staging / doc)
+        print(f"+ 授权文档: {doc}")
+
     userdata = staging / "userdata"
     userdata.mkdir(exist_ok=True)
     seed = userdata / "config.json"

@@ -1762,7 +1762,7 @@ class _SettingsTabState extends State<SettingsTab> {
                   kCommunityCredits,
                   style: TextStyle(fontSize: 10.5, color: McColors.of(context).muted),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Text(
                   '当前词库：基础内置 ${glossaryCounts.baseBuiltin} · '
                   'CFPA ${glossaryCounts.cfpaBuiltin} · '
@@ -1775,6 +1775,30 @@ class _SettingsTabState extends State<SettingsTab> {
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 关于区的一条法务语句：`标签：正文`，标签用强调色便于扫读。
+  Widget _legalLine(BuildContext context, String tag, String body) {
+    final c = McColors.of(context);
+    return Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: '$tag：',
+            style: TextStyle(
+              fontSize: 10.5,
+              color: c.text2,
+              fontWeight: FontWeight.w600,
+              height: 1.5,
+            ),
+          ),
+          TextSpan(
+            text: body,
+            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.5),
           ),
         ],
       ),
@@ -1948,18 +1972,39 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  /// 内置更新日志弹窗（离线可看）。
+  /// 内置「关于与更新日志」弹窗（离线可看）。
+  ///
+  /// 上半部是授权 / 素材 / 非官方声明，下半部是更新日志。合成一屏而不是
+  /// 分开两个入口：用户点「更新日志」时通常就是想确认「这软件能不能用、
+  /// 里面装的是谁的东西」，这两件事本就该在同一处回答。
+  /// 不放进设置页正文，是因为正文纵向高度被几处 UI 测试按滚动命中位置依赖。
   void _showChangelog() {
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('更新日志'),
+        title: const Text('关于与更新日志'),
         content: SizedBox(
           width: 460,
           child: SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // 授权 / 素材 / 非官方声明放在更新日志顶部：这里是「关于本软件」
+                // 的集中入口，用户打开就想知道能怎么用、装了什么。
+                // 不放进设置页正文，是因为正文纵向高度被几处 UI 测试依赖。
+                for (final line in <(String, String)>[
+                  ('授权', kLicenseNotice),
+                  ('素材', kThirdPartyAssetNotice),
+                  ('声明', kDisclaimerNotice),
+                ]) ...[
+                  _legalLine(ctx, line.$1, line.$2),
+                  const SizedBox(height: 5),
+                ],
+                _legalLine(ctx, '详情',
+                    '完整声明见安装目录 THIRD_PARTY_DATA.md 与 assets/builtin_skins/SOURCE.md。'),
+                const SizedBox(height: 6),
+                _legalLine(ctx, '组件', kComponentCredits),
+                const Divider(height: 22),
                 for (final entry in kChangelog) ...[
                   Text(
                     'v${entry.version} · ${entry.date}',
