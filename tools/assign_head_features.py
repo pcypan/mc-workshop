@@ -47,8 +47,12 @@ JAW_WEIGHTED = [('plain', 45), ('round', 30), ('jawline', 15), ('chin', 10)]
 # 肤色档与占比：来自 tools/skin_tone_from_namemc.py 在 35 张「确实像皮肤」的
 # 真人脸上下半脸众数的聚类（灰调簇已剔除，那是灰衣/护甲误判）。
 # 原六档是拍的、且全是橙棕，缺「浅粉白」这一档——真人里它占 11%。
-FLESH = [('#F2D6CA', 16), ('#DDA883', 29), ('#C2967B', 38),
-         ('#6C5342', 9), ('#8C5A3C', 4), ('#803517', 4)]
+# **2026-12-12 复审：下面这组来自聚类，但最终没采纳。** 588 张真人皮肤里只有
+# 35 张能解出可信肤色（脸常被刘海/胡须/面罩盖住，按下半脸众数取到的往往是
+# 衣服），聚出来的 #F2D6CA 占 16%、#C2967B 占 38%，替换后 10 张里有 3 张读成
+# 「粉白面具」。所以档位回到橙棕系，只把配额改成带权重（中等深浅占多数）。
+FLESH = [('#F2C89E', 18), ('#E8BD93', 22), ('#D9A87C', 24),
+         ('#C98F62', 18), ('#B87A52', 12), ('#8C5A3C', 6)]
 
 # 发色档（色值, 权重/百分比）。真人皮肤的发色分布极偏：黑+深棕过半，
 # 金/红/银是少数，蓝紫这种异色个位数。
@@ -212,6 +216,56 @@ def _from_hsl(hh, s, l):
     return (ch(hh + 1 / 3), ch(hh), ch(hh - 1 / 3))
 
 
+def _face_budget(head, skin_hex, name):
+    """脸部对比度预算：肤色 / 发色 / 五官是三个独立抽的槽，没人管它们合起来
+    还能不能读出一张脸。
+
+    实测两类坏例，都是「各自合理、叠起来不可读」：
+      · 浅肤(#F2D6CA) + 银白发 + band 腮红 → 明度 >0.78 的像素占满七成，
+        远看是一块粉白面具（第 1、9 张）；
+      · 深肤 + ×0.55 派生暗阶 → 五官明度跌到 0.15 以下，直接消失。
+
+    所以这里不再靠单点 guard 逐个打补丁，改成一次预算：给定肤色，算出发色
+    与五官必须满足的明度阶梯，不够就让位（先换发色，再关腮红）。
+    """
+    sl = _lum(_rgb(skin_hex))
+    hl = _lum(_rgb(head['hairHex']))
+
+    # 1) 明度阶梯：发色与肤色至少差 0.22。不足时浅肤往深发走、深肤往亮发走，
+    #    只在候选表里挑，不硬算色值（避免出荧光绿那种）。
+    #    例外：色相相距 >90° 时（金发/红棕/蓝黑 对 橙棕肤）明度接近也读得开，
+    #    放行——这是脸部颜色差异的主要来源，全按明度一刀切会把它们全压成棕黑。
+    th, ts, tl = _to_hsl(_rgb(head['hairHex']))
+    sh, ss, sl_ = _to_hsl(_rgb(skin_hex))
+    dhue = abs(th - sh)
+    dhue = min(dhue, 1.0 - dhue) * 360.0
+    if abs(hl - sl) < 0.22 and dhue < 90.0:
+        if sl > 0.55:
+            cand = [t for t in HAIR_TONES if _lum(_rgb(t[0])) <= sl - 0.30]
+        else:
+            cand = [t for t in HAIR_TONES if _lum(_rgb(t[0])) >= sl + 0.30]
+        if cand:
+            head['hairHex'] = _pick_weighted(name, 'hairtone3', cand)
+
+    # 2) 亮脸禁亮发：浅肤上银白/亚麻发会让发际线彻底消失，再压一档。
+    if sl > 0.78 and _lum(_rgb(head['hairHex'])) > 0.58:
+        head['hairHex'] = HAIR_TONES[h(name, 'darkhair', 4)][0]
+
+    # 3) 亮脸关腮红：band 腮红横贯半张脸，浅肤上读成面具，不是脸红。
+    if sl > 0.78 and head.get('blush', 'none') != 'none':
+        head['blush'] = 'none'
+
+    # 4) 深肤五官保底：×0.55~0.62 的暗阶在深肤上会跌穿对比度下限，改为同色族
+    #    内提亮（真人深肤的五官也是这样提亮出来的，不是压成黑）。
+    if sl < 0.34:
+        if head.get('brow', 'none') != 'none':
+            head['brow'] = _scale_hex(skin_hex, 1.20)
+        if head.get('mouth', 'none') != 'none':
+            head['mouth'] = _scale_hex(skin_hex, 1.26)
+        if head.get('nose', 'none') != 'none':
+            head['nose'] = _scale_hex(skin_hex, 1.14)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--in', dest='inp', required=True)
@@ -252,11 +306,6 @@ def main():
                 break
             tone = _pick_weighted(name, 'hairtone2', HAIR_TONES)
         head['hairHex'] = tone
-        # 浅肤色 + 亮发色 = 整头一片白，脸没有轮廓（实测第 1、9 张：白肤配
-        # 银白/亚麻发，脸和头发并成一块）。浅肤（明度 > 0.80）时把发色限到
-        # 深色四档（黑/深棕/棕/栗），保证脸上有一条明确的发际线。
-        if _lum(_rgb(skin_hex)) > 0.80 and _lum(_rgb(tone)) > 0.55:
-            head['hairHex'] = HAIR_TONES[h(name, 'darkhair', 4)][0]
         # —— 面罩：真人 0.9%，这里给 4%（保留少量，但不再是一批里两成蒙脸） ——
         # 有面罩时发型退到 `slick`（只占最上一行），否则两层深色叠起来脸就没了。
         if h(name, 'mask', 100) < 4:
@@ -276,7 +325,10 @@ def main():
 
         # —— 眉毛：真人绝大多数有眉（检测到的 13.6% 是被刘海盖住的），保留 85% ——
         if h(name, 'brow', 100) < 85:
-            # 眉/嘴/鼻/须一律用**肤色派生的暗阶**，不用 palette 里的 trim：	rim 在浅肤脸上是近黑，五个五官叠上去整张脸就成了黑点集合（10 张里 2 张读不出五官）。真人皮肤的五官是同色族内压 2 档。\r\n            head['brow'] = _scale_hex(skin_hex, 0.55)
+            # 眉/嘴/鼻/须一律用**肤色派生的暗阶**，不用 palette 里的 trim：
+            # trim 在浅肤脸上是近黑，五个五官叠上去整张脸就成了黑点集合
+            # （10 张里 2 张读不出五官）。真人皮肤的五官是同色族内压 2 档。
+            head['brow'] = _scale_hex(skin_hex, 0.55)
             head['browStyle'] = _pick_weighted(name, 'browstyle', BROW_WEIGHTED)
         else:
             head['brow'] = 'none'
@@ -359,6 +411,10 @@ def main():
         # （实测第 6 张）。胡须优先，腮红让路。
         if head['beard'] != 'none' and head['blush'] != 'none':
             head['blush'] = 'none'
+
+        # 最后过一遍对比度预算（见 _face_budget）：发色/五官在肤色定下来之后
+        # 必须满足明度阶梯，否则整张脸读不出来。
+        _face_budget(head, skin_hex, name)
 
     json.dump(data, io.open(args.out, 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)
