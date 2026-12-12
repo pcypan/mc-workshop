@@ -2924,7 +2924,9 @@ void _drawHead(
   // 头发画在最后：它要盖住顶面整块（俯视看到的是发顶），也会盖掉顶面的
   // 发冠条——发冠与发型在语义上互斥，谁在上面都不算错，但头发是剪影，
   // 优先级更高。
-  final hairColor0 = r.color(r.head.hairColor) ?? r.color('dark');
+  final hairColor0 = r.head.hairHex.isNotEmpty
+      ? r.color(r.head.hairHex)
+      : (r.color(r.head.hairColor) ?? r.color('dark'));
   if (hairColor0 != null) {
     // 发色先跟**已画好的脸**拉开明度再落笔：2 阶色阶下深脸 + 深发会并成
     // 一整块暗面，远看没有五官（A/B 里第 2、7 行就是这样）。
@@ -2934,7 +2936,9 @@ void _drawHead(
 
   // 面罩也在最后：它必须盖住嘴/胡须/下颌，否则透出来就是「面罩有洞」。
   // eyes 型要传眼睛色进去——面罩把人眼遮死就变成一块黑带，必须留出眼槽。
-  final maskColor = r.color(r.head.maskColor) ?? r.color('dark');
+  final maskColor = r.head.maskHex.isNotEmpty
+      ? r.color(r.head.maskHex)
+      : (r.color(r.head.maskColor) ?? r.color('dark'));
   if (maskColor != null) {
     _drawMask(b, r.head.maskStyle, maskColor,
         eyeColor: eyeColor, trim: trim);

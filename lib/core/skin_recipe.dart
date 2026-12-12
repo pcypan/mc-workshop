@@ -109,8 +109,10 @@ class RecipeHead {
     this.eyeColorR = 'none',
     this.hairStyle = 'none',
     this.hairColor = 'none',
+    this.hairHex = '',
     this.maskStyle = 'none',
     this.maskColor = 'none',
+    this.maskHex = '',
     this.scarStyle = 'cheekL',
   });
 
@@ -203,13 +205,24 @@ class RecipeHead {
   final String hairStyle;
 
   /// 头发颜色；'none' 时回退到 palette.dark。
+  ///
+  /// 只允许填调色板槽位名，选择空间天然只有十来个——`accent` 常常是荧光黄绿，
+  /// `dark` 又和下颌同色，所以同时提供 [hairHex] 直接给色值。
   final String hairColor;
+
+  /// 发色的直接 hex 值（`#RRGGBB`）；非空时优先级高于 [hairColor]。
+  ///
+  /// 空字符串 = 未指定，走槽位名回退，保证旧配方像素不变。
+  final String hairHex;
 
   /// 面罩：none（默认）/ half（遮下半张脸）/ eyes（遮眼部一条）。
   final String maskStyle;
 
   /// 面罩颜色；'none' 时回退到 palette.dark。
   final String maskColor;
+
+  /// 面罩色的直接 hex 值；非空时优先于 [maskColor]。
+  final String maskHex;
 
   /// 疤痕位置：cheekL（默认，历史位置）/ cheekR / brow / cross。
   final String scarStyle;
@@ -242,8 +255,10 @@ class RecipeHead {
       eyeColorR: s('eyeColorR', 'none'),
       hairStyle: s('hairStyle', 'none'),
       hairColor: s('hairColor', 'none'),
+      hairHex: s('hairHex', ''),
       maskStyle: s('maskStyle', 'none'),
       maskColor: s('maskColor', 'none'),
+      maskHex: s('maskHex', ''),
       scarStyle: s('scarStyle', 'cheekL'),
     );
   }
@@ -271,8 +286,10 @@ class RecipeHead {
         'eyeColorR': eyeColorR,
         'hairStyle': hairStyle,
         'hairColor': hairColor,
+        'hairHex': hairHex,
         'maskStyle': maskStyle,
         'maskColor': maskColor,
+        'maskHex': maskHex,
         'scarStyle': scarStyle,
       };
 }
