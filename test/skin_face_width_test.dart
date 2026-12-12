@@ -31,6 +31,19 @@ Future<int> colorsIn(Uint8List png, int rx, int ry, int rw, int rh) async {
   return colors.length;
 }
 
+/// 解析第 [i] 条替换配方，并**去掉 `colorLimit`**。
+///
+/// 为什么必须去掉：`_limitGlobal` 会用整张皮肤的色频挑一套全局代表色，
+/// 于是「改四肢」会顺带改动躯干像素（名额被四肢占了）。这层耦合会让
+/// 「躯干不该变」这类断言在调完别处后莫名失败。这里的断言只关心各面
+/// 自己的分档行为，所以先把全局限色关掉再测。
+SkinRecipe recipeNoLimit(List raw, [int i = 0]) {
+  final m = Map<String, dynamic>.from(
+      (raw[i] as Map)['recipe'] as Map<String, dynamic>)
+    ..remove('colorLimit');
+  return parseRecipeResponse(jsonEncode(m));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -47,8 +60,7 @@ void main() {
     final raw = jsonDecode(
         File('tools/replacement_recipes.json').readAsStringSync()) as List;
     // 找一件袖子与裤子都实心、色阶写得高的，才能看出封顶效果。
-    final recipe = parseRecipeResponse(
-        jsonEncode((raw.first as Map)['recipe'] as Map));
+    final recipe = recipeNoLimit(raw);
 
     final capped = await paintPixelSkin(recipe, limbRampCap: 2);
     final open = await paintPixelSkin(recipe, limbRampCap: 5);
@@ -64,10 +76,10 @@ void main() {
     expect(b1, b2, reason: '躯干不该跟着四肢一起降阶');
   });
 
-  test('窄面跳过烘焙只影响 4px 面', () async {    final raw = jsonDecode(
+  test('窄面跳过烘焙只影响 4px 面', () async {
+    final raw = jsonDecode(
         File('tools/replacement_recipes.json').readAsStringSync()) as List;
-    final recipe = parseRecipeResponse(
-        jsonEncode((raw.first as Map)['recipe'] as Map));
+    final recipe = recipeNoLimit(raw);
 
     // minFaceWidth=1 等于不分档（老行为）。
     final off = await paintPixelSkin(recipe, bakeMinFaceWidth: 1);
@@ -120,8 +132,7 @@ void main() {
   test('外层覆盖率 A/B 开关只清空对应区域', () async {
     final raw = jsonDecode(
         File('tools/replacement_recipes.json').readAsStringSync()) as List;
-    final recipe = parseRecipeResponse(
-        jsonEncode((raw.first as Map)['recipe'] as Map));
+    final recipe = recipeNoLimit(raw);
 
     // limbsBody = 躯干外套 + 四肢外层都不要，只留头部。
     final full = await paintPixelSkin(recipe);
@@ -144,4 +155,5 @@ void main() {
         reason: 'limbs 档不该动躯干外套');
   });
 }
+
 

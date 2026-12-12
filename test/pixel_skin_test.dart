@@ -445,8 +445,10 @@ Here is the skin recipe:
             '${px[i + 1].toRadixString(16).padLeft(2, '0').toUpperCase()}'
             '${px[i + 2].toRadixString(16).padLeft(2, '0').toUpperCase()}';
       }
-      // 右臂外层正面 (44,36) h12，末端两行 y=46,47 应为红色袖口。
-      expect(hex(46, 46), '#C4182C');
+      // 右臂外层正面 (44,36) h12，末端两行 y=46,47 为袖口：
+      // 下缘保持纯袖口色，上缘是 1px 硬高光（比袖口色更亮，见 painter 里的
+      // 「袖口上缘 1px 硬高光」——内层降到 2 阶后靠这道亮线补回局部硬细节）。
+      expect(hex(46, 47), '#C4182C');
       // 袖子上部 (46,40) 仍是银色。
       expect(hex(46, 40), '#C8CCD4');
     });

@@ -585,6 +585,25 @@ const double kSkinBakeAo = 0.0;
 /// 的四肢：4 列上排 5 阶，等于每一列换一档色，横向每步都是边。
 const int kSkinLimbRampCap = 2;
 
+/// 噪声覆盖率：只有这个比例的 2×2 抖动块真的被抖动，其余保持色阶原色。
+///
+/// 为什么不是「把 amount 调小」：`applyNoise` 的 amount 控制的是**抖动幅度**，
+/// 调小只是把每一块抖得更轻，块仍然块块都在抖——视觉上还是「整片磨砂」，
+/// 只是更淡。而真人皮肤的问题是相反方向：**大片平涂 + 少量局部硬细节**。
+/// 所以我们保留幅度（保持材质颗粒感），改成只让一部分块抖：其余块回到
+/// 色阶的干净原色，整片就从「均匀噪声」变成「成片平涂 + 稀疏颗粒」。
+///
+/// 0.6 是首版取值（连同一并加的袖口 1px 硬边做小样验证），实测口径见
+/// `tools/edge_density_layers.py`；先用 0.6 出 5 张对照，再决定是否回调。
+const double kSkinNoiseCoverage = 0.6;
+
+double _noiseCoverage = kSkinNoiseCoverage;
+
+/// 覆盖噪声覆盖率（扫参 / 测试用）；传 null 回到默认。
+void setNoiseCoverage(double? v) {
+  _noiseCoverage = (v ?? kSkinNoiseCoverage).clamp(0.0, 1.0);
+}
+
 /// 方向光烘焙的最小面宽：短边小于它的面跳过。
 ///
 /// 4px 宽的面（臂/腿的正面与四个侧面）纵向插值本身没问题，但配合 2 阶色阶
@@ -734,8 +753,28 @@ void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
   // 色数没超就不动，避免无谓改写。
   if (counts.length <= limit) return;
 
+  // —— 稳定排序：频次分档降序，同档按 ARGB 升序 ——
+  //
+  // 原来只按频次排，频次相同/相近时顺序由 Map 的插入顺序（也就是某个颜色
+  // 第一次出现的位置）决定。上游任何微小改动（噪声幅度、色阶档数）都会让
+  // 两个近似色的频次互有胜负，进而把「谁进代表色、谁被吸走」整组翻掉——
+  // 实测这一条会让 0.5%~9% 的像素整块换色，最大通道差 224。表现就是
+  // 「改一点东西，某件衣服整体变色」，不可控也不可复现。
+  //
+  // 两步把它钉住：
+  // 1. 频次先量化成档（一档 ≈ 总不透明像素的 1/512），档内用 ARGB 定序，
+  //    于是「37 vs 36」这种抖动不会改变顺序，只有真正差一档以上才换位；
+  // 2. 收尾再丢掉「选上了但几乎没人用」的代表色（见下方 prune），避免某个
+  //    边界代表色把一整片像素拖到一个色相很远的位置上。
+  final totalPx = owned.length;
+  final step = (totalPx / 512).clamp(1, 1 << 20);
   final reps = counts.entries.toList()
-    ..sort((a, b2) => b2.value.compareTo(a.value));
+    ..sort((a, b2) {
+      final qa = (a.value / step).round();
+      final qb = (b2.value / step).round();
+      if (qa != qb) return qb.compareTo(qa);
+      return a.key.compareTo(b2.key); // 档内定序，跨平台一致
+    });
 
   // 挑代表色：频次降序，但要求与已挑颜色的色距足够远。
   final chosen = <ui.Color>[];
@@ -760,6 +799,47 @@ void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
     }
   }
   if (chosen.isEmpty) return;
+
+  // —— 修剪：把「占不到 0.6% 像素」的代表色撤掉，交给最近的邻居 ——
+  //
+  // 起因就是上面那段：如果某个代表色是靠频次排序刚好挤进前 limit 名，
+  // 它往往只覆盖几十个像素，却把附近一整片「色相接近但明度差一档」的像素
+  // 从原来的代表色手里抢走，肉眼就是「这块布换个颜色」。撤掉这种空头代表，
+  // 换个稳健的代表色接手，跳变就退化成「相邻色阶微调」。
+  final minShare = (totalPx * 0.006).round().clamp(4, 1 << 20);
+  var pruned = true;
+  while (pruned && chosen.length > 3) {
+    pruned = false;
+    final tally = List<int>.filled(chosen.length, 0);
+    for (final idx in owned) {
+      final x = idx % b.size;
+      final y = idx ~/ b.size;
+      final cur = b.get(x, y);
+      if (cur == null) continue;
+      var bi = 0;
+      var bd = double.infinity;
+      for (var i = 0; i < chosen.length; i++) {
+        final d = _colorDistanceSq(chosen[i], cur);
+        if (d < bd) {
+          bd = d;
+          bi = i;
+        }
+      }
+      tally[bi]++;
+    }
+    var worst = -1;
+    var worstN = minShare;
+    for (var i = 0; i < tally.length; i++) {
+      if (tally[i] < worstN) {
+        worstN = tally[i];
+        worst = i;
+      }
+    }
+    if (worst >= 0) {
+      chosen.removeAt(worst);
+      pruned = true;
+    }
+  }
 
   // 逐像素吸附到最近的代表色。
   for (final idx in owned) {
@@ -1759,54 +1839,33 @@ List<double> _innerLevelsFor(int steps) => switch (steps) {
 /// —— 这是纯噪音，不是层次增加。6 阶才是真把躯干从 3 档推到 4 档，
 /// 但它的 ↑23/↓20 又接近抛硬币（改善与退化几乎相抵）。
 ///
-/// ## 现在的策略：只对 6 阶生效，其余一律维持 5 阶
+/// ## 历史策略（已被下面 2026-12-12 的 2 阶结论取代，保留作记录）
 ///
-/// - **6 阶**：躯干真多出一档，值得跟。同时把最亮阶从 `1.62` 收到 `1.52`
-///   —— 外层 `_garmentRamp` 的 6 阶最亮是 1.62，`panel` 会把内层像素乘 0.86
-///   搬到外层，内层再用 1.62 会让外层亮阶叠上亮阶，实测外层层次从
-///   0.2921 掉到 0.2895。收到 1.52 是把这个副作用抵消掉。
-/// - **1~5 阶**：维持原来的 5 阶 `[0.46, 0.70, 1.00, 1.32, 1.62]`。
-///   **不是偷懒**：4 阶及以上躯干都只覆盖 3 档，换档位纯属挪边界；
-///   1~3 阶的语义是「这件衣服少明暗」，那是外层的语言，内层没有这层语义，
-///   内层真按 1 阶画会塌成一张纯色纸。
+/// 旧策略是「只对 6 阶生效，其余一律维持 5 阶」：6 阶躯干多一档、
+/// 并把最亮阶从 1.62 收到 1.52 抵消 panel 的亮阶叠加；1~5 阶维持 5 阶。
+/// 那套是按「层次」优化的，没有考虑边缘密度；现在按密度归因改成固定 2 阶。
+///
+/// 内层色阶默认阶数（2026-12-12 由 5 改为 2）。
+///
+/// 依据是内层边缘密度的逐项归因（100 张，`tools/edge_density_layers.py` 同口径）：
+/// 内层 0.887，真人 583 张是 0.642，而内层密度里**色阶是唯一可调的大头**
+/// （1 阶 0.800 / 2 阶 0.850 / 3 阶 0.880 / 4 阶 0.873 / 5 阶 0.887）。
+///
+/// 为什么落在 2 而不是 1：1 阶内层会塌成一张纯色纸（已用 3 列对照确认）。
+/// 为什么不是 3 或 4：非单调（3 阶比 4 阶还密），是 `forLight` 档位边界挪动
+/// 产生的噪音，不可用作旋钮。
+///
+/// 2 阶的连带效果（同批实测）：合起来 0.809→0.788、亮度 126.4→121.6、
+/// 暗像素 18.7%→20.8%，三项都朝真人（0.626 / 104.4 / 42.0%）方向走。
+const int kSkinInnerRampSteps = 2;
+
 List<double> _innerLevelsForSteps(int steps, double lum) {
   if (_innerRampStepsOverride != null) {
     return _innerLevelsFor(_innerRampStepsOverride!);
   }
-  if (steps.clamp(1, 6) != 6) {
-    // 1~5 阶一律维持原来的 5 阶。
-    //
-    // **不是偷懒，是实测**：`forLight` 把明度线性映射到 `0..n-1` 档号，
-    // 而内层扫过的明度范围很窄（见下表）。4 阶相对 5 阶**没有多出任何一档**，
-    // 只是把边界挪了挪 —— 只开 4 阶分支时 57 个配方 ↑29/↓19，
-    // 看起来像改善，实际全是档位边界挪动的噪音。已否决。
-    //
-    // | 部位 | 明度范围 | 5 阶覆盖 | 4 阶覆盖 | 6 阶覆盖 |
-    // |---|---|---|---|---|
-    // | 躯干正面 | ≈0.36~0.92 | 3 档 | 3 档 | 4 档 |
-    // | 肢体(4px) | facing±0.10 | 2 档 | 2 档 | 2 档 |
-    return const [0.46, 0.70, 1.00, 1.32, 1.62];
-  }
-  // 6 阶：躯干确实从 3 档推到 4 档，是真收益。但**只在朝白余量够时才加**。
-  //
-  // 第 6 阶多出来的是最亮档，它要过 `capLighten` 的夹。深色主色 cap 只有
-  // 0.20~0.26，新亮阶被夹到几乎与原第 5 阶同色 —— 等于只把同一明度区间
-  // 切得更碎，相邻像素对反而更容易落进同一档，层次下降。
-  //
-  // 明度分桶实测（196 个配方，只开 6 阶分支）：
-  // | 内层主色 L | 内层层次变化 |
-  // |---|---|
-  // | <0.20 / 0.20-0.35 / 0.35-0.50 | -0.2 ~ -0.6pp |
-  // | 0.50-0.65 | +0.5pp |
-  // | >=0.65 | +1.2pp（↑8 / ↓0）|
-  //
-  // 加门槛后整组从 ↑23/↓20 收敛到 ↑16/↓2，外层也从 0.2895 转正到 0.2945。
-  if (lum >= 0.60) {
-    // 最亮阶收 1.62→1.52：`panel` 会把内层像素乘 0.86 搬到外层，
-    // 内层用 1.62 会让外层「亮阶叠亮阶」，实测外层层次被拉低 0.3pp。
-    return const [0.46, 0.58, 0.76, 1.00, 1.30, 1.52];
-  }
-  return const [0.46, 0.70, 1.00, 1.32, 1.62];
+  // 内层阶数不再跟随配方的 `rampSteps`：那是外层"这件衣服有多少明暗"的
+  // 语义，内层跟着走只会把密度推高，而且 3/4/6 阶都测不出单调收益。
+  return _innerLevelsFor(kSkinInnerRampSteps);
 }
 
 /// 头部配件（帽子 / 头发）专用色阶。
@@ -2214,6 +2273,13 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
         }
       } else {
         b.fill(f.frontX, f.sideY + f.h - 2, f.w, 2, cuffs);
+        // 袖口上缘 1px 硬高光：真人皮肤在袖口/衣摆这类「布与布交界」处
+        // 习惯压一道高对比的 1px 亮线，而不是靠色阶慢慢过渡。内层降到 2 阶
+        // 之后过渡更少，这条亮线正好补回「局部硬细节」，且只占 1 行像素，
+        // 不会把色数推高（仍是 cuffs 的一个提亮档）。
+        final hi = PixelBuffer.lighten(cuffs, 0.22);
+        b.fill(f.frontX, f.sideY + f.h - 2, f.w, 1, hi);
+        b.fill(f.backX, f.sideY + f.h - 2, f.w, 1, hi);
       }
       b.fill(f.backX, f.sideY + f.h - 2, f.w, 2, cuffs);
       b.fill(f.x, f.sideY + f.h - 2, f.d, 2, cuffs);
@@ -2513,6 +2579,10 @@ void applyNoise(
       // 「磨砂塑料」。按 2×2 成块后同样的抖动读作「材质颗粒」（像素画里
       // 常见的 checker 纹理），既保留质感又不打乱色阶。
       final n = _coordHash(px ~/ 2, py ~/ 2, salt);
+      // 覆盖率：块级抽稀（见 kSkinNoiseCoverage）。用另一套 salt 单独掷骰，
+      // 保证「抖哪些块」与「抖多少」互不相关，否则会退化成有规律的图案。
+      // 抽样用与 2×2 分块相同的坐标，四像素共命运，不会出现半块抖半块不抖。
+      if (_coordHash(px ~/ 2, py ~/ 2, salt + 977) > _noiseCoverage) continue;
       // 映射到 [-1, 1]，多数坐标落在 0 附近，形成自然抖动而非均匀噪点。
       final delta = (n - 0.5) * 2 * amount;
       b.set(px, py,

@@ -78,6 +78,10 @@ void main() {
     final sideBias =
         double.tryParse(Platform.environment['SKIN_INNER_SIDE_BIAS'] ?? '');
     if (sideBias != null) setInnerSideBias(sideBias);
+    // 噪声覆盖率注入：只用于 A/B，默认不动。
+    final noiseCov =
+        double.tryParse(Platform.environment['SKIN_NOISE_COVERAGE'] ?? '');
+    if (noiseCov != null) setNoiseCoverage(noiseCov);
     // 外层覆盖率 A/B：'' / limbs / limbsBody。
     final outerDrop = Platform.environment['SKIN_OUTER_DROP'] ?? '';
     var painted = 0;
@@ -109,3 +113,4 @@ void main() {
     print('已渲染皮肤 $painted 张（其中披风 $capes 张）');
   }, timeout: const Timeout(Duration(minutes: 10)));
 }
+

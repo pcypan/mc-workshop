@@ -17,7 +17,7 @@
     python tools/skin_baseline.py --out Output/baseline_pre.json
     python tools/skin_baseline.py --out x.json --batch old96=tools/character_recipes.json ...
 """
-import sys, os, json, argparse, statistics, zlib, struct
+import sys, os, json, argparse, statistics, zlib, struct, math
 from collections import Counter
 
 # decode_png 直接抄自 tools/probe_png.py（那边是脚本式，import 会执行 main()，
@@ -260,6 +260,36 @@ def fingerprint(path):
     }
 
 
+def _pct(vals, q):
+    """线性插值分位数（q ∈ 0..1）。样本很少时退化为端点值。"""
+    v = sorted(vals)
+    if not v:
+        return 0.0
+    if len(v) == 1:
+        return v[0]
+    pos = (len(v) - 1) * q
+    lo, hi = int(pos), min(int(pos) + 1, len(v) - 1)
+    return v[lo] + (v[hi] - v[lo]) * (pos - lo)
+
+
+def bands(vals):
+    """25 / 50 / 75 分位（真人批次的「落进区间」判据用）。"""
+    return [round(_pct(vals, 0.25), 3), round(_pct(vals, 0.5), 3),
+            round(_pct(vals, 0.75), 3)]
+
+
+def kl_divergence(p, q, eps=1e-4):
+    """KL(p‖q)，两套 16 档直方图。q 加 eps 平滑，避免 log(0)。"""
+    total_q = sum(q) + eps * len(q)
+    s = 0.0
+    for pi, qi in zip(p, q):
+        if pi <= 0:
+            continue
+        qq = (qi + eps) / total_q
+        s += pi * math.log(pi / qq)
+    return round(s, 4)
+
+
 def agg(rows):
     if not rows:
         return None
@@ -272,6 +302,7 @@ def agg(rows):
         out[k + '_median'] = round(statistics.median(vals), 3)
         out[k + '_min'] = round(min(vals), 3)
         out[k + '_max'] = round(max(vals), 3)
+        out[k + '_bands'] = bands(vals)
     # 16 档直方图：按像素数加权平均（各图不透明像素数不等，简单平均会让小图话事权过大）
     npx = [sum(r['hist16']) for r in rows]
     del npx
@@ -313,6 +344,8 @@ def main():
     ap.add_argument('--out', default=os.path.join(ROOT, 'Output', 'baseline_pre.json'))
     ap.add_argument('--batch', action='append', default=None,
                     help='name=tools/xxx_recipes.json 或 name=:目录')
+    ap.add_argument('--ref', default=None,
+                    help='参照批名（如 namemc585）：输出与它的 KL 与分位落点')
     args = ap.parse_args()
 
     specs = args.batch or [
@@ -395,6 +428,42 @@ def main():
     with open(args.out, 'w', encoding='utf-8') as f:
         json.dump(result, f, ensure_ascii=False, indent=1)
     print(args.out)
+
+    if args.ref:
+        report(result, args.ref)
+
+
+def report(result, ref_name):
+    """打印「对真人批次的 KL + 分位落点」。
+
+    判据（替代原来的代理指标）：
+      - 明度直方图 KL(自研‖真人)：越小越像，经验上 <0.05 已经很接近；
+      - 四项指标是否落进真人的 25%~75% 分位区间。
+    只报数不判定好坏，避免「优化指标」把观感做坏。
+    """
+    ref = result['batches'].get(ref_name)
+    if not ref:
+        print('!! 找不到参照批', ref_name, file=sys.stderr)
+        return
+    ra = ref['agg']
+    print('\n=== 对标 %s（n=%d）===' % (ref_name, ra['n']))
+    head = '%-14s %8s %8s %8s %10s' % ('批', 'KL', '亮度落点', '暗像素', '密度落点')
+    print(head)
+    for name, b in result['batches'].items():
+        if name == ref_name:
+            continue
+        a = b['agg']
+        kl = kl_divergence(a['hist16_mean'], ra['hist16_mean'])
+        marks = []
+        for key, label in (('meanLum', '亮度'), ('darkPct', '暗像素'),
+                           ('edgeDensity', '密度'), ('hueFamilies', '色相族')):
+            v = a[key + '_median']
+            lo, mid, hi = ra[key + '_bands']
+            inside = lo <= v <= hi
+            marks.append('%s %s(%.2f|%.2f-%.2f)' %
+                         (label, '✓' if inside else '✗', v, lo, hi))
+        print('%-14s %8.4f  %s' % (name, kl, '  '.join(marks)))
+    print('（✓ = 落在真人 25%~75% 分位区间内）')
 
 
 if __name__ == '__main__':
