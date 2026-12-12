@@ -21,25 +21,63 @@ import 'package:mc_localizer_flutter/launcher/pixel_skin_painter.dart';
 
 void main() {
   test('按配方重绘内置原创皮肤与披风', () async {
-    final dir = Directory('assets/builtin_skins');
-    final files = <String>[
-      'tools/builtin_recipes.json',
-      'tools/demo_recipes.json',
-      'tools/character_recipes.json',
-    ];
+    // MC_OUT_DIR 可覆盖输出目录（扫参时避免覆盖 assets 里的成品）。
+    final outDir = Platform.environment['MC_OUT_DIR'];
+    final dir = Directory((outDir == null || outDir.trim().isEmpty)
+        ? 'assets/builtin_skins'
+        : outDir.trim());
+    dir.createSync(recursive: true);
+
+    // 方向光烘焙的两个参数，扫参时由外部注入；不设则用 painter 里的常量。
+    final bakeS = double.tryParse(
+        Platform.environment['SKIN_BAKE_STRENGTH'] ?? '');
+    final bakeAo =
+        double.tryParse(Platform.environment['SKIN_BAKE_AO'] ?? '');
+    // MC_RECIPE_FILES 可覆盖默认三份配方（逗号分隔，可选前置 @ 表示只渲染前 N 条）。
+    // 用途：新增批次先出少量样本看画质，确认后再全量渲染。
+    //   例：MC_RECIPE_FILES=tools/replacement_recipes.json@10
+    final override = Platform.environment['MC_RECIPE_FILES'];
+    final files = <String>[];
+    var limit = 0;
+    if (override != null && override.trim().isNotEmpty) {
+      for (final part in override.split(',')) {
+        final p = part.trim();
+        if (p.isEmpty) continue;
+        final at = p.lastIndexOf('@');
+        if (at > 0) {
+          files.add(p.substring(0, at));
+          limit = int.parse(p.substring(at + 1));
+        } else {
+          files.add(p);
+        }
+      }
+    } else {
+      files.addAll([
+        'tools/builtin_recipes.json',
+        'tools/demo_recipes.json',
+        'tools/character_recipes.json',
+      ]);
+    }
     final recipes = <dynamic>[];
     for (final f in files) {
       recipes.addAll(jsonDecode(File(f).readAsStringSync()) as List);
     }
+    final batch = limit > 0 && limit < recipes.length
+        ? recipes.sublist(0, limit)
+        : recipes;
 
     var painted = 0;
     var capes = 0;
-    for (final item in recipes) {
+    for (final item in batch) {
       final m = item as Map;
       final recipeMap = m['recipe'] as Map;
       final recipe = parseRecipeResponse(jsonEncode(recipeMap));
       final file = m['file'] as String;
-      File('${dir.path}/$file').writeAsBytesSync(await paintPixelSkin(recipe));
+      File('${dir.path}/$file').writeAsBytesSync(await paintPixelSkin(
+        recipe,
+        bakeStrength: bakeS ?? kSkinBakeStrength,
+        bakeAo: bakeAo ?? kSkinBakeAo,
+      ));
       painted++;
 
       final cape = recipeMap['cape'] as Map?;

@@ -119,7 +119,9 @@ class PixelBuffer {
 /// - **旧路径**（默认）：沿用单色平涂，保证历史配方像素输出完全不变。
 ///
 /// 两条路径共用 UV 布局与零件逻辑，只换「怎么填一块面」这一个环节。
-Future<Uint8List> paintPixelSkin(SkinRecipe r) async {
+Future<Uint8List> paintPixelSkin(SkinRecipe r,
+    {double bakeStrength = kSkinBakeStrength,
+    double bakeAo = kSkinBakeAo}) async {
   final b = PixelBuffer();
   final base = r.color(r.head.base) ?? const ui.Color(0xFFC8CCD4);
   final dark = r.color('dark') ?? const ui.Color(0xFF969CA6);
@@ -146,7 +148,7 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r) async {
   // 放在最后是因为它要读回已画好的像素：纹样、徽记、眼睛这些细节
   // 不该被噪声打散，也不该被描边盖住。
   if (rampMode) {
-    _finishRampDetail(b, r);
+    _finishRampDetail(b, r, bakeStrength: bakeStrength, bakeAo: bakeAo);
   }
 
   return b.toPng();
@@ -450,7 +452,9 @@ void _shadowLowerEdge(
 ///
 /// 描边刻意很克制：只在「明度差足够大」的交界描一道 1px 稍深的边，
 /// 而不是无脑给所有边缘描黑——像素皮肤里大面积黑边会让整体发脏。
-void _finishRampDetail(PixelBuffer b, SkinRecipe r) {
+void _finishRampDetail(PixelBuffer b, SkinRecipe r,
+    {double bakeStrength = kSkinBakeStrength,
+    double bakeAo = kSkinBakeAo}) {
   final amount = r.noise;
 
   // —— 噪声 ——
@@ -537,6 +541,12 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r) {
   // 所以在这里按最终色重画一次，覆盖掉描边留下的黑格。
   _repaintDetailedEyesAfterStroke(b, r);
 
+  // —— 方向光烘焙 ——
+  // 必须排在限色之前：限色会把一个面收敛到少量代表色，先烘焙出来的
+  // 过渡阶梯会被当成「多余的颜色」压掉，等于白烘。排在眼睛重画之后，
+  // 是为了让眼睛那四档明暗先落位、不被整体梯度改写。
+  _bakeDirectionalLight(b, strength: bakeStrength, ao: bakeAo);
+
   // 面内限色必须放在最后一步。
   //
   // 它要读回「已经带上噪声与描边」的最终像素再收敛色数，所以必须排在所有
@@ -548,6 +558,76 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r) {
   if (r.colorLimit > 0) {
     _limitColorsPerFace(b, r.colorLimit, r);
   }
+}
+
+/// 方向光烘焙的默认强度：面内「顶亮 → 底暗」落差（最底一行压暗比例）。
+/// 0 = 关闭。默认值由 `tools/skin_bake_sweep.ps1` 扫参后回填，不拍数。
+const double kSkinBakeStrength = 0.16;
+
+/// 接缝 AO 的默认强度（每个面最下 1 行再压暗的比例）。0 = 关闭。
+const double kSkinBakeAo = 0.0;
+
+/// 固定方向光烘焙：在**每个面内部**加一道「顶亮 → 底暗」的明度梯度，
+/// 并在面的下缘压一行接缝 AO。
+///
+/// 为什么需要它（基线量出来的，不是拍的）：100 张新增皮肤平均亮度 127.8、
+/// 暗像素(<64) 只有 20.1%；587 张 NameMC 手绘皮肤是 104.4 / 42.0%。
+/// 差距不在配色（色相族我们 3、真人 2，我们反而更花），而在**暗部没压下去**
+/// ——每个面内部近乎平涂。
+///
+/// 为什么是「面内梯度」而不是「按面朝向再乘一档」：面朝向的明暗已经由
+/// [FaceLight] 在绘制阶段给过了（顶面最亮、背光面最暗）。这里再乘一遍会
+/// 双重计光，亮面过曝、暗面糊死。缺的一直是面内部那一段渐变。
+///
+/// 为什么上下不对称（顶 +0.55×strength / 底 -strength）：光衰减比受光快，
+/// 对称梯度只增加对比度、不改变整体明度，压不下平均亮度。
+///
+/// AO 只做在最下 1 行、且只压 4%~7%：64×64 上一个像素就是 1/16 格，
+/// 四边全描会变成黑框，接缝也会发脏。这里只表达「上方有东西遮住」。
+void _bakeDirectionalLight(PixelBuffer b,
+    {double strength = kSkinBakeStrength, double ao = kSkinBakeAo}) {
+  if (strength <= 0 && ao <= 0) return;
+  final topGain = strength * 0.55;
+  for (final rect in _allFaceRects()) {
+    final x = rect[0], y = rect[1], w = rect[2], h = rect[3];
+    for (var col = 0; col < w; col++) {
+      // 逐列找已画区间：外层镂空、开襟都会让同一面里出现空列。
+      var top = -1;
+      var bot = -1;
+      for (var row = 0; row < h; row++) {
+        if (!_opaque(b, x + col, y + row)) continue;
+        if (top < 0) top = row;
+        bot = row;
+      }
+      if (top < 0) continue;
+      final span = bot - top;
+      for (var row = top; row <= bot; row++) {
+        final c = b.get(x + col, y + row);
+        if (c == null) continue;
+        final t = span <= 0 ? 0.5 : (row - top) / span;
+        var k = 1.0 + topGain - (topGain + strength) * t;
+        if (ao > 0 && row == bot && row > top) k *= (1.0 - ao);
+        b.set(x + col, y + row, PixelBuffer.scale(c, k));
+      }
+    }
+  }
+}
+
+/// 全部 72 个 UV 面（内层 36 + 外层 36）的矩形，供整图 pass 遍历。
+List<List<int>> _allFaceRects() {
+  final out = <List<int>>[];
+  for (final block in [kBaseBlocks, kOuterBlocks]) {
+    for (final v in block.values) {
+      final f = _OuterFaces(v[0], v[1], v[2], v[3], v[4]);
+      out.add([f.topX, f.y, f.w, f.d]); // 顶
+      out.add([f.topX + f.w, f.y, f.w, f.d]); // 底
+      out.add([f.x, f.sideY, f.d, f.h]); // 右
+      out.add([f.frontX, f.sideY, f.w, f.h]); // 正
+      out.add([f.leftX, f.sideY, f.d, f.h]); // 左
+      out.add([f.backX, f.sideY, f.w, f.h]); // 背
+    }
+  }
+  return out;
 }
 
 /// 一个面的矩形 + 面内允许的最大色数。
