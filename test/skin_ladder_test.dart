@@ -122,8 +122,10 @@ void main() {
           await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
       final px = data!.buffer.asUint8List();
       var n = 0;
+      // 认「洋红系」而不是精确 #FF00FF：整图明度缩放（kSkinGlobalShade）会把
+      // 所有像素同比例压暗，精确值会变成 #F500F5 之类，断言精确值会误报。
       for (var i = 0; i < px.length; i += 4) {
-        if (px[i] == 0xFF && px[i + 1] == 0x00 && px[i + 2] == 0xFF) n++;
+        if (px[i] > 180 && px[i + 1] < 60 && px[i + 2] > 180) n++;
       }
       return n;
     }

@@ -555,6 +555,11 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
   _bakeDirectionalLight(b,
       strength: bakeStrength, ao: bakeAo, minFaceWidth: bakeMinFaceWidth);
 
+  // —— 接触阴影 ——
+  // 排烘焙之后、限色之前：先让方向光把面内梯度铺好，再把「上方部件压住
+  // 下方」的那几行压暗；限色最后把新增的暗档收进代表色里。
+  _contactShadowPass(b, strength: _contactShadow);
+
   // 面内限色必须放在最后一步。
   //
   // 它要读回「已经带上噪声与描边」的最终像素再收敛色数，所以必须排在所有
@@ -566,6 +571,10 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
   if (r.colorLimit > 0) {
     _limitColorsPerFace(b, r.colorLimit, r);
   }
+
+  // 整图明度缩放放最后：限色之后再整体平移，保证「代表色」不变、只改亮度
+  // 位置（顺序反了等于把缩放产生的新色再吸回去，白做）。
+  _applyGlobalShade(b, factor: _globalShade);
 }
 
 /// 方向光烘焙的默认强度：面内「顶亮 → 底暗」落差（最底一行压暗比例）。
@@ -671,6 +680,88 @@ void _bakeDirectionalLight(PixelBuffer b,
         if (ao > 0 && row == bot && row > top) k *= (1.0 - ao);
         b.set(x + col, y + row, PixelBuffer.scale(c, k));
       }
+    }
+  }
+}
+
+/// 接触阴影强度：每个面顶部 1 行按 0.55×、底部 1 行按 1×、倒数第 2 行按 0.5×
+/// 压暗的比例。0 = 关闭。
+///
+/// 为什么加这一层：真人皮肤暗像素(<64) 占 42%，我们只有 27%；平均亮度真人
+/// 104.4、我们 111.4。缺的不是整体压暗（那会把配色压脏），而是**部件之间的
+/// 遮挡关系**——袖口压在手背上、下摆压在大腿上、领口压在胸口上。手绘里这些
+/// 地方各有一道 1~2 像素的暗带，我们完全没画。
+///
+/// 关键性质：这些暗带全部贴着**已存在的面边界**，不新增任何边，所以边缘密度
+/// 基本不动，只把亮度分布往暗侧推——正好对上我们缺的那两项指标。
+///
+/// 只压行、不做逐列插值：4px 宽的四肢面里逐行插值会把色阶切碎（烘焙已经
+/// 踩过这个坑，见 kSkinBakeMinFaceWidth），压整行不会。
+const double kSkinContactShadow = 0.0;
+
+double _contactShadow = kSkinContactShadow;
+
+/// 覆盖接触阴影强度（扫参 / 测试用）；传 null 回到默认。
+void setContactShadow(double? v) {
+  _contactShadow = (v ?? kSkinContactShadow).clamp(0.0, 1.0);
+}
+
+/// 逐面压「接触阴影」：顶 1 行 + 底 2 行。
+///
+/// 逐列先找这一列已画的区间（外层镂空、开襟会让面内出现空列），再压该列
+/// 的顶行与底两行，所以镂空处不会凭空画出一条横线。
+void _contactShadowPass(PixelBuffer b, {double strength = kSkinContactShadow}) {
+  if (strength <= 0) return;
+  for (final rect in _allFaceRects()) {
+    final x = rect[0], y = rect[1], w = rect[2], h = rect[3];
+    for (var col = 0; col < w; col++) {
+      var top = -1;
+      var bot = -1;
+      for (var row = 0; row < h; row++) {
+        if (!_opaque(b, x + col, y + row)) continue;
+        if (top < 0) top = row;
+        bot = row;
+      }
+      // 太薄的区间压完就只剩一条黑线，跳过。
+      if (top < 0 || bot - top < 3) continue;
+      _darkenPixel(b, x + col, y + top, strength * 0.55);
+      _darkenPixel(b, x + col, y + bot, strength);
+      _darkenPixel(b, x + col, y + bot - 1, strength * 0.5);
+    }
+  }
+}
+
+void _darkenPixel(PixelBuffer b, int x, int y, double amount) {
+  final c = b.get(x, y);
+  if (c == null) return;
+  const maxDrop = 0.85;
+  b.set(x, y, PixelBuffer.scale(c, 1.0 - amount.clamp(0.0, maxDrop)));
+}
+
+/// 整图明度缩放（1.0 = 不动）。
+///
+/// 和接触阴影的区别很关键：接触阴影是**面内压几行**，会新增内部明暗台阶，
+/// 实测密度反而从 0.735 升到 0.779；整图缩放是**所有像素同比例**，不新增
+/// 任何空间结构，只把亮度分布整体往暗侧平移。
+///
+/// 为什么需要它：真人平均亮度 104.4、我们 111.4，差的这 7 点如果靠局部阴影
+/// 去补，代价是密度超标；靠整体平移则只改分布位置、不改分布形状，KL 会降。
+const double kSkinGlobalShade = 0.96;
+
+double _globalShade = kSkinGlobalShade;
+
+/// 覆盖整图明度缩放（扫参 / 测试用）；传 null 回到默认。
+void setGlobalShade(double? v) {
+  _globalShade = (v ?? kSkinGlobalShade).clamp(0.5, 1.0);
+}
+
+void _applyGlobalShade(PixelBuffer b, {double factor = kSkinGlobalShade}) {
+  if (factor >= 0.999) return;
+  for (var y = 0; y < b.height; y++) {
+    for (var x = 0; x < b.size; x++) {
+      final c = b.get(x, y);
+      if (c == null) continue;
+      b.set(x, y, PixelBuffer.scale(c, factor));
     }
   }
 }

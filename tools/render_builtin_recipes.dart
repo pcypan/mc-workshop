@@ -86,6 +86,14 @@ void main() {
     final minDist = double.tryParse(
         Platform.environment['SKIN_MIN_COLOR_DIST'] ?? '');
     if (minDist != null) setMinColorDist(minDist);
+    // 接触阴影强度注入：部件遮挡暗带的 A/B 用，默认由 painter 常量决定。
+    final contact = double.tryParse(
+        Platform.environment['SKIN_CONTACT_SHADOW'] ?? '');
+    if (contact != null) setContactShadow(contact);
+    // 整图明度缩放注入：整体压暗的 A/B 用，默认 1.0（不动）。
+    final shade = double.tryParse(
+        Platform.environment['SKIN_GLOBAL_SHADE'] ?? '');
+    if (shade != null) setGlobalShade(shade);
     // 外层覆盖率 A/B：'' / limbs / limbsBody。
     final outerDrop = Platform.environment['SKIN_OUTER_DROP'] ?? '';
     var painted = 0;
