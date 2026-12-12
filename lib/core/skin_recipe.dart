@@ -114,6 +114,9 @@ class RecipeHead {
     this.maskColor = 'none',
     this.maskHex = '',
     this.scarStyle = 'cheekL',
+    this.browStyle = 'straight',
+    this.noseStyle = 'line',
+    this.blushStyle = 'cheek',
   });
 
   final String base;
@@ -227,6 +230,16 @@ class RecipeHead {
   /// 疤痕位置：cheekL（默认，历史位置）/ cheekR / brow / cross。
   final String scarStyle;
 
+  /// 眉毛形状：straight（默认，历史 2px 平眉）/ angry（内低外高）/ sad（内高外低）/ thick（2px 高）。
+  /// 只改形状、不引入新颜色，所以对 colorLimit 零压力；只在 ramp 生效。
+  final String browStyle;
+
+  /// 鼻子形状：line（默认，1 行 2px）/ dot（1px 点）/ bridge（2px 竖影 + 高光）。
+  final String noseStyle;
+
+  /// 腮红形状：cheek（默认，两颊各 1px）/ band（跨双颊 2px 横带）。
+  final String blushStyle;
+
   factory RecipeHead.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
@@ -260,6 +273,9 @@ class RecipeHead {
       maskColor: s('maskColor', 'none'),
       maskHex: s('maskHex', ''),
       scarStyle: s('scarStyle', 'cheekL'),
+      browStyle: s('browStyle', 'straight'),
+      noseStyle: s('noseStyle', 'line'),
+      blushStyle: s('blushStyle', 'cheek'),
     );
   }
 
@@ -291,6 +307,9 @@ class RecipeHead {
         'maskColor': maskColor,
         'maskHex': maskHex,
         'scarStyle': scarStyle,
+        'browStyle': browStyle,
+        'noseStyle': noseStyle,
+        'blushStyle': blushStyle,
       };
 }
 

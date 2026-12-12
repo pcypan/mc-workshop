@@ -25,9 +25,22 @@ HAIR = [('bang', 30), ('bob', 24), ('short', 16), ('crop', 8),
 # 各给 3% 保底出现。
 # 眼型按权重而不是轮转：只有 detailed 能吃到「瞳孔 × 眼部轮廓 × 异色瞳」
 # 那批组合，四档均分等于 3/4 的皮肤只有一种死板画法。
-EYE_WEIGHTED = [('detailed', 55), ('narrow', 18), ('oval', 17), ('visor', 10)]
+EYE_WEIGHTED = [('narrow', 40), ('detailed', 30), ('oval', 20), ('visor', 5),
+                ('none', 5)]
 EYE_SHAPE = ['auto', 'almond', 'round', 'sharp', 'half', 'wide']
 SCAR = ['cheekL', 'cheekR', 'brow', 'cross']
+
+# —— 下面这些权重全部来自 tools/face_features_from_namemc.py 的实测分布 ——
+# 眼行数 1:50% / 2:17% / 3:8% / 4:25%，所以窄眼 40%、detailed 30%。
+PUPIL_WEIGHTED = [('round', 40), ('vertical', 25), ('slit', 20), ('none', 15)]
+BROW_WEIGHTED = [('straight', 45), ('thick', 25), ('angry', 20), ('sad', 10)]
+# 嘴宽实测：满宽 52% / 6px 22% / 4px 8% → wide 40、line 20（4px）、grin 用 6px。
+MOUTH_WEIGHTED = [('wide', 40), ('line', 20), ('smile', 15), ('smirk', 10),
+                  ('grim', 8), ('grin', 5), ('fang', 2)]
+NOSE_WEIGHTED = [('dot', 40), ('line', 35), ('bridge', 25)]
+SCAR_WEIGHTED = [('cheekL', 40), ('cheekR', 25), ('brow', 20), ('cross', 15)]
+CREST_WEIGHTED = [('center', 40), ('horns', 35), ('stripe', 25)]
+JAW_WEIGHTED = [('plain', 45), ('round', 30), ('jawline', 15), ('chin', 10)]
 
 # 正常肤色档：亮 → 深，覆盖亚洲/白/棕/深棕四类。用于把「金属脸/蓝灰脸」
 # 的配额往人脸上挪一点——真人皮肤里绝大多数角色露出来的是正常肤色。
@@ -156,6 +169,45 @@ def _away_from(seed_hex, skin_hex, name, hue_deg, gap):
     return _hex(rgb)
 
 
+def _scale_hex(hexstr, k):
+    """按通道乘 k（保持色相，只压暗/提亮）。"""
+    return _hex(tuple(c * k for c in _rgb(hexstr)))
+
+
+def _blush_hex(skin_hex):
+    """由肤色派生腮红色：同色相偏红 12°、饱和 +0.18、明度 +0.04。
+
+    不直接给固定红：深肤色配亮粉红会变成两块贴纸，浅肤色配正红又太艳。
+    """
+    hh, s, l = _to_hsl(_rgb(skin_hex))
+    hh = (hh + 0.965) % 1.0  # 往红方向偏约 12°
+    s = min(1.0, s + 0.18)
+    l = min(0.92, l + 0.04)
+    return _hex(_from_hsl(hh, s, l))
+
+
+def _from_hsl(hh, s, l):
+    if s <= 0:
+        v = int(round(l * 255))
+        return (v, v, v)
+    q = l * (1 + s) if l < 0.5 else l + s - l * s
+    p = 2 * l - q
+
+    def ch(t):
+        t = t % 1.0
+        if t < 1 / 6:
+            v = p + (q - p) * 6 * t
+        elif t < 0.5:
+            v = q
+        elif t < 2 / 3:
+            v = p + (q - p) * (2 / 3 - t) * 6
+        else:
+            v = p
+        return int(round(v * 255))
+
+    return (ch(hh + 1 / 3), ch(hh), ch(hh - 1 / 3))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--in', dest='inp', required=True)
@@ -196,22 +248,89 @@ def main():
                 break
             tone = _pick_weighted(name, 'hairtone2', HAIR_TONES)
         head['hairHex'] = tone
-        # 面罩只给 20%：全给等于全员蒙脸，脸的特征就白做了。
+        # —— 面罩：真人 0.9%，这里给 4%（保留少量，但不再是一批里两成蒙脸） ——
         # 有面罩时发型退到 `slick`（只占最上一行），否则两层深色叠起来脸就没了。
-        if h(name, 'mask', 10) < 2:
+        if h(name, 'mask', 100) < 4:
             head['maskStyle'] = 'half' if h(name, 'maskk', 2) == 0 else 'eyes'
             head['maskColor'] = 'trim'
             head['maskHex'] = _away_from(
                 pal.get('trim') or '#1A1A1E', skin_hex, name,
                 hue_deg=20 + h(name, 'maskhue', 2) * 10, gap=0.30)
             head['hairStyle'] = 'slick'
-        # 疤痕：**这版先不下发**。
-        # 8×8 的脸里做不出「疤」，只做出一枚比脸更亮的十字徽章（实测三处
-        # 位置都读成贴纸），反而盖掉眼睛。字段与绘制保留，等脸做大了再开。
-        head['scar'] = 'none'
-        # 眼型：权重倾斜到 detailed（只有它能吃满瞳孔 × 轮廓 × 异色瞳）
-        head['eyeStyle'] = pick(name, 'eye', EYE_WEIGHTED)
+
+        # —— 眼型：按真人「眼行数」分布配 ——
+        # 实测 1 行 50% / 2 行 17% / 3 行 8% / 4 行 25%。原来 detailed 吃 55%、
+        # narrow 只有 18%，与真人正好反过来（真人半数是最细的一行眼）。
+        head['eyeStyle'] = _pick_weighted(name, 'eye', EYE_WEIGHTED)
         head['eyeShape'] = EYE_SHAPE[h(name, 'shape', len(EYE_SHAPE))]
+        head['pupilStyle'] = _pick_weighted(name, 'pupil', PUPIL_WEIGHTED)
+
+        # —— 眉毛：真人绝大多数有眉（检测到的 13.6% 是被刘海盖住的），保留 85% ——
+        if h(name, 'brow', 100) < 85:
+            # 眉/嘴/鼻/须一律用**肤色派生的暗阶**，不用 palette 里的 trim：	rim 在浅肤脸上是近黑，五个五官叠上去整张脸就成了黑点集合（10 张里 2 张读不出五官）。真人皮肤的五官是同色族内压 2 档。\r\n            head['brow'] = _scale_hex(skin_hex, 0.55)
+            head['browStyle'] = _pick_weighted(name, 'browstyle', BROW_WEIGHTED)
+        else:
+            head['brow'] = 'none'
+
+        # —— 嘴：真人 41% 有明显嘴、但露脸角色几乎都该有嘴，取 60% ——
+        # 宽度按实测 mouth_w 分布：满宽 52%、6px 22%、4px 8%。
+        if h(name, 'mouth', 100) < 60:
+            head['mouth'] = _scale_hex(skin_hex, 0.62)
+            head['mouthStyle'] = _pick_weighted(name, 'mouthstyle', MOUTH_WEIGHTED)
+        else:
+            head['mouth'] = 'none'
+
+        # —— 鼻影：真人 31% ——
+        if h(name, 'noseon', 100) < 31:
+            head['nose'] = _scale_hex(skin_hex, 0.80)
+            head['noseStyle'] = _pick_weighted(name, 'nosestyle', NOSE_WEIGHTED)
+        else:
+            head['nose'] = 'none'
+
+        # —— 腮红：真人 37%，颜色由肤色派生（同一色族内偏红、略提亮） ——
+        if h(name, 'blushon', 100) < 37:
+            head['blush'] = _blush_hex(skin_hex)
+            head['blushStyle'] = 'band' if h(name, 'blushband', 10) < 3 else 'cheek'
+        else:
+            head['blush'] = 'none'
+
+        # —— 胡须：真人「下半脸偏暗」34.6%，但那多数是下颌阴影；取 8% ——
+        if h(name, 'beard', 100) < 8:
+            head['beard'] = _scale_hex(skin_hex, 0.72)
+        else:
+            head['beard'] = 'none'
+
+        # —— 疤痕：8×8 里做不出「疤」，只保留 6% 做点缀 ——
+        if h(name, 'scar', 100) < 6:
+            head['scar'] = 'light'
+            head['scarStyle'] = _pick_weighted(name, 'scarstyle', SCAR_WEIGHTED)
+        else:
+            head['scar'] = 'none'
+
+        # —— 额头/发冠/面部点缀：真人里少见，各给低配额 ——
+        head['faceAccent'] = _scale_hex(skin_hex, 0.90) if h(name, 'accent', 100) < 10 else 'none'
+        if h(name, 'crest', 100) < 5:
+            head['crest'] = 'accent'
+            head['crestStyle'] = _pick_weighted(name, 'creststyle', CREST_WEIGHTED)
+        else:
+            head['crest'] = 'none'
+            head['crestStyle'] = 'none'
+        head['foreheadGem'] = 'light' if h(name, 'gem', 100) < 4 else 'none'
+
+        # —— 异色瞳：真人极少，4% ——
+        if h(name, 'hetero', 100) < 4:
+            head['eyeColorL'] = 'accent'
+            head['eyeColorR'] = 'accent2'
+        else:
+            head['eyeColorL'] = 'none'
+            head['eyeColorR'] = 'none'
+
+        # —— 下颌：四种形状按可读性配（真人里方/圆都有） ——
+        head['jawStyle'] = _pick_weighted(name, 'jaw', JAW_WEIGHTED)
+        # 下颌色由肤色**派生**（明度 ×0.86、色相不变），而不是沿用 palette 里
+        # 那个深棕/深灰槽：脸是浅肤、下颌是深棕时，row 14–15 会变成一条横贯
+        # 全脸的深色带（10 张里有 3 张整张脸读成「戴了下巴护具」）。
+        head['jaw'] = _scale_hex(skin_hex, 0.86)
 
         # 遮眼 guard：`bang`（厚刘海，压到第 10 行）会把 detailed 眼的
         # 上睫毛整行吃掉，四行结构只剩三行。遇到这种组合退成 `bob`

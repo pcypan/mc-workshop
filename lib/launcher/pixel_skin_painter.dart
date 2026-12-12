@@ -3570,20 +3570,63 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   // 眼睛本身已极暗（无压深空间）时反过来提亮眉毛。flat 配方保持历史输出不变。
   var browColor = _browColorFor(r, eyeColor);
   if (browColor != null) {
-    b.fill(9, 10, 2, 1, browColor);
-    b.fill(13, 10, 2, 1, browColor);
+    // 眉毛形状只在 ramp 生效，flat 路径必须与历史逐像素一致。
+    // 四种形状都只用**同一支 browColor**：8×8 的脸经不起再多一种颜色。
+    final ramp = r.shading == 'ramp';
+    switch (ramp ? h.browStyle : 'straight') {
+      case 'angry':
+        // 内低外高：眉心压到第 10 行，眉尾抬到第 9 行 → 皱眉。
+        b.fill(9, 10, 2, 1, browColor);
+        b.fill(13, 10, 2, 1, browColor);
+        b.set(8, 9, browColor);
+        b.set(15, 9, browColor);
+        break;
+      case 'sad':
+        // 内高外低：眉尾垂到第 11 行 → 八字眉。
+        b.fill(9, 9, 2, 1, browColor);
+        b.fill(13, 9, 2, 1, browColor);
+        b.set(8, 10, browColor);
+        b.set(15, 10, browColor);
+        break;
+      case 'thick':
+        // 浓眉：在第 9 行再加一条同样的眉，读作「一眉压两眼」。
+        b.fill(9, 9, 2, 1, browColor);
+        b.fill(13, 9, 2, 1, browColor);
+        b.fill(9, 10, 2, 1, browColor);
+        b.fill(13, 10, 2, 1, browColor);
+        break;
+      default:
+        b.fill(9, 10, 2, 1, browColor);
+        b.fill(13, 10, 2, 1, browColor);
+    }
   }
 
   // 腮红：两颊最外侧各 1px，压在眼睛下缘。
   final blush = r.color(h.blush);
   if (blush != null) {
-    b.set(8, 12, blush);
-    b.set(15, 12, blush);
+    if (r.shading == 'ramp' && h.blushStyle == 'band') {
+      // 横带：从两颊横向铺到鼻梁两侧，读作「血气上涌/害羞」。
+      b.fill(8, 12, 3, 1, blush);
+      b.fill(13, 12, 3, 1, blush);
+    } else {
+      b.set(8, 12, blush);
+      b.set(15, 12, blush);
+    }
   }
 
   // 鼻影：脸中轴下方 2px，位置略低于双眼。
   final nose = r.color(h.nose);
-  if (nose != null) b.fill(11, 13, 2, 1, nose);
+  if (nose != null) {
+    final ns = r.shading == 'ramp' ? h.noseStyle : 'line';
+    if (ns == 'dot') {
+      b.set(11, 13, nose);
+    } else if (ns == 'bridge') {
+      // 鼻梁：一列竖影，比单个点更有立体感，且不占横向空间。
+      b.fill(11, 12, 1, 2, nose);
+    } else {
+      b.fill(11, 13, 2, 1, nose);
+    }
+  }
 
   // 伤疤：位置由 scarStyle 决定（默认 cheekL 与历史完全一致）。
   final scar0 = r.color(h.scar);
@@ -3620,12 +3663,40 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   // 金色 accent 就是一条横贯下巴的亮带。
   final beard0 = r.color(h.beard);
   if (beard0 != null) {
-    b.fill(9, 14, 6, 2, _markVsFace(beard0, faceLum, 0.14));
+    final bc = _markVsFace(beard0, faceLum, 0.14);
+    if (r.shading == 'ramp') {
+      // ramp 路径只铺 row 14 中段 4px：铺满两行 6px 会把下半张脸压成一整块
+      // （实测读成「围嘴」或「胡子盖住了嘴」），8×8 里胡须只能是「暗示」。
+      b.fill(10, 14, 4, 1, bc);
+    } else {
+      // flat 路径保持历史逐像素不变（skin_expression_test 锁着这个形状）。
+      b.fill(9, 14, 6, 2, bc);
+    }
   }
 
   // 嘴：最后画，任何样式都不会被下巴/胡须盖住。
   final mouth = r.color(h.mouth);
   if (mouth == null) return;
+  final ramp = r.shading == 'ramp';
+  if (ramp && h.mouthStyle == 'wide') {
+    // 满宽嘴：真人 52% 的嘴接近满宽，但**不能铺满 8px**——row 15 最外两格
+    // 是下颌的折角，铺上去整条下巴会读成一条黑带。取 6px（x9..14）。
+    b.fill(9, 15, 6, 1, mouth);
+    return;
+  }
+  if (ramp && h.mouthStyle == 'open') {
+    // 张嘴：上唇在第 14 行、下唇在第 15 行，中间留 1px 暗（口腔）。
+    b.fill(10, 14, 4, 1, mouth);
+    b.fill(11, 15, 2, 1, PixelBuffer.darken(mouth, 0.55));
+    return;
+  }
+  if (ramp && h.mouthStyle == 'smirk') {
+    // 坏笑：只有一侧上扬，另一侧压平——8×8 里最省的「表情」写法。
+    b.fill(9, 15, 3, 1, mouth);
+    b.set(12, 14, mouth);
+    b.set(13, 13, mouth);
+    return;
+  }
   if (h.mouthStyle == 'smile') {
     // 嘴角上扬：两角在第 14 行，中间落到第 15 行形成向下的弧。
     b.set(10, 14, mouth);
