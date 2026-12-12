@@ -285,6 +285,22 @@ void main() {
     expect(kRecipeGenSystem, contains('hem'));
   });
 
+  test('v13 schema 覆盖全部 9 个新增头字段', () {
+    // 这 9 个字段是 2026-12-13 一路加进来的：painter 早就有分支，但从没钉过
+    // 「提示词里真的教了模型写它们」。少一个，模型就退回默认值，画面上等于
+    // 那一维特征不存在——而这正是「所有皮肤大同小异」的机械原因。
+    const v13Fields = <String>[
+      '"hairStyle"', '"hairHex"', '"browStyle"', '"noseStyle"',
+      '"blushStyle"', '"scarStyle"', '"maskStyle"', '"maskHex"',
+      '"mouthStyle"',
+    ];
+    for (final p in [kRecipeGenSystem, kRecipeGenSystemLite]) {
+      for (final f in v13Fields) {
+        expect(p, contains(f), reason: 'schema 缺字段 $f');
+      }
+    }
+  });
+
   test('纹样默认关闭：提示词不再鼓励给普通角色硬塞格纹', () {
     // 完整版与精简版都要明说默认 none，并只在用户描述花纹时启用。
     expect(
