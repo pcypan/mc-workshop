@@ -14,10 +14,11 @@ import json
 import hashlib
 import argparse
 
-HAIR = ['short', 'spiky', 'slick', 'short', 'spiky']
-# 说明：8×8 的脸只有 64 格，`bowl`（2 行刘海 + 两鬓）和 `long`（两鬓垂到下颌）
-# 会和面罩、眼睛抢同一块地方，实测出来只剩一条皮肤竖带、五官全黑。所以只
-# 用三种占位最少的发型；`bowl/long` 的绘制保留，等脸变大了再开。
+HAIR = ['short', 'spiky', 'slick', 'mohawk', 'bun', 'twintail', 'short', 'bowl']
+# 说明：8 档分发，前 5 档是「正面占用小」的（含三种只在顶面/后脑/两侧表达
+# 的新发型：mohawk 中脊、bun 发髻、twintail 双马尾）。`bowl`（2 行刘海）会
+# 吃掉 row 9，`long` 会吃掉两鬓整列——这两个只在 eyeStyle != detailed 时用
+# （见下方 guard），否则把四行结构的 detailed 眼直接切掉一半。
 # 眼型按权重而不是轮转：只有 detailed 能吃到「瞳孔 × 眼部轮廓 × 异色瞳」
 # 那批组合，四档均分等于 3/4 的皮肤只有一种死板画法。
 EYE_WEIGHTED = [('detailed', 55), ('narrow', 18), ('oval', 17), ('visor', 10)]
@@ -28,9 +29,41 @@ SCAR = ['cheekL', 'cheekR', 'brow', 'cross']
 # 的配额往人脸上挪一点——真人皮肤里绝大多数角色露出来的是正常肤色。
 FLESH = ['#F2C89E', '#E8BD93', '#D9A87C', '#C98F62', '#B87A52', '#8C5A3C']
 
+# 发色档（色值, 权重/百分比）。真人皮肤的发色分布极偏：黑+深棕过半，
+# 金/红/银是少数，蓝紫这种异色个位数。
+#
+# 为什么不再用「从原发色偏移 18–34°」那套：实测 10 条里 9 条落在
+# #5F5F52 / #5F6C6E / #635C55 这种灰调上——因为原 palette.hair 本来就灰，
+# 小幅偏移 + 压暗只会更灰。发色灰掉之后，剪影再怎么变，远看还是同一批人。
+# 这里直接按分布给自然发色，明度与肤色的差距交给 painter 的 _hairVsFace 兜。
+HAIR_TONES = [
+    ('#1B1512', 26),  # 黑
+    ('#2E211A', 18),  # 深棕
+    ('#4A3123', 16),  # 棕
+    ('#6B4226', 12),  # 栗
+    ('#8B5E34', 6),   # 浅棕
+    ('#C8993F', 6),   # 金
+    ('#8C3A2A', 6),   # 红棕
+    ('#A9A29B', 5),   # 亚麻灰
+    ('#D8D3CB', 3),   # 银白
+    ('#3A4E6B', 1),   # 蓝黑
+    ('#5B4B6E', 1),   # 紫
+]
+
 
 def pick(name, salt, table):
     """按权重做确定性挑选：table = [(值, 权重), ...]。"""
+    total = sum(w for _, w in table)
+    v = h(name, salt, total)
+    for val, w in table:
+        if v < w:
+            return val
+        v -= w
+    return table[-1][0]
+
+
+def _pick_weighted(name, salt, table):
+    """按权重（百分比）确定性挑一个值。table = [(值, 权重), ...]。"""
     total = sum(w for _, w in table)
     v = h(name, salt, total)
     for val, w in table:
@@ -145,12 +178,21 @@ def main():
         # 发型按序号轮转保证「每批五种都出现」，具体哪张由名字哈希决定；
         # 前 5 张各一种，后 5 张再来一轮，避免 --n 10 时某型缺席。
         head['hairStyle'] = HAIR[i % len(HAIR)]
-        # 发色给**具体 hex**（hairHex 优先于槽位名）：槽位只有十来个可选，
-        # accent 常是荧光黄绿、dark 又跟下颌同色，怎么挑都会撞。
+        # 发色给**具体 hex**（hairHex 优先于槽位名），按自然发色配额挑。
+        # 同时避开「发色与肤色色相几乎重合」的那一档（金发配黄脸、红棕配
+        # 红脸会糊成一片），最多换两次。
         head['hairColor'] = 'hair'
-        head['hairHex'] = _away_from(
-            pal.get('hair') or pal.get('trim') or '#5F5952', skin_hex, name,
-            hue_deg=18 + h(name, 'hairhue', 3) * 8, gap=0.22)
+        tone = _pick_weighted(name, 'hairtone', HAIR_TONES)
+        for _ in range(2):
+            th, ts, tl = _to_hsl(_rgb(tone))
+            sh, ss, sl = _to_hsl(_rgb(skin_hex))
+            dh = abs(th - sh)
+            dh = min(dh, 1.0 - dh) * 360.0
+            same_hue = dh < 12.0 and ts > 0.25
+            if not same_hue:
+                break
+            tone = _pick_weighted(name, 'hairtone2', HAIR_TONES)
+        head['hairHex'] = tone
         # 面罩只给 20%：全给等于全员蒙脸，脸的特征就白做了。
         # 有面罩时发型退到 `slick`（只占最上一行），否则两层深色叠起来脸就没了。
         if h(name, 'mask', 10) < 2:
@@ -167,6 +209,12 @@ def main():
         # 眼型：权重倾斜到 detailed（只有它能吃满瞳孔 × 轮廓 × 异色瞳）
         head['eyeStyle'] = pick(name, 'eye', EYE_WEIGHTED)
         head['eyeShape'] = EYE_SHAPE[h(name, 'shape', len(EYE_SHAPE))]
+
+        # 遮眼 guard：bowl / long 会压到 row 9–15，detailed 眼睛正好占
+        # row 10–13 的整片，叠上去就不是「发型」而是「蒙眼」。遇到这种组合
+        # 退成 short（只占 row 8 与最外列）。
+        if head['hairStyle'] in ('bowl', 'long') and head['eyeStyle'] == 'detailed':
+            head['hairStyle'] = 'short'
 
     json.dump(data, io.open(args.out, 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)

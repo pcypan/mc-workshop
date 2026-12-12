@@ -3123,7 +3123,12 @@ ui.Color _markVsFace(ui.Color c, double faceLum, double gap) {
 void _drawHair(PixelBuffer b, String style, ui.Color hair) {
   if (style == 'none') return;
 
-  // —— 正面 (8,8)：只动 row 8 与最外两列，眼睛/眉/嘴的行一律不碰 ——
+  // 发色多派生一阶暗色，只在**顶面 / 后脑**用，正面一律不用：
+  // 正面 8×8 里的暗阶会被限色压回主色（白做），而顶面和后脑本来就整块同色，
+  // 加一阶正好给「发髻 / 中脊 / 发束结」一个轮廓，俯视和背视才有结构。
+  final deep = PixelBuffer.darken(hair, 0.72);
+
+  // —— 正面 (8,8)：只用 row 8 与最外两列，眼睛/眉/嘴的行一律不碰 ——
   switch (style) {
     case 'short':
       b.fill(8, 8, 8, 1, hair);
@@ -3156,6 +3161,26 @@ void _drawHair(PixelBuffer b, String style, ui.Color hair) {
       b.fill(14, 9, 2, 1, hair);
       b.fill(8, 9, 1, 2, hair);
       break;
+    case 'mohawk':
+      // 莫西干：正面只有中轴 2 列立起来，两侧发际线退成一格——
+      // 正面的「额头露出多少」是它最好的区分点。
+      b.fill(11, 8, 2, 2, hair);
+      b.set(8, 8, hair);
+      b.set(15, 8, hair);
+      break;
+    case 'bun':
+      // 发髻：正面刻意最干净（整行发际线 + 两鬓各 1 格），
+      // 差异全放在顶面那团和后脑，俯视/背视才看得出来。
+      b.fill(8, 8, 8, 1, hair);
+      b.fill(8, 9, 1, 1, hair);
+      b.fill(15, 9, 1, 1, hair);
+      break;
+    case 'twintail':
+      // 双马尾：正面同 bun，两鬓多压 1 行；马尾在两侧面和顶面后方。
+      b.fill(8, 8, 8, 1, hair);
+      b.fill(8, 9, 1, 2, hair);
+      b.fill(15, 9, 1, 2, hair);
+      break;
   }
 
   // —— 后脑 (24,8)：盖到第几行决定「后脑勺有多长」 ——
@@ -3178,6 +3203,23 @@ void _drawHair(PixelBuffer b, String style, ui.Color hair) {
     case 'slick':
       b.fill(24, 8, 8, 4, hair);
       break;
+    case 'mohawk':
+      // 后脑只到第 3 行，中脊继续向下延伸成一条竖带。
+      b.fill(24, 8, 8, 3, hair);
+      b.fill(27, 11, 2, 5, hair);
+      break;
+    case 'bun':
+      // 后脑短，发髻在后脑偏下处结成一团。
+      b.fill(24, 8, 8, 3, hair);
+      b.fill(26, 11, 4, 4, deep);
+      b.fill(27, 12, 2, 2, hair);
+      break;
+    case 'twintail':
+      // 后脑长，底部两侧各结一个发束。
+      b.fill(24, 8, 8, 6, hair);
+      b.fill(24, 13, 2, 3, deep);
+      b.fill(30, 13, 2, 3, deep);
+      break;
   }
 
   // —— 两侧 (0,8) (16,8)：鬓角高度 ——
@@ -3187,14 +3229,42 @@ void _drawHair(PixelBuffer b, String style, ui.Color hair) {
     'bowl': 3,
     'long': 6,
     'slick': 2,
+    'mohawk': 1,
+    'bun': 2,
+    'twintail': 3,
   };
   final rows = sideRows[style] ?? 2;
   for (final sx in [0, 16]) {
     b.fill(sx, 8, 8, rows, hair);
   }
+  // 双马尾：两侧面靠后的 2 列继续往下垂，侧面看是一条马尾。
+  if (style == 'twintail') {
+    for (final sx in [0, 16]) {
+      b.fill(sx + 6, 8 + rows, 2, 8 - rows, hair);
+    }
+  }
 
   // —— 顶面 (8,0)：俯视看到的是发顶，整块铺 ——
+  //
+  // 不铺满会让没铺到的格子露出皮肤色，读成「秃顶」，所以底一律铺满，
+  // 靠暗阶在同一块上画出中脊 / 发髻 / 发束的位置。
   b.fill(8, 0, 8, 8, hair);
+  switch (style) {
+    case 'mohawk':
+      b.fill(11, 0, 2, 8, deep);
+      break;
+    case 'bun':
+      b.fill(10, 2, 4, 4, deep);
+      b.fill(11, 3, 2, 2, hair);
+      break;
+    case 'twintail':
+      b.fill(8, 6, 2, 2, deep);
+      b.fill(14, 6, 2, 2, deep);
+      break;
+    case 'long':
+      b.fill(8, 6, 8, 2, deep);
+      break;
+  }
 }
 
 /// 面罩：half = 遮下半张脸（row 13–15），eyes = 眼部护目带（row 10–12）。
