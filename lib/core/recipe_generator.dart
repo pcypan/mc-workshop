@@ -50,7 +50,8 @@ const String kRecipeGenSystem =
     '  "body": {"chest":"accent|none","side":"accent2",'
     '"inner":"accent|none","emblem":"glow|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
-    '"patternScale":2},\n'
+    '"patternScale":2,"detail":"none|buttons|zipper|pocket|stitch|patch|belt",'
+    '"detailColor":"auto"},\n'
     '  "arms": {"shoulder":"accent|none","side":"accent2|none",'
     '"wrist":"accent|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond|hem",'
@@ -476,6 +477,17 @@ const String kRecipeGenSystem =
     'hem = contrasting bottom band. Set patternScale 2 by default '
     '(1 = fine, 4 = bold); the print color is chosen automatically for '
     'maximum contrast, so you do not need to name it.\n'
+    '- GARMENT DETAIL (body.detail): ONE small piece of hardware on the torso '
+    'front — buttons = buttoned shirt or coat, zipper = jacket or racing '
+    'suit, pocket = apron / workwear / cargo shorts, stitch = quilted or '
+    'mended garment, patch = repaired cloth or faction insignia, belt = '
+    'belted waist. Use it when the description names such a feature; '
+    'otherwise "none". A detail is NOT a pattern: the pattern covers the '
+    'cloth, the detail is two or three pixels of hardware sitting on top. '
+    'Never combine it with emblem (they occupy the same spot) and do not put '
+    'it on a bold all-over print. detailColor "auto" picks a neutral metal '
+    'grey that always separates from the cloth — leave it "auto" unless a '
+    'specific metal is described.\n'
     '- PALETTE MAY GROW: beyond the 9 named keys you may add material colors '
     'as "#RRGGBB" (e.g. "hair":"#3A2A1C", "steel":"#8A929E", '
     '"leather":"#6B4A2F"), up to 24 extra keys, lowercase names. Reference '
@@ -594,7 +606,8 @@ const String kRecipeGenSystemLite =
     '"body":{"chest":"accent|none","side":"accent2",'
     '"inner":"accent|none","emblem":"glow|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
-    '"patternScale":2},'
+    '"patternScale":2,"detail":"none|buttons|zipper|pocket|stitch|patch|belt",'
+    '"detailColor":"auto"},'
     '"arms":{"shoulder":"accent|none","side":"accent2|none",'
     '"wrist":"accent|none","lower":"dark",'
     '"pattern":"none|stripeH|stripeV|checker|plaid|dots|diamond",'
@@ -1625,6 +1638,19 @@ SkinRecipe normalizeRenderFields(SkinRecipe r) {
   body['lower'] = shadePair(body['lower'], bodyBase) ?? body['lower'];
   arms['side'] = shadePair(arms['side'], arms['base'] as String) ?? arms['side'];
   legs['side'] = shadePair(legs['side'], legs['base'] as String) ?? legs['side'];
+
+  // 小件与徽记抢同一个位置（徽记 2×2 在 (3,3)，纽扣在 col4 row2/4/6），
+  // 满幅花纹也会把小件淹掉。躯干正面只有 8×12，这两个组合必须互斥。
+  final det = body['detail'];
+  if (det is String && det != 'none' && det.isNotEmpty) {
+    final emblem = body['emblem'];
+    final pat = body['pattern'];
+    final heavyPattern =
+        pat is String && const ['checker', 'plaid', 'diamond'].contains(pat);
+    if ((emblem is String && emblem != 'none') || heavyPattern) {
+      body['detail'] = 'none';
+    }
+  }
 
   // trimOutline 恒为 true：外层描一圈深色轮廓，是「像成品」的关键之一。
   final outer = json['outer'] as Map<String, dynamic>;

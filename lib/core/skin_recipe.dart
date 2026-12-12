@@ -326,6 +326,8 @@ class RecipeBody {
     this.pattern = 'none',
     this.patternColor = 'accent',
     this.patternScale = 2,
+    this.detail = 'none',
+    this.detailColor = 'auto',
   });
 
   final String base;
@@ -344,6 +346,19 @@ class RecipeBody {
   /// 纹样周期（1–6 像素），越大花纹越粗。
   final int patternScale;
 
+  /// 小件（微件）：none / buttons / zipper / pocket / stitch / patch / belt。
+  ///
+  /// 由来（100 张实测 + `Output/hue_families.py`）：色相族我们 2.5、真人 2.0，
+  /// 明度档我们 10、真人 7，唯独精确色数 27 对 91。把色距闸门从 260 放开到
+  /// 150 色数几乎不动，给像素加 1~2 级微扰能灌到 105 但肉眼完全看不出来——
+  /// 说明差距不是「颜色的数量」，是**大面积纯色块缺结构小件**。真人一件衣服上
+  /// 会有纽扣、口袋、缝线、拉链、补丁，每个都是独立的小色块，这才是那 91 个色
+  /// 的主要来源，也是「一块布」和「一件衣服」的区别。
+  final String detail;
+
+  /// 小件颜色；'auto' 表示按主体明度自动选 light/dark（保证可见）。
+  final String detailColor;
+
   factory RecipeBody.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
@@ -359,6 +374,8 @@ class RecipeBody {
       pattern: s('pattern', 'none'),
       patternColor: s('patternColor', 'accent'),
       patternScale: looseInt(d, 'patternScale', 2),
+      detail: s('detail', 'none'),
+      detailColor: s('detailColor', 'auto'),
     );
   }
 
@@ -372,6 +389,8 @@ class RecipeBody {
         'pattern': pattern,
         'patternColor': patternColor,
         'patternScale': patternScale,
+        'detail': detail,
+        'detailColor': detailColor,
       };
 }
 

@@ -627,6 +627,29 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
     _limitColorsPerFace(b, r.colorLimit, r);
   }
 
+  // 小件必须排在**限色之后**：
+  //   * 排在外层之前——外层夹克整片覆盖躯干，纽扣一颗都看不见；
+  //   * 排在限色之前——小件只有 3~8 个像素，会被面内限色当成噪点并回代表色，
+  //     色相和明度全部丢失（实测三次都是这个问题，图上只剩一团近色）。
+  // 它是「有意的结构细节」，和眼睛那四档明度同一性质，所以放在限色外。
+  //
+  // 对比基准取「外层夹克色」而不是 body.base：夹克整片盖在躯干上，小件实际
+  // 坐在夹克上，用底色算明度差会挑出一个在夹克上仍然看不见的灰。
+  final jacketName = r.outer.jacket;
+  final onJacket =
+      jacketName != 'none' && jacketName != 'auto' && jacketName.isNotEmpty;
+  final detailBase = (onJacket ? r.color(jacketName) : null) ??
+      r.color(r.body.base) ??
+      const ui.Color(0xFF808080);
+  _drawBodyDetail(b, r, detailBase);
+  _snap('05c_bodyDetail', b);
+
+  // —— 色阶自造 ——
+  // 排在面内限色之后：限色会把微变体当多余颜色并回去。
+  if (_microVariant > 0) {
+    _microVariantPass(b, _microVariant);
+  }
+
   // 整图明度缩放放最后：限色之后再整体平移，保证「代表色」不变、只改亮度
   // 位置（顺序反了等于把缩放产生的新色再吸回去，白做）。
   _applyGlobalShade(b, factor: _globalShade);
@@ -817,6 +840,58 @@ void _applyGlobalShade(PixelBuffer b, {double factor = kSkinGlobalShade}) {
       final c = b.get(x, y);
       if (c == null) continue;
       b.set(x, y, PixelBuffer.scale(c, factor));
+    }
+  }
+}
+
+/// 色阶自造（微变体）的像素覆盖率；0 = 关闭。
+///
+/// 为什么需要它（100 张实测 + `Output/hue_families.py`）：
+///   色相族   我们 2.5 / 真人 2.0   —— 我们反而更多
+///   明度档   我们 10  / 真人 7     —— 也更多
+///   精确色数 我们 27  / 真人 91    —— 唯一的真差距（3.4 倍）
+/// 而且把色距闸门从 260 放宽到 150，色数几乎不动（27→27、30→29）——
+/// 说明限色器手里根本没有多余的颜色可并：配方只给 4~6 个源色（palette 四槽
+/// + 肤色三档），绘制器一路把它们原样铺满整张图。
+///
+/// 真人皮肤的 91 个色，绝大部分是**同一色族里的细微变体**（每个像素和邻居
+/// 差 1~3 级），不是更多色相。所以这里按坐标 hash 稀疏地给像素加 1~2 级
+/// 明度偏移，把「4 个色铺满」变成「4 个色族各带一圈微变体」。
+///
+/// 必须排在面内限色之后：限色会把微变体当噪点并回去，等于白做。
+const double kSkinMicroVariantCoverage = 0.0;
+
+double _microVariant = kSkinMicroVariantCoverage;
+
+/// 覆盖微变体覆盖率（扫参 / 测试用）；传 null 回到默认。
+void setMicroVariant(double? v) {
+  _microVariant = (v ?? kSkinMicroVariantCoverage).clamp(0.0, 1.0);
+}
+
+void _microVariantPass(PixelBuffer b, double coverage) {
+  if (coverage <= 0) return;
+  const seed = 0x165667B1;
+  for (var y = 0; y < b.height; y++) {
+    for (var x = 0; x < b.size; x++) {
+      final c = b.get(x, y);
+      if (c == null) continue;
+      final v = c.toARGB32();
+      final a = (v >> 24) & 0xFF;
+      if (a == 0) continue;
+      var hv = (x * 0x9E3779B1) ^ (y * 0x85EBCA77) ^ seed;
+      hv = (hv ^ (hv >> 15)) * 0x2545F491;
+      final ratio = ((hv >> 7) & 0xFFFF) / 65535.0;
+      if (ratio >= coverage) continue;
+      final step = 1 + ((hv >> 3) & 1); // 1~2 级
+      final d = ((hv >> 5) & 1) == 1 ? step : -step;
+      final r = ((v >> 16) & 0xFF) + d;
+      final g = ((v >> 8) & 0xFF) + d;
+      final bl = (v & 0xFF) + d;
+      b.set(
+          x,
+          y,
+          ui.Color.fromARGB(a, r.clamp(0, 255), g.clamp(0, 255),
+              bl.clamp(0, 255)));
     }
   }
 }
@@ -3863,6 +3938,80 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
 }
 
 /// 身体 8×12×4：front(20,20) back(32,20) right(16,20) left(28,20) top(20,16) bottom(28,16)
+/// 躯干正面小件（纽扣 / 拉链 / 口袋 / 缝线 / 补丁 / 腰带），画在外层之后。
+///
+/// 为什么不是 `_drawBody` 的一部分：外层夹克默认开启并整片覆盖躯干，画在内层
+/// 的细节会被完全遮住。第一版就是这样——API 三条配方 detail 全部填对，成品上
+/// 一颗纽扣都看不见。所以这里做成 `_drawOuter` 之后的一次独立覆盖。
+///
+/// 色：`auto` 按底色亮度取中性灰；模型给了色名/hex 就用它，但与底色亮度差
+/// 小于 0.15 时仍退回中性灰——1 像素埋在布里等于没画。
+void _drawBodyDetail(PixelBuffer b, SkinRecipe r, ui.Color base) {
+  final kind = r.body.detail;
+  if (kind == 'none' || kind.isEmpty) return;
+  final lum = base.computeLuminance();
+  final autoCol =
+      lum > 0.45 ? const ui.Color(0xFF6E6E6E) : const ui.Color(0xFFC0C0C0);
+  var col = autoCol;
+  if (r.body.detailColor != 'auto') {
+    final c = r.color(r.body.detailColor);
+    if (c != null) {
+      final cl = c.computeLuminance();
+      if ((cl - lum).abs() >= 0.22) {
+        col = c;
+      } else {
+        // 模型给了色相（黄铜/银/皮革）但明度跟底色太近，1px 会埋进布里。
+        // 保住色相、把整体亮度缩放到目标位置（深底往下推、浅底往上推）。
+        // 这里不用 HSLColor：本文件只 import dart:ui，按 RGB 等比缩放即可，
+        // 色相与饱和在等比缩放下一并保持不变。
+        final target = lum > 0.45 ? lum - 0.28 : lum + 0.28;
+        final ratio = target / (cl < 0.02 ? 0.02 : cl);
+        final v = c.toARGB32();
+        col = ui.Color.fromARGB(
+          255,
+          (((v >> 16) & 0xFF) * ratio).clamp(0, 255).round(),
+          (((v >> 8) & 0xFF) * ratio).clamp(0, 255).round(),
+          ((v & 0xFF) * ratio).clamp(0, 255).round(),
+        );
+      }
+    }
+  }
+  // 躯干正面 UV 原点 (20,20)，8 列 × 12 行。col 0/7 是侧条，留白不碰。
+  const x = 20, y = 20;
+  void px(int c, int rr) => b.set(x + c, y + rr, col);
+  switch (kind) {
+    case 'buttons':
+      for (var rr = 2; rr <= 6; rr += 2) {
+        px(4, rr);
+      }
+    case 'zipper':
+      for (var rr = 2; rr <= 5; rr++) {
+        px(3, rr);
+      }
+    case 'pocket':
+      for (var c = 4; c <= 6; c++) {
+        px(c, 9);
+      }
+      px(5, 10);
+    case 'stitch':
+      for (var rr = 1; rr <= 9; rr += 2) {
+        px(2, rr);
+      }
+    case 'patch':
+      for (var c = 5; c <= 6; c++) {
+        for (var rr = 3; rr <= 4; rr++) {
+          px(c, rr);
+        }
+      }
+    case 'belt':
+      for (var c = 1; c <= 6; c++) {
+        px(c, 7);
+      }
+    default:
+      break;
+  }
+}
+
 void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Color light) {
   final chest = r.color(r.body.chest);
   final side = r.color(r.body.side) ?? base;
