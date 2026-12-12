@@ -98,13 +98,33 @@ def check_one(entry, strict):
             and re.search(r'bag|sack|veil|helm|mask|cover', val) is not None)
         if is_none:
             bad = [k for k in strict_marks if h.get(k) not in (None, '', 'none')]
+            if outer.get('glasses') not in (None, '', 'none'):
+                bad.append('outer.glasses')
             if bad:
                 miss.append('mark=none -> 却有 %s 非空' % ','.join(bad))
         else:
             filled = [k for k in strict_marks + ('faceAccent', 'crest')
                       if h.get(k) not in (None, '', 'none')]
+            # 眼镜不是 head 的字段：配方里落在 outer.glasses（颜色，'none'
+            # 表示不戴）。bookbinder 的「round glasses」被误判成断链，因为
+            # 上面 filled 只查 head 的四项，独独漏了眼镜这一路。
+            glasses = outer.get('glasses')
+            if glasses not in (None, '', 'none'):
+                filled.append('outer.glasses')
             if not filled and not whole_head:
-                miss.append('mark=%s... -> 所有标记字段都空' % val[:18])
+                # 按语义点名落点，报错能直接告诉人改哪个字段，而不是只报「都空」
+                hint = []
+                if re.search(r'glass|eyewear|spectacle|lens|monocle', val):
+                    hint.append('outer.glasses(颜色)')
+                if re.search(r'mustache|beard|stubble|sideburn|facial hair', val):
+                    hint.append('head.beard(颜色)')
+                if re.search(r'scar|slash|cut', val):
+                    hint.append('head.scar')
+                if re.search(r'mask|goggle', val):
+                    hint.append('head.maskStyle')
+                miss.append('mark=%s... -> 所有标记字段都空%s'
+                            % (val[:18],
+                               '（这条描述指向 %s）' % '/'.join(hint) if hint else ''))
 
     face = slots.get('face', '')
     for src in ('brow', 'nose', 'blush', 'mouth'):
