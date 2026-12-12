@@ -435,6 +435,8 @@ void main() {
         'edgeLight = true - not near white\n'
         'eyeStyle = detailed - visible face\n'
         'headwear = hood - cloth hood\n'
+        'hair = bob, black - chin length\n'
+        'mark = scar over left cheek - battle worn\n'
         'garmentStyle = panel - solid garment\n'
         'limbStyle = sleeve - long sleeve\n'
         'cuffStyle = band - solid cuff\n'
@@ -445,6 +447,18 @@ void main() {
         'seams = chest, side, belt, boot, wrist, shoulder - six filled\n'
         'face = brow/mouth drawn - visible\n'
         'pattern = none - no print named';
+
+    test('v13 的 hair/mark 两槽也在保尾范围内', () {
+      // 这两个槽是 2026-12-13 加的，必须同时进 clampExpandedText 的槽位正则
+      // 和 dedupeDecisionSlots 的白名单——否则重复块检测与保尾截断都看不见
+      // 它们，模型写了也会被当成 Part 1 的一部分压掉。
+      final long = List.filled(600, 'word').join(' ');
+      final out = clampExpandedText('$long\n$slots', 4000);
+      for (final k in ['hair =', 'mark =', 'pattern =']) {
+        expect(out.contains(k), isTrue, reason: '缺少槽位 $k');
+      }
+      expect(dedupeDecisionSlots(slots), slots);
+    });
 
     test('未超长时原样返回', () {
       const t = 'short appearance\n$slots';

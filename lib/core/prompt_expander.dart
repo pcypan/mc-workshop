@@ -726,8 +726,8 @@ String clampExpandedText(String text, int limit) {
   final lines = text.split('\n');
   // 找到第一个决策槽所在行：它是 Part 2 的起点。
   final slotLine = RegExp(r'^\s*(motif|rampSteps|edgeLight|eyeStyle|headwear|'
-      r'garmentStyle|limbStyle|cuffStyle|hemCut|colorLimit|ladder|materials|'
-      r'seams|face|pattern)\s*=');
+      r'hair|mark|garmentStyle|limbStyle|cuffStyle|hemCut|colorLimit|ladder|'
+      r'materials|seams|face|pattern)\s*=');
   var splitAt = -1;
   for (var i = 0; i < lines.length; i++) {
     if (slotLine.hasMatch(lines[i])) {
@@ -770,9 +770,9 @@ String _truncateAtWord(String s, int limit) {
 /// 不碰 PART 1 的自然语言描述。
 String dedupeDecisionSlots(String text) {
   const slots = <String>{
-    'motif', 'rampSteps', 'edgeLight', 'eyeStyle', 'headwear', 'garmentStyle',
-    'limbStyle', 'cuffStyle', 'hemCut', 'colorLimit', 'ladder', 'materials',
-    'seams', 'face', 'pattern',
+    'motif', 'rampSteps', 'edgeLight', 'eyeStyle', 'headwear', 'hair', 'mark',
+    'garmentStyle', 'limbStyle', 'cuffStyle', 'hemCut', 'colorLimit', 'ladder',
+    'materials', 'seams', 'face', 'pattern',
   };
   final seen = <String>{};
   final lines = text.split('\n');
