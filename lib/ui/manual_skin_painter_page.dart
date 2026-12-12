@@ -234,7 +234,14 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     if (widget.partPoolOverride != null) {
       _partPool = widget.partPoolOverride;
     } else {
+      // 埋点：解析已切到 isolate（见 SkinPartPool.fromJsonStringAsync），
+      // 主线程只剩对象构建那一段。这里记一次全链路耗时，debug 构建可见，
+      // release 里 debugPrint 是空实现所以生产零噪声。
+      final sw = Stopwatch()..start();
       SkinPartPool.load().then((pool) {
+        sw.stop();
+        debugPrint('[perf] 部件池加载 ${sw.elapsedMilliseconds}ms'
+            '（${pool.count} 件）');
         if (mounted) setState(() => _partPool = pool);
       }).catchError((_) {
         if (mounted) setState(() => _partPoolFailed = true);

@@ -1,8 +1,6 @@
 /// 组播出卡选择回归：跨机「广播发了但列表里没有世界」的根因是出口网卡挑错。
 library;
 
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/lan_announcer.dart';
 
