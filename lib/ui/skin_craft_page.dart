@@ -35,6 +35,7 @@ import '../launcher/skin_service.dart';
 import 'skin_preview.dart';
 import 'skin_tutorial.dart';
 import 'theme.dart';
+import 'wheel_scroll.dart';
 
 enum _Source { image, ai, manual }
 
@@ -1610,41 +1611,43 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           ],
         ),
         const SizedBox(height: 6),
-        SizedBox(
-          height: 72,
-          child: ListView.builder(
-            key: const Key('skin_ai_history'),
-            scrollDirection: Axis.horizontal,
-            itemCount: _history.length,
-            itemBuilder: (context, i) {
-              final r = _history[i];
-              final selected = i == _historyIndex;
-              return GestureDetector(
-                key: Key('skin_ai_history_$i'),
-                onTap: _busy ? null : () => _applyResult(i),
-                child: Container(
-                  width: 64,
-                  margin: const EdgeInsets.only(right: 8),
-                  padding: const EdgeInsets.all(2),
-                  decoration: BoxDecoration(
-                    color: c.card2,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: selected ? c.grass : c.line2,
-                      width: selected ? 2 : 1,
+        WheelScrollView(
+          axis: Axis.horizontal,
+          extent: 72,
+          scrollKey: const Key('skin_ai_history'),
+          child: Row(
+            children: [
+              for (var i = 0; i < _history.length; i++)
+                Builder(builder: (_) {
+                  final r = _history[i];
+                  final selected = i == _historyIndex;
+                  return GestureDetector(
+                    key: Key('skin_ai_history_$i'),
+                    onTap: _busy ? null : () => _applyResult(i),
+                    child: Container(
+                      width: 64,
+                      margin: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        color: c.card2,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: selected ? c.grass : c.line2,
+                          width: selected ? 2 : 1,
+                        ),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(4),
+                        child: Image.memory(
+                          r.png,
+                          fit: BoxFit.contain,
+                          filterQuality: FilterQuality.none,
+                        ),
+                      ),
                     ),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
-                    child: Image.memory(
-                      r.png,
-                      fit: BoxFit.contain,
-                      filterQuality: FilterQuality.none,
-                    ),
-                  ),
-                ),
-              );
-            },
+                  );
+                }),
+            ],
           ),
         ),
         const SizedBox(height: 4),

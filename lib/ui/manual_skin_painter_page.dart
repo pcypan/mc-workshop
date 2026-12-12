@@ -17,7 +17,6 @@ library;
 
 import 'dart:ui' as ui;
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -25,6 +24,7 @@ import '../core/skin_part_pool.dart';
 import '../ui/color_picker_dialog.dart';
 import '../ui/draggable_app_bar.dart';
 import '../ui/theme.dart';
+import '../ui/wheel_scroll.dart';
 import '../launcher/pixel_skin_painter.dart';
 import '../launcher/skin_service.dart' show SkinModel;
 import 'skin_edit_layers.dart';
@@ -1090,11 +1090,10 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         ),
         const SizedBox(height: 8),
         // 形态切换：贴片（透明不覆盖）/ 整面（整块替换）/ 联动壳（六面配套）。
-        _WheelHScrollView(
-          height: 30,
-          builder: (ctrl) => ListView(
-            controller: ctrl,
-            scrollDirection: Axis.horizontal,
+        WheelScrollView(
+          axis: Axis.horizontal,
+          extent: 30,
+          child: Row(
             children: [
               for (final mode in _PartMode.values)
                 Padding(
@@ -1128,49 +1127,10 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         ),
         const SizedBox(height: 6),
         // 类别行（贴片/整面共用类别 chip；壳用套装名）。
-        _WheelHScrollView(
-          height: 32,
-          builder: (ctrl) => ListView(
-            controller: ctrl,
-            scrollDirection: Axis.horizontal,
-            children: [
-              if (_partMode == _PartMode.shell)
-                for (final name in _shellNames)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      key: Key('manual_part_cat_$name'),
-                      label: Text(_shellLabel(name),
-                          style: const TextStyle(fontSize: 11)),
-                      selected: _shellName == name,
-                      onSelected: (_) => setState(() {
-                        _shellName = name;
-                        _selectedKit = null;
-                      }),
-                    ),
-                  )
-              else
-                for (final cat in _visibleCategories)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      key: Key('manual_part_cat_${cat.wire}'),
-                      label: Text(cat.label, style: const TextStyle(fontSize: 11)),
-                      selected: _partCategory == cat,
-                      onSelected: (_) => setState(() {
-                        _partCategory = cat;
-                        _selectedPart = null;
-                      }),
-                    ),
-                  ),
-              FilterChip(
-                key: const Key('manual_part_mirror'),
-                label: const Text('镜像', style: TextStyle(fontSize: 11)),
-                selected: _partMirror,
-                onSelected: (v) => setState(() => _partMirror = v),
-              ),
-            ],
-          ),
+        WheelScrollView(
+          axis: Axis.horizontal,
+          extent: 32,
+          child: Row(children: _categoryItems),
         ),
         const SizedBox(height: 8),
         if (pool == null)
@@ -1183,13 +1143,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           )
         else ...[
           Text(
-            _partMode == _PartMode.shell
-                ? '联动壳：帽/外套/外袖/外裤各六面从同一套皮肤挖出，贴入时六面成套换色（可撤销）。'
-                : (_partMode == _PartMode.panel
-                    ? '整面替换：用真实皮肤的整块面替换当前面（全不透明，整块覆盖，可撤销）。'
-                    : (_activeRegion == null
-                        ? '在画布上落笔后，会按部位和当前颜色把最合适的部件标为推荐。'
-                        : '当前落笔部位：${_regionCn(_activeRegion!)} · 绿色描边为推荐，点一下贴入（可撤销）。')) +
+            '${_partMode == _PartMode.shell ? "联动壳：帽/外套/外袖/外裤各六面从同一套皮肤挖出，贴入时六面成套换色（可撤销）。" : (_partMode == _PartMode.panel ? "整面替换：用真实皮肤的整块面替换当前面（全不透明，整块覆盖，可撤销）。" : (_activeRegion == null ? "在画布上落笔后，会按部位和当前颜色把最合适的部件标为推荐。" : "当前落笔部位：${_regionCn(_activeRegion!)} · 绿色描边为推荐，点一下贴入（可撤销）。"))}'
             ' 最前面「无」= 取消选择、不贴部件。',
             style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
           ),
@@ -1370,6 +1324,45 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   List<SkinPartCategory> get _visibleCategories => SkinPartCategory.values
       .where((c) => _partMode == _PartMode.panel ? c.isPanel : !c.isPanel)
       .toList(growable: false);
+
+  /// 类别行 chip（壳名或部件类别 + 末尾镜像开关），供横向滚动容器按 index 取。
+  List<Widget> get _categoryItems => [
+        if (_partMode == _PartMode.shell)
+          for (final name in _shellNames)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                key: Key('manual_part_cat_$name'),
+                label:
+                    Text(_shellLabel(name), style: const TextStyle(fontSize: 11)),
+                selected: _shellName == name,
+                onSelected: (_) => setState(() {
+                  _shellName = name;
+                  _selectedKit = null;
+                }),
+              ),
+            )
+        else
+          for (final cat in _visibleCategories)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: ChoiceChip(
+                key: Key('manual_part_cat_${cat.wire}'),
+                label: Text(cat.label, style: const TextStyle(fontSize: 11)),
+                selected: _partCategory == cat,
+                onSelected: (_) => setState(() {
+                  _partCategory = cat;
+                  _selectedPart = null;
+                }),
+              ),
+            ),
+        FilterChip(
+          key: const Key('manual_part_mirror'),
+          label: const Text('镜像', style: TextStyle(fontSize: 11)),
+          selected: _partMirror,
+          onSelected: (v) => setState(() => _partMirror = v),
+        ),
+      ];
 
   static const List<String> _shellNames = [
     'hat', 'jacket', 'outerSleeve', 'pants',
@@ -1803,58 +1796,6 @@ class _KitThumbPainter extends CustomPainter {
       old.face != face || old.pixels != pixels || old.color != color;
 }
 
-/// 横向滚动容器：可见拖动条 + 鼠标滚轮转横向滚动。
-///
-/// 桌面端鼠标滚轮默认只发垂直方向的 PointerScrollEvent，横向 ListView 收不到，
-/// 窗口窄时后面的类别/部件就选不上。这里把 dy 转成横向 offset，并叠加一条
-/// 可拖动的滚动条；Scrollbar 是叠绘控件，不占布局宽度，不影响 chip 排布。
-class _WheelHScrollView extends StatefulWidget {
-  const _WheelHScrollView({
-    required this.height,
-    required this.builder,
-  });
-
-  final double height;
-  final Widget Function(ScrollController controller) builder;
-
-  @override
-  State<_WheelHScrollView> createState() => _WheelHScrollViewState();
-}
-
-class _WheelHScrollViewState extends State<_WheelHScrollView> {
-  final ScrollController _ctrl = ScrollController();
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: widget.height,
-      child: Scrollbar(
-        controller: _ctrl,
-        thumbVisibility: true,
-        child: Listener(
-          onPointerSignal: (event) {
-            if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
-              final max = _ctrl.hasClients
-                  ? _ctrl.position.maxScrollExtent
-                  : 0.0;
-              if (max <= 0) return;
-              final target = (_ctrl.offset + event.scrollDelta.dy).clamp(0.0, max);
-              _ctrl.jumpTo(target);
-            }
-          },
-          child: widget.builder(_ctrl),
-        ),
-      ),
-    );
-  }
-}
-
 /// 部件候选网格：按可用宽度自动排 2-3 列，超出高度纵向滚动。
 ///
 /// 部件扩到每类 40 款后，单行横向货架太长；改成网格后一屏能看到更多、
@@ -1907,48 +1848,25 @@ class _PartGridState extends State<_PartGrid> {
       // 关键：Wrap 按传入宽度排布，必须把宽度限制为 cols 列，否则它会用满
       // cons.maxWidth 排成 8-9 列，行数与 cols 脱节、也没有纵向滚动。
       final gridW = (cols * (cellW + gap) - gap).toDouble();
-      return SizedBox(
-        height: gridH,
-        child: Scrollbar(
-          controller: _ctrl,
-          thumbVisibility: rows > shownRows,
-          child: Listener(
-            // 滚轮只滚这个网格：PointerSignalResolver 保证同一个滚轮事件
-            // 只有一个回调生效，这里先注册就抢在外层页面 ScrollView 前面，
-            // 鼠标不在网格上时不命中，事件照常交给外层页面滚动。
-            onPointerSignal: (event) {
-              if (event is PointerScrollEvent && _ctrl.hasClients) {
-                GestureBinding.instance.pointerSignalResolver
-                    .register(event, (PointerSignalEvent e) {
-                  final pos = _ctrl.position;
-                  final target = (pos.pixels + event.scrollDelta.dy)
-                      .clamp(pos.minScrollExtent, pos.maxScrollExtent);
-                  if (target != pos.pixels) pos.jumpTo(target);
-                });
-              }
-            },
-            child: SingleChildScrollView(
-              key: const Key('manual_part_shelf'),
-              controller: _ctrl,
-              // 关掉内置滚动手势，滚动完全由上面的 Listener 接管，
-              // 否则内置 Scrollable 也会响应同一事件、和外层页面一起滚。
-              physics: const NeverScrollableScrollPhysics(),
-              child: SizedBox(
-                width: gridW,
-                child: Wrap(
-                  spacing: gap,
-                  runSpacing: gap,
-                  children: [
-                    for (var i = 0; i < widget.itemCount; i++)
-                      SizedBox(
-                        width: cellW,
-                        height: cellH,
-                        child: widget.itemBuilder(ctx, i),
-                      ),
-                  ],
+      return WheelScrollView(
+        axis: Axis.vertical,
+        extent: gridH,
+        controller: _ctrl,
+        thumbVisibility: rows > shownRows,
+        scrollKey: const Key('manual_part_shelf'),
+        child: SizedBox(
+          width: gridW,
+          child: Wrap(
+            spacing: gap,
+            runSpacing: gap,
+            children: [
+              for (var i = 0; i < widget.itemCount; i++)
+                SizedBox(
+                  width: cellW,
+                  height: cellH,
+                  child: widget.itemBuilder(ctx, i),
                 ),
-              ),
-            ),
+            ],
           ),
         ),
       );

@@ -28,6 +28,7 @@ import 'ui/download_dependencies_panel.dart';
 import 'ui/download_mcmod_panel.dart';
 import 'ui/modpack_more_dialog.dart' show showModpackMoreDialog;
 import 'ui/theme.dart';
+import 'ui/wheel_scroll.dart';
 import 'ui/widgets.dart';
 
 /// 一条失败记录：保留重试所需的文件信息与目标目录，以及归类后的原因。
@@ -2397,9 +2398,14 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                       ),
                     ),
                   )
-                : ListView.builder(
-                    itemCount: _files.length,
-                    itemBuilder: (context, i) {
+                : WheelScrollView(
+                    axis: Axis.vertical,
+                    child: ListView.builder(
+                      primary: false,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: _files.length,
+                      itemBuilder: (context, i) {
                       final f = _files[i];
                       final picked = _picked == f;
                       final probeKey = '${_selected?.platform}:${f.name}';
@@ -2464,6 +2470,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                         ),
                       );
                     },
+                    ),
                   ),
           ),
           const SizedBox(height: 8),

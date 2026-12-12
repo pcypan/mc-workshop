@@ -29,6 +29,7 @@ import 'skin_edit_layers.dart';
 import 'skin_edit_preview.dart';
 import 'theme.dart';
 import 'uv_paint_ops.dart';
+import 'wheel_scroll.dart';
 
 /// 皮肤编辑结果。
 class SkinEditResult {
@@ -842,10 +843,14 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
         border: Border.all(color: c.line),
         borderRadius: BorderRadius.circular(8),
       ),
-      child: ListView.builder(
-        shrinkWrap: true,
-        itemCount: _entries.length,
-        itemBuilder: (ctx, i) {
+      child: WheelScrollView(
+        axis: Axis.vertical,
+        child: ListView.builder(
+          primary: false,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: _entries.length,
+          itemBuilder: (ctx, i) {
           final e = _entries[i];
           final on = _selectedEntry?.id == e.id;
           return ListTile(
@@ -870,6 +875,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
             onTap: _busy ? null : () => _loadEntry(e),
           );
         },
+        ),
       ),
     );
   }
