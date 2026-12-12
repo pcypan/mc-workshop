@@ -71,6 +71,9 @@ void main() {
         Platform.environment['SKIN_LIMB_RAMP_CAP'] ?? '');
     final bakeMinW =
         int.tryParse(Platform.environment['SKIN_BAKE_MIN_W'] ?? '');
+    // 内层色阶阶数注入：只用于拆解内层密度归因，默认不动。
+    setInnerRampStepsOverride(
+        int.tryParse(Platform.environment['SKIN_INNER_RAMP_STEPS'] ?? ''));
     var painted = 0;
     var capes = 0;
     for (final item in batch) {

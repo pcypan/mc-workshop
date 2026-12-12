@@ -1693,6 +1693,30 @@ ShadeRamp _innerSkinRamp(ui.Color base, [int rampSteps = 5]) {
   return ShadeRamp(base, levels: out);
 }
 
+/// 内层色阶**阶数注入**（仅量化工具使用，生产恒为 null）。
+///
+/// 为什么要这个口子：[_innerLevelsForSteps] 对 1~5 阶一律返回固定的 5 阶色阶
+/// （那是有实测依据的决策，别改）。于是「配方写 rampSteps=1」根本测不出内层
+/// 降阶的效果——上一轮把 100 张的 rampSteps 改成 1，内层密度纹丝不动
+/// （0.917→0.913），被误读成「内层密度与色阶无关」，其实是开关没接上。
+///
+/// 接上之后才能把内层 0.887 这块拆开：色阶占多少、噪声占多少、其余占多少。
+/// 只用于 `tools/render_builtin_recipes.dart` 的扫参，默认 null 表示不干预。
+int? _innerRampStepsOverride;
+
+/// 设置内层色阶阶数注入（仅测试工具使用，生产不要调用）。
+void setInnerRampStepsOverride(int? steps) => _innerRampStepsOverride = steps;
+
+/// 按阶数展开一组系数，语义与 [_garmentRamp] 的分档表一致。
+List<double> _innerLevelsFor(int steps) => switch (steps) {
+      1 => const [1.00],
+      2 => const [0.55, 1.00],
+      3 => const [0.58, 1.00, 1.48],
+      4 => const [0.52, 0.72, 1.10, 1.45],
+      6 => const [0.46, 0.58, 0.76, 1.00, 1.30, 1.62],
+      _ => const [0.46, 0.70, 1.00, 1.32, 1.62],
+    };
+
 /// 内层色阶按阶数展开。
 ///
 /// ## 不是「照抄 [_garmentRamp] 的分档」
@@ -1729,6 +1753,9 @@ ShadeRamp _innerSkinRamp(ui.Color base, [int rampSteps = 5]) {
 ///   1~3 阶的语义是「这件衣服少明暗」，那是外层的语言，内层没有这层语义，
 ///   内层真按 1 阶画会塌成一张纯色纸。
 List<double> _innerLevelsForSteps(int steps, double lum) {
+  if (_innerRampStepsOverride != null) {
+    return _innerLevelsFor(_innerRampStepsOverride!);
+  }
   if (steps.clamp(1, 6) != 6) {
     // 1~5 阶一律维持原来的 5 阶。
     //

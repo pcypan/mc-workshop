@@ -64,8 +64,7 @@ void main() {
     expect(b1, b2, reason: '躯干不该跟着四肢一起降阶');
   });
 
-  test('窄面跳过烘焙只影响 4px 面', () async {
-    final raw = jsonDecode(
+  test('窄面跳过烘焙只影响 4px 面', () async {    final raw = jsonDecode(
         File('tools/replacement_recipes.json').readAsStringSync()) as List;
     final recipe = parseRecipeResponse(
         jsonEncode((raw.first as Map)['recipe'] as Map));
@@ -81,6 +80,24 @@ void main() {
 
     expect(armOn, lessThanOrEqualTo(armOff), reason: '窄面仍在烘焙');
     expect(bodyOn, bodyOff, reason: '8px 面不该被跳过');
+  });
+
+  test('内层色阶阶数注入口子确实接通（1 阶比 5 阶平）', () async {
+    final raw = jsonDecode(
+        File('tools/replacement_recipes.json').readAsStringSync()) as List;
+    final recipe = parseRecipeResponse(
+        jsonEncode((raw.first as Map)['recipe'] as Map));
+
+    // 内层躯干正面 UV (20,20,8,12)。
+    setInnerRampStepsOverride(1);
+    final flat = await paintPixelSkin(recipe);
+    setInnerRampStepsOverride(null);
+    final full = await paintPixelSkin(recipe);
+
+    final c1 = await colorsIn(flat, 20, 20, 8, 12);
+    final c5 = await colorsIn(full, 20, 20, 8, 12);
+    expect(c1, lessThan(c5), reason: '注入口没接上，1 阶与 5 阶应当不同');
+    expect(c1, greaterThan(0));
   });
 }
 
