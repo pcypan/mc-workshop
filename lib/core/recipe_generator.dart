@@ -1531,6 +1531,46 @@ SkinRecipe normalizeRenderFields(SkinRecipe r) {
   final outer = json['outer'] as Map<String, dynamic>;
   outer['trimOutline'] = true;
 
+  // cuffStyle 由袖长推导（短袖/无色时硬置 none），其余尊重模型给的值。
+  //
+  // **依据（196 份配方实测，读的是 wrapper 里的 recipe 而不是外层）**：
+  //   cuffStyle = band 166 / none 30 / frill 0
+  //   armStyle  = full 131 / sleeve 62 / short 2 / auto 1
+  //   cuffs 色  = 有 140 / none 56
+  // 也就是说 `frill` 从没被用过；而 `none` 被用了 30 次，其中 **13 份仍然
+  // 给了袖口色**，绘制侧却把 none 和 band 走成同一条实心带分支 —— 这 13 份
+  // 明明写了"不要袖口"，画面上却有一圈袖口。
+  //
+  // 所以这里只做两件「模型没在决定、但结果是错的」的推导，不去覆盖模型的
+  // 真实选择：
+  //   1. 有效袖长是 short → none（短袖上没有可收的袖口）；
+  //   2. 袖口色缺失/无效 → none（没有颜色可画）；
+  //   3. 其余保持模型给的值（band/none/frill），缺省 band。
+  //
+  // 只推导数据，不改提示词里的槽位表述（本阶段硬约束）。
+  String effArmStyle() {
+    final a = outer['armStyle'];
+    if (a is String && a.isNotEmpty && a != 'auto') return a;
+    final g = outer['garmentStyle'];
+    if (g is String && g == 'short') return 'short';
+    // garmentStyle 的 full/outline/open/auto 在绘制侧都落到长袖（sleeve/实心）。
+    return 'sleeve';
+  }
+
+  final cuffColor = outer['cuffs'];
+  final cuffColorOk = cuffColor is String &&
+      cuffColor.isNotEmpty &&
+      cuffColor != 'none' &&
+      resolvable(cuffColor);
+  final givenStyle = outer['cuffStyle'];
+  if (effArmStyle() == 'short' || !cuffColorOk) {
+    outer['cuffStyle'] = 'none';
+  } else if (givenStyle == 'none' || givenStyle == 'frill') {
+    outer['cuffStyle'] = givenStyle;
+  } else {
+    outer['cuffStyle'] = 'band';
+  }
+
   // recess 恒为 1.9：外层壳的凹凸放大系数。
   //
   // **为什么移出提示词（2026-12-11）**：208 份开发期配方里 **100% 缺失**，

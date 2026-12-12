@@ -2104,11 +2104,23 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
   }
 
   // —— 袖口（双臂外层末端一圈）——
+  //
+  // `cuffStyle` 必须是三态：band / frill / none。旧版只特判 `frill`，
+  // 于是 `none` 和 `band` 走同一条实心带分支 —— 短袖配方即使写了
+  // `cuffStyle:'none'` 也会在裸露的小臂末端画一圈 2px 袖口，看起来像
+  // 「袖口悬空套在皮肤上」。这里按样式分流。
   final cuffs = r.color(o.cuffs);
-  if (cuffs != null && o.cuffs != 'none') {
+  final cuffStyle = o.cuffStyle;
+  // `armWanted == 'short'` 时袖子的填充只到 2/3 高处，袖口却按整面取末端
+  // 两行 —— 那两行落在裸露的小臂上，画出来就是「悬空袖口」。模型侧已经
+  // 由 normalizeRenderFields 把短袖的 cuffStyle 推成 none，这里再兜一层，
+  // 让编辑器里手动改成短袖的配方也一样干净。
+  if (cuffs != null &&
+      o.cuffs != 'none' &&
+      cuffStyle != 'none' &&
+      armWanted != 'short') {
     for (final key in ['rightArm', 'leftArm']) {
       final f = _faces(key);
-      final cuffStyle = o.cuffStyle;
       if (cuffStyle == 'frill') {
         // 褶边袖口：末端两行做亮暗交替的细褶，比实带更像布。
         final shade = PixelBuffer.darken(cuffs, 0.68);
