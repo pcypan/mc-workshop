@@ -291,13 +291,17 @@ void main() {
     // 那一维特征不存在——而这正是「所有皮肤大同小异」的机械原因。
     const v13Fields = <String>[
       '"hairStyle"', '"hairHex"', '"browStyle"', '"noseStyle"',
-      '"blushStyle"', '"scarStyle"', '"maskStyle"', '"maskHex"',
+      '"scarStyle"', '"maskStyle"', '"maskHex"',
       '"mouthStyle"',
     ];
     for (final p in [kRecipeGenSystem, kRecipeGenSystemLite]) {
       for (final f in v13Fields) {
         expect(p, contains(f), reason: 'schema 缺字段 $f');
       }
+      // blushStyle 不出现在 schema 样例里：它的默认值就是 cheek（见
+      // RecipeHead 构造器），模型恒填 cheek 等于白占一个槽——实测 3 条
+      // 真实 API 输出全部是 cheek。只在说明段保留「band 时才写」。
+      expect(p, contains('blushStyle'));
     }
   });
 
