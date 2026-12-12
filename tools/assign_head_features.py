@@ -39,9 +39,9 @@ def main():
         # 发型按序号轮转保证「每批五种都出现」，具体哪张由名字哈希决定；
         # 前 5 张各一种，后 5 张再来一轮，避免 --n 10 时某型缺席。
         head['hairStyle'] = HAIR[i % len(HAIR)]
-        # 发色不能统一用 dark：dark 同时是下颌/侧面色，头发一黑到底会跟脸糊在一起。
-        # 按哈希从三个「有辨识度且非肤色」的槽位里挑。
-        head['hairColor'] = ['trim', 'accent', 'dark'][h(name, 'hairc', 3)]
+        # 调色板里本来就有专用 hair 槽（#635855 这类灰棕），之前误用了 trim/accent/
+        # dark——accent 常常是亮黄/亮绿，一上头就是一撮荧光，dark 又跟下颌同色。
+        head['hairColor'] = 'hair'
         # 面罩只给 20%：全给等于全员蒙脸，脸的特征就白做了
         if h(name, 'mask', 10) < 2:
             head['maskStyle'] = 'half' if h(name, 'maskk', 2) == 0 else 'eyes'

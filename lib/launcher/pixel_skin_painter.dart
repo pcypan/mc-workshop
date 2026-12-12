@@ -2924,8 +2924,13 @@ void _drawHead(
   // 头发画在最后：它要盖住顶面整块（俯视看到的是发顶），也会盖掉顶面的
   // 发冠条——发冠与发型在语义上互斥，谁在上面都不算错，但头发是剪影，
   // 优先级更高。
-  final hairColor = r.color(r.head.hairColor) ?? r.color('dark');
-  if (hairColor != null) _drawHair(b, r.head.hairStyle, hairColor);
+  final hairColor0 = r.color(r.head.hairColor) ?? r.color('dark');
+  if (hairColor0 != null) {
+    // 发色先跟**已画好的脸**拉开明度再落笔：2 阶色阶下深脸 + 深发会并成
+    // 一整块暗面，远看没有五官（A/B 里第 2、7 行就是这样）。
+    final faceLum = _regionLum(b, 8, 8, 8, 8);
+    _drawHair(b, r.head.hairStyle, _hairVsFace(hairColor0, faceLum));
+  }
 
   // 面罩也在最后：它必须盖住嘴/胡须/下颌，否则透出来就是「面罩有洞」。
   // eyes 型要传眼睛色进去——面罩把人眼遮死就变成一块黑带，必须留出眼槽。
@@ -2944,6 +2949,24 @@ void _drawHead(
 ///
 /// 五种发型都跨三个面（正面发际线 + 后脑 + 两侧 + 顶面），所以 3D 转视角
 /// 时轮廓会跟着变，不是只在正面贴一块。
+/// 发色与脸色的明度差下限。
+///
+/// 8×8 的脸只有 64 格，头发和皮肤明度靠得太近时，限色会把它们并进同一阶，
+/// 整张脸读成一坨暗色。这里把差距兜到 0.17（约 43/255）：脸亮就压暗头发，
+/// 脸暗就提亮头发，最多推 6 次防止死循环。
+ui.Color _hairVsFace(ui.Color hair, double faceLum) {
+  if (faceLum < 0) return hair;
+  const gap = 0.17;
+  var out = hair;
+  for (var i = 0; i < 6; i++) {
+    if ((_lumOf(out) - faceLum).abs() >= gap) break;
+    out = faceLum > 0.5
+        ? PixelBuffer.darken(out, 0.74)
+        : PixelBuffer.lighten(out, 0.3);
+  }
+  return out;
+}
+
 void _drawHair(PixelBuffer b, String style, ui.Color hair) {
   if (style == 'none') return;
 
