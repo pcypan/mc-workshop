@@ -271,6 +271,12 @@ def main():
     ap.add_argument('--in', dest='inp', required=True)
     ap.add_argument('--out', required=True)
     ap.add_argument('--n', type=int, default=10)
+    # 默认按配额强制覆盖发型发色（A/B 批渲染要的是「配额生效后的分布」）。
+    # 线上链路是 prompt -> 模型 -> painter，本来不跑脚本；但若将来把脚本当
+    # 后处理挂上去，`--keep-model-hair` 可让模型写出的 hairStyle/hairHex 留下，
+    # 脚本只补空缺（'none'/缺失 才算空缺）。注意 _face_budget 的对比度预算
+    # 仍会在「发色与肤色糊成一片」时改 色，这个开关不豁免防糊脸 guard。
+    ap.add_argument('--keep-model-hair', action='store_true')
     args = ap.parse_args()
 
     data = json.load(io.open(args.inp, encoding='utf-8'))[:args.n]
@@ -290,12 +296,19 @@ def main():
             pal['skin'] = skin_hex
             head['base'] = 'skin'
         # 发型按「真人皮肤聚出来的簇占比」加权挑（见 HAIR 注释）。
-        head['hairStyle'] = _pick_weighted(name, 'hairstyle', HAIR)
+        # --keep-model-hair 时，模型已给出具体发型就沿用，只在空/none 时补。
+        _keep_hair = args.keep_model_hair and head.get('hairStyle') not in (
+            None, '', 'none')
+        _keep_hex = args.keep_model_hair and str(
+            head.get('hairHex') or '').startswith('#')
+        if not _keep_hair:
+            head['hairStyle'] = _pick_weighted(name, 'hairstyle', HAIR)
         # 发色给**具体 hex**（hairHex 优先于槽位名），按自然发色配额挑。
         # 同时避开「发色与肤色色相几乎重合」的那一档（金发配黄脸、红棕配
         # 红脸会糊成一片），最多换两次。
         head['hairColor'] = 'hair'
-        tone = _pick_weighted(name, 'hairtone', HAIR_TONES)
+        tone = _keep_hex and head['hairHex'] or _pick_weighted(
+            name, 'hairtone', HAIR_TONES)
         for _ in range(2):
             th, ts, tl = _to_hsl(_rgb(tone))
             sh, ss, sl = _to_hsl(_rgb(skin_hex))
