@@ -1599,6 +1599,33 @@ SkinRecipe normalizeRenderFields(SkinRecipe r) {
   arms['base'] = valid(arms['base']) ?? limbBase;
   legs['base'] = valid(legs['base']) ?? limbBase;
 
+  // 侧面 / 下摆与主体同色 = 模型根本没做分区决策（v13 删掉 body.base 一类
+  // 字段后，模型经常把 base/side/lower 一起填成 'base'），结果整身一块色，
+  // 100 张新配方里 22 张明度标准差低于真人下限。
+  //
+  // 真人皮肤几乎总有「同一色族、侧面/下摆暗一档」的分区，这里按主体明度
+  // 补一档：主体偏亮就用 dark（压下去做出褶皱/阴影），主体本身已经偏暗就
+  // 反向用 light（否则 4 张深色街头角色会整身塌成近黑）。
+  double lumOf(String name) {
+    final hex = name.startsWith('#')
+        ? name
+        : ((palette[name] ?? kDefaultPalette[name]) as String? ?? '');
+    final argb = parseRecipeColor(hex).toARGB32();
+    final r = (argb >> 16) & 0xFF, g = (argb >> 8) & 0xFF, b = argb & 0xFF;
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
+  }
+
+  String? shadePair(Object? v, String main) {
+    if (v is! String || v != main || !resolvable(main)) return null;
+    final pick = lumOf(main) >= 0.42 ? 'dark' : 'light';
+    return resolvable(pick) ? pick : null;
+  }
+
+  body['side'] = shadePair(body['side'], bodyBase) ?? body['side'];
+  body['lower'] = shadePair(body['lower'], bodyBase) ?? body['lower'];
+  arms['side'] = shadePair(arms['side'], arms['base'] as String) ?? arms['side'];
+  legs['side'] = shadePair(legs['side'], legs['base'] as String) ?? legs['side'];
+
   // trimOutline 恒为 true：外层描一圈深色轮廓，是「像成品」的关键之一。
   final outer = json['outer'] as Map<String, dynamic>;
   outer['trimOutline'] = true;
