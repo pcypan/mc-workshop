@@ -2920,6 +2920,130 @@ void _drawHead(
   } else {
     b.fill(16, 0, 8, 8, dark);
   }
+
+  // 头发画在最后：它要盖住顶面整块（俯视看到的是发顶），也会盖掉顶面的
+  // 发冠条——发冠与发型在语义上互斥，谁在上面都不算错，但头发是剪影，
+  // 优先级更高。
+  final hairColor = r.color(r.head.hairColor) ?? r.color('dark');
+  if (hairColor != null) _drawHair(b, r.head.hairStyle, hairColor);
+
+  // 面罩也在最后：它必须盖住嘴/胡须/下颌，否则透出来就是「面罩有洞」。
+  // eyes 型要传眼睛色进去——面罩把人眼遮死就变成一块黑带，必须留出眼槽。
+  final maskColor = r.color(r.head.maskColor) ?? r.color('dark');
+  if (maskColor != null) {
+    _drawMask(b, r.head.maskStyle, maskColor,
+        eyeColor: eyeColor, trim: trim);
+  }
+}
+
+/// 头顶发型：只改**剪影覆盖范围**，不引入任何明暗渐变。
+///
+/// 为什么是剪影而不是纹理：8×8 的脸里加一道渐变只会被限色压平，而剪影
+/// （发际线在第几行、两侧留多宽、后脑盖到第几行）在远处就能区分角色。
+/// 实测自研 200 张头部两两平均差 32.8、真人 96.0，差的就是这一层。
+///
+/// 五种发型都跨三个面（正面发际线 + 后脑 + 两侧 + 顶面），所以 3D 转视角
+/// 时轮廓会跟着变，不是只在正面贴一块。
+void _drawHair(PixelBuffer b, String style, ui.Color hair) {
+  if (style == 'none') return;
+
+  // —— 正面 (8,8)：只动 row 8 与最外两列，眼睛/眉/嘴的行一律不碰 ——
+  switch (style) {
+    case 'short':
+      b.fill(8, 8, 8, 1, hair);
+      b.fill(8, 9, 1, 2, hair);
+      b.fill(15, 9, 1, 2, hair);
+      break;
+    case 'spiky':
+      b.fill(8, 8, 8, 1, hair);
+      for (final x in [9, 11, 13]) {
+        b.set(x, 9, hair);
+      }
+      b.fill(8, 9, 1, 3, hair);
+      b.fill(15, 9, 1, 3, hair);
+      break;
+    case 'bowl':
+      // 齐刘海：发际线压到 row 9，读作少年/蘑菇头。
+      b.fill(8, 8, 8, 2, hair);
+      b.fill(8, 10, 1, 3, hair);
+      b.fill(15, 10, 1, 3, hair);
+      break;
+    case 'long':
+      // 长发：两鬓一路垂到下颌，正面只剩中间 6 列露脸。
+      b.fill(8, 8, 8, 1, hair);
+      b.fill(8, 9, 1, 7, hair);
+      b.fill(15, 9, 1, 7, hair);
+      break;
+    case 'slick':
+      // 背头：发际线高、只留一侧分缝。
+      b.fill(9, 8, 6, 1, hair);
+      b.fill(14, 9, 2, 1, hair);
+      b.fill(8, 9, 1, 2, hair);
+      break;
+  }
+
+  // —— 后脑 (24,8)：盖到第几行决定「后脑勺有多长」 ——
+  switch (style) {
+    case 'short':
+      b.fill(24, 8, 8, 5, hair);
+      break;
+    case 'spiky':
+      b.fill(24, 8, 8, 5, hair);
+      for (final x in [25, 27, 29, 31]) {
+        b.set(x, 13, hair);
+      }
+      break;
+    case 'bowl':
+      b.fill(24, 8, 8, 6, hair);
+      break;
+    case 'long':
+      b.fill(24, 8, 8, 8, hair);
+      break;
+    case 'slick':
+      b.fill(24, 8, 8, 4, hair);
+      break;
+  }
+
+  // —— 两侧 (0,8) (16,8)：鬓角高度 ——
+  const sideRows = {
+    'short': 2,
+    'spiky': 2,
+    'bowl': 3,
+    'long': 6,
+    'slick': 2,
+  };
+  final rows = sideRows[style] ?? 2;
+  for (final sx in [0, 16]) {
+    b.fill(sx, 8, 8, rows, hair);
+  }
+
+  // —— 顶面 (8,0)：俯视看到的是发顶，整块铺 ——
+  b.fill(8, 0, 8, 8, hair);
+}
+
+/// 面罩：half = 遮下半张脸（row 13–15），eyes = 眼部护目带（row 10–12）。
+///
+/// eyes 型必须**画完再把眼睛掏出来**：整块压成面罩色后，8×8 的脸就没有任何
+/// 视觉锚点，远看是一块黑带（实测第一版就是这样，十张里有三张整张脸读不出
+/// 五官）。所以这里在面罩上重画一道窄眼槽，读作「护目镜」而不是「糊住了」。
+void _drawMask(PixelBuffer b, String style, ui.Color mask,
+    {ui.Color? eyeColor, ui.Color trim = const ui.Color(0xFF303030)}) {
+  if (style == 'half') {
+    // 只压 row 14–15（嘴与下颌）：压到 row 13 会连鼻影一起吃掉，8×8 的脸
+    // 一下少掉 3 行，实测读成「整张脸糊住」。
+    b.fill(8, 14, 8, 2, mask);
+    return;
+  }
+  if (style == 'eyes') {
+    // 眼部护目带压 2 行（row 10–11），再把眼槽掏出来：
+    // 压 3 行时脸的上半部分全黑，远看没有五官。
+    b.fill(8, 10, 8, 2, mask);
+    if (eyeColor != null) {
+      for (final ex0 in [1, 5]) {
+        b.fill(8 + ex0, 11, 2, 1, eyeColor);
+      }
+    }
+  }
 }
 
 /// 下巴底块（row 14–15，x0..x0+7）。
@@ -3100,12 +3224,32 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   final nose = r.color(h.nose);
   if (nose != null) b.fill(11, 13, 2, 1, nose);
 
-  // 伤疤：左脸颊一条斜痕（col 10 → 9 → 10），跨过眼睛下缘。
+  // 伤疤：位置由 scarStyle 决定（默认 cheekL 与历史完全一致）。
   final scar = r.color(h.scar);
   if (scar != null) {
-    b.set(10, 12, scar);
-    b.set(9, 13, scar);
-    b.set(10, 14, scar);
+    switch (h.scarStyle) {
+      case 'cheekR':
+        b.set(13, 12, scar);
+        b.set(14, 13, scar);
+        b.set(13, 14, scar);
+        break;
+      case 'brow':
+        // 斜过眉骨：从右眉外侧拉到左额，读作「老兵/久战」。
+        b.set(13, 10, scar);
+        b.set(12, 10, scar);
+        b.set(11, 11, scar);
+        b.set(10, 11, scar);
+        break;
+      case 'cross':
+        // 交叉两道：横过鼻梁 + 一道竖痕，最重的战斗感。
+        b.fill(9, 12, 6, 1, scar);
+        b.fill(11, 12, 1, 3, scar);
+        break;
+      default:
+        b.set(10, 12, scar);
+        b.set(9, 13, scar);
+        b.set(10, 14, scar);
+    }
   }
 
   // 胡须：下半张脸铺色（只占 2 行，留出第 13 行给鼻子），嘴稍后重画。

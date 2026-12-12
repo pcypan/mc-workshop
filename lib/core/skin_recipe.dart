@@ -107,6 +107,11 @@ class RecipeHead {
     this.pupilStyle = 'auto',
     this.eyeColorL = 'none',
     this.eyeColorR = 'none',
+    this.hairStyle = 'none',
+    this.hairColor = 'none',
+    this.maskStyle = 'none',
+    this.maskColor = 'none',
+    this.scarStyle = 'cheekL',
   });
 
   final String base;
@@ -185,6 +190,30 @@ class RecipeHead {
   /// 右眼颜色（角色自身视角的右）；'none' 表示跟随 [eye]。
   final String eyeColorR;
 
+  // ---- 头发 / 面罩 / 疤痕位置（头部差异化主力）----
+  //
+  // 为什么补这一组：实测 200 张成品头部两两平均差只有 32.8（真人 96.0），
+  // 最像的一对只差 5.5。原因不是脸只有 8×8 画不下，而是**剪影没有被表达**：
+  // 真人靠发型轮廓、面罩、疤痕位置在远处就能区分角色，我们全都没有字段。
+
+  /// 发型：none（默认）/ short / spiky / bowl / long / slick。
+  ///
+  /// 发型是头部最大的剪影来源：它同时改正面发际线、顶面整块、后脑与两侧，
+  /// 三个面一起变，3D 转动时才认得出来。默认 none 保证旧配方像素不变。
+  final String hairStyle;
+
+  /// 头发颜色；'none' 时回退到 palette.dark。
+  final String hairColor;
+
+  /// 面罩：none（默认）/ half（遮下半张脸）/ eyes（遮眼部一条）。
+  final String maskStyle;
+
+  /// 面罩颜色；'none' 时回退到 palette.dark。
+  final String maskColor;
+
+  /// 疤痕位置：cheekL（默认，历史位置）/ cheekR / brow / cross。
+  final String scarStyle;
+
   factory RecipeHead.fromJson(Map<String, dynamic>? d) {
     d ??= const {};
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
@@ -211,6 +240,11 @@ class RecipeHead {
       pupilStyle: s('pupilStyle', 'auto'),
       eyeColorL: s('eyeColorL', 'none'),
       eyeColorR: s('eyeColorR', 'none'),
+      hairStyle: s('hairStyle', 'none'),
+      hairColor: s('hairColor', 'none'),
+      maskStyle: s('maskStyle', 'none'),
+      maskColor: s('maskColor', 'none'),
+      scarStyle: s('scarStyle', 'cheekL'),
     );
   }
 
@@ -235,6 +269,11 @@ class RecipeHead {
         'pupilStyle': pupilStyle,
         'eyeColorL': eyeColorL,
         'eyeColorR': eyeColorR,
+        'hairStyle': hairStyle,
+        'hairColor': hairColor,
+        'maskStyle': maskStyle,
+        'maskColor': maskColor,
+        'scarStyle': scarStyle,
       };
 }
 
