@@ -108,7 +108,6 @@ class RecipeHead {
     this.eyeColorL = 'none',
     this.eyeColorR = 'none',
     this.hairStyle = 'none',
-    this.hairColor = 'none',
     this.hairHex = '',
     this.maskStyle = 'none',
     this.maskColor = 'none',
@@ -207,15 +206,11 @@ class RecipeHead {
   /// 三个面一起变，3D 转动时才认得出来。默认 none 保证旧配方像素不变。
   final String hairStyle;
 
-  /// 头发颜色；'none' 时回退到 palette.dark。
+  /// 发色的直接 hex 值（`#RRGGBB`）。空字符串 = 未指定，回退到 palette.dark。
   ///
-  /// 只允许填调色板槽位名，选择空间天然只有十来个——`accent` 常常是荧光黄绿，
-  /// `dark` 又和下颌同色，所以同时提供 [hairHex] 直接给色值。
-  final String hairColor;
-
-  /// 发色的直接 hex 值（`#RRGGBB`）；非空时优先级高于 [hairColor]。
-  ///
-  /// 空字符串 = 未指定，走槽位名回退，保证旧配方像素不变。
+  /// 2026-12-13 起 [hairColor]（填调色板槽位名那条路）已删除：真实 API 连跑
+  /// 三条全部只写 hairHex，200 条内置配方里零使用。槽位名那条路唯一的产物
+  /// 是 `accent`/`dark` 这类撞色，不如让模型直接给色值。
   final String hairHex;
 
   /// 面罩：none（默认）/ half（遮下半张脸）/ eyes（遮眼部一条）。
@@ -245,6 +240,10 @@ class RecipeHead {
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
         ? d[k] as String
         : def;
+    // 面罩色只在真有面罩时才有意义。实测模型会在 maskStyle="none" 时照样
+    // 写一个 maskHex（老是顺手把脸色填进去），下游没有任何一处会读它，
+    // 但它会一路写进配方 JSON 和诊断包。这里直接清空，像素完全不变。
+    final maskStyle0 = s('maskStyle', 'none');
     return RecipeHead(
       base: s('base', 'base'),
       crest: s('crest', 'none'),
@@ -267,11 +266,10 @@ class RecipeHead {
       eyeColorL: s('eyeColorL', 'none'),
       eyeColorR: s('eyeColorR', 'none'),
       hairStyle: s('hairStyle', 'none'),
-      hairColor: s('hairColor', 'none'),
       hairHex: s('hairHex', ''),
-      maskStyle: s('maskStyle', 'none'),
+      maskStyle: maskStyle0,
       maskColor: s('maskColor', 'none'),
-      maskHex: s('maskHex', ''),
+      maskHex: maskStyle0 == 'none' ? '' : s('maskHex', ''),
       scarStyle: s('scarStyle', 'cheekL'),
       browStyle: s('browStyle', 'straight'),
       noseStyle: s('noseStyle', 'line'),
@@ -301,7 +299,6 @@ class RecipeHead {
         'eyeColorL': eyeColorL,
         'eyeColorR': eyeColorR,
         'hairStyle': hairStyle,
-        'hairColor': hairColor,
         'hairHex': hairHex,
         'maskStyle': maskStyle,
         'maskColor': maskColor,

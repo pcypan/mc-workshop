@@ -303,10 +303,9 @@ def main():
             head.get('hairHex') or '').startswith('#')
         if not _keep_hair:
             head['hairStyle'] = _pick_weighted(name, 'hairstyle', HAIR)
-        # 发色给**具体 hex**（hairHex 优先于槽位名），按自然发色配额挑。
+        # 发色给**具体 hex**（hairHex 是唯一通道，hairColor 字段已删除）。
         # 同时避开「发色与肤色色相几乎重合」的那一档（金发配黄脸、红棕配
         # 红脸会糊成一片），最多换两次。
-        head['hairColor'] = 'hair'
         tone = _keep_hex and head['hairHex'] or _pick_weighted(
             name, 'hairtone', HAIR_TONES)
         for _ in range(2):

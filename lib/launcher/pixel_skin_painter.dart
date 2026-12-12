@@ -3067,9 +3067,10 @@ void _drawHead(
   // 头发画在最后：它要盖住顶面整块（俯视看到的是发顶），也会盖掉顶面的
   // 发冠条——发冠与发型在语义上互斥，谁在上面都不算错，但头发是剪影，
   // 优先级更高。
-  final hairColor0 = r.head.hairHex.isNotEmpty
-      ? r.color(r.head.hairHex)
-      : (r.color(r.head.hairColor) ?? r.color('dark'));
+  // hairColor（调色板槽位名那条路）已随字段一起删除：实测模型 3/3 只写
+  // hairHex，200 条内置配方零使用，剩下的只有「发色撞上 accent 荧光色」。
+  final hairColor0 =
+      r.head.hairHex.isNotEmpty ? r.color(r.head.hairHex) : r.color('dark');
   if (hairColor0 != null) {
     // 发色先跟**已画好的脸**拉开明度再落笔：2 阶色阶下深脸 + 深发会并成
     // 一整块暗面，远看没有五官（A/B 里第 2、7 行就是这样）。
