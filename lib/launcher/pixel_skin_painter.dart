@@ -840,13 +840,23 @@ void _limitColorsPerFace(PixelBuffer b, int limit, SkinRecipe r) {
 ///   颜色的色距，太近就跳过——这样 [limit] 个名额才花在真正不同的颜色上。
 void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
   // 统计整张皮肤的颜色频次（含叠加层，但排除 detailed 眼睛）。
+  //
+  // 脸部（8..15 × 8..15）**不参与**这里的统计：它只有 64 个像素，频次永远
+  // 排不进前 N 名，于是眉毛/瞳孔/疤痕这些 ±0.15 的微差会被并进某一个代表色，
+  // 整张脸糊成「一条浅色竖列 + 一枚十字」。脸单独走下面的局部限色。
   final exempt = _eyeExemptPixels(r, b);
+  final faceIdx = <int>{};
+  for (var y = 8; y < 16; y++) {
+    for (var x = 8; x < 16; x++) {
+      faceIdx.add(y * b.size + x);
+    }
+  }
   final counts = <int, int>{};
   final owned = <int>[];
   for (var y = 0; y < b.height; y++) {
     for (var x = 0; x < b.size; x++) {
       final idx = y * b.size + x;
-      if (exempt.contains(idx)) continue;
+      if (exempt.contains(idx) || faceIdx.contains(idx)) continue;
       final c = b.get(x, y);
       if (c == null) continue;
       final v = c.toARGB32();
@@ -856,7 +866,10 @@ void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
     }
   }
   // 色数没超就不动，避免无谓改写。
-  if (counts.length <= limit) return;
+  if (counts.length <= limit) {
+    _limitFace(b, faceIdx);
+    return;
+  }
 
   // —— 稳定排序：频次分档降序，同档按 ARGB 升序 ——
   //
@@ -949,6 +962,61 @@ void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
 
   // 逐像素吸附到最近的代表色。
   for (final idx in owned) {
+    final x = idx % b.size;
+    final y = idx ~/ b.size;
+    final cur = b.get(x, y);
+    if (cur == null) continue;
+    final cv = cur.toARGB32();
+    if (chosen.any((c) => c.toARGB32() == cv)) continue;
+    ui.Color? best;
+    var bestD = double.infinity;
+    for (final c in chosen) {
+      final d = _colorDistanceSq(c, cur);
+      if (d < bestD) {
+        bestD = d;
+        best = c;
+      }
+    }
+    if (best != null) b.set(x, y, best);
+  }
+
+  // 全局收敛之后再单独收脸：脸用自己的一套代表色，不复用机身色板。
+  _limitFace(b, faceIdx);
+}
+
+/// 脸部局部限色：脸只有 64 个像素，明度差 0.15 的眉毛/瞳孔/疤痕在全局限色
+/// 里活不下来。这里给脸单独一套代表色（上限 [kFacePaletteMax]），色距阈值
+/// 比全局细一档——脸内本来就该有更多层次，但仍然会收敛，不会退回几百色。
+const int kFacePaletteMax = 10;
+
+void _limitFace(PixelBuffer b, Set<int> faceIdx) {
+  final counts = <int, int>{};
+  for (final idx in faceIdx) {
+    final c = b.get(idx % b.size, idx ~/ b.size);
+    if (c == null) continue;
+    final v = c.toARGB32();
+    if (((v >> 24) & 0xFF) < 200) continue;
+    counts[v] = (counts[v] ?? 0) + 1;
+  }
+  if (counts.length <= kFacePaletteMax) return;
+
+  final reps = counts.entries.toList()
+    ..sort((a, b2) {
+      if (a.value != b2.value) return b2.value.compareTo(a.value);
+      return a.key.compareTo(b2.key);
+    });
+  // 脸部的色距阈值取全局的四分之一：脸内的层次是「结构」而不是「噪声」。
+  final minDist = _minColorDist / 4;
+  final chosen = <ui.Color>[];
+  for (final e in reps) {
+    if (chosen.length >= kFacePaletteMax) break;
+    final c = ui.Color(e.key);
+    if (chosen.any((k) => _colorDistanceSq(k, c) < minDist)) continue;
+    chosen.add(c);
+  }
+  if (chosen.isEmpty) return;
+
+  for (final idx in faceIdx) {
     final x = idx % b.size;
     final y = idx ~/ b.size;
     final cur = b.get(x, y);
@@ -2762,10 +2830,15 @@ void _drawHead(
   final headRamp = ShadeRamp(base);
 
   /// 填一块面：ramp 模式按面朝向导光，flat 模式沿用纯色。
+  ///
+  /// 头部的横向渐变**直接关掉**（0.08 → 0）：8 列宽的圆柱渐变在 2 阶色阶上
+  /// 只够跨一步，任何非零幅度都会让正中间一整列跳到上一阶，形成一条皮肤色
+  /// 竖线——远看像脸上画了一道鼻梁高光，把五官全压掉。脸只有 8×8，明暗
+  /// 交给五官自带的投影（眉毛/眼窝/嘴下）就够了。
   void faceFill(int x, int y, int w, int h, double facing) {
     if (rampMode) {
       fillShaded(b, x, y, w, h, headRamp, facing,
-          gradient: w >= 6, gradientAmount: 0.22);
+          gradient: false, gradientAmount: 0.0);
     } else {
       b.fill(x, y, w, h, base);
     }
@@ -3363,8 +3436,11 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
 
     final lashes = shade(eyeLum * 0.55);          // 上睫毛：明显压暗但不死黑
     final irisDark = shade(eyeLum * 0.78);        // 虹膜内圈：只深一点
-    final lidLight = PixelBuffer.lighten(eye, 0.45); // 眼睑高光
-    final glint = PixelBuffer.lighten(eye, 0.75);    // 反光点
+    // 眼睑高光 / 反光点**必须设上限**：`lighten(eye, 0.75)` 对 #1A0C06 这种
+    // 近黑眼色会一路推到接近白色的肉粉，四只眼 2×2 一亮，整张脸读出来
+    // 就是「一枚浅色十字」，眼睛反而消失。改成按目标明度算并夹住上沿。
+    final lidLight = shade((eyeLum + 0.20).clamp(0.0, 0.60));
+    final glint = shade((eyeLum + 0.32).clamp(0.0, 0.70));
     final lowerLid = shade(eyeLum * 0.86);        // 下眼睑：极轻
 
     // B 组：异色瞳。左眼（角色自身视角的左）在画布右侧，右眼在左侧——
@@ -3393,8 +3469,8 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
       }
       final lashesC = hetero ? shadeC(lum * 0.55) : lashes;
       final irisDarkC = hetero ? shadeC(lum * 0.78) : irisDark;
-      final lidLightC = hetero ? PixelBuffer.lighten(ec, 0.45) : lidLight;
-      final glintC = hetero ? PixelBuffer.lighten(ec, 0.75) : glint;
+      final lidLightC = hetero ? shadeC((lum + 0.20).clamp(0.0, 0.60)) : lidLight;
+      final glintC = hetero ? shadeC((lum + 0.32).clamp(0.0, 0.70)) : glint;
       final lowerLidC = hetero ? shadeC(lum * 0.86) : lowerLid;
 
       // 上睫毛线：整条 2px 宽，压住眼睛上沿

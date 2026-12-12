@@ -14,10 +14,37 @@ import json
 import hashlib
 import argparse
 
-HAIR = ['short', 'spiky', 'bowl', 'long', 'slick']
-EYE = ['oval', 'narrow', 'visor', 'detailed']
-EYE_SHAPE = ['auto', 'almond', 'round', 'sharp', 'half']
+HAIR = ['short', 'spiky', 'slick', 'short', 'spiky']
+# 说明：8×8 的脸只有 64 格，`bowl`（2 行刘海 + 两鬓）和 `long`（两鬓垂到下颌）
+# 会和面罩、眼睛抢同一块地方，实测出来只剩一条皮肤竖带、五官全黑。所以只
+# 用三种占位最少的发型；`bowl/long` 的绘制保留，等脸变大了再开。
+# 眼型按权重而不是轮转：只有 detailed 能吃到「瞳孔 × 眼部轮廓 × 异色瞳」
+# 那批组合，四档均分等于 3/4 的皮肤只有一种死板画法。
+EYE_WEIGHTED = [('detailed', 55), ('narrow', 18), ('oval', 17), ('visor', 10)]
+EYE_SHAPE = ['auto', 'almond', 'round', 'sharp', 'half', 'wide']
 SCAR = ['cheekL', 'cheekR', 'brow', 'cross']
+
+# 正常肤色档：亮 → 深，覆盖亚洲/白/棕/深棕四类。用于把「金属脸/蓝灰脸」
+# 的配额往人脸上挪一点——真人皮肤里绝大多数角色露出来的是正常肤色。
+FLESH = ['#F2C89E', '#E8BD93', '#D9A87C', '#C98F62', '#B87A52', '#8C5A3C']
+
+
+def pick(name, salt, table):
+    """按权重做确定性挑选：table = [(值, 权重), ...]。"""
+    total = sum(w for _, w in table)
+    v = h(name, salt, total)
+    for val, w in table:
+        if v < w:
+            return val
+        v -= w
+    return table[-1][0]
+
+
+def is_flesh(hexstr):
+    """判断一个颜色像不像正常皮肤：色相 15–45°、中等饱和、明度不极端。"""
+    hh, s, l = _to_hsl(_rgb(hexstr))
+    deg = hh * 360.0
+    return 12.0 <= deg <= 50.0 and 0.12 <= s <= 0.72 and 0.30 <= l <= 0.90
 
 
 def h(name, salt, mod):
@@ -108,6 +135,13 @@ def main():
         skin_hex = base if str(base).startswith('#') else pal.get(str(base))
         if not str(skin_hex or '').startswith('#'):
             skin_hex = pal.get('skin') or '#E8BD93'
+        # 正常肤色配额：70% 的「非肤色脸」（金属灰、护甲蓝）改成真人肤色，
+        # 剩下的保留原来的机械/异色设定。改的是 palette.skin 本身，
+        # 所以 head.base='skin' 就会跟着变。
+        if not is_flesh(skin_hex) and h(name, 'flesh', 10) < 7:
+            skin_hex = FLESH[h(name, 'fleshhex', len(FLESH))]
+            pal['skin'] = skin_hex
+            head['base'] = 'skin'
         # 发型按序号轮转保证「每批五种都出现」，具体哪张由名字哈希决定；
         # 前 5 张各一种，后 5 张再来一轮，避免 --n 10 时某型缺席。
         head['hairStyle'] = HAIR[i % len(HAIR)]
@@ -117,19 +151,21 @@ def main():
         head['hairHex'] = _away_from(
             pal.get('hair') or pal.get('trim') or '#5F5952', skin_hex, name,
             hue_deg=18 + h(name, 'hairhue', 3) * 8, gap=0.22)
-        # 面罩只给 20%：全给等于全员蒙脸，脸的特征就白做了
+        # 面罩只给 20%：全给等于全员蒙脸，脸的特征就白做了。
+        # 有面罩时发型退到 `slick`（只占最上一行），否则两层深色叠起来脸就没了。
         if h(name, 'mask', 10) < 2:
             head['maskStyle'] = 'half' if h(name, 'maskk', 2) == 0 else 'eyes'
             head['maskColor'] = 'trim'
             head['maskHex'] = _away_from(
                 pal.get('trim') or '#1A1A1E', skin_hex, name,
                 hue_deg=20 + h(name, 'maskhue', 2) * 10, gap=0.30)
-        # 疤痕：给 60%，位置按哈希铺开
-        if h(name, 'scar', 10) < 6:
-            head.setdefault('scar', 'accent')
-            head['scarStyle'] = SCAR[h(name, 'scarpos', len(SCAR))]
-        # 眼型/眼形按哈希铺开（保持原有眼型也要有变化）
-        head['eyeStyle'] = EYE[h(name, 'eye', len(EYE))]
+            head['hairStyle'] = 'slick'
+        # 疤痕：**这版先不下发**。
+        # 8×8 的脸里做不出「疤」，只做出一枚比脸更亮的十字徽章（实测三处
+        # 位置都读成贴纸），反而盖掉眼睛。字段与绘制保留，等脸做大了再开。
+        head['scar'] = 'none'
+        # 眼型：权重倾斜到 detailed（只有它能吃满瞳孔 × 轮廓 × 异色瞳）
+        head['eyeStyle'] = pick(name, 'eye', EYE_WEIGHTED)
         head['eyeShape'] = EYE_SHAPE[h(name, 'shape', len(EYE_SHAPE))]
 
     json.dump(data, io.open(args.out, 'w', encoding='utf-8'),
