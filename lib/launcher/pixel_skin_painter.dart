@@ -121,7 +121,9 @@ class PixelBuffer {
 /// 两条路径共用 UV 布局与零件逻辑，只换「怎么填一块面」这一个环节。
 Future<Uint8List> paintPixelSkin(SkinRecipe r,
     {double bakeStrength = kSkinBakeStrength,
-    double bakeAo = kSkinBakeAo}) async {
+    double bakeAo = kSkinBakeAo,
+    int bakeMinFaceWidth = kSkinBakeMinFaceWidth,
+    int limbRampCap = kSkinLimbRampCap}) async {
   final b = PixelBuffer();
   final base = r.color(r.head.base) ?? const ui.Color(0xFFC8CCD4);
   final dark = r.color('dark') ?? const ui.Color(0xFF969CA6);
@@ -142,13 +144,16 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
   _drawBody(b, r, bodyBase, dark, light);
   _drawArms(b, r, armsBase, dark, light);
   _drawLegs(b, r, legsBase, dark, light);
-  _drawOuter(b, r);
+  _drawOuter(b, r, limbRampCap: limbRampCap);
 
   // 色阶模式下，在零件都画完之后统一加一层细节（噪声 + 材质交界描边）。
   // 放在最后是因为它要读回已画好的像素：纹样、徽记、眼睛这些细节
   // 不该被噪声打散，也不该被描边盖住。
   if (rampMode) {
-    _finishRampDetail(b, r, bakeStrength: bakeStrength, bakeAo: bakeAo);
+    _finishRampDetail(b, r,
+        bakeStrength: bakeStrength,
+        bakeAo: bakeAo,
+        bakeMinFaceWidth: bakeMinFaceWidth);
   }
 
   return b.toPng();
@@ -454,7 +459,8 @@ void _shadowLowerEdge(
 /// 而不是无脑给所有边缘描黑——像素皮肤里大面积黑边会让整体发脏。
 void _finishRampDetail(PixelBuffer b, SkinRecipe r,
     {double bakeStrength = kSkinBakeStrength,
-    double bakeAo = kSkinBakeAo}) {
+    double bakeAo = kSkinBakeAo,
+    int bakeMinFaceWidth = kSkinBakeMinFaceWidth}) {
   final amount = r.noise;
 
   // —— 噪声 ——
@@ -545,7 +551,8 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
   // 必须排在限色之前：限色会把一个面收敛到少量代表色，先烘焙出来的
   // 过渡阶梯会被当成「多余的颜色」压掉，等于白烘。排在眼睛重画之后，
   // 是为了让眼睛那四档明暗先落位、不被整体梯度改写。
-  _bakeDirectionalLight(b, strength: bakeStrength, ao: bakeAo);
+  _bakeDirectionalLight(b,
+      strength: bakeStrength, ao: bakeAo, minFaceWidth: bakeMinFaceWidth);
 
   // 面内限色必须放在最后一步。
   //
@@ -567,6 +574,23 @@ const double kSkinBakeStrength = 0.16;
 /// 接缝 AO 的默认强度（每个面最下 1 行再压暗的比例）。0 = 关闭。
 const double kSkinBakeAo = 0.0;
 
+/// 四肢外层色阶上限（臂/腿只有 4 像素宽，塞不下 5 阶）。
+///
+/// 由来（100 张 replacement 实测，见 `tools/edge_density_layers.py`）：
+/// 内层边缘密度 0.917、真人 0.642，我们高出 43%，而整图色数只有 23（真人 57）
+/// —— 不是颜色太多，是**颜色的空间分布太碎**。把 `rampSteps` 从 5 降到 1
+/// 只测外层时，边缘密度从 0.895 掉到 0.816，是单项里最大的杠杆；但 8×12 的
+/// 躯干正背面确实需要 3~4 阶才撑得起体积，所以不做全局降阶，只砍 4px 宽
+/// 的四肢：4 列上排 5 阶，等于每一列换一档色，横向每步都是边。
+const int kSkinLimbRampCap = 2;
+
+/// 方向光烘焙的最小面宽：短边小于它的面跳过。
+///
+/// 4px 宽的面（臂/腿的正面与四个侧面）纵向插值本身没问题，但配合 2 阶色阶
+/// 之后每一行都落在不同档位上，等于把「3 条横边」变成「11 条横边」。实测
+/// 烘焙对内层密度的贡献是 0.855 → 0.917（+0.062），跳窄面就是砍掉这块。
+const int kSkinBakeMinFaceWidth = 5;
+
 /// 固定方向光烘焙：在**每个面内部**加一道「顶亮 → 底暗」的明度梯度，
 /// 并在面的下缘压一行接缝 AO。
 ///
@@ -585,11 +609,15 @@ const double kSkinBakeAo = 0.0;
 /// AO 只做在最下 1 行、且只压 4%~7%：64×64 上一个像素就是 1/16 格，
 /// 四边全描会变成黑框，接缝也会发脏。这里只表达「上方有东西遮住」。
 void _bakeDirectionalLight(PixelBuffer b,
-    {double strength = kSkinBakeStrength, double ao = kSkinBakeAo}) {
+    {double strength = kSkinBakeStrength,
+    double ao = kSkinBakeAo,
+    int minFaceWidth = kSkinBakeMinFaceWidth}) {
   if (strength <= 0 && ao <= 0) return;
   final topGain = strength * 0.55;
   for (final rect in _allFaceRects()) {
     final x = rect[0], y = rect[1], w = rect[2], h = rect[3];
+    // 太窄的面跳过：4 列宽上做逐行插值，只会把色阶切得更碎。
+    if (w < minFaceWidth || h < minFaceWidth) continue;
     for (var col = 0; col < w; col++) {
       // 逐列找已画区间：外层镂空、开襟都会让同一面里出现空列。
       var top = -1;
@@ -1795,7 +1823,8 @@ ui.Color _deriveAutoGarment(ui.Color inner) {
 }
 
 /// 画外层配件。没有配件时一个像素都不写，外层保持全透明（露出内层）。
-void _drawOuter(PixelBuffer b, SkinRecipe r) {
+void _drawOuter(PixelBuffer b, SkinRecipe r,
+    {int limbRampCap = kSkinLimbRampCap}) {
   final o = r.outer;
   // 外层衣物同样要跟着配方的着色模式走：ramp 配方下用色阶，
   // 否则外层会以纯色盖住内层，整块正面变成死平板。
@@ -2038,6 +2067,8 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
   final sleeves = o.sleeves == 'auto'
       ? (sleevesInner == null ? null : _deriveAutoGarment(sleevesInner))
       : r.color(o.sleeves);
+  // 四肢只有 4 列宽，色阶要封顶（见 kSkinLimbRampCap 的注释）。
+  final limbSteps = o.rampSteps > limbRampCap ? limbRampCap : o.rampSteps;
   if (sleeves != null && o.sleeves != 'none') {
     for (final key in ['rightArm', 'leftArm']) {
       _fillGarment(b, key, sleeves,
@@ -2046,7 +2077,7 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
           style: limbStyle(armWanted),
           hemCut: o.hemCut,
           trimOutline: o.trimOutline,
-          rampSteps: o.rampSteps,
+          rampSteps: limbSteps,
           recess: o.recess,
           edgeLight: o.edgeLight,
           hollowNarrow: armHollow);
@@ -2064,7 +2095,7 @@ void _drawOuter(PixelBuffer b, SkinRecipe r) {
           style: limbStyle(legWanted),
           hemCut: o.hemCut,
           trimOutline: o.trimOutline,
-          rampSteps: o.rampSteps,
+          rampSteps: limbSteps,
           recess: o.recess,
           edgeLight: o.edgeLight,
           hollowNarrow: legHollow);

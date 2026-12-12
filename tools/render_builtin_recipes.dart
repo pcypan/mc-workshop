@@ -66,6 +66,11 @@ void main() {
         ? recipes.sublist(0, limit)
         : recipes;
 
+    // 四肢色阶上限与烘焙最小面宽，同样可由外部注入（扫参用）。
+    final limbCap = int.tryParse(
+        Platform.environment['SKIN_LIMB_RAMP_CAP'] ?? '');
+    final bakeMinW =
+        int.tryParse(Platform.environment['SKIN_BAKE_MIN_W'] ?? '');
     var painted = 0;
     var capes = 0;
     for (final item in batch) {
@@ -77,6 +82,8 @@ void main() {
         recipe,
         bakeStrength: bakeS ?? kSkinBakeStrength,
         bakeAo: bakeAo ?? kSkinBakeAo,
+        limbRampCap: limbCap ?? kSkinLimbRampCap,
+        bakeMinFaceWidth: bakeMinW ?? kSkinBakeMinFaceWidth,
       ));
       painted++;
 

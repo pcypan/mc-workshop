@@ -1,0 +1,86 @@
+// 面宽分档的行为守卫（四肢色阶上限 / 窄面跳过烘焙）。
+//
+// 为什么单独一个文件：这两项和烘焙强度是同一批「密度下调」动作，但改动点
+// 在 `_drawOuter` 与 `_bakeDirectionalLight` 两处，和 `skin_bake_test.dart`
+// 的常量标定不是一类断言。这里只钉性质，不做像素快照。
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/skin_recipe.dart';
+import 'package:mc_localizer_flutter/launcher/pixel_skin_painter.dart';
+
+/// 取某个 UV 矩形里不透明像素的颜色集合大小。
+Future<int> colorsIn(Uint8List png, int rx, int ry, int rw, int rh) async {
+  final codec = await ui.instantiateImageCodec(png);
+  final frame = await codec.getNextFrame();
+  final data =
+      await frame.image.toByteData(format: ui.ImageByteFormat.rawRgba);
+  final px = data!.buffer.asUint8List();
+  final w = frame.image.width;
+  final colors = <int>{};
+  for (var y = ry; y < ry + rh; y++) {
+    for (var x = rx; x < rx + rw; x++) {
+      final o = (y * w + x) * 4;
+      if (px[o + 3] == 0) continue;
+      colors.add((px[o] << 16) | (px[o + 1] << 8) | px[o + 2]);
+    }
+  }
+  return colors.length;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('四肢色阶上限与烘焙最小面宽落在标定区间', () {
+    // 4 列宽的面塞 5 阶等于每列换一档色，实测是外层密度最大单一来源
+    // （合起来 0.890 → 0.860）；但不能低于 2，否则四肢塌成纯平面。
+    expect(kSkinLimbRampCap, inInclusiveRange(2, 3));
+    // 5 表示「短边 < 5 的面跳过烘焙」，正好是 4px 的臂/腿；
+    // 调到 8 会把躯干顶面一起跳过，调回 1 等于不分档。
+    expect(kSkinBakeMinFaceWidth, inInclusiveRange(5, 6));
+  });
+
+  test('四肢封顶后臂部色数减少，躯干不受影响', () async {
+    final raw = jsonDecode(
+        File('tools/replacement_recipes.json').readAsStringSync()) as List;
+    // 找一件袖子与裤子都实心、色阶写得高的，才能看出封顶效果。
+    final recipe = parseRecipeResponse(
+        jsonEncode((raw.first as Map)['recipe'] as Map));
+
+    final capped = await paintPixelSkin(recipe, limbRampCap: 2);
+    final open = await paintPixelSkin(recipe, limbRampCap: 5);
+
+    // 右臂外层正面 UV (20,36,4,12)：封顶后不该比放开时更花。
+    final c1 = await colorsIn(capped, 44, 36, 4, 12);
+    final c2 = await colorsIn(open, 44, 36, 4, 12);
+    expect(c1, lessThanOrEqualTo(c2), reason: '臂部封顶没有生效');
+
+    // 躯干外层正面 UV (20,32,8,12) 不受 limbRampCap 影响。
+    final b1 = await colorsIn(capped, 20, 36, 8, 12);
+    final b2 = await colorsIn(open, 20, 36, 8, 12);
+    expect(b1, b2, reason: '躯干不该跟着四肢一起降阶');
+  });
+
+  test('窄面跳过烘焙只影响 4px 面', () async {
+    final raw = jsonDecode(
+        File('tools/replacement_recipes.json').readAsStringSync()) as List;
+    final recipe = parseRecipeResponse(
+        jsonEncode((raw.first as Map)['recipe'] as Map));
+
+    // minFaceWidth=1 等于不分档（老行为）。
+    final off = await paintPixelSkin(recipe, bakeMinFaceWidth: 1);
+    final on = await paintPixelSkin(recipe, bakeMinFaceWidth: 5);
+
+    final armOff = await colorsIn(off, 44, 36, 4, 12);
+    final armOn = await colorsIn(on, 44, 36, 4, 12);
+    final bodyOff = await colorsIn(off, 20, 36, 8, 12);
+    final bodyOn = await colorsIn(on, 20, 36, 8, 12);
+
+    expect(armOn, lessThanOrEqualTo(armOff), reason: '窄面仍在烘焙');
+    expect(bodyOn, bodyOff, reason: '8px 面不该被跳过');
+  });
+}
+
