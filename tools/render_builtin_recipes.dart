@@ -74,6 +74,10 @@ void main() {
     // 内层色阶阶数注入：只用于拆解内层密度归因，默认不动。
     setInnerRampStepsOverride(
         int.tryParse(Platform.environment['SKIN_INNER_RAMP_STEPS'] ?? ''));
+    // 内层分列明暗偏移缩放：只用于拆解结构底线，默认 null 表示不干预。
+    final sideBias =
+        double.tryParse(Platform.environment['SKIN_INNER_SIDE_BIAS'] ?? '');
+    if (sideBias != null) setInnerSideBias(sideBias);
     var painted = 0;
     var capes = 0;
     for (final item in batch) {

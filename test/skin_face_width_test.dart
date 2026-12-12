@@ -99,5 +99,22 @@ void main() {
     expect(c1, lessThan(c5), reason: '注入口没接上，1 阶与 5 阶应当不同');
     expect(c1, greaterThan(0));
   });
+
+  test('内层分列偏移缩放到 0 会让躯干正面变平', () async {
+    final raw = jsonDecode(
+        File('tools/replacement_recipes.json').readAsStringSync()) as List;
+    final recipe = parseRecipeResponse(
+        jsonEncode((raw.first as Map)['recipe'] as Map));
+
+    // 内层躯干正面 UV (20,20,8,12)。
+    final full = await paintPixelSkin(recipe);
+    setInnerSideBias(0.0);
+    final flat = await paintPixelSkin(recipe);
+    setInnerSideBias(1.0);
+
+    final cFull = await colorsIn(full, 20, 20, 8, 12);
+    final cFlat = await colorsIn(flat, 20, 20, 8, 12);
+    expect(cFlat, lessThanOrEqualTo(cFull), reason: '缩放为 0 时不该更花');
+  });
 }
 

@@ -1707,6 +1707,22 @@ int? _innerRampStepsOverride;
 /// 设置内层色阶阶数注入（仅测试工具使用，生产不要调用）。
 void setInnerRampStepsOverride(int? steps) => _innerRampStepsOverride = steps;
 
+/// 内层「分列明暗偏移」的缩放（仅量化工具使用，生产恒为 1.0）。
+///
+/// 内层躯干正面是按列分区的圆柱受光：最外两列压 0.18、次外两列压 0.06/0.10，
+/// 于是 8 列里有 4 列和前后的明度不同 —— 每个面内部自己就带 3~4 条竖边。
+/// 这是"立体感"的来源，也是内层边缘密度结构底线的最大嫌疑。
+///
+/// 缩放到 0 就是"平面色块"（真人的常见做法），放大到 1 是现状。
+/// 只用来量化这一项占多少，不参与生产。
+double _innerSideBias = 1.0;
+
+/// 设置内层分列明暗偏移的缩放（仅测试工具使用，生产不要调用）。
+void setInnerSideBias(double s) => _innerSideBias = s;
+
+/// 把内层分列偏移按当前缩放写回（0 = 平面，1 = 现状）。
+double _bias(double v) => v * _innerSideBias;
+
 /// 按阶数展开一组系数，语义与 [_garmentRamp] 的分档表一致。
 List<double> _innerLevelsFor(int steps) => switch (steps) {
       1 => const [1.00],
@@ -3111,20 +3127,20 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
           final l = baseLight * centerBias + vBias;
           if (cx == 0 || cx == 7) {
             // 侧条：压暗一阶，形成明显轮廓。
-            b.set(x + col, y + row, bodyRamp.forLight(l - 0.18));
+            b.set(x + col, y + row, bodyRamp.forLight(l - _bias(0.18)));
           } else if (cx == 1 || cx == 6) {
             // 次外侧：上半身可填 inner，否则压暗。
             if (inner != null && row < 5) {
-              b.set(x + col, y + row, _innerSkinRamp(inner, r.outer.rampSteps).forLight(l - 0.06));
+              b.set(x + col, y + row, _innerSkinRamp(inner, r.outer.rampSteps).forLight(l - _bias(0.06)));
             } else {
-              b.set(x + col, y + row, bodyRamp.forLight(l - 0.10));
+              b.set(x + col, y + row, bodyRamp.forLight(l - _bias(0.10)));
             }
           } else {
             // 中央区：上半身主色、下半身 lower 色，各自按明度取阶。
             if (row < 8) {
               b.set(x + col, y + row, bodyRamp.forLight(l));
             } else {
-              b.set(x + col, y + row, _innerSkinRamp(lower, r.outer.rampSteps).forLight(l - 0.04));
+              b.set(x + col, y + row, _innerSkinRamp(lower, r.outer.rampSteps).forLight(l - _bias(0.04)));
             }
           }
         }
@@ -3160,7 +3176,7 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
           for (var col = 0; col < 8; col++) {
             final cx = mirror ? 7 - col : col;
             // 胸板本身是独立材质，给它自己的色阶；两端留侧条压暗。
-            final lv = (cx == 0 || cx == 7) ? l - 0.25 : l + 0.04;
+            final lv = (cx == 0 || cx == 7) ? l - _bias(0.25) : l + _bias(0.04);
             b.set(x + col, y + row, cRamp.forLight(lv));
           }
         }
