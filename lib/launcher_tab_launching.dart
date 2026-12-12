@@ -88,12 +88,22 @@ extension _LauncherLaunching on LauncherTabState {
     // forwardPort 非空 = 第 2 级；空则第 3 级。用户在联机页强制 ET 映射但
     // 添加失败时联机页会回退（不传 forwardPort），这里自动落到内置代理。
     final viaEasyTier = forwardPort != null;
+    // 组播出卡：优先钉在「像真实局域网」的那张卡上（物理网卡）。
+    // 不钉的话系统可能挑 169.254 自动私有地址或 EasyTier 虚拟网卡，
+    // 广播出了那张卡，MC 所在的物理网卡收不到 —— 表现就是「进了房间但
+    // 多人列表没有世界」，而手动输入 IP 却能进（那条路不依赖广播）。
+    final lanIface = pickLanInterfaceIpv4(
+      (await NetworkInterface.list(type: InternetAddressType.IPv4))
+          .expand((ni) => ni.addresses)
+          .map((a) => a.address),
+    );
     final announcer = LanWorldAnnouncer(
       motd: 'MC汉化启动器 · 房主世界',
       targetHost: parsed.host,
       targetPort: parsed.port,
       useBuiltInProxy: !viaEasyTier,
       externalPort: forwardPort,
+      multicastInterface: lanIface,
       onStop: viaEasyTier ? () => portForward!.remove(forwardPort) : null,
       // 房客在列表里点了世界但代理连不上房主时，MC 只会显示「连接失败」。
       // 把真实 socket 错误转到运行日志，用户才知道该让房主重开局域网还是换端口。
@@ -109,6 +119,7 @@ extension _LauncherLaunching on LauncherTabState {
             ? 'LAN 广播已启用：EasyTier 映射本机 $localPort → 房主 $address'
             : 'LAN 广播代理已启动：本机 $localPort → 房主 $address',
       );
+      if (lanIface != null) widget.onLog('广播出口网卡：$lanIface');
       widget.onLog('多人列表点「MC汉化启动器 · 房主世界」加入');
     } catch (e) {
       widget.onWarn('LAN 广播代理启动失败：$e');

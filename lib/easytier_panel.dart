@@ -15,7 +15,8 @@ import 'package:flutter/services.dart';
 
 import 'core/easytier_port_forward.dart';
 import 'core/easytier_service.dart';
-import 'core/lan_announcer.dart' show parseHostPort, sniffLocalLanPort;
+import 'core/lan_announcer.dart'
+    show parseHostPort, sniffLocalLanPort, pickLanInterfaceIpv4;
 import 'core/lan_direct_access.dart';
 import 'core/lan_session_notice.dart';
 import 'core/scaffolding.dart';
@@ -655,6 +656,24 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     return '$name-$user';
   }
 
+  /// 物理网卡 IP（缓存）。EasyTier 起来后本机会多出 10.126.126.x 虚拟网卡，
+  /// 这里要的始终是「MC 客户端监听的那张卡」。
+  String? _lanIfaceCached;
+  Future<String?> _lanIface() async {
+    final hit = _lanIfaceCached;
+    if (hit != null) return hit;
+    try {
+      final list = await NetworkInterface.list(type: InternetAddressType.IPv4);
+      final ip = pickLanInterfaceIpv4(
+        list.expand((ni) => ni.addresses).map((a) => a.address),
+      );
+      _lanIfaceCached = ip;
+      return ip;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 房主侧：周期嗅本机 LAN 广播，把 MC 的真实端口同步给联机中心。
   ///
   /// 原版「对局域网开放」的端口每次随机（常见 5xxxx），房主手抄到联机页很容易
@@ -664,7 +683,13 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     _portSniff?.cancel();
     Future<void> tick() async {
       if (!mounted || !_isHost || _server == null) return;
-      final port = await sniffLocalLanPort(timeout: const Duration(seconds: 2));
+      // 钉在物理网卡上嗅：EasyTier 起来后 10.126.126.x 也是「本机地址」，
+      // 0.0.0.0 监听会把虚拟网卡上的一包也当成本机广播，导致端口来回跳。
+      final iface = await _lanIface();
+      final port = await sniffLocalLanPort(
+        timeout: const Duration(seconds: 2),
+        interfaceIp: iface,
+      );
       if (!mounted || port == null) return;
       final current = _server?.gamePort;
       if (current == port) return;
@@ -860,6 +885,43 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
         }
       }
       joinLan(address, forwardPort: forwardPort);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 一键直连：拿到房主虚拟 IP:端口，直接以「直接连接」方式进游戏。
+  ///
+  /// 与 [_joinGame] 的区别：这里**不伪造 LAN 广播**，也不依赖多人列表 ——
+  /// 地址直接注入启动参数。适用场景是「联机房间里能建/进房，但多人列表里
+  /// 看不到局域网世界」；用户实测手动输入 IP:端口一定能进，这条路就是它的
+  /// 一键版，省掉抄地址的步骤。
+  ///
+  /// 只对房客有意义：房主连自己是 127.0.0.1 之外的虚拟 IP，也能进，
+  /// 但没有任何必要（列表里本来就能看到）。
+  Future<void> _joinDirect() async {
+    final address = _directAddress;
+    if (address == null || _busy) return;
+    LanSessionNotice.instance.clear();
+    setState(() => _busy = true);
+    try {
+      // 端口以联机中心上报为准（房主每次「对局域网开放」端口都会变）。
+      final center = _scaffoldingCenter;
+      var target = address;
+      if (center != null && !_isHost) {
+        try {
+          final reported =
+              await ScaffoldingClient(center.ipv4, center.port).serverPort();
+          final parsed = parseHostPort(address);
+          if (reported > 0 && parsed != null) {
+            target = '${parsed.host}:$reported';
+          }
+        } catch (_) {
+          // 中心查不到端口就沿用当前地址，别让直连因为查询失败而不可用。
+        }
+      }
+      widget.onLog('直连加入房主世界：$target（跳过局域网列表）');
+      widget.onJoin(target);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -1262,6 +1324,29 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
                           label: '复制直连地址',
                           icon: Icons.content_copy,
                           onTap: () => _copy(_directAddress!, '直连地址'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 5),
+                    // 局域网世界收不到时的出口。跨机联机里「广播没到」是常态
+                    // （FancyMenu 接管列表、虚拟网卡抢了组播出口等），而直连
+                    // 走的是同一条虚拟网络、不受发现协议影响 —— 用户实测手动
+                    // 填 IP:端口一定能进。所以这里给一个一键直连，别让人抄地址。
+                    Row(
+                      children: [
+                        smallBtn(
+                          context,
+                          label: '直连加入（不走列表）',
+                          icon: Icons.login,
+                          primary: true,
+                          onTap: _busy ? null : _joinDirect,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '多人列表看不到世界时用这个',
+                            style: TextStyle(fontSize: 10.5, color: c.muted),
+                          ),
                         ),
                       ],
                     ),

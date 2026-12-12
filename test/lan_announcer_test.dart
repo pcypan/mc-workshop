@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -65,6 +66,22 @@ void main() {
       for (final s in ['', '[MOTD]x[/MOTD]', '[AD]123[/AD]', '[MOTD]x[/MOTD][AD]0[/AD]']) {
         expect(parseLanAnnouncement(s), isNull, reason: s);
       }
+    });
+
+    test('encode/decode 走 UTF-8，中文 MOTD 不出现乱码', () {
+      // 历史缺陷：用 String.fromCharCodes(bytes) 解码会把 UTF-8 字节当码点，
+      // 中文 MOTD 解出来是「æ¢éä¸ç」这种 mojibake。
+      final bytes = encodeLanAnnouncement('MC汉化启动器 · 房主世界', 56169);
+      final p = decodeLanAnnouncement(bytes);
+      expect(p?.motd, 'MC汉化启动器 · 房主世界');
+      expect(p?.port, 56169);
+      expect(p!.motd.contains('æ'), isFalse);
+    });
+
+    test('非法字节序列不抛异常（按替换字符处理）', () {
+      final bad = <int>[...utf8.encode('[MOTD]'), 0xff, 0xfe, ...utf8.encode('[/MOTD][AD]25565[/AD]')];
+      final p = decodeLanAnnouncement(bad);
+      expect(p?.port, 25565);
     });
 
     test('build 与 parse 往返一致（含中文 MOTD）', () {

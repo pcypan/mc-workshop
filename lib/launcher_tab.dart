@@ -30,7 +30,11 @@ import 'core/java_root.dart'
         writeJavaRootHint;
 import 'core/easytier_port_forward.dart';
 import 'core/lan_announcer.dart'
-    show LanWorldAnnouncer, parseHostPort, detectReachableLanBroadcast;
+    show
+        LanWorldAnnouncer,
+        parseHostPort,
+        detectReachableLanBroadcast,
+        pickLanInterfaceIpv4;
 import 'core/lan_session_notice.dart';
 import 'core/game_instance_pack.dart'
     show
