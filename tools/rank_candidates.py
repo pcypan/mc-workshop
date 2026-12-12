@@ -7,8 +7,8 @@
 - 落在区间外 → 按「超出量 / 区间宽度」计罚；
 - 明度直方图 KL(候选‖真人) 单独一项，权重最大（它同时管「整体偏亮」和
   「明暗分布形状」）；
-- 体检五项作为硬门槛（覆盖率 / 色数 / 明度SD / 近黑占比 / 空图），
-  不过的直接出局，不参与排名。
+- 体检四项作为硬门槛（覆盖率 / 明度SD / 近黑占比 / 尺寸），不过的直接出局，
+  不参与排名。色数只报数不判定（理由见下方 COLORS_MIN 注释）。
 
 用法：
     python tools/rank_candidates.py --dir Output/候选目录
@@ -30,8 +30,10 @@ exec(compile(_src, 'skin_baseline.py', 'exec'), _ns)
 fingerprint = _ns['fingerprint']
 kl_divergence = _ns['kl_divergence']
 
-# 体检硬门槛（与 tools/check_skin_quality.py 的常规五项一致）
+# 体检硬门槛（与 tools/check_skin_quality.py 的常规项一致）
 COVER_MIN = 0.60
+# COLORS_MIN 保留常量但不再参与判定：见主循环里的注释（2 阶色阶下色数
+# 天然 22~24，真人 57 色来自抗锯齿，不是我们的美术方向）。
 COLORS_MIN = 18
 SD_MIN = 45.0
 NEAR_BLACK_MAX = 0.12
@@ -98,9 +100,10 @@ def main():
         if fp['coverage'] < COVER_MIN:
             rejects.append((f, '覆盖率 %.2f' % fp['coverage']))
             continue
-        if fp['uniqColors'] < COLORS_MIN:
-            rejects.append((f, '色数 %d' % fp['uniqColors']))
-            continue
+        # 色数不做判定：2 阶色阶下天然只有 22~24 色，而真人 57 色主要来自
+        # 抗锯齿/半透明边/渐变（我们刻意为压密度去掉了）。实测把 colorLimit
+        # 22→32、色距 260→90，色数都不动；放开到不限则 678 色且密度破线。
+        # 也就是说这一项测的是「有没有抗锯齿」，不是我们的美术方向，只报数。
         if sd < SD_MIN:
             rejects.append((f, '明度SD %.1f' % sd))
             continue

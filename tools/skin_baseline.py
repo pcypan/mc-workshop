@@ -464,6 +464,9 @@ def report(result, ref_name):
                          (label, '✓' if inside else '✗', v, lo, hi))
         print('%-14s %8.4f  %s' % (name, kl, '  '.join(marks)))
     print('（✓ = 落在真人 25%~75% 分位区间内）')
+    print('（色数不参与判定：2 阶色阶下天然只有 22~24 色，真人 57 色主要来自'
+          '抗锯齿/半透明边/渐变，不是我们的美术方向；要看得数用 --out 里的 '
+          'uniqColors_median）')
 
 
 if __name__ == '__main__':
