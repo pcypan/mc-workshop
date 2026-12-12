@@ -44,7 +44,11 @@ JAW_WEIGHTED = [('plain', 45), ('round', 30), ('jawline', 15), ('chin', 10)]
 
 # 正常肤色档：亮 → 深，覆盖亚洲/白/棕/深棕四类。用于把「金属脸/蓝灰脸」
 # 的配额往人脸上挪一点——真人皮肤里绝大多数角色露出来的是正常肤色。
-FLESH = ['#F2C89E', '#E8BD93', '#D9A87C', '#C98F62', '#B87A52', '#8C5A3C']
+# 肤色档与占比：来自 tools/skin_tone_from_namemc.py 在 35 张「确实像皮肤」的
+# 真人脸上下半脸众数的聚类（灰调簇已剔除，那是灰衣/护甲误判）。
+# 原六档是拍的、且全是橙棕，缺「浅粉白」这一档——真人里它占 11%。
+FLESH = [('#F2D6CA', 16), ('#DDA883', 29), ('#C2967B', 38),
+         ('#6C5342', 9), ('#8C5A3C', 4), ('#803517', 4)]
 
 # 发色档（色值, 权重/百分比）。真人皮肤的发色分布极偏：黑+深棕过半，
 # 金/红/银是少数，蓝紫这种异色个位数。
@@ -228,7 +232,7 @@ def main():
         # 剩下的保留原来的机械/异色设定。改的是 palette.skin 本身，
         # 所以 head.base='skin' 就会跟着变。
         if not is_flesh(skin_hex) and h(name, 'flesh', 10) < 7:
-            skin_hex = FLESH[h(name, 'fleshhex', len(FLESH))]
+            skin_hex = _pick_weighted(name, 'fleshhex', FLESH)
             pal['skin'] = skin_hex
             head['base'] = 'skin'
         # 发型按「真人皮肤聚出来的簇占比」加权挑（见 HAIR 注释）。
@@ -248,6 +252,11 @@ def main():
                 break
             tone = _pick_weighted(name, 'hairtone2', HAIR_TONES)
         head['hairHex'] = tone
+        # 浅肤色 + 亮发色 = 整头一片白，脸没有轮廓（实测第 1、9 张：白肤配
+        # 银白/亚麻发，脸和头发并成一块）。浅肤（明度 > 0.80）时把发色限到
+        # 深色四档（黑/深棕/棕/栗），保证脸上有一条明确的发际线。
+        if _lum(_rgb(skin_hex)) > 0.80 and _lum(_rgb(tone)) > 0.55:
+            head['hairHex'] = HAIR_TONES[h(name, 'darkhair', 4)][0]
         # —— 面罩：真人 0.9%，这里给 4%（保留少量，但不再是一批里两成蒙脸） ——
         # 有面罩时发型退到 `slick`（只占最上一行），否则两层深色叠起来脸就没了。
         if h(name, 'mask', 100) < 4:
@@ -337,6 +346,19 @@ def main():
         # （只盖第 8–9 行，不碰眉眼）。
         if head['hairStyle'] == 'bang' and head['eyeStyle'] == 'detailed':
             head['hairStyle'] = 'bob'
+
+        # 糊脸 guard：厚刘海 + 极暗发色 + 深肤色，三样叠起来脸只剩中轴一条
+        # （10 张里有 1 张整脸读成黑块）。任一条命中就退成 `side`
+        # （只占第 8 行 + 两鬓，露出额头）。
+        dark_hair = _lum(_rgb(head['hairHex'])) < 0.20
+        dark_skin = _lum(_rgb(skin_hex)) < 0.40
+        if head['hairStyle'] == 'bang' and (dark_hair or dark_skin):
+            head['hairStyle'] = 'side'
+
+        # 腮红与胡须互斥：两个都是「下半脸铺色」，叠在一起读成橙色围嘴
+        # （实测第 6 张）。胡须优先，腮红让路。
+        if head['beard'] != 'none' and head['blush'] != 'none':
+            head['blush'] = 'none'
 
     json.dump(data, io.open(args.out, 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)
