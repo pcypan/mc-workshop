@@ -95,20 +95,58 @@ class PixelBuffer {
   }
 
   /// 编码为 PNG 字节。
-  Future<Uint8List> toPng() async {
-    final completer = Completer<ui.Image>();
-    ui.decodeImageFromPixels(
-      _data,
-      size,
-      height,
-      ui.PixelFormat.rgba8888,
-      completer.complete,
-    );
-    final image = await completer.future;
-    final data = await image.toByteData(format: ui.ImageByteFormat.png);
-    if (data == null) throw StateError('PNG 编码失败');
-    return Uint8List.sublistView(data);
-  }
+  Future<Uint8List> toPng() async => encodeRgbaToPng(_data, size, height);
+
+  /// 复制一份当前像素（调试逐层导出用）。
+  Uint8List snapshotBytes() => Uint8List.fromList(_data);
+}
+
+/// 把 RGBA 字节编码成 PNG。给 [PixelBuffer.toPng] 和逐层调试导出共用。
+Future<Uint8List> encodeRgbaToPng(Uint8List rgba, int width, int height) async {
+  final completer = Completer<ui.Image>();
+  ui.decodeImageFromPixels(
+    rgba,
+    width,
+    height,
+    ui.PixelFormat.rgba8888,
+    completer.complete,
+  );
+  final image = await completer.future;
+  final data = await image.toByteData(format: ui.ImageByteFormat.png);
+  if (data == null) throw StateError('PNG 编码失败');
+  return Uint8List.sublistView(data);
+}
+
+/// 绘制过程中的一帧快照。
+class SkinDebugFrame {
+  SkinDebugFrame(this.name, this.width, this.height, this.rgba);
+
+  final String name;
+  final int width;
+  final int height;
+  final Uint8List rgba;
+
+  Future<Uint8List> toPng() => encodeRgbaToPng(rgba, width, height);
+}
+
+/// 逐层导出开关。
+///
+/// 为什么需要它：脸上出现一条不该有的像素时（比如「脸中轴一列比相邻列亮一档」），
+/// 靠读代码只能一路猜「是哪个 pass 写的」，因为脸有 base → 发冠 → 眼睛 → 眉毛/鼻/
+/// 嘴 → 眼型轮廓 → 发型 → 面罩 七个写入阶段，任何一个都可能写进那一格。
+/// 打开这个开关后，每个阶段结束都复制一份缓冲区，按顺序导出成 PNG，
+/// 那条线第一次出现的那一帧就是元凶，不用再猜。
+///
+/// 默认关闭：`_snap` 里只有一次 bool 判断，生产路径零开销。
+bool debugPasses = false;
+
+/// 最近一次绘制的逐层快照（按写入顺序）。只在 [debugPasses] 为真时累积。
+final List<SkinDebugFrame> debugFrames = [];
+
+void _snap(String name, PixelBuffer b) {
+  if (!debugPasses) return;
+  debugFrames.add(
+      SkinDebugFrame(name, b.size, b.height, b.snapshotBytes()));
 }
 
 /// 按配方绘制一张 64×64 皮肤 PNG。
@@ -142,10 +180,15 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
   final rampMode = r.shading == 'ramp';
 
   _drawHead(b, r, base, dark, light, trim);
+  _snap('01_head', b);
   _drawBody(b, r, bodyBase, dark, light);
+  _snap('02_body', b);
   _drawArms(b, r, armsBase, dark, light);
+  _snap('03_arms', b);
   _drawLegs(b, r, legsBase, dark, light);
+  _snap('04_legs', b);
   _drawOuter(b, r, limbRampCap: limbRampCap, outerDrop: outerDrop);
+  _snap('05_outer', b);
 
   // 色阶模式下，在零件都画完之后统一加一层细节（噪声 + 材质交界描边）。
   // 放在最后是因为它要读回已画好的像素：纹样、徽记、眼睛这些细节
@@ -155,6 +198,7 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
         bakeStrength: bakeStrength,
         bakeAo: bakeAo,
         bakeMinFaceWidth: bakeMinFaceWidth);
+    _snap('06_detail', b);
   }
 
   return b.toPng();
@@ -535,7 +579,18 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
     [48, 48, 16, 16], // 左臂外层
     [0, 48, 16, 16], // 左腿外层
   ];
-  _strokeSeams(b, spans, trim: r.color('trim'), threshold: 0.34);
+  // 正面脸 8×8 **不参与交界描边**：脸部所有「交界」都是我们自己画的五官
+  // （暗眉、暗眼、嘴角），它们的明度差天然超过阈值，描边只会随机啃掉紧贴
+  // 五官的皮肤格——而描边是单向扫描（只看左邻），于是两只眼睛之间那两列
+  // 皮肤永远只有左列被压暗、右列保留，最终在脸正中留下一道 1px 的浅色竖带。
+  // 逐层快照（MC_DEBUG_PASSES=1）里这条带正好在 01g_mask → 06_detail 之间
+  // 出现，即本函数所为。脸的特征自带轮廓，不需要再补。
+  _strokeSeams(b, spans,
+      trim: r.color('trim'),
+      threshold: 0.34,
+      exclude: const [
+        [8, 8, 8, 8], // 头部正面
+      ]);
 
   // detailed 眼睛必须在描边之后重画。
   //
@@ -1280,6 +1335,7 @@ void _strokeSeams(
   List<List<int>> spans, {
   ui.Color? trim,
   double threshold = 0.18,
+  List<List<int>> exclude = const [],
 }) {
   final t = trim ?? const ui.Color(0xFF141418);
   final edge = PixelBuffer.darken(t, 0.55);
@@ -1289,7 +1345,17 @@ void _strokeSeams(
 
   final hits = <int>[]; // 压平的像素下标，最后统一写
 
+  bool excluded(int x, int y) {
+    for (final r in exclude) {
+      if (x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   void edgeAt(int x, int y) {
+    if (excluded(x, y)) return;
     final cur = b.get(x, y);
     if (cur == null) return;
     final cv = cur.toARGB32();
@@ -2846,6 +2912,7 @@ void _drawHead(
 
   // —— 正面 (8,8) ——
   faceFill(8, 8, 8, 8, FaceLight.front);
+  _snap('01a_face_base', b);
   if (crest != null) {
     if (r.head.crestStyle == 'horns') {
       b.fill(9, 8, 1, 5, crest);
@@ -2905,6 +2972,7 @@ void _drawHead(
 
   _drawEyes(b, r.head.eyeStyle, eyeColor, trim,
       pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR);
+  _snap('01c_eyes', b);
 
   // 眼睛必须后画、盖回发冠：horns 发冠是 x9 / x14 竖条（第 8–12 行），
   // narrow 眼睛正好也占 x9–10 / x13–14 的第 11 行。发冠先画的话会把每只
@@ -2944,10 +3012,12 @@ void _drawHead(
   // 眼睛在这里已经被 _drawHead 的自适应推过一档，眉毛必须按「实际画上去的
   // 眼睛色」来避让，否则算出来的差值对不上真实像素（实测会差 0.05-0.08）。
   _drawFaceDetails(b, r, light, eyeColor);
+  _snap('01d_face_details', b);
 
   // B 组眼部轮廓必须在眉毛之后画：眉毛在 row 10 重画 x9–10 / x13–14，
   // 正好是眼型轮廓要覆盖的位置。放在这里保证字段真正可见。
   _applyEyeShape(b, r, eyeColor, hetL, hetR);
+  _snap('01e_eye_shape', b);
 
   // —— 背面 (24,8) ——
   faceFill(24, 8, 8, 8, FaceLight.back);
@@ -3005,6 +3075,7 @@ void _drawHead(
     // 一整块暗面，远看没有五官（A/B 里第 2、7 行就是这样）。
     final faceLum = _regionLum(b, 8, 8, 8, 8);
     _drawHair(b, r.head.hairStyle, _hairVsFace(hairColor0, faceLum));
+    _snap('01f_hair', b);
   }
 
   // 面罩也在最后：它必须盖住嘴/胡须/下颌，否则透出来就是「面罩有洞」。
@@ -3015,6 +3086,7 @@ void _drawHead(
   if (maskColor != null) {
     _drawMask(b, r.head.maskStyle, maskColor,
         eyeColor: eyeColor, trim: trim);
+    _snap('01g_mask', b);
   }
 }
 

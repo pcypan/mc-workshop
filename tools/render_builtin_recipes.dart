@@ -98,11 +98,20 @@ void main() {
     final outerDrop = Platform.environment['SKIN_OUTER_DROP'] ?? '';
     var painted = 0;
     var capes = 0;
+    // 逐层导出：MC_DEBUG_PASSES=1 时，只对第一张皮肤把每个绘制阶段单独存成
+    // PNG，落到 <out>/_passes/ 下，用来定位「这条多余的线到底是哪一层写的」。
+    final debugOn = (Platform.environment['MC_DEBUG_PASSES'] ?? '') == '1';
+    var dumped = false;
     for (final item in batch) {
       final m = item as Map;
       final recipeMap = m['recipe'] as Map;
       final recipe = parseRecipeResponse(jsonEncode(recipeMap));
       final file = m['file'] as String;
+      final wantPasses = debugOn && !dumped;
+      if (wantPasses) {
+        debugPasses = true;
+        debugFrames.clear();
+      }
       File('${dir.path}/$file').writeAsBytesSync(await paintPixelSkin(
         recipe,
         bakeStrength: bakeS ?? kSkinBakeStrength,
@@ -111,6 +120,17 @@ void main() {
         bakeMinFaceWidth: bakeMinW ?? kSkinBakeMinFaceWidth,
         outerDrop: outerDrop,
       ));
+      if (wantPasses) {
+        debugPasses = false;
+        dumped = true;
+        final passDir = Directory('${dir.path}/_passes');
+        passDir.createSync(recursive: true);
+        for (final f in debugFrames) {
+          File('${passDir.path}/${f.name}.png').writeAsBytesSync(await f.toPng());
+        }
+        // ignore: avoid_print
+        print('已导出逐层快照 ${debugFrames.length} 帧 → ${passDir.path}');
+      }
       painted++;
 
       final cape = recipeMap['cape'] as Map?;
