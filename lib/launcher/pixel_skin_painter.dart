@@ -3074,9 +3074,9 @@ void _drawHead(
     // 发色先跟**已画好的脸**拉开明度再落笔：2 阶色阶下深脸 + 深发会并成
     // 一整块暗面，远看没有五官（A/B 里第 2、7 行就是这样）。
     final faceLum = _regionLum(b, 8, 8, 8, 8);
-    _drawHair(b, r.head.hairStyle, _hairVsFace(hairColor0, faceLum));
-    _snap('01f_hair', b);
-  }
+    _drawHair(b, r.head.hairStyle, _hairVsFace(hairColor0, faceLum),
+        ramp: rampMode);
+    _snap('01f_hair', b);  }
 
   // 面罩也在最后：它必须盖住嘴/胡须/下颌，否则透出来就是「面罩有洞」。
   // eyes 型要传眼睛色进去——面罩把人眼遮死就变成一块黑带，必须留出眼槽。
@@ -3120,8 +3120,119 @@ ui.Color _markVsFace(ui.Color c, double faceLum, double gap) {
   return out;
 }
 
-void _drawHair(PixelBuffer b, String style, ui.Color hair) {
+/// 按 NameMC 真人皮肤实测的**覆盖率**画发型（ramp 路径专用）。
+///
+/// 为什么要有这一套：`tools/hair_from_namemc.py` 量了 163 张可用真人皮肤的
+/// 头部覆盖，分位是 front 3 / side 5 / back 8 / top 1.00。而上面那套按想象
+/// 写的 8 档是 front 1–2 / side 2–3 / back 3–6，**整体落在真人分布的
+/// 「最薄」10% 里**。真人看到的是一颗被头发包住的头、只有中间一小块脸
+/// 露出来；我们画的是「贴了一行头发的大光头」。这是「大同小异」的结构性
+/// 原因，跟色数、跟明度都没关系。
+///
+/// 档位表 (front 发际线行数, side 两鬓行数, back 后脑行数)：
+///   crop     (1,2,3)  短寸——真人里最薄的那 10%
+///   short    (1,4,8)
+///   side     (1,5,8)  侧分（右侧额头多露 2 格）
+///   bob      (2,7,8)  齐肩
+///   long     (1,8,8)  长发：两鬓整列垂到底
+///   bang     (3,5,8)  厚刘海：压到第 10 行，眉毛被盖住（真人里最常见的形态）
+///   mohawk   (2,1,8)  中脊
+///   bun      (1,3,4)  发髻
+///   twintail (1,4,8)  双马尾
+///
+/// front 超过 2 会把眉毛那一行吃掉——这是真人常态（刘海压眉），不是 bug。
+void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
+  const spec = <String, List<int>>{
+    'crop': [1, 2, 3],
+    'short': [1, 4, 8],
+    'side': [1, 5, 8],
+    'bob': [2, 7, 8],
+    'long': [1, 8, 8],
+    'bang': [3, 5, 8],
+    'mohawk': [2, 1, 8],
+    'bun': [1, 3, 4],
+    'twintail': [1, 4, 8],
+    // 旧档位名（存量 100 条配方里可能出现）按同一套覆盖率重新解释：
+    'spiky': [1, 3, 8],
+    'slick': [1, 2, 4],
+    'bowl': [2, 3, 6],
+  };
+  final s = spec[style] ?? const [1, 4, 8];
+  final frontRows = s[0];
+  final sideRows = s[1];
+  final backRows = s[2];
+  final deep = PixelBuffer.darken(hair, 0.72);
+
+  // —— 正面 (8,8) ——
+  if (style == 'mohawk') {
+    // 中脊：中轴 2 列立到第 2 行，两侧发际线只留一格。
+    b.fill(11, 8, 2, 2, hair);
+    b.set(8, 8, hair);
+    b.set(15, 8, hair);
+  } else if (style == 'side') {
+    // 侧分：右侧额头多露 2 格，发际线从 x10 起。
+    b.fill(10, 8, 6, frontRows, hair);
+    b.fill(8, 8, 1, 1, hair);
+  } else {
+    b.fill(8, 8, 8, frontRows, hair);
+  }
+  // 两鬓：从发际线下面接着往下铺到 sideRows 行。
+  if (sideRows > 0) {
+    for (final x in [8, 15]) {
+      b.fill(x, 8, 1, sideRows, hair);
+    }
+  }
+
+  // —— 后脑 (24,8) ——
+  if (backRows > 0) b.fill(24, 8, 8, backRows, hair);
+  if (style == 'bun') {
+    b.fill(26, 11, 4, 4, deep);
+    b.fill(27, 12, 2, 2, hair);
+  } else if (style == 'twintail') {
+    b.fill(24, 13, 2, 3, deep);
+    b.fill(30, 13, 2, 3, deep);
+  } else if (style == 'mohawk') {
+    b.fill(27, 11, 2, 5, hair);
+  }
+
+  // —— 两侧 (0,8) (16,8) ——
+  if (sideRows > 0) {
+    for (final sx in [0, 16]) {
+      b.fill(sx, 8, 8, sideRows, hair);
+    }
+  }
+  if (style == 'twintail') {
+    for (final sx in [0, 16]) {
+      b.fill(sx + 6, 8 + sideRows, 2, 8 - sideRows, hair);
+    }
+  }
+
+  // —— 顶面 (8,0)：真人 90% 是整块铺满，必须铺，否则读成秃顶 ——
+  b.fill(8, 0, 8, 8, hair);
+  if (style == 'mohawk') {
+    b.fill(11, 0, 2, 8, deep);
+  } else if (style == 'bun') {
+    b.fill(10, 2, 4, 4, deep);
+    b.fill(11, 3, 2, 2, hair);
+  } else if (style == 'twintail') {
+    b.fill(8, 6, 2, 2, deep);
+    b.fill(14, 6, 2, 2, deep);
+  } else if (style == 'long' || style == 'bob') {
+    b.fill(8, 6, 8, 2, deep);
+  }
+}
+
+/// 旧几何（flat 路径专用，逐像素必须与历史一致）。
+///
+/// [ramp] 为真时改走 [_drawHairRatio]：ramp 路径（内置皮肤全部走这条）按
+/// 真人皮肤的实测覆盖率画，flat 路径保持历史像素不变。
+void _drawHair(PixelBuffer b, String style, ui.Color hair,
+    {bool ramp = false}) {
   if (style == 'none') return;
+  if (ramp) {
+    _drawHairRatio(b, style, hair);
+    return;
+  }
 
   // 发色多派生一阶暗色，只在**顶面 / 后脑**用，正面一律不用：
   // 正面 8×8 里的暗阶会被限色压回主色（白做），而顶面和后脑本来就整块同色，

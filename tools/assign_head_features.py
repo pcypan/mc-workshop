@@ -14,11 +14,15 @@ import json
 import hashlib
 import argparse
 
-HAIR = ['short', 'spiky', 'slick', 'mohawk', 'bun', 'twintail', 'short', 'bowl']
-# 说明：8 档分发，前 5 档是「正面占用小」的（含三种只在顶面/后脑/两侧表达
-# 的新发型：mohawk 中脊、bun 发髻、twintail 双马尾）。`bowl`（2 行刘海）会
-# 吃掉 row 9，`long` 会吃掉两鬓整列——这两个只在 eyeStyle != detailed 时用
-# （见下方 guard），否则把四行结构的 detailed 眼直接切掉一半。
+HAIR = [('bang', 30), ('bob', 24), ('short', 16), ('crop', 8),
+        ('bun', 6), ('side', 6), ('long', 4), ('twintail', 3), ('mohawk', 3)]
+# 权重不是拍的，是 tools/hair_from_namemc.py 在 163 张 NameMC 真人皮肤上
+# 聚出来的簇占比：厚刘海/齐肩类 32%、最厚一类 26%、中等 19%、薄档 9%、小型 7%、
+# 侧分 7%。我们把人家的「最厚一类（front 4）」收到 front 2（bob），因为
+# 再往下压会把眉毛和 detailed 眼的上睫毛整行盖掉——真人 front=4 是因为
+# 他们的眼睛本来就比我们低一行，动五官坐标是另一件事。
+# 三种异型（long / twintail / mohawk）真人里合计不到 3%，但差异度收益最高，
+# 各给 3% 保底出现。
 # 眼型按权重而不是轮转：只有 detailed 能吃到「瞳孔 × 眼部轮廓 × 异色瞳」
 # 那批组合，四档均分等于 3/4 的皮肤只有一种死板画法。
 EYE_WEIGHTED = [('detailed', 55), ('narrow', 18), ('oval', 17), ('visor', 10)]
@@ -175,9 +179,8 @@ def main():
             skin_hex = FLESH[h(name, 'fleshhex', len(FLESH))]
             pal['skin'] = skin_hex
             head['base'] = 'skin'
-        # 发型按序号轮转保证「每批五种都出现」，具体哪张由名字哈希决定；
-        # 前 5 张各一种，后 5 张再来一轮，避免 --n 10 时某型缺席。
-        head['hairStyle'] = HAIR[i % len(HAIR)]
+        # 发型按「真人皮肤聚出来的簇占比」加权挑（见 HAIR 注释）。
+        head['hairStyle'] = _pick_weighted(name, 'hairstyle', HAIR)
         # 发色给**具体 hex**（hairHex 优先于槽位名），按自然发色配额挑。
         # 同时避开「发色与肤色色相几乎重合」的那一档（金发配黄脸、红棕配
         # 红脸会糊成一片），最多换两次。
@@ -210,11 +213,11 @@ def main():
         head['eyeStyle'] = pick(name, 'eye', EYE_WEIGHTED)
         head['eyeShape'] = EYE_SHAPE[h(name, 'shape', len(EYE_SHAPE))]
 
-        # 遮眼 guard：bowl / long 会压到 row 9–15，detailed 眼睛正好占
-        # row 10–13 的整片，叠上去就不是「发型」而是「蒙眼」。遇到这种组合
-        # 退成 short（只占 row 8 与最外列）。
-        if head['hairStyle'] in ('bowl', 'long') and head['eyeStyle'] == 'detailed':
-            head['hairStyle'] = 'short'
+        # 遮眼 guard：`bang`（厚刘海，压到第 10 行）会把 detailed 眼的
+        # 上睫毛整行吃掉，四行结构只剩三行。遇到这种组合退成 `bob`
+        # （只盖第 8–9 行，不碰眉眼）。
+        if head['hairStyle'] == 'bang' and head['eyeStyle'] == 'detailed':
+            head['hairStyle'] = 'bob'
 
     json.dump(data, io.open(args.out, 'w', encoding='utf-8'),
               ensure_ascii=False, indent=1)
