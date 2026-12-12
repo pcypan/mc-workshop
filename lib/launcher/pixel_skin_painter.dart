@@ -3985,17 +3985,30 @@ void _drawBodyDetail(PixelBuffer b, SkinRecipe r, ui.Color base) {
         px(4, rr);
       }
     case 'zipper':
-      for (var rr = 2; rr <= 5; rr++) {
+      // 连续竖线 + 底部一个小拉链头。旧版只有 4 格竖线，在 8px 宽的躯干上
+      // 太短，和 stitch 的竖点列分不开。
+      for (var rr = 1; rr <= 6; rr++) {
         px(3, rr);
       }
+      px(2, 6);
+      px(4, 6);
     case 'pocket':
-      for (var c = 4; c <= 6; c++) {
-        px(c, 9);
+      // 带翻盖的方形口袋轮廓：row8 整条翻盖，row9 只留两侧，row10 封底。
+      // 旧版 = row9 横线 + row10 正中一点，读出来是个倒 T / 一块污渍。
+      for (var c = 3; c <= 5; c++) {
+        px(c, 8);
       }
-      px(5, 10);
+      px(3, 9);
+      px(5, 9);
+      for (var c = 3; c <= 5; c++) {
+        px(c, 10);
+      }
     case 'stitch':
-      for (var rr = 1; rr <= 9; rr += 2) {
-        px(2, rr);
+      // 贴左右侧缝的虚线（col 1 / col 6，隔行）。旧版画在 col2 —— 一条居中
+      // 偏左的竖点列，肉眼读成「一排纽扣」，和 buttons 撞了。
+      for (var rr = 1; rr <= 10; rr += 2) {
+        px(1, rr);
+        px(6, rr);
       }
     case 'patch':
       for (var c = 5; c <= 6; c++) {
