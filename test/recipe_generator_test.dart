@@ -1099,6 +1099,33 @@ void main() {
       }
     });
 
+    test('下颌配额：100 个名字下四档全部出现，plain 不过半', () {
+      // 实测 29 条配方里 jawline 和 chin 一次都没出现（plain 26 / round 3），
+      // 两档实现好了却永远不被选中。这条钉住「四档必须都在」。
+      final counts = <String, int>{};
+      for (var i = 0; i < 100; i++) {
+        final s = dilateJawBudget('plain', 'probe-$i');
+        counts[s] = (counts[s] ?? 0) + 1;
+      }
+      expect(counts['plain']! < 50, isTrue, reason: '实测 $counts');
+      expect(counts.length, 4, reason: '实测 $counts');
+      expect(counts['chin']! >= 10, isTrue, reason: '实测 $counts');
+      expect(counts['jawline']! >= 15, isTrue, reason: '实测 $counts');
+    });
+
+    test('鼻型配额：100 个名字下 bridge 必须出现且不少于两成', () {
+      // 真人 201 张里 59% 有鼻影，其中两行深鼻影占 74%——bridge 最接近
+      // 真人主流，但在 29 条配方里出现 0 次。
+      final counts = <String, int>{};
+      for (var i = 0; i < 100; i++) {
+        final s = dilateNoseBudget('dot', 'probe-$i');
+        counts[s] = (counts[s] ?? 0) + 1;
+      }
+      expect(counts['bridge']! >= 20, isTrue, reason: '实测 $counts');
+      expect(counts['line']! >= 20, isTrue, reason: '实测 $counts');
+      expect(counts['dot']! < 50, isTrue, reason: '实测 $counts');
+    });
+
   });
 }
 

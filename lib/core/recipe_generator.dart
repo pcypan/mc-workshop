@@ -407,7 +407,10 @@ const String kRecipeGenSystem =
     'These are OPTIONAL and all default to the off state, so only set them when '
     'the description actually implies them:\n'
     '  * jawStyle = plain|round|jawline|chin. plain is the flat chin block and '
-    'is the default. round = soft young/feminine lower face. jawline = hard '
+    'is the default, but do NOT give the whole cast a plain jaw: in 29 recent '
+    'recipes jawline and chin never appeared once, which flattens every face '
+    'into the same silhouette. Budget: plain 40%, round 22%, jawline 22%, '
+    'chin 16%. round = soft young/feminine lower face. jawline = hard '
     'square jaw for soldiers, mecha and heavy armour. chin = pointed lower face '
     'for elves and sharp villains. It only reshapes the SAME jaw colour, so it '
     'costs no extra colour slots.\n'
@@ -468,8 +471,13 @@ const String kRecipeGenSystem =
     'inner ends dropped (fierce, soldier); sad = inner ends raised (worried); '
     'arched = one pixel peaked in the middle (refined, noble). '
     'Only read when brow is not "none".\n'
-    '  * noseStyle = dot|line|bridge. dot 40%, line 35%, bridge 25%. A nose '
-    'shadow appears on 31% of real faces — leave nose="none" for the rest.\n'
+    '  * noseStyle = dot|line|bridge. dot 40%, line 30%, bridge 30%. A nose '
+    'shadow appears on 59% of real faces (measured on 201 hand-drawn skins), '
+    'and 74% of those are TWO rows deep - so bridge (a 2px vertical shadow, the '
+    'most three-dimensional and closest to real faces) must not be a rarity; '
+    'in 29 recent recipes it appeared zero times. dot = single pixel (subtle); '
+    'line = 2px horizontal; bridge = 1x2 vertical. Leave nose="none" for the '
+    'remaining 41%.\n'
     '  * blushStyle = cheek|band, and "cheek" is the default — do NOT write '
     'blushStyle unless the blush is one continuous band across the nose bridge, '
     'in which case write "band". cheek = two small patches under the eyes; '
@@ -709,7 +717,9 @@ const String kRecipeGenSystemLite =
     'pout/lips (do not default to line), browStyle '
     'wide/straight/thick/thin/angry/sad/arched '
     '(wide is the most common - 52% of real brows reach the side of the face), '
-    'noseStyle dot/line/'
+    'noseStyle dot/line/bridge (bridge is the closest to real faces - 74% of '
+    'real nose shadows are two rows deep), jawStyle plain/round/jawline/chin '
+    '(do not give the whole cast a plain jaw), '
     'bridge, scarStyle cheekL/cheekR/brow/cross, '
     'maskStyle half/eyes (maskHex only when a mask is set). blushStyle is '
     'optional and defaults to cheek — write '
@@ -1222,6 +1232,49 @@ const Map<String, dynamic> _ultramanRecipe = {
   'noise': 0.06,
 };
 
+/// 下颌形状的配额稀释。与前面三个同一机制，但这里是**唯一没有真人像素
+/// 依据**的一个——下颌造型在 8×8 上表现为「下巴行变窄」，和下巴阴影、胡须、
+/// 面罩混在一起，统计不可靠。所以比例按人类脸型先验定，不假装有数据：
+///
+/// 实测 29 条配方里 jawStyle 是 plain 26 / round 3 / jawline 0 / chin 0。
+/// jawline 和 chin 两档实现了却一次没出现过——不是画错，是模型从不选。
+String dilateJawBudget(String style, String name) {
+  if (style != 'plain') return style;
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  if (h % 100 < 40) return 'plain';
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  var t = ((h2 ~/ 11) ^ (h2 ~/ 401)) % 60;
+  for (final e in const [
+    ['round', 22],
+    ['jawline', 22],
+    ['chin', 16],
+  ]) {
+    final w = e[1] as int;
+    if (t < w) return e[0] as String;
+    t -= w;
+  }
+  return 'round';
+}
+
+/// 鼻影形状的配额稀释。真人实测（`Output/face_feature_profile.py`，201 张）：
+/// 59.2% 的脸有鼻影，其中两行深鼻影占 88/119——说明真人鼻影不是「一个点」，
+/// 多数是 2px 的竖段。dot 是我们的默认，bridge（两行竖影）最接近真人主流
+/// 却一次没出现过。
+String dilateNoseBudget(String style, String name) {
+  if (style != 'dot') return style;
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  if (h % 100 < 40) return 'dot';
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  final t = ((h2 ~/ 11) ^ (h2 ~/ 401)) % 60;
+  return t < 30 ? 'line' : 'bridge';
+}
+
 /// 嘴型的加权配额稀释。与 [dilateEyeBudget] / [dilateBrowBudget] 同一套机制。
 ///
 /// 实测 29 条配方里 mouthStyle 100% 是 line——两个原因叠在一起：模型几乎
@@ -1405,8 +1458,16 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
       r.name);
   // v12 面部特征：A 组填空白行、B 组眼型结构化。
   // 全部回退到「不生效」值（plain / auto / none），所以旧配方解析进来外观不变。
-  head['jawStyle'] = pick(head['jawStyle'] as String? ?? '',
-      const ['plain', 'round', 'jawline', 'chin'], 'plain');
+  head['jawStyle'] = dilateJawBudget(
+      pick(head['jawStyle'] as String? ?? '',
+          const ['plain', 'round', 'jawline', 'chin'], 'plain'),
+      r.name);
+  // noseStyle 之前连白名单都没有：模型写 dot/line/bridge 之外的任何值都会
+  // 直接落到渲染器的 else 分支（当成 line），而 bridge 在 29 条里一次没出现。
+  head['noseStyle'] = dilateNoseBudget(
+      pick(head['noseStyle'] as String? ?? '',
+          const ['dot', 'line', 'bridge'], 'dot'),
+      r.name);
   head['eyeShape'] = pick(head['eyeShape'] as String? ?? '',
       const ['auto', 'almond', 'round', 'sharp', 'wide', 'half'], 'auto');
   head['pupilStyle'] = pick(head['pupilStyle'] as String? ?? '',
