@@ -3703,6 +3703,34 @@ ui.Color? _browColorFor(SkinRecipe r, ui.Color eyeColor) {
   return cur;
 }
 
+/// 眉毛的「个体差异」参数。
+///
+/// 为什么要做：`Output/brow_profile.py` 量了 117 张有眉的真人皮肤，最宽一行的
+/// 像素数分布是 6px 52%、4px 12%、2px 14%、1px 7%——真人一半以上的眉毛一直
+/// 铺到脸侧边。而我们的 30 张里 96% 是 4px（每条 2px），因为坐标写死在
+/// col1-2 / col5-6。眉毛比眼睛更宽、更靠边，是「所有脸都长一样」里最容易被
+/// 眼睛盖过去的那一层。
+///
+/// 档（browStyle）决定大类，seed 决定这一张的具体宽度和行数。
+class _BrowVariant {
+  const _BrowVariant(this.wide, this.doubleRow);
+  /// 6px（一直铺到脸侧边）vs 4px
+  final bool wide;
+  /// 两行浓眉
+  final bool doubleRow;
+}
+
+_BrowVariant _browVariantOf(String style) {
+  switch (style) {
+    case 'wide':
+      return const _BrowVariant(true, false);
+    case 'thick':
+      return const _BrowVariant(false, true);
+    default:
+      return const _BrowVariant(false, false);
+  }
+}
+
 /// 面部细节：眉 (row 10) / 眼 (row 11–12) / 腮红 (row 12) / 鼻 (row 13) /
 /// 胡须 (row 14–15) / 伤疤 (col 9–10) / 嘴 (row 14–15)。
 ///
@@ -3731,33 +3759,55 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   var browColor = _browColorFor(r, eyeColor);
   if (browColor != null) {
     // 眉毛形状只在 ramp 生效，flat 路径必须与历史逐像素一致。
-    // 四种形状都只用**同一支 browColor**：8×8 的脸经不起再多一种颜色。
+    // 所有形状都只用**同一支 browColor**：8×8 的脸经不起再多一种颜色。
     final ramp = r.shading == 'ramp';
-    switch (ramp ? h.browStyle : 'straight') {
+    final style = ramp ? h.browStyle : 'straight';
+    final bv = _browVariantOf(style);
+    final bc = browColor;
+    // 有效列范围：wide 时一直铺到脸侧边（col0 / col7），否则只占 col1-2 / 5-6。
+    // thin 时每边收成 1px（col1 / col6）。
+    final thin = style == 'thin';
+    final leftX = bv.wide ? 8 : 9;
+    final leftW = thin ? 1 : (bv.wide ? 3 : 2);
+    final rightX = thin ? 14 : 13;
+    final rightW = thin ? 1 : (bv.wide ? 3 : 2);
+    void leftBrow(int y) => b.fill(leftX, y, leftW, 1, bc);
+    void rightBrow(int y) => b.fill(rightX, y, rightW, 1, bc);
+    // 眉尾那一格：wide 时已经到脸边，不能再往外延，否则会溢出头部正面 UV。
+    final tailL = bv.wide ? leftX : leftX - 1;
+    final tailR = bv.wide ? rightX + rightW - 1 : rightX + rightW;
+
+    switch (style) {
       case 'angry':
         // 内低外高：眉心压到第 10 行，眉尾抬到第 9 行 → 皱眉。
-        b.fill(9, 10, 2, 1, browColor);
-        b.fill(13, 10, 2, 1, browColor);
-        b.set(8, 9, browColor);
-        b.set(15, 9, browColor);
+        leftBrow(10);
+        rightBrow(10);
+        b.set(tailL, 9, bc);
+        b.set(tailR, 9, bc);
         break;
       case 'sad':
-        // 内高外低：眉尾垂到第 11 行 → 八字眉。
-        b.fill(9, 9, 2, 1, browColor);
-        b.fill(13, 9, 2, 1, browColor);
-        b.set(8, 10, browColor);
-        b.set(15, 10, browColor);
+        // 内高外低：眉尾垂到第 10 行 → 八字眉。
+        leftBrow(9);
+        rightBrow(9);
+        b.set(tailL, 10, bc);
+        b.set(tailR, 10, bc);
         break;
-      case 'thick':
-        // 浓眉：在第 9 行再加一条同样的眉，读作「一眉压两眼」。
-        b.fill(9, 9, 2, 1, browColor);
-        b.fill(13, 9, 2, 1, browColor);
-        b.fill(9, 10, 2, 1, browColor);
-        b.fill(13, 10, 2, 1, browColor);
+      case 'arched':
+        // 拱形：眉峰在眉身正中抬一格，读作文气 / 女性 / 贵族。
+        leftBrow(10);
+        rightBrow(10);
+        b.set(leftX + leftW ~/ 2, 9, bc);
+        b.set(rightX + rightW ~/ 2, 9, bc);
         break;
       default:
-        b.fill(9, 10, 2, 1, browColor);
-        b.fill(13, 10, 2, 1, browColor);
+        // straight / wide / thin / thick。宽度和行数由 variant 决定，
+        // 不再写死「两条 2px 横线」——那是 96% 的脸长得一样的主因。
+        leftBrow(10);
+        rightBrow(10);
+        if (bv.doubleRow) {
+          leftBrow(9);
+          rightBrow(9);
+        }
     }
   }
 

@@ -43,7 +43,7 @@ const String kRecipeGenSystem =
     '"pupilStyle":"auto","eyeColorL":"none","eyeColorR":"none",\n'
     '           "hairStyle":"none|hair|short|crop|side|bob|long|bang|'
     'mohawk|bun|twintail|slick","hairHex":"#RRGGBB",'
-    '"browStyle":"straight|angry|sad|thick",'
+    '"browStyle":"straight|wide|thick|thin|angry|sad|arched",'
     '"noseStyle":"line|dot|bridge",'
     '"scarStyle":"cheekL|cheekR|brow|cross",'
     '"maskStyle":"none|half|eyes","maskHex":"#RRGGBB"},\n'
@@ -439,10 +439,16 @@ const String kRecipeGenSystem =
     'scarStyle pick the SHAPE of a feature that is already on; they cost no '
     'colours. Their frequencies in 145 hand-drawn skins are given, so use them '
     'the way real skins do rather than picking your favourite:\n'
-    '  * browStyle = straight|angry|sad|thick. straight 45%, thick 25%, '
-    'angry 20%, sad 10%. angry = inner ends dropped (fierce, soldier); '
-    'sad = inner ends raised (worried, gentle); thick = two rows (brawler, '
-    'beast-kin). Only read when brow is not "none".\n'
+    '  * browStyle = straight|wide|thick|thin|angry|sad|arched. Do NOT default '
+    'to straight: of 117 real brows, the widest row is 6px on 52% of faces and '
+    '4px on only 12%, so wide is the most common brow, not straight. Budget: '
+    'wide 30%, straight 24%, thick 18%, thin 14%, angry 8%, sad 3%, arched 3%. '
+    'wide = the brow runs all the way to the side of the face (most common); '
+    'straight = two short 2px strokes; thick = two rows (brawler, beast-kin); '
+    'thin = a single hairline per side (delicate, female, scholar); angry = '
+    'inner ends dropped (fierce, soldier); sad = inner ends raised (worried); '
+    'arched = one pixel peaked in the middle (refined, noble). '
+    'Only read when brow is not "none".\n'
     '  * noseStyle = dot|line|bridge. dot 40%, line 35%, bridge 25%. A nose '
     'shadow appears on 31% of real faces — leave nose="none" for the rest.\n'
     '  * blushStyle = cheek|band, and "cheek" is the default — do NOT write '
@@ -598,7 +604,7 @@ const String kRecipeGenSystemLite =
     '"mouthStyle":"line|smile|grim|grin|fang|wide|open|smirk","blush":"none",'
     '"nose":"dark|none","scar":"none","beard":"none",'
     '"hairStyle":"none|short|crop|side|bob|long|bang|mohawk|bun|twintail|slick",'
-    '"hairHex":"#RRGGBB","browStyle":"straight|angry|sad|thick",'
+    '"hairHex":"#RRGGBB","browStyle":"straight|wide|thick|thin|angry|sad|arched",'
     '"noseStyle":"line|dot|bridge",'
     '"scarStyle":"cheekL|cheekR|brow|cross",'
     '"maskStyle":"none|half|eyes","maskHex":"#RRGGBB"},'
@@ -680,7 +686,9 @@ const String kRecipeGenSystemLite =
     'decides how much of the 8x8 face the hair covers, so omitting it makes '
     'every head look alike. Keep hairHex at least 0.20 brightness away from the '
     'skin colour. crestStyle is only for animal ears or horns.\n'
-    '- FEATURE SHAPES: browStyle straight/angry/sad/thick, noseStyle dot/line/'
+    '- FEATURE SHAPES: browStyle wide/straight/thick/thin/angry/sad/arched '
+    '(wide is the most common - 52% of real brows reach the side of the face), '
+    'noseStyle dot/line/'
     'bridge, scarStyle cheekL/cheekR/brow/cross, '
     'maskStyle half/eyes (maskHex only when a mask is set). blushStyle is '
     'optional and defaults to cheek — write '
@@ -1193,6 +1201,40 @@ const Map<String, dynamic> _ultramanRecipe = {
   'noise': 0.06,
 };
 
+/// 眉毛形状的加权配额。与 [dilateEyeBudget] 同一个道理，但问题更严重：
+/// 实测 30 张里 browStyle 100% 是 straight——不是模型选错了，是它压根没写
+/// 这个字段，直接吃了 SkinRecipe 的默认值。
+///
+/// 真人的分布（`Output/brow_profile.py`，117 张有眉的样本）：最宽一行 6px
+/// 占 52%、4px 占 12%、2px 14%、1px 7%，另外 26.5% 只有一行。所以「宽眉」和
+/// 「细眉」都必须真的出现，不能全靠 straight。
+///
+/// 和眼睛一样只改判 straight：它是默认值，换上 wide/thick/thin/angry/sad/
+/// arched 都不破坏角色语义。模型如果明确写了某个形状，说明它真在判断，保留。
+String dilateBrowBudget(String style, String name) {
+  if (style != 'straight') return style;
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  if (h % 100 < 24) return 'straight';
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  var t = h2 % 76;
+  for (final e in const [
+    ['wide', 30],
+    ['thick', 18],
+    ['thin', 14],
+    ['angry', 8],
+    ['sad', 3],
+    ['arched', 3],
+  ]) {
+    final w = e[1] as int;
+    if (t < w) return e[0] as String;
+    t -= w;
+  }
+  return 'wide';
+}
+
 /// 眼型的加权配额稀释。
 ///
 /// 为什么必须放在代码里：提示词已经写满了百分比和角色清单，但模型一次只
@@ -1271,6 +1313,21 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
       r.name);
   head['crestStyle'] = pick(head['crestStyle'] as String? ?? '',
       const ['center', 'horns', 'stripe', 'none'], 'none');
+  // 眉毛形状过去完全没有归一化：模型给什么就渲染什么，而它几乎从不写这个
+  // 字段，于是 100% 落到默认值 straight。这里加白名单 + 配额稀释。
+  head['browStyle'] = dilateBrowBudget(
+      pick(head['browStyle'] as String? ?? '',
+          const [
+            'straight',
+            'wide',
+            'thick',
+            'thin',
+            'angry',
+            'sad',
+            'arched'
+          ],
+          'straight'),
+      r.name);
   head['mouthStyle'] = pick(head['mouthStyle'] as String? ?? '',
       const ['line', 'smile', 'grim', 'grin', 'fang'], 'line');
   // v12 面部特征：A 组填空白行、B 组眼型结构化。

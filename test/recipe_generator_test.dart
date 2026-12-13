@@ -1054,6 +1054,28 @@ void main() {
       expect(r.legs.base, 'base');
     });
 
+    test('眉毛配额：100 个不同名字下 wide 是最大档，straight 不再垄断', () {
+      // 真人有眉的 117 张里，最宽一行 6px 占 52%、4px 只占 12%。
+      // 旧版 browStyle 100% 是 straight（模型从不写这个字段），等于把
+      // 52% 的宽眉全画成了 12% 的窄眉。这条测试钉住稀释后的档位分布。
+      final counts = <String, int>{};
+      for (var i = 0; i < 100; i++) {
+        final s = dilateBrowBudget('straight', 'probe-$i');
+        counts[s] = (counts[s] ?? 0) + 1;
+      }
+      expect(counts['wide']! > counts['straight']!, isTrue,
+          reason: '宽眉应当是最大档，实测 $counts');
+      expect(counts['straight']! < 40, isTrue, reason: '实测 $counts');
+      expect(counts.containsKey('thin'), isTrue);
+      expect(counts.containsKey('arched'), isTrue);
+    });
+
+    test('眉毛配额只改判 straight，模型明确写的形状原样保留', () {
+      for (final s in ['wide', 'thick', 'thin', 'angry', 'sad', 'arched']) {
+        expect(dilateBrowBudget(s, 'any-name-123'), s);
+      }
+    });
+
   });
 }
 
