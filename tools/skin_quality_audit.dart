@@ -201,7 +201,19 @@ Future<_Stats> _audit(String path) async {
   if (colors.length < minColors) flags.add('颜色过少');
   if (covered < 4) flags.add('层次不足');
   if (coverage < 0.08) flags.add('主体缺失');
-  if (coverage > 0.70) flags.add('外层盖满');
+  // 「整图不透明像素占比」的上限判据必须跟着外层画法重标。
+  //
+  // v1.7.43 定的是 0.70，那时外层壳几乎全是六面全填，覆盖率中位数 81~87%，
+  // 0.70 确实能把「衣服糊成一块」的挑出来。v1.7.46 把外层改成 outline/open/
+  // sleeve 四种镂空画法后，覆盖率整体下移，250 张实测 min 60 / p25 72 /
+  // 中位 73 / p75 77 / max 79——0.70 低于中位数，等于把大半库存判成异常，
+  // 219 张误报就是这么来的。
+  //
+  // 现在的上限 0.85：只有外层彻底不分层（四画法全退化成 full 且内层也填满）
+  // 才会越过。这一项只做提示，不进断言——真正抓「糊成一块」的是
+  // skin_visual_check.dart 里的「外层盖满」外观判据，它按外层 UV 单独算，
+  // 和这里的整图占比不是一回事。
+  if (coverage > 0.85) flags.add('外层盖满');
   if (meanLum < 0.12) flags.add('过暗');
   if (meanLum > 0.92) flags.add('过亮');
 

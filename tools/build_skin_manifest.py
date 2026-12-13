@@ -180,15 +180,28 @@ def main():
 
     # ---- 双向校验 ----
     on_disk = set()
+    cape_on_disk = set()
     for p in glob.glob(os.path.join(SKIN_DIR, "*.png")):
         base = os.path.basename(p)
         if base.endswith("_cape.png"):
+            cape_on_disk.add(base)
             continue
         on_disk.add(base)
 
     missing_file = [e["file"] for e in entries
                     if not os.path.exists(os.path.join(SKIN_DIR, e["file"]))]
     unlisted = sorted(on_disk - seen_files)
+
+    # 披风孤儿：磁盘上有 _cape.png，但没有任何条目登记它。
+    #
+    # v1.7.48 之前这段是直接 continue 跳过披风的，理由是「披风由配方决定，
+    # 不由清单决定」。后果是配方后来把 cape.enabled 关掉的皮肤，其历史披风
+    # PNG 会一直躺在目录里、被打进安装包、却不出现在任何下载清单里——
+    # nova-captain_cape.png 与 stormhammer-herald_cape.png 就是这么待了两天
+    # （磁盘 90 张 vs 清单 88 条）。孤儿披风不是无害的：它让「338 个文件」
+    # 这类对外口径对不上，也容易被误当成某张皮肤真的带披风。
+    cape_listed = {e["cape"] for e in entries if e.get("cape")}
+    cape_orphan = sorted(cape_on_disk - cape_listed)
 
     ok = True
     if missing_file:
@@ -201,6 +214,13 @@ def main():
         print(f"\n错误：磁盘上有 {len(unlisted)} 张 PNG 未登记：")
         for f in unlisted:
             print("  ", f)
+    if cape_orphan:
+        ok = False
+        print(f"\n错误：磁盘上有 {len(cape_orphan)} 张披风 PNG 无人认领"
+              f"（对应皮肤配方已关掉披风）：")
+        for f in cape_orphan:
+            print("  ", f)
+        print("  处理方式：删除该 PNG，或把对应配方 cape.enabled 改回 true 后重绘。")
     if not ok:
         print("\n清单未写入。请先修正上述不一致。")
         return 1
