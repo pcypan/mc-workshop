@@ -47,6 +47,61 @@ class PaintRegion {
       {this.outer = false});
 }
 
+/// 一次部件贴入的像素快照：记下被改写的像素偏移与旧值，供「无+确认」按部位撤销。
+///
+/// 只存真正被盖写的像素（部件透明区不覆盖原像素），所以还原时不会误伤手绘。
+/// [offsets] 是 64×64 RGBA 缓冲的字节偏移（每像素 4 字节），[oldValues] 与之一一对应。
+class PasteRecord {
+  final String region;
+  final List<int> offsets;
+  final Uint8List oldValues;
+
+  const PasteRecord({
+    required this.region,
+    required this.offsets,
+    required this.oldValues,
+  });
+}
+
+/// 对比贴入前后缓冲，生成一条 [PasteRecord]：只收真正变化的整像素。
+/// 纯函数，便于单元测试钉住「只还原被部件盖住的像素、不碰手绘」。
+PasteRecord capturePaste(Uint8List before, Uint8List after, String region) {
+  final offsets = <int>[];
+  final oldValues = <int>[];
+  for (var o = 0; o < after.length && o < before.length; o += 4) {
+    if (after[o] == before[o] &&
+        after[o + 1] == before[o + 1] &&
+        after[o + 2] == before[o + 2] &&
+        after[o + 3] == before[o + 3]) {
+      continue;
+    }
+    offsets.add(o);
+    oldValues.addAll([
+      before[o],
+      before[o + 1],
+      before[o + 2],
+      before[o + 3],
+    ]);
+  }
+  return PasteRecord(
+    region: region,
+    offsets: offsets,
+    oldValues: Uint8List.fromList(oldValues),
+  );
+}
+
+/// 把一条 [PasteRecord] 记录的像素还原成贴入前的值（原地写 [buffer]）。
+void restorePaste(Uint8List buffer, PasteRecord record) {
+  for (var k = 0; k < record.offsets.length; k++) {
+    final o = record.offsets[k];
+    if (o + 3 >= buffer.length) break;
+    buffer[o] = record.oldValues[k * 4];
+    buffer[o + 1] = record.oldValues[k * 4 + 1];
+    buffer[o + 2] = record.oldValues[k * 4 + 2];
+    buffer[o + 3] = record.oldValues[k * 4 + 3];
+  }
+}
+
 /// 内层区域（角色本体）。
 const List<PaintRegion> kBaseRegions = [
   PaintRegion('头·顶', 8, 0, 8, 8),
@@ -226,6 +281,16 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   /// 最近落笔落在哪个身体部位，决定侧栏推荐排序。null 表示还没落笔。
   String? _activeRegion;
+
+  /// 点货架第 0 格「无」后进入待确认态：再点确认按钮=清除当前部位的部件贴图。
+  /// 与普通「未选中」区分开——未选中时确认按钮禁用，点「无」后按钮变清除。
+  bool _clearRegionPending = false;
+
+  /// 部件贴入历史：记下每次贴入改写了哪些像素、贴入前的值。
+  /// 「无 + 确认」按落笔部位找出对应记录逆序还原，把部件贴图清掉、露出底图，
+  /// 方便手搓用户在这块自己画。只还原被部件盖住的像素，不碰无关手绘。
+  final List<PasteRecord> _pasteRecords = [];
+  static const int _pasteRecordLimit = 40;
 
   @override
   void initState() {
@@ -473,6 +538,9 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   Future<void> _applyPart() async {
     if (_layer != SkinEditLayer.skin) return;
     final brush = _brush.toARGB32();
+    // 贴入前留一份像素底片：贴完后 diff 出真正被部件盖写的像素，
+    // 记进 _pasteRecords 供「无+确认」按部位还原（只还原被盖的，不碰手绘）。
+    final before = Uint8List.fromList(_pixels);
     _pushUndo();
     String hint;
     if (_partMode == _PartMode.shell) {
@@ -518,9 +586,54 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         hint = '已${part.category.isPanel ? '替换整面' : '贴入'}「${part.category.label}」并换成当前画笔色';
       }
     }
+    // 记下这次贴入实际改写的像素（透明区不覆盖，diff 自动跳过），
+    // 落到「当前落笔部位」名下；没落过笔就归到 'arms' 兜底，
+    // 保证「无+确认」总能清掉最近贴的那批部件。
+    _recordPaste(before);
     _rememberColor(_brush);
     await _refreshPreview();
     if (mounted) setState(() => _statusHint = hint);
+  }
+
+  /// 把这次贴入实际改写的像素记成一条记录，落到当前落笔部位名下。
+  /// 没落过笔就归到 'arms' 兜底，保证「无+确认」总能清掉最近贴的那批部件。
+  void _recordPaste(Uint8List before) {
+    final rec = capturePaste(before, _pixels, _activeRegion ?? 'arms');
+    if (rec.offsets.isEmpty) return;
+    _pasteRecords.add(rec);
+    if (_pasteRecords.length > _pasteRecordLimit) {
+      _pasteRecords.removeAt(0);
+    }
+  }
+
+  /// 「无 + 确认」：把当前落笔部位上部件贴入时盖写的像素还原成贴入前的值。
+  /// 只动落在 [region] 的那批记录，逆序还原（后贴的先撤），不碰其它部位和手绘。
+  Future<void> _clearRegionParts() async {
+    if (_layer != SkinEditLayer.skin) return;
+    final region = _activeRegion ?? 'arms';
+    // 找出属于该部位的记录；没有就只清状态，不动画布。
+    final hits = _pasteRecords.where((r) => r.region == region).toList();
+    if (hits.isEmpty) {
+      if (mounted) {
+        setState(() {
+          _clearRegionPending = false;
+          _statusHint = '当前部位没有可清除的部件贴图';
+        });
+      }
+      return;
+    }
+    _pushUndo();
+    for (final rec in hits.reversed) {
+      restorePaste(_pixels, rec);
+    }
+    _pasteRecords.removeWhere((r) => r.region == region);
+    await _refreshPreview();
+    if (mounted) {
+      setState(() {
+        _clearRegionPending = false;
+        _statusHint = '已清除「${_regionCn(region)}」的部件贴图，可以直接手绘';
+      });
+    }
   }
 
   String _statusHint = '';
@@ -1120,6 +1233,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                       _partMode = mode;
                       _selectedPart = null;
                       _selectedKit = null;
+                      _clearRegionPending = false;
                       if (mode == _PartMode.panel) {
                         _partCategory = SkinPartCategory.headFace;
                       } else if (mode == _PartMode.patch &&
@@ -1134,19 +1248,33 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         ),
         const SizedBox(height: 6),
         // 类别行（贴片/整面共用类别 chip；壳用套装名）。
-        WheelScrollView(
-          axis: Axis.horizontal,
-          extent: 32,
-          child: Row(children: _categoryItems),
+        // 改成 Wrap 自动折成两排：类别有 23 个，单行要横向滚动才能看全，
+        // 两排一屏就能扫完，切类别不用先横向拖。chip 自带 right:6 间距。
+        Wrap(
+          spacing: 0,
+          runSpacing: 4,
+          children: _categoryItems,
         ),
         const SizedBox(height: 8),
         if (pool == null)
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Text(
-              _partPoolFailed ? '部件池读取失败，绘制功能不受影响。' : '部件池加载中…',
-              style: TextStyle(fontSize: 11, color: c.muted),
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  child: Text(
+                    _partPoolFailed
+                        ? '部件池读取失败，绘制功能不受影响。'
+                        : '部件池加载中…',
+                    style: TextStyle(fontSize: 11, color: c.muted),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              // 按钮常驻：池子没加载完也能看到（此时为禁用态）。
+              _buildApplyButton(c),
+            ],
           )
         else ...[
           Text(
@@ -1155,7 +1283,13 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
             style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
           ),
           const SizedBox(height: 8),
-          _PartGrid(
+          // 网格在左、确认按钮在右：把按钮放进右侧空白，和缩略图并排，
+          // 不用再滚到网格下方才够得到。
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _PartGrid(
             layoutKey: Object.hash(_partMode, _partCategory, _shellName),
             itemCount: (_partMode == _PartMode.shell
                     ? pool.shells(_shellName).length
@@ -1166,15 +1300,13 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
               if (i == 0) {
                 return _noneSlot(
                   c: c,
-                  selected: _partMode == _PartMode.shell
-                      ? _selectedKit == null
-                      : _selectedPart == null,
+                  selected: _clearRegionPending,
                   onTap: () => setState(() {
-                    if (_partMode == _PartMode.shell) {
-                      _selectedKit = null;
-                    } else {
-                      _selectedPart = null;
-                    }
+                    // 点「无」= 进入「清除当前部位部件贴图」待确认态，
+                    // 再点确认按钮才真正清除。普通未选中不会误触清除。
+                    _selectedPart = null;
+                    _selectedKit = null;
+                    _clearRegionPending = true;
                   }),
                 );
               }
@@ -1225,6 +1357,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   } else {
                     _selectedPart = _orderedParts(pool)[index];
                   }
+                  _clearRegionPending = false;
                 }),
                 child: Container(
                   padding: const EdgeInsets.all(3),
@@ -1254,23 +1387,33 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 ),
               );
             },
+                ), // _PartGrid
+              ), // Expanded
+              const SizedBox(width: 12),
+              _buildApplyButton(c),
+            ],
           ),
         ],
-        const SizedBox(height: 8),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            key: const Key('manual_part_apply'),
-            onPressed: _partHasSelection && !_busyForPart ? _applyPart : null,
-            icon: const Icon(Icons.add_photo_alternate_outlined, size: 16),
-            label: Text(_applyLabel),
-            style: FilledButton.styleFrom(
-                minimumSize: const Size(double.infinity, 38)),
-          ),
-        ),
       ],
     );
   }
+
+  /// 部件区确认按钮：贴入部件 / 点「无」后清除当前部位部件贴图。
+  /// 按文案自适应、收紧到内容宽度，不横贯整行。
+  Widget _buildApplyButton(McColors c) => FilledButton.icon(
+        key: const Key('manual_part_apply'),
+        onPressed: _canApplyPart && !_busyForPart ? _onApplyTap : null,
+        icon: Icon(
+          _clearRegionPending
+              ? Icons.cleaning_services_outlined
+              : Icons.add_photo_alternate_outlined,
+          size: 16,
+        ),
+        label: Text(_applyLabel),
+        style: FilledButton.styleFrom(
+            minimumSize: const Size(160, 34),
+            padding: const EdgeInsets.symmetric(horizontal: 16)),
+      );
 
   /// 货架第 0 格"无"：点它取消当前部件/联动壳选择，表示不贴任何部件。
   Widget _noneSlot({
@@ -1316,7 +1459,17 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         _ => _selectedPart != null,
       };
 
+  /// 确认按钮可点：选中了部件，或点了「无」进入清除待确认态。
+  bool get _canApplyPart => _clearRegionPending || _partHasSelection;
+
+  /// 确认按钮的实际动作：清除态走按部位清除，否则正常贴入。
+  Future<void> _onApplyTap() =>
+      _clearRegionPending ? _clearRegionParts() : _applyPart();
+
   String get _applyLabel {
+    if (_clearRegionPending) {
+      return '清除「${_regionCn(_activeRegion ?? 'arms')}」部件贴图';
+    }
     if (_partMode == _PartMode.shell) {
       return _selectedKit == null
           ? '先选一套联动壳'
@@ -1346,6 +1499,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 onSelected: (_) => setState(() {
                   _shellName = name;
                   _selectedKit = null;
+                  _clearRegionPending = false;
                 }),
               ),
             )
@@ -1360,6 +1514,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 onSelected: (_) => setState(() {
                   _partCategory = cat;
                   _selectedPart = null;
+                  _clearRegionPending = false;
                 }),
               ),
             ),
@@ -1803,7 +1958,7 @@ class _KitThumbPainter extends CustomPainter {
       old.face != face || old.pixels != pixels || old.color != color;
 }
 
-/// 部件候选网格：按可用宽度自动排 2-3 列，超出高度纵向滚动。
+/// 部件候选网格：每行 4~5 个，超出高度纵向滚动。
 ///
 /// 部件扩到每类 40 款后，单行横向货架太长；改成网格后一屏能看到更多、
 /// 推荐高亮对比更直观。第 0 格是"无"取消项，由 itemBuilder 负责。
@@ -1846,8 +2001,9 @@ class _PartGridState extends State<_PartGrid> {
       const cellW = 68.0;
       const cellH = 72.0;
       const gap = 6.0;
-      // 2-3 列：窄屏至少 2 列，宽屏最多 3 列。
-      final cols = (cons.maxWidth / (cellW + gap)).floor().clamp(2, 3);
+      // 每行 4~5 个：窄屏至少 4 列，宽屏最多 5 列。
+      // 用户要的是「一行排开看得更多」，2 列太窄要滚很久才翻完 40 款。
+      final cols = (cons.maxWidth / (cellW + gap)).floor().clamp(4, 5);
       final rows = (widget.itemCount / cols).ceil();
       // 最多显示 5 行，超出纵向滚动；行数不足时按实际高度收缩。
       final shownRows = rows < 5 ? rows : 5;

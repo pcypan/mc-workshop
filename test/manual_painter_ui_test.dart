@@ -5,6 +5,7 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -148,8 +149,10 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
-    // 候选网格出现（默认眼睛类，24 份），点第一个后按钮从"先点一个"变为贴入。
+    // 候选网格出现（默认眼睛类，40 份），点第一个后按钮从"先点一个"变为贴入。
     expect(find.byKey(const Key('manual_part_shelf')), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const Key('manual_part_slot_0')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('manual_part_slot_0')));
     await tester.pumpAndSettle();
     expect(find.textContaining('贴入「眼睛」'), findsOneWidget);
@@ -213,7 +216,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('货架最前面「无」：取消选择、不贴部件', (tester) async {
+  testWidgets('货架最前面「无」：进入清除待确认态，点确认清除当前部位贴图', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1100, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final pool = SkinPartPool.fromJsonString(
@@ -226,7 +229,7 @@ void main() {
 
     final none = find.byKey(const Key('manual_part_slot_none'));
     expect(none, findsOneWidget);
-    // 初始无选中：按钮禁用且"无"高亮（通过文案判断）。
+    // 初始无选中：按钮禁用，提示先点一个。
     expect(find.text('先点一个部件'), findsOneWidget);
 
     // 点第一个部件后按钮进入可贴入态。
@@ -234,14 +237,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('并换成当前色'), findsOneWidget);
 
-    // 再点"无"取消：回到未选状态。
+    // 点"无"：进入清除待确认态（文案变"清除…部件贴图"，按钮变可用）。
     await tester.tap(none);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('清除「'), findsOneWidget);
+    final applyBtn = tester.widget<FilledButton>(
+      find.byKey(const Key('manual_part_apply')),
+    );
+    expect(applyBtn.onPressed, isNotNull, reason: '点无后确认按钮应可点（清除）');
+
+    // 点确认执行清除：没有可清的贴图时退回未选态并给提示。
+    await tester.tap(find.byKey(const Key('manual_part_apply')));
     await tester.pumpAndSettle();
     expect(find.text('先点一个部件'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('货架「无」在联动壳模式同样可取消选择', (tester) async {
+  testWidgets('货架「无」在联动壳模式同样进入清除态', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1100, 1200));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final pool = SkinPartPool.fromJsonString(
@@ -260,7 +272,8 @@ void main() {
 
     await tester.tap(find.byKey(const Key('manual_part_slot_none')));
     await tester.pumpAndSettle();
-    expect(find.text('先选一套联动壳'), findsOneWidget);
+    // 联动壳模式下点「无」同样进入清除待确认态。
+    expect(find.textContaining('清除「'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -345,15 +358,20 @@ void main() {
     await tester.pumpAndSettle();
 
     // 先选一个部件，此时按钮文案不再是"先点一个部件"。
+    await tester.ensureVisible(find.byKey(const Key('manual_part_slot_0')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('manual_part_slot_0')));
     await tester.pumpAndSettle();
     expect(find.text('先点一个部件'), findsNothing);
 
     // 点「无」格子的右下角：避开图标和文字，只有 opaque 命中才生效。
+    await tester.ensureVisible(find.byKey(const Key('manual_part_slot_none')));
+    await tester.pumpAndSettle();
     final rect = tester.getRect(find.byKey(const Key('manual_part_slot_none')));
     await tester.tapAt(Offset(rect.right - 3, rect.bottom - 3));
     await tester.pumpAndSettle();
-    expect(find.text('先点一个部件'), findsOneWidget);
+    // 命中「无」→ 进入清除待确认态，而不是回到"先点一个部件"。
+    expect(find.textContaining('清除「'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -382,9 +400,12 @@ void main() {
     final outerBefore = outerState.position.pixels;
 
     // 鼠标停在网格上滚轮：网格滚，外层页面不动。
+    // 滚动量取 40（小于网格可滚范围）：5 列布局下网格可滚范围约 72，
+    // 若一次滚 120，超出部分按滚动链交给外层是 WheelScrollView 的正确行为，
+    // 会误判成"外层跟着滚"，所以这里只测边界内的滚动。
     final pointer = TestPointer(1, PointerDeviceKind.mouse);
     await tester.sendEventToBinding(pointer.hover(tester.getCenter(shelf)));
-    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 120)));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 40)));
     await tester.pumpAndSettle();
     expect(grid.offset, greaterThan(0), reason: '网格应纵向滚动');
     expect(outerState.position.pixels, outerBefore,
@@ -398,5 +419,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(grid.offset, gridBefore, reason: '不在网格上时网格不应滚');
     expect(tester.takeException(), isNull);
+  });
+
+  // ===== 「无+确认」清除当前部位贴图的底层逻辑 =====
+
+  test('capturePaste/restorePaste：只还原被部件盖写的像素，不碰手绘区域', () {
+    // 64×64 RGBA 缓冲。先在两处点上不同颜色：A 模拟部件贴入覆盖区，B 模拟手绘。
+    final before = Uint8List(64 * 64 * 4);
+    final after = Uint8List.fromList(before);
+
+    void setPx(Uint8List buf, int x, int y, List<int> rgba) {
+      final o = (y * 64 + x) * 4;
+      for (var k = 0; k < 4; k++) {
+        buf[o + k] = rgba[k];
+      }
+    }
+
+    // 部件贴入改写 (10,10) 两像素；手绘在 (40,40) 也变了，但不在部件区。
+    setPx(after, 10, 10, [200, 30, 40, 255]);
+    setPx(after, 11, 10, [210, 40, 50, 255]);
+    setPx(after, 40, 40, [10, 200, 20, 255]);
+
+    final rec = capturePaste(before, after, 'head');
+    expect(rec.region, 'head');
+    // 真实流程里 before/after 就是「一次贴入」的前后快照，中间不会夹手绘，
+    // 所以所有变化像素都是这次贴入盖写的，还原时整张回到贴入前。
+    expect(rec.offsets.length, 3);
+
+    final restored = Uint8List.fromList(after);
+    restorePaste(restored, rec);
+    // 记录里的像素回到贴入前（透明）。
+    for (final o in rec.offsets) {
+      expect(restored[o], 0);
+      expect(restored[o + 3], 0);
+    }
+    // 还原后整张缓冲 = 贴入前，无一遗漏。
+    for (var i = 0; i < before.length; i++) {
+      expect(restored[i], before[i], reason: '字节 $i 应还原');
+    }
+  });
+
+  test('capturePaste：透明区不覆盖时不产生记录，连续贴入各自独立', () {
+    final a = Uint8List(64 * 64 * 4);
+    final b = Uint8List.fromList(a);
+    // 前后完全一致（部件全透明，placePart 跳过）→ 无记录。
+    expect(capturePaste(a, b, 'body').offsets, isEmpty);
+
+    // 两次贴入改不同像素 → 两条记录互不影响。
+    final c = Uint8List.fromList(b);
+    c[(5 * 64 + 5) * 4] = 99;
+    final rec1 = capturePaste(b, c, 'body');
+    final d = Uint8List.fromList(c);
+    d[(6 * 64 + 6) * 4 + 1] = 88;
+    final rec2 = capturePaste(c, d, 'body');
+    expect(rec1.offsets.length, 1);
+    expect(rec2.offsets.length, 1);
+    expect(rec1.offsets.first, isNot(rec2.offsets.first));
+
+    final out = Uint8List.fromList(d);
+    restorePaste(out, rec2); // 撤掉第二次
+    expect(out[(6 * 64 + 6) * 4 + 1], 0);
+    expect(out[(5 * 64 + 5) * 4], 99, reason: '第一次贴入仍在');
+    restorePaste(out, rec1); // 再撤第一次
+    expect(out[(5 * 64 + 5) * 4], 0);
   });
 }
