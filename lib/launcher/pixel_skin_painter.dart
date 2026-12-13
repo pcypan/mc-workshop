@@ -326,6 +326,26 @@ class ShadeRamp {
     final t = (facingLight * 1.15).clamp(0.0, 1.0);
     return step((t * (length - 1)).round());
   }
+
+  /// 同 [forLight]，但在相邻两阶之间做线性混合、不量化到档。
+  ///
+  /// 为什么需要它：`forLight` 把连续的朝向光 `round()` 成整数档，同一个面上
+  /// 的 8 列共用一组几乎相同的 facingLight，全部落进同一档 —— 一面就是一块
+  /// 纯色。实测把外层档数从 5 加到 9，Sobel 梯度中位只从 0.0897 变到 0.0897，
+  /// 因为变的是「整面落在第几档」，不是「面内有过渡」。
+  ///
+  /// 这个版本让相邻列落在两阶之间，横向才有真正的渐变。
+  ui.Color atLight(double facingLight) {
+    if (_steps.isEmpty) return const ui.Color(0xFF000000);
+    if (_steps.length == 1) return _steps.first;
+    final t = (facingLight * 1.15).clamp(0.0, 1.0);
+    final pos = t * (_steps.length - 1);
+    final i0 = pos.floor().clamp(0, _steps.length - 1);
+    final i1 = (i0 + 1).clamp(0, _steps.length - 1);
+    final f = pos - i0;
+    if (f <= 0 || i0 == i1) return _steps[i0];
+    return ui.Color.lerp(_steps[i0], _steps[i1], f)!;
+  }
 }
 
 /// 六面朝向的默认光照系数（0..1，越大越亮）。
@@ -1995,6 +2015,58 @@ void _applyHemCut(
 /// 这里显式传入展开的系数，让 6 阶时也能拿到「高光」那一档。
 ///
 /// flat 模式（非 ramp）只需要 2 阶：本色 + 压暗一档，用于侧面对比。
+/// 外层色阶倍率（实验开关，默认 1 = 生产行为）。
+///
+/// 背景：Sobel 统计显示自研皮肤相邻像素灰度差中位 0.39~0.50，真人 0.19，
+/// 差 2~2.6 倍。色相族/彩色占比换题材后已经压进真人区间了，剩下的唯一差距
+/// 就是「一档跳得太猛」。这个开关把外层 levels 线性插值加密，步长按倍率
+/// 摊薄，用来验证「档数不够」到底是不是梯度过硬的原因。
+///
+/// 只作用于 [_garmentRamp]（外层衣物），内层皮肤、头发、帽子都不动。
+int _rampStepMultiplier = 1;
+
+/// 设置外层色阶倍率（仅测试工具调用，生产保持 1）。
+void setRampStepMultiplier(int m) => _rampStepMultiplier = m.clamp(1, 3);
+
+/// 面内连续渐变开关（实验旋钮，默认 false = 生产行为）。
+///
+/// 打开后躯干/手臂/腿的横向取色改走 [ShadeRamp.atLight]（相邻阶线性混合），
+/// 不再 `round()` 到整数档。六个面的朝向光系数、部件分区、贴图条款全都不变，
+/// 只让「同一面里的 8 列」之间有真正的明暗过渡。
+///
+/// 依据：Sobel 统计显示自研相邻像素灰度差中位 0.39~0.50、真人 0.19；而把
+/// 外层档数 5→9 之后梯度纹丝不动（0.0897→0.0897），说明瓶颈是量化本身，
+/// 不是档位数量。
+bool _columnGradient = false;
+
+/// 设置面内连续渐变（仅测试工具调用，生产保持 false）。
+void setColumnGradient(bool on) => _columnGradient = on;
+
+/// 面内取色的统一入口：开 [setColumnGradient] 时连续插值，否则量化到档。
+ui.Color _shadeAt(ShadeRamp ramp, double l) =>
+    _columnGradient ? ramp.atLight(l) : ramp.forLight(l);
+
+/// 把色阶系数列表线性插值加密：[m]=2 时 n 档变 2n-1 档，相邻步长减半。
+List<double> _densifyLevels(List<double> lv, int m) {
+  if (m <= 1 || lv.length < 2) return lv;
+  final out = <double>[];
+  for (var i = 0; i < lv.length - 1; i++) {
+    final a = lv[i], b = lv[i + 1];
+    for (var k = 0; k < m; k++) {
+      out.add(a + (b - a) * (k / m));
+    }
+  }
+  out.add(lv.last);
+  return out;
+}
+
+/// 外层色阶的统一入口：按当前倍率加密后再交给 [ShadeRamp]。
+ShadeRamp _mkGarmentRamp(ui.Color base, List<double> levels,
+        {bool multiplyUp = false}) =>
+    ShadeRamp(base,
+        levels: _densifyLevels(levels, _rampStepMultiplier),
+        multiplyUp: multiplyUp);
+
 ShadeRamp _garmentRamp(ui.Color base, int steps, bool ramp) {
   if (!ramp) {
     return ShadeRamp(base, levels: const [0.82, 1.00]);
@@ -2003,23 +2075,24 @@ ShadeRamp _garmentRamp(ui.Color base, int steps, bool ramp) {
   // #5A3A1E 这种深皮革走完是 #C0AAA0 的灰，而顶面（肩膀、帽顶）在俯视角里
   // 占的可见面积很大 —— 深色外套的肩膀会变成一块浅灰板，非常出戏。
   if (_lumOf(base) < 0.28) {
-    return ShadeRamp(base,
-        levels: const [0.52, 0.72, 0.86, 1.00, 1.34], multiplyUp: true);
+    return _mkGarmentRamp(base, const [0.52, 0.72, 0.86, 1.00, 1.34],
+        multiplyUp: true);
   }
   switch (steps.clamp(1, 6)) {
     case 1:
-      return ShadeRamp(base, levels: const [1.00]);
+      return _mkGarmentRamp(base, const [1.00]);
     case 2:
-      return ShadeRamp(base, levels: const [0.55, 1.00]);
+      return _mkGarmentRamp(base, const [0.55, 1.00]);
     case 3:
-      return ShadeRamp(base, levels: const [0.58, 1.00, 1.48]);
+      return _mkGarmentRamp(base, const [0.58, 1.00, 1.48]);
     case 4:
-      return ShadeRamp(base, levels: const [0.52, 0.72, 1.10, 1.45]);
+      return _mkGarmentRamp(base, const [0.52, 0.72, 1.10, 1.45]);
     case 6:
       // 六阶：暗部再下探一档，亮部再加一档高光。
-      return ShadeRamp(base, levels: const [0.46, 0.58, 0.76, 1.00, 1.30, 1.62]);
+      return _mkGarmentRamp(
+          base, const [0.46, 0.58, 0.76, 1.00, 1.30, 1.62]);
     default: // 5
-      return ShadeRamp(base);
+      return _mkGarmentRamp(base, const [0.46, 0.70, 1.00, 1.32, 1.62]);
   }
 }
 
@@ -4059,20 +4132,20 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
           final l = baseLight * centerBias + vBias;
           if (cx == 0 || cx == 7) {
             // 侧条：压暗一阶，形成明显轮廓。
-            b.set(x + col, y + row, bodyRamp.forLight(l - _bias(0.18)));
+            b.set(x + col, y + row, _shadeAt(bodyRamp, l - _bias(0.18)));
           } else if (cx == 1 || cx == 6) {
             // 次外侧：上半身可填 inner，否则压暗。
             if (inner != null && row < 5) {
-              b.set(x + col, y + row, _innerSkinRamp(inner, r.outer.rampSteps).forLight(l - _bias(0.06)));
+              b.set(x + col, y + row, _shadeAt(_innerSkinRamp(inner, r.outer.rampSteps), l - _bias(0.06)));
             } else {
-              b.set(x + col, y + row, bodyRamp.forLight(l - _bias(0.10)));
+              b.set(x + col, y + row, _shadeAt(bodyRamp, l - _bias(0.10)));
             }
           } else {
             // 中央区：上半身主色、下半身 lower 色，各自按明度取阶。
             if (row < 8) {
-              b.set(x + col, y + row, bodyRamp.forLight(l));
+              b.set(x + col, y + row, _shadeAt(bodyRamp, l));
             } else {
-              b.set(x + col, y + row, _innerSkinRamp(lower, r.outer.rampSteps).forLight(l - _bias(0.04)));
+              b.set(x + col, y + row, _shadeAt(_innerSkinRamp(lower, r.outer.rampSteps), l - _bias(0.04)));
             }
           }
         }
@@ -4109,7 +4182,7 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
             final cx = mirror ? 7 - col : col;
             // 胸板本身是独立材质，给它自己的色阶；两端留侧条压暗。
             final lv = (cx == 0 || cx == 7) ? l - _bias(0.25) : l + _bias(0.04);
-            b.set(x + col, y + row, cRamp.forLight(lv));
+            b.set(x + col, y + row, _shadeAt(cRamp, lv));
           }
         }
       } else {
@@ -4137,7 +4210,7 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
         for (var col = 0; col < 4; col++) {
           final t = col / 3; // 0..1
           final l = FaceLight.side + (t - 0.5) * 0.14;
-          b.set(sx + col, 20 + row, sRamp.forLight(l));
+          b.set(sx + col, 20 + row, _shadeAt(sRamp, l));
         }
       }
       if (inner != null) {
@@ -4189,7 +4262,7 @@ void _drawArms(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
         for (var col = 0; col < 4; col++) {
           final t = col / 3; // 0..1
           final l = facing + (t - 0.5) * 0.20;
-          b.set(x + col, y + row, armRamp.forLight(l));
+          b.set(x + col, y + row, _shadeAt(armRamp, l));
         }
       }
     } else {
@@ -4278,7 +4351,7 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
         for (var col = 0; col < 4; col++) {
           final t = col / 3;
           final l = facing + (t - 0.5) * 0.20;
-          b.set(x + col, y + row, legRamp.forLight(l));
+          b.set(x + col, y + row, _shadeAt(legRamp, l));
         }
       }
     } else {
@@ -4296,7 +4369,7 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
         for (var row = 0; row < 12; row++) {
           for (var col = 1; col < 3; col++) {
             final lv = row < 4 ? facing - 0.16 : facing - 0.02;
-            b.set(x + col, y + row, cR.forLight(lv));
+            b.set(x + col, y + row, _shadeAt(cR, lv));
           }
         }
       } else {
