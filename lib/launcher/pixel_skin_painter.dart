@@ -3312,6 +3312,10 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
     'mohawk': [2, 1, 8],
     'bun': [1, 3, 4],
     'twintail': [1, 4, 8],
+    // 后梳露额：正面一行刘海都不留，额头整块露出，只靠两鬓定轮廓。
+    // 真人 115 张可判样本里 frontRows=0（完全不遮额头）占 34%，是最大一档，
+    // 而旧 12 档里最小也是 1 行 —— 这一大群人此前完全没有对应画法。
+    'swept': [0, 2, 6],
     // 旧档位名（存量 100 条配方里可能出现）按同一套覆盖率重新解释：
     'spiky': [1, 3, 8],
     'slick': [1, 2, 4],
@@ -3403,6 +3407,12 @@ void _drawHair(PixelBuffer b, String style, ui.Color hair,
   switch (style) {
     case 'short':
       b.fill(8, 8, 8, 1, hair);
+      b.fill(8, 9, 1, 2, hair);
+      b.fill(15, 9, 1, 2, hair);
+      break;
+    case 'swept':
+      // flat 路径没有 ramp 的 front=0 概念，退化成「背头」：额头中间留空，
+      // 只压两侧鬓角。保证旧 shading 下也不会变成光头。
       b.fill(8, 9, 1, 2, hair);
       b.fill(15, 9, 1, 2, hair);
       break;

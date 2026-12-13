@@ -42,7 +42,7 @@ const String kRecipeGenSystem =
     '"faceAccent":"none","jawStyle":"plain","eyeShape":"auto",'
     '"pupilStyle":"auto","eyeColorL":"none","eyeColorR":"none",\n'
     '           "hairStyle":"none|hair|short|crop|side|bob|long|bang|'
-    'mohawk|bun|twintail|slick","hairHex":"#RRGGBB",'
+    'mohawk|bun|twintail|slick|swept","hairHex":"#RRGGBB",'
     '"browStyle":"straight|wide|thick|thin|angry|sad|arched",'
     '"noseStyle":"line|dot|bridge",'
     '"scarStyle":"cheekL|cheekR|brow|cross",'
@@ -634,7 +634,7 @@ const String kRecipeGenSystemLite =
     '"brow":"dark|none","mouth":"dark|none",'
     '"mouthStyle":"line|smile|wide|open|grim|smirk|grin|fang|pout|lips","blush":"none",'
     '"nose":"dark|none","scar":"none","beard":"none",'
-    '"hairStyle":"none|short|crop|side|bob|long|bang|mohawk|bun|twintail|slick",'
+    '"hairStyle":"none|short|crop|side|bob|long|bang|mohawk|bun|twintail|slick|swept",'
     '"hairHex":"#RRGGBB","browStyle":"straight|wide|thick|thin|angry|sad|arched",'
     '"noseStyle":"line|dot|bridge",'
     '"scarStyle":"cheekL|cheekR|brow|cross",'
@@ -713,7 +713,7 @@ const String kRecipeGenSystemLite =
     'on body/arms/legs. Use a pattern ONLY when the user explicitly named a '
     'plaid/stripe/checker/dots print.\n'
     '- HAIR: always write head.hairStyle (none/short/crop/side/bob/long/bang/'
-    'mohawk/bun/twintail/slick) and head.hairHex (#RRGGBB). This is what '
+    'mohawk/bun/twintail/slick/swept) and head.hairHex (#RRGGBB). This is what '
     'decides how much of the 8x8 face the hair covers, so omitting it makes '
     'every head look alike. Keep hairHex at least 0.20 brightness away from the '
     'skin colour. crestStyle is only for animal ears or horns.\n'
@@ -1236,6 +1236,46 @@ const Map<String, dynamic> _ultramanRecipe = {
   'noise': 0.06,
 };
 
+/// 发型的配额稀释。这是把「头部差异度」拉起来的主要杠杆。
+///
+/// 实测 100 条配方：hairStyle 是 short 46 / bob 22，两档占 68%；再叠加
+/// hatStyle 里 cap 占 89%，头部正面最上面三四行（也就是一半的头）永远是
+/// 「一顶帽子 + 一层齐刘海」。逐格量化出来的明暗结构差 0.274，真人 0.375，
+/// 「几乎同一张脸」的配对占比 3.2%，真人只有 0.9%。
+///
+/// 真人依据（`Output/hair_profile.py`，115 张能判出肤色的样本）：额头被头发
+/// 盖住 0 行占 34%、1 行 32%、2 行 19%、3 行 25%。而渲染器旧 12 档里
+/// frontRows 最小是 1，"完全不遮额头"这一大群人根本没有对应画法，所以新增
+/// 了 swept（front=0）。
+///
+/// 取舍：short 是模型的「安全默认」，但它语义中性（不承载「寸头」这种强描述），
+/// 改成 crop 更短、side 侧分、long 长发都不会毁掉角色；而 none（光头）、
+/// mohawk、bun、bang 这些是被描述真正驱动的，一律放行不碰。
+String dilateHairBudget(String style, String name) {
+  if (style != 'short' && style != 'bob') return style;
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  var t = ((h2 ~/ 11) ^ (h2 ~/ 401)) % 100;
+  const table = [
+    ['short', 24],
+    ['swept', 20],
+    ['bang', 14],
+    ['bob', 14],
+    ['crop', 10],
+    ['side', 10],
+    ['long', 8],
+  ];
+  for (final e in table) {
+    final w = e[1] as int;
+    if (t < w) return e[0] as String;
+    t -= w;
+  }
+  return 'short';
+}
+
 /// 眼轮廓（B 组）的配额稀释。**只在 eyeStyle 为 detailed / lidded 时生效**：
 /// 这两个眼型有上下眼睑的行结构可改，`_applyEyeShape` 才画得出东西；其余
 /// 眼型（narrow / dot / upturn / visor）只有 1–2 行，叠上去只是糊成一块，
@@ -1519,6 +1559,14 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
             'lips'
           ],
           'line'),
+      r.name);
+  // hairStyle 此前连白名单都没有：模型写错一个词，渲染器就落到 default，
+  // 整个头发不画（等于光头）。这里补上白名单，再做配额稀释。
+  head['hairStyle'] = dilateHairBudget(
+      pick(head['hairStyle'] as String? ?? '', const [
+        'none', 'hair', 'short', 'crop', 'side', 'bob', 'long', 'bang',
+        'mohawk', 'bun', 'twintail', 'slick', 'swept', 'spiky', 'bowl',
+      ], 'short'),
       r.name);
   // v12 面部特征：A 组填空白行、B 组眼型结构化。
   // 全部回退到「不生效」值（plain / auto / none），所以旧配方解析进来外观不变。

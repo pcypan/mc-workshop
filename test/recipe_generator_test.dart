@@ -1113,6 +1113,25 @@ void main() {
       expect(counts['jawline']! >= 15, isTrue, reason: '实测 $counts');
     });
 
+    test('发型配额：short/bob 被拉开，露额档 swept 必须出现', () {
+      // 实测 100 条里 short 46 + bob 22 = 68%，头部上半永远一个样。
+      // 真人 115 张里「完全不遮额头」(frontRows=0) 占 34%，是最大一档，
+      // 而旧 12 档最小也遮 1 行 —— swept 就是补这个洞的。
+      final counts = <String, int>{};
+      for (var i = 0; i < 100; i++) {
+        final s = dilateHairBudget('short', 'probe-$i');
+        counts[s] = (counts[s] ?? 0) + 1;
+      }
+      expect(counts['short']! < 35, isTrue, reason: '实测 $counts');
+      expect(counts['swept']! >= 12, isTrue, reason: '实测 $counts');
+      expect(counts['bang']! >= 8, isTrue, reason: '实测 $counts');
+      expect(counts.length >= 5, isTrue, reason: '实测 $counts');
+      // 被描述真正驱动的档位一律放行，不能被稀释碰到。
+      for (final keep in ['none', 'mohawk', 'bun', 'bang', 'long', 'swept']) {
+        expect(dilateHairBudget(keep, 'probe-0'), keep);
+      }
+    });
+
     test('眼轮廓配额：只在 detailed 生效，显式写的形状原样保留', () {
       // 其它眼型没有四行结构可改，_applyEyeShape 第一行就 return，
       // 写了也是空转——必须在抽取层就压回 auto，别让配方和外观对不上。
