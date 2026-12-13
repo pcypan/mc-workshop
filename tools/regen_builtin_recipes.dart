@@ -179,5 +179,5 @@ void main() {
     print('完成 $okCount / ${targets.length}');
     // ignore: avoid_print
     print(log.toString());
-  }, timeout: const Timeout(Duration(minutes: 60)));
+  }, timeout: const Timeout(Duration(minutes: 240)));
 }

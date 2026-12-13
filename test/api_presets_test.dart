@@ -96,5 +96,34 @@ void main() {
       expect(r.includesCustom, isFalse);
       expect(r.models, presetById('glm')!.models);
     });
+
+    test('硅基流动预设包含官方免费 chat 模型，且只在硅基下标注免费', () {
+      final p = presetById('siliconflow')!;
+      expect(p.models, containsAll(kSiliconFlowFreeChatModels));
+      for (final id in kSiliconFlowFreeChatModels) {
+        expect(presetModelLabel('siliconflow', id), '$id（免费）');
+        expect(presetModelLabel('openai', id), id,
+            reason: '别家服务商不能蹭硅基的免费标记');
+      }
+      expect(
+        presetModelLabel('siliconflow', 'deepseek-ai/DeepSeek-V4.1-Flash'),
+        'deepseek-ai/DeepSeek-V4.1-Flash',
+        reason: '付费模型不能被标成免费',
+      );
+    });
+
+    test('内置参考表把硅基免费模型记成 ¥0，刷新列表会显示「免费」', () {
+      for (final id in kSiliconFlowFreeChatModels) {
+        final ref = kModelReference[id];
+        expect(ref, isNotNull, reason: '$id 应在参考表里，否则刷新后没有价格标注');
+        expect(ref!.$1, 0.0, reason: '$id 输入价应为 0');
+        expect(ref.$2, 0.0, reason: '$id 输出价应为 0');
+      }
+      expect(
+        RemoteModel(id: 'Qwen/Qwen3-8B', inputPricePerM: 0, outputPricePerM: 0)
+            .priceLabel,
+        '免费',
+      );
+    });
   });
 }

@@ -6,7 +6,6 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mc_localizer_flutter/core/api_key_store.dart';
 import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/core/backend_factory.dart';
 import 'package:mc_localizer_flutter/settings_tab.dart';
@@ -54,6 +53,25 @@ void main() {
     // 手填框此时不该出现（只有切到「自定义」才出）。
     expect(find.byKey(const Key('settings_model_custom')), findsNothing);
     expect(find.text('deepseek-flash'), findsWidgets);
+  });
+
+  testWidgets('硅基流动预设的免费模型在下拉里标「免费」', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('model_picker_free');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final c = cfg(tmp.path);
+    c.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+    c.engine.model = 'Qwen/Qwen2.5-7B-Instruct';
+    c.saveConfig();
+
+    await tester.pumpWidget(wrap(c));
+    await tester.pumpAndSettle();
+
+    final picker = find.byKey(const Key('settings_model_choice'));
+    await scrollTo(tester, picker);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Qwen/Qwen2.5-7B-Instruct（免费）'), findsWidgets,
+        reason: '内置免费模型必须在 API Key 设置的下拉里直接标出来');
   });
 
   testWidgets('已存型号不在清单内 → 自动进自定义态，手填框可见且值保留', (tester) async {

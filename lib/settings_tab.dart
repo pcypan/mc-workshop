@@ -901,7 +901,10 @@ class _SettingsTabState extends State<SettingsTab> {
           items: [
             const DropdownMenuItem(value: _kCustomModel, child: Text('自定义（手填）')),
             for (final m in choices.models)
-              DropdownMenuItem(value: m, child: Text(m)),
+              DropdownMenuItem(
+                value: m,
+                child: Text(presetModelLabel(_apiPreset, m)),
+              ),
           ],
           onChanged: (v) {
             if (v == null) return;

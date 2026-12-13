@@ -81,6 +81,18 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.9.0',
+    date: '2026-12-14',
+    notes:
+        '250 张内置皮肤全量重新扩写+重绘（250/250、0 断链）：'
+        '撞脸率 3.2%→0.1%，结构差 25% 分位 0.186→0.221；'
+        '先修 swept 发型漏档、头冠宝石误判脸 mark、面甲无眉误判缺 brow 三个判定 bug；'
+        '眼型/眉毛/嘴型/下颌/帽子/发型配额细化，发色两轮抬底后纯黑 26.1%→10.9%（真人 16.4%）、'
+        '发色明度中位 0.189→0.289；旧图备份 Output/assets_backup_20261213_2249，'
+        '新增 AB_OUTDIR 支持不覆盖 assets 做 A/B。'
+        '设置页硅基流动预设新增 7 个官方免费 chat 模型并标「免费」，刷新列表价格同步改 ¥0。',
+  ),
+  ChangeEntry(
     version: '1.8.0',
     date: '2026-12-13',
     notes:

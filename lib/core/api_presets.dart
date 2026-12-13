@@ -83,13 +83,19 @@ const List<ApiPreset> kApiPresets = [
     label: '硅基流动',
     baseUrl: 'https://api.siliconflow.cn/v1',
     models: [
+      // 官方模型页 2026-12-14 确认：以下标「免费」的均为输入/输出 ¥0。
       'Qwen/Qwen2.5-7B-Instruct',
+      'tencent/Hunyuan-MT-7B',
+      'Qwen/Qwen3.5-4B',
       'Qwen/Qwen3-8B',
+      'THUDM/GLM-Z1-9B-0414',
+      'THUDM/GLM-4-9B-0414',
+      'deepseek-ai/DeepSeek-R1-0528-Qwen3-8B',
       'Qwen/Qwen3-30B-A3B',
       'deepseek-ai/DeepSeek-V4.1-Flash',
       'deepseek-ai/DeepSeek-V3',
     ],
-    note: '汉化默认 7B 省钱；做皮肤建议把「皮肤生成模型」单独选 V4.1 Flash，认角色/配色更稳。',
+    note: '汉化默认 7B 免费；清单里带「免费」的模型由官方模型页确认 ¥0。做皮肤建议把「皮肤生成模型」单独选 V4.1 Flash，认角色/配色更稳。',
   ),
   ApiPreset(
     id: 'openai',
@@ -119,6 +125,28 @@ ApiPreset? presetById(String id) {
   }
   return null;
 }
+
+/// 硅基流动官方模型页当前标注「免费」、且可用于 `/chat/completions` 的型号。
+///
+/// 只用于内置预设下拉的「（免费）」标注：换供应商或用户自填同名模型时
+/// 不套用这个标记，避免把别家的收费型号误标成免费。价格仍以服务商为准。
+const Set<String> kSiliconFlowFreeChatModels = {
+  'Qwen/Qwen2.5-7B-Instruct',
+  'Qwen/Qwen3.5-4B',
+  'Qwen/Qwen3-8B',
+  'THUDM/GLM-Z1-9B-0414',
+  'THUDM/GLM-4-9B-0414',
+  'tencent/Hunyuan-MT-7B',
+  'deepseek-ai/DeepSeek-R1-0528-Qwen3-8B',
+};
+
+/// 这个预设 + 型号组合是否应该在下拉里标「免费」。
+bool isFreePresetModel(String presetId, String model) =>
+    presetId == 'siliconflow' && kSiliconFlowFreeChatModels.contains(model.trim());
+
+/// 下拉框展示文字：硅基流动免费型号追加「（免费）」。
+String presetModelLabel(String presetId, String model) =>
+    isFreePresetModel(presetId, model) ? '$model（免费）' : model;
 
 /// 下拉框的候选模型清单。
 ///
@@ -486,6 +514,7 @@ const Map<String, (double, double, int)> kModelReference = {
   'deepseek-ai/DeepSeek-V3.1-Terminus': (1.92, 7.1, 202509),
   'deepseek-ai/DeepSeek-V3': (1.78, 7.1, 202412),
   'deepseek-ai/DeepSeek-R1': (3.55, 15.5, 202501),
+  'deepseek-ai/DeepSeek-R1-0528-Qwen3-8B': (0.0, 0.0, 202505), // 硅基官方免费（2026-12-14）
   'deepseek-flash': (0.92, 1.99, 202604),
   'deepseek-chat': (1.78, 7.1, 202412),
   'deepseek-reasoner': (3.55, 15.5, 202501),
@@ -497,16 +526,17 @@ const Map<String, (double, double, int)> kModelReference = {
   'Qwen/Qwen3.5-35B-A3B': (1.7, 12.8, 202602),
   'Qwen/Qwen3.5-27B': (1.78, 14.2, 202602),
   'Qwen/Qwen3.5-9B': (0.71, 1.07, 202601),
+  'Qwen/Qwen3.5-4B': (0.0, 0.0, 202603), // 硅基官方免费（2026-12-14）
   'Qwen/Qwen3-Coder-480B-A35B-Instruct': (1.78, 7.1, 202507),
   'Qwen/Qwen3-Coder-30B-A3B-Instruct': (0.5, 1.99, 202507),
   'Qwen/Qwen3-30B-A3B-Instruct-2507': (0.64, 2.13, 202507),
   'Qwen/Qwen3-30B-A3B': (0.5, 1.99, 202504),
   'Qwen/Qwen3-14B': (0.5, 1.99, 202504),
-  'Qwen/Qwen3-8B': (0.43, 0.43, 202504),
+  'Qwen/Qwen3-8B': (0.0, 0.0, 202504), // 硅基官方免费（2026-12-14）
   'Qwen/Qwen2.5-72B-Instruct': (2.0, 2.0, 202409),
   'Qwen/Qwen2.5-32B-Instruct': (1.07, 1.07, 202409),
   'Qwen/Qwen2.5-14B-Instruct': (0.57, 0.57, 202409),
-  'Qwen/Qwen2.5-7B-Instruct': (0.36, 0.36, 202409),
+  'Qwen/Qwen2.5-7B-Instruct': (0.0, 0.0, 202409), // 硅基官方免费（2026-12-14）
   'qwen3-max': (2.4, 9.6, 202509),
   'qwen-plus': (0.8, 2.0, 202406),
   'qwen-turbo': (0.3, 0.6, 202406),
@@ -517,6 +547,8 @@ const Map<String, (double, double, int)> kModelReference = {
   'zai-org/GLM-5.1': (8.4, 26.6, 202604),
   'zai-org/GLM-5': (6.7, 18.1, 202602),
   'glm-5.3': (9.9, 31.2, 202608),
+  'THUDM/GLM-Z1-9B-0414': (0.0, 0.0, 202504), // 硅基官方免费（2026-12-14）
+  'THUDM/GLM-4-9B-0414': (0.0, 0.0, 202504), // 硅基官方免费（2026-12-14）
   'glm-4.6': (4.3, 17.6, 202510),
   'glm-4.5': (2.9, 11.4, 202507),
   'glm-4-flash': (0.0, 0.0, 202408),
@@ -537,6 +569,7 @@ const Map<String, (double, double, int)> kModelReference = {
   'ByteDance-Seed/Seed-OSS-36B-Instruct': (1.49, 4.05, 202508),
   'stepfun-ai/Step-3.5-Flash': (0.71, 2.13, 202604),
   'tencent/Hy3': (0.94, 3.75, 202607),
+  'tencent/Hunyuan-MT-7B': (0.0, 0.0, 202509), // 硅基官方免费（2026-12-14）
   'tencent/Hynyuan-A13B-Instruct': (1.0, 4.05, 202506),
   'inclusionAI/Ling-flash-2.0': (1.0, 4.05, 202510),
   'meituan-longcat/LongCat-2.0': (5.3, 20.9, 202606),
