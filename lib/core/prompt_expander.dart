@@ -370,14 +370,15 @@ const String kPromptExpandSystem =
     'glasses, mechanical parts. Never compress this part to make room for '
     'Part 2. Never invent a cape: if cape/cloak is not written '
     'by the user, say "NO cape".\n'
-    'PART 2 - RENDER DECISIONS (twenty fixed slots, one per line, format '
+    'PART 2 - RENDER DECISIONS (twenty-two fixed slots, one per line, format '
     '"key = value - one short reason"). These are NOT prose; they are structural '
     'choices the renderer reads directly. Fill EVERY slot:\n'
     '  CHECKLIST, in this exact order: motif, rampSteps, edgeLight, eyeStyle, '
-    'browStyle, mouthStyle, headwear, hair, mark, garmentStyle, garmentDetail, '
+    'eyeShape, pupilStyle, browStyle, mouthStyle, headwear, hair, mark, '
+    'garmentStyle, garmentDetail, '
     'limbStyle, cuffStyle, hemCut, colorLimit, ladder, materials, seams, face, '
     'pattern. Count them '
-    'before you answer — twenty lines. A MISSING LINE IS WORSE THAN A WRONG VALUE: the '
+    'before you answer — twenty-two lines. A MISSING LINE IS WORSE THAN A WRONG VALUE: the '
     'renderer silently falls back to a default and that feature disappears from '
     'the skin. `headwear` and `hair` are different questions — headwear is what '
     'covers the head (cap/hood/helmet), hair is the haircut underneath or '
@@ -544,12 +545,14 @@ const String kPromptExpandSystem =
     'keeps the default detailed eye. almond=double eyelid line above the eye '
     '(illustration look); round=big round youthful eye; sharp=upturned fierce '
     'eye (fox/killer); wide=vertically enlarged big eye; half=half-closed '
-    '(lazy, cold, unimpressed).\n'
+    '(lazy, cold, unimpressed). Only read when eyeStyle=detailed; do not always '
+    'write auto - use auto 40%, almond 18%, round 15%, sharp 15%, wide 12%.\n'
     '    pupilStyle = auto|vertical|round|none|slit - ONLY meaningful when '
     'eyeStyle=detailed. vertical=beast/dragon vertical-iris pupil (the single '
     'strongest non-human marker); round=a normal round pupil; none=a solid '
     'glowing eye with no pupil (constructs, undead, gods); slit=off-centre '
-    'narrow pupil.\n'
+    'narrow pupil. Budget: auto 55%, round 20%, none 9%, slit 8%, vertical 8% - '
+    'never give vertical or none to an ordinary human.\n'
     '    eyes = same|heterochromia:L/R - only when the user described two '
     'different eye colours, write heterochromia and name both (e.g. '
     '"heterochromia:left=glow,right=eye"). One eye alone is invalid and will '
@@ -787,7 +790,8 @@ String clampExpandedText(String text, int limit) {
 
   final lines = text.split('\n');
   // 找到第一个决策槽所在行：它是 Part 2 的起点。
-  final slotLine = RegExp(r'^\s*(motif|rampSteps|edgeLight|eyeStyle|browStyle|'
+  final slotLine = RegExp(r'^\s*(motif|rampSteps|edgeLight|eyeStyle|eyeShape|'
+      r'pupilStyle|browStyle|'
       r'mouthStyle|headwear|'
       r'hair|mark|garmentStyle|limbStyle|cuffStyle|hemCut|colorLimit|ladder|'
       r'materials|seams|face|pattern)\s*=');
@@ -833,7 +837,8 @@ String _truncateAtWord(String s, int limit) {
 /// 不碰 PART 1 的自然语言描述。
 String dedupeDecisionSlots(String text) {
   const slots = <String>{
-    'motif', 'rampSteps', 'edgeLight', 'eyeStyle', 'browStyle', 'mouthStyle',
+    'motif', 'rampSteps', 'edgeLight', 'eyeStyle', 'eyeShape', 'pupilStyle',
+    'browStyle', 'mouthStyle',
     'headwear', 'hair', 'mark',
     'garmentStyle', 'limbStyle', 'cuffStyle', 'hemCut', 'colorLimit', 'ladder',
     'materials', 'seams', 'face', 'pattern',

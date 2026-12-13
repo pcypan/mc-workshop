@@ -418,12 +418,16 @@ const String kRecipeGenSystem =
     'detailed eye. almond adds a double-eyelid line. round = big round youthful '
     'eye. sharp = upturned fierce eye (fox, killer, arrogant noble). wide = '
     'vertically enlarged eye. half = half-closed eye (lazy, cold, bored). Only '
-    'applies when eyeStyle="detailed".\n'
+    'applies when eyeStyle="detailed". Do NOT always write auto: across a set of '
+    'detailed-eye characters use auto 40%, almond 18%, round 15%, sharp 15%, '
+    'wide 12%.\n'
     '  * pupilStyle = auto|vertical|round|none|slit. Only applies when '
     'eyeStyle="detailed". vertical = beast/dragon vertical slit iris — the '
     'strongest single non-human signal, use it for dragons, beasts, demon '
     'kin. none = solid glowing eye with no pupil (constructs, undead, gods). '
-    'slit = narrow off-centre pupil.\n'
+    'slit = narrow off-centre pupil. Budget across detailed-eye characters: '
+    'auto 55%, round 20%, none 9%, slit 8%, vertical 8% — vertical and none '
+    'are strong signals, never hand them to an ordinary villager.\n'
     '  * eyeColorL / eyeColorR = heterochromia. Fill BOTH with different '
     'palette colours or leave BOTH "none" — a single one is invalid and gets '
     'dropped downstream. Only use when the description names two different '
@@ -1232,6 +1236,62 @@ const Map<String, dynamic> _ultramanRecipe = {
   'noise': 0.06,
 };
 
+/// 眼轮廓（B 组）的配额稀释。**只在 eyeStyle == "detailed" 时生效**：
+/// 其它眼型没有「睫毛 / 眼睑 / 虹膜 / 下睑」四行结构可改，`_applyEyeShape`
+/// 第一行就 return 了，写上去纯属空转，还会让配方语义和实际外观对不上。
+///
+/// 实测 29 条里 eyeShape 100% 是 auto——它不在扩写器的 CHECKLIST 里，
+/// 模型从不主动写，于是 6 个档位里 5 个是死代码。
+String dilateEyeShapeBudget(String style, String name, String eyeStyle) {
+  if (eyeStyle != 'detailed') return 'auto';
+  if (style != 'auto') return style;
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  if (h % 100 < 40) return 'auto';
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  var t = ((h2 ~/ 11) ^ (h2 ~/ 401)) % 60;
+  for (final e in const [
+    ['almond', 18],
+    ['round', 15],
+    ['sharp', 15],
+    ['wide', 12],
+  ]) {
+    final w = e[1] as int;
+    if (t < w) return e[0] as String;
+    t -= w;
+  }
+  return 'almond';
+}
+
+/// 瞳孔样式的配额稀释，同样只在 detailed 生效。
+///
+/// vertical（兽瞳）和 none（发光无瞳）是强语义信号，配额刻意压低——
+/// 给普通人一张竖瞳脸，比给一张平脸更违和。
+String dilatePupilBudget(String style, String name, String eyeStyle) {
+  if (eyeStyle != 'detailed') return 'auto';
+  if (style != 'auto') return style;
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  if (h % 100 < 55) return 'auto';
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  var t = ((h2 ~/ 11) ^ (h2 ~/ 401)) % 45;
+  for (final e in const [
+    ['round', 20],
+    ['slit', 8],
+    ['vertical', 8],
+    ['none', 9],
+  ]) {
+    final w = e[1] as int;
+    if (t < w) return e[0] as String;
+    t -= w;
+  }
+  return 'round';
+}
+
 /// 下颌形状的配额稀释。与前面三个同一机制，但这里是**唯一没有真人像素
 /// 依据**的一个——下颌造型在 8×8 上表现为「下巴行变窄」，和下巴阴影、胡须、
 /// 面罩混在一起，统计不可靠。所以比例按人类脸型先验定，不假装有数据：
@@ -1468,10 +1528,22 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
       pick(head['noseStyle'] as String? ?? '',
           const ['dot', 'line', 'bridge'], 'dot'),
       r.name);
-  head['eyeShape'] = pick(head['eyeShape'] as String? ?? '',
-      const ['auto', 'almond', 'round', 'sharp', 'wide', 'half'], 'auto');
-  head['pupilStyle'] = pick(head['pupilStyle'] as String? ?? '',
-      const ['auto', 'vertical', 'round', 'none', 'slit'], 'auto');
+  // eyeShape / pupilStyle：默认值 auto 就是「不指定」，所以口径和 browStyle
+  // 一样——只改判默认值，显式写的具体形状原样保留。
+  //
+  // 注意**不能用「原始字符串是否为空」判断**：这里拿到的 json 是 `r.toJson()`
+  // 的产物，缺失字段已经被补成默认值了，判空永远为假。第一版就是这么写错的，
+  // 结果 29 条配方里 eyeShape 一次都没被稀释过。
+  head['eyeShape'] = dilateEyeShapeBudget(
+      pick(head['eyeShape'] as String? ?? '',
+          const ['auto', 'almond', 'round', 'sharp', 'wide', 'half'], 'auto'),
+      r.name,
+      head['eyeStyle'] as String? ?? '');
+  head['pupilStyle'] = dilatePupilBudget(
+      pick(head['pupilStyle'] as String? ?? '',
+          const ['auto', 'vertical', 'round', 'none', 'slit'], 'auto'),
+      r.name,
+      head['eyeStyle'] as String? ?? '');
 
   const patterns = ['none', 'stripeH', 'stripeV', 'checker', 'plaid', 'dots', 'diamond', 'hem'];
   for (final part in ['body', 'arms', 'legs']) {

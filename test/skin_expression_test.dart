@@ -328,16 +328,38 @@ void main() {
           '"faceAccent":"none"');
       expect(diff(base, explicitOff), 0, reason: '默认值显式写出不该改变像素');
 
-      // 每一项都必须真实改变正面脸。
+      // eyeShape / pupilStyle 的 auto 会被配额稀释（按 name 确定性重抽为具体
+      // 形状），所以不能拿 base 比——base 自己就已经是非 auto 了。改成断言
+      // 「显式写出的各档两两不同」，这才是「每档都真的画出来」的证据。
+      const shapeNames = ['almond', 'round', 'sharp', 'wide', 'half'];
+      final shapeSkins = <String, _Skin>{};
+      for (final s in shapeNames) {
+        shapeSkins[s] = await build(',"eyeShape":"$s"');
+      }
+      for (var i = 0; i < shapeNames.length; i++) {
+        for (var j = i + 1; j < shapeNames.length; j++) {
+          expect(diff(shapeSkins[shapeNames[i]]!, shapeSkins[shapeNames[j]]!),
+              greaterThan(0),
+              reason: 'eyeShape ${shapeNames[i]} 与 ${shapeNames[j]} 画得一模一样');
+        }
+      }
+      const pupilNames = ['round', 'slit', 'vertical', 'none'];
+      final pupilSkins = <String, _Skin>{};
+      for (final s in pupilNames) {
+        pupilSkins[s] = await build(',"pupilStyle":"$s"');
+      }
+      for (var i = 0; i < pupilNames.length; i++) {
+        for (var j = i + 1; j < pupilNames.length; j++) {
+          expect(diff(pupilSkins[pupilNames[i]]!, pupilSkins[pupilNames[j]]!),
+              greaterThan(0),
+              reason: 'pupilStyle ${pupilNames[i]} 与 ${pupilNames[j]} 画得一模一样');
+        }
+      }
+
       final cases = <String, String>{
         'faceAccent': ',"faceAccent":"glow"',
         'jawRound': ',"jawStyle":"round"',
         'jawChin': ',"jawStyle":"chin"',
-        'eyeAlmond': ',"eyeShape":"almond"',
-        'eyeHalf': ',"eyeShape":"half"',
-        'eyeRound': ',"eyeShape":"round"',
-        'pupilVertical': ',"pupilStyle":"vertical"',
-        'pupilNone': ',"pupilStyle":"none"',
         'hetero': ',"eyeColorL":"glow","eyeColorR":"accent"',
       };
       for (final e in cases.entries) {

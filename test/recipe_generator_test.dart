@@ -1113,6 +1113,40 @@ void main() {
       expect(counts['jawline']! >= 15, isTrue, reason: '实测 $counts');
     });
 
+    test('眼轮廓配额：只在 detailed 生效，显式写的形状原样保留', () {
+      // 其它眼型没有四行结构可改，_applyEyeShape 第一行就 return，
+      // 写了也是空转——必须在抽取层就压回 auto，别让配方和外观对不上。
+      expect(dilateEyeShapeBudget('auto', 'probe-0', 'lidded'), 'auto');
+      expect(dilateEyeShapeBudget('auto', 'probe-0', 'visor'), 'auto');
+      expect(dilateEyeShapeBudget('sharp', 'probe-0', 'detailed'), 'sharp');
+      expect(dilateEyeShapeBudget('almond', 'probe-0', 'lidded'), 'auto');
+    });
+
+    test('眼轮廓配额：100 个 detailed 名字下五档都出现，auto 不过六成', () {
+      final counts = <String, int>{};
+      for (var i = 0; i < 100; i++) {
+        final s = dilateEyeShapeBudget('auto', 'probe-$i', 'detailed');
+        counts[s] = (counts[s] ?? 0) + 1;
+      }
+      expect(counts['auto']! < 60, isTrue, reason: '实测 $counts');
+      expect(counts.length >= 4, isTrue, reason: '实测 $counts');
+      expect(counts.containsKey('sharp'), isTrue, reason: '实测 $counts');
+      expect(counts.containsKey('wide'), isTrue, reason: '实测 $counts');
+    });
+
+    test('瞳孔配额：vertical / none 这类强信号占比必须压低', () {
+      // 给普通人一张竖瞳脸比给一张平脸更违和，所以这两档权重刻意小。
+      final counts = <String, int>{};
+      for (var i = 0; i < 100; i++) {
+        final s = dilatePupilBudget('auto', 'probe-$i', 'detailed');
+        counts[s] = (counts[s] ?? 0) + 1;
+      }
+      expect(counts['auto']! < 70, isTrue, reason: '实测 $counts');
+      expect(counts['vertical']! < 20, isTrue, reason: '实测 $counts');
+      expect(counts['none']! < 20, isTrue, reason: '实测 $counts');
+      expect(dilatePupilBudget('auto', 'probe-0', 'lidded'), 'auto');
+    });
+
     test('鼻型配额：100 个名字下 bridge 必须出现且不少于两成', () {
       // 真人 201 张里 59% 有鼻影，其中两行深鼻影占 74%——bridge 最接近
       // 真人主流，但在 29 条配方里出现 0 次。
