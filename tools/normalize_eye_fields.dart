@@ -52,8 +52,10 @@ void main() {
       final s = (h['eyeShape'] ?? '') as String;
       final p = (h['pupilStyle'] ?? '') as String;
       eyeStyleCounts[eyeStyle] = (eyeStyleCounts[eyeStyle] ?? 0) + 1;
-      if (eyeStyle == 'detailed') {
+      if (eyeStyle == 'detailed' || eyeStyle == 'lidded') {
         shapeCounts[s] = (shapeCounts[s] ?? 0) + 1;
+      }
+      if (eyeStyle == 'detailed') {
         pupilCounts[p] = (pupilCounts[p] ?? 0) + 1;
       }
       final hb = before['head'] as Map<String, dynamic>;

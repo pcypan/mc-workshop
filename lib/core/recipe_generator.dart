@@ -1236,14 +1236,18 @@ const Map<String, dynamic> _ultramanRecipe = {
   'noise': 0.06,
 };
 
-/// 眼轮廓（B 组）的配额稀释。**只在 eyeStyle == "detailed" 时生效**：
-/// 其它眼型没有「睫毛 / 眼睑 / 虹膜 / 下睑」四行结构可改，`_applyEyeShape`
-/// 第一行就 return 了，写上去纯属空转，还会让配方语义和实际外观对不上。
+/// 眼轮廓（B 组）的配额稀释。**只在 eyeStyle 为 detailed / lidded 时生效**：
+/// 这两个眼型有上下眼睑的行结构可改，`_applyEyeShape` 才画得出东西；其余
+/// 眼型（narrow / dot / upturn / visor）只有 1–2 行，叠上去只是糊成一块，
+/// 所以一律压回 auto，别让配方语义和实际外观对不上。
+///
+/// lidded 是后来才放开的：它占实测配方 52%，是最大群体，把它排除在外等于
+/// 四分之三的脸共用同一个眼。
 ///
 /// 实测 29 条里 eyeShape 100% 是 auto——它不在扩写器的 CHECKLIST 里，
 /// 模型从不主动写，于是 6 个档位里 5 个是死代码。
 String dilateEyeShapeBudget(String style, String name, String eyeStyle) {
-  if (eyeStyle != 'detailed') return 'auto';
+  if (eyeStyle != 'detailed' && eyeStyle != 'lidded') return 'auto';
   if (style != 'auto') return style;
   var h = 2166136261;
   for (var i = 0; i < name.length; i++) {

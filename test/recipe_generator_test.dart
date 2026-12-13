@@ -1119,7 +1119,9 @@ void main() {
       expect(dilateEyeShapeBudget('auto', 'probe-0', 'lidded'), 'auto');
       expect(dilateEyeShapeBudget('auto', 'probe-0', 'visor'), 'auto');
       expect(dilateEyeShapeBudget('sharp', 'probe-0', 'detailed'), 'sharp');
-      expect(dilateEyeShapeBudget('almond', 'probe-0', 'lidded'), 'auto');
+      // lidded 也有行结构，2026-12 起同样放开（它占 52%，是最大群体）。
+      expect(dilateEyeShapeBudget('sharp', 'probe-0', 'lidded'), 'sharp');
+      expect(dilateEyeShapeBudget('almond', 'probe-0', 'narrow'), 'auto');
     });
 
     test('眼轮廓配额：100 个 detailed 名字下五档都出现，auto 不过六成', () {

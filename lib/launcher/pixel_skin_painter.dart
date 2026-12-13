@@ -3606,12 +3606,17 @@ void _fillJaw(PixelBuffer b, int x0, String style, ui.Color jaw) {
 /// 会把这里在 row 10 的覆盖像素吃掉。放到眉毛之后再画，half / round / sharp
 /// 才真正可见。
 ///
-/// 只对 `detailed` 生效——它是唯一有四行结构的眼型，其余眼型（oval / narrow /
-/// visor）本身只有 1–2 行，再叠轮廓会把眼睛糊成一块。
+/// 只对 `detailed` / `lidded` 生效。这两个是「有行结构」的眼型，还有上眼睑、
+/// 下眼睑的位置可动；其余眼型（narrow / dot / upturn / visor）本身只有 1–2
+/// 行，再叠轮廓会把眼睛糊成一块。
 void _applyEyeShape(PixelBuffer b, SkinRecipe r, ui.Color eyeColor,
     ui.Color? eyeL, ui.Color? eyeR) {
   final shape = r.head.eyeShape;
   if (shape == 'auto') return;
+  if (r.head.eyeStyle == 'lidded') {
+    _applyLiddedEyeShape(b, shape, r, eyeColor, eyeL, eyeR);
+    return;
+  }
   if (r.head.eyeStyle != 'detailed') return;
 
   final hetero = eyeL != null && eyeR != null && eyeL != eyeR;
@@ -3673,6 +3678,69 @@ void _applyEyeShape(PixelBuffer b, SkinRecipe r, ui.Color eyeColor,
         b.set(x0 + 1, 10, shadeTo(lum * 0.38));
         b.set(x0, 13, shadeTo(lum * 0.66));
         b.set(x0 + 1, 13, shadeTo(lum * 0.66));
+        break;
+      default:
+        break;
+    }
+  }
+}
+
+/// `lidded` 眼型上的轮廓变体。
+///
+/// lidded 是「一行虹膜 + 外眼角一格眼睑 + 内眼角一格压深」的三像素结构，
+/// 比 detailed 少整整一行下眼睑。所以这里不能照搬 detailed 的坐标，而是
+/// **在那一行的上下各借一格**（row top-1 是眉下/眼睑，row top+1 是脸颊），
+/// 靠一格的高低差把轮廓读出来。
+///
+/// 为什么值得做：`lidded` 占实测配方的 52%，是最大的群体；此前它一条
+/// eyeShape 都吃不到，等于四分之三的脸共用同一个眼。
+void _applyLiddedEyeShape(PixelBuffer b, String shape, SkinRecipe r,
+    ui.Color eyeColor, ui.Color? eyeL, ui.Color? eyeR) {
+  final v = _eyeVariantOf(_eyeSeed(r));
+  final hetero = eyeL != null && eyeR != null && eyeL != eyeR;
+
+  for (final ex0 in [1, 5]) {
+    final x0 = 8 + ex0;
+    final c = hetero ? (ex0 == 1 ? eyeR : eyeL) : null;
+    final ec = (c == null || _lumOf(c) == 0) ? eyeColor : c;
+    final lum = _lumOf(ec);
+    // 与 detailed 段同一口径：按明度换算，不裸乘通道。
+    ui.Color shadeTo(double toL) {
+      final t = (toL < 0.10 ? 0.10 : toL);
+      return t < lum
+          ? PixelBuffer.darken(ec, (t / (lum <= 0 ? 1 : lum)).clamp(0.30, 1.0))
+          : PixelBuffer.lighten(ec, ((t - lum) / (1 - lum)).clamp(0.0, 1.0));
+    }
+
+    final top = 11 + v.dropRow;
+    final innerCol = ex0 == 1 ? x0 + 1 : x0;
+    final outerCol = ex0 == 1 ? x0 : x0 + 1;
+
+    switch (shape) {
+      case 'almond':
+        // 双眼皮折线：把 row top-1 补成「外亮内暗」的两格，读作一道眼皮褶。
+        // 外眼角那一格原本就有 +0.14 的提亮，这里只补内眼角。
+        b.set(innerCol, top - 1, shadeTo(lum * 0.62));
+        break;
+      case 'wide':
+        // 下眼睑补一格亮：眼睛从 1 行撑到 2 行，读作「眼大」的少年感。
+        // 用内眼角列，避开 `outerDrop` 已经占掉的外眼角下一格。
+        b.set(innerCol, top + 1, PixelBuffer.lighten(ec, 0.22));
+        break;
+      case 'half':
+        // 半闭：把原本提亮的上眼睑压深，眼睛只剩一条线，读作懒散 / 冷漠。
+        b.set(outerCol, top - 1, shadeTo(lum * 0.42));
+        break;
+      case 'sharp':
+        // 锐角：外眼角那格压深、内眼角提亮，一道内高外低的斜线。
+        b.set(outerCol, top, shadeTo(lum * 0.45));
+        b.set(innerCol, top, PixelBuffer.lighten(ec, 0.20));
+        break;
+      case 'round':
+        // 圆眼：上下一共补三格亮，把单行虹膜围成一个方块。
+        b.set(innerCol, top - 1, PixelBuffer.lighten(ec, 0.16));
+        b.set(innerCol, top + 1, PixelBuffer.lighten(ec, 0.16));
+        b.set(outerCol, top + 1, PixelBuffer.lighten(ec, 0.16));
         break;
       default:
         break;
