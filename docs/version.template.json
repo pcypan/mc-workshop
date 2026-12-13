@@ -2,8 +2,8 @@
   "version": "1.9.0",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.8.0：手动绘制器部件区改造，方便手搓用户直接手绘。① 部件类别行从单行横向滚动改成 Wrap 两排，23 类一屏扫完；② 部件缩略图网格从固定 2 列改成自适应 4~5 列，翻页更少；③ 贴入确认按钮从网格下方移到网格右侧空白，不再横贯整行；④ 点货架最前的「无」再点确认，会清除当前落笔部位已贴入的部件贴图、露出干净底图直接手绘——只还原被部件盖住的像素，不碰手绘内容和其他部位，并走撤销栈可 Ctrl+Z 撤回；⑤ 全量测试 2808 项通过。",
-  "sha256": "169dc68c02a85fdd9f8f19e20c9560689c3773a28b7da3feb241cad321de1885",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.8.0/MCWorkshop_Setup_v1.8.0.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.8.0/MCWorkshop_Setup_v1.8.0.exe"
+  "notes": "v1.9.0：250 张内置皮肤全量重新扩写+重绘（250/250、0 断链），撞脸率 3.2%→0.1%、结构差 25% 分位 0.186→0.221；先修 swept 发型漏档、头冠宝石误判脸 mark、面甲无眉误判缺 brow 三个判定 bug；眼型/眉毛/嘴型/下颌/帽子/发型配额细化，发色两轮抬底后纯黑 26.1%→10.9%（真人 16.4%）、发色明度中位 0.189→0.289；设置页硅基流动预设新增 7 个官方免费 chat 模型并标「免费」，汉化推荐 Hunyuan-MT-7B / Qwen3-8B；全量测试 2823 项通过。",
+  "sha256": "79f7b06ded230e5b31ff7b08819f957c869d15c1e48e6f9608ccc841295937db",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.9.0/MCWorkshop_Setup_v1.9.0.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.9.0/MCWorkshop_Setup_v1.9.0.exe"
 }
