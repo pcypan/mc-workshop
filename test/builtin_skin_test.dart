@@ -22,18 +22,22 @@ void main() {
   test('内置皮肤清单可读取且模型解析正确', () async {
     final list = await BuiltinSkinCatalog.load();
 
-    // 清单规模：100 张自研原创（8 分类）+ 100 张 NameMC 社区热门 = 200。
+    // 清单规模：96 自研原创（三份旧配方）+ 4 奥特曼 + 100 替换皮肤
+    // + 50 日常题材 = 250。
+    //
     // 这里断言具体数字是有意的：清单和 assets 目录必须严格同步，
     // 一旦有人只删 PNG 不重跑 tools/build_skin_manifest.py，这条就会挂。
-    expect(list.length, 200);
+    // 2026-12-12 之前是 200（含 100 张 NameMC 社区热门），那批已按版权考量
+    // 整体删除，改由 100 张自研替换皮肤 + 50 张日常题材补位。
+    expect(list.length, 250);
 
-    // 自研 100 张 + 社区热门 100 张（社区热门来自 NameMC 全时热搜榜抓取，
-    // 条目由 tools/community_picks.json 提供，不做任何重绘）。
+    // 全部为自研，不再有外部来源。
     final selfMade = list.where((s) => s.source == 'MC 汉化启动器').toList();
-    final community = list.where((s) => s.source == 'NameMC').toList();
-    expect(selfMade.length, 100);
-    expect(community.length, 100);
-    expect(community.every((s) => s.category == 'community-picks'), isTrue);
+    expect(selfMade.length, 250);
+    // NameMC 来源必须彻底消失：这是删干净的反向守卫，
+    // 万一有人把 community_picks.json 放回去，这条会立刻报。
+    expect(list.any((s) => s.source == 'NameMC'), isFalse);
+    expect(list.any((s) => s.category == 'community-picks'), isFalse);
     expect(list.any((s) => s.source == 'MC Seed Maps'), isFalse);
 
     // 经典 / 纤细两种模型都要有，且 model 字段能被正确解析。
@@ -56,18 +60,37 @@ void main() {
       expect(list.any((s) => s.file == file), isTrue, reason: file);
     }
 
-    // 自研八分类的分布（披风优先保留，无披风按分类配额取优，共 100 张）。
-    expect(selfMade.where((s) => s.category == 'casual-and-cozy').length, 7);
-    expect(
-      selfMade.where((s) => s.category == 'explorers-and-adventurers').length,
-      7,
-    );
-    expect(selfMade.where((s) => s.category == 'knights-and-warriors').length, 16);
-    expect(selfMade.where((s) => s.category == 'sci-fi-and-tech').length, 14);
-    expect(selfMade.where((s) => s.category == 'manga-legends').length, 17);
-    expect(selfMade.where((s) => s.category == 'super-heroes').length, 17);
-    expect(selfMade.where((s) => s.category == 'game-protagonists').length, 14);
-    expect(selfMade.where((s) => s.category == 'animation-classics').length, 8);
+    // 八分类的分布（96 旧配方 + 4 奥特曼 + 100 替换 + 50 日常的合计）。
+    //
+    // casual-and-cozy 从 7 涨到 64：50 条日常题材按题材分了 10 个子类
+    // （街头/校园/工装/田园/舞台……），由 build_skin_manifest.py 的
+    // CATEGORY_ALIAS 统一归并到「日常休闲」。不给 UI 加 10 个标签的原因是
+    // 这 10 类本质都在日常之下，筛选项从 8 个变成 17 个只会更难找。
+    //
+    // 未知分类必须为零：`_builtinCategoryLabel` 用 switch 的 `_ => cat`
+    // 兜底，漏归并的英文串会直接显示给用户。
+    const expectedCategories = <String, int>{
+      'animation-classics': 16,
+      'casual-and-cozy': 64,
+      'explorers-and-adventurers': 14,
+      'game-protagonists': 28,
+      'knights-and-warriors': 32,
+      'manga-legends': 34,
+      'sci-fi-and-tech': 28,
+      'super-heroes': 34,
+    };
+    for (final entry in expectedCategories.entries) {
+      expect(
+        list.where((s) => s.category == entry.key).length,
+        entry.value,
+        reason: entry.key,
+      );
+    }
+    final unknown = list
+        .map((s) => s.category)
+        .where((c) => !expectedCategories.containsKey(c))
+        .toSet();
+    expect(unknown, isEmpty, reason: '未知分类会直接以英文串显示给用户');
 
     // 每个条目的 PNG 必须真实存在（缺文件是启动期最严重的错误）。
     for (final s in list) {

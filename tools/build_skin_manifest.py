@@ -31,9 +31,22 @@ RECIPE_FILES = [
     "tools/builtin_recipes.json",
     "tools/demo_recipes.json",
     "tools/character_recipes.json",
+    # 100 张替换皮肤（2026-12-12 起替代原 NameMC 社区热门那 100 张）。
+    # 必须排在 character_recipes 之后：它复用同一个生成器与后处理管线，
+    # 但文件名是独立命名的，顺序只影响同名冲突时谁被保留。
+    "tools/replacement_recipes.json",
+    # 50 条日常题材新角色（2026-12-13）。来历：内置 100 条的原始描述只有
+    # 64 个模板、最重复的 5 条一字不差、"戴帽子"几乎每条都有，导致"大部分
+    # 皮肤大同小异"。这批全部重写描述，30 条（街头/校园/工装/手艺/运动/
+    # 都市）+ 20 条（手作/田园/城市服务/舞台），描述 50/50 唯一、0 条戴帽子。
+    "tools/daily_recipes.json",
 ]
-# 社区热门：从 NameMC 全时热搜榜抓取的真实玩家皮肤，没有配方（不重绘），
-# 条目自带完整 manifest 字段。生成脚本 tools/import_community_picks.py。
+# 社区热门：原为从 NameMC 全时热搜榜抓取的真实玩家皮肤。
+#
+# 2026-12-12 已按用户决定整体删除（版权与可商用性考量），改由
+# assets/builtin_skins 里的 100 张自研替换皮肤承担同类视觉位。
+# 这里保留常量是为了：若以后重新引入外部来源，只需恢复这个文件即可，
+# 不必再改脚本结构。文件不存在时下面会整段跳过。
 COMMUNITY_PICKS = "tools/community_picks.json"
 
 # 走 canonical 模板、不在任何 JSON 配方里的皮肤。
@@ -70,6 +83,25 @@ CATEGORY_ALIAS = {
     "super-heroes": "super-heroes",
     "game-protagonists": "game-protagonists",
     "animation-classics": "animation-classics",
+    # ---- 50 条新日常题材的细分分类归并 ----
+    #
+    # 生成时按题材分了 10 个子类（街头/校园/工装/田园/舞台……），它们能让
+    # 配方文件自解释，但 App 只认上面那 8 个大类：`_builtinCategoryLabel`
+    # 用 `switch` 的 `_ => cat` 兜底，未知分类会把英文原始串直接显示给用户。
+    #
+    # 为什么不给 UI 加 10 个标签：这 10 类本质都在「日常休闲」之下，细分名
+    # 对用户没有可行动价值，加进筛选条只会让 chip 从 8 个变成 17 个，反而
+    # 更难找。归并后用户仍能按「日常休闲」一次筛到全部 50 条。
+    "street-and-trend": "casual-and-cozy",
+    "sports-and-outdoor": "casual-and-cozy",
+    "school-uniform": "casual-and-cozy",
+    "workwear-and-trades": "casual-and-cozy",
+    "service-and-craft": "casual-and-cozy",
+    "urban-professional": "casual-and-cozy",
+    "craft-and-artisan": "casual-and-cozy",
+    "rural-and-farm": "casual-and-cozy",
+    "urban-service": "casual-and-cozy",
+    "stage-and-performance": "casual-and-cozy",
 }
 
 
