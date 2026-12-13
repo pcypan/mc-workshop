@@ -8,6 +8,38 @@
 
 （无）
 
+## v1.7.48（2026-12-13）
+
+**主题：内置皮肤库回归纯自研，并补齐到 250 张。**
+
+- **移除全部第三方皮肤。** 删除 100 张 `hot-*.png`——那是 v1.7.46 从 NameMC 全时热搜榜采集的「社区热门」皮肤。引入时就带着明确的合规缺陷：NameMC 服务条款第 6 条禁止抓取与再分发，当时脚本还伪造了 `User-Agent` 与 `Referer`，不属于任何豁免情形。v1.7.47 已把这件事如实写进文档，v1.7.48 把它从文档落实成删除。
+  - `tools/community_picks.json` 一并归档到仓外 `Output/backup_namemc_skins/`（`.gitignore` 内，不随包分发）。**这一步不能省**：`build_skin_manifest.py` 会无条件读 `tools/` 下这份 JSON，只删 PNG 不归档，重建清单会报「清单里有 100 条缺 PNG」直接中止。
+
+- **不是空缺，是补齐。** 删除 100 张的同时新增 150 张自研皮肤，内置库 **200 → 250 张**：
+  - 100 张**替换皮肤**（`tools/replacement_recipes.json`），按原 100 张的分类配额与题材分布重新设计，补位后各分类数量不塌。
+  - 50 张**日常题材角色**（`tools/daily_recipes.json`）：街头、运动户外、校服、工装、服务业、都市职场、手作匠人、田园农场、城市服务、舞台表演共 10 个子类。配方里按题材分别标注，进清单时由 `CATEGORY_ALIAS` 统一归并到「日常休闲」。
+  - **为什么归并而不是加 10 个筛选标签**：它们本质都在日常之下，筛选项从 8 个变 17 个只会更难找；更实际的原因是 `lib/skin_tab.dart` 的 `_builtinCategoryLabel` 用 `switch` 的 `_ => cat` 兜底，漏归并的英文串会直接显示给用户。`test/builtin_skin_test.dart` 现在有守卫断言「未知分类必须为零」。
+
+- **分类从 9 降到 8**：`community-picks` 消失，只剩 `animation-classics` / `casual-and-cozy` / `explorers-and-adventurers` / `game-protagonists` / `knights-and-warriors` / `manga-legends` / `sci-fi-and-tech` / `super-heroes`。
+
+- **修复：清单校验漏掉了「孤儿披风」。** `build_skin_manifest.py` 的双向校验里，扫磁盘时遇到 `_cape.png` 直接 `continue` 跳过，理由是「披风由配方决定，不由清单决定」。后果是配方后来把 `cape.enabled` 关掉的皮肤，其历史披风 PNG 会一直躺在目录里、被打进安装包、却不出现在任何清单里。
+  - 实测揪出两张：`nova-captain_cape.png`（`demo_recipes.json`，cape.enabled=False）、`stormhammer-herald_cape.png`（`character_recipes.json`，cape.enabled=False）。它们从 12-11 起就在目录里，让「250 张 + 88 张披风 = 338 个文件」的对外口径一直对不上（实际磁盘 90 张披风）。
+  - 两张已移到 `Output/backup_deploy_leftovers/`，披风回到 88 张。
+  - 校验补上第三向：**磁盘上的披风 PNG 必须有人认领**，否则中止写入清单。已用注入探针验证会正确报错。
+
+- **修复：一条 v1.7.43 时代的过时判据把 219 张皮肤误判成「可疑」。** `skin_quality_audit.dart` 的「整图不透明覆盖率 > 0.70 记为『外层盖满』」，定于 v1.7.43——那时外层壳几乎全是六面全填，覆盖率中位数 81~87%，0.70 确实能挑出「衣服糊成一块」的。
+  - v1.7.46 把外层改成 outline/open/sleeve 四种镂空画法后覆盖率整体下移，判据没跟着重标。250 张实测覆盖率分布：min 60% / p25 72% / **中位 73%** / p75 77% / max 79%——0.70 已低于中位数，等于把大半库存当异常。
+  - 按实测分布重标为 `> 0.85`：只有外层四画法全退化成 `full` 且内层也填满才会越过。重跑后 **可疑 219 张 → 0 张**。
+  - 真正抓「糊成一块」的是 `skin_visual_check.dart` 的独立判据（按外层 UV 单独算），和这里的整图占比不是一回事，别混看。这一项只做提示，不进断言。
+
+- **测试断言整体重写**（`test/builtin_skin_test.dart`）：从「200 张、含 community-picks」改为硬断言 250 张、`source` 全为 `MC 汉化启动器`、`NameMC` 与 `community-picks` 计数必须为 0、8 个分类数量逐个核对、未知分类必须为零。
+
+- **文档全量同步**：`assets/builtin_skins/SOURCE.md` 重写（来源表、配方条数更正为 11/7/78/100/50、新增 §2.3 部件池唯一遗留项、§3.1 分类归并说明、§五 改为移除完成记录、修正重复的「## 五」编号、§六 质量基线换成实测值）、`THIRD_PARTY_DATA.md` 的 NameMC 章节改为历史记录、`README.md` / `site/index.html` / `LICENSE` 版权表述同步、`about_info.dart` 与 `app_config.dart` 版本号与 changelog。
+
+- **一处必须说清的遗留**：`assets/skin_part_pool.json`（1280 个部件贴片 + 320 套联动壳）**仍是那 588 张 NameMC 皮肤的衍生数据，本次未替换**。用户决定等自研部件生成效果更好时再整体换掉，而不是先删后补（先删会有一段时间「手动绘制器还在，但点开没有部件可选」）。所以「第三方衍生数据」没有归零，只是从「100 张皮肤 + 1 个部件池」缩到「1 个部件池」——文档已按这个口径写，不要笼统说「全部自研」。
+
+- 全量测试 **2804 项**通过，`flutter analyze` 0 error / 0 warning。
+
 ## v1.7.47（2026-12-12）
 
 - **修复：智能换色换成亮色会糊成一片纯白。** `recolorFamily` 原来是 `newL = 目标明度 + 源色明度偏移` 之后直接 `clamp(0,1)`，目标色越亮，撞到 1.0 的像素越多。实测把红衣服（l≈0.27）换成亮橙（l=0.85）：**90.9% 的像素被压成纯白**，明度标准差 0.154 → 0.043，衣服塌成一块没有阴影的白板。

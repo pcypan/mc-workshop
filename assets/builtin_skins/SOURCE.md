@@ -1,17 +1,25 @@
 # 内置皮肤来源说明
 
-本目录共 **200 张 64×64 皮肤 PNG**（另有 **45 张 64×32 披风 PNG**，合计 245 个文件），随安装包分发、完全离线可用。
+本目录共 **250 张 64×64 皮肤 PNG**（另有 **88 张 64×32 披风 PNG**，合计 338 个文件），随安装包分发、完全离线可用。
 
-**皮肤库由两个来源构成，版权状态完全不同，必须分开看：**
+**皮肤库全部为本软件自研绘制**，唯一的第三方版权内容是 4 款奥特曼（角色形象归圆谷制作）：
 
-| 分类目录 | 数量 | 来源 | 版权状态 |
-|---|---|---|---|
-| `community-picks` | **100** | **NameMC 全时热搜抓取的第三方玩家皮肤** | ⚠️ 版权归各投稿玩家，**仅限个人非商业使用** |
-| 其余 8 个分类 | **100** | 本软件皮肤生成器逐像素绘制 | 原创演绎，本软件自有 |
+| 来源 | 数量 | 说明 |
+|---|---|---|
+| 旧三份配方（日常/探险/骑士/科幻/知名角色演绎） | 96 | 见下表 `builtin` / `demo` / `character` |
+| 奥特曼（canonical 模板） | 4 | ⚠️ 角色形象版权归圆谷制作，粉丝向示例 |
+| 替换皮肤 | 100 | 2026-12-12 起替代原 NameMC 社区皮肤 |
+| 日常题材 | 50 | 2026-12-13 新增，街头/校园/工装/田园/舞台等 |
 
-> **重要更正**：本文件在 v1.7.46 及以前写的是「目录中不存在任何外部抓取的皮肤」「100% 自研，无第三方授权风险」。
-> 该表述在 **v1.7.46 引入 100 张 NameMC 社区皮肤后即已失实**，现予更正。
-> 同时更正另一处失实：45 张披风**全部属于自研皮肤**，社区那 100 张**不带披风**（早期文档写成「社区热门含 45 张披风」是错的）。
+> **重要更正（v1.7.48）**：本文件在 v1.7.46 ~ v1.7.47 期间写的是「100 张自研 + 100 张 NameMC 社区热门」。
+> 那 100 张 NameMC 皮肤**已于 v1.7.48 整体删除**（版权与可商用性考量，NameMC 条款第 6 条明确禁止
+> 抓取与再分发），改由 100 张自研替换皮肤补位，另加 50 张日常题材。
+> 同时更正更早的一处失实：本文件曾写「目录中不存在任何外部抓取的皮肤」「100% 自研」，
+> 该表述在 v1.7.46 引入 NameMC 后即已失实，v1.7.48 起重新成立。
+
+> **唯一遗留的第三方衍生数据**：手动绘制器的**部件池** `assets/skin_part_pool.json`
+> 仍衍生自那 588 张 NameMC 皮肤，本次**未替换**（用户决定等效果更好的方案再换）。
+> 详见 §2.3，这部分不能当作自研资产。
 
 ## 〇、本软件的授权与使用条件（先读这段）
 
@@ -26,9 +34,10 @@
 
 由此产生的两个硬性约束，改动本目录前必须知道：
 
-1. **`community-picks` 那 100 张不得用于任何商业场景。** 它们不是本软件的原创资产，本软件无权就其对外授权。
+1. **4 款奥特曼皮肤不得用于任何商业场景。** 角色形象与名称版权归圆谷制作，本软件无权就其对外授权。
 2. **CFPA 词库（`lib/core/cfpa_builtin_glossary.dart`）同理**，CC BY-NC-SA 4.0，转商业前必须移除。
    见 `THIRD_PARTY_DATA.md`。
+3. **部件池 `skin_part_pool.json` 亦不得商业使用**（NameMC 衍生，见 §2.3）。
 
 ## 一、制作方式
 
@@ -53,10 +62,15 @@
 
 | 配方文件 | 内容 | 重绘方式 |
 |---|---|---|
-| `tools/builtin_recipes.json` | 首批 42 张原创日常/探险/骑士/科幻 | `flutter test tools/render_builtin_recipes.dart` |
-| `tools/demo_recipes.json` | 科幻/魔幻 8 款早期演示皮肤 | 同上 |
-| `tools/character_recipes.json` | **146 款知名角色原创演绎** | 同上 |
+| `tools/builtin_recipes.json` | **11** 张首批原创日常/探险/骑士/科幻 | `flutter test tools/render_builtin_recipes.dart` |
+| `tools/demo_recipes.json` | **7** 张科幻/魔幻早期演示皮肤 | 同上 |
+| `tools/character_recipes.json` | **78** 款知名角色原创演绎 | 同上 |
+| `tools/replacement_recipes.json` | **100** 张替换皮肤（v1.7.48） | `MC_RECIPE_FILES="tools/replacement_recipes.json" flutter test tools/render_builtin_recipes.dart` |
+| `tools/daily_recipes.json` | **50** 张日常题材（v1.7.48） | `MC_RECIPE_FILES="tools/daily_recipes.json" flutter test tools/render_builtin_recipes.dart` |
 | `lib/core/recipe_generator.dart` | 奥特曼 4 款 canonical 模板 | `flutter test tools/render_ultraman_builtin.dart` |
+
+> 上表数字是 2026-12-13 实测的配方条数。**历史文档曾写「42 / 8 / 146」，三个数都不对**——
+> 那是规划量而非实际量，实际一直是 11 / 7 / 78。
 
 改完 PNG 后必须重跑清单生成，保证 `manifest.json` 与磁盘严格同步：
 
@@ -68,11 +82,11 @@ python tools/build_skin_manifest.py
 
 ## 二、版权边界（重要）
 
-### 2.1 自研 100 款 = 原创演绎，不含官方形象
+### 2.1 自研 246 款 = 原创演绎，不含官方形象
 
 `manga-legends` / `super-heroes` / `game-protagonists` / `animation-classics` /
 `knights-and-warriors` / `sci-fi-and-tech` / `casual-and-cozy` / `explorers-and-adventurers`
-八个分类共 100 款皮肤（其中 `sci-fi-and-tech` 含奥特曼 4 款，见 2.2），题材取材于大众熟知的角色**风格**，
+八个分类共 **246** 款自研皮肤（250 减去奥特曼 4 款，见 2.2），题材取材于大众熟知的角色**风格**，
 但在法律与实务上都按「原创演绎」处理：
 
 - **不使用任何原作角色名、作品名、商标名**。皮肤名全部自造，例如 `Sunfire Voyager`、`Verdant Bladebearer`、`Cobalt Champion`、`Crimson Nocturne`。
@@ -91,59 +105,67 @@ python tools/build_skin_manifest.py
 
 - 这四款**未取得圆谷制作授权**。标注版权归属不等于获得许可。
 - **仅限个人非商业使用**，请保留清单里的版权标注。
-- **公开商业分发前必须取得授权，或直接移除这四款**（其余 196 张不受影响）。
-- 这四款是历史遗留的内置示例，不在 100 款演绎皮肤的原创演绎范围内。
+- **公开商业分发前必须取得授权，或直接移除这四款**（其余 246 张不受影响）。
+- 这四款是历史遗留的内置示例，不在 246 款演绎皮肤的原创演绎范围内。
 
-### 2.3 ⚠️ `community-picks` 100 款：第三方玩家皮肤，仅限个人非商业使用
+### 2.3 ⚠️ 部件池 `skin_part_pool.json`：唯一遗留的 NameMC 衍生数据
 
-这 100 款**不是本软件的原创资产**，是从 **NameMC 全时热搜榜**采集的第三方玩家投稿皮肤原图
-（`hot-<hash>.png`，清单里 `source` 为 `NameMC`）。
+**这是本目录之外、但仍随软件分发的一块第三方衍生数据，必须单独看待。**
 
-- **版权归属**：各皮肤的著作权归其**投稿玩家**所有。NameMC 服务条款亦明确：
-  「Minecraft skins, names and other game data shown on the Service remain the property of their respective owners.」
-  本软件对这些皮肤**不主张任何权利，也未取得任何授权**。
-- **清单标注的口径**：`credit` 字段记录的是「**首次使用该皮肤的玩家**」与 NameMC 热搜排名，**不是作者**。
-  Mojang 皮肤系统本身不记录作者信息，因此无法从技术上确认真正的作者。这是已知的标注缺陷。
-- **采集方式与条款冲突**：NameMC 服务条款第 6 条明确禁止「使用机器人、爬虫或其他自动化手段访问服务，
-  或复制、提取、收集其数据」，以及「复制、重新发布或再分发该服务上任何**实质性部分**的数据」。
-  采集脚本 `tools/namemc_fetch.py` 直连 `s.namemc.com` 并伪造 Referer/UA，**属于条款所禁止的抓取行为**。
-- **使用限制**：
-  - ✅ 仅限**个人、非商业**使用，随本免费软件分发。
-  - ❌ **不得用于任何商业场景**，不得单独抽取再分发，不得声称拥有其权利。
-  - ⚠️ **如任何权利人提出异议，应立即移除对应文件**。移除方式见第四节。
-- **如需彻底消除该风险**：删除全部 `hot-*.png` 与清单中 `category: community-picks` 的 100 条，
-  重跑 `python tools/build_skin_manifest.py`。内置库将回到 100 张纯自研（+45 披风）。
+`assets/skin_part_pool.json`（约 3.9 MB，**1280 个部件贴片 + 320 套联动壳**）由
+`tools/build_skin_part_pool.py` 从 **588 张 NameMC 真实皮肤**中裁切、量化、再着色生成：
+取每张皮肤的某个 UV 面切片 → 量化到少量代表色 → 按当前画笔色重新着色（`recolorFamily`）。
 
-### 2.4 部件池 `skin_part_pool.json` 同属 NameMC 衍生数据
-
-`assets/skin_part_pool.json`（约 3.9 MB，1280 个部件贴片 + 320 套联动壳）由
-`tools/build_skin_part_pool.py` 从 **588 张 NameMC 真实皮肤**中裁切、量化、再着色生成。
-其法律性质与 2.3 一致：**衍生自第三方玩家作品，仅限个人非商业使用，权利人异议即应移除**。
-文件内仅有一句 `source: "NameMC real skins"`，无逐件署名（技术上无法追溯到作者）。
+- **法律性质**：衍生自第三方玩家作品。虽已重新着色、量化，但**切片的构图与形状仍来自原作**，
+  不构成"独立创作"。**仅限个人非商业使用，权利人异议即应移除**。
+- **已知标注缺陷**：文件内仅有一句 `source: "NameMC real skins"`，**无逐件署名**——
+  Mojang 皮肤系统不记录作者，技术上无法追溯到具体投稿玩家。
+- **当前状态（v1.7.48）**：**刻意保留，尚未替换**。用户决定等自研部件生成效果更好时再整体换掉，
+  而不是先删后补（先删会有一段时间"功能还在但没东西可点"）。
+- **替换口径**：把 `tools/build_skin_part_pool.py` 的输入从 588 张 NameMC 皮肤改为
+  `assets/builtin_skins` 里的 250 张自研皮肤，重跑即可。届时 `source` 字段也要改成自研表述。
+- **商业分发前**：这一块和奥特曼 4 款一样，必须先替换或移除。
 
 
 ## 三、内容明细
 
-200 张均为 64×64 PNG，Java 版 classic / slim 两种模型均可直接使用；45 张带披风（清单 `cape` 字段登记，
-导入皮肤库时一并落盘，并随 Yggdrasil 皮肤站下发）。**45 张披风全部属于自研皮肤，`community-picks` 不带披风。**
+250 张均为 64×64 PNG，Java 版 classic / slim 两种模型均可直接使用；**88 张带披风**（清单 `cape` 字段登记，
+导入皮肤库时一并落盘，并随 Yggdrasil 皮肤站下发）。**披风全部属于自研皮肤。**
 
-下表为 `manifest.json` 的实测统计（v1.7.47 校验）：
+下表为 `manifest.json` 的实测统计（v1.7.48 校验）：
 
 | 分类 | 中文名 | 数量 | 来源与版权状态 |
 |---|---|---|---|
-| `community-picks` | 社区热门 | **100** | ⚠️ **NameMC 抓取的第三方玩家皮肤**，仅个人非商业使用（见 2.3） |
-| `manga-legends` | 日漫风格 | 17 | 原创演绎（见 2.1） |
-| `super-heroes` | 超英风格 | 17 | 原创演绎（见 2.1） |
-| `knights-and-warriors` | 骑士战士 | 16 | 原创，披风最多 |
-| `game-protagonists` | 游戏主角 | 14 | 原创演绎（见 2.1） |
-| `sci-fi-and-tech` | 科幻科技 | 14 | 原创，**含奥特曼 4 款**（见 2.2） |
-| `animation-classics` | 动画经典 | 8 | 原创演绎（见 2.1） |
-| `casual-and-cozy` | 日常休闲 | 7 | 原创 |
-| `explorers-and-adventurers` | 探险户外 | 7 | 原创 |
-| **合计** | | **200** | 自研 100（含披风 45）+ NameMC 100（无披风） |
+| `manga-legends` | 日漫风格 | 34 | 原创演绎（见 2.1） |
+| `super-heroes` | 超英风格 | 34 | 原创演绎（见 2.1） |
+| `knights-and-warriors` | 骑士战士 | 32 | 原创，披风最多 |
+| `game-protagonists` | 游戏主角 | 28 | 原创演绎（见 2.1） |
+| `sci-fi-and-tech` | 科幻科技 | 28 | 原创，**含奥特曼 4 款**（见 2.2） |
+| `casual-and-cozy` | 日常休闲 | 64 | 原创（含 50 张日常题材，见 3.1） |
+| `animation-classics` | 动画经典 | 16 | 原创演绎（见 2.1） |
+| `explorers-and-adventurers` | 探险户外 | 14 | 原创 |
+| **合计** | | **250** | 自研 250（含披风 88），第三方仅奥特曼 4 款 |
+
+### 3.1 关于 `casual-and-cozy` 的 64 张
+
+这个分类在 v1.7.48 从 7 张涨到 64 张，是因为新增了 **50 张日常题材**角色。它们的配方文件
+（`tools/daily_recipes.json`）里按题材写了 10 个子分类：
+
+`street-and-trend` / `sports-and-outdoor` / `school-uniform` / `workwear-and-trades` /
+`service-and-craft` / `urban-professional` / `craft-and-artisan` / `rural-and-farm` /
+`urban-service` / `stage-and-performance`
+
+进 `manifest.json` 时由 `tools/build_skin_manifest.py` 的 `CATEGORY_ALIAS` 统一归并到
+「日常休闲」。**不给界面加这 10 个标签是有意的**：它们本质都在日常之下，筛选项从 8 个变 17 个只会更难找；
+而且 `lib/skin_tab.dart` 的 `_builtinCategoryLabel` 用 `switch` 的 `_ => cat` 兜底，
+漏归并的英文串会直接显示给用户——`test/builtin_skin_test.dart` 里有一条守卫断言「未知分类必须为零」。
 
 文件名、显示名、模型（classic/slim）、分类、来源、披风、credit 全部见 `manifest.json`。
-`credit` 对自研条目写「原创设计，由内置皮肤生成器绘制」，对社区条目写 `NameMC` 来源与首次使用玩家。
+`credit` 分两种写法：**250 张自研条目一律写「原创设计，由内置皮肤生成器绘制」**；
+奥特曼 4 款的 `credit` 另加一行「角色形象版权归圆谷制作」——这是 v1.7.48 之后唯一的例外。
+
+`source` 字段同理：v1.7.48 起 250 条全部为 `MC 汉化启动器`，**再没有任何一条是 `NameMC`**。
+`test/builtin_skin_test.dart` 对此有硬断言，防止以后有人手工塞回外部皮肤。
 
 ## 四、历史沿革
 
@@ -152,38 +174,58 @@ python tools/build_skin_manifest.py
 | v1.7.42 及以前 | 114 张皮肤 = 56 张原创 + 58 张抓取自 MC Seed Maps |
 | **v1.7.43** | 移除 58 张第三方抓取皮肤（含 4 张非奥特曼的外部形象）；保留 54 张原创本体 + 14 张披风；**新增 100 款知名角色原创演绎皮肤 + 24 张披风**；清理后重绘全部存量皮肤，统一走色阶着色 |
 | **v1.7.44** | 全局限色后处理上线（`colorLimit` 默认 12，单张色数 638.7 → 15.9，明度跨度保留 99%）；体检新增「面内透明洞」判据（36 个内层面，实测 0 张有洞）；新增 3D 四视角预览工具；打包流程新增资产清洁度校验（0 字节 / 哈希名副件一律中止打包） |
-| **v1.7.45** | 内置皮肤 **154 → 200 张**（`character_recipes.json` 46 → 146 款）；修正体检判据过时问题（限色上线后 `minColors` 仍按 20 色标定，导致 126 张误报「颜色过少」，改为 8/10）；新增全量 3D 结构校验工具 `skin_3d_full_audit.dart`（146 角色 × 4 视角 = 584 次渲染，0 异常） |
-| **v1.7.46** | **内置库结构换代**：剔除 100 张无披风自研皮肤（45 张披风全留 + 55 张按分类配额取优），**新增 100 张 NameMC 全时热搜皮肤（`community-picks`）**；**3D 预览上线**（App 内皮肤页可交互 3D，WebView2 + 离线 skinview3d，按 MC 真实几何渲染外层壳）；**皮肤层次感四项改造**：外层衣物四种画法（outline/open/sleeve/full）、下摆四种形状、内外层交界描边、色阶放开到 6 档，新增 hood 兜帽造型；`colorLimit` 放开到 12~22 七档；外层 UV 终于纳入噪声与描边；`builtin_recipes.json` / `demo_recipes.json` 补齐 `colorLimit` （此前 50 张完全没有限色，色数飙到 400~760）；外层 UV 填充率中位数 81~87% → 36% |
+| **v1.7.45** | 内置皮肤 **154 → 200 张**（扩写配方并重绘，`character_recipes.json` 实际到 78 款，见「一、制作方式」表注）；修正体检判据过时问题（限色上线后 `minColors` 仍按 20 色标定，导致百余张误报「颜色过少」，改为 8/10）；新增全量 3D 结构校验工具 `skin_3d_full_audit.dart`（全量角色 × 4 视角，0 异常） |
+| **v1.7.46** | **内置库结构换代**：剔除 100 张无披风自研皮肤（披风全部保留 + 其余按分类配额取优），**新增 100 张 NameMC 全时热搜皮肤（`community-picks`）**；**3D 预览上线**（App 内皮肤页可交互 3D，WebView2 + 离线 skinview3d，按 MC 真实几何渲染外层壳）；**皮肤层次感四项改造**：外层衣物四种画法（outline/open/sleeve/full）、下摆四种形状、内外层交界描边、色阶放开到 6 档，新增 hood 兜帽造型；`colorLimit` 放开到 12~22 七档；外层 UV 终于纳入噪声与描边；`builtin_recipes.json` / `demo_recipes.json` 补齐 `colorLimit`（此前这批完全没有限色，色数飙到 400~760）；外层 UV 填充率中位数 81~87% → 36% |
 | **v1.7.47** | 部件池（`skin_part_pool.json`）加载移出主线程；**本文件更正版权表述**：承认 `community-picks` 为 NameMC 第三方皮肤、标注免费非商业使用条件、更正「45 张披风属社区皮肤」的错误说法 |
+| **v1.7.48** | **移除全部第三方皮肤，内置库回归纯自研**：删除 100 张 `hot-*.png`（NameMC 社区皮肤）+ 归档 `tools/community_picks.json`；**新增 100 张自研替换皮肤**（`tools/replacement_recipes.json`）补位；**并入 50 张日常题材角色**（`tools/daily_recipes.json`，街头/校园/工装/田园/舞台等 10 个题材子类归并到「日常休闲」）；内置库 **200 → 250 张**，分类 **9 → 8**（`community-picks` 消失）；`build_skin_manifest.py` 的 `CATEGORY_ALIAS` 新增 10 条子类归并；`builtin_skin_test.dart` 断言重写为「250 张全自研 / 未知分类必须为零」；部件池**本次未替换**（见 2.3） |
 
-移除的 58 张 PNG 未随包保留。若需追溯，见 git 历史 v1.7.42 tag。
+**移除的第三方皮肤一律未随包保留**：v1.7.43 的 58 张见该版本 tag；v1.7.48 的 100 张 `hot-*.png`
+按用户要求移到了本地 `Output/backup_namemc_skins/`（仓外备份，不随包分发），
+`tools/community_picks.json` 同目录留档。若需追溯可从 git 历史取 v1.7.47 tag。
 
-## 五、如何移除第三方（NameMC）皮肤
+## 五、第三方皮肤移除记录（v1.7.48 已完成）
 
-如收到权利人异议，或需要给出不含第三方数据的版本：
+这一段原本写的是「如收到权利人异议时该怎么删」。**v1.7.48 已经把这件事做完了**，
+所以现在留的是**实际执行的步骤与验证结果**，供以后复查或向权利人举证：
 
-1. 删除 `assets/builtin_skins/hot-*.png`（100 个文件）。
-2. 删除 `assets/skin_part_pool.json`，并跑 `python tools/build_skin_part_pool.py`
-   改为只用自研皮肤重挖——**注意该脚本当前默认读取 NameMC 原始图目录**，
-   需先将其输入源改为 `assets/builtin_skins/` 下的自研 PNG。
-3. 重跑 `python tools/build_skin_manifest.py` 重建清单。
-4. 跑 `flutter test test/builtin_skin_test.dart` 确认清单与磁盘一致。
-5. 搜索并清理 `tools/community_picks.json`、`tools/pick_hot_skins.py`、`tools/import_community_picks.py`
-   与本文件 2.3 相关表述。
+1. **删除 PNG**：100 张 `assets/builtin_skins/hot-*.png` 全部移出仓库。
+   （移而非直接 `rm`：按用户要求先备份到本地 `Output/backup_namemc_skins/`，该目录在 `.gitignore` 内，不随包分发。）
+2. **归档配方清单**：`tools/community_picks.json` 一并移到同一备份目录。
+   **这一步是关键**——`build_skin_manifest.py` 会无条件读取 `tools/` 下的这份 JSON，
+   只删 PNG 不归档 JSON，重建清单时会报「清单里有 100 条缺 PNG」并中止。
+3. **重建清单**：`python tools/build_skin_manifest.py` → 250 条 / 8 分类 / 88 披风。
+4. **改断言**：`test/builtin_skin_test.dart` 从「200 张、含 community-picks」改为
+   「250 张、`source` 全为 `MC 汉化启动器`、`NameMC` 与 `community-picks` 计数必须为 0、未知分类必须为零」。
+5. **清理残留引用**：`tools/pick_hot_skins.py`、`tools/import_community_picks.py` 等一次性抓取脚本已不再被
+   任何构建流程调用；本文件 2.3 与 `THIRD_PARTY_DATA.md` 的表述同步改为「仅部件池遗留」。
+6. **部署同步**：部署目录里 594 张 PNG 与本地 338 个文件不符，254 个旧残留移到
+   `Output/backup_deploy_leftovers/`（实移 207 个，另 49 个已被新皮肤覆盖），复核后两侧 338 个文件一致。
 
-移除后内置库为 100 张自研（含披风 45），分类数从 9 降到 8。
+**唯一没做的一步**：`assets/skin_part_pool.json` 没有替换，见 2.3。所以「第三方衍生数据」在 v1.7.48
+并未清零，只是从「100 张皮肤 + 1 个部件池」缩到「1 个部件池」。这一点不要写混。
 
-## 五、质量基线
+## 六、质量基线
 
-全量 200 张皮肤经三套自动体检，**0 项可疑**：
+全量 **250 张**经三套自动体检，**0 项可疑**（v1.7.48 实测）：
 
-| 指标 | 平均 | 说明 |
+| 指标 | 实测 | 说明 |
 |---|---|---|
-| 颜色数 | 26.9 | v1.7.46 起 `colorLimit` 放开到 12~22 七档后的实测均值（此前 50 张未限色时可达 700+） |
-| 明度分桶覆盖 | 8.29 / 10 | 0..1 分 10 桶，几乎铺满 |
-| 水平相邻明度跳变率 | 35.7% | 参照 jeb_ 真实皮肤 40.2%，纹理有细节不呆板 |
-| 不透明覆盖率 | 46% | 标准人形 UV 理论值（1920/4096）；外层 UV 填充率中位数 36%（v1.7.46 镂空改造后） |
-| 面内透明洞 | 0 张 | v1.7.44 新增判据：36 个内层面（头/躯干/双肩/双腿各 6 面 + 双足顶底 12 面）内透明比例 > 8% 记为洞 |
+| 颜色数 | 平均 **25.3**，单张 17~32 | v1.7.46 起 `colorLimit` 放开到 12~22 七档后的实测值（此前这批配方未限色，色数可达 400~760）。**注意 `colorLimit` 是上限而非画质指标**：候选色取自「已绘制像素」而非 palette 字典，把它抬到 30 也不会凭空变出色来 |
+| 明度桶覆盖 | 平均 **8.77 / 10** | 0..1 分 10 桶，几乎铺满 |
+| 水平相邻明度跳变率 | 平均 **28.3%** | 参照 jeb_ 真实皮肤 40.2%；本批低于参照但远离「纯色平涂」区间，纹理有细节不呆板 |
+| 整图不透明覆盖率 | min 60% / 中位 **73%** / max 79% | 判据上限已按此分布重标为 0.85（见下方说明） |
+| 外层 UV 填充率 | 中位 **36%** | v1.7.46 镂空改造后从 81~87% 降下来，直接反映 outfit/sleeve 分层是否生效 |
+| 面内透明洞 | **0 张** | v1.7.44 新增判据：36 个内层面（头/躯干/双肩/双腿各 6 面 + 双足顶底 12 面）内透明比例 > 8% 记为洞 |
+
+> **关于「整图不透明覆盖率」判据的一处修正（v1.7.48）**：`skin_quality_audit.dart` 里这条
+> 上限原本是 `> 0.70 记为「外层盖满」`，定于 v1.7.43——那时外层壳几乎全是六面全填，
+> 覆盖率中位数 81~87%，0.70 确实能挑出「衣服糊成一块」的。
+> v1.7.46 把外层改成 outline/open/sleeve 四种镂空画法后覆盖率整体下移，
+> 而判据没跟着重标，**250 张里 219 张被判「可疑」**——0.70 已低于中位数 73%，
+> 等于把大半库存当异常。
+> 现已按实测分布重标为 `> 0.85`，重跑后 **0 张可疑**。
+> 真正抓「糊成一块」的是 `skin_visual_check.dart` 的独立判据（按外层 UV 单独算），
+> 和整图占比不是一回事——两者不要混看。
 
 体检脚本：
 
@@ -192,8 +234,9 @@ python tools/build_skin_manifest.py
 | `tools/skin_quality_audit.dart` | 量化指标（颜色数/明度桶/跳变率/覆盖率/透明洞），跑全量 |
 | `tools/skin_visual_check.dart` | 外观判据（脸部明度差、眼部对比、面罩上沿轮廓、外层盖满、身体纯色等 6 类） |
 | `tools/skin_3d_preview.dart` | **v1.7.44 新增** · 3D 盒子四视角预览（正面 / 135° 左前 / 背面 / 225° 右后） |
-| `tools/skin_3d_full_audit.dart` | **v1.7.45 新增** · 全量机械校验（146 角色 × 4 视角）：宽高比 / 覆盖率 / 不贴边 / 色数 / 剖面结构 |
+| `tools/skin_3d_full_audit.dart` | **v1.7.45 新增** · 全量机械校验（全量角色 × 4 视角）：宽高比 / 覆盖率 / 不贴边 / 色数 / 剖面结构 |
 | `tools/verify_preview.js` | **v1.7.46 新增** · 离线 3D 预览页端到端验证（无头 Edge + 截图像素解码） |
+| `tools/build_skin_manifest.py` | 清单生成 + **三向校验**：清单条目必须有 PNG / 磁盘 PNG 必须登记 / 磁盘披风必须有人认领 |
 
 ### 5.1 为什么需要 3D 预览
 

@@ -1,9 +1,9 @@
 {
-  "version": "1.7.47",
+  "version": "1.7.48",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.7.46：内置皮肤库换代——剔旧、重画、并补入 100 张社区热门，同时修掉两处会让皮肤「整身发灰 / 披风像没加载」的渲染缺陷。① 内置库结构：剔除 100 张无披风皮肤（45 张披风全留 + 55 张无披风按 8 个分类配额取优，保证每个分类都不空），新增 NameMC 全时热搜前 100 名作为「社区热门」分类（按星标降序、只取 64×64、md5 去重，含 45 张独立披风贴图），内置共 200 张 = 100 自研 + 100 社区；② 96 张自研皮肤用当前生成器从「短提示词 → AI 扩写 → AI 出配方 → 本地 64×64 渲染」全链路重画（不是改旧配方参数），平均配色数 18.7 → 28.4 种、UV 覆盖像素 2343 → 2971，画风与一键生成保持一致；③ 修衣服色无效引用：日前把衣服色从提示词移出、改由代码注入 `cloth` 后，模型仍写 `cloth` 却不再定义该键，渲染层静默回退中性灰——96 份新配方里 94 份整身衣服是灰的。现在色名必须能在调色板里解析，解析不到就用调色板主色兜底；④ 修披风徽记：`border`/`plain` 样式配空徽记在 64×32 披风上只画一条边，进游戏读作「披风没加载」，39 份如此，统一升到 emblem 样式（徽记色也过有效性校验）；⑤ 奥特曼四款保留 canonical 模板：AI 重画版会丢角色特征（赛罗的蓝红金头镖、迪迦的紫配色全无），身份准确优先于色阶丰富度；⑥ 全量测试 2779 项通过。",
-  "sha256": "c641a8e3e07f61f73e08698696cfaa15e04b38f022644e81d6136fbccf7aff1a",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.46/MCWorkshop_Setup_v1.7.46.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.46/MCWorkshop_Setup_v1.7.46.exe"
+  "notes": "v1.7.48：内置皮肤库回归纯自研——移除全部第三方皮肤，并补齐到 250 张。① 版权清零：删除 100 张从 NameMC 采集的「社区热门」皮肤（该站条款第 6 条明确禁止抓取与再分发，这批从引入起就带着合规缺陷），配方清单 community_picks.json 一并归档到仓外备份，不再随包分发；② 不是空缺而是补齐：新增 100 张自研替换皮肤 + 50 张日常题材角色（街头/校园/工装/田园/舞台等 10 个子类归并到「日常休闲」），内置库 200 → 250 张、88 张披风、8 个分类；③ 三向校验补漏：清单生成脚本原先在双向校验里主动跳过披风 PNG，导致配方关掉披风后遗留的历史披风会默默躺在目录里被打进包——实测揪出 nova-captain / stormhammer-herald 两张孤儿披风并清掉，现在「磁盘披风必须有人认领」也是硬性中止条件；④ 修正一处过时判据：质量体检的「整图不透明覆盖率 > 0.70 记为可疑」定于 v1.7.43，而 v1.7.46 引入外层镂空后覆盖率中位数降到 73%，导致 250 张里 219 张被误判，按实测分布重标为 0.85 后归零；⑤ 全量测试 2804 项通过。",
+  "sha256": "2a4be2f62c7bd4d37d37183862908458441ebe74e87b111694d2bd1c9651f15d",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.7.48/MCWorkshop_Setup_v1.7.48.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.7.48/MCWorkshop_Setup_v1.7.48.exe"
 }

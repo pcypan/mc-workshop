@@ -8,47 +8,48 @@
 本文档所列各项第三方数据**同样受此约束**，且其中多项本身另有限制（见各节「合规声明」）。
 **转商业用途前，必须逐项处理本文档标记为「需移除」的内容。**
 
+### v1.7.48 的状态变化（一句话版）
+
+内置皮肤库已于 v1.7.48 清零第三方皮肤（100 张 NameMC 全部移除，由 150 张自研补位到 250 张）。
+**但部件池 `skin_part_pool.json` 仍是 NameMC 衍生数据，本次未替换**——所以
+「第三方衍生数据」没有归零，只是从「100 张皮肤 + 1 个部件池」缩到「1 个部件池」。
+商业分发前仍需处理它，见第二节。
+
 ---
 
-## ⚠️ NameMC 用户投稿皮肤（内置皮肤库 `community-picks`）
+## ✅ NameMC 用户投稿皮肤（已移除，v1.7.48）
 
-- **来源**：NameMC（<https://namemc.com>）全时热搜榜（`https://namemc.com/minecraft-skins/top`）
-  及皮肤图片域名 `https://s.namemc.com/i/<hash>.png`
-- **采集方式**：`tools/namemc_fetch.py` 直连图片域名下载 64×64 原始纹理，按星标数降序、
-  只取 64×64 模型、md5 去重后取前 100 张，存为 `assets/builtin_skins/hot-<hash>.png`
-- **数量**：100 张（清单 `category: community-picks`），**不含披风**
-- **权利归属**：皮肤著作权归**各投稿玩家**所有。NameMC 服务条款原文：
-  「Minecraft skins, names and other game data shown on the Service remain the property of their
-  respective owners.」本软件对这些皮肤**不主张任何权利，也未取得任何授权**。
+**这一节现在记录的是历史，不是现状。** 内置皮肤库已不含任何 NameMC 皮肤。
 
-### 与 NameMC 服务条款的冲突（须如实记录）
+- **曾经存在**：v1.7.46 ~ v1.7.47 期间，内置库有 100 张来自 NameMC 全时热搜榜的玩家投稿皮肤，
+  清单 `category: community-picks`，存为 `assets/builtin_skins/hot-<hash>.png`。
+- **移除时间**：**v1.7.48**（2026-12-13）。100 张 `hot-*.png` 全部移出仓库，
+  配方清单 `tools/community_picks.json` 一并归档到仓外 `Output/backup_namemc_skins/`（`.gitignore` 内，不随包分发）。
+- **补位方式**：**不是空缺，而是补齐**——新增 100 张自研替换皮肤（`tools/replacement_recipes.json`）+
+  50 张日常题材角色（`tools/daily_recipes.json`），内置库 200 → **250 张，全部自研**。
+- **验证**：`test/builtin_skin_test.dart` 硬断言 `source` 全为 `MC 汉化启动器`、
+  `NameMC` 与 `community-picks` 计数必须为 0、未知分类必须为零；`python tools/build_skin_manifest.py`
+  重建清单为 250 条 / 8 分类 / 88 披风。
 
-NameMC 条款第 6 条「Scraping and automated access」明确禁止：
+### 当初的冲突（保留记录，作为教训）
+
+当初采集违反 NameMC 服务条款第 6 条「Scraping and automated access」：
 
 > You may not use any robot, spider, scraper, crawler or other automated means to access the Service
 > or to copy, extract or collect data from it, and you may not reproduce, republish or redistribute
 > any substantial portion of the data available on the Service.
 
 该条仅豁免「其公开 API（按文档与限额使用）」与「按 robots.txt 索引公开页面的通用搜索引擎」。
-本软件的采集**不属于任一豁免**：脚本直连图片域名并伪造 `User-Agent` 与 `Referer`，
-且再分发规模（100 张原图 + 588 张衍生取样）远超「substantial portion」。
+当时的采集脚本直连图片域名并伪造 `User-Agent` 与 `Referer`，**不属于任一豁免**。
 
-**这是一项已知的合规缺陷**，不因在本文档中声明而消除。
-
-### 合规声明
-
-1. **仅限个人非商业使用**，随本免费软件分发。
-2. **不得用于任何商业场景**：不得随产品捆绑销售、不得作为付费服务赠品、
-   不得在含广告或收费墙的渠道上架、不得以之换取任何对价。
-3. **不得单独抽取再分发**，不得声称拥有其权利。
-4. **权利人异议即移除**：任何投稿玩家或权利人提出异议，应立即删除对应文件并重建清单，
-   流程见 `assets/builtin_skins/SOURCE.md` 第五节。
-5. **标注缺陷（如实记录）**：清单 `credit` 记录的是「首次使用该皮肤的玩家」与 NameMC 热搜排名，
-   **不是作者**。Mojang 皮肤系统不记录作者，技术上无法追溯真正作者，故无法逐件署名。
+**保留这一段是因为它解释了部件池为什么仍有问题**（见下一节）——同一套采集、同一次取舍，
+只清掉了皮肤、没清掉衍生池。不要因为皮肤已删就以为这件事完全过去了。
 
 ---
 
-## ⚠️ 部件池 `skin_part_pool.json`（同属 NameMC 衍生数据）
+## ⚠️ 部件池 `skin_part_pool.json`（**当前唯一的第三方衍生数据**）
+
+**这是 v1.7.48 之后整份文档里唯一还需要在商业分发前处理的一项。**
 
 - **文件**：`assets/skin_part_pool.json`（约 3.9 MB）
 - **生成脚本**：`tools/build_skin_part_pool.py`
@@ -59,14 +60,18 @@ NameMC 条款第 6 条「Scraping and automated access」明确禁止：
   baseRightLeg / baseLeftLeg）
 - **权利归属**：衍生自第三方玩家作品，权利归原投稿玩家。文件内仅有
   `source: "NameMC real skins"` 一句，**无逐件署名**（技术上无法追溯）
-- **法律性质**：与上述 NameMC 皮肤一致——**仅限个人非商业使用，权利人异议即应移除**
+- **法律性质**：虽然已重新着色、量化，但**切片的构图与形状仍来自原作**，不构成独立创作。
+  **仅限个人非商业使用，权利人异议即应移除**
+- **为什么没跟着皮肤一起删**：用户决定等自研部件生成效果更好时再整体换掉，
+  而不是先删后补（先删会有一段时间「手动绘制器还在，但点开没有部件可选」）。
+  **这是一个有意的、已知的折中，不是遗漏。**
 
 ### 合规声明
 
 1. 仅限个人非商业使用。
 2. 不得商业使用；不得单独抽取再分发。
-3. 权利人异议即移除。移除后需将 `tools/build_skin_part_pool.py` 的输入源改为
-   `assets/builtin_skins/` 下的自研 PNG，重跑生成。
+3. 权利人异议即移除。替换口径：把 `tools/build_skin_part_pool.py` 的输入源从 NameMC 原始图目录改为
+   `assets/builtin_skins/` 下的 250 张自研 PNG，重跑生成；`source` 字段同时改为自研表述。
 
 ---
 
