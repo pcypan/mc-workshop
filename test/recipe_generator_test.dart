@@ -361,16 +361,13 @@ void main() {
     expect(kRecipeGenSystem, contains('frosted plastic'));
     // 自检清单要把这些字段纳入，否则模型仍会漏。
     //
-    // 第 9 条在 2026-12-11 改写过：原断言钉的是 `(9) eyeStyle="detailed"`，
-    // 但那条措辞正是 detailed 只占 14.4% 的原因（「除非面罩或冷峻」给了
-    // 两个过大的逃逸口）。现在改成「detailed 是通常答案 + 三档各给判据」，
-    // 断言随之改为校验新结构：必须写明 detailed 是多数派，且 none/visor 分开。
-    expect(kRecipeGenSystem, contains('(9) eyeStyle is "detailed"'));
-    // v15：eyeStyle 判据改成「计数式」而非「默认 + 例外」。
-    // 旧写法「detailed 是默认，除非面罩或冷峻」给了两个过大的逃逸口，
-    // 实测 146 份配方里 detailed 只占 14.4%，而真实皮肤是 54.4%。
-    // 下面三条钉住新结构，防止有人改回宽松写法：
-    expect(kRecipeGenSystem, contains('MORE THAN HALF'));
+    // 第 9 条在 2026-12-13 又改过一次：上一版把 detailed 写成「多数派」
+    // （54%），结果 79% 的脸都长成同一双四行眼，30 张叠成平均脸是一个清晰
+    // 的黑框。现在换成按 179 张真人实测的行数分布给 8 档配额，lidded 才是
+    // 最高档。断言钉住配额数字，防止有人改回「detailed 是默认」。
+    expect(kRecipeGenSystem, contains('lidded    30%'));
+    // v15：eyeStyle 判据是「计数式」而非「默认 + 例外」。
+    expect(kRecipeGenSystem, contains('lidded 30%'));
     expect(kRecipeGenSystem, contains('a counted choice, not a'));
     // none（无脸）必须与 visor（遮盖）明确分开，否则无脸头会被判 visor。
     expect(kRecipeGenSystem, contains('NO FACE AT ALL'));

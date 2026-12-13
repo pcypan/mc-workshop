@@ -291,7 +291,9 @@ void main() {
       // detailed 眼睛 / garmentStyle 等字段的原因。
       final sys = (msgs.first as Map)['content'] as String;
       expect(sys, contains('RENDER DECISIONS'));
-      expect(sys, contains('eyeStyle = detailed'));
+      // 2026-12-13：eyeStyle 从 5 档扩到 8 档，并按真人实测分布给配额，
+      // lidded（两行日常眼）成为最高档。断言改成校验槽名清单的前两位。
+      expect(sys, contains('eyeStyle = lidded|detailed'));
       expect(sys, contains('garmentStyle = auto|panel|full|outline|open|sleeve'));
       // v13：limbStyle 是唯一能表达「露前臂/短裤」的槽。208 份配方里
       // armStyle/legStyle 100% 缺失，四肢恒为实心柱子，3D 下没有层次。

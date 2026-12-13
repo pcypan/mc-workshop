@@ -1377,7 +1377,19 @@ ui.Color _adaptiveEyeColor(PixelBuffer b, ui.Color eye, bool rampMode) {
 /// 这里用与 _drawEyes 完全相同的绘制序列重画一遍，确保像素一致；
 /// 脸底色取自 b 中已画好的区域，眼睛色走 _adaptiveEyeColor 保持同步。
 void _repaintDetailedEyesAfterStroke(PixelBuffer b, SkinRecipe r) {
-  if (r.head.eyeStyle != 'detailed') return;
+  // 从只认 detailed 扩到全部「有内部结构的眼型」：lidded / upturn / narrow /
+  // dot / oval 同样是 1–3 行的阶梯结构，描边 pass 一样会把它们的眼睑明暗差
+  // 判成材质交界逐格描黑。之前只有 detailed 在被重画，其余眼型的眼睑线
+  // 会随时间被吃掉一半——这也是「换眼型看不出来」的隐藏原因之一。
+  const structured = {
+    'detailed',
+    'lidded',
+    'upturn',
+    'narrow',
+    'dot',
+    'oval',
+  };
+  if (!structured.contains(r.head.eyeStyle)) return;
   if (r.shading != 'ramp') return;
   final eye = _adaptiveEyeColor(b, r.color(r.head.eye) ?? const ui.Color(0xFF141418), true);
   final trim = r.color('trim') ?? const ui.Color(0xFF141418);
@@ -1396,8 +1408,8 @@ void _repaintDetailedEyesAfterStroke(PixelBuffer b, SkinRecipe r) {
       hetR = null;
     }
   }
-  _drawEyes(b, 'detailed', eye, trim,
-      pupilStyle: r.head.pupilStyle, eyeL: hetL, eyeR: hetR);
+  _drawEyes(b, r.head.eyeStyle, eye, trim,
+      pupilStyle: r.head.pupilStyle, eyeL: hetL, eyeR: hetR, seed: _eyeSeed(r));
 
   // 眼型轮廓同理：它在 `_drawHead` 里画在眉毛之后，这里重画眼睛之后必须
   // 再补一次，否则半个字段都不生效（实测 eyeShape 全部变体最终像素与 auto
@@ -3119,7 +3131,7 @@ void _drawHead(
   final pupilStyle = r.shading == 'ramp' ? r.head.pupilStyle : 'auto';
 
   _drawEyes(b, r.head.eyeStyle, eyeColor, trim,
-      pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR);
+      pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR, seed: _eyeSeed(r));
   _snap('01c_eyes', b);
 
   // 眼睛必须后画、盖回发冠：horns 发冠是 x9 / x14 竖条（第 8–12 行），
@@ -3128,20 +3140,19 @@ void _drawHead(
   // 这里按「眼睛优先」补回：凡发冠与眼睛相交的像素，还原成眼睛色。
   if (rampMode && crest != null && r.head.crestStyle == 'horns') {
     final style = r.head.eyeStyle;
-    if (style == 'narrow') {
-      for (final ex0 in [1, 5]) {
-        b.fill(8 + ex0, 11, 2, 1, eyeColor);
-      }
-    } else if (style == 'oval') {
-      for (final ex0 in [1, 5]) {
-        b.fill(8 + ex0, 11, 2, 2, eyeColor);
-      }
-    } else if (style == 'detailed') {
+    if (style == 'detailed' ||
+        style == 'lidded' ||
+        style == 'upturn' ||
+        style == 'narrow' ||
+        style == 'dot' ||
+        style == 'oval') {
       // 不要在这里重复实现一遍绘制序列——早期版本就是这么写，结果主实现
       // 改了明度算法、这里没跟着改，两边像素不一致，发冠角色的眼睛和
       // 普通角色的眼睛长得不一样。直接复用 _drawEyes，天然同步。
-      _drawEyes(b, 'detailed', eyeColor, trim,
-          pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR);
+      // oval 也一起收进来：它的位置/宽度现在由 seed 决定，硬编码坐标
+      // 会和主实现差一格。
+      _drawEyes(b, style, eyeColor, trim,
+          pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR, seed: _eyeSeed(r));
     }
     // 眉毛同理：它在第 10 行，也会被发冠盖掉外侧一列。
     // 这里必须用 _browColorFor 而不是 r.color(h.brow)——后者是原始色，
@@ -3871,17 +3882,117 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   }
 }
 
+/// 眼睛的「个体差异」参数。
+///
+/// 为什么必须做：把 201 张真人皮肤的头部正面叠成平均脸，结果是一片模糊；
+/// 把 30 张自研皮肤叠起来，却是一个清晰的黑框。这不说明真人眼睛不清楚，
+/// 说明**真人的眼睛位置和形状高度分散，我们的所有角色共用同一个模子**。
+///
+/// 实测（`Output/eye_shape_profile.py`）：
+///   - 眼睛主行落在 head row2 的：真人 56%，自研 93%
+///   - 轮廓签名前 4 种合计：真人 33%，自研 67%
+///   即「多样性的差距是 2 倍」，而不是「形状画错了」。
+///
+/// 真人的多样性来自「同一结构里位置和宽度不同」，不是「结构完全不同」。
+/// 所以同一个 eyeStyle 在不同角色身上必须长得不一样：这里从 seed（配方名
+/// 的哈希）派生三个自由度，全部确定性——同一配方重复渲染完全一致，
+/// 不同配方则真的不同。概率按真人样本校准。
+class _EyeVariant {
+  const _EyeVariant(this.dropRow, this.width, this.outerDrop);
+  /// 整体下移行数 0/1（真人 44% 的眼睛重心落在 row3–5）
+  final int dropRow;
+  /// 单眼宽度 1/2（真人单眼平均宽度 1.0 与 2.0–2.5 各占约 30%/55%）
+  final int width;
+  /// 外眼角是否多压一格（做出上扬/下垂的斜势）
+  final bool outerDrop;
+}
+
+_EyeVariant _eyeVariantOf(int seed) {
+  final h = seed == 0 ? 0 : seed & 0x7fffffff;
+  final a = h % 100;
+  final c = (h ~/ 100) % 100;
+  final d = (h ~/ 10000) % 100;
+  return _EyeVariant(
+    a < 44 ? 1 : 0,
+    d < 30 ? 1 : 2,
+    c < 50,
+  );
+}
+
+/// 眼睛变异的种子：取配方名做 FNV-1a。
+///
+/// 不用 `String.hashCode`：它的取值不保证跨 Dart 版本稳定，配方同名换一次
+/// SDK 就可能换一张脸。FNV 是纯算术，写死在代码里，永远同一个结果。
+int _eyeSeed(SkinRecipe r) {
+  var h = 2166136261;
+  for (var i = 0; i < r.name.length; i++) {
+    h = ((h ^ r.name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  return h;
+}
+
 void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
-    {String pupilStyle = 'auto', ui.Color? eyeL, ui.Color? eyeR}) {  if (style == 'none') return;
+    {String pupilStyle = 'auto', ui.Color? eyeL, ui.Color? eyeR, int seed = 0}) {
+  if (style == 'none') return;
+  final v = _eyeVariantOf(seed);
   if (style == 'visor') {
     b.fill(9, 11, 6, 2, eye);
     b.fill(9, 10, 6, 1, trim);
     return;
   }
-  if (style == 'narrow') {
+  if (style == 'narrow' || style == 'dot') {
+    // 一条横线 / 一个点。真人里「1 行」的眼睛占 8.5%，是仅次于四行的第二大
+    // 群体，旧版只有 narrow 一种，且宽度写死 2px，30 张里只有 3 张用到。
+    final top = 10 + v.dropRow;
     for (final ex0 in [1, 5]) {
-      b.fill(8 + ex0, 11, 2, 1, eye);
-      b.fill(8 + ex0, 10, 2, 1, trim);
+      final x0 = 8 + ex0;
+      if (style == 'dot') {
+        b.set(ex0 == 1 ? x0 + 1 : x0, top + 1, eye);
+      } else {
+        b.fill(x0, top + 1, v.width, 1, eye);
+        // 上沿不再整条压 trim：2px 黑线会把细缝变成「一道黑带 + 一道色带」，
+        // 比原来的方块还重。只在外眼角点一格，够读成上眼睑。
+        b.set(ex0 == 1 ? x0 : x0 + 1, top, trim);
+      }
+    }
+    return;
+  }
+  if (style == 'upturn') {
+    // 上扬眼：外眼角高、内眼角低，两格斜排。读作凶悍 / 狐狸眼 / 猫瞳。
+    // 这是真人轮廓里「上升型」那一类的像素最小表达——3 行结构放不进斜线，
+    // 斜线必须靠两格错位才读得出来。
+    final top = 11 + v.dropRow;
+    for (final ex0 in [1, 5]) {
+      final x0 = 8 + ex0;
+      final innerCol = ex0 == 1 ? x0 + 1 : x0;
+      final outerCol = ex0 == 1 ? x0 : x0 + 1;
+      b.set(outerCol, top - 1, eye);
+      b.set(outerCol, top, eye);
+      b.set(innerCol, top, PixelBuffer.lighten(eye, 0.18));
+      // 下眼睑只压外眼角一格，收住斜势；整条会变回横带。
+      b.set(outerCol, top + 1, PixelBuffer.darken(eye, 0.62));
+    }
+    return;
+  }
+  if (style == 'lidded') {
+    // 单睑日常眼：一行虹膜 + 外眼角一格弱眼睑，总共 3 个像素。
+    // 真人样本里最常见的就是这一种——干净、不抢戏。
+    //
+    // 早期版本把上面一整行两格都提亮成眼睑，结果 2x2 满格，读出来还是方块
+    // （只是从黑方孔变成白方孔）。这里只保留外眼角那一格、且提亮幅度压到
+    // 0.14：眼睑是「一点点」，不是「一条白边」。
+    final top = 11 + v.dropRow;
+    for (final ex0 in [1, 5]) {
+      final x0 = 8 + ex0;
+      final innerCol = ex0 == 1 ? x0 + 1 : x0;
+      final outerCol = ex0 == 1 ? x0 : x0 + 1;
+      b.fill(x0, top, v.width, 1, eye);
+      b.set(outerCol, top - 1, PixelBuffer.lighten(eye, 0.14));
+      // 内眼角压一点：让眼睛有朝向，不是一块居中色块。
+      b.set(innerCol, top, PixelBuffer.darken(eye, 0.80));
+      if (v.outerDrop) {
+        b.set(outerCol, top + 1, PixelBuffer.darken(eye, 0.88));
+      }
     }
     return;
   }
@@ -3907,7 +4018,9 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
           : PixelBuffer.lighten(eye, ((t - eyeLum) / (1 - eyeLum)).clamp(0.0, 1.0));
     }
 
-    final lashes = shade(eyeLum * 0.55);          // 上睫毛：明显压暗但不死黑
+    // 睫毛 0.55 太硬：那相当于一根 1px 纯黑线压在眼睛上沿，放大后读作
+    // 「上边框」，和右边的下睑一起把眼睛框成矩形。0.70 保留层次但不抢边。
+    final lashes = shade(eyeLum * 0.70);          // 上睫毛：压暗但不死黑
     final irisDark = shade(eyeLum * 0.78);        // 虹膜内圈：只深一点
     // 眼睑高光 / 反光点**必须设上限**：`lighten(eye, 0.75)` 对 #1A0C06 这种
     // 近黑眼色会一路推到接近白色的肉粉，四只眼 2×2 一亮，整张脸读出来
@@ -3928,8 +4041,6 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
     for (final ex0 in [1, 5]) {
       final x0 = 8 + ex0;
       final inner = ex0 == 1; // 靠鼻梁的那只眼，反光点位置镜像
-      final outer = inner ? x0 + 1 : x0;
-      final near = inner ? x0 : x0 + 1;
       // 异色瞳时每只眼用自己的色重算结构，否则左右明度结构会错位。
       final ec = hetero ? eyeFor(inner || ex0 == 1) : eye;
       final lum = hetero ? _lumOf(ec) : eyeLum;
@@ -3946,24 +4057,48 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
       final glintC = hetero ? shadeC((lum + 0.32).clamp(0.0, 0.70)) : glint;
       final lowerLidC = hetero ? shadeC(lum * 0.86) : lowerLid;
 
-      // 上睫毛线：整条 2px 宽，压住眼睛上沿
-      b.fill(x0, 10, 2, 1, lashesC);
-      // 眼睑：外格亮、内格虹膜色，做出球面
-      b.set(outer, 11, lidLightC);
-      b.set(near, 11, ec);
-      // 虹膜主体：整行眼睛色
-      b.fill(x0, 12, 2, 1, ec);
+      // 眼睛几何：top 由 variant 决定，让同一个 detailed 在不同角色身上
+      // 有 2 个垂直位置。旧版四行全部写死 row10–13，30 张里 28 张眼睛重心
+      // 落在同一行——把 30 张叠成平均脸就是一个清晰的黑框。
+      final top = 10 + v.dropRow;
+      final lidRow = top + 1;
+      final irisRow = top + 2;
+      final lowerRow = top + 3;
+      // 靠太阳穴的一格 / 靠鼻梁的一格。旧版用了 inner/outer 两个变量名，
+      // 但两者的实际落位都对到内侧，命名与位置相反，改到这里统一。
+      final innerCol = ex0 == 1 ? x0 + 1 : x0;
+      final outerCol = ex0 == 1 ? x0 : x0 + 1;
+
+      // 上睫毛：只压「外侧一格」，不再整条 2px 铺满。
+      // 整条 2px 是「矩形眼」最直接的成因——加上 row13 的下睑整条，
+      // 上下两条硬边把眼睛框成一个方孔，中间的球面结构全部失效。
+      b.set(outerCol, top, lashesC);
+      // 眼睑：外侧格亮、内侧格虹膜色，做出球面
+      b.set(outerCol, lidRow, lidLightC);
+      b.set(innerCol, lidRow, ec);
+      // 虹膜主体
+      b.fill(x0, irisRow, 2, 1, ec);
       // 瞳孔：内侧一格只深一点，保留虹膜边缘
-      b.set(near, 12, irisDarkC);
+      b.set(innerCol, irisRow, irisDarkC);
       // 反光点：最外侧一格提亮，这是「眼睛有神」的关键
-      b.set(outer, 11, glintC);
-      // 下眼睑：极轻压一档，收住眼球下沿
-      b.fill(x0, 13, 2, 1, lowerLidC);
+      b.set(outerCol, lidRow, glintC);
+      // 下眼睑：只在内侧点一格极轻的暗，收住下沿。
+      // 旧版是整条 2px，那正是「下边框」。且 lowerRow 越过 row13 时
+      // （dropRow=1）会撞上嘴巴行，直接不画。
+      if (lowerRow <= 13) {
+        b.set(innerCol, lowerRow, lowerLidC);
+        if (v.outerDrop) b.set(outerCol, lowerRow, lowerLidC);
+      }
     }
 
     // B 组：瞳孔样式。只在 detailed 生效——它是唯一真正画出瞳孔的结构眼。
-    // 全部落在 row 12（虹膜行），默认 auto 时一个像素都不写。
+    // 全部落在虹膜行，默认 auto 时一个像素都不写。
+    // 行号必须跟着 variant 走：旧版写死 row 11/12，一旦 dropRow=1，
+    // 瞳孔会被画到眼睛上方的眼睑行，读作「眼睛上面长了个黑点」。
     if (pupilStyle != 'auto') {
+      final pTop = 10 + v.dropRow;
+      final pLid = pTop + 1;
+      final pIris = pTop + 2;
       for (final ex0 in [1, 5]) {
         final x0 = 8 + ex0;
         final ec = hetero ? eyeFor(ex0 == 1) : eye;
@@ -3973,20 +4108,20 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
         // 无瞳：整行虹膜色，做成"发光"或"空洞"眼——很省色，也很抢戏。
         switch (pupilStyle) {
           case 'vertical':
-            b.set(x0, 12, ec);
-            b.set(x0 + 1, 12, pupil);
-            b.set(x0 + 1, 11, pupil);
+            b.set(x0, pIris, ec);
+            b.set(x0 + 1, pIris, pupil);
+            b.set(x0 + 1, pLid, pupil);
             break;
           case 'round':
-            b.set(x0, 12, ec);
-            b.set(x0 + 1, 12, pupil);
+            b.set(x0, pIris, ec);
+            b.set(x0 + 1, pIris, pupil);
             break;
           case 'slit':
-            b.set(x0, 12, pupil);
-            b.set(x0 + 1, 12, ec);
+            b.set(x0, pIris, pupil);
+            b.set(x0 + 1, pIris, ec);
             break;
           case 'none':
-            b.fill(x0, 12, 2, 1, ec);
+            b.fill(x0, pIris, 2, 1, ec);
             break;
           default:
             break;
@@ -4002,11 +4137,14 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
     // 同类坑：**绘制顺序决定了字段是否真的可见**，不是接上字段就完事。
     return;
   }
-  // oval：迪迦式黄色椭圆眼 + 深色上轮廓（cols 1-2 / 5-6, rows 3-4）。
+  // oval：椭圆眼 + 深色上轮廓。配额最低（4%）——它本质就是一块 2×2 方块，
+  // 正是「眼睛像矩形」被投诉得最狠的那一档，只留给明确描述为「机械眼/
+  // 发光圆眼」的角色。位置和宽度仍按 variant 变，避免满屏同款方块。
   for (final ex0 in [1, 5]) {
-    b.fill(8 + ex0, 11, 2, 2, eye);
-    b.set(8 + ex0, 10, trim);
-    b.set(8 + ex0 + 1, 10, trim);
+    final x0 = 8 + ex0;
+    final top = 10 + v.dropRow;
+    b.fill(x0, top + 1, v.width, 2, eye);
+    b.fill(x0, top, v.width, 1, trim);
   }
 }
 
