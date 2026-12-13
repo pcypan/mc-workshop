@@ -1236,6 +1236,26 @@ const Map<String, dynamic> _ultramanRecipe = {
   'noise': 0.06,
 };
 
+/// 帽子的配额稀释，只做一件很小的事：把一部分 `cap` 改判成 `hair`。
+///
+/// 实测 100 条里 hatStyle 是 cap 89 条。帽子画在**外层贴图**上，正面会盖住
+/// 内层头部的上两行——内层发型再怎么拉开花样，观感上也被同一顶帽子压平了。
+///
+/// 只动 cap 的两个理由：
+///   1. 它是模型的默认安全值，多数日常角色本来就不该戴帽子；
+///   2. helmet（安全帽/铁盔）、hood（兜帽）是描述真正驱动的，护士帽/厨师帽
+///      这类职业标识也靠 cap 表达，所以保留 78%，只放 22% 出来。
+String dilateHatBudget(String style, String name) {
+  if (style != 'cap') return style;
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  final t = ((h2 ~/ 11) ^ (h2 ~/ 401)) % 100;
+  return t < 78 ? 'cap' : 'hair';
+}
+
 /// 发型的配额稀释。这是把「头部差异度」拉起来的主要杠杆。
 ///
 /// 实测 100 条配方：hairStyle 是 short 46 / bob 22，两档占 68%；再叠加
@@ -1608,8 +1628,10 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
       const ['auto', 'panel', 'full', 'outline', 'open', 'sleeve'], 'auto');
   outer['hemCut'] = pick(outer['hemCut'] as String? ?? '',
       const ['none', 'ragged', 'split', 'asym'], 'none');
-  outer['hatStyle'] = pick(outer['hatStyle'] as String? ?? '',
-      const ['auto', 'helmet', 'hair', 'cap', 'hood'], 'auto');
+  outer['hatStyle'] = dilateHatBudget(
+      pick(outer['hatStyle'] as String? ?? '',
+          const ['auto', 'helmet', 'hair', 'cap', 'hood'], 'auto'),
+      r.name);
   outer['glassesStyle'] = pick(outer['glassesStyle'] as String? ?? '',
       const ['round', 'square', 'visor'], 'round');
   outer['rampSteps'] = (outer['rampSteps'] is num)

@@ -3337,6 +3337,12 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
     // 侧分：右侧额头多露 2 格，发际线从 x10 起。
     b.fill(10, 8, 6, frontRows, hair);
     b.fill(8, 8, 1, 1, hair);
+  } else if (style == 'swept') {
+    // 后梳：额头整块露，只在两侧太阳穴各留 2 格，形成 M 型发际线。
+    // 纯 front=0 什么都不画（3D 里只剩顶面有头发），正面会被读成秃顶；
+    // 这 4 个像素就是「有发际线」和「没头发」的分界。
+    b.fill(8, 8, 2, 1, hair);
+    b.fill(14, 8, 2, 1, hair);
   } else {
     b.fill(8, 8, 8, frontRows, hair);
   }

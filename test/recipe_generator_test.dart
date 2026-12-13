@@ -1113,6 +1113,20 @@ void main() {
       expect(counts['jawline']! >= 15, isTrue, reason: '实测 $counts');
     });
 
+    test('帽子配额：cap 放 22% 出来，其余帽型一律不动', () {
+      // 帽子画在外层贴图上，正面会盖住内层头发的上两行，是「头都一个样」
+      // 的另一半原因。只敢动 cap —— helmet/hood 是描述真正驱动的。
+      var hair = 0;
+      for (var i = 0; i < 100; i++) {
+        final s = dilateHatBudget('cap', 'probe-$i');
+        if (s == 'hair') hair++;
+      }
+      expect(hair >= 12 && hair <= 32, isTrue, reason: '实测 hair=$hair');
+      for (final keep in ['helmet', 'hood', 'hair', 'auto']) {
+        expect(dilateHatBudget(keep, 'probe-0'), keep);
+      }
+    });
+
     test('发型配额：short/bob 被拉开，露额档 swept 必须出现', () {
       // 实测 100 条里 short 46 + bob 22 = 68%，头部上半永远一个样。
       // 真人 115 张里「完全不遮额头」(frontRows=0) 占 34%，是最大一档，
