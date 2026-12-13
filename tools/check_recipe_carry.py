@@ -27,7 +27,7 @@ import sys
 from collections import Counter
 
 HAIR_STYLES = {'none', 'hair', 'short', 'crop', 'side', 'bob', 'long', 'bang',
-               'mohawk', 'bun', 'twintail', 'slick'}
+               'mohawk', 'bun', 'twintail', 'slick', 'swept', 'spiky', 'bowl'}
 HEX = re.compile(r'^#[0-9A-Fa-f]{6}$')
 SLOT = re.compile(r'^\s*([a-zA-Z]+)\s*=\s*(.+)$')
 
@@ -86,7 +86,13 @@ def check_one(entry, strict):
         # faceAccent（机械线、发光纹）在 brief 里由 headwear/motif 描述，
         # 语义上不属于 mark，所以只在「brief 说有 mark」的正向检查里放宽，
         # 反向（mark=none）不查它们——否则标准头盔角色会被判成矛盾。
-        strict_marks = ('scar', 'maskStyle', 'beard', 'foreheadGem')
+        # 反向（mark=none）只查「脸上的标记」：疤、面罩、胡须。foreheadGem
+        # 不在此列——它的真实来源经常是**头饰上的宝石**（crown-helm 的 brow
+        # band、头盔的 brow emblem），brief 会把那颗宝石写在 headwear 里，
+        # 模型于是落到 foreheadGem。abyssal-contractee / aqua-tempest 两条
+        # 都是这个情况：mark=none 指的是「脸上无疤无面罩」，与头冠宝石不冲突。
+        # 正向（brief 说有 mark）仍把 foreheadGem 算作落点，见下面 filled。
+        strict_marks = ('scar', 'maskStyle', 'beard')
         # 整头覆盖物（纸袋、麻袋、全罩兜帽）走 outer.hatStyle，因为 maskStyle
         # 只有 half（盖下半脸）和 eyes（盖眼带）两档，都表达不了「整个头套住」。
         # paperbag-jester 重跑两次都是 hatStyle=cap + maskStyle=none，这是对
@@ -103,7 +109,8 @@ def check_one(entry, strict):
             if bad:
                 miss.append('mark=none -> 却有 %s 非空' % ','.join(bad))
         else:
-            filled = [k for k in strict_marks + ('faceAccent', 'crest')
+            filled = [k for k in ('scar', 'maskStyle', 'beard', 'foreheadGem',
+                                  'faceAccent', 'crest')
                       if h.get(k) not in (None, '', 'none')]
             # 眼镜不是 head 的字段：配方里落在 outer.glasses（颜色，'none'
             # 表示不戴）。bookbinder 的「round glasses」被误判成断链，因为
@@ -127,9 +134,16 @@ def check_one(entry, strict):
                                '（这条描述指向 %s）' % '/'.join(hint) if hint else ''))
 
     face = slots.get('face', '')
+    # 无眉设计（面甲、头盔脸罩）：brief 会在别处写「没有单独的眉形 / no brows」，
+    # 而 face 行仍填一个 brow 色以求字段完整。此时 head.brow=none 才是对的画法
+    # （painter 里 none 就是不画眉），不该判断链。ultraman-taro 即此例。
+    browless = re.search(r'no brows?|no eyebrows?|没有眉毛|没有眉|无眉|'
+                         r'没有单独的眉|面甲|faceplate', entry.get('expanded') or '')
     for src in ('brow', 'nose', 'blush', 'mouth'):
         if re.search(r'\b%s\s*=\s*(?!none)\w' % src, face):
             if h.get(src) in (None, '', 'none'):
+                if src == 'brow' and browless and h.get('browStyle'):
+                    continue
                 miss.append('face.%s -> head.%s 空' % (src, src))
     for key in ('browStyle', 'noseStyle', 'blushStyle', 'mouthStyle',
                 'jawStyle', 'eyeShape'):

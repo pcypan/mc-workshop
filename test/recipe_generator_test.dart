@@ -1146,6 +1146,33 @@ void main() {
       }
     });
 
+    test('发色抬底：纯黑抬到 0.13-0.19，够亮的不动，且同名可复现', () {
+      double lum(String hex) {
+        final v = int.parse(hex.substring(1), radix: 16);
+        return (0.299 * ((v >> 16) & 0xFF) +
+                0.587 * ((v >> 8) & 0xFF) +
+                0.114 * (v & 0xFF)) /
+            255.0;
+      }
+
+      // 实测 250 条里纯黑（<0.10）占 26%，真人只有 16%，且叠上 swept/long
+      // 的大面积发型后头顶糊成一整块（暗像素占比 0.375）。
+      for (final black in ['#0B0B10', '#000000', '#101014']) {
+        final lifted = liftHairTone(black, 'probe-7');
+        expect(lum(lifted) >= 0.125 && lum(lifted) <= 0.20, isTrue,
+            reason: '$black -> $lifted (${lum(lifted).toStringAsFixed(3)})');
+      }
+      // 已经够亮的一律原样返回，不碰角色既定的发色。
+      for (final keep in ['#3B2A1E', '#8C7A66', '#C8B08A', '#FFFFFF']) {
+        expect(liftHairTone(keep, 'probe-7'), keep);
+      }
+      // 同名同结果（确定性，才可复现）。
+      expect(liftHairTone('#0B0B10', 'a'), liftHairTone('#0B0B10', 'a'));
+      // 非法输入不能被改坏。
+      expect(liftHairTone('', 'a'), '');
+      expect(liftHairTone('none', 'a'), 'none');
+    });
+
     test('眼轮廓配额：只在 detailed 生效，显式写的形状原样保留', () {
       // 其它眼型没有四行结构可改，_applyEyeShape 第一行就 return，
       // 写了也是空转——必须在抽取层就压回 auto，别让配方和外观对不上。

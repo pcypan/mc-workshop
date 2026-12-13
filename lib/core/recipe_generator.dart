@@ -1296,6 +1296,66 @@ String dilateHairBudget(String style, String name) {
   return 'short';
 }
 
+/// 发色明度下限：把「纯黑」抬成「有明度的深色」。
+///
+/// 依据（`Output/hair_color_profile.py`，取「露额那一行正上方的像素」当发色，
+/// 避开了帽檐/头盔，NameMC 55 张可判）：
+///
+///   明度档        真人        重绘后 250 条
+///   <0.10 纯黑    16.4%       26.1%
+///   0.10-0.22     16.4%       29.4%
+///   0.22-0.38     25.5%       19.4%
+///   0.38-0.55     18.2%       11.8%
+///   >0.55         23.6%       13.3%
+///   中位          0.328       0.189
+///
+/// 纯黑叠上 swept/long 这类大面积发型，头顶直接糊成一整块：暗像素占比
+/// 0.344 → 0.375，平均亮度 0.463 → 0.429，最暗的几张到 0.72（几乎全黑）。
+///
+/// 这里**只抬底、不换色**：明度 <0.105 才动手，抬到 0.13–0.19，色相原样
+/// 保留；本来就无彩的纯黑按名字稳定给一个深色系（深棕 / 蓝灰 / 橄榄灰 /
+/// 紫灰）。所以「黑发」仍然读作黑发，只是不再是死黑，光照和接缝才画得出来。
+/// 明度已经够的（>=0.105）一律原样返回，配额上调留给扩写侧的发色枚举。
+String liftHairTone(String hex, String name) {
+  final m = RegExp(r'^#([0-9A-Fa-f]{6})$').firstMatch(hex.trim());
+  if (m == null) return hex;
+  var r = int.parse(m.group(1)!.substring(0, 2), radix: 16);
+  var g = int.parse(m.group(1)!.substring(2, 4), radix: 16);
+  var b = int.parse(m.group(1)!.substring(4, 6), radix: 16);
+  double lum(int rr, int gg, int bb) =>
+      (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255.0;
+  if (lum(r, g, b) >= 0.105) return hex;
+
+  var h = 2166136261;
+  final key = '${name}_hairTone';
+  for (var i = 0; i < key.length; i++) {
+    h = ((h ^ key.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  final target = 0.13 + (h % 7) * 0.01; // 0.13 .. 0.19
+
+  final mx = [r, g, b].reduce((a, c) => a > c ? a : c);
+  final mn = [r, g, b].reduce((a, c) => a < c ? a : c);
+  final sat = mx == 0 ? 0.0 : (mx - mn) / mx;
+  if (sat < 0.12) {
+    // 无彩的纯黑/深灰：按名字稳定挑一个深色系，别让所有人都是同一种黑
+    const palette = [
+      [0x2E, 0x22, 0x1A], // 深棕
+      [0x23, 0x26, 0x2E], // 蓝灰
+      [0x22, 0x28, 0x22], // 橄榄灰
+      [0x28, 0x22, 0x2A], // 紫灰
+    ];
+    final p = palette[(h ~/ 7) % palette.length];
+    r = p[0];
+    g = p[1];
+    b = p[2];
+  }
+  final cur = lum(r, g, b);
+  final k = target / (cur < 0.01 ? 0.01 : cur);
+  int ch(int c) => (c * k).round().clamp(0, 255);
+  String hx(int c) => c.toRadixString(16).padLeft(2, '0').toUpperCase();
+  return '#${hx(ch(r))}${hx(ch(g))}${hx(ch(b))}';
+}
+
 /// 眼轮廓（B 组）的配额稀释。**只在 eyeStyle 为 detailed / lidded 时生效**：
 /// 这两个眼型有上下眼睑的行结构可改，`_applyEyeShape` 才画得出东西；其余
 /// 眼型（narrow / dot / upturn / visor）只有 1–2 行，叠上去只是糊成一块，
@@ -1588,6 +1648,10 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
         'mohawk', 'bun', 'twintail', 'slick', 'swept', 'spiky', 'bowl',
       ], 'short'),
       r.name);
+  // 发色明度下限：纯黑在 8×8 头顶会糊成一整块，理由与阈值见 liftHairTone。
+  if (head['hairStyle'] != 'none') {
+    head['hairHex'] = liftHairTone(head['hairHex'] as String? ?? '', r.name);
+  }
   // v12 面部特征：A 组填空白行、B 组眼型结构化。
   // 全部回退到「不生效」值（plain / auto / none），所以旧配方解析进来外观不变。
   head['jawStyle'] = dilateJawBudget(

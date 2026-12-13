@@ -29,7 +29,12 @@ void main() {
     final all = (jsonDecode(File(regenPath).readAsStringSync()) as List)
         .cast<Map<String, dynamic>>();
 
-    final dir = Directory('assets/builtin_skins');
+    // AB_OUTDIR 让同一批配方渲染到别处（A/B 对比用，不碰 assets）
+    final dir = Directory(
+        Platform.environment['AB_OUTDIR'] ?? 'assets/builtin_skins');
+    if (Platform.environment['AB_OUTDIR'] != null) {
+      dir.createSync(recursive: true);
+    }
     final oldDir = Directory('build/regen/old_png')
       ..createSync(recursive: true);
 

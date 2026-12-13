@@ -3353,6 +3353,18 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
     }
   }
 
+  // 顶部方向光：8×8 的头部只剩一行「头顶」，整行同一个颜色时头发会读成一块
+  // 死板的色块——深发尤其明显（重绘后暗像素占比 0.344 → 0.375，头顶一片黑）。
+  // 只提亮最上一行，且只动本来就有头发的像素（swept 的两撇发际线也吃得到）。
+  // 用 scale 而不是 lighten：深棕提亮后还是深棕，不会洗成灰。
+  final topLit = PixelBuffer.scale(hair, 1.28);
+  for (var x = 8; x < 16; x++) {
+    final c = b.get(x, 8);
+    if (c != null && c.toARGB32() == hair.toARGB32()) {
+      b.set(x, 8, topLit);
+    }
+  }
+
   // —— 后脑 (24,8) ——
   if (backRows > 0) b.fill(24, 8, 8, backRows, hair);
   if (style == 'bun') {
