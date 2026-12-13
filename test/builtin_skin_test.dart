@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/recipe_generator.dart';
 import 'package:mc_localizer_flutter/launcher/builtin_skin_service.dart';
 import 'package:mc_localizer_flutter/launcher/skin_service.dart';
 
@@ -188,5 +189,92 @@ void main() {
     final again = await BuiltinSkinCatalog.importInto(lib, skin);
     expect(again.id, first.id);
     expect(lib.entries.length, 1);
+  });
+
+  test('披风规范化：启用披风的配方一律升到 emblem，不会「没加载」', () {
+    // 回归守卫：`border` / `plain` 配空徽记在 64×32 披风上只画一条边或一片纯色，
+    // 进游戏读作「披风没加载」。生产链路（normalizeRenderFields）与重绘脚本
+    // （render_builtin_recipes）都走 normalizeCapeFields，这里把规则钉住。
+    //
+    // 2026-12-13 实测背景：43 张旧披风已经靠这个规则修好过，但重绘脚本当时
+    // 绕过了规范化，再用它重绘会把那批退回 border/plain —— 缺陷会静默回归。
+    final borderCape = <String, dynamic>{
+      'enabled': true,
+      'style': 'border',
+      'emblem': 'none',
+    };
+    normalizeCapeFields(borderCape);
+    expect(borderCape['style'], 'emblem');
+    // emblem 为空/无效时要用兜底色，否则徽记画不出来，视觉上仍然像没加载。
+    expect(borderCape['emblem'], 'glow');
+
+    final plainCape = <String, dynamic>{
+      'enabled': true,
+      'style': 'plain',
+      'emblem': 'none',
+    };
+    normalizeCapeFields(plainCape);
+    expect(plainCape['style'], 'emblem');
+    expect(plainCape['emblem'], 'glow');
+
+    // 已给有效徽记色的，保留原色而不是被兜底色覆盖。
+    final goodCape = <String, dynamic>{
+      'enabled': true,
+      'style': 'border',
+      'emblem': 'trim',
+    };
+    normalizeCapeFields(goodCape, resolvable: (_) => true);
+    expect(goodCape['style'], 'emblem');
+    expect(goodCape['emblem'], 'trim');
+
+    // 未启用披风的不动 —— 别把「用户故意不要披风」改掉。
+    final offCape = <String, dynamic>{
+      'enabled': false,
+      'style': 'plain',
+      'emblem': 'none',
+    };
+    normalizeCapeFields(offCape);
+    expect(offCape['style'], 'plain');
+    expect(offCape['emblem'], 'none');
+  });
+
+  test('内置 88 张披风的配方经规范化后全部是 emblem', () {
+    // 守住存量数据本身：不是只靠逻辑正确，而是五份配方里每一条启用披风的
+    // 条目，走一遍 normalizeCapeFields 之后都必须是 emblem。
+    //
+    // 为什么读配方而不是读 PNG：成品图是位图，看不出 style 字段；而「会不会
+    // 读作没加载」完全由 style 决定。配方才是这个缺陷的真实来源。
+    const files = [
+      'tools/builtin_recipes.json',
+      'tools/demo_recipes.json',
+      'tools/character_recipes.json',
+      'tools/replacement_recipes.json',
+      'tools/daily_recipes.json',
+    ];
+    var capeCount = 0;
+    final bad = <String>[];
+    for (final f in files) {
+      final list =
+          jsonDecode(File(f).readAsStringSync()) as List<dynamic>;
+      for (final e in list) {
+        final m = e as Map<String, dynamic>;
+        final raw = (m['recipe'] as Map).cast<String, dynamic>();
+        final cape = (raw['cape'] as Map?)?.cast<String, dynamic>() ??
+            <String, dynamic>{};
+        if (cape['enabled'] != true) continue;
+        capeCount++;
+        normalizeCapeFields(cape);
+        if (cape['style'] != 'emblem') {
+          bad.add('${m['file']}(style=${cape['style']})');
+        }
+        final em = cape['emblem'];
+        if (em is! String || em.isEmpty || em == 'none') {
+          bad.add('${m['file']}(emblem=$em)');
+        }
+      }
+    }
+    expect(capeCount, 88);
+    expect(bad, isEmpty,
+        reason: '这些披风规范化后仍不是 emblem，进游戏会读作没加载');
   });
 }

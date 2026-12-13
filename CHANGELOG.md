@@ -38,7 +38,16 @@
 
 - **一处必须说清的遗留**：`assets/skin_part_pool.json`（1280 个部件贴片 + 320 套联动壳）**仍是那 588 张 NameMC 皮肤的衍生数据，本次未替换**。用户决定等自研部件生成效果更好时再整体换掉，而不是先删后补（先删会有一段时间「手动绘制器还在，但点开没有部件可选」）。所以「第三方衍生数据」没有归零，只是从「100 张皮肤 + 1 个部件池」缩到「1 个部件池」——文档已按这个口径写，不要笼统说「全部自研」。
 
-- 全量测试 **2804 项**通过，`flutter analyze` 0 error / 0 warning。
+- 全量测试 **2806 项**通过（+2 披风守卫），`flutter analyze` 0 error / 0 warning。
+
+- **修复：28 张披风在游戏里会被读作「披风没加载」。** v1.7.46 的 `normalizeRenderFields` 里有一条规则：启用披风的一律把 `style` 升到 `emblem`——原因是 `border` / `plain` 在 64×32 披风上只画一条边或一片纯色，进游戏会被读成「没加载」。但 `tools/render_builtin_recipes.dart` 当时走的是 `parseRecipeResponse`，**绕过了规范化**，所以用它画的披风停在原样式上。
+  - 实测影响 28 张（配方原 `style` 为 `border` 14 张 / `plain` 14 张）。判据不是猜的：直接量 outside 面徽记区域（x=2..8, y=5..11）的唯一色数，旧文件 6~10 色、新文件 15~20 色，说明从「纯色/一条边」变成了「有可辨识徽记」。
+  - **只替换这 28 张披风，皮肤本体一张未动。** 其余 43 张 `emblem` 披风的像素差异来自 12-13 之后绘制器的三次演进（躯干小件 / 面内渐变），属于画风问题，按用户要求**保留到后续版本**再统一优化，本次不碰。
+  - 新增 `normalizeCapeFields`（`recipe_generator.dart`）：把披风规范化从 `normalizeRenderFields` 里抽出来单独可用，这样「只修披风、不动画风」成为可能——`normalizeRenderFields` 会顺带改 `shading` / `body.side` / `body.lower` / `outer.trimOutline`，那些属于画风演进，不该在修缺陷时被带上。
+  - `render_builtin_recipes.dart` 改为：皮肤本体保持 `parseRecipeResponse`，披风先过 `normalizeCapeFields`，**两条路径从此在披风这件事上一致**。
+  - 新增 2 项回归守卫：① `normalizeCapeFields` 的四条规则（border/plain/已给有效徽记色/未启用）逐条钉住；② 五份配方里 88 条启用披风的条目，规范化后 `style` 必须全是 `emblem`、`emblem` 不能为空。反向验证过：把逻辑改回 `?? 'emblem'`，测试立刻变红。
+
+- 全量测试 **2806 项**通过（+2 披风守卫），`flutter analyze` 0 error / 0 warning。
 
 ## v1.7.47（2026-12-12）
 

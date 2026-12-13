@@ -1763,14 +1763,35 @@ SkinRecipe normalizeRenderFields(SkinRecipe r) {
   // border+none——`border` 是合法设计，但空徽记不是，这里统一升到 emblem。
   // 模型给的 emblem 色名同样要过 resolvable：自定义材质名解析不到会变灰块。
   final cape = json['cape'] as Map<String, dynamic>;
-  if (cape['enabled'] == true) {
-    final em = cape['emblem'];
-    final emOk =
-        em is String && em.isNotEmpty && em != 'none' && resolvable(em);
-    cape['style'] = 'emblem';
-    cape['emblem'] = emOk ? em : 'glow';
-  }
+  normalizeCapeFields(cape,
+      resolvable: resolvable, fallbackEmblem: 'glow');
   return SkinRecipe.fromJson(json);
+}
+
+/// 只规范化**披风**相关字段，不碰皮肤本体。
+///
+/// 抽出来是为了给「只重绘披风、不动皮肤」的场景用：
+/// [normalizeRenderFields] 会顺带改 `shading` / `body.side` / `body.lower` /
+/// `outer.trimOutline` 等一大票皮肤字段，那些改动属于画风演进，不该在只修
+/// 披风缺陷时被带上。
+///
+/// 规则与 [normalizeRenderFields] 里的披风段完全一致：
+/// 启用披风就强制 `style = emblem`，并保证 `emblem` 可解析（否则用兜底色）。
+///
+/// [resolvable] 判断色名能否在调色板里解析；不传则只认 `#hex` 与非空串。
+void normalizeCapeFields(
+  Map<String, dynamic> cape, {
+  bool Function(String v)? resolvable,
+  String fallbackEmblem = 'glow',
+}) {
+  if (cape['enabled'] != true) return;
+  bool ok(String v) => resolvable == null
+      ? (v.isNotEmpty)
+      : (v.isNotEmpty && resolvable(v));
+  final em = cape['emblem'];
+  final emOk = em is String && em.isNotEmpty && em != 'none' && ok(em);
+  cape['style'] = 'emblem';
+  cape['emblem'] = emOk ? em : fallbackEmblem;
 }
 
 /// 兼容旧名：只做花纹色自动选取（不含恒定字段注入）。

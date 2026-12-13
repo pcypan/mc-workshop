@@ -167,6 +167,24 @@ python tools/build_skin_manifest.py
 `source` 字段同理：v1.7.48 起 250 条全部为 `MC 汉化启动器`，**再没有任何一条是 `NameMC`**。
 `test/builtin_skin_test.dart` 对此有硬断言，防止以后有人手工塞回外部皮肤。
 
+### 3.2 披风的样式规则（为什么全部是 emblem）
+
+88 张披风的 `cape.style` 在**规范化后一律是 `emblem`**，即使配方原文写的是 `border` 或 `plain`。
+这不是数据被改坏了，而是 `normalizeCapeFields`（`lib/core/recipe_generator.dart`）的强制规则：
+
+- `border`（只画一圈边）与 `plain`(整片纯色）在 64×32 披风上几乎没有可辨识图案，
+  **进游戏会被读成「披风没加载」**——玩家看到的就是一块空白或一条线。
+- `emblem` 会画居中 7 行菱形徽记，是唯一在游戏尺度下能看清的图案。
+- 因此任何 `cape.enabled == true` 的配方，规范化时都会强制 `style = emblem`，
+  并把空的/不可解析的 `emblem` 色名兜底到 `glow`。
+
+v1.7.48 修掉了 28 张按旧规则画出来的披风（原 `border` 14 张 / `plain` 14 张），
+判据是量 outside 面徽记区域（x=2..8, y=5..11）的唯一色数：旧文件 6~10 色、
+修复后 15~20 色。`test/builtin_skin_test.dart` 有两条守卫钉住这件事。
+
+> **重绘时必须走 `normalizeCapeFields`。** `tools/render_builtin_recipes.dart` 曾经
+> 绕过规范化，用它重绘会把披风退回 `border`/`plain`，静默重现「没加载」缺陷。
+
 ## 四、历史沿革
 
 | 版本 | 变化 |

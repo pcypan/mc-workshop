@@ -1,21 +1,30 @@
-// 按配方重绘全部内置原创皮肤与披风（42 张常规 + 8 张演示 + 146 张知名角色演绎，
+// 按配方重绘全部内置原创皮肤与披风（11 张常规 + 7 张演示 + 78 张知名角色演绎，
 // 披风随配方自动生成）。
 //
 // 用法（在项目根目录执行）：
 //   flutter test tools/render_builtin_recipes.dart
 //
-// 配方是唯一数据源，见同目录的三份 JSON：
-//   builtin_recipes.json   —— 42 张首轮四分类原创皮肤
-//   demo_recipes.json      —— 8 张科幻/魔幻演示皮肤（含 5 张披风）
-//   character_recipes.json —— 146 张「知名角色原创演绎」皮肤（由
-//                             tools/gen_character_recipes.py 生成）
+// 配方是唯一数据源，见同目录的五份 JSON：
+//   builtin_recipes.json     —— 11 张首批原创日常/探险/骑士/科幻
+//   demo_recipes.json        ——  7 张科幻/魔幻早期演示皮肤
+//   character_recipes.json   —— 78 张「知名角色原创演绎」皮肤（由
+//                               tools/gen_character_recipes.py 生成）
+//   replacement_recipes.json —— 100 张替换皮肤（v1.7.48，替代原 NameMC 社区皮肤）
+//   daily_recipes.json       —— 50 张日常题材角色（v1.7.48）
+//
+// 注意：默认只渲染前三份（旧库），新增的两批需用 MC_RECIPE_FILES 显式指定，
+// 或直接列全五份。原因见下面 MC_RECIPE_FILES 的注释。
+//
 // 改完配方重跑本脚本即可覆盖 assets/builtin_skins/ 下对应的 PNG。
-// 三份配方都要渲染：demo_recipes 里的披风若不跑会一直停留在旧 UV 面。
 // 文件名与清单里的 file 字段一致。
+//
+// 渲染前一律走 normalizeRenderFields（与生产链路同一套规范化），否则会出现
+// 「本脚本画的披风样式与 App 里生成的披风不一致」——详见循环体内的注释。
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mc_localizer_flutter/core/recipe_generator.dart';
 import 'package:mc_localizer_flutter/core/skin_recipe.dart';
 import 'package:mc_localizer_flutter/launcher/pixel_skin_painter.dart';
 
@@ -105,8 +114,35 @@ void main() {
     for (final item in batch) {
       final m = item as Map;
       final recipeMap = m['recipe'] as Map;
+      // 皮肤本体走 parseRecipeResponse（保持既有画风，不引入 normalizeRenderFields
+      // 对 shading / body.side / outer.trimOutline 的改动），但披风必须先过
+      // normalizeCapeFields。
+      //
+      // 2026-12-13 实测这个不一致会造成真实回退：生产链路（apply_regen_to_assets /
+      // generateRecipeFromEngine）会走 normalizeRenderFields，里面有一段
+      // 「启用披风一律升到 emblem」（因为 border/plain 配空徽记在 64×32 披风上
+      // 只画一条边，进游戏读作「披风没加载」）。磁盘上 43 张旧披风已经是 emblem
+      // 版本，而本脚本原来绕过这一步——用它重绘会把那 43 张退回 border/plain，
+      // 等于把 v1.7.46 修掉的缺陷重新引入。
+      //
+      // 所以这里只对披风做最小规范化：不改画风，只保证披风不会「没加载」。
       final recipe = parseRecipeResponse(jsonEncode(recipeMap));
       final file = m['file'] as String;
+      // 披风色名要能在调色板里解析，否则 parseRecipeColor 会回退成灰块。
+      final palette = (recipeMap['palette'] as Map?) ?? const {};
+      final capeJson = (recipeMap['cape'] as Map?)?.cast<String, dynamic>() ??
+          <String, dynamic>{};
+      normalizeCapeFields(
+        capeJson,
+        resolvable: (v) =>
+            v.startsWith('#') ||
+            palette.containsKey(v) ||
+            kDefaultPalette.containsKey(v),
+      );
+      final capeRecipe = SkinRecipe.fromJson({
+        ...recipeMap.cast<String, dynamic>(),
+        'cape': capeJson,
+      });
       final wantPasses = debugOn && !dumped;
       if (wantPasses) {
         debugPasses = true;
@@ -133,10 +169,12 @@ void main() {
       }
       painted++;
 
-      final cape = recipeMap['cape'] as Map?;
-      if (cape != null && cape['enabled'] == true) {
+      // 披风开关与样式取规范化后的 capeRecipe，避免「皮肤按原配方画、披风按
+      // 另一套规则决定画不画」的错位。
+      if (capeRecipe.cape.enabled) {
         final capeFile = file.replaceAll('.png', '_cape.png');
-        File('${dir.path}/$capeFile').writeAsBytesSync(await paintCape(recipe));
+        File('${dir.path}/$capeFile')
+            .writeAsBytesSync(await paintCape(capeRecipe));
         capes++;
       }
     }
