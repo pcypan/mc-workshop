@@ -314,7 +314,13 @@ const String kRecipeGenSystem =
     '    none    bald or fully covered by a helmet\n'
     '  * hairHex = the hair colour as #RRGGBB. Always write it: the renderer '
     'cannot guess hair from the palette. It must differ from skin in brightness '
-    'by at least 0.20 (0 = black, 1 = white), or the hairline disappears.\n'
+    'by at least 0.20 (0 = black, 1 = white), or the hairline disappears. '
+    'Spread the colours across the set: measured real skins are only ~33% dark '
+    '(brightness <0.22), 25% mid, 18% light, 24% bright. #1A1410 / #2E221A '
+    '(deep brown), #4A3524 (chestnut), #6B4A2E (auburn), #8C6A45 (sandy), '
+    '#C8A052 (gold), #B9BCC2 (silver), #E8E6E0 (white), and dyed tones like '
+    '#2F5D63 (teal) / #5A3E7A (violet) are all legitimate. Use #0B0B10 pure '
+    'black only when the description says black.\n'
     '  * crestStyle + crest: something growing OUT of the top or sides of the '
     'head — "horns" for animal ears/antlers/devil spikes, "stripe" for a '
     'headband or circlet band, "center" for a mohawk fin or unicorn horn. '
@@ -1324,13 +1330,18 @@ String liftHairTone(String hex, String name) {
   var b = int.parse(m.group(1)!.substring(4, 6), radix: 16);
   double lum(int rr, int gg, int bb) =>
       (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255.0;
-  if (lum(r, g, b) >= 0.105) return hex;
+  final tone = lum(r, g, b);
 
   var h = 2166136261;
   final key = '${name}_hairTone';
   for (var i = 0; i < key.length; i++) {
     h = ((h ^ key.codeUnitAt(i)) * 16777619) & 0x7fffffff;
   }
+  // 0.085–0.105 是「已经读得出是黑发」的区间，原样保留；
+  // <0.085 也只抬 60%：真人样本里纯黑（<0.10）本来就有 16.4%，全抬掉会让
+  // 深色系角色集体变浅，反而比真人更不像。
+  if (tone >= 0.085) return hex;
+  if (h % 100 < 40) return hex;
   final target = 0.13 + (h % 7) * 0.01; // 0.13 .. 0.19
 
   final mx = [r, g, b].reduce((a, c) => a > c ? a : c);
@@ -1351,6 +1362,39 @@ String liftHairTone(String hex, String name) {
   }
   final cur = lum(r, g, b);
   final k = target / (cur < 0.01 ? 0.01 : cur);
+  int ch(int c) => (c * k).round().clamp(0, 255);
+  String hx(int c) => c.toRadixString(16).padLeft(2, '0').toUpperCase();
+  return '#${hx(ch(r))}${hx(ch(g))}${hx(ch(b))}';
+}
+
+/// 发色明度上移配额：把深色区里的一部分推到「中明度」。
+///
+/// 抬底之后配方层的发色分布仍是：<0.22 占 71%（真人 32.8%），0.22–0.38 只
+/// 6.8%（真人 25.5%），0.38–0.55 是 0%（真人 18.2%）。深色偏多一半是题材
+/// 造成的（暗影骑士、深色刺客），但深色扎堆也让整批皮肤读起来都「暗沉」。
+///
+/// 这里只对 0.105–0.22 这一段按名字稳定抽 45% 上移到 0.23–0.33，色相原样
+/// 保留（深炭→深栗、深蓝→雾蓝），>0.22 和 <0.105 一律不碰——后者是角色
+/// 设定真正写死的黑，前者已经够亮。
+String dilateHairToneBudget(String hex, String name) {
+  final m = RegExp(r'^#([0-9A-Fa-f]{6})$').firstMatch(hex.trim());
+  if (m == null) return hex;
+  var r = int.parse(m.group(1)!.substring(0, 2), radix: 16);
+  var g = int.parse(m.group(1)!.substring(2, 4), radix: 16);
+  var b = int.parse(m.group(1)!.substring(4, 6), radix: 16);
+  double lum(int rr, int gg, int bb) =>
+      (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255.0;
+  final tone = lum(r, g, b);
+  if (tone < 0.105 || tone >= 0.22) return hex;
+
+  var h = 2166136261;
+  final key = '${name}_hairLift';
+  for (var i = 0; i < key.length; i++) {
+    h = ((h ^ key.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  if (h % 100 >= 45) return hex;
+  final target = 0.23 + (h % 11) * 0.01; // 0.23 .. 0.33
+  final k = target / tone;
   int ch(int c) => (c * k).round().clamp(0, 255);
   String hx(int c) => c.toRadixString(16).padLeft(2, '0').toUpperCase();
   return '#${hx(ch(r))}${hx(ch(g))}${hx(ch(b))}';
@@ -1648,9 +1692,11 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
         'mohawk', 'bun', 'twintail', 'slick', 'swept', 'spiky', 'bowl',
       ], 'short'),
       r.name);
-  // 发色明度下限：纯黑在 8×8 头顶会糊成一整块，理由与阈值见 liftHairTone。
+  // 发色：先抬底（纯黑→有明度的深色），再把深色区的一部分上移到中明度。
+  // 理由与阈值见 liftHairTone / dilateHairToneBudget。
   if (head['hairStyle'] != 'none') {
-    head['hairHex'] = liftHairTone(head['hairHex'] as String? ?? '', r.name);
+    head['hairHex'] = dilateHairToneBudget(
+        liftHairTone(head['hairHex'] as String? ?? '', r.name), r.name);
   }
   // v12 面部特征：A 组填空白行、B 组眼型结构化。
   // 全部回退到「不生效」值（plain / auto / none），所以旧配方解析进来外观不变。

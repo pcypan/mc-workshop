@@ -1146,7 +1146,7 @@ void main() {
       }
     });
 
-    test('发色抬底：纯黑抬到 0.13-0.19，够亮的不动，且同名可复现', () {
+    test('发色抬底 + 上移配额：纯黑只抬 60%，中段 45% 上移到 0.23-0.33', () {
       double lum(String hex) {
         final v = int.parse(hex.substring(1), radix: 16);
         return (0.299 * ((v >> 16) & 0xFF) +
@@ -1155,12 +1155,21 @@ void main() {
             255.0;
       }
 
-      // 实测 250 条里纯黑（<0.10）占 26%，真人只有 16%，且叠上 swept/long
-      // 的大面积发型后头顶糊成一整块（暗像素占比 0.375）。
-      for (final black in ['#0B0B10', '#000000', '#101014']) {
-        final lifted = liftHairTone(black, 'probe-7');
-        expect(lum(lifted) >= 0.125 && lum(lifted) <= 0.20, isTrue,
-            reason: '$black -> $lifted (${lum(lifted).toStringAsFixed(3)})');
+      // 实测 250 条里纯黑（<0.10）占 26%，真人 16.4%，叠上 swept/long 的
+      // 大面积发型后头顶糊成一块。抬底但只抬 60%，留一部分真黑回去。
+      var lifted = 0;
+      for (var i = 0; i < 50; i++) {
+        final out = liftHairTone('#0B0B10', 'probe-black-$i');
+        if (out == '#0B0B10') continue;
+        lifted++;
+        expect(lum(out) >= 0.125 && lum(out) <= 0.20, isTrue,
+            reason: '$out (${lum(out).toStringAsFixed(3)})');
+      }
+      expect(lifted >= 20 && lifted <= 40, isTrue, reason: '实测 $lifted/50');
+
+      // 0.085-0.105 已经读得出是黑发，原样保留。
+      for (final keep in ['#202020', '#232323']) {
+        expect(liftHairTone(keep, 'probe-7'), keep);
       }
       // 已经够亮的一律原样返回，不碰角色既定的发色。
       for (final keep in ['#3B2A1E', '#8C7A66', '#C8B08A', '#FFFFFF']) {
@@ -1171,6 +1180,21 @@ void main() {
       // 非法输入不能被改坏。
       expect(liftHairTone('', 'a'), '');
       expect(liftHairTone('none', 'a'), 'none');
+
+      // 上移配额：只动 0.105-0.22 这一段，约 45% 抬到 0.23-0.33。
+      var moved = 0;
+      for (var i = 0; i < 60; i++) {
+        final src = '#3B2A1E'; // 明度约 0.18，落在 0.105-0.22 区间内
+        final out = dilateHairToneBudget(src, 'probe-mid-$i');
+        if (out == src) continue;
+        moved++;
+        expect(lum(out) >= 0.225 && lum(out) <= 0.34, isTrue,
+            reason: '$out (${lum(out).toStringAsFixed(3)})');
+      }
+      expect(moved >= 15 && moved <= 40, isTrue, reason: '实测 $moved/60');
+      // 区间外一律不碰。
+      expect(dilateHairToneBudget('#0B0B10', 'probe-3'), '#0B0B10');
+      expect(dilateHairToneBudget('#C8A052', 'probe-3'), '#C8A052');
     });
 
     test('眼轮廓配额：只在 detailed 生效，显式写的形状原样保留', () {
