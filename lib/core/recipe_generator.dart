@@ -98,35 +98,37 @@ const String kRecipeGenSystem =
     'RENDER QUALITY FIELDS — these six control how finished the skin looks. '
     'They are NOT optional; a skin that leaves them at the wrong value reads '
     'as flat and amateur. Set every one deliberately:\n'
-    '  * head.eyeStyle - EYE STRUCTURE. This is a counted choice, not a matter '
-    'of taste; the split below is measured from 179 real hand-drawn skins, so '
-    'follow it instead of reaching for one favourite value:\n'
-    '      lidded    30%  two-row everyday eye: a bright lid line over one iris '
-    'row, no lashes, no lower lid. The calmest and most common real eye. This '
-    'is the correct answer for ordinary people: shopkeeper, student, office '
-    'worker, guard, villager, clerk, trainer. Do NOT upgrade a background role '
-    'to detailed out of habit - that is what made 79% of past output look alike.\n'
-    '      detailed  22%  four-row structured eye (lash / lid highlight / iris / '
-    'pupil + glint). Reserve it for heroes, leads and anyone the description '
-    'makes visually central. A stern look is NOT a reason to use it.\n'
-    '      upturn    10%  slanted eye, outer corner one row higher. Fox, cat, '
-    'sly, sharp antagonist with real presence.\n'
-    '      dot        8%  one pixel per eye. Golem, doll, mascot, sticker-minimal.\n'
-    '      narrow     8%  one 2px line, no internal structure. Only when the '
-    'prose calls the eyes a slit / thin line, or a cyborg / exhausted elder. '
-    'Being "cool" or "mysterious" is NOT enough - that is 90% of cards.\n'
-    '      visor      6%  the face is physically covered (helmet faceplate, '
-    'mask, goggles). No visible skin on the face. This is NOT the answer for a '
-    'face that simply has no features drawn on it - see none.\n'
-    '      oval       4%  a flat 2x2 block. ONLY for an explicitly mechanical or '
-    'glowing round eye. It is the blockiest option and reads as a rectangle at '
-    'close range; if you are reaching for it on an ordinary character, switch '
-    'to lidded.\n'
-    '      none      12%  the head has NO FACE AT ALL - not covered, absent. '
-    'Blank featureless head, stone golem head, pure silhouette. Choose none over '
+    '  * head.eyeStyle - EYE STRUCTURE. Choose it by the ROLE, and never give a '
+    'whole cast the same eye. A first run of this budget put 29 of 30 ordinary '
+    'faces on one value, which is worse than any single bad shape: the point of '
+    'the budget is spread, so treat it as a cap per value, not a target for the '
+    'one you like.\n'
+    '    Budget for a cast of ordinary human characters: lidded 40%, detailed '
+    '28%, upturn 14%, narrow 10%, dot 8%.\n'
+    '      lidded    two-row everyday eye (short lid line over an iris row, no '
+    'lashes, no lower lid). Calm and ordinary: shopkeeper, student, clerk, '
+    'villager, librarian, barista, tailor, postman, cook, nurse.\n'
+    '      detailed  four-row structured eye (lash / lid highlight / iris / pupil '
+    '+ glint). Protagonist, captain, idol, lead performer, martial artist, '
+    'dancer, streamer - anyone the description makes visually central. A stern '
+    'look is NOT a reason to use it.\n'
+    '      upturn    slanted eye, outer corner one row higher. Athlete, skater, '
+    'cyclist, streetwear kid, bartender, actor, drummer, sly rogue, confident '
+    'swagger.\n'
+    '      narrow    one 2px line, no internal structure. Night guard, veteran, '
+    'hacker, mechanic, sniper, exhausted elder, cyborg, cold professional.\n'
+    '      dot       one pixel per eye. Robot, mech, doll, mascot, sticker-minimal, '
+    'a statue that has a face.\n'
+    '      oval      a flat 2x2 block. ONLY for an explicitly mechanical or '
+    'glowing round eye (cyber implant, lamp eye). It is the blockiest option and '
+    'reads as a rectangle at close range; never use it as a fallback.\n'
+    '      visor     the face is physically covered (helmet faceplate, mask, '
+    'goggles, dive mask). No visible skin on the face. This is NOT the answer for '
+    'a face that simply has no features drawn on it - see none.\n'
+    '      none      the head has NO FACE AT ALL - not covered, absent. Blank '
+    'featureless head, stone golem head, pure silhouette, ghost. Choose none over '
     'visor here, because visor would invent a mask the character does not have.\n'
-    '    If you genuinely cannot decide, write "lidded". Never leave eyeStyle '
-    'out.\n'
+    '    Never leave eyeStyle out.\n'
     '  * outer.garmentStyle decides how the outer shell is cut. "panel" (the '
     'default) = a solid cloth face with a brightened shoulder line and a '
     'darkened hem — this is what most real skins use: the outer layer IS the '
@@ -553,10 +555,12 @@ const String kRecipeGenSystem =
     'print; (7) every color field references a key that exists in palette; '
     '(8) cape.enabled matches the text: explicit negation = false, no '
     'mention = false, only a written cape/cloak = true, never inferred from '
-    'the character type; (9) eyeStyle follows the measured split, NOT one '
-    'favourite value: lidded 30% (two-row everyday eye — the right answer for '
-    'shopkeeper/student/guard/villager/office worker), detailed 22% (four-row '
-    'hero eye), upturn 10%, dot 8%, narrow 8%, visor 6%, oval 4%, none 12%. '
+    'the character type; (9) eyeStyle is chosen by ROLE and must be spread '
+    'across the cast, never one value for everyone - budget for ordinary humans: '
+    'lidded 40% (everyday: shopkeeper/student/clerk/villager/librarian/barista/'
+    'postman/nurse), detailed 28% (lead/hero/idol/performer), upturn 14% '
+    '(athlete/skater/streetwear/bartender/actor), narrow 10% (night guard/'
+    'veteran/hacker/mechanic/sniper/elder), dot 8% (robot/mech/doll/mascot). '
     '"narrow" ONLY when the prose itself calls the eyes a slit or cold narrow '
     'line; "visor" only when the face is physically covered; "oval" only for an '
     'explicitly mechanical/glowing round eye. A stern or cool character card is '
@@ -642,10 +646,12 @@ const String kRecipeGenSystemLite =
     'keys or "#RRGGBB", never a ' 
     'bare word like "red"/"gold". Add a role-named palette key first if needed.\n'
     '- RENDER QUALITY (set all four, never leave default): '
-    'head.eyeStyle - follow the measured split, most faces are NOT detailed: '
-    'lidded 30% (two-row everyday eye: shopkeeper/student/guard/villager), '
-    'detailed 22% (four-row hero eye), upturn 10%, dot 8%, narrow 8%, '
-    'visor 6%, oval 4%, none 12%. "oval" is a flat 2x2 block that reads as a '
+    'head.eyeStyle - chosen by ROLE, spread across the cast: '
+    'lidded 40% (everyday: shopkeeper/student/clerk/villager/librarian/barista), '
+    'detailed 28% (lead/hero/idol/performer), upturn 14% '
+    '(athlete/skater/streetwear/bartender/actor), narrow 10% (night guard/'
+    'veteran/hacker/mechanic/elder), dot 8% (robot/mech/doll/mascot). '
+    '"oval" is a flat 2x2 block that reads as a '
     'rectangle, use it only for a mechanical/glowing round eye; the old habit of '
     'writing "detailed" for every face is what made the output look alike; '
     'outer.garmentStyle = auto/panel(solid cloth face, the default and what '
@@ -1187,6 +1193,44 @@ const Map<String, dynamic> _ultramanRecipe = {
   'noise': 0.06,
 };
 
+/// 眼型的加权配额稀释。
+///
+/// 为什么必须放在代码里：提示词已经写满了百分比和角色清单，但模型一次只
+/// 生成一条配方，它看不到「这一批已经用了多少次」，于是每条都挑单条上下文
+/// 里最安全的那个值。实测给了 8 档配额之后，30 条日常题材仍然 29 条是
+/// lidded —— 配额一次都没生效。
+///
+/// 这里的做法很克制：**只稀释 lidded 这一档**。理由是它既是模型的安全默认
+/// （实测占 96.7%），又只是一个「普通人的眼睛」，被换成 detailed / upturn /
+/// narrow / dot 都不会破坏角色语义。反过来，模型明确写出的 visor（面罩）、
+/// none（无脸）、oval（机械眼）是它真的在看描述，代码没有依据推翻，一律放行。
+///
+/// 稀释比例按 179 张真人实测的 40/28/14/10/8 预算倒推：模型给 lidded 的概率
+/// 是 96.7%，要让最终 lidded 落在 40%，得保留约 58% 的 lidded 并改判其余。
+String dilateEyeBudget(String eyeStyle, String name) {
+  if (eyeStyle != 'lidded') return eyeStyle;
+  // 配方名 → FNV-1a。与 painter 里的 _eyeSeed 同一算法，两边取到同一个数。
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  if (h % 100 >= 58) return 'lidded';
+  const others = ['detailed', 'upturn', 'narrow', 'dot'];
+  // 权重是「重抽之后落在各档」的比例，不是全局配额：全局配额 = 保留率 × 权重。
+  // 实测按 28/14/10/8 跑出来 dot 只有 4%，所以把 dot 抬到 10、detailed 让 2。
+  const weights = [30, 14, 9, 7];
+  // 取 t 的位数必须再混一次：直接用 `(h ~/ 100) % 60` 时，h 的低位和高位
+  // 在短名字上强相关，跑 100 个名字有 51% 落进前 26 格，dot 那一段几乎
+  // 抽不到（实测 4%，目标 8%）。乘一次 LCG 常数再取模就能打散。
+  final h2 = ((h * 1103515245 + 12345) & 0x7fffffff);
+  var t = h2 % 60;
+  for (var i = 0; i < others.length; i++) {
+    if (t < weights[i]) return others[i];
+    t -= weights[i];
+  }
+  return 'detailed';
+}
+
 /// 把模型写出的非法枚举值收敛回渲染器认识的范围。
 ///
 /// 实测的两种幻觉：
@@ -1211,18 +1255,20 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
   }
 
   final head = json['head'] as Map<String, dynamic>;
-  head['eyeStyle'] = pick(head['eyeStyle'] as String? ?? '',
-      const [
-        'detailed',
-        'lidded',
-        'upturn',
-        'narrow',
-        'dot',
-        'oval',
-        'visor',
-        'none'
-      ],
-      'lidded');
+  head['eyeStyle'] = dilateEyeBudget(
+      pick(head['eyeStyle'] as String? ?? '',
+          const [
+            'detailed',
+            'lidded',
+            'upturn',
+            'narrow',
+            'dot',
+            'oval',
+            'visor',
+            'none'
+          ],
+          'lidded'),
+      r.name);
   head['crestStyle'] = pick(head['crestStyle'] as String? ?? '',
       const ['center', 'horns', 'stripe', 'none'], 'none');
   head['mouthStyle'] = pick(head['mouthStyle'] as String? ?? '',

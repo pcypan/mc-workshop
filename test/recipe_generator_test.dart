@@ -361,14 +361,16 @@ void main() {
     expect(kRecipeGenSystem, contains('frosted plastic'));
     // 自检清单要把这些字段纳入，否则模型仍会漏。
     //
-    // 第 9 条在 2026-12-13 又改过一次：上一版把 detailed 写成「多数派」
-    // （54%），结果 79% 的脸都长成同一双四行眼，30 张叠成平均脸是一个清晰
-    // 的黑框。现在换成按 179 张真人实测的行数分布给 8 档配额，lidded 才是
-    // 最高档。断言钉住配额数字，防止有人改回「detailed 是默认」。
-    expect(kRecipeGenSystem, contains('lidded    30%'));
-    // v15：eyeStyle 判据是「计数式」而非「默认 + 例外」。
-    expect(kRecipeGenSystem, contains('lidded 30%'));
-    expect(kRecipeGenSystem, contains('a counted choice, not a'));
+    // 第 9 条在 2026-12-13 改了两次：
+    //   第一版把 detailed 写成「多数派」（54%），结果 79% 的脸都长成同一双
+    //   四行眼。第二版给了 8 档配额，但留了一句「拿不定就写 lidded」的逃生口，
+    //   于是 30 条里 29 条都写成 lidded —— 配额一次都没生效。
+    //   现在改成「按角色类型分流 + 每档给职业清单 + 明确它是一批人的预算」，
+    //   并把逃生口删掉。断言钉住这两件事，防止有人再塞回默认值。
+    expect(kRecipeGenSystem, contains('lidded 40%'));
+    expect(kRecipeGenSystem, contains('never give a whole cast the same eye'));
+    // 逃生口必须不存在：有它就会吞掉整个配额。
+    expect(kRecipeGenSystem, isNot(contains('cannot decide, write')));
     // none（无脸）必须与 visor（遮盖）明确分开，否则无脸头会被判 visor。
     expect(kRecipeGenSystem, contains('NO FACE AT ALL'));
     expect(kRecipeGenSystem, contains('(10) garmentStyle'));
