@@ -370,13 +370,14 @@ const String kPromptExpandSystem =
     'glasses, mechanical parts. Never compress this part to make room for '
     'Part 2. Never invent a cape: if cape/cloak is not written '
     'by the user, say "NO cape".\n'
-    'PART 2 - RENDER DECISIONS (eighteen fixed slots, one per line, format '
+    'PART 2 - RENDER DECISIONS (twenty fixed slots, one per line, format '
     '"key = value - one short reason"). These are NOT prose; they are structural '
     'choices the renderer reads directly. Fill EVERY slot:\n'
     '  CHECKLIST, in this exact order: motif, rampSteps, edgeLight, eyeStyle, '
-    'headwear, hair, mark, garmentStyle, garmentDetail, limbStyle, cuffStyle, '
-    'hemCut, colorLimit, ladder, materials, seams, face, pattern. Count them '
-    'before you answer — eighteen lines. A MISSING LINE IS WORSE THAN A WRONG VALUE: the '
+    'browStyle, mouthStyle, headwear, hair, mark, garmentStyle, garmentDetail, '
+    'limbStyle, cuffStyle, hemCut, colorLimit, ladder, materials, seams, face, '
+    'pattern. Count them '
+    'before you answer — twenty lines. A MISSING LINE IS WORSE THAN A WRONG VALUE: the '
     'renderer silently falls back to a default and that feature disappears from '
     'the skin. `headwear` and `hair` are different questions — headwear is what '
     'covers the head (cap/hood/helmet), hair is the haircut underneath or '
@@ -420,6 +421,24 @@ const String kPromptExpandSystem =
     'none = the head has NO FACE AT ALL (blank golem head, featureless statue, '
     'pure silhouette, ghost) - this is NOT the same as visor: visor covers a '
     'face, none has no face to cover\n'
+    '  browStyle = wide|straight|thick|thin|angry|sad|arched - BROW SHAPE, only '
+    'read when the face has brows. Do NOT default to straight: of 117 real '
+    'brows the widest row is 6px on 52% of faces, so wide (reaching the side of '
+    'the face) is the most common brow. Budget: wide 30%, straight 24%, '
+    'thick 18%, thin 14%, angry 8%, sad 3%, arched 3%. thick = two rows '
+    '(brawler, beast-kin); thin = a single hairline per side (delicate, female, '
+    'scholar); angry = inner ends dropped (soldier, fierce); sad = inner ends '
+    'raised (worried); arched = one pixel peaked mid-brow (refined, noble).\n'
+    '  mouthStyle = line|smile|wide|open|grim|smirk|grin|fang|pout|lips - MOUTH '
+    'SHAPE. Do NOT default to line: of 124 real mouths the widest row is 6px on '
+    '57% and spreads across 1-5px on the rest. Budget: line 22%, smile 20%, '
+    'wide 14%, open 10%, grim 10%, smirk 8%, grin 8%, fang 4%, pout 2%, '
+    'lips 2%. wide = flat full width, the plainest and very common; line = a '
+    'short neutral stroke; smile = corners up, centre dipped; open = two rows '
+    'with a darker interior (shouting, singing, undead); grim = corners pressed '
+    'down (stoic, soldier); smirk = one side raised (rogue, trickster); '
+    'grin = upper line plus teeth; fang = teeth plus one tusk (monster); '
+    'pout = small pursed lips (child, sullen); lips = two rows (full lips).\n'
     '  headwear = hair|cap|hood|helmet - what sits on the head, which decides '
     'the entire top silhouette. hair=exposed hair only (the default when nobody '
     'described headgear); cap=baseball/bucket cap with a brim line; hood=cloth '
@@ -767,7 +786,8 @@ String clampExpandedText(String text, int limit) {
 
   final lines = text.split('\n');
   // 找到第一个决策槽所在行：它是 Part 2 的起点。
-  final slotLine = RegExp(r'^\s*(motif|rampSteps|edgeLight|eyeStyle|headwear|'
+  final slotLine = RegExp(r'^\s*(motif|rampSteps|edgeLight|eyeStyle|browStyle|'
+      r'mouthStyle|headwear|'
       r'hair|mark|garmentStyle|limbStyle|cuffStyle|hemCut|colorLimit|ladder|'
       r'materials|seams|face|pattern)\s*=');
   var splitAt = -1;
@@ -812,7 +832,8 @@ String _truncateAtWord(String s, int limit) {
 /// 不碰 PART 1 的自然语言描述。
 String dedupeDecisionSlots(String text) {
   const slots = <String>{
-    'motif', 'rampSteps', 'edgeLight', 'eyeStyle', 'headwear', 'hair', 'mark',
+    'motif', 'rampSteps', 'edgeLight', 'eyeStyle', 'browStyle', 'mouthStyle',
+    'headwear', 'hair', 'mark',
     'garmentStyle', 'limbStyle', 'cuffStyle', 'hemCut', 'colorLimit', 'ladder',
     'materials', 'seams', 'face', 'pattern',
   };

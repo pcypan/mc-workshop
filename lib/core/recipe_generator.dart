@@ -37,7 +37,7 @@ const String kRecipeGenSystem =
     '  "head": {"base":"base","foreheadGem":"glow|none",'
     '"eyeStyle":"lidded|detailed|upturn|narrow|dot|oval|visor|none","eye":"eye","jaw":"dark",'
     '"brow":"dark|none","mouth":"dark|none",'
-    '"mouthStyle":"line|smile|grim|grin|fang|wide|open|smirk","blush":"none",'
+    '"mouthStyle":"line|smile|wide|open|grim|smirk|grin|fang|pout|lips","blush":"none",'
     '"nose":"dark|none","scar":"none","beard":"none",'
     '"faceAccent":"none","jawStyle":"plain","eyeShape":"auto",'
     '"pupilStyle":"auto","eyeColorL":"none","eyeColorR":"none",\n'
@@ -385,7 +385,12 @@ const String kRecipeGenSystem =
     '- FACE is 8x8 = 64 pixels and it is the ONLY thing that makes a skin '
     'recognizable. A face with eyes only reads as a blank doll, so always '
     'fill brow and mouth for any visible face. mouthStyle: line (neutral), '
-    'smile (friendly), grim (determined), grin (shows teeth), fang (monster). '
+    'smile (friendly), wide (a full-width flat mouth - the most common mouth '
+    'in real skins at 57%), open (mouth open, darker mouth interior), '
+    'grim (determined, corners pulled down), smirk (one side raised), '
+    'grin (shows teeth), fang (monster), pout (small pursed lips), '
+    'lips (full two-row lips). Do NOT default everything to line: real faces '
+    'spread across all of these. '
     'Add blush on warm living faces, nose on characters with a prominent '
     'nose, scar on battle-worn characters, beard on bearded ones. Keep them '
     '"none" behind a full-face mask / helmet (eyeStyle="visor" or '
@@ -439,6 +444,20 @@ const String kRecipeGenSystem =
     'scarStyle pick the SHAPE of a feature that is already on; they cost no '
     'colours. Their frequencies in 145 hand-drawn skins are given, so use them '
     'the way real skins do rather than picking your favourite:\n'
+    '  * mouthStyle = line|smile|wide|open|grim|smirk|grin|fang|pout|lips. '
+    'Do NOT default to line - it is the second biggest source of "every face '
+    'looks the same" after the brow. Of 124 real mouths the widest row is 6px '
+    'on 57% and spreads across 1-5px on the rest, so both wide and short '
+    'mouths must appear. Budget: line 22%, smile 20%, wide 14%, open 10%, '
+    'grim 10%, smirk 8%, grin 8%, fang 4%, pout 2%, lips 2%. '
+    'wide = flat, full width (very common - plain, unreadable characters); '
+    'line = a short 4px neutral stroke; smile = corners up, centre dipped; '
+    'open = two rows with a darker interior (shouting, singing, undead); '
+    'grim = corners pressed down (soldier, stoic); smirk = one side raised '
+    '(rogue, trickster); grin = upper line plus teeth (cheerful, comic); '
+    'fang = teeth plus one tusk (monster, beast-kin); '
+    'pout = 2px pursed lips (child, sullen); '
+    'lips = two rows of different width (full lips).\n'
     '  * browStyle = straight|wide|thick|thin|angry|sad|arched. Do NOT default '
     'to straight: of 117 real brows, the widest row is 6px on 52% of faces and '
     '4px on only 12%, so wide is the most common brow, not straight. Budget: '
@@ -601,7 +620,7 @@ const String kRecipeGenSystemLite =
     '"head":{"base":"base","foreheadGem":"glow|none",'
     '"eyeStyle":"lidded|detailed|upturn|narrow|dot|oval|visor|none","eye":"eye","jaw":"dark",'
     '"brow":"dark|none","mouth":"dark|none",'
-    '"mouthStyle":"line|smile|grim|grin|fang|wide|open|smirk","blush":"none",'
+    '"mouthStyle":"line|smile|wide|open|grim|smirk|grin|fang|pout|lips","blush":"none",'
     '"nose":"dark|none","scar":"none","beard":"none",'
     '"hairStyle":"none|short|crop|side|bob|long|bang|mohawk|bun|twintail|slick",'
     '"hairHex":"#RRGGBB","browStyle":"straight|wide|thick|thin|angry|sad|arched",'
@@ -686,7 +705,9 @@ const String kRecipeGenSystemLite =
     'decides how much of the 8x8 face the hair covers, so omitting it makes '
     'every head look alike. Keep hairHex at least 0.20 brightness away from the '
     'skin colour. crestStyle is only for animal ears or horns.\n'
-    '- FEATURE SHAPES: browStyle wide/straight/thick/thin/angry/sad/arched '
+    '- FEATURE SHAPES: mouthStyle line/smile/wide/open/grim/smirk/grin/fang/'
+    'pout/lips (do not default to line), browStyle '
+    'wide/straight/thick/thin/angry/sad/arched '
     '(wide is the most common - 52% of real brows reach the side of the face), '
     'noseStyle dot/line/'
     'bridge, scarStyle cheekL/cheekR/brow/cross, '
@@ -1201,6 +1222,44 @@ const Map<String, dynamic> _ultramanRecipe = {
   'noise': 0.06,
 };
 
+/// 嘴型的加权配额稀释。与 [dilateEyeBudget] / [dilateBrowBudget] 同一套机制。
+///
+/// 实测 29 条配方里 mouthStyle 100% 是 line——两个原因叠在一起：模型几乎
+/// 不主动写这个字段，而 normalizeEnumFields 的白名单又只认 5 个值，把
+/// wide / open / smirk 全吞回了 line。
+///
+/// 真人数据（`Output/mouth_profile.py`，124 张偏红判定有效）里唇宽 6px 占
+/// 57%、2px 13%、4px 9%——宽度本身是散的，所以这里除了改判档位，绘制侧
+/// 还会按配方名再抽一次宽度和水平偏移。
+String dilateMouthBudget(String style, String name) {
+  if (style != 'line') return style;
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  if (h % 100 < 22) return 'line';
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  // 直接取 h2 % 78 会让 wide/open 抢走 smile 的位置——h2 的低位在
+  // 「probe-17」这种名字上是相关的。两个不同右移再异或，把低位彻底打散。
+  var t = ((h2 ~/ 11) ^ (h2 ~/ 401)) % 78;
+  for (final e in const [
+    ['smile', 20],
+    ['wide', 14],
+    ['open', 10],
+    ['grim', 10],
+    ['smirk', 8],
+    ['grin', 8],
+    ['fang', 4],
+    ['pout', 2],
+    ['lips', 2],
+  ]) {
+    final w = e[1] as int;
+    if (t < w) return e[0] as String;
+    t -= w;
+  }
+  return 'smile';
+}
+
 /// 眉毛形状的加权配额。与 [dilateEyeBudget] 同一个道理，但问题更严重：
 /// 实测 30 张里 browStyle 100% 是 straight——不是模型选错了，是它压根没写
 /// 这个字段，直接吃了 SkinRecipe 的默认值。
@@ -1328,8 +1387,22 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
           ],
           'straight'),
       r.name);
-  head['mouthStyle'] = pick(head['mouthStyle'] as String? ?? '',
-      const ['line', 'smile', 'grim', 'grin', 'fang'], 'line');
+  head['mouthStyle'] = dilateMouthBudget(
+      pick(head['mouthStyle'] as String? ?? '',
+          const [
+            'line',
+            'smile',
+            'wide',
+            'open',
+            'grim',
+            'smirk',
+            'grin',
+            'fang',
+            'pout',
+            'lips'
+          ],
+          'line'),
+      r.name);
   // v12 面部特征：A 组填空白行、B 组眼型结构化。
   // 全部回退到「不生效」值（plain / auto / none），所以旧配方解析进来外观不变。
   head['jawStyle'] = pick(head['jawStyle'] as String? ?? '',

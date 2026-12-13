@@ -3888,25 +3888,99 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   final mouth = r.color(h.mouth);
   if (mouth == null) return;
   final ramp = r.shading == 'ramp';
-  if (ramp && h.mouthStyle == 'wide') {
-    // 满宽嘴：真人 52% 的嘴接近满宽，但**不能铺满 8px**——row 15 最外两格
-    // 是下颌的折角，铺上去整条下巴会读成一条黑带。取 6px（x9..14）。
-    b.fill(9, 15, 6, 1, mouth);
+
+  // flat 路径必须与历史逐像素一致（skin_expression_test 锁着这个形状），
+  // 所以位置/宽度变异只在 ramp 下生效。
+  final mv = ramp ? _mouthVariantOf(_eyeSeed(r)) : const _MouthVariant(14, 4, 0);
+  final top = mv.topRow;
+  final mw = mv.width;
+  var mx = 10 + mv.dx;
+  if (mx < 8) mx = 8;
+  // 右端不能顶到 col15：那是下颌折角，画上去整条下巴读成一横带。
+  if (mx + mw > 15) mx = 15 - mw;
+  final midL = mx + 1;
+  final midR = mx + mw - 2;
+  final hasMid = mw >= 4 && midR >= midL;
+  final hasBelow = top < 15;
+
+  if (ramp) {
+    // 牙齿色：palette.light 在真实配方里常是外套的金色/橙色，直接拿来当
+    // 牙齿会画成「一口金牙」（A/B 里出现过）。8×8 上牙齿只有 1–2 个像素，
+    // 只负责读成「亮」，所以从唇色往白提亮，不继承衣服的色相。
+    final teeth = PixelBuffer.lighten(mouth, 0.85);
+    if (h.mouthStyle == 'wide') {
+      // 满宽嘴：真人 57% 的嘴最宽一行就是 6px。
+      b.fill(mx, top, mw, 1, mouth);
+      return;
+    }
+    if (h.mouthStyle == 'open') {
+      // 张嘴：上唇一行，口腔压暗一行——两行才读得出「张开」。
+      b.fill(mx, top, mw, 1, mouth);
+      if (hasBelow) {
+        b.fill(mx + (mw - 2) ~/ 2, top + 1, 2, 1,
+            PixelBuffer.darken(mouth, 0.55));
+      }
+      return;
+    }
+    if (h.mouthStyle == 'smirk') {
+      // 坏笑：只有一侧上扬——8×8 里最省的「表情」写法。
+      b.fill(mx, top, mw - 1, 1, mouth);
+      b.set(mx + mw - 1, top - 1, mouth);
+      return;
+    }
+    if (h.mouthStyle == 'pout') {
+      // 嘟嘴：窄而圆，两行各一格错位。真人里嘴唇收拢的形态，
+      // 过去完全没有——所有角色都是横线，嘟嘴是最便宜的破同款手段。
+      b.fill(mx + 1, top, 2, 1, mouth);
+      if (hasBelow) b.set(mx + 2, top + 1, PixelBuffer.darken(mouth, 0.7));
+      return;
+    }
+    if (h.mouthStyle == 'lips') {
+      // 厚唇：上唇 + 唇缝，两行宽度差 2px，读作「有厚度的嘴唇」。
+      b.fill(mx, top, mw, 1, mouth);
+      if (hasBelow) {
+        b.fill(mx + 1, top + 1, mw - 2, 1, PixelBuffer.darken(mouth, 0.66));
+      }
+      return;
+    }
+    if (h.mouthStyle == 'smile') {
+      // 嘴角上扬：两角在上、中间落到下一行形成向下的弧。
+      if (hasMid && hasBelow) {
+        b.set(mx, top, mouth);
+        b.set(mx + mw - 1, top, mouth);
+        b.fill(midL, top + 1, midR - midL + 1, 1, mouth);
+      } else {
+        b.fill(mx, top, mw, 1, mouth);
+      }
+      return;
+    }
+    if (h.mouthStyle == 'grim') {
+      // 紧咬牙关：一条直线 + 两端下压。
+      b.fill(mx, top, mw, 1, mouth);
+      if (hasBelow) {
+        b.set(mx, top + 1, mouth);
+        b.set(mx + mw - 1, top + 1, mouth);
+      }
+      return;
+    }
+    if (h.mouthStyle == 'grin') {
+      // 露齿笑：上唇线 + 中间两颗亮牙。
+      b.fill(mx, top, mw, 1, mouth);
+      if (hasBelow) b.fill(mx + (mw - 2) ~/ 2, top + 1, 2, 1, teeth);
+      return;
+    }
+    if (h.mouthStyle == 'fang') {
+      // 咧嘴 + 单颗獠牙。
+      b.fill(mx, top, mw, 1, mouth);
+      if (hasBelow) b.set(mx + (mw - 2) ~/ 2, top + 1, teeth);
+      return;
+    }
+    // line：平直一条，但位置和宽度跟着 variant 走。
+    b.fill(mx, top, mw, 1, mouth);
     return;
   }
-  if (ramp && h.mouthStyle == 'open') {
-    // 张嘴：上唇在第 14 行、下唇在第 15 行，中间留 1px 暗（口腔）。
-    b.fill(10, 14, 4, 1, mouth);
-    b.fill(11, 15, 2, 1, PixelBuffer.darken(mouth, 0.55));
-    return;
-  }
-  if (ramp && h.mouthStyle == 'smirk') {
-    // 坏笑：只有一侧上扬，另一侧压平——8×8 里最省的「表情」写法。
-    b.fill(9, 15, 3, 1, mouth);
-    b.set(12, 14, mouth);
-    b.set(13, 13, mouth);
-    return;
-  }
+
+  // —— 以下为 flat 历史路径，坐标写死，逐像素不可改。——
   if (h.mouthStyle == 'smile') {
     // 嘴角上扬：两角在第 14 行，中间落到第 15 行形成向下的弧。
     b.set(10, 14, mouth);
@@ -3930,6 +4004,48 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
     // line：平直一条。
     b.fill(10, 14, 4, 1, mouth);
   }
+}
+
+/// 嘴的「个体差异」参数，和 [_EyeVariant] / [_BrowVariant] 同一套思路。
+///
+/// 为什么要做：`Output/mouth_profile.py` 量了 201 张真人皮肤（偏红判定，
+/// 124 张有效）：最宽一行 6px 占 57%、2px 13%、4px 9%、5px 8%、3px 7%、
+/// 1px 6%。而我们 29 张自研里 79%（暗系）到 89%（红系）是同一个 6px。
+/// 更糟的是坐标全写死 x10..13，等于所有角色的嘴是同一张嘴平移都没平移。
+///
+/// 真人嘴的分布不像眼睛那么散（宽 6px 仍然是多数），所以这里只给三个
+/// 自由度：顶行、宽度、水平偏移——够把「同一张嘴」打散，又不至于把嘴
+/// 画到下巴上。
+class _MouthVariant {
+  const _MouthVariant(this.topRow, this.width, this.dx);
+  /// 嘴顶行（绝对行号）：14 是常态，15 让嘴更靠下颌。
+  final int topRow;
+  /// 嘴宽 2..6，按真人分布抽。
+  final int width;
+  /// 水平偏移 -1/0/1，多数居中。
+  final int dx;
+}
+
+_MouthVariant _mouthVariantOf(int seed) {
+  final h = seed == 0 ? 0 : (seed ~/ 31) & 0x7fffffff;
+  final a = h % 100;
+  final b = (h ~/ 100) % 100;
+  final c = (h ~/ 10000) % 100;
+  // 宽度按真人实测：6px 57%、2px 13%、4px 9%、5px 8%、3px 7%
+  final width = a < 57
+      ? 6
+      : a < 70
+          ? 2
+          : a < 79
+              ? 4
+              : a < 87
+                  ? 5
+                  : 3;
+  // 顶行：真人 90% 落在 row13，但我们的眼睛下睑占到 row13，
+  // 直接搬过来会和眼睛连成一片。折中放在 14 / 15。
+  final topRow = b < 85 ? 14 : 15;
+  final dx = c < 62 ? 0 : (c < 81 ? -1 : 1);
+  return _MouthVariant(topRow, width, dx);
 }
 
 /// 眼睛的「个体差异」参数。

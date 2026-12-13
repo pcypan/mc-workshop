@@ -299,7 +299,7 @@ void main() {
       // armStyle/legStyle 100% 缺失，四肢恒为实心柱子，3D 下没有层次。
       expect(sys, contains('limbStyle = auto|short|full|sleeve'));
       expect(sys, contains('outer.armStyle and outer.legStyle'));
-      expect(sys, contains('eighteen fixed slots'));
+      expect(sys, contains('twenty fixed slots'));
       // v15：garmentDetail 决定躯干正面有没有纽扣/拉链/口袋这类小件。
       // 100 条配方零使用（字段刚加），brief 里必须有一行强制模型做决策。
       expect(sys, contains('garmentDetail = none|buttons|zipper|pocket|stitch|patch'));

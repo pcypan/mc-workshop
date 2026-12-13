@@ -1076,6 +1076,29 @@ void main() {
       }
     });
 
+    test('嘴型配额：100 个不同名字下 line 不再垄断，smile/wide 各占一成以上', () {
+      // 实测 29 条配方里 mouthStyle 100% 是 line：模型不写这个字段，白名单
+      // 又把 wide/open/smirk 吞回 line。真人的嘴靠形态分开，不该全是一条。
+      // 注意不要钉「smile 一定是最大档」——100 个样本下 smile 和 wide 会
+      // 互相咬住（实测 16 : 15），那是抽样噪声，不是回归。
+      final counts = <String, int>{};
+      for (var i = 0; i < 100; i++) {
+        final s = dilateMouthBudget('line', 'probe-$i');
+        counts[s] = (counts[s] ?? 0) + 1;
+      }
+      expect(counts['line']! < 40, isTrue, reason: '实测 $counts');
+      expect(counts['smile']! >= 12, isTrue, reason: '实测 $counts');
+      expect(counts['wide']! >= 10, isTrue, reason: '实测 $counts');
+      expect(counts.length >= 7, isTrue, reason: '实测 $counts');
+    });
+
+    test('嘴型配额只改判 line', () {
+      for (final s in ['smile', 'wide', 'open', 'grim', 'smirk', 'grin',
+          'fang', 'pout', 'lips']) {
+        expect(dilateMouthBudget(s, 'any-name-123'), s);
+      }
+    });
+
   });
 }
 
