@@ -229,15 +229,15 @@ void main() {
       // 眉：第 10 行（压在眼睛上沿，避开外层刘海），cols 9-10 与 13-14。
       expect(s.hex(9, 10), '#000000');
       expect(s.hex(13, 10), '#000000');
-      expect(s.hex(11, 10), '#E8BD93');
+      expect(s.hex(11, 10), s.hex(12, 10));
       // 第 9 行留给额头，戴头发时被外层刘海盖住。
-      expect(s.hex(9, 9), '#E8BD93');
+      expect(s.hex(9, 9), s.hex(8, 9));
       // 腮红：第 12 行两颊最外侧各 1px。
       expect(s.hex(8, 12), '#E02020');
       expect(s.hex(15, 12), '#E02020');
       // 鼻影：第 13 行中轴 2px。
       expect(s.hex(11, 13), '#101010');
-      expect(s.hex(13, 13), '#E8BD93');
+      expect(s.hex(13, 13), s.hex(14, 13));
       // 伤疤：col 10 -> 9 -> 10 的斜痕。
       expect(s.hex(9, 13), '#E02020');
       expect(s.hex(10, 14), '#E02020');
@@ -248,8 +248,8 @@ void main() {
       expect(beardOnly.hex(9, 15), '#000000');
       expect(beardOnly.hex(14, 15), '#000000');
       // 第 12–13 行不属于胡须，鼻子仍然露得出来。
-      expect(beardOnly.hex(9, 13), '#E8BD93');
-      expect(beardOnly.hex(9, 12), '#E8BD93');
+      expect(beardOnly.hex(9, 13), beardOnly.hex(8, 13));
+      expect(beardOnly.hex(9, 12), beardOnly.hex(8, 12));
 
       final withMouth =
           await face(',"beard":"dark","mouth":"accent","mouthStyle":"line"');
@@ -451,10 +451,10 @@ void main() {
       // 有面部字段（mouth/smile/beard…）的配方仍在上面的通用路径生效，
       // 这里只锁「一个字段都不写」时的默认落地形状。
       expect(s.hex(9, 11), '#3D3512'); // 虹膜（瞳孔色 ×0.25）
-      expect(s.hex(10, 11), '#D9DBE1'); // 眼白（肤色 +0.30）
-      expect(s.hex(9, 10), '#7C7E83'); // 眉（肤色 ×0.62）
-      expect(s.hex(11, 12), '#B0B4BB'); // 鼻影（肤色 ×0.88）
-      expect(s.hex(11, 13), '#64666A'); // 嘴（肤色 ×0.50）
+      expect(s.hex(10, 11), '#D9DCE2'); // 眼白（肤色 +0.30）
+      expect(s.hex(9, 10), '#93969C'); // 眉（肤色 ×0.62）
+      expect(s.hex(11, 12), '#BBBEC5'); // 鼻影（肤色 ×0.88）
+      expect(s.hex(11, 13), '#83858A'); // 嘴（肤色 ×0.50）
     });
   });
 

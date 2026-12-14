@@ -261,6 +261,25 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
   _drawOuter(b, t, limbRampCap: limbRampCap, outerDrop: outerDrop);
   _snap('05_outer', b);
 
+  // —— 面内柔边 ——
+  //
+  // 把躯干/四肢的内层各面做一次 1:2:1 的纵向混合。原因：手绘皮肤的色带交界
+  // 是「一行过渡色」，我们每段都是 b.fill 硬边——放大看就是一条条色带拼贴，
+  // 整面读不出连续的明暗流动（真人面内相邻步进 0.026~0.081，我们 0.04~0.10，
+  // 且全部集中在段边界上）。混合量压在 0.34，只吃掉段边界那一档，不糊图案。
+  // 不作用于头：脸上 1 像素就是五官，糊一下就没了。
+  if (rampMode) {
+    const regions = <List<int>>[
+      [20, 20, 8, 12], [32, 20, 8, 12], [16, 20, 4, 12], [28, 20, 4, 12],
+      [44, 20, 4, 12], [36, 52, 4, 12], [4, 20, 4, 12], [20, 52, 4, 12],
+      [44, 32, 4, 12], [36, 48, 4, 12], [4, 32, 4, 12], [20, 48, 4, 12],
+    ];
+    for (final g in regions) {
+      _softenVertical(b, g[0], g[1], g[2], g[3], 0.34);
+    }
+    _snap('05b_soften', b);
+  }
+
   // 色阶模式下，在零件都画完之后统一加一层细节（噪声 + 材质交界描边）。
   // 放在最后是因为它要读回已画好的像素：纹样、徽记、眼睛这些细节
   // 不该被噪声打散，也不该被描边盖住。
@@ -275,8 +294,33 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
   return b.toPng();
 }
 
-/// 一个材质的多阶明暗色阶。
+/// 面内纵向柔边：把 [y]..[y+h] 每一行朝「上下两行均值」混一部分。
 ///
+/// 只混不透明像素；alpha 不一致（镂空、半透明）时不动，避免把边缘混出脏边。
+/// [amount] 0 不混、1 完全均化；0.34 大约只吃掉段边界那一档。
+void _softenVertical(PixelBuffer b, int x, int y, int w, int h, double amount) {
+  if (h < 3 || amount <= 0) return;
+  final src = <ui.Color?>[];
+  for (var j = 0; j < h; j++) {
+    for (var i = 0; i < w; i++) {
+      src.add(b.get(x + i, y + j));
+    }
+  }
+  ui.Color? at(int j, int i) => src[j * w + i];
+  for (var j = 1; j < h - 1; j++) {
+    for (var i = 0; i < w; i++) {
+      final c = at(j, i);
+      final up = at(j - 1, i);
+      final dn = at(j + 1, i);
+      if (c == null || up == null || dn == null) continue;
+      if (c.a < 1 || up.a < 1 || dn.a < 1) continue;
+      final mid = ui.Color.lerp(up, dn, 0.5)!;
+      b.set(x + i, y + j, ui.Color.lerp(c, mid, amount)!);
+    }
+  }
+}
+
+/// 一个材质的多阶明暗色阶。
 /// 为什么需要这个：实测对比发现，我们生成的皮肤只有 8–12 种颜色，而真实
 /// 手绘皮肤有 124–672 种。根因不是配色差，而是绘制时每个部位只用一个纯色
 /// 填充（`b.fill(x, y, w, h, base)`），一个材质只有 1 阶色调。
@@ -306,7 +350,7 @@ class ShadeRamp {
   /// 整组皮肤对比度全偏高、失去个体差异，所以收回一档。）
   ShadeRamp(ui.Color base,
       {List<double>? levels, bool multiplyUp = false})
-      : levels = levels ?? const [0.26, 0.58, 1.00, 1.46, 1.88] {
+      : levels = levels ?? const [0.40, 0.66, 1.00, 1.30, 1.58] {
     // 极限色（纯白 / 纯黑）没法双向伸展：纯白再 lighten 还是白（255 是上限），
     // 纯黑再 darken 还是黑，色阶会整体塌成一色。实测 cherry-schoolgirl 的
     // 上衣是 #FFFFFF，整块身体正面因此只剩一种颜色，体检判「几乎纯色」。
@@ -2548,7 +2592,8 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   // 25% 角色不外画帽子/头发，直接露出内层那块短发（真人有相当一部分是这样：
   // 外层头覆盖只有 31%，而「顶+背」两面就占 33%，说明不少角色的头外层是空的）。
   // 这条同时把 headO 从 55% 往 31% 压，是 3D 里最显眼的「脑袋大一圈」。
-  final noHatOuter = r.name != kDefaultSkinName &&
+  final noHatOuter = r.name.isNotEmpty &&
+      r.name != kDefaultSkinName &&
       _coverHash('${r.name}#noHat') % 100 < 25;
   if (hat != null && o.hat != 'none' && !noHatOuter) {
     final f = _faces('head');
@@ -3313,6 +3358,34 @@ void _drawHead(
 
   // —— 正面 (8,8) ——
   faceFill(8, 8, 8, 8, FaceLight.front);
+  // 正面纵向微渐变（额头亮 → 下巴暗，总幅度约 9%）。
+  //
+  // 依据：把 559 张真人的脸逐行取均值、对行号做相关，中位数是 +0.42，
+  // 也就是手绘脸几乎都在「上亮下暗」地过渡；我们原来是平的（0.06），
+  // 一张 8×8 的脸读下来就是一整块平色。脸是画面里最大的一块面，
+  // 缺这个梯度比任何碎度问题都更容易被一眼看出来。
+  // 只走纵向：横向渐变会让中间一列跳到上一阶，形成鼻梁竖线（旧坑）。
+  // 幅度压在 1 阶色阶的十分之一以内，不跨档，所以是「连续过渡」而不是「分层」。
+  {
+    final faceBase = rampMode ? headRamp.forLight(FaceLight.front) : base;
+    for (var i = 0; i < 8; i++) {
+      final d = -0.055 + i * 0.026;
+      final c = d >= 0
+          ? PixelBuffer.lighten(faceBase, d)
+          : PixelBuffer.darken(faceBase, 1.0 + d);
+      b.fill(8, 8 + i, 8, 1, c);
+    }
+  }
+  // 脸区逐行底色。紧凑脸重画 y10–14 时必须用这个，而不是一个常量 base：
+  // 否则清空出来的一行会和上下渐变对不上，在脸中间留一条亮带（旧坑）。
+  ui.Color faceRow(int y) {
+    final fb = rampMode ? headRamp.forLight(FaceLight.front) : base;
+    final i = (y - 8).clamp(0, 7);
+    final d = -0.055 + i * 0.026;
+    return d >= 0
+        ? PixelBuffer.lighten(fb, d)
+        : PixelBuffer.darken(fb, 1.0 + d);
+  }
   _snap('01a_face_base', b);
   if (crest != null) {
     if (r.head.crestStyle == 'horns') {
@@ -3441,8 +3514,7 @@ void _drawHead(
     // 脸颊实际落地色：ramp 模式下脸区是 headRamp 的一阶，而不是配方里的 base。
     // 拿配方 base 去清空/派生五官，会在脸中间留下一块比周围亮一档的方框。
     final faceColor = rampMode ? headRamp.forLight(FaceLight.front) : base;
-    _drawCompactFace(b, faceColor, eyeColor);
-    // 紧凑脸清空了 y10–14，顺带把刚画好的下颌须一起抹了。胡须是「脸的指纹」
+    _drawCompactFace(b, faceColor, eyeColor, faceAt: faceRow);    // 紧凑脸清空了 y10–14，顺带把刚画好的下颌须一起抹了。胡须是「脸的指纹」
     // 之一，丢掉就等于退回千人一脸，所以按新布局补回来（y14 中段 4px，
     // 与 _drawFaceDetails 的 ramp 路径同宽同色，不重画成围嘴）。
     final beardColor = r.color(r.head.beard);
@@ -4041,33 +4113,37 @@ void _fillJaw(PixelBuffer b, int x0, String style, ui.Color jaw) {
 ///
 /// 参数 [base] 必须是**脸区实际落地色**（ramp 模式下的 `headRamp` 一阶），
 /// 不是配方里的 base：两者差一档，清空后会在脸中间留一块亮方框。
-void _drawCompactFace(PixelBuffer b, ui.Color base, ui.Color eye) {
+void _drawCompactFace(PixelBuffer b, ui.Color base, ui.Color eye,
+    {ui.Color Function(int y)? faceAt}) {
+  ui.Color at(int y) => faceAt?.call(y) ?? base;
   // 清空五官区（x9–14, y10–14），重新分配行。
   for (var y = 10; y <= 14; y++) {
-    b.fill(9, y, 6, 1, base);
+    b.fill(9, y, 6, 1, at(y));
   }
   // 眉：每边只 1 格。真人 544 张的脸部行剖面里，眉那一行只有 1.9 格是
   // 「明显区别于肤色」的，我们原来一边 2 格一画就是 4 格，读成两道粗眉。
-  final brow = PixelBuffer.darken(base, 0.62);
+  // 反差从 0.62 收到 0.74：真人脸的局部对比很轻，眉是一道「淡影」而不是
+  // 两道黑线；压太深，脸就整块变成「白底上几个黑点」，也就没有肤色过渡了。
+  final brow = PixelBuffer.darken(at(10), 0.74);
   b.set(9, 10, brow);
   b.set(14, 10, brow);
   // 眼：只有 1 行。鼻侧一格眼白、外侧一格虹膜，朝向才明确。
   // 眼白用肤色的亮一档（0.30），不用瞳孔色：瞳孔常是金/浅蓝，提亮后
   // 在深肤色脸上会变成两根竖直白条；肤色提亮则始终只比皮肤亮一档，
   // 8×8 下刚好读得出「眼窝」，又不抢瞳孔。
-  final white = PixelBuffer.lighten(base, 0.30);
+  final white = PixelBuffer.lighten(at(11), 0.30);
   final iris = PixelBuffer.darken(eye, 0.25);
   b.set(10, 11, white);
   b.set(9, 11, iris);
   b.set(13, 11, white);
   b.set(14, 11, iris);
   // 鼻影：中间 2 格压一档，把左右眼连成一张脸，而不是两只孤立的眼。
-  final nose = PixelBuffer.darken(base, 0.88);
+  final nose = PixelBuffer.darken(at(12), 0.92);
   b.set(11, 12, nose);
   b.set(12, 12, nose);
   // 嘴：2 格宽，居中。真人里「一条短横」比「横贯整行」常见得多。
   // 用脸色的暗版而不是角色主色 trim：主色常是红/金，压深就变成红唇。
-  final mouth = PixelBuffer.darken(base, 0.50);
+  final mouth = PixelBuffer.darken(at(13), 0.64);
   b.set(11, 13, mouth);
   b.set(12, 13, mouth);
 }

@@ -153,7 +153,7 @@ Here is the skin recipe:
       }
 
       // 头正面 8,8 应为银色基色。
-      expect(colorAt(10, 12).toHex(), '#C8CCD4');
+      expect(colorAt(10, 12).toHex(), '#CBCED6');
       // 身体正面 (20,20) 顶部 2 行是红色胸板。
       expect(colorAt(24, 21).toHex(), '#C4182C');
       // 身体两侧紫色条纹。
@@ -199,13 +199,13 @@ Here is the skin recipe:
       // 依据是 544 张真人皮肤：8×8 的脸只有 1 行眼，2 行高会读成两块色斑。
       expect(hex(9, 11), '#3D3512');
       expect(hex(14, 11), '#3D3512');
-      expect(hex(10, 11), '#D9DBE1');
-      expect(hex(13, 11), '#D9DBE1');
+      expect(hex(10, 11), '#D9DCE2');
+      expect(hex(13, 11), '#D9DCE2');
       // 眉每边 1 格（肤色压 0.62 → #7C7E83）、鼻影 2 格、嘴 2 格。
-      expect(hex(9, 10), '#7C7E83');
-      expect(hex(14, 10), '#7C7E83');
-      expect(hex(11, 12), '#B0B4BB');
-      expect(hex(11, 13), '#64666A');
+      expect(hex(9, 10), '#93969C');
+      expect(hex(14, 10), '#93969C');
+      expect(hex(11, 12), '#BBBEC5');
+      expect(hex(11, 13), '#83858A');
       // 胸口计时器 (23,23) 2×2 蓝色。
       expect(hex(23, 23), '#3EC6FF');
     });
@@ -234,8 +234,8 @@ Here is the skin recipe:
 
       // 头外层正面 (40,8) 应为红色头盔（避开眼部窗口取 (42,14)）。
       expect(hex(42, 14), '#C4182C');
-      // 内层头正面 (10,12) 不受影响，仍是银色。
-      expect(hex(10, 12), '#C8CCD4');
+      // 内层头正面 (10,12)：脸区现在有上暗下亮的纵向渐变，y12 是中间偏亮的一行。
+      expect(hex(10, 12), '#CBCED6');
       // 头盔眼部窗口 (41,11) 与 (45,11) 被挖成透明，
       // 3D 渲染时这些透明像素会露出内层模型的眼睛。
       expect(alpha(41, 11), 0);
