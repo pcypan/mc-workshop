@@ -594,6 +594,36 @@ const String kPromptExpandSystem =
     '  pattern = none|stripeH|stripeV|checker|plaid|dots|diamond|hem - DEFAULT '
     '"none"; use a print ONLY if the fabric print was explicitly described. '
     'These eight are the complete set; never invent one.\n'
+    // 五条真人皮肤的画像范例（few-shot）。
+    //
+    // 为什么需要：色板、分位数这些「统计描述」此前已经写进 hair 槽，模型照样
+    // 一百条里一条浅发都不写——统计量不是可模仿的样板。范例给的是「该写到多细、
+    // 哪种组合算正常」，实测这类样例对「写不写某个字段」的撬动明显强于形容词。
+    // 刻意写成普通成年人，避免把整套皮肤拉向某个具体形象。
+    'REFERENCE SET - five real player skins, in the same notation you must use. '
+    'Copy the NOTATION and the spread, never the literal values:\n'
+    '  A. hair = short, dark brown; brow = straight; eyeStyle = lidded; '
+    'jawStyle = plain; mouthStyle = line; mark = none. The plain adult '
+    'baseline - EIGHT IN TEN real skins are this ordinary. Ordinary is correct, '
+    'not a failure to be fixed.\n'
+    '  B. hair = part, sandy blonde; brow = wide; eyeStyle = upturn; '
+    'jawStyle = round; blush = cheek; mark = none. Light hair on an ordinary '
+    'face: about one in five real skins. It does NOT make the character an elf, '
+    'a foreigner or a special hero.\n'
+    '  C. hair = longpart, white; brow = thin; eyeStyle = detailed; '
+    'jawStyle = jawline; mark = scar on the left cheek.\n'
+    '  D. hair = curtain, black; brow = arched; eyeStyle = lidded; '
+    'mark = glasses, dark frames.\n'
+    '  E. hair = ponytail, auburn; brow = wide; eyeStyle = upturn; '
+    'blush = cheek; jawStyle = round; mark = none.\n'
+    'Across any set of ten ordinary characters: 3 short/crop, 2 diagonal '
+    'fringe (part or partR), 1 centre parting (curtain), 1 long or ponytail, '
+    '1 bald or helmeted, and AT LEAST 2 with LIGHT hair (sandy, gold, silver, '
+    'white). A cast where everyone has black or dark brown hair is the single '
+    'most common way a generated set reads as artificial; real sets are about '
+    '33% dark, 25% mid, 18% light, 24% bright, and only 16% pure black. When '
+    'the user named no hair colour, draw from that distribution instead of '
+    'defaulting to black.\n'
     'Rules:\n'
     '- Never invent an enum value. Use ONLY the values listed above.\n'
     '- Emit each of the eighteen slots EXACTLY ONCE, in the listed order. '
