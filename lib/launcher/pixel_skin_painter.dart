@@ -235,7 +235,7 @@ class ShadeRamp {
   /// 整组皮肤对比度全偏高、失去个体差异，所以收回一档。）
   ShadeRamp(ui.Color base,
       {List<double>? levels, bool multiplyUp = false})
-      : levels = levels ?? const [0.46, 0.70, 1.00, 1.32, 1.62] {
+      : levels = levels ?? const [0.26, 0.58, 1.00, 1.46, 1.88] {
     // 极限色（纯白 / 纯黑）没法双向伸展：纯白再 lighten 还是白（255 是上限），
     // 纯黑再 darken 还是黑，色阶会整体塌成一色。实测 cherry-schoolgirl 的
     // 上衣是 #FFFFFF，整块身体正面因此只剩一种颜色，体检判「几乎纯色」。
@@ -284,8 +284,8 @@ class ShadeRamp {
     if (scale == 0) return lv;
     final span = hi - lo;
     final t = span == 0 ? 0.5 : ((lv - lo) / span).clamp(0.0, 1.0);
-    if (scale < 0) return 0.30 + t * 0.70;
-    return 1.00 + t * 1.20;
+    if (scale < 0) return 0.12 + t * 0.88;
+    return 1.00 + t * 1.60;
   }
 
   /// 各阶明度系数，从最暗到最亮。
