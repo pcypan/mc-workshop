@@ -420,7 +420,7 @@ void main() {
       expect(visor.head.eyeStyle, 'visor');
     });
 
-    test('不写面部字段时像素与 v6 完全一致（默认 none）', () async {
+    test('不写面部字段时只落紧凑脸三件套（眉/鼻影/嘴）', () async {
       final r = parseRecipeResponse('''
       {
         "palette": {"base":"#C8CCD4","dark":"#969CA6","light":"#E4E7EC",
@@ -443,10 +443,17 @@ void main() {
       expect(r.head.eyeColorL, 'none');
       expect(r.head.eyeColorR, 'none');
       final s = await _Skin.paint(r);
-      // 与 pixel_skin_test 里既有的 v6 逐像素断言保持一致。
+      // 头顶冠与额头水晶不受紧凑脸影响。
       expect(s.hex(11, 8), '#C4182C');
       expect(s.hex(11, 9), '#3EC6FF');
-      expect(s.hex(9, 11), '#F5D547');
+      // 紧凑脸把正面五官固定成「眉 1 格 / 眼 1 行 / 鼻影 2 格 / 嘴 2 格」。
+      // 有面部字段（mouth/smile/beard…）的配方仍在上面的通用路径生效，
+      // 这里只锁「一个字段都不写」时的默认落地形状。
+      expect(s.hex(9, 11), '#3D3512'); // 虹膜（瞳孔色 ×0.25）
+      expect(s.hex(10, 11), '#D9DBE1'); // 眼白（肤色 +0.30）
+      expect(s.hex(9, 10), '#7C7E83'); // 眉（肤色 ×0.62）
+      expect(s.hex(11, 12), '#B0B4BB'); // 鼻影（肤色 ×0.88）
+      expect(s.hex(11, 13), '#64666A'); // 嘴（肤色 ×0.50）
     });
   });
 

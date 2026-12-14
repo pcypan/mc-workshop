@@ -42,6 +42,29 @@ Color scaleRecipeColor(Color c, double k) {
       (s >> 24) & 0xFF, ch(16), ch(8), ch(0));
 }
 
+/// 颜色的感知明度（0..1），与 painter 的 `_lumOf` 同一套权重。
+double lumOfColor(Color c) {
+  final v = c.toARGB32();
+  return (0.299 * ((v >> 16) & 0xFF) +
+          0.587 * ((v >> 8) & 0xFF) +
+          0.114 * (v & 0xFF)) /
+      255;
+}
+
+/// 朝白插值，把颜色推到高光档（只升不降）。[t] 是朝白走的比例。
+///
+/// 与 [scaleRecipeColor] 的区别：乘法在深色上收益极低（0.1×1.6 还是暗），
+/// 而高光件要的是「绝对亮度到顶」，所以走插值。0.55 时 #2F3F68 → #A2A9B8。
+Color liftRecipeColor(Color c, double t) {
+  final s = c.toARGB32();
+  int ch(int shift) {
+    final v = (s >> shift) & 0xFF;
+    return (v + (255 - v) * t).clamp(0, 255).round();
+  }
+
+  return Color.fromARGB((s >> 24) & 0xFF, ch(16), ch(8), ch(0));
+}
+
 Color parseRecipeColor(Object? value, {Color fallback = const Color(0xFF808080)}) {  if (value is! String) return fallback;
   var s = value.trim();
   if (s.isEmpty) return fallback;
@@ -834,6 +857,7 @@ class SkinRecipe {
     this.noise = 0.0,
     this.colorLimit = 0,
     this.toneK = 1.0,
+    this.highlightBoost = 0.0,
   });
 
   final String name;
@@ -902,13 +926,31 @@ class SkinRecipe {
   /// 「袖口压深了、躯干还是亮」的黑手套。挂在取色口才能保证所有部件同步。
   final double toneK;
 
+  /// 高光件提亮比例（渲染期参数，不参与 JSON 序列化）。
+  ///
+  /// 深色系角色无法靠「整体乘系数」提亮——底色本来就是 0.1 量级，乘上去
+  /// 仍是暗的，硬提只会把整件衣服洗成灰。真人皮肤那 16% 的亮，靠的是
+  /// 金属边、眼睛、发光件、围裙这些**小面积件**，不是大面积布面。
+  ///
+  /// 所以这里只对「明显比主体底色亮的色」朝白插值，主体不动。判断依据是
+  /// 该色亮度 > base 亮度 + 0.12，不认键名——模型自起的色名（steel/gold/
+  /// leather）键名不统一，按亮度筛才稳。
+  final double highlightBoost;
+
   /// 取色名对应的 Color；'none' 或未知返回 null（表示不画该零件）。
   Color? color(String name) {
     if (name == 'none' || name.isEmpty) return null;
     final hex = palette[name];
-    final c = parseRecipeColor(hex ?? name);
-    if (toneK == 1.0) return c;
-    return scaleRecipeColor(c, toneK);
+    var c = parseRecipeColor(hex ?? name);
+    if (toneK != 1.0) c = scaleRecipeColor(c, toneK);
+    if (highlightBoost > 0) {
+      final baseHex = palette['base'];
+      final baseC = baseHex == null ? null : parseRecipeColor(baseHex);
+      if (baseC != null && lumOfColor(c) > lumOfColor(baseC) + 0.12) {
+        c = liftRecipeColor(c, highlightBoost);
+      }
+    }
+    return c;
   }
 
   /// 忽略 [toneK] 的取色。肤色、眼睛这类「不该跟着衣服走」的部件用它。

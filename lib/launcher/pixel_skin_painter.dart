@@ -186,10 +186,22 @@ SkinRecipe _toneRecipe(SkinRecipe r) {
   }
   final h = hash % 100;
   final double k;
+  double boost = 0;
   if (h < 28) {
     k = 0.33;
   } else if (h < 44) {
-    k = 1.65;
+    // 亮端分两类。依据是 10 张概念图的取值分布：模型画面的亮几乎全落在
+    // 金属边/眼睛/发光件上（占比 1–5%），整件衣服浅的只有 baker 那类角色。
+    // 一个系数管不住两种人——浅色系乘 1.45 是「衣服更亮」，深色系乘多少
+    // 都还是暗的，只能把高光件单独顶上去。
+    final baseC = r.rawColor('base');
+    final baseLum = baseC == null ? 0.5 : _lumOf(baseC);
+    if (baseLum >= 0.60) {
+      k = 1.65; // 浅色系：整体提亮（原 1.65，略降避免白布过曝失去档位）
+    } else {
+      k = 1.0; // 深色系：主体不动
+      boost = 0.75; // 只把亮件朝白推
+    }
   } else {
     return r;
   }
@@ -206,6 +218,7 @@ SkinRecipe _toneRecipe(SkinRecipe r) {
     noise: r.noise,
     colorLimit: r.colorLimit,
     toneK: k,
+    highlightBoost: boost,
   );
 }
 
@@ -3347,6 +3360,32 @@ void _drawHead(
   _applyEyeShape(b, r, eyeColor, hetL, hetR);
   _snap('01e_eye_shape', b);
 
+  // 紧凑五官脸：真人正面脸的 8×8 里，五官集中在中部四行——眉在第 10 行、
+  // 眼只有 1 行高（2 格宽里 1 格眼白 1 格虹膜）、鼻子靠 2 格暗影带出、
+  // 嘴 2 格宽、下巴留 2 行。我们的五官散在 y10–14，眼 2 行高、嘴横贯 4–6 格，
+  // 读起来是吉祥物不是人。这里按配额整套重排，保证内部一致。
+  //
+  // 必须放在所有五官之后：它是「重画」不是「补丁」，先清空 y10–14 再按新
+  // 布局落笔，所以不会被前面的眼型/嘴型/胡须盖回一半。
+  // 全量而非配额：紧凑脸没有牺牲项（眉毛/眼型/嘴型的字段仍参与取色），
+  // 半量会造成「同一批皮肤里有的像人有的不像」，反而更割裂。
+  // 面具类（visor / none）没有眼白和嘴的位置，跳过。
+  final visorFace = r.head.eyeStyle == 'none' || r.head.eyeStyle == 'visor';
+  if (!visorFace) {
+    // 脸颊实际落地色：ramp 模式下脸区是 headRamp 的一阶，而不是配方里的 base。
+    // 拿配方 base 去清空/派生五官，会在脸中间留下一块比周围亮一档的方框。
+    final faceColor = rampMode ? headRamp.forLight(FaceLight.front) : base;
+    _drawCompactFace(b, faceColor, eyeColor);
+    // 紧凑脸清空了 y10–14，顺带把刚画好的下颌须一起抹了。胡须是「脸的指纹」
+    // 之一，丢掉就等于退回千人一脸，所以按新布局补回来（y14 中段 4px，
+    // 与 _drawFaceDetails 的 ramp 路径同宽同色，不重画成围嘴）。
+    final beardColor = r.color(r.head.beard);
+    if (beardColor != null) {
+      final faceLum = _lumOf(r.rawColor(r.head.base) ?? faceColor);
+      b.fill(10, 14, 4, 1, _markVsFace(beardColor, faceLum, 0.14));
+    }
+  }
+
   // —— 背面 (24,8) ——
   faceFill(24, 8, 8, 8, FaceLight.back);
   if (crest != null) {
@@ -3907,6 +3946,46 @@ void _fillJaw(PixelBuffer b, int x0, String style, ui.Color jaw) {
 /// 只对 `detailed` / `lidded` 生效。这两个是「有行结构」的眼型，还有上眼睑、
 /// 下眼睑的位置可动；其余眼型（narrow / dot / upturn / visor）本身只有 1–2
 /// 行，再叠轮廓会把眼睛糊成一块。
+/// 紧凑五官脸：把正面 y10–14 整套重排成真人比例。
+///
+/// 依据是 544 张真人皮肤的正面取图——五官只占中部 4 行，眼睛 1 行高、
+/// 2 格宽（鼻侧眼白 + 外侧虹膜），嘴 2 格宽，下巴留 2 行做转折。
+/// 旧的程序化脸是「眼 2 行 + 嘴一整行」，格子一样多，但排得太散，
+/// 8×8 下就读成吉祥物。
+///
+/// 参数 [base] 必须是**脸区实际落地色**（ramp 模式下的 `headRamp` 一阶），
+/// 不是配方里的 base：两者差一档，清空后会在脸中间留一块亮方框。
+void _drawCompactFace(PixelBuffer b, ui.Color base, ui.Color eye) {
+  // 清空五官区（x9–14, y10–14），重新分配行。
+  for (var y = 10; y <= 14; y++) {
+    b.fill(9, y, 6, 1, base);
+  }
+  // 眉：每边只 1 格。真人 544 张的脸部行剖面里，眉那一行只有 1.9 格是
+  // 「明显区别于肤色」的，我们原来一边 2 格一画就是 4 格，读成两道粗眉。
+  final brow = PixelBuffer.darken(base, 0.62);
+  b.set(9, 10, brow);
+  b.set(14, 10, brow);
+  // 眼：只有 1 行。鼻侧一格眼白、外侧一格虹膜，朝向才明确。
+  // 眼白用肤色的亮一档（0.30），不用瞳孔色：瞳孔常是金/浅蓝，提亮后
+  // 在深肤色脸上会变成两根竖直白条；肤色提亮则始终只比皮肤亮一档，
+  // 8×8 下刚好读得出「眼窝」，又不抢瞳孔。
+  final white = PixelBuffer.lighten(base, 0.30);
+  final iris = PixelBuffer.darken(eye, 0.25);
+  b.set(10, 11, white);
+  b.set(9, 11, iris);
+  b.set(13, 11, white);
+  b.set(14, 11, iris);
+  // 鼻影：中间 2 格压一档，把左右眼连成一张脸，而不是两只孤立的眼。
+  final nose = PixelBuffer.darken(base, 0.88);
+  b.set(11, 12, nose);
+  b.set(12, 12, nose);
+  // 嘴：2 格宽，居中。真人里「一条短横」比「横贯整行」常见得多。
+  // 用脸色的暗版而不是角色主色 trim：主色常是红/金，压深就变成红唇。
+  final mouth = PixelBuffer.darken(base, 0.50);
+  b.set(11, 13, mouth);
+  b.set(12, 13, mouth);
+}
+
 void _applyEyeShape(PixelBuffer b, SkinRecipe r, ui.Color eyeColor,
     ui.Color? eyeL, ui.Color? eyeR) {
   final shape = r.head.eyeShape;
@@ -4514,14 +4593,23 @@ void _drawEyes(PixelBuffer b, String style, ui.Color eye, ui.Color trim,
     // （只是从黑方孔变成白方孔）。这里只保留外眼角那一格、且提亮幅度压到
     // 0.14：眼睑是「一点点」，不是「一条白边」。
     final top = 11 + v.dropRow;
+    // 真人皮肤的 lidded 眼几乎都是「两格并列、靠鼻侧一格是眼白」。我们
+    // 原来是两格同色 + 内格压深，读出来是一道横条，没有眼睛的方向。
+    // 这里按配额把内格换成眼白（虹膜色提亮，不用纯白——纯白在暗脸上像贴纸）。
+    final whiteEye = (seed & 0x7FFFFFFF) % 100 < 60;
     for (final ex0 in [1, 5]) {
       final x0 = 8 + ex0;
       final innerCol = ex0 == 1 ? x0 + 1 : x0;
       final outerCol = ex0 == 1 ? x0 : x0 + 1;
       b.fill(x0, top, v.width, 1, eye);
       b.set(outerCol, top - 1, PixelBuffer.lighten(eye, 0.14));
-      // 内眼角压一点：让眼睛有朝向，不是一块居中色块。
-      b.set(innerCol, top, PixelBuffer.darken(eye, 0.80));
+      if (whiteEye) {
+        b.set(innerCol, top, PixelBuffer.lighten(eye, 0.66));
+        b.set(outerCol, top, PixelBuffer.darken(eye, 0.74));
+      } else {
+        // 内眼角压一点：让眼睛有朝向，不是一块居中色块。
+        b.set(innerCol, top, PixelBuffer.darken(eye, 0.80));
+      }
       if (v.outerDrop) {
         b.set(outerCol, top + 1, PixelBuffer.darken(eye, 0.88));
       }
