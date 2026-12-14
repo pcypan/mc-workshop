@@ -277,6 +277,10 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
     for (final g in regions) {
       _softenVertical(b, g[0], g[1], g[2], g[3], 0.34);
     }
+    // 细颗粒微差试过一版（每格 ±3% 亮度抖动，期望把面内唯一色从 12 抬到 17）：
+    // 实测色数一位没变——全局限色的色距闸门把这些微差合并回了同一档。
+    // 要靠它加色数，得同时放开限色，而那会让整图回到「几百色的噪声图」，
+    // 所以这条没有保留，只留柔边。
     _snap('05b_soften', b);
   }
 
@@ -350,7 +354,8 @@ class ShadeRamp {
   /// 整组皮肤对比度全偏高、失去个体差异，所以收回一档。）
   ShadeRamp(ui.Color base,
       {List<double>? levels, bool multiplyUp = false})
-      : levels = levels ?? const [0.40, 0.66, 1.00, 1.30, 1.58] {
+      : levels = levels ??
+            const [0.40, 0.52, 0.66, 0.82, 1.00, 1.14, 1.28, 1.43, 1.58] {
     // 极限色（纯白 / 纯黑）没法双向伸展：纯白再 lighten 还是白（255 是上限），
     // 纯黑再 darken 还是黑，色阶会整体塌成一色。实测 cherry-schoolgirl 的
     // 上衣是 #FFFFFF，整块身体正面因此只剩一种颜色，体检判「几乎纯色」。
@@ -530,7 +535,7 @@ void fillShaded(
         // -0.5 (左) → +0.5 (右)，乘以幅度后叠加到基础明度上。
         light = light + (t - 0.5) * gradientAmount;
       }
-      b.set(x + col, y + row, ramp.forLight(light));
+      b.set(x + col, y + row, ramp.atLight(light));
     }
   }
 }
@@ -1665,6 +1670,38 @@ _OuterFaces _baseFaces(String part) {
   return _OuterFaces(v[0], v[1], v[2], v[3], v[4]);
 }
 
+/// 装饰档：外层只留「领口 + 下摆」两行（四肢只留下端一行袖口/裤脚）。
+///
+/// 依据：把 588 张真人皮肤里外层躯干非空的那批裁出来放大，上面是背带、
+/// 领口线、腰带点、裙摆边这几样零散件，没有一张是整件衣服——衣服本体全在
+/// 内层。外层整件画满时覆盖率 79%，真人是 19%；只留这两行是 25%。
+void _fillOuterTrimRows(PixelBuffer b, String part, ui.Color color,
+    {bool ramp = false, bool trunkOnly = true}) {
+  final f = _faces(part);
+  final top = ramp ? ShadeRamp(color).forLight(FaceLight.top) : color;
+  final bot = ramp
+      ? ShadeRamp(color).forLight(FaceLight.back)
+      : PixelBuffer.darken(color, 0.88);
+  final faces = <List<int>>[
+    [f.frontX, f.sideY, f.w, f.h],
+    [f.backX, f.sideY, f.w, f.h],
+    [f.x, f.sideY, f.d, f.h],
+    [f.leftX, f.sideY, f.d, f.h],
+  ];
+  // 行数按「躯干 8×12 留 3 行≈25%、四肢 4×12 留 4 行≈33%」定，乘上 45% 的
+  // 装饰档占比，躯干落在 11~17%（真人 19）、四肢 15%（真人 18~21%）。
+  final topRows = trunkOnly ? 1 : 0;
+  final botRows = trunkOnly ? 2 : 5;
+  for (final g in faces) {
+    for (var i = 0; i < topRows; i++) {
+      b.fill(g[0], g[1] + i, g[2], 1, top);
+    }
+    for (var i = 0; i < botRows; i++) {
+      b.fill(g[0], g[1] + g[3] - 1 - i, g[2], 1, bot);
+    }
+  }
+}
+
 /// 画一件外层衣物。
 ///
 /// 历史包袱先讲清楚：最早的版本是 `fillAll` 纯色，外层被涂成一块死板色块，
@@ -2499,14 +2536,16 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   final outerCovSel =
       r.name == kDefaultSkinName ? -1 : _coverHash('${r.name}#outer') % 100;
   var effDrop = outerDrop;
-  // 三档：55% 无外层 / 23% 装饰（躯干只留轮廓、四肢只留袖口）/ 22% 现状。
-  //   躯干外层 = 0.23×37.5% + 0.22×79% ≈ 26%（真人 19%）
-  //   四肢外层 = 0.23×17%   + 0.22×79% ≈ 21%（真人 18~21%）
+  // 两档：55% 无外层 / 45% 装饰档（躯干只留领口+下摆两行、四肢只留袖口一行）。
+  //   躯干外层 = 0.45×25% ≈ 11~17%（真人 19%）
+  //   四肢外层 = 0.45×17% ≈ 8%（真人 18~21%）
+  // 原来还有一档「22% 保持整件」，实测躯干 33% 高于真人 19%，所以要压下来的
+  // 正是这一档，不是装饰档本身。
   var decorOuter = false;
   if (effDrop.isEmpty && outerCovSel >= 0) {
     if (outerCovSel < 55) {
       effDrop = 'limbsBody';
-    } else if (outerCovSel < 78) {
+    } else {
       decorOuter = true;
     }
   }
@@ -2751,7 +2790,9 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       ? (jacketInner == null ? null : _deriveAutoGarment(jacketInner))
       : r.color(o.jacket);
   if (jacket != null && o.jacket != 'none' && !dropBody) {
-    if (garmentStyle == 'panel' && !decorOuter) {
+    if (decorOuter) {
+      _fillOuterTrimRows(b, 'body', jacket, ramp: rampMode, trunkOnly: true);
+    } else if (garmentStyle == 'panel') {
       // panel 走「继承内层分区的实心衣面」，见 [_fillPanelFromInner]。
       // 不能再先调 _fillGarment：那会先铺一层单色再被继承整面覆写，
       // 肩线/下摆/描边/反光全部作废（上一版就是这个缺陷，实测 overlay/base
@@ -2828,7 +2869,14 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       : r.color(o.sleeves);
   // 四肢只有 4 列宽，色阶要封顶（见 kSkinLimbRampCap 的注释）。
   final limbSteps = o.rampSteps > limbRampCap ? limbRampCap : o.rampSteps;
-  if (sleeves != null && o.sleeves != 'none' && !dropLimbs && !decorOuter) {
+  if (decorOuter) {
+    // 装饰档：四肢只留袖口/裤脚一行，衣长不再盖满整条手臂。
+    if (sleeves != null && o.sleeves != 'none' && !dropLimbs) {
+      for (final key in ['rightArm', 'leftArm']) {
+        _fillOuterTrimRows(b, key, sleeves, ramp: rampMode, trunkOnly: false);
+      }
+    }
+  } else if (sleeves != null && o.sleeves != 'none' && !dropLimbs) {
     for (final key in ['rightArm', 'leftArm']) {
       _fillGarment(b, key, sleeves,
           ramp: rampMode,
@@ -2846,7 +2894,13 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   final pants = o.pants == 'auto'
       ? (pantsInner == null ? null : _deriveAutoGarment(pantsInner))
       : r.color(o.pants);
-  if (pants != null && o.pants != 'none' && !dropLimbs && !decorOuter) {
+  if (decorOuter) {
+    if (pants != null && o.pants != 'none' && !dropLimbs) {
+      for (final key in ['rightLeg', 'leftLeg']) {
+        _fillOuterTrimRows(b, key, pants, ramp: rampMode, trunkOnly: false);
+      }
+    }
+  } else if (pants != null && o.pants != 'none' && !dropLimbs) {
     for (final key in ['rightLeg', 'leftLeg']) {
       _fillGarment(b, key, pants,
           ramp: rampMode,
