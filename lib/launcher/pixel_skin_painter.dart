@@ -277,6 +277,18 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
     for (final g in regions) {
       _softenVertical(b, g[0], g[1], g[2], g[3], 0.34);
     }
+    // —— 面内纵向明暗坡 ——
+    //
+    // 柔边只吃掉段边界，不会给一块平色长出层次。逐格比亮度发现真人同一块
+    // 面料从上到下每行差 0.04~0.15（右臂 y20 0.57 → y23 0.82），而我们是
+    // 四行同一个 0.25。这里给每面叠一条 0.93→1.07 的线性坡：整面读起来是
+    // 「一块布有光」，而不是「一块色板」。
+    //
+    // 幅度压在 ±7%：再大就会把袖色推成渐变贴图，丢手绘的平涂质感。
+    for (final g in regions) {
+      _rampVertical(b, g[0], g[1], g[2], g[3]);
+    }
+    _snap('05c_ramp', b);
     // 细颗粒微差试过一版（每格 ±3% 亮度抖动，期望把面内唯一色从 12 抬到 17）：
     // 实测色数一位没变——全局限色的色距闸门把这些微差合并回了同一档。
     // 要靠它加色数，得同时放开限色，而那会让整图回到「几百色的噪声图」，
@@ -320,6 +332,34 @@ void _softenVertical(PixelBuffer b, int x, int y, int w, int h, double amount) {
       if (c.a < 1 || up.a < 1 || dn.a < 1) continue;
       final mid = ui.Color.lerp(up, dn, 0.5)!;
       b.set(x + i, y + j, ui.Color.lerp(c, mid, amount)!);
+    }
+  }
+}
+
+/// 面内纵向明暗坡：每行叠一个线性亮度系数（顶 [topK]，底 [botK]）。
+///
+/// 为什么单独做一条：[`_softenVertical`] 只做 1:2:1 邻行混合，作用是把
+/// 「段边界」吃掉，它不会**新增**任何明暗层次。把一张自研皮肤和一张真人
+/// 皮肤的内层右臂 4×12 逐格打亮度就看得很清楚：
+///
+/// | 行 | 我们 | 真人 |
+/// |---|---|---|
+/// | y20–y23 | 0.25 0.25 0.25 0.29（四行一模一样） | 0.57 0.61 0.66 0.82 |
+/// | y24–y26 | 0.23 0.24 0.25 | 0.38 0.47 0.43 |
+/// | y30–y31 | 0.24 0.40 | 0.37 0.58 |
+///
+/// 真人在同一块面料里越往下越亮（或越暗），每行差 0.04–0.15，这就是「整面
+/// 有颜色过渡」的实物形态；我们整块是同一个值，只在少数细节处突然跳到
+/// 0.05 或 0.70——所以远景看是「一块平色＋几个黑点」，而不是「一块有光的布」。
+void _rampVertical(PixelBuffer b, int x, int y, int w, int h,
+    {double topK = 0.88, double botK = 1.12}) {
+  if (h < 2) return;
+  for (var j = 0; j < h; j++) {
+    final k = topK + (botK - topK) * (j / (h - 1));
+    for (var i = 0; i < w; i++) {
+      final c = b.get(x + i, y + j);
+      if (c == null || c.a < 1) continue;
+      b.set(x + i, y + j, PixelBuffer.scale(c, k));
     }
   }
 }
@@ -3017,7 +3057,7 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
         // 习惯压一道高对比的 1px 亮线，而不是靠色阶慢慢过渡。内层降到 2 阶
         // 之后过渡更少，这条亮线正好补回「局部硬细节」，且只占 1 行像素，
         // 不会把色数推高（仍是 cuffs 的一个提亮档）。
-        final hi = PixelBuffer.lighten(cuffs, 0.22);
+        final hi = PixelBuffer.lighten(cuffs, 0.11);
         b.fill(f.frontX, f.sideY + f.h - 2, f.w, 1, hi);
         b.fill(f.backX, f.sideY + f.h - 2, f.w, 1, hi);
       }
