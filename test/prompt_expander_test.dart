@@ -137,15 +137,14 @@ void main() {
     expect(expandModelOptionsForUi('siliconflow').first.model,
         'deepseek-ai/DeepSeek-V4.1-Flash');
 
-    // DeepSeek 官方：四款自家模型，⭐ 首选在其中。
+    // DeepSeek 官方：在售只有 flash / v4-pro 两款（2026-12-15 查官方定价页确认），
+    // 虚构的 v4.1-lite / v4.1-reasoner 已移除，选了必然 404。⭐ 首选在其中。
     final ds = expandModelOptionsForUi('deepseek');
     expect(
       ds.map((o) => o.model).toSet(),
       {
         'deepseek-flash',
         'deepseek-v4-pro',
-        'deepseek-v4.1-reasoner',
-        'deepseek-v4.1-lite',
       },
     );
     expect(ds.first.model, 'deepseek-flash');
@@ -185,11 +184,9 @@ void main() {
     );
 
     // 本轮新增的模型都归属正确供应商，且没有改变各家默认推荐/排序第一项。
+    // 注：deepseek-v4.1-lite/reasoner、Qwen3.8-32B、Kimi-K2.7-Thinking 经
+    // 官方 /v1/models 与定价页核实均已下架/不存在，已从清单移除，不再断言。
     final added = <String, String>{
-      'deepseek-v4.1-reasoner': 'deepseek',
-      'deepseek-v4.1-lite': 'deepseek',
-      'Qwen/Qwen3.8-32B': 'siliconflow',
-      'moonshotai/Kimi-K2.7-Thinking': 'siliconflow',
       'glm-5.3-air': 'zhipu',
       'glm-4.7-flash': 'zhipu',
       'qwen3.8-plus': 'dashscope',

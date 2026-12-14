@@ -60,20 +60,8 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
       priceScore: 18,
       priceLabel: '¥4.5 / ¥13.5',
     ),
-    ExpandModelOption(
-      'deepseek-v4.1-reasoner',
-      'DeepSeek V4.1 Reasoner',
-      'V4.1 深度推理版，复杂角色设定/多角色关系描述更稳；速度较慢',
-      priceScore: 22,
-      priceLabel: '¥5 / ¥16',
-    ),
-    ExpandModelOption(
-      'deepseek-v4.1-lite',
-      'DeepSeek V4.1 Lite',
-      'V4.1 轻量版，适合批量扩写试色；比 Flash 略省',
-      priceScore: 6,
-      priceLabel: '¥1.2 / ¥4.8',
-    ),
+    // 官方在售只有 flash / v4-pro 两个型号（2026-12-15 查官方定价页确认）。
+    // 旧的 deepseek-v4.1-lite / v4.1-reasoner 已被官方下架，选了会 404，故移除。
   ],
   'siliconflow': [
     ExpandModelOption(
@@ -105,20 +93,8 @@ const Map<String, List<ExpandModelOption>> kExpandModelOptions = {
       priceScore: 33.5,
       priceLabel: '¥6.5 / ¥27',
     ),
-    ExpandModelOption(
-      'Qwen/Qwen3.8-32B',
-      'Qwen3.8-32B（硅基）',
-      '通义 32B 大参数版，角色细节与配色描述更细致',
-      priceScore: 20,
-      priceLabel: '¥5 / ¥16',
-    ),
-    ExpandModelOption(
-      'moonshotai/Kimi-K2.7-Thinking',
-      'Kimi K2.7 Thinking（硅基）',
-      'Kimi 推理版，适合复杂设定；速度较慢',
-      priceScore: 38,
-      priceLabel: '¥8 / ¥30',
-    ),
+    // 硅基 /v1/models 实测（2026-12-15）：Qwen3.8 在售最大是 27B（无 32B），
+    // Kimi 在售只有 K2.7-Code（无 Thinking 版）。旧的两个型号已下架，故选除。
   ],
   'zhipu': [
     ExpandModelOption(

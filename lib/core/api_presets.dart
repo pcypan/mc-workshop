@@ -102,7 +102,7 @@ const List<ApiPreset> kApiPresets = [
       'THUDM/GLM-Z1-9B-0414',
       'THUDM/GLM-4-9B-0414',
       'deepseek-ai/DeepSeek-R1-0528-Qwen3-8B',
-      'Qwen/Qwen3-30B-A3B',
+      'Qwen/Qwen3-30B-A3B-Instruct-2507',
       'deepseek-ai/DeepSeek-V4.1-Flash',
       'deepseek-ai/DeepSeek-V3',
     ],
@@ -575,13 +575,12 @@ const Map<String, (double, double, int)> kModelReference = {
   'deepseek-ai/DeepSeek-V4.1-Flash': (1.07, 4.26, 202609),
   'deepseek-ai/DeepSeek-V4.1-Flash-1017': (1.07, 4.26, 202610),
   'deepseek-flash': (1.07, 4.26, 202609), // V4.1-Flash-1017，峰时翻倍
-  'deepseek-v4-pro': (4.69, 14.06, 202608), // V4-Pro-0813 谷时 $0.66/$1.98
+  'deepseek-v4-pro': (4.43, 13.28, 202608), // V4-Pro-0813 谷时 $0.66/$1.98 × 6.7057（峰时翻倍）
   'deepseek-chat': (1.78, 7.1, 202412), // 官方 2026-07 停用，保留仅为旧价参考
   'deepseek-reasoner': (3.55, 15.5, 202501),
   // ---- Qwen（硅基 / 百炼 / 魔搭） ----
   'Qwen/Qwen4-35B-A3B': (0.0, 0.0, 202612), // 魔搭额度内免费（按每日次数，非 ¥0 定价）
   'Qwen/Qwen3.8-Flash-Next': (0.0, 0.0, 202607), // 魔搭额度内免费
-  'Qwen/Qwen3.8-2.4T-A95B': (14.2, 42.6, 202608),
   'Qwen/Qwen3.6-35B-A3B': (1.7, 12.8, 202606),
   'Qwen/Qwen3.6-27B': (2.13, 22.7, 202604),
   'Qwen/Qwen3.5-122B-A10B': (1.85, 14.8, 202603),
@@ -623,17 +622,17 @@ const Map<String, (double, double, int)> kModelReference = {
   'glm-4-air': (0.7, 0.7, 202408),
   'glm-4-plus': (3.5, 3.5, 202408),
   // ---- Kimi / MiniMax / 其它 ----
+  // 魔搭在售型号（2026-12-15 匿名 GET /v1/models 实测），按 Kimi 官方牌价对齐。
+  'moonshotai/Kimi-K3.1-Pro': (13.0, 68.0, 202609), // 官方国内牌价 ¥13/¥68
   // 魔搭在额度内不计费，但这里填的是「官方牌价」——价格表是全局按 model id
   // 索引的，同名模型可能同时出现在硅基/官方预设下，一律写 0 会让别家预设
   // 白蹭「免费」标签（Qwen3.8-27B 就是这么被误伤的，已删）。魔搭的免费
   // 由预设 note 说明，不靠价格表表达。
-  'moonshotai/Kimi-K3.1-Pro': (19.2, 95.9, 202609),
   'ZhipuAI/GLM-5.2': (9.2, 29.0, 202606),
   'meituan-longcat/LongCat-Flash-Lite': (0.0, 0.0, 202602), // 魔搭额度内免费
   'kimi-k3.1-pro': (19.2, 95.9, 202609), // 与魔搭同型号牌价对齐，官方调价后以官网为准
   'kimi-k2.7-code': (6.1, 27.0, 202606), // 与硅基同型号牌价对齐
   'kimi-k2.6': (5.5, 24.1, 202604), // 与硅基同型号牌价对齐
-  'moonshotai/Kimi-K3': (19.2, 95.9, 202607),
   'moonshotai/Kimi-K2.7-Code': (6.1, 27.0, 202606),
   'moonshotai/Kimi-K2.6': (5.5, 24.1, 202604),
   'moonshotai/Kimi-K2.5': (3.2, 16.0, 202602),
@@ -651,16 +650,17 @@ const Map<String, (double, double, int)> kModelReference = {
   'tencent/Hynyuan-A13B-Instruct': (1.0, 4.05, 202506),
   'inclusionAI/Ling-flash-2.0': (1.0, 4.05, 202510),
   'meituan-longcat/LongCat-2.0': (5.3, 20.9, 202606),
-  // ---- OpenAI 官方（2026-11 起 GPT-6.2 系，$×7.1） ----
-  'gpt-6.2-sol': (14.2, 71.0, 202611),
-  'gpt-6.2-astra': (56.8, 284.0, 202611),
-  'gpt-6.1-terra': (7.1, 35.5, 202610),
-  'gpt-6-luna': (0.71, 3.55, 202609),
-  'gpt-4o': (18.0, 71.0, 202405),
-  'gpt-4o-mini': (1.1, 4.2, 202407),
-  'gpt-4.1': (14.2, 56.8, 202504),
-  'gpt-4.1-mini': (2.8, 11.4, 202504),
-  'o4-mini': (7.8, 31.2, 202504),
+  // ---- OpenAI 官方（2026-11 起 GPT-6.2 系）----
+  // 汇率按中国外汇交易中心 2026-12-14 中间价 1 USD = 6.7057 CNY 换算（此前误用 7.1）。
+  'gpt-6.2-sol': (13.41, 67.06, 202611),      // $2 / $10
+  'gpt-6.2-astra': (53.65, 268.23, 202611),   // $8 / $40
+  'gpt-6.1-terra': (6.71, 33.53, 202610),     // $1 / $5
+  'gpt-6-luna': (0.67, 3.35, 202609),         // $0.1 / $0.5
+  'gpt-4o': (16.76, 67.06, 202405),           // $2.5 / $10
+  'gpt-4o-mini': (1.04, 3.98, 202407),        // $0.15 / $0.6
+  'gpt-4.1': (13.41, 53.65, 202504),          // $2 / $8
+  'gpt-4.1-mini': (2.68, 10.73, 202504),      // $0.4 / $1.6
+  'o4-mini': (7.38, 29.51, 202504),           // $1.1 / $4.4
 };
 
 /// 查内置参考表；命中返回 (输入价, 输出价, 发布年月)，否则 null。
