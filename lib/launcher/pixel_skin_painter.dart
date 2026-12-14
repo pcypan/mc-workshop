@@ -336,6 +336,30 @@ void _softenVertical(PixelBuffer b, int x, int y, int w, int h, double amount) {
   }
 }
 
+/// 头顶发束：8 列各给一档明度，正中一条发缝高光，底部两行发际阴影。
+///
+/// 依据是头顶面（内层 8,0 的 8×8）逐格统计：真人 10.1 色，我们此前是
+/// **一整块发色**（5.7 色）——俯视看就是一块色板。手绘皮肤在这一面上画
+/// 发流：列与列之间有 0.03~0.08 的明度差，正中常有一条受光（发缝），
+/// 靠近发际的两行压暗表示投影。加完这一层，那一面才有「头发」的读法。
+void _hairTopStrands(PixelBuffer b, int x, int y, int w, int h, ui.Color c,
+    {int seed = 0}) {
+  // 逐格伪随机（不是逐列）：真人头顶大多是一格格深浅不一的斑块，第一版
+  // 试过「每列一个定值」，放大看是整齐的竖栅栏（真人有斑块，没有栅栏）。
+  for (var j = 0; j < h - 2; j++) {
+    for (var i = 0; i < w; i++) {
+      final n = ((seed ~/ 7 + i * 29 + j * 47) & 0x7) / 56.0; // 0 .. 0.125
+      final k = (0.96 + n).clamp(0.88, 1.12);
+      b.set(x + i, y + j, PixelBuffer.scale(c, k));
+    }
+  }
+  final seam = PixelBuffer.scale(PixelBuffer.lighten(c, 0.16), 1.02);
+  for (var j = 1; j < h - 2; j++) {
+    b.set(x + (w ~/ 2), y + j, seam);
+  }
+  b.fill(x, y + h - 2, w, 2, PixelBuffer.darken(c, 0.82));
+}
+
 /// 面内纵向明暗坡：每行叠一个线性亮度系数（顶 [topK]，底 [botK]）。
 ///
 /// 为什么单独做一条：[`_softenVertical`] 只做 1:2:1 邻行混合，作用是把
@@ -3702,8 +3726,17 @@ void _drawHead(
     // 发色先跟**已画好的脸**拉开明度再落笔：2 阶色阶下深脸 + 深发会并成
     // 一整块暗面，远看没有五官（A/B 里第 2、7 行就是这样）。
     final faceLum = _regionLum(b, 8, 8, 8, 8);
-    _drawHair(b, r.head.hairStyle, _hairVsFace(hairColor0, faceLum),
-        ramp: rampMode);
+    final hc = _hairVsFace(hairColor0, faceLum);
+    _drawHair(b, r.head.hairStyle, hc, ramp: rampMode);
+    // 顶面发流必须排在 _drawHair 之后：发型会把整个顶面整块盖掉，画在前面
+    // 等于白画（实测色数 5.7 → 5.8，就是这个原因）。
+    //
+    // 基准色取「顶面现在已经画好的那一格」，不要重新用 ShadeRamp 算：算出来
+    // 的 top 档比发型实际落笔的色亮一倍，实测头顶均值从 0.30 直接跳到 0.69
+    // （真人 0.41），整颗头变成白头。
+    final topBase = b.get(11, 2) ?? hc;
+    _hairTopStrands(b, 8, 0, 8, 8, topBase,
+        seed: _coverHash('${r.name}#hairtop'));
     _snap('01f_hair', b);  }
 
   // 面罩也在最后：它必须盖住嘴/胡须/下颌，否则透出来就是「面罩有洞」。
