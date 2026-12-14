@@ -42,7 +42,8 @@ const String kRecipeGenSystem =
     '"faceAccent":"none","jawStyle":"plain","eyeShape":"auto",'
     '"pupilStyle":"auto","eyeColorL":"none","eyeColorR":"none",\n'
     '           "hairStyle":"none|hair|short|crop|side|bob|long|bang|'
-    'mohawk|bun|twintail|slick|swept","hairHex":"#RRGGBB",'
+    'mohawk|bun|twintail|slick|swept|part|partR|curtain|wispy|messy|'
+    'longpart|longpartR|ponytail","hairHex":"#RRGGBB",'
     '"browStyle":"straight|wide|thick|thin|angry|sad|arched",'
     '"noseStyle":"line|dot|bridge",'
     '"scarStyle":"cheekL|cheekR|brow|cross",'
@@ -311,7 +312,22 @@ const String kRecipeGenSystem =
     '    bun     gathered at the back, clean forehead       (scholar, elder)\n'
     '    twintail two tails at the sides                (young girl, idol)\n'
     '    slick   swept straight back, high forehead       (officer, vampire)\n'
+    '    part    side-swept fringe, short on one temple, long on the other\n'
+    '            (the most common real fringe; use for any ordinary adult)\n'
+    '    partR   same fringe mirrored to the other side\n'
+    '    curtain centre parting, open at the middle, falls on both temples\n'
+    '            (soft, romantic, teen) — NOT a level fringe\n'
+    '    wispy   uneven broken fringe, no straight edge at all (idle, casual)\n'
+    '    messy   clumps at different heights, hair pushed aside (grunge, awake)\n'
+    '    longpart  side-swept fringe with hair past the shoulders (long-haired\n'
+    '            adult, wuxia, elven) — the fringe still runs diagonally\n'
+    '    longpartR same, mirrored\n'
+    '    ponytail hair pulled back, one gathered tail behind the head\n'
     '    none    bald or fully covered by a helmet\n'
+    '  * A level fringe (bang / bowl) covers the whole 8-pixel hairline at the '
+    'same height and reads as a child or a cartoon; real adult skins mostly '
+    'use a diagonal or split fringe. Prefer part / partR / curtain unless the '
+    'description explicitly says blunt bangs.\n'
     '  * hairHex = the hair colour as #RRGGBB. Always write it: the renderer '
     'cannot guess hair from the palette. It must differ from skin in brightness '
     'by at least 0.20 (0 = black, 1 = white), or the hairline disappears. '
@@ -640,7 +656,7 @@ const String kRecipeGenSystemLite =
     '"brow":"dark|none","mouth":"dark|none",'
     '"mouthStyle":"line|smile|wide|open|grim|smirk|grin|fang|pout|lips","blush":"none",'
     '"nose":"dark|none","scar":"none","beard":"none",'
-    '"hairStyle":"none|short|crop|side|bob|long|bang|mohawk|bun|twintail|slick|swept",'
+    '"hairStyle":"none|short|crop|side|bob|long|bang|mohawk|bun|twintail|slick|swept|part|partR|curtain|wispy|messy|longpart|longpartR|ponytail",'
     '"hairHex":"#RRGGBB","browStyle":"straight|wide|thick|thin|angry|sad|arched",'
     '"noseStyle":"line|dot|bridge",'
     '"scarStyle":"cheekL|cheekR|brow|cross",'
@@ -719,7 +735,8 @@ const String kRecipeGenSystemLite =
     'on body/arms/legs. Use a pattern ONLY when the user explicitly named a '
     'plaid/stripe/checker/dots print.\n'
     '- HAIR: always write head.hairStyle (none/short/crop/side/bob/long/bang/'
-    'mohawk/bun/twintail/slick/swept) and head.hairHex (#RRGGBB). This is what '
+    'mohawk/bun/twintail/slick/swept/part/partR/curtain/wispy/messy/longpart/'
+    'longpartR/ponytail) and head.hairHex (#RRGGBB). This is what '
     'decides how much of the 8x8 face the hair covers, so omitting it makes '
     'every head look alike. Keep hairHex at least 0.20 brightness away from the '
     'skin colour. crestStyle is only for animal ears or horns.\n'
@@ -1286,13 +1303,23 @@ String dilateHairBudget(String style, String name) {
   final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
   var t = ((h2 ~/ 11) ^ (h2 ~/ 401)) % 100;
   const table = [
-    ['short', 24],
-    ['swept', 20],
-    ['bang', 14],
-    ['bob', 14],
-    ['crop', 10],
-    ['side', 10],
-    ['long', 8],
+    // 非齐刘海一组合计 47：真人绝大多数刘海不是一条水平线（偏分 14+12、
+    // 中分开缝 10、碎刘海 10、后梳露额 10），这是「脸以上都长得一样」的
+    // 主因——旧表里 8 列同一高度占了 90%。
+    ['short', 14],
+    ['part', 14],
+    ['partR', 12],
+    ['curtain', 10],
+    ['wispy', 10],
+    ['swept', 10],
+    ['bang', 8],
+    ['bob', 8],
+    ['crop', 6],
+    ['side', 4],
+    // 长发改变角色设定较多，只给很小的份额。
+    ['long', 2],
+    ['longpart', 1],
+    ['longpartR', 1],
   ];
   for (final e in table) {
     final w = e[1] as int;
@@ -1690,6 +1717,8 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
       pick(head['hairStyle'] as String? ?? '', const [
         'none', 'hair', 'short', 'crop', 'side', 'bob', 'long', 'bang',
         'mohawk', 'bun', 'twintail', 'slick', 'swept', 'spiky', 'bowl',
+        'part', 'partR', 'curtain', 'wispy', 'messy', 'longpart', 'longpartR',
+        'ponytail',
       ], 'short'),
       r.name);
   // 发色：先抬底（纯黑→有明度的深色），再把深色区的一部分上移到中明度。

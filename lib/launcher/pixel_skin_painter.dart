@@ -3320,6 +3320,36 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
     'spiky': [1, 3, 8],
     'slick': [1, 2, 4],
     'bowl': [2, 3, 6],
+    // —— 非齐刘海一组：正面高度逐列不同，见下方 colSpec ——
+    // part     左短右长的斜刘海（向左梳），额头左侧露得多
+    // partR    镜像，向右梳
+    // curtain  中分/八字：中间开缝露额，两侧垂下来
+    // wispy    碎刘海：高度参差，没有一条水平边
+    // messy    蓬乱：随机高低，刘海被拨开
+    // longpart 斜分 + 两鬓垂到下颌（披肩长发）
+    // longpartR 镜像长发
+    // ponytail 贴头 + 后脑束起一条马尾
+    'part': [2, 5, 8],
+    'partR': [2, 5, 8],
+    'curtain': [2, 6, 8],
+    'wispy': [2, 4, 8],
+    'messy': [2, 4, 8],
+    'longpart': [2, 8, 8],
+    'longpartR': [2, 8, 8],
+    'ponytail': [1, 3, 8],
+  };
+  // 逐列发际线高度（x8..x15）。齐刘海是「8 列同一个数」，所以读起来是一条
+  // 水平线；真人绝大多数不是这样——偏分、中分、碎发全是「高度沿 x 变化」。
+  // 只加这一张表就能把发型的轮廓语法从 1 个自由度（几行）扩成 8 个自由度。
+  const colSpec = <String, List<int>>{
+    'part': [1, 1, 1, 2, 2, 2, 3, 3],
+    'partR': [3, 3, 2, 2, 2, 1, 1, 1],
+    'curtain': [3, 3, 2, 1, 1, 2, 3, 3],
+    'wispy': [2, 3, 2, 2, 3, 2, 2, 3],
+    'messy': [3, 2, 3, 1, 3, 2, 1, 3],
+    'longpart': [1, 1, 1, 2, 2, 2, 3, 3],
+    'longpartR': [3, 3, 2, 2, 2, 1, 1, 1],
+    'ponytail': [1, 1, 2, 2, 2, 2, 1, 1],
   };
   final s = spec[style] ?? const [1, 4, 8];
   final frontRows = s[0];
@@ -3328,7 +3358,13 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
   final deep = PixelBuffer.darken(hair, 0.72);
 
   // —— 正面 (8,8) ——
-  if (style == 'mohawk') {
+  final cols = colSpec[style];
+  if (cols != null) {
+    // 非齐刘海：每一列自己的发际线高度，斜度/开缝/参差全在这一行里。
+    for (var i = 0; i < 8; i++) {
+      b.fill(8 + i, 8, 1, cols[i], hair);
+    }
+  } else if (style == 'mohawk') {
     // 中脊：中轴 2 列立到第 2 行，两侧发际线只留一格。
     b.fill(11, 8, 2, 2, hair);
     b.set(8, 8, hair);
@@ -3375,6 +3411,13 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
     b.fill(30, 13, 2, 3, deep);
   } else if (style == 'mohawk') {
     b.fill(27, 11, 2, 5, hair);
+  } else if (style == 'ponytail') {
+    // 马尾：后脑留一条从顶部垂下来的深色发束，靠这一条和后脑整块区分开。
+    b.fill(27, 10, 2, 6, deep);
+    b.fill(27, 15, 2, 1, deep);
+  } else if (style == 'longpart' || style == 'longpartR') {
+    // 披肩长发：后脑底沿加深一阶，读作发梢而不是「后脑一块色板」。
+    b.fill(24, 15, 8, 1, deep);
   }
 
   // —— 两侧 (0,8) (16,8) ——
@@ -3399,8 +3442,14 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
   } else if (style == 'twintail') {
     b.fill(8, 6, 2, 2, deep);
     b.fill(14, 6, 2, 2, deep);
-  } else if (style == 'long' || style == 'bob') {
+  } else if (style == 'long' ||
+      style == 'bob' ||
+      style == 'longpart' ||
+      style == 'longpartR') {
     b.fill(8, 6, 8, 2, deep);
+  } else if (style == 'ponytail') {
+    // 顶面朝后收拢：中轴一缕深色，和贴合的两侧形成「扎起来」的读法。
+    b.fill(11, 3, 2, 5, deep);
   }
 }
 
@@ -3480,6 +3529,31 @@ void _drawHair(PixelBuffer b, String style, ui.Color hair,
       b.fill(8, 9, 1, 2, hair);
       b.fill(15, 9, 1, 2, hair);
       break;
+    case 'part':
+    case 'partR':
+    case 'curtain':
+    case 'wispy':
+    case 'messy':
+    case 'longpart':
+    case 'longpartR':
+    case 'ponytail':
+      // 非齐刘海一组：逐列高度只在 ramp 路径精确，flat 路径退化成同一张阶梯，
+      // 但保证旧 shading 下不会变成光头（历史像素不受影响，新档位此前不存在）。
+      const flatCols = <String, List<int>>{
+        'part': [1, 1, 1, 2, 2, 2, 3, 3],
+        'partR': [3, 3, 2, 2, 2, 1, 1, 1],
+        'curtain': [3, 3, 2, 1, 1, 2, 3, 3],
+        'wispy': [2, 3, 2, 2, 3, 2, 2, 3],
+        'messy': [3, 2, 3, 1, 3, 2, 1, 3],
+        'longpart': [1, 1, 1, 2, 2, 2, 3, 3],
+        'longpartR': [3, 3, 2, 2, 2, 1, 1, 1],
+        'ponytail': [1, 1, 2, 2, 2, 2, 1, 1],
+      };
+      final fc = flatCols[style] ?? const [1, 4, 8];
+      for (var i = 0; i < 8; i++) {
+        b.fill(8 + i, 8, 1, fc[i], hair);
+      }
+      break;
   }
 
   // —— 后脑 (24,8)：盖到第几行决定「后脑勺有多长」 ——
@@ -3519,6 +3593,18 @@ void _drawHair(PixelBuffer b, String style, ui.Color hair,
       b.fill(24, 13, 2, 3, deep);
       b.fill(30, 13, 2, 3, deep);
       break;
+    case 'part':
+    case 'partR':
+    case 'curtain':
+    case 'wispy':
+    case 'messy':
+    case 'ponytail':
+      b.fill(24, 8, 8, 5, hair);
+      break;
+    case 'longpart':
+    case 'longpartR':
+      b.fill(24, 8, 8, 8, hair);
+      break;
   }
 
   // —— 两侧 (0,8) (16,8)：鬓角高度 ——
@@ -3531,6 +3617,14 @@ void _drawHair(PixelBuffer b, String style, ui.Color hair,
     'mohawk': 1,
     'bun': 2,
     'twintail': 3,
+    'part': 3,
+    'partR': 3,
+    'curtain': 4,
+    'wispy': 3,
+    'messy': 3,
+    'longpart': 7,
+    'longpartR': 7,
+    'ponytail': 2,
   };
   final rows = sideRows[style] ?? 2;
   for (final sx in [0, 16]) {
@@ -3549,6 +3643,13 @@ void _drawHair(PixelBuffer b, String style, ui.Color hair,
   // 靠暗阶在同一块上画出中脊 / 发髻 / 发束的位置。
   b.fill(8, 0, 8, 8, hair);
   switch (style) {
+    case 'longpart':
+    case 'longpartR':
+      b.fill(8, 6, 8, 2, deep);
+      break;
+    case 'ponytail':
+      b.fill(11, 3, 2, 5, deep);
+      break;
     case 'mohawk':
       b.fill(11, 0, 2, 8, deep);
       break;

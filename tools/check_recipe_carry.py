@@ -27,7 +27,9 @@ import sys
 from collections import Counter
 
 HAIR_STYLES = {'none', 'hair', 'short', 'crop', 'side', 'bob', 'long', 'bang',
-               'mohawk', 'bun', 'twintail', 'slick', 'swept', 'spiky', 'bowl'}
+               'mohawk', 'bun', 'twintail', 'slick', 'swept', 'spiky', 'bowl',
+               'part', 'partR', 'curtain', 'wispy', 'messy', 'longpart',
+               'longpartR', 'ponytail'}
 HEX = re.compile(r'^#[0-9A-Fa-f]{6}$')
 SLOT = re.compile(r'^\s*([a-zA-Z]+)\s*=\s*(.+)$')
 

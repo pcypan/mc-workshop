@@ -1136,10 +1136,18 @@ void main() {
         final s = dilateHairBudget('short', 'probe-$i');
         counts[s] = (counts[s] ?? 0) + 1;
       }
-      expect(counts['short']! < 35, isTrue, reason: '实测 $counts');
-      expect(counts['swept']! >= 12, isTrue, reason: '实测 $counts');
-      expect(counts['bang']! >= 8, isTrue, reason: '实测 $counts');
-      expect(counts.length >= 5, isTrue, reason: '实测 $counts');
+      expect(counts['short']! < 20, isTrue, reason: '实测 $counts');
+      expect(counts['swept']! >= 8, isTrue, reason: '实测 $counts');
+      expect(counts['bang']! >= 5, isTrue, reason: '实测 $counts');
+      expect(counts.length >= 8, isTrue, reason: '实测 $counts');
+      // 非齐刘海（斜分/中分/碎/蓬乱）必须是主流：真人绝大多数刘海不是一条水平线。
+      final diag = (counts['part'] ?? 0) +
+          (counts['partR'] ?? 0) +
+          (counts['curtain'] ?? 0) +
+          (counts['wispy'] ?? 0) +
+          (counts['messy'] ?? 0);
+      expect(diag >= 45, isTrue, reason: '非齐刘海合计 $diag / $counts');
+      expect((counts['curtain'] ?? 0) >= 5, isTrue, reason: '实测 $counts');
       // 被描述真正驱动的档位一律放行，不能被稀释碰到。
       for (final keep in ['none', 'mohawk', 'bun', 'bang', 'long', 'swept']) {
         expect(dilateHairBudget(keep, 'probe-0'), keep);
