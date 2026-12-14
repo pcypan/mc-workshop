@@ -258,11 +258,16 @@ class _SettingsTabState extends State<SettingsTab> {
     _customExpandModel = savedExpand.isNotEmpty && !expandIds.contains(savedExpand);
 
     // 皮肤图像模型（可选第二槽）：没配过就是「不使用」，保持老行为不变。
+    //
+    // 注意不能只看 imageApiProvider：AppConfig 里它的默认值是 'siliconflow'
+    // （历史遗留），据此判断会变成「所有人都默认开了图像模型」，升级后平白
+    // 多出按张计费的调用。必须以「模型名也非空」作为真的配过。
     final cfgForImage = widget.cfg;
     final savedImgProvider = cfgForImage.imageApiProvider.trim();
-    final imgPreset = imagePresetById(savedImgProvider);
-    _imgProvider = imgPreset == null ? '' : savedImgProvider;
     final savedImgModel = cfgForImage.imageApiT2iModel.trim();
+    final imgPreset =
+        savedImgModel.isEmpty ? null : imagePresetById(savedImgProvider);
+    _imgProvider = imgPreset == null ? '' : savedImgProvider;
     _imgModelCtl = TextEditingController(
       text: savedImgModel.isNotEmpty
           ? savedImgModel
@@ -1193,8 +1198,8 @@ class _SettingsTabState extends State<SettingsTab> {
             onChanged: (_) => _schedulePersist(),
             obscureText: true,
             decoration: const InputDecoration(
-              labelText: '图像接口密钥',
-              hintText: '留空则复用上面翻译接口的 Key',
+              labelText: '图像接口密钥（留空复用翻译 Key）',
+              hintText: 'sk-...',
               border: OutlineInputBorder(),
             ),
           ),
@@ -1202,7 +1207,7 @@ class _SettingsTabState extends State<SettingsTab> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.image_outlined, size: 14, color: c.muted),
+              Icon(Icons.image, size: 14, color: c.muted),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
