@@ -1205,6 +1205,54 @@ void main() {
       expect(dilateHairToneBudget('#C8A052', 'probe-3'), '#C8A052');
     });
 
+    test('中段减压：0.22-0.38 抽 26% 推到浅/亮，不往深推', () {
+      double lum(String hex) {
+        final v = int.parse(hex.substring(1), radix: 16);
+        return (0.299 * ((v >> 16) & 0xFF) +
+                0.587 * ((v >> 8) & 0xFF) +
+                0.114 * (v & 0xFF)) /
+            255.0;
+      }
+
+      // 加范例后中段挤到 46%（真人 25%），浅只有 7%（真人 18%）。
+      // '#5C4A3A' 明度约 0.30，落在目标区间内。
+      var moved = 0;
+      var toLight = 0;
+      var toBright = 0;
+      var toDark = 0;
+      for (var i = 0; i < 100; i++) {
+        const src = '#5C4A3A';
+        final out = dilateHairMidBudget(src, 'probe-head-$i');
+        if (out == src) continue;
+        moved++;
+        final v = lum(out);
+        if (v >= 0.38 && v < 0.55) {
+          toLight++;
+        } else if (v >= 0.55) {
+          toBright++;
+        } else {
+          toDark++;
+        }
+        expect(v >= 0.38, isTrue, reason: '不该往深推：$out (${v.toStringAsFixed(3)})');
+      }
+      expect(moved >= 20 && moved <= 35, isTrue, reason: '实测 $moved/100');
+      expect(toLight > toBright, isTrue,
+          reason: '浅应多于亮（3:1）：浅 $toLight / 亮 $toBright');
+      expect(toDark, 0, reason: '有 $toDark 条被推进深档');
+      expect(toBright >= 5, isTrue, reason: '亮只有 $toBright 条');
+
+      // 区间外一律不碰。
+      for (final keep in ['#0B0B10', '#2E221A', '#C8A052', '#FFFFFF']) {
+        expect(dilateHairMidBudget(keep, 'probe-3'), keep);
+      }
+      // 同名同结果（确定性）。
+      expect(dilateHairMidBudget('#5C4A3A', 'a'),
+          dilateHairMidBudget('#5C4A3A', 'a'));
+      // 非法输入不能被改坏。
+      expect(dilateHairMidBudget('', 'a'), '');
+      expect(dilateHairMidBudget('none', 'a'), 'none');
+    });
+
     test('眼轮廓配额：只在 detailed 生效，显式写的形状原样保留', () {
       // 其它眼型没有四行结构可改，_applyEyeShape 第一行就 return，
       // 写了也是空转——必须在抽取层就压回 auto，别让配方和外观对不上。

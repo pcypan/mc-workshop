@@ -1427,6 +1427,51 @@ String dilateHairToneBudget(String hex, String name) {
   return '#${hx(ch(r))}${hx(ch(g))}${hx(ch(b))}';
 }
 
+/// 发色「中段减压」：把 0.22–0.38 这一段按名字稳定抽 45% 推出去。
+///
+/// 为什么需要（2026-12-14 实测）：扩写侧加入五条真人画像范例后，发色分布
+/// 从 0/44/37/11/7 变成 4/21/46/7/21（纯黑/深/中/浅/亮），中位 0.225→0.353，
+/// 与真人的 KL 0.694→0.246。但「中」这一段反而涨到 46%（真人 25%），浅只有
+/// 7%（真人 18%）——模型不是在增加多样性，是在有限的颜色词里重新分配，而它
+/// 对「咖啡色/深棕」这个区间有硬偏好。第二轮试着在范例里补中浅带（light
+/// chestnut + ash brown + "中间带占三分之一"），浅档确实 7%→14%，但中段被
+/// 顶到 54%、亮段压到 14%，KL 反而涨到 0.532，已回退。
+///
+/// 所以这一段交给代码，和 [dilateHairToneBudget] 同构但方向相反：抽走的中段
+/// 里 75% 推到浅（0.40–0.52）、25% 推到亮（0.56–0.64），**不往深推**——深档
+/// 已经是 21%（真人 16%），再压深只会让整批更暗。色相按比例缩放保留，
+/// 深棕→浅栗、深蓝→雾蓝，不会变成另一个色系。
+///
+/// 抽 45% 这个数是按当前 46% 的中段反解的：46% × 0.55 = 25%，落在真人
+/// 25.5% 附近；推出去的 21% 按 3:1 分给浅和亮，得到 浅 23%/亮 26%，
+/// 对真人 18%/24% 略多但不越界。
+String dilateHairMidBudget(String hex, String name) {
+  final m = RegExp(r'^#([0-9A-Fa-f]{6})$').firstMatch(hex.trim());
+  if (m == null) return hex;
+  var r = int.parse(m.group(1)!.substring(0, 2), radix: 16);
+  var g = int.parse(m.group(1)!.substring(2, 4), radix: 16);
+  var b = int.parse(m.group(1)!.substring(4, 6), radix: 16);
+  double lum(int rr, int gg, int bb) =>
+      (0.299 * rr + 0.587 * gg + 0.114 * bb) / 255.0;
+  final tone = lum(r, g, b);
+  if (tone < 0.22 || tone >= 0.38) return hex;
+
+  var h = 2166136261;
+  final key = '${name}_hairMid';
+  for (var i = 0; i < key.length; i++) {
+    h = ((h ^ key.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  if (h % 100 >= 26) return hex;
+  final toLight = (h ~/ 3) % 4 != 0; // 75% 去浅，25% 去亮
+  final target = toLight
+      ? 0.40 + (h % 13) * 0.01 // 0.40 .. 0.52
+      : 0.56 + (h % 9) * 0.01; // 0.56 .. 0.64
+  final k = target / tone;
+  int ch(int c) => (c * k).round().clamp(0, 255);
+  String hx(int c) => c.toRadixString(16).padLeft(2, '0').toUpperCase();
+  return '#${hx(ch(r))}${hx(ch(g))}${hx(ch(b))}';
+}
+
 /// 眼轮廓（B 组）的配额稀释。**只在 eyeStyle 为 detailed / lidded 时生效**：
 /// 这两个眼型有上下眼睑的行结构可改，`_applyEyeShape` 才画得出东西；其余
 /// 眼型（narrow / dot / upturn / visor）只有 1–2 行，叠上去只是糊成一块，
@@ -1724,8 +1769,10 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
   // 发色：先抬底（纯黑→有明度的深色），再把深色区的一部分上移到中明度。
   // 理由与阈值见 liftHairTone / dilateHairToneBudget。
   if (head['hairStyle'] != 'none') {
-    head['hairHex'] = dilateHairToneBudget(
-        liftHairTone(head['hairHex'] as String? ?? '', r.name), r.name);
+    head['hairHex'] = dilateHairMidBudget(
+        dilateHairToneBudget(
+            liftHairTone(head['hairHex'] as String? ?? '', r.name), r.name),
+        r.name);
   }
   // v12 面部特征：A 组填空白行、B 组眼型结构化。
   // 全部回退到「不生效」值（plain / auto / none），所以旧配方解析进来外观不变。
