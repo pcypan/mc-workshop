@@ -134,8 +134,11 @@ void main() {
         File('tools/replacement_recipes.json').readAsStringSync()) as List;
     final recipe = recipeNoLimit(raw);
 
+    // full 基准显式传 outerDrop:'none'，跳过「按名字哈希的覆盖率分档」——
+    // 否则真实角色名会命中无外层/装饰档，基准就没有外层可减了。
+    // 'none' 既不是 limbs 也不是 limbsBody，等于保留完整外层。
     // limbsBody = 躯干外套 + 四肢外层都不要，只留头部。
-    final full = await paintPixelSkin(recipe);
+    final full = await paintPixelSkin(recipe, outerDrop: 'none');
     final bare = await paintPixelSkin(recipe, outerDrop: 'limbsBody');
     // 臂部 UV 区还可能被配件（袖扣/披风/肩甲）写到，所以只钉"明显变少"，
     // 不钉"必须为 0"——那是配件层的事，不属于这个开关。

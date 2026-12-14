@@ -74,6 +74,25 @@ void main() {
         reason: '内置免费模型必须在 API Key 设置的下拉里直接标出来');
   });
 
+  testWidgets('智谱预设的免费 Flash 模型在下拉里标「免费」', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('model_picker_glm_free');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final c = cfg(tmp.path);
+    c.engine.baseUrl = 'https://open.bigmodel.cn/api/paas/v4';
+    c.engine.model = 'glm-4.7-flash';
+    c.saveConfig();
+
+    await tester.pumpWidget(wrap(c));
+    await tester.pumpAndSettle();
+
+    final picker = find.byKey(const Key('settings_model_choice'));
+    await scrollTo(tester, picker);
+    await tester.pumpAndSettle();
+
+    expect(find.text('glm-4.7-flash（免费）'), findsWidgets,
+        reason: '智谱官方免费 Flash 必须在下拉里标出来');
+  });
+
   testWidgets('已存型号不在清单内 → 自动进自定义态，手填框可见且值保留', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('model_picker_custom');
     addTearDown(() => tmp.deleteSync(recursive: true));
@@ -125,7 +144,7 @@ void main() {
     // 再切回某个清单项，手填框应收起。
     await tester.tap(picker);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('deepseek-chat').last);
+    await tester.tap(find.text('deepseek-v4-pro').last);
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('settings_model_custom')), findsNothing,
@@ -134,7 +153,7 @@ void main() {
     // 落盘：模型应变成所选清单项。
     await tester.pump(const Duration(milliseconds: 500));
     final saved = jsonDecode(File(c.configPath).readAsStringSync());
-    expect(saved['openaiModel'], 'deepseek-chat');
+    expect(saved['openaiModel'], 'deepseek-v4-pro');
   });
 
   testWidgets('切换供应商后模型自动换成该家默认型号', (tester) async {
@@ -160,6 +179,6 @@ void main() {
 
     final saved = jsonDecode(File(c.configPath).readAsStringSync());
     expect(saved['openaiBase'], 'https://open.bigmodel.cn/api/paas/v4');
-    expect(saved['openaiModel'], 'glm-4-flash', reason: '切换供应商应填入该家默认模型');
+    expect(saved['openaiModel'], 'glm-4.7-flash', reason: '切换供应商应填入该家默认模型');
   });
 }

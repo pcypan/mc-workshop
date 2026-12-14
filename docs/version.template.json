@@ -1,9 +1,9 @@
 {
-  "version": "1.9.0",
+  "version": "1.9.1",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.9.0：250 张内置皮肤全量重新扩写+重绘（250/250、0 断链），撞脸率 3.2%→0.1%、结构差 25% 分位 0.186→0.221；先修 swept 发型漏档、头冠宝石误判脸 mark、面甲无眉误判缺 brow 三个判定 bug；眼型/眉毛/嘴型/下颌/帽子/发型配额细化，发色两轮抬底后纯黑 26.1%→10.9%（真人 16.4%）、发色明度中位 0.189→0.289；设置页硅基流动预设新增 7 个官方免费 chat 模型并标「免费」，汉化推荐 Hunyuan-MT-7B / Qwen3-8B；全量测试 2823 项通过。",
-  "sha256": "79f7b06ded230e5b31ff7b08819f957c869d15c1e48e6f9608ccc841295937db",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.9.0/MCWorkshop_Setup_v1.9.0.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.9.0/MCWorkshop_Setup_v1.9.0.exe"
+  "notes": "v1.9.1：内置皮肤按 248 张自研 vs 588 张真人再校准——外层降为只留领口/下摆/袖口的装饰层（躯干覆盖 33%→13%）、面内加纵向明暗坡、限色名额×2 + 色距闸门 260→110（躯干色数 12.3→16.3、臂 8.5→10.8）、脸部代表色 10→16、头顶加发流斑块（3.6→7.2）；扁平档（flat）保持旧外观不变，新绘制只在色阶档生效；设置页 API 供应商预设全面更新（智谱默认 glm-4.7-flash、新增魔搭 ModelScope 每日免费、DeepSeek 移除已停用的 chat/reasoner、Kimi/通义/OpenAI 补最新型号），免费标注从「仅硅基流动」扩展为按供应商映射；全量测试 2832 项通过。",
+  "sha256": "",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.9.1/MCWorkshop_Setup_v1.9.1.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.9.1/MCWorkshop_Setup_v1.9.1.exe"
 }

@@ -13,9 +13,11 @@ import 'package:mc_localizer_flutter/core/recipe_generator.dart';
 import 'package:mc_localizer_flutter/core/skin_recipe.dart';
 import 'package:mc_localizer_flutter/launcher/pixel_skin_painter.dart';
 
+/// 名字用 kDefaultSkinName，隔离掉「按名字哈希的覆盖率分档」——这组测的是
+/// 绘制逻辑（部件/配色/造型），不该被外层覆盖率随机策略干扰。
 const String _base = '''
 {
-  "name": "测试角色",
+  "name": "角色皮肤",
   "palette": {"base":"#3A5A7A","dark":"#1E2E3E","light":"#6C8EAE",
               "accent":"#C4182C","accent2":"#2A3A48","eye":"#F5D547",
               "glow":"#3EC6FF","trim":"#101418","skin":"#D8AE86"},
@@ -168,7 +170,7 @@ void main() {
     // 用 full 造型取一个实心内部点比较（避开描边）：auto 应派生出明度
     // 错开的色，显式写 jacket=base 则与内层完全同色。二者必须不同。
     String coatRecipe(String hex, String jacket) => '''
-      {"name":"测试","palette":{"base":"$hex","dark":"$hex","light":"$hex",
+      {"name":"角色皮肤","palette":{"base":"$hex","dark":"$hex","light":"$hex",
        "accent":"#C4182C"},
        "head":{"base":"base"},"body":{"base":"base"},"arms":{"base":"base"},
        "legs":{"base":"base"},

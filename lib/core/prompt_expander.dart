@@ -237,6 +237,7 @@ const Map<String, String> kExpandProviderLabels = {
   'glm': '智谱 GLM',
   'qwen': '通义千问',
   'kimi': 'Kimi',
+  'modelscope': '魔搭 ModelScope',
   'custom': '自定义',
 };
 

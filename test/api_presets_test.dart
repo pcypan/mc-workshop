@@ -3,9 +3,11 @@ import 'package:mc_localizer_flutter/core/api_presets.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('内置预设包含 DeepSeek/Kimi/智谱/通义/硅基流动/OpenAI', () {
+  test('内置预设包含 DeepSeek/Kimi/智谱/通义/硅基/魔搭/OpenAI', () {
     final ids = kApiPresets.map((p) => p.id).toSet();
-    expect(ids, containsAll(['deepseek', 'kimi', 'glm', 'qwen', 'siliconflow', 'openai']));
+    expect(ids, containsAll([
+      'deepseek', 'kimi', 'glm', 'qwen', 'siliconflow', 'modelscope', 'openai'
+    ]));
   });
 
   test('各家 baseUrl 协议与关键路径正确', () {
@@ -16,6 +18,7 @@ void main() {
         reason: '智谱路径是 /api/paas/v4 不是 /v1');
     expect(byId['qwen']!.baseUrl, contains('compatible-mode'));
     expect(byId['siliconflow']!.baseUrl, contains('siliconflow'));
+    expect(byId['modelscope']!.baseUrl, contains('modelscope.cn'));
     for (final p in kApiPresets) {
       expect(p.baseUrl, startsWith('https://'));
       expect(p.model, isNotEmpty);
@@ -29,7 +32,8 @@ void main() {
     expect(presetIdFromUrlAndModel('https://open.bigmodel.cn/api/paas/v4', 'glm-4'), 'glm');
     expect(presetIdFromUrlAndModel('https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus'), 'qwen');
     expect(presetIdFromUrlAndModel('https://api.siliconflow.cn/v1', 'Qwen/Qwen2.5-7B-Instruct'), 'siliconflow');
-    expect(presetIdFromUrlAndModel('https://api.openai.com/v1', 'gpt-4o-mini'), 'openai');
+    expect(presetIdFromUrlAndModel('https://api-inference.modelscope.cn/v1', 'Qwen/Qwen4-35B-A3B'), 'modelscope');
+    expect(presetIdFromUrlAndModel('https://api.openai.com/v1', 'gpt-6.2-sol'), 'openai');
     expect(presetIdFromUrlAndModel('https://my.proxy.local/v1', 'weird-model'), 'custom');
     expect(presetIdFromUrlAndModel('', ''), 'deepseek', reason: '空配置默认 DeepSeek');
   });
@@ -68,9 +72,9 @@ void main() {
     });
 
     test('modelChoicesFor：当前型号在清单内 → 原样返回，不标 custom', () {
-      final r = modelChoicesFor('openai', 'gpt-4o');
-      expect(r.models, contains('gpt-4o'));
-      expect(r.models.first, 'gpt-4o-mini', reason: '清单顺序不应因当前值而变');
+      final r = modelChoicesFor('openai', 'gpt-4o-mini');
+      expect(r.models, contains('gpt-4o-mini'));
+      expect(r.models.first, 'gpt-6.2-sol', reason: '清单顺序不应因当前值而变');
       expect(r.includesCustom, isFalse);
     });
 
@@ -112,6 +116,22 @@ void main() {
       );
     });
 
+    test('智谱 Flash 系标免费，且只在智谱下标注；魔搭不标免费（每日额度非 ¥0）', () {
+      final glm = presetById('glm')!;
+      for (final id in const ['glm-4.7-flash', 'glm-4-flash-250414']) {
+        expect(glm.models, contains(id));
+        expect(presetModelLabel('glm', id), '$id（免费）');
+        expect(presetModelLabel('openai', id), id,
+            reason: '别家服务商不能蹭智谱的免费标记');
+      }
+      // glm-4-flash 短名已下线，不在清单里。
+      expect(glm.models, isNot(contains('glm-4-flash')));
+      // 魔搭是每日次数免费，语义不同于 ¥0 定价，不在下拉标「免费」。
+      for (final id in presetById('modelscope')!.models) {
+        expect(presetModelLabel('modelscope', id), id);
+      }
+    });
+
     test('内置参考表把硅基免费模型记成 ¥0，刷新列表会显示「免费」', () {
       for (final id in kSiliconFlowFreeChatModels) {
         final ref = kModelReference[id];
@@ -124,6 +144,51 @@ void main() {
             .priceLabel,
         '免费',
       );
+    });
+
+    test('每个预设的下拉模型都必须有价格兜底（历史保留型号除外）', () {
+      // 防的是「清单里写 Step-3.5-Flash、价表里录 Step-5-Preview」这类手误：
+      // 少一条就只影响价格标注，肉眼很难发现，但用户下拉看到的是空价。
+      //
+      // 例外：moonshot-v1-* 是月之暗面第一代按上下文长度定价的老型号，
+      // 官方已停售、不再维护报价，清单里保留只为兼容老配置。
+      const noPriceAllowed = {
+        'moonshot-v1-8k',
+        'moonshot-v1-32k',
+        'moonshot-v1-128k',
+      };
+      for (final p in kApiPresets) {
+        for (final m in p.models) {
+          if (noPriceAllowed.contains(m)) continue;
+          expect(
+            kModelReference.containsKey(m),
+            isTrue,
+            reason: '供应商 ${p.id} 的型号 $m 没有价格兜底，'
+                '刷新列表后该行会没有价格/免费标注',
+          );
+        }
+      }
+    });
+
+    test('参考价表里的魔搭条目与官方下拉清单对得上', () {
+      // 只看新增的魔搭：它是这轮唯一一个新供应商，最容易出现「清单写了
+      // Step-3.5-Flash、价表录成 Step-5-Preview」这种复制手误。
+      // 全表不做孤儿检查——参考价表本来就含上百条历史/硅基全量型号，
+      // 不只为下拉服务。
+      final scope = presetById('modelscope')!.models;
+      for (final id in scope) {
+        expect(kModelReference.containsKey(id), isTrue,
+            reason: '魔搭型号 $id 缺价格兜底');
+      }
+      // 反向：stepfun 是这轮唯一新录、且只属于魔搭的前缀，清单外不应有残留。
+      // （LongCat/GLM 等前缀同时存在于硅基清单，不能按前缀反查。）
+      final extra = kModelReference.keys
+          .where((id) =>
+              id.startsWith('stepfun-ai/') &&
+              kModelReference[id]!.$3 >= 202601 &&
+              !scope.contains(id))
+          .toList();
+      expect(extra, isEmpty, reason: '魔搭价表里有清单外的残留条目：$extra');
     });
   });
 }

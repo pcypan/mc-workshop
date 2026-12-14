@@ -55,7 +55,7 @@ const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
 const String kAppPositioning = '一个窗口，从装游戏到汉化好直接开玩';
 
 /// 最近一次发布/构建日期（随版本发布手动更新）。
-const String kLastUpdated = '2026-12-13';
+const String kLastUpdated = '2026-12-15';
 
 /// 借鉴业界汉化工具（AiNiee / Crowdin / Aaalice / Glowstone）的七项增强：
 /// 翻译记忆模糊匹配、翻译前预检、上下文提示词、校对反馈闭环、
@@ -80,6 +80,19 @@ class ChangeEntry {
 
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
+  ChangeEntry(
+    version: '1.9.1',
+    date: '2026-12-15',
+    notes:
+        '内置皮肤按 248 张自研 vs 588 张真人实测再校准：'
+        '外层降为只留领口/下摆/袖口的装饰层（躯干覆盖 33%→13%）、'
+        '面内加纵向明暗坡、限色名额×2+色距闸门 260→110（躯干色数 12.3→16.3、臂 8.5→10.8）、'
+        '脸部代表色 10→16、头顶加发流斑块/发缝高光/发际阴影（头顶色数 3.6→7.2）；'
+        '碎度判定为不可追的结构差异，不再是优化目标。'
+        '设置页供应商预设全面更新：新增魔搭 ModelScope（每日免费额度），'
+        '智谱默认 glm-4.7-flash 并标免费，DeepSeek/Kimi/通义/OpenAI 更新到现行型号，'
+        '免费标注从硅基扩展到硅基+智谱。',
+  ),
   ChangeEntry(
     version: '1.9.0',
     date: '2026-12-14',

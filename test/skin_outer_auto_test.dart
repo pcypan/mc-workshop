@@ -13,9 +13,11 @@ import 'package:mc_localizer_flutter/core/skin_recipe.dart';
 import 'package:mc_localizer_flutter/launcher/pixel_skin_painter.dart';
 
 /// 只写内层的极简配方：外层一个字都不给。
+/// 名字用 kDefaultSkinName，隔离掉「按名字哈希的覆盖率分档」——这组测的是
+/// 外层默认全开的绘制行为，不该被外层覆盖率随机策略干扰。
 const String _baseOnlyRecipe = '''
 {
-  "name": "无名旅人",
+  "name": "角色皮肤",
   "palette": {"base":"#4A5A6A","dark":"#2E3A46","light":"#6C7E90",
               "accent":"#8A6A3A","accent2":"#3A4A58","eye":"#F5D547",
               "glow":"#3EC6FF","trim":"#14181C","skin":"#D8AE86"},

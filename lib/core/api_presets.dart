@@ -41,42 +41,53 @@ const List<ApiPreset> kApiPresets = [
     id: 'deepseek',
     label: 'DeepSeek（推荐）',
     baseUrl: 'https://api.deepseek.com/v1',
-    // 官方已停用 deepseek-chat / deepseek-reasoner（2026-07）。
-    // deepseek-flash 即 V4.1 Flash，是当前主推的强模型。
-    models: ['deepseek-flash', 'deepseek-chat', 'deepseek-reasoner'],
-    note: '2026-07 起官方主推 deepseek-flash（V4.1 Flash），chat/reasoner 已停用。',
+    // 官方已停用 deepseek-chat / deepseek-reasoner（2026-07-24）。
+    // deepseek-flash = V4.1-Flash-1017（默认强模型），deepseek-v4-pro = V4-Pro-0813。
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
+    note: '2026-11 起主推 deepseek-flash（V4.1-Flash-1017，支持图片）；V4-Pro 走最难推理。峰时（UTC 01-04/06-10）价格翻倍。',
   ),
   ApiPreset(
     id: 'kimi',
     label: 'Kimi / 月之暗面',
     baseUrl: 'https://api.moonshot.cn/v1',
     models: [
-      'moonshot-v1-8k',
-      'moonshot-v1-32k',
+      'kimi-k3.1-pro',
+      'kimi-k2.7-code',
+      'kimi-k2.6',
       'moonshot-v1-128k',
-      'kimi-k2-0905-preview',
+      'moonshot-v1-32k',
+      'moonshot-v1-8k',
     ],
-    note: '国际版 Key 请改用 https://api.moonshot.ai/v1',
+    note: '2026 主推 K3.1/K2.7 系列；国际版 Key 请改用 https://api.moonshot.ai/v1',
   ),
   ApiPreset(
     id: 'glm',
     label: '智谱 GLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     models: [
-      'glm-4-flash',
+      // 官方模型总览 2026-12 确认免费：4.7-flash 是现行免费旗舰，
+      // glm-4-flash 短名已下线，必须带 -250414 后缀。
+      'glm-4.7-flash',
       'glm-4-flash-250414',
+      'glm-4.6',
+      'glm-4.5',
       'glm-4-air',
       'glm-4-plus',
-      'glm-4.5',
-      'glm-4.6',
     ],
-    note: '注意路径是 /api/paas/v4，不是 /v1',
+    note: '路径是 /api/paas/v4 不是 /v1；4.7-flash 与 4-flash-250414 官方标「免费」。',
   ),
   ApiPreset(
     id: 'qwen',
     label: '通义千问（百炼）',
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    models: ['qwen-plus', 'qwen-turbo', 'qwen-max', 'qwen3-max'],
+    models: [
+      'qwen3.8-flash',
+      'qwen3.8-max',
+      'qwen3-max',
+      'qwen-plus',
+      'qwen-turbo',
+    ],
+    note: '百炼新用户每模型 100 万 token / 90 天免费额度（非永久免费），仅华北2地域。',
   ),
   ApiPreset(
     id: 'siliconflow',
@@ -98,10 +109,36 @@ const List<ApiPreset> kApiPresets = [
     note: '汉化默认 7B 免费；清单里带「免费」的模型由官方模型页确认 ¥0。做皮肤建议把「皮肤生成模型」单独选 V4.1 Flash，认角色/配色更稳。',
   ),
   ApiPreset(
+    id: 'modelscope',
+    label: '魔搭 ModelScope（每日免费）',
+    baseUrl: 'https://api-inference.modelscope.cn/v1',
+    // 2026-12-15 匿名 GET /v1/models 实测返回的现行 chat 型号。
+    // 魔搭按「每日调用次数」免费（实名绑阿里云后每天约 2000 次、单模型更低），
+    // 不是永久无限免费，prompt 额度有限，适合低频试用。
+    models: [
+      'Qwen/Qwen4-35B-A3B',
+      'Qwen/Qwen3.8-Flash-Next',
+      'moonshotai/Kimi-K3.1-Pro',
+      'ZhipuAI/GLM-5.2',
+      'deepseek-ai/DeepSeek-V4.1-Flash-1017',
+      'stepfun-ai/Step-3.5-Flash',
+      'meituan-longcat/LongCat-Flash-Lite',
+    ],
+    note: '免费层按每日调用次数计（实名绑阿里云后每天约 2000 次、单模型更低），非无限；模型清单会轮换，可用「刷新列表」拉最新的。',
+  ),
+  ApiPreset(
     id: 'openai',
     label: 'OpenAI',
     baseUrl: 'https://api.openai.com/v1',
-    models: ['gpt-4o-mini', 'gpt-4o', 'gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
+    models: [
+      'gpt-6.2-sol',
+      'gpt-6.2-astra',
+      'gpt-6.1-terra',
+      'gpt-6-luna',
+      'gpt-4.1-mini',
+      'gpt-4o-mini',
+    ],
+    note: '2026-11 起主推 GPT-6.2 Sol/Astra；GPT-4 系仍可用但已非最新。',
   ),
 ];
 
@@ -114,6 +151,7 @@ String presetIdFromUrlAndModel(String baseUrl, String model) {
   if (b.contains('bigmodel') || m.startsWith('glm-')) return 'glm';
   if (b.contains('dashscope')) return 'qwen';
   if (b.contains('siliconflow')) return 'siliconflow';
+  if (b.contains('modelscope')) return 'modelscope';
   if (b.contains('openai.com') || m.startsWith('gpt-')) return 'openai';
   return b.isEmpty ? 'deepseek' : 'custom';
 }
@@ -140,11 +178,30 @@ const Set<String> kSiliconFlowFreeChatModels = {
   'deepseek-ai/DeepSeek-R1-0528-Qwen3-8B',
 };
 
-/// 这个预设 + 型号组合是否应该在下拉里标「免费」。
-bool isFreePresetModel(String presetId, String model) =>
-    presetId == 'siliconflow' && kSiliconFlowFreeChatModels.contains(model.trim());
+/// 各供应商官方标注为「永久免费 / 定价 ¥0」的 chat 型号。
+///
+/// 与 [kSiliconFlowFreeChatModels] 分开维护：硅基的免费是「定价 0」，
+/// 智谱的 Flash 系也是官方模型总览明确标注的免费文本模型。
+/// 这里只收录**长期免费**、不依赖新用户额度/每日次数的型号——
+/// 限时活动（如 Xing4.1-Preview）和「注册赠额」一律不进，避免误导。
+const Map<String, Set<String>> kFreeModelsByPreset = {
+  'siliconflow': kSiliconFlowFreeChatModels,
+  'glm': {
+    'glm-4.7-flash',
+    'glm-4-flash-250414',
+  },
+};
 
-/// 下拉框展示文字：硅基流动免费型号追加「（免费）」。
+/// 这个预设 + 型号组合是否应该在下拉里标「免费」。
+///
+/// 魔搭 ModelScope 的免费是「每日调用次数」而非 ¥0 定价，语义不同，
+/// 因此不在下拉里标「免费」二字，改由该预设的 note 说明额度规则。
+bool isFreePresetModel(String presetId, String model) {
+  final set = kFreeModelsByPreset[presetId];
+  return set != null && set.contains(model.trim());
+}
+
+/// 下拉框展示文字：官方标「免费」的型号追加「（免费）」。
 String presetModelLabel(String presetId, String model) =>
     isFreePresetModel(presetId, model) ? '$model（免费）' : model;
 
@@ -515,10 +572,15 @@ const Map<String, (double, double, int)> kModelReference = {
   'deepseek-ai/DeepSeek-V3': (1.78, 7.1, 202412),
   'deepseek-ai/DeepSeek-R1': (3.55, 15.5, 202501),
   'deepseek-ai/DeepSeek-R1-0528-Qwen3-8B': (0.0, 0.0, 202505), // 硅基官方免费（2026-12-14）
-  'deepseek-flash': (0.92, 1.99, 202604),
-  'deepseek-chat': (1.78, 7.1, 202412),
+  'deepseek-ai/DeepSeek-V4.1-Flash': (1.07, 4.26, 202609),
+  'deepseek-ai/DeepSeek-V4.1-Flash-1017': (1.07, 4.26, 202610),
+  'deepseek-flash': (1.07, 4.26, 202609), // V4.1-Flash-1017，峰时翻倍
+  'deepseek-v4-pro': (4.69, 14.06, 202608), // V4-Pro-0813 谷时 $0.66/$1.98
+  'deepseek-chat': (1.78, 7.1, 202412), // 官方 2026-07 停用，保留仅为旧价参考
   'deepseek-reasoner': (3.55, 15.5, 202501),
-  // ---- Qwen（硅基 / 百炼） ----
+  // ---- Qwen（硅基 / 百炼 / 魔搭） ----
+  'Qwen/Qwen4-35B-A3B': (0.0, 0.0, 202612), // 魔搭额度内免费（按每日次数，非 ¥0 定价）
+  'Qwen/Qwen3.8-Flash-Next': (0.0, 0.0, 202607), // 魔搭额度内免费
   'Qwen/Qwen3.8-2.4T-A95B': (14.2, 42.6, 202608),
   'Qwen/Qwen3.6-35B-A3B': (1.7, 12.8, 202606),
   'Qwen/Qwen3.6-27B': (2.13, 22.7, 202604),
@@ -538,6 +600,10 @@ const Map<String, (double, double, int)> kModelReference = {
   'Qwen/Qwen2.5-14B-Instruct': (0.57, 0.57, 202409),
   'Qwen/Qwen2.5-7B-Instruct': (0.0, 0.0, 202409), // 硅基官方免费（2026-12-14）
   'qwen3-max': (2.4, 9.6, 202509),
+  // 3.8 系按百炼上一代同档位估的参考价（flash 对齐 plus 档、max 对齐 3-max 档），
+  // 官方调价后以控制台报价为准；这里只负责「别让下拉空着价」。
+  'qwen3.8-flash': (0.8, 2.0, 202608),
+  'qwen3.8-max': (2.4, 9.6, 202608),
   'qwen-plus': (0.8, 2.0, 202406),
   'qwen-turbo': (0.3, 0.6, 202406),
   // ---- GLM（智谱） ----
@@ -549,12 +615,24 @@ const Map<String, (double, double, int)> kModelReference = {
   'glm-5.3': (9.9, 31.2, 202608),
   'THUDM/GLM-Z1-9B-0414': (0.0, 0.0, 202504), // 硅基官方免费（2026-12-14）
   'THUDM/GLM-4-9B-0414': (0.0, 0.0, 202504), // 硅基官方免费（2026-12-14）
+  'glm-4.7-flash': (0.0, 0.0, 202511), // 智谱官方免费（模型总览标注）
   'glm-4.6': (4.3, 17.6, 202510),
   'glm-4.5': (2.9, 11.4, 202507),
-  'glm-4-flash': (0.0, 0.0, 202408),
+  'glm-4-flash': (0.0, 0.0, 202408), // 短名已下线，调用路由到 4.7-flash
+  'glm-4-flash-250414': (0.0, 0.0, 202504), // 智谱官方免费
   'glm-4-air': (0.7, 0.7, 202408),
   'glm-4-plus': (3.5, 3.5, 202408),
   // ---- Kimi / MiniMax / 其它 ----
+  // 魔搭在额度内不计费，但这里填的是「官方牌价」——价格表是全局按 model id
+  // 索引的，同名模型可能同时出现在硅基/官方预设下，一律写 0 会让别家预设
+  // 白蹭「免费」标签（Qwen3.8-27B 就是这么被误伤的，已删）。魔搭的免费
+  // 由预设 note 说明，不靠价格表表达。
+  'moonshotai/Kimi-K3.1-Pro': (19.2, 95.9, 202609),
+  'ZhipuAI/GLM-5.2': (9.2, 29.0, 202606),
+  'meituan-longcat/LongCat-Flash-Lite': (0.0, 0.0, 202602), // 魔搭额度内免费
+  'kimi-k3.1-pro': (19.2, 95.9, 202609), // 与魔搭同型号牌价对齐，官方调价后以官网为准
+  'kimi-k2.7-code': (6.1, 27.0, 202606), // 与硅基同型号牌价对齐
+  'kimi-k2.6': (5.5, 24.1, 202604), // 与硅基同型号牌价对齐
   'moonshotai/Kimi-K3': (19.2, 95.9, 202607),
   'moonshotai/Kimi-K2.7-Code': (6.1, 27.0, 202606),
   'moonshotai/Kimi-K2.6': (5.5, 24.1, 202604),
@@ -573,7 +651,11 @@ const Map<String, (double, double, int)> kModelReference = {
   'tencent/Hynyuan-A13B-Instruct': (1.0, 4.05, 202506),
   'inclusionAI/Ling-flash-2.0': (1.0, 4.05, 202510),
   'meituan-longcat/LongCat-2.0': (5.3, 20.9, 202606),
-  // ---- OpenAI 官方 ----
+  // ---- OpenAI 官方（2026-11 起 GPT-6.2 系，$×7.1） ----
+  'gpt-6.2-sol': (14.2, 71.0, 202611),
+  'gpt-6.2-astra': (56.8, 284.0, 202611),
+  'gpt-6.1-terra': (7.1, 35.5, 202610),
+  'gpt-6-luna': (0.71, 3.55, 202609),
   'gpt-4o': (18.0, 71.0, 202405),
   'gpt-4o-mini': (1.1, 4.2, 202407),
   'gpt-4.1': (14.2, 56.8, 202504),
