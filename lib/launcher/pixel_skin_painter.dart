@@ -157,44 +157,102 @@ void _snap(String name, PixelBuffer b) {
 /// - **旧路径**（默认）：沿用单色平涂，保证历史配方像素输出完全不变。
 ///
 /// 两条路径共用 UV 布局与零件逻辑，只换「怎么填一块面」这一个环节。
+/// 主体明暗配额：把一部分角色整体推到深色档，另一部分推到亮色档。
+///
+/// 依据是分段亮度统计（真人 203 张 / 我们 248 张）——缺口不在过渡，在两端：
+///
+/// | 区域 | 极黑 <0.10 | | 极亮 >0.90 | |
+/// |---|---|---|---|---|
+/// | | 真人 | 我们 | 真人 | 我们 |
+/// | 外层躯干 | 45.3% | 12.5% | 8.9% | 0.6% |
+/// | 外层四肢 | 53.2% | 3.4% | 6.5% | 0.5% |
+/// | 腿 | 23.6% | 7.2% | 10.1% | 0.5% |
+///
+/// 而单图跨度 p95−p5 只差 12（真人 180 / 我们 168），说明**不是层次不够，
+/// 是主体色本身不够极端**：真人大量角色穿黑裤深外套，我们全身集中在中灰。
+/// 这一条在配色层解决，绘制层（色阶/渐变/描边/缝线）碰不到它——前五条
+/// 绘制层尝试全部零收益，原因就在这里。
+///
+/// 只给副本挂一个 [SkinRecipe.toneK]，由 `SkinRecipe.color` 在取色出口统一
+/// 乘。**不改 palette 里的 hex**：第一版改了 palette，结果只压到走 palette
+/// 的部件，直接写 hex 的躯干底色没变，3D 里出现「黑手套配亮躯干」。
+SkinRecipe _toneRecipe(SkinRecipe r) {
+  if (r.name == kDefaultSkinName) return r;
+  // 独立盐：与 #innerDetail / #cover 不相关，三类配额才不会绑在同一批角色上。
+  var hash = 0x811C9DC5;
+  for (final cu in '${r.name}#tone'.codeUnits) {
+    hash ^= cu;
+    hash = (hash * 0x01000193) & 0x7FFFFFFF;
+  }
+  final h = hash % 100;
+  final double k;
+  if (h < 28) {
+    k = 0.33;
+  } else if (h < 44) {
+    k = 1.65;
+  } else {
+    return r;
+  }
+  return SkinRecipe(
+    name: r.name,
+    palette: r.palette,
+    head: r.head,
+    body: r.body,
+    arms: r.arms,
+    legs: r.legs,
+    outer: r.outer,
+    cape: r.cape,
+    shading: r.shading,
+    noise: r.noise,
+    colorLimit: r.colorLimit,
+    toneK: k,
+  );
+}
+
 Future<Uint8List> paintPixelSkin(SkinRecipe r,
     {double bakeStrength = kSkinBakeStrength,
     double bakeAo = kSkinBakeAo,
     int bakeMinFaceWidth = kSkinBakeMinFaceWidth,
     int limbRampCap = kSkinLimbRampCap,
     String outerDrop = ''}) async {
+  // 主体明暗配额：一份被推深/推亮的配色副本，后续所有部件都读它。
+  // 只换配色，不动造型与结构，所以和露肤/细节配额互不干扰。
+  final t = _toneRecipe(r);
   final b = PixelBuffer();
-  final base = r.color(r.head.base) ?? const ui.Color(0xFFC8CCD4);
-  final dark = r.color('dark') ?? const ui.Color(0xFF969CA6);
-  final light = r.color('light') ?? const ui.Color(0xFFE4E7EC);
-  final trim = r.color('trim') ?? const ui.Color(0xFF141418);
+  final base = t.color(t.head.base) ?? const ui.Color(0xFFC8CCD4);
+  final dark = t.color('dark') ?? const ui.Color(0xFF969CA6);
+  final light = t.color('light') ?? const ui.Color(0xFFE4E7EC);
+  final trim = t.color('trim') ?? const ui.Color(0xFF141418);
 
   // 头 / 躯干 / 四肢必须有各自的底色：head.base 通常是肤色，body.base 才是衣服色。
   // 曾经把 head.base 当全图兜底色传给四个绘制函数，导致配方里的 body/arms/legs
   // .base 完全失效——角色无论穿什么都是肤色底，看起来像没穿衣服。
   // 旧配方没写这三个字段时仍回落到 head.base，像素输出与旧版一致。
-  final bodyBase = r.color(r.body.base) ?? base;
-  final armsBase = r.color(r.arms.base) ?? base;
-  final legsBase = r.color(r.legs.base) ?? base;
+  final bodyBase = t.color(t.body.base) ?? base;
+  final armsBase = t.color(t.arms.base) ?? base;
+  final legsBase = t.color(t.legs.base) ?? base;
 
-  final rampMode = r.shading == 'ramp';
+  final rampMode = t.shading == 'ramp';
 
-  _drawHead(b, r, base, dark, light, trim);
+  // 头部底色用**原配方**的肤色：明暗配额只管衣服，不把人脸一起压深/提亮。
+  final skinBase = r.color(r.head.base) ?? base;
+
+  _drawHead(b, t, skinBase, dark, light, trim);
   _snap('01_head', b);
-  _drawBody(b, r, bodyBase, dark, light);
+  _drawBody(b, t, bodyBase, dark, light);
   _snap('02_body', b);
-  _drawArms(b, r, armsBase, dark, light);
+  _drawArms(b, t, armsBase, dark, light);
   _snap('03_arms', b);
-  _drawLegs(b, r, legsBase, dark, light);
+  _drawLegs(b, t, legsBase, dark, light);
   _snap('04_legs', b);
-  _drawOuter(b, r, limbRampCap: limbRampCap, outerDrop: outerDrop);
+  _drawOuter(b, t, limbRampCap: limbRampCap, outerDrop: outerDrop);
   _snap('05_outer', b);
 
   // 色阶模式下，在零件都画完之后统一加一层细节（噪声 + 材质交界描边）。
   // 放在最后是因为它要读回已画好的像素：纹样、徽记、眼睛这些细节
   // 不该被噪声打散，也不该被描边盖住。
   if (rampMode) {
-    _finishRampDetail(b, r,
+    _finishRampDetail(b, t,
         bakeStrength: bakeStrength,
         bakeAo: bakeAo,
         bakeMinFaceWidth: bakeMinFaceWidth);
@@ -2695,8 +2753,15 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   // 肤色取 head.base（头部底色基本就是这张图的肤色），并把上下两段各压
   // 一档明度，避免露出一整块死平的面。
   if (bareLimbs) {
-    final skinTone = r.color(r.head.base);
-    if (skinTone != null) {
+    // 用 rawColor：露出来的是皮肤，不该跟着衣服一起被压深/提亮，否则深色档
+    // 角色的手臂会变成深褐色、亮色档的会变成惨白。
+    final skinRaw = r.rawColor(r.head.base);
+    if (skinRaw != null) {
+      // 肤色封顶：配方里有相当比例的角色肤色接近纯白（机器人/幽灵/白化设定），
+      // 直接露出来在 3D 里读成「穿了条白裤子」，比不露还怪。压到 0.86 为止。
+      final skinTone = _lumOf(skinRaw) > 0.86
+          ? PixelBuffer.darken(skinRaw, 0.86)
+          : skinRaw;
       final skinDark = PixelBuffer.darken(skinTone, 0.88);
       for (final key in const ['rightArm', 'leftArm', 'rightLeg', 'leftLeg']) {
         final g = _baseFaces(key);
@@ -4047,7 +4112,7 @@ void _drawFaceDetails(PixelBuffer b, SkinRecipe r, ui.Color light,
   // 脸上的「标记色」（伤疤/胡须）必须与脸色拉开明度：它们原先直接取 accent /
   // accent2，遇到亮黄、亮紫时会变成一条横贯全脸的彩色贴纸（实测紫色横条、
   // 金色横条各出现一次），比不画还糟。
-  final faceLum = _lumOf(r.color(r.head.base) ?? light);
+  final faceLum = _lumOf(r.rawColor(r.head.base) ?? light);
 
   // 眉毛：压在眼睛上沿，各 2px，中间留出鼻梁。
   //
@@ -5117,3 +5182,5 @@ void _drawLegs(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
     b.fill(24, 48, 4, 4, dark);
   }
 }
+
+

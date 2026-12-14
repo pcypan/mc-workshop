@@ -31,8 +31,18 @@ const Map<String, String> kDefaultPalette = {
 };
 
 /// 解析 #RRGGBB / #AARRGGBB / 颜色名 → Color；失败回退 [fallback]。
-Color parseRecipeColor(Object? value, {Color fallback = const Color(0xFF808080)}) {
-  if (value is! String) return fallback;
+/// 按系数缩放颜色的亮度：每个 RGB 通道乘 [k]，色相与 alpha 不变。
+///
+/// 与「朝白混合（lighten）」的区别：乘法不会把深色料洗成灰（这正是帽顶、
+/// 皮革早期踩过的坑），所以主体明暗配额统一走这一条。
+Color scaleRecipeColor(Color c, double k) {
+  final s = c.toARGB32();
+  int ch(int shift) => (((s >> shift) & 0xFF) * k).clamp(0, 255).round();
+  return Color.fromARGB(
+      (s >> 24) & 0xFF, ch(16), ch(8), ch(0));
+}
+
+Color parseRecipeColor(Object? value, {Color fallback = const Color(0xFF808080)}) {  if (value is! String) return fallback;
   var s = value.trim();
   if (s.isEmpty) return fallback;
   if (!s.startsWith('#')) {
@@ -823,6 +833,7 @@ class SkinRecipe {
     this.shading = 'flat',
     this.noise = 0.0,
     this.colorLimit = 0,
+    this.toneK = 1.0,
   });
 
   final String name;
@@ -881,12 +892,30 @@ class SkinRecipe {
   /// 0 表示不做限制（历史行为，与旧版像素完全一致）。
   final int colorLimit;
 
+  /// 主体明暗配额系数（渲染期参数，不参与 JSON 序列化）。
+  ///
+  /// 1.0 = 原色；<1 整体压深；>1 整体提亮。**只在取色出口生效**，不改造型、
+  /// 不改配色分区，所以图案/徽记/接缝全都不受影响。
+  ///
+  /// 为什么挂在 [color] 而不是改写 palette：实测大量配方把颜色**直接写成
+  /// hex**（`body.base: "#C8CCD4"`）而不走 palette 键，只改 palette 会出现
+  /// 「袖口压深了、躯干还是亮」的黑手套。挂在取色口才能保证所有部件同步。
+  final double toneK;
+
   /// 取色名对应的 Color；'none' 或未知返回 null（表示不画该零件）。
   Color? color(String name) {
     if (name == 'none' || name.isEmpty) return null;
     final hex = palette[name];
-    if (hex == null) return parseRecipeColor(name);
-    return parseRecipeColor(hex);
+    final c = parseRecipeColor(hex ?? name);
+    if (toneK == 1.0) return c;
+    return scaleRecipeColor(c, toneK);
+  }
+
+  /// 忽略 [toneK] 的取色。肤色、眼睛这类「不该跟着衣服走」的部件用它。
+  Color? rawColor(String name) {
+    if (name == 'none' || name.isEmpty) return null;
+    final hex = palette[name];
+    return parseRecipeColor(hex ?? name);
   }
 
   factory SkinRecipe.fromJson(Map<String, dynamic> json) {
