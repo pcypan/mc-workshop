@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:mc_localizer_flutter/core/chat_completion.dart';
 import 'package:mc_localizer_flutter/core/image_api.dart';
 import 'package:mc_localizer_flutter/core/prompt_expander.dart';
 import 'package:test/test.dart';
@@ -553,7 +554,7 @@ void main() {
       expect(kPromptExpandSystem, isNot(contains('eighteen slots')));
     });
 
-    test('智谱地址请求体带 thinking.type=disabled，非智谱不带', () async {
+    test('关闭思考参数按供应商发送：智谱/硅基带 thinking，OpenAI 非推理型号不带', () async {
       final captured = <Map<String, dynamic>>[];
       final client = MockClient((req) async {
         captured.add(jsonDecode(req.body) as Map<String, dynamic>);
@@ -574,9 +575,60 @@ void main() {
         ),
         '孙悟空',
       );
+      await expander.expand(
+        PromptExpandConfig.fromImageApi(
+          cfgFor('openai', 'https://api.openai.com/v1'),
+          modelOverride: 'gpt-4o-mini',
+        ),
+        '孙悟空',
+      );
       expect(captured[0]['thinking'], {'type': 'disabled'});
       expect(captured[0]['max_tokens'], 2048);
-      expect(captured[1].containsKey('thinking'), isFalse);
+      expect(captured[1]['thinking'], {'type': 'disabled'});
+      expect(captured[2].containsKey('thinking'), isFalse);
+      expect(captured[2].containsKey('reasoning_effort'), isFalse);
+    });
+
+    test('思考参数被接口 400 拒绝时自动去掉重试并成功', () async {
+      resetThinkingParamRejectionCache();
+      addTearDown(resetThinkingParamRejectionCache);
+      final bodies = <Map<String, dynamic>>[];
+      final client = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        bodies.add(body);
+        if (body.containsKey('thinking')) {
+          return http.Response(
+            jsonEncode({
+              'error': {'message': 'Unknown parameter: thinking'},
+            }),
+            400,
+            headers: {'Content-Type': 'application/json'},
+          );
+        }
+        return chatResp('Sun Wukong, golden fur.');
+      });
+      final expander = PromptExpander(client: client);
+      final out = await expander.expand(
+        PromptExpandConfig.fromImageApi(
+          cfgFor('custom', 'https://strict.example/v1'),
+          modelOverride: 'strict-model',
+        ),
+        '孙悟空',
+      );
+      expect(out, contains('Sun Wukong'));
+      expect(bodies.length, 2);
+      expect(bodies[0]['thinking'], {'type': 'disabled'});
+      expect(bodies[1].containsKey('thinking'), isFalse);
+      // 第二次请求走缓存，直接不带 thinking，只发一次。
+      await expander.expand(
+        PromptExpandConfig.fromImageApi(
+          cfgFor('custom', 'https://strict.example/v1'),
+          modelOverride: 'strict-model',
+        ),
+        '孙悟空',
+      );
+      expect(bodies.length, 3);
+      expect(bodies[2].containsKey('thinking'), isFalse);
     });
 
     test('智谱 glm-5 系列始终思考，改发 reasoning_effort=low 而不是 disabled', () async {

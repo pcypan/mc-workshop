@@ -742,17 +742,16 @@ class PromptExpander {
     final thinkingParams = thinkingParamsFor(cfg.baseUrl, model: cfg.model);
     late ChatChoiceView view;
     for (var attempt = 0; ; attempt++) {
-      final body = jsonEncode({
-        'model': cfg.model,
-        'messages': messages,
-        'temperature': temperature,
-        'max_tokens': maxTokens,
-        ...thinkingParams,
-      });
-      final resp = await postChatCompletion(
+      final resp = await postChatCompletionWithThinking(
         baseUrl: cfg.baseUrl,
         apiKey: cfg.apiKey,
-        body: body,
+        payload: {
+          'model': cfg.model,
+          'messages': messages,
+          'temperature': temperature,
+          'max_tokens': maxTokens,
+        },
+        thinkingParams: thinkingParams,
         timeout: timeout,
         client: _client,
       );

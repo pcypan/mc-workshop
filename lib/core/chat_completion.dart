@@ -46,27 +46,133 @@ Future<http.Response> postChatCompletion({
 String decodeChatBody(http.Response resp) =>
     utf8.decode(resp.bodyBytes, allowMalformed: true);
 
-/// 智谱（BigModel / z.ai）系的思考相关请求字段。
+/// 各供应商/模型的思考相关请求字段（尽量关闭或压到最低档）。
 ///
-/// 只有智谱认这些字段；别家可能把未知字段当错误拒掉，所以按 baseUrl 的
-/// host 判断，识别不到就返回空 Map（调用处用 `...?` 直接展开）。
-///
-/// - 普通模型（如 glm-4.7-flash / glm-4-flash）：发 `thinking.type=disabled`
-///   关闭思维链，省掉思考 token 与延迟。
-/// - GLM-5.3 / 5.4 等「始终思考」模型：不支持 disabled（传了会 HTTP 400 /
-///   code 1210「该模型始终思考，不支持关闭思考」），改发 `reasoning_effort:
-///   low` 把思考压到最低档；默认 max 档会把 max_tokens 整个吃光导致 content
-///   为空（实测 2048 token 全是 reasoning）。
+/// 思考模型默认开启思维链，会把 max_tokens 耗在 reasoning 上（智谱实测会
+/// 直接返回空 content）并成倍增加延迟与花费。这里按供应商与模型家族给出
+/// 对应的关闭写法：
+/// - 智谱 BigModel / z.ai：普通模型发 `thinking.type=disabled`；GLM-5.3+ 属
+///   「始终思考」模型，传 disabled 会 HTTP 400 / code 1210，改发
+///   `reasoning_effort: low`（默认 max 档会把 2048 token 全吃光）。
+/// - DeepSeek 官方：默认开启思考，`thinking.type=disabled` 关闭。
+/// - 硅基流动：实测全清单模型都接受 `thinking.type=disabled`（支持关闭的
+///   生效，强制思考的忽略，不会 400）。
+/// - Kimi / Moonshot：K3 系列始终思考且传 disabled 会被 400，改发
+///   `reasoning_effort: low`；K2.6 用 `thinking.type=disabled`；K2.7-Code
+///   始终思考且不支持 reasoning_effort，moonshot-v1 非思考，二者不传。
+/// - 通义千问（百炼 DashScope）：`enable_thinking: false`。
+/// - 魔搭 ModelScope：Qwen 系 `enable_thinking: false`；Kimi K3 / GLM-5.3+
+///   用 `reasoning_effort: low`；其余尝试 `thinking.type=disabled`。
+/// - OpenAI：GPT-5/6 与 o 系列推理模型用 `reasoning_effort: low`；GPT-4 等
+///   非推理型号不传（传了会 400）。
+/// - 其它自定义接口：统一尝试 `thinking.type=disabled`；若服务端拒绝，由
+///   [postChatCompletionWithThinking] 自动去掉参数重发并缓存结果。
 Map<String, dynamic> thinkingParamsFor(String baseUrl, {String model = ''}) {
   final b = baseUrl.toLowerCase();
-  if (!(b.contains('bigmodel.cn') || b.contains('z.ai'))) return const {};
   final m = model.trim().toLowerCase();
-  if (RegExp(r'^glm-(?:5\.[3-9]|[6-9](?:\.|$))').hasMatch(m)) {
-    return const {'reasoning_effort': 'low'};
-  }
-  return const {
+  // 去掉 `zai-org/`、`Qwen/` 之类的提供方前缀，按裸模型名判断。
+  final slash = m.lastIndexOf('/');
+  final bare = slash >= 0 ? m.substring(slash + 1) : m;
+  const disabled = {
     'thinking': {'type': 'disabled'},
   };
+  const lowEffort = {'reasoning_effort': 'low'};
+  final alwaysThinkingGlm = RegExp(r'^glm-(?:5\.[3-9]|[6-9](?:\.|$))');
+  final alwaysThinkingKimi = RegExp(r'^kimi-k(?:3|[4-9])');
+
+  // 智谱 BigModel / z.ai
+  if (b.contains('bigmodel.cn') || b.contains('z.ai')) {
+    return alwaysThinkingGlm.hasMatch(bare) ? lowEffort : disabled;
+  }
+  // DeepSeek 官方
+  if (b.contains('deepseek.com')) return disabled;
+  // 硅基流动
+  if (b.contains('siliconflow.cn')) return disabled;
+  // Kimi / Moonshot
+  if (b.contains('moonshot.cn') ||
+      b.contains('moonshot.ai') ||
+      b.contains('kimi.com') ||
+      bare.startsWith('kimi-')) {
+    if (alwaysThinkingKimi.hasMatch(bare)) return lowEffort;
+    if (RegExp(r'^kimi-k2\.6').hasMatch(bare)) return disabled;
+    return const {};
+  }
+  // 通义千问（百炼）
+  if (b.contains('dashscope')) {
+    return bare.startsWith('qwen') ? const {'enable_thinking': false} : const {};
+  }
+  // 魔搭 ModelScope
+  if (b.contains('modelscope')) {
+    if (bare.startsWith('qwen')) return const {'enable_thinking': false};
+    if (alwaysThinkingKimi.hasMatch(bare)) return lowEffort;
+    if (alwaysThinkingGlm.hasMatch(bare)) return lowEffort;
+    return disabled;
+  }
+  // OpenAI：仅推理型号可调 reasoning_effort
+  if (b.contains('openai.com')) {
+    if (RegExp(r'^(?:gpt-[5-9]|o[1-9])').hasMatch(bare)) return lowEffort;
+    return const {};
+  }
+  // 自定义 / 未知网关：先尝试关闭思考，被拒绝时自动降级
+  return disabled;
+}
+
+/// 记录已被服务端拒绝思考参数的 `host|model`，后续请求直接不带，避免反复 400。
+final Set<String> _thinkingParamRejected = <String>{};
+
+/// 测试用：清空思考参数拒绝缓存，避免用例之间相互影响。
+void resetThinkingParamRejectionCache() => _thinkingParamRejected.clear();
+
+/// 发一次 chat/completions 请求，自动带上思考参数；若接口或模型不接受这些
+/// 字段（HTTP 400/422 且错误文本提到 thinking / reasoning_effort），自动去掉
+/// 参数重发一次，并缓存该 `host|model`，之后的请求不再重复试探。
+Future<http.Response> postChatCompletionWithThinking({
+  required String baseUrl,
+  required String apiKey,
+  required Map<String, dynamic> payload,
+  required Map<String, dynamic> thinkingParams,
+  required Duration timeout,
+  http.Client? client,
+}) async {
+  final model = payload['model'] is String ? payload['model'] as String : '';
+  final cacheKey = _thinkingCacheKey(baseUrl, model);
+  final params = _thinkingParamRejected.contains(cacheKey)
+      ? const <String, dynamic>{}
+      : thinkingParams;
+  var resp = await postChatCompletion(
+    baseUrl: baseUrl,
+    apiKey: apiKey,
+    body: jsonEncode({...payload, ...params}),
+    timeout: timeout,
+    client: client,
+  );
+  if (params.isNotEmpty &&
+      (resp.statusCode < 200 || resp.statusCode >= 300) &&
+      _isThinkingParamRejected(resp)) {
+    _thinkingParamRejected.add(cacheKey);
+    resp = await postChatCompletion(
+      baseUrl: baseUrl,
+      apiKey: apiKey,
+      body: jsonEncode(payload),
+      timeout: timeout,
+      client: client,
+    );
+  }
+  return resp;
+}
+
+String _thinkingCacheKey(String baseUrl, String model) {
+  final uri = Uri.tryParse(baseUrl.trim());
+  final host = (uri != null && uri.host.isNotEmpty)
+      ? uri.host.toLowerCase()
+      : baseUrl.trim().toLowerCase();
+  return '$host|${model.trim().toLowerCase()}';
+}
+
+bool _isThinkingParamRejected(http.Response resp) {
+  if (resp.statusCode != 400 && resp.statusCode != 422) return false;
+  final detail = decodeChatBody(resp).toLowerCase();
+  return detail.contains('thinking') || detail.contains('reasoning_effort');
 }
 
 /// 从 `/chat/completions` 响应里抽取 `choices[0]` 的关键字段。

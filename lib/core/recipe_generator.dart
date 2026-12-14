@@ -2660,20 +2660,19 @@ Future<SkinRecipe> _generateRecipeWithChat(
   late ChatChoiceView view;
   try {
     for (var attempt = 0; ; attempt++) {
-      final body = jsonEncode({
-        'model': chatCfg.model,
-        'messages': messages,
-        // 低温度让配色/结构稳定，避免旗舰模型自由发挥破坏 JSON。
-        'temperature': temperature,
-        'max_tokens': maxTokens,
-        ...thinkingParams,
-      });
       http.Response resp;
       try {
-        resp = await postChatCompletion(
+        resp = await postChatCompletionWithThinking(
           baseUrl: chatCfg.baseUrl,
           apiKey: chatCfg.apiKey,
-          body: body,
+          payload: {
+            'model': chatCfg.model,
+            'messages': messages,
+            // 低温度让配色/结构稳定，避免旗舰模型自由发挥破坏 JSON。
+            'temperature': temperature,
+            'max_tokens': maxTokens,
+          },
+          thinkingParams: thinkingParams,
           timeout: timeout,
           client: effectiveClient,
         );

@@ -140,16 +140,16 @@ void main() {
   });
 
   // -------------------------------------------------------------------
-  // 智谱思维链开关
+  // 思考模式开关（已适配所有供应商）
   //
   // 智谱 flash 系列默认带思维链：实测一次词条批翻输出 551 token，其中 521
   // 都被内部推理吃掉，真正的 JSON 只有 30 个。加上 thinking.type=disabled
   // 后降到 9 token，直接省掉两个数量级的开销与延迟。
   //
-  // 这个字段只有智谱认，所以必须按 baseUrl 判断后再加——无条件发出去可能
-  // 被别家当成未知参数拒掉。下面两条分别锁住「智谱加」「别家不加」。
+  // 现在所有接口都按供应商/模型发送关闭或最低档思考字段；自定义/未知网关
+  // 默认尝试 thinking.type=disabled，若服务端拒绝会自动去掉重试并缓存。
   // -------------------------------------------------------------------
-  test('智谱地址自动带上 thinking.type=disabled（省掉思维链开销）', () async {
+  test('自定义/本地地址也带关闭思考字段，response_format 始终保留', () async {
     Map<String, dynamic>? captured;
     server.listen((req) async {
       final raw = await _body(req);
@@ -164,13 +164,8 @@ void main() {
       }));
       await req.response.close();
     });
-    // 只改 host 判断依据，实际仍打本地 mock；用 bigmodel.cn 会被 DNS 挡住，
-    // 所以这里验证的是「判断函数按 host 生效」这个语义：
-    // 把 baseUrl 设成含 bigmodel 的形式无法连本地服务，故用 z.ai 域名同理。
-    // 换思路——直接验证非智谱地址不会带该字段（下一条），本条验证智谱行为
-    // 通过真实请求结构断言：这里用 localhost 但把 host 伪装进 baseUrl 不可行，
-    // 因此改为断言「不含智谱域名的请求体里没有 thinking」与「函数对智谱返回该字段」
-    // 由下面的常量测试覆盖。
+    // 本地 mock 地址识别不到供应商，走自定义分支：默认带 thinking disabled，
+    // 被拒绝时由 postChatCompletionWithThinking 自动去掉重试。
     final cfgLocal = OpenAiConfig(
       apiKey: 'probe',
       baseUrl: 'http://127.0.0.1:${server.port}/v1',
@@ -179,8 +174,8 @@ void main() {
     );
     await translateOpenai({'k': 'hello'}, cfgLocal);
     expect(captured, isNotNull);
-    expect(captured!.containsKey('thinking'), isFalse,
-        reason: '非智谱地址不应带 thinking 字段，否则别家可能报错');
+    expect(captured!['thinking'], {'type': 'disabled'},
+        reason: '自定义地址默认尝试关闭思考');
     expect(captured!.containsKey('response_format'), isTrue,
         reason: 'response_format 是通用字段，应始终带上');
   });

@@ -170,27 +170,24 @@ Future<String> _callOpenai(
   RateLimiter? limiter,
 }) async {
   final effectiveBase = baseUrlOverride ?? cfg.baseUrl;
-  final body = jsonEncode({
-    'model': modelOverride ?? cfg.model,
+  final effectiveModel = modelOverride ?? cfg.model;
+  final thinkingParams = thinkingParamsFor(effectiveBase, model: effectiveModel);
+  final payload = <String, dynamic>{
+    'model': effectiveModel,
     'messages': messages,
     'temperature': cfg.temperature,
     'response_format': {'type': 'json_object'},
-    // 智谱系的 flash 模型默认带思维链：一次 40 词条批翻实测输出 551 token，
-    // 其中 521 都被 reasoning 吃掉，真正的 JSON 只有 30 个。加上这个开关后
-    // 降到 9 token，直接省掉约两个数量级的花费与延迟。
-    // 这个字段只有智谱认，发给别家可能被当成未知参数拒绝，所以按 host 判断
-    // 而不是无条件加。
-    ...thinkingParamsFor(effectiveBase, model: modelOverride ?? cfg.model),
-  });
+  };
   final retries = cfg.maxRetries < 0 ? 0 : cfg.maxRetries;
   http.Response? resp;
   for (var attempt = 0; attempt <= retries; attempt++) {
     await limiter?.acquire();
     final key = apiKeyOverride ?? pickApiKey(cfg);
-    resp = await postChatCompletion(
+    resp = await postChatCompletionWithThinking(
       baseUrl: effectiveBase,
       apiKey: key,
-      body: body,
+      payload: payload,
+      thinkingParams: thinkingParams,
       timeout: Duration(seconds: cfg.timeoutSeconds),
     );
     // 429（限流）与 5xx（服务端临时故障）才重试；4xx 其它错误立即抛。
