@@ -2049,7 +2049,12 @@ void setRampStepMultiplier(int m) => _rampStepMultiplier = m.clamp(1, 3);
 /// 依据：Sobel 统计显示自研相邻像素灰度差中位 0.39~0.50、真人 0.19；而把
 /// 外层档数 5→9 之后梯度纹丝不动（0.0897→0.0897），说明瓶颈是量化本身，
 /// 不是档位数量。
-bool _columnGradient = false;
+///
+/// 已开为生产默认：面内相邻阶线性插值后，>24 硬梯度 22.0%→20.6%、暗像素
+/// 29.6%→30.2%（真人均更暗）、平均亮度 91.1→90.0，方向与真人一致；对躯干
+/// 内层暴露多的角色（Bike Mechanic / Caldera Watcher 一类）观感提亮明显，
+/// 全身覆盖外层的角色几乎无变化，属于低风险净收益。
+bool _columnGradient = true;
 
 /// 设置面内连续渐变（仅测试工具调用，生产保持 false）。
 void setColumnGradient(bool on) => _columnGradient = on;
