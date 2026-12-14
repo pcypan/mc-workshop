@@ -423,6 +423,7 @@ void main() {
     test('不写面部字段时只落紧凑脸三件套（眉/鼻影/嘴）', () async {
       final r = parseRecipeResponse('''
       {
+        "name": "demo",
         "palette": {"base":"#C8CCD4","dark":"#969CA6","light":"#E4E7EC",
                     "accent":"#C4182C","eye":"#F5D547","glow":"#3EC6FF",
                     "trim":"#141418"},

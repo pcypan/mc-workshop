@@ -3367,11 +3367,18 @@ void _drawHead(
   //
   // 必须放在所有五官之后：它是「重画」不是「补丁」，先清空 y10–14 再按新
   // 布局落笔，所以不会被前面的眼型/嘴型/胡须盖回一半。
-  // 全量而非配额：紧凑脸没有牺牲项（眉毛/眼型/嘴型的字段仍参与取色），
-  // 半量会造成「同一批皮肤里有的像人有的不像」，反而更割裂。
-  // 面具类（visor / none）没有眼白和嘴的位置，跳过。
+  // 配额 50% 而不是全量：紧凑脸是「整套重画」，画在眼型/眉型之后，
+  // 全量会把 8 档眼型、7 档眉型、10 档嘴型在正面压成同一套站位——
+  // 从「千人一面」转成「千人一脸」，是同一个毛病的另一种表现形式。
+  // 一半紧凑脸（结构像真人）、一半保留各自的眼型（脸型有区分），两套并存。
+  // 面具类（visor / none）没有眼白和嘴的位置，全部跳过。
+  var faceCHash = 0x811C9DC5;
+  for (final cu in '${r.name}#faceC'.codeUnits) {
+    faceCHash ^= cu;
+    faceCHash = (faceCHash * 0x01000193) & 0x7FFFFFFF;
+  }
   final visorFace = r.head.eyeStyle == 'none' || r.head.eyeStyle == 'visor';
-  if (!visorFace) {
+  if (!visorFace && faceCHash % 100 < 50) {
     // 脸颊实际落地色：ramp 模式下脸区是 headRamp 的一阶，而不是配方里的 base。
     // 拿配方 base 去清空/派生五官，会在脸中间留下一块比周围亮一档的方框。
     final faceColor = rampMode ? headRamp.forLight(FaceLight.front) : base;
