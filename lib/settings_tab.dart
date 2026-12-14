@@ -25,6 +25,12 @@ import '../core/prompt_expander.dart'
         strengthOfExpandModel;
 import '../core/glossary.dart';
 import '../core/help_entries.dart' show HelpCategory, kHelpEntries;
+import '../core/image_api.dart'
+    show
+        T2iModelOption,
+        imagePresetById,
+        kImageApiPresets,
+        kT2iModelOptions;
 import '../core/modpack_resources.dart'
     show
         cfApiKeyPool,
@@ -189,6 +195,17 @@ class _SettingsTabState extends State<SettingsTab> {
   late final TextEditingController _expandModelCtl;
   bool _customExpandModel = false;
 
+  /// 皮肤图像模型：可选的第二个模型槽。
+  ///
+  /// 配方模型（LLM / 多模态）只读文字，认不出中文 IP 的配色 —— 钢铁侠被写成
+  /// 棕色、初音被写成灰绿都是实测。配上一个 image / 多模态模型后，可以先让它
+  /// 画一张角色立绘，再从图里采主色回填给配方模型当硬约束。
+  /// [_imgProvider] 为空串 = 不使用（回到纯文字配方链路）。
+  late final TextEditingController _imgModelCtl;
+  late final TextEditingController _imgKeyCtl;
+  late String _imgProvider;
+  bool _customImgModel = false;
+
   /// 模型下拉里代表「自定义」的哨兵值。用不可能与真实模型重名的字符串。
   static const String _kCustomModel = '__custom__';
 
@@ -239,6 +256,25 @@ class _SettingsTabState extends State<SettingsTab> {
     final expandOpts = expandModelOptionsForUi(expandProviderForPreset(_apiPreset));
     final expandIds = expandOpts.map((o) => o.model).toList();
     _customExpandModel = savedExpand.isNotEmpty && !expandIds.contains(savedExpand);
+
+    // 皮肤图像模型（可选第二槽）：没配过就是「不使用」，保持老行为不变。
+    final cfgForImage = widget.cfg;
+    final savedImgProvider = cfgForImage.imageApiProvider.trim();
+    final imgPreset = imagePresetById(savedImgProvider);
+    _imgProvider = imgPreset == null ? '' : savedImgProvider;
+    final savedImgModel = cfgForImage.imageApiT2iModel.trim();
+    _imgModelCtl = TextEditingController(
+      text: savedImgModel.isNotEmpty
+          ? savedImgModel
+          : (imgPreset?.t2iModel ?? ''),
+    );
+    // Key 留空 = 复用翻译接口的 Key（imageUsesSharedKey），不强制用户再填一遍。
+    _imgKeyCtl = TextEditingController(text: cfgForImage.imageApiKey.trim());
+    final imgIds = (kT2iModelOptions[_imgProvider] ?? const <T2iModelOption>[])
+        .map((o) => o.model)
+        .toList();
+    _customImgModel =
+        savedImgModel.isNotEmpty && !imgIds.contains(savedImgModel);
 
     _tempCtl = TextEditingController(text: e.temperature.toString());
     _workersCtl = TextEditingController(text: e.maxWorkers.toString());
@@ -377,6 +413,8 @@ class _SettingsTabState extends State<SettingsTab> {
       _baseCtl,
       _modelCtl,
       _expandModelCtl,
+      _imgModelCtl,
+      _imgKeyCtl,
       _tempCtl,
       _workersCtl,
       _timeoutCtl,
@@ -747,6 +785,15 @@ class _SettingsTabState extends State<SettingsTab> {
         : _modelCtl.text.trim();
     // 皮肤生成模型独立存储；留空表示跟随 provider 的强模型兜底（兼容老配置）。
     widget.cfg.imageApiExpandModel = _expandModelCtl.text.trim();
+    // 皮肤图像模型（可选第二槽）：provider 为空 = 不使用，此时把模型/地址清空，
+    // 让链路退回纯文字配方，而不是留着一份半配的残留把人误导成「配过了」。
+    final imgPreset = imagePresetById(_imgProvider);
+    widget.cfg.imageApiProvider = imgPreset == null ? '' : _imgProvider;
+    widget.cfg.imageApiBaseUrl = imgPreset?.baseUrl ?? '';
+    widget.cfg.imageApiT2iModel =
+        imgPreset == null ? '' : _imgModelCtl.text.trim();
+    widget.cfg.imageApiI2iModel = imgPreset?.i2iModel ?? '';
+    widget.cfg.imageApiKey = _imgKeyCtl.text.trim();
     final temp = double.tryParse(_tempCtl.text.trim());
     if (temp != null || !strictNumbers) e.temperature = temp ?? 0.3;
     final workers = int.tryParse(_workersCtl.text.trim());
@@ -1046,6 +1093,139 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
+  /// 皮肤图像模型（可选）：第二个模型槽，image / 多模态。
+  ///
+  /// 与上面那个配方模型是两件事：配方模型读文字、出 JSON 配方；图像模型看
+  /// 画面、提供配色事实。两个都配了才是「双模型」；只配配方模型就是原来的
+  /// 纯文字链路，行为完全不变。
+  Widget _buildImageModelPicker(McColors c) {
+    final preset = imagePresetById(_imgProvider);
+    final opts = _imgProvider.isEmpty
+        ? const <T2iModelOption>[]
+        : (kT2iModelOptions[_imgProvider] ?? const <T2iModelOption>[]);
+    final ids = opts.map((o) => o.model).toList();
+    final cur = _imgModelCtl.text.trim();
+    final effective = cur.isEmpty ? (preset?.t2iModel ?? '') : cur;
+    final selected = _customImgModel
+        ? _kCustomModel
+        : (ids.contains(effective) ? effective : (ids.isEmpty ? _kCustomModel : effective));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<String>(
+          key: const Key('settings_image_model_provider'),
+          isExpanded: true,
+          initialValue: _imgProvider,
+          decoration: const InputDecoration(
+            labelText: '皮肤图像模型（image / 多模态，可选）',
+            border: OutlineInputBorder(),
+          ),
+          items: [
+            const DropdownMenuItem(
+              value: '',
+              child: Text('不使用（纯文字配方）'),
+            ),
+            for (final p in kImageApiPresets)
+              DropdownMenuItem(value: p.id, child: Text(p.label)),
+          ],
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() {
+              _imgProvider = v;
+              _customImgModel = false;
+              _imgModelCtl.text = imagePresetById(v)?.t2iModel ?? '';
+            });
+            _schedulePersist();
+          },
+        ),
+        if (preset != null) ...[
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            key: const Key('settings_image_model_choice'),
+            isExpanded: true,
+            initialValue: selected,
+            decoration: const InputDecoration(
+              labelText: '图像模型',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              const DropdownMenuItem(
+                value: _kCustomModel,
+                child: Text('自定义（手填）'),
+              ),
+              for (final o in opts)
+                DropdownMenuItem(
+                  value: o.model,
+                  child: Text(o.label),
+                ),
+            ],
+            onChanged: (v) {
+              if (v == null) return;
+              setState(() {
+                if (v == _kCustomModel) {
+                  _customImgModel = true;
+                } else {
+                  _customImgModel = false;
+                  _imgModelCtl.text = v;
+                }
+              });
+              _schedulePersist();
+            },
+          ),
+          if (_customImgModel) ...[
+            const SizedBox(height: 8),
+            TextField(
+              key: const Key('settings_image_model_custom'),
+              controller: _imgModelCtl,
+              onChanged: (_) => _schedulePersist(),
+              decoration: const InputDecoration(
+                labelText: '图像模型名称',
+                hintText: '兼容 images 接口的模型 id',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('settings_image_model_key'),
+            controller: _imgKeyCtl,
+            onChanged: (_) => _schedulePersist(),
+            obscureText: true,
+            decoration: const InputDecoration(
+              labelText: '图像接口密钥',
+              hintText: '留空则复用上面翻译接口的 Key',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(Icons.image_outlined, size: 14, color: c.muted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '开启后会先用它画一张角色立绘，从图里采主色，再把配色作为硬约束交给'
+                  '配方模型（治「钢铁侠画成棕色」这类错色）。出图或取色失败会自动跳过，'
+                  '不影响生成。每次生成会多一次图像调用（按张计费）。',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
+              ),
+            ],
+          ),
+          if (opts.any((o) => o.note.isNotEmpty)) ...[
+            const SizedBox(height: 4),
+            Text(
+              opts.firstWhere((o) => o.model == effective, orElse: () => opts.first).note,
+              style: TextStyle(fontSize: 10.5, color: c.muted),
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
   /// 皮肤生成模型选择：与汉化模型分开。
   ///
   /// 汉化追求省钱用小模型没问题，但皮肤扩写要认中文 IP、锁配色，
@@ -1076,7 +1256,7 @@ class _SettingsTabState extends State<SettingsTab> {
           isExpanded: true,
           initialValue: safeSelected,
           decoration: const InputDecoration(
-            labelText: '皮肤生成模型（扩写角色描述）',
+            labelText: '皮肤配方模型（LLM / 多模态）',
             border: OutlineInputBorder(),
           ),
           items: [
@@ -2823,6 +3003,8 @@ class _SettingsTabState extends State<SettingsTab> {
           _buildModelPicker(),
           const SizedBox(height: 8),
           _buildExpandModelPicker(McColors.of(context)),
+          const SizedBox(height: 12),
+          _buildImageModelPicker(McColors.of(context)),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             key: const Key('settings_target_language'),

@@ -22,6 +22,8 @@ import '../core/api_presets.dart';
 import '../core/diagnostics/skin_gen_diagnostics.dart';
 import '../core/prompt_expander.dart';
 import '../core/recipe_generator.dart';
+import '../core/image_api.dart' show ImageApiConfig;
+import '../core/skin_image_channel.dart';
 import '../core/skin_batch.dart';
 import '../core/skin_recipe.dart';
 import '../core/skin_prompt.dart';
@@ -457,6 +459,35 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         expandMs = watch.elapsedMilliseconds;
       }
       _lastPrompt = sourceText;
+
+      // —— 可选第二槽：图像模型先出立绘、采主色，再把配色作为硬约束拼进文本 ——
+      //
+      // 为什么不让它直接出 64×64 贴图：文生图出来的是透视立绘，不是 UV 布局，
+      // 直接当皮肤会全身错位。它能稳妥贡献的是「这个角色到底是什么颜色」。
+      // 没配、报错、取色为空 —— 一律跳过，配方照常生成，不改主流程成败。
+      final imgCfg = ImageApiConfig(
+        provider: widget.cfg.imageApiProvider,
+        baseUrl: widget.cfg.imageApiBaseUrl,
+        t2iModel: widget.cfg.imageApiT2iModel,
+        i2iModel: widget.cfg.imageApiI2iModel,
+        apiKey: widget.cfg.effectiveImageApiKey,
+      );
+      if (imgCfg.configured && imgCfg.t2iModel.trim().isNotEmpty) {
+        _advanceProgress(0.18, '图像模型正在绘制角色立绘并采样配色…');
+        try {
+          final palette = await samplePaletteFromImageModel(imgCfg, sourceText);
+          if (palette != null && !palette.isEmpty) {
+            sourceText = '$sourceText\n\n${palette.toPromptClause()}';
+            _lastPrompt = sourceText;
+            widget.onLog('图像模型已锁定配色：${palette.swatches.join(' ')}');
+          } else {
+            widget.onWarn('图像模型没采到可用的配色，已跳过这一步（配方照常生成）。');
+          }
+        } catch (e) {
+          // samplePaletteFromImageModel 自己已经吞掉常见异常，这里兜最后一道。
+          widget.onWarn('图像模型通道失败，已跳过：$e');
+        }
+      }
       final batch = await generateSkinBatch(
         engine,
         sourceText,
