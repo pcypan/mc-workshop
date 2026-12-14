@@ -1608,8 +1608,11 @@ void _fillGarment(
   // 量化体系下要的是「结构边界」而不是「平滑过渡」，手绘皮肤也是这么画的。
   double bandOffset(int row, int h) {
     if (h < 5) return 0;
-    if (row == 0) return 0.07;
-    if (row == 1) return 0.035;
+    // 躯干顶行是领口，不是肩沿：真人皮肤在领口一律压到接近黑（脖子
+    // 与衣服的交界），提亮会读成"白领子"。四肢顶行才是肩沿受光。
+    final isBody = part == 'body';
+    if (row == 0) return isBody ? -0.12 : 0.07;
+    if (row == 1) return isBody ? -0.03 : 0.035;
     final waist = (h * 0.58).round().clamp(2, h - 3);
     if (row == waist) return -0.07;
     if (row >= h - 2) return -0.12;
@@ -1791,7 +1794,8 @@ void _fillGarment(
   // 「一件衣服罩在身上」。
   // ---------------------------------------------------------------
   if (trimOutline) {
-    final edge = PixelBuffer.darken(color, 0.55);
+    // 0.55 偏「深灰」，真人皮肤的层间界线更接近纯黑（压到 0.35~0.45）。
+    final edge = PixelBuffer.darken(color, 0.45);
     _outlineOuterFace(b, f.frontX, f.sideY, f.w, effH, edge);
     _outlineOuterFace(b, f.backX, f.sideY, f.w, effH, edge);
   }
