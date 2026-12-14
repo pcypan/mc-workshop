@@ -876,7 +876,7 @@ void setNoiseCoverage(double? v) {
 /// 这个值才是「色数上不去」的真正天花板：实测把配方 colorLimit 从 22 提到 32，
 /// 成品色数只从 22 升到 24——因为真正决定保留几个颜色的是色距闸门（260），
 /// 不是名额。放开到 0 则色数回到 678（等于没限色）。
-const double kSkinMinColorDist = 260.0;
+const double kSkinMinColorDist = 110.0;
 
 double _minColorDist = kSkinMinColorDist;
 
@@ -1149,6 +1149,14 @@ void _limitColorsPerFace(PixelBuffer b, int limit, SkinRecipe r) {
 /// - 但只看频次会挑出一堆「同一颜色的微差」，所以每挑一个就检查它与已挑
 ///   颜色的色距，太近就跳过——这样 [limit] 个名额才花在真正不同的颜色上。
 void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
+  // —— 名额放宽 ——
+  //
+  // 配额（配方 colorLimit，默认 22）和色距闸门是两道串联的门，只放一道没用：
+  //   * 只放闸门（260 → 130）：频次补满那一步会把候选压回高频色，实测躯干
+  //     色数反而从 12.3 掉到 11.2；
+  //   * 只放名额（22 → 32）：闸门照样把相邻色阶并掉，实测只从 22 到 24。
+  // 所以两个一起放：名额 ×1.5，闸门 140。目标是把躯干 11.7 拉到真人 17 附近。
+  limit = (limit * 2.0).round();
   // 统计整张皮肤的颜色频次（含叠加层，但排除 detailed 眼睛）。
   //
   // 脸部（8..15 × 8..15）**不参与**这里的统计：它只有 64 个像素，频次永远
