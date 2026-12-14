@@ -4626,6 +4626,16 @@ void _drawBodyDetail(PixelBuffer b, SkinRecipe r, ui.Color base) {
   }
 }
 
+/// 内层细节的选择器：FNV-1a，同名必得同结果。
+int _detailHash(String name) {
+  var h = 0x811C9DC5;
+  for (final cu in '$name#innerDetail'.codeUnits) {
+    h ^= cu;
+    h = (h * 0x01000193) & 0x7FFFFFFF;
+  }
+  return h;
+}
+
 void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Color light) {
   final chest = r.color(r.body.chest);
   final side = r.color(r.body.side) ?? base;
@@ -4639,6 +4649,14 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
 
   /// 取某面某列的基础明度：正面/背面用 front/back，侧面用 side。
   double faceLight(bool isBack) => isBack ? FaceLight.back : FaceLight.front;
+
+  // 内层躯干细节：外层敞开时（open / sleeve / outline，实测 169/248 条）
+  // 躯干正面中间是镂空的，露出来的内层才是视觉主体。此前所有明暗改造都在
+  // 外层，那 67% 角色的胸口其实一直是「一整块平色 + 图案」，没有结构。
+  // 这里按角色名哈希三选一，落开襟线 / 纽扣列 / 口袋，只给敞开造型加。
+  final gs = r.outer.garmentStyle == 'auto' ? 'panel' : r.outer.garmentStyle;
+  final innerDetail = gs == 'open' || gs == 'sleeve' || gs == 'outline';
+  final detailSel = innerDetail ? _detailHash(r.name) % 100 : -1;
 
   void face(int x, int y, bool mirror, bool drawEmblem) {
     if (rampMode) {
@@ -4717,6 +4735,49 @@ void _drawBody(PixelBuffer b, SkinRecipe r, ui.Color base, ui.Color dark, ui.Col
         b.fill(x, y, 8, 2, chest);
         b.fill(x, y, 1, 2, side);
         b.fill(x + 7, y, 1, 2, side);
+      }
+    }
+    // 内层细节落在图案/胸板之上、徽记之下：徽记是胸口的最高层（计时器），
+    // 扣子被它压住是正常的。
+    if (detailSel >= 0) {
+      final cx = x + (mirror ? 4 : 3);
+
+      void shade(int px, int py, double keep) {
+        final c = b.get(px, py);
+        if (c == null) return;
+        b.set(px, py, PixelBuffer.darken(c, keep));
+      }
+
+      if (detailSel < 40) {
+        // 开襟：中缝一列压暗到底，读作「两片衣襟」。
+        for (var row = 2; row < 11; row++) {
+          shade(cx, y + row, 0.74);
+        }
+      } else if (detailSel < 70) {
+        // 纽扣：中缝轻压，每两行一颗扣子。
+        //
+        // 扣子要能「看见」就得跟底色反着来：浅料上扣子深、深料上扣子亮。
+        // 一律压暗的话，黑外套上那颗扣子是黑压黑，等于没画（实测 8 个抽样
+        // 里深色角色完全读不出）。
+        for (var row = 2; row < 11; row++) {
+          shade(cx, y + row, 0.86);
+        }
+        for (var row = 3; row < 11; row += 2) {
+          final c = b.get(cx, y + row);
+          if (c == null) continue;
+          final argb = c.toARGB32();
+          final lum = (0.299 * ((argb >> 16) & 0xFF) +
+                  0.587 * ((argb >> 8) & 0xFF) +
+                  0.114 * (argb & 0xFF)) /
+              255.0;
+          b.set(cx, y + row,
+              lum < 0.28 ? PixelBuffer.scale(c, 1.85) : PixelBuffer.darken(c, 0.45));
+        }
+      } else {
+        // 口袋：第 7 行两侧各两像素。
+        for (final col in const [1, 2, 5, 6]) {
+          shade(x + col, y + 7, 0.70);
+        }
       }
     }
     // 胸口中央装饰（计时器）：2×2 + 上方 1px 亮色。
