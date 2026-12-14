@@ -2645,7 +2645,7 @@ Future<SkinRecipe> _generateRecipeWithChat(
   // 为空；若仍被 max_tokens 截断（finish_reason=length）自动翻倍预算重试一次。
   const baseMaxTokens = 2400;
   var maxTokens = baseMaxTokens;
-  final thinkingOff = thinkingOffFor(chatCfg.baseUrl);
+  final thinkingParams = thinkingParamsFor(chatCfg.baseUrl, model: chatCfg.model);
   final messages = <Map<String, dynamic>>[
     {'role': 'system', 'content': systemPrompt},
     {
@@ -2666,7 +2666,7 @@ Future<SkinRecipe> _generateRecipeWithChat(
         // 低温度让配色/结构稳定，避免旗舰模型自由发挥破坏 JSON。
         'temperature': temperature,
         'max_tokens': maxTokens,
-        ...?thinkingOff,
+        ...thinkingParams,
       });
       http.Response resp;
       try {

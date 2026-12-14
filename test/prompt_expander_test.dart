@@ -535,7 +535,7 @@ void main() {
               'finish_reason': finish,
               'message': {
                 'content': content,
-                if (reasoning != null) 'reasoning_content': reasoning,
+                'reasoning_content': ?reasoning,
               },
             }
           ]
@@ -563,18 +563,45 @@ void main() {
       await expander.expand(
         PromptExpandConfig.fromImageApi(
           cfgFor('zhipu', 'https://open.bigmodel.cn/api/paas/v4'),
+          modelOverride: 'glm-4.7-flash',
         ),
         '孙悟空',
       );
       await expander.expand(
         PromptExpandConfig.fromImageApi(
           cfgFor('siliconflow', 'https://api.siliconflow.cn/v1'),
+          modelOverride: 'zai-org/GLM-5.3',
         ),
         '孙悟空',
       );
       expect(captured[0]['thinking'], {'type': 'disabled'});
       expect(captured[0]['max_tokens'], 2048);
       expect(captured[1].containsKey('thinking'), isFalse);
+    });
+
+    test('智谱 glm-5 系列始终思考，改发 reasoning_effort=low 而不是 disabled', () async {
+      // 实测 glm-5.3 / glm-5.3-flash 传 disabled 会 HTTP 400 / code 1210：
+      // 「该模型始终思考，不支持关闭思考」。官方文档要求改发 reasoning_effort
+      // 低档；实测 low 把「只回复 OK」的思考 token 从 75 压到 10。
+      final captured = <Map<String, dynamic>>[];
+      final client = MockClient((req) async {
+        captured.add(jsonDecode(req.body) as Map<String, dynamic>);
+        return chatResp('Sun Wukong, golden fur.');
+      });
+      final expander = PromptExpander(client: client);
+      for (final model in ['glm-5.3', 'glm-5.3-flash']) {
+        await expander.expand(
+          PromptExpandConfig.fromImageApi(
+            cfgFor('zhipu', 'https://open.bigmodel.cn/api/paas/v4'),
+            modelOverride: model,
+          ),
+          '孙悟空',
+        );
+      }
+      for (final body in captured) {
+        expect(body.containsKey('thinking'), isFalse);
+        expect(body['reasoning_effort'], 'low');
+      }
     });
 
     test('finish_reason=length 时翻倍 max_tokens 重试一次并成功', () async {

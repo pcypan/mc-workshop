@@ -739,7 +739,7 @@ class PromptExpander {
             '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}',
       },
     ];
-    final thinkingOff = thinkingOffFor(cfg.baseUrl);
+    final thinkingParams = thinkingParamsFor(cfg.baseUrl, model: cfg.model);
     late ChatChoiceView view;
     for (var attempt = 0; ; attempt++) {
       final body = jsonEncode({
@@ -747,7 +747,7 @@ class PromptExpander {
         'messages': messages,
         'temperature': temperature,
         'max_tokens': maxTokens,
-        ...?thinkingOff,
+        ...thinkingParams,
       });
       final resp = await postChatCompletion(
         baseUrl: cfg.baseUrl,

@@ -1315,7 +1315,7 @@ void main() {
             'finish_reason': finish,
             'message': {
               'content': content,
-              if (reasoning != null) 'reasoning_content': reasoning,
+              'reasoning_content': ?reasoning,
             },
           }
         ],
@@ -1338,6 +1338,24 @@ void main() {
       );
       expect(bodies.single['thinking'], {'type': 'disabled'});
       expect(bodies.single['max_tokens'], 2400);
+    });
+
+    test('智谱 glm-5.3 系列改发 reasoning_effort=low', () async {
+      final bodies = <Map<String, dynamic>>[];
+      final client = _MockClient((req) async {
+        bodies.add(
+          jsonDecode((req as http.Request).body) as Map<String, dynamic>,
+        );
+        return jsonResponse(respBody(jsonEncode(recipeJson)));
+      });
+      await generateRecipe(
+        cfgFor('zhipu'),
+        '测试',
+        model: 'glm-5.3-flash',
+        client: client,
+      );
+      expect(bodies.single.containsKey('thinking'), isFalse);
+      expect(bodies.single['reasoning_effort'], 'low');
     });
 
     test('finish_reason=length 时翻倍 max_tokens 重试一次并成功', () async {

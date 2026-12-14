@@ -46,19 +46,27 @@ Future<http.Response> postChatCompletion({
 String decodeChatBody(http.Response resp) =>
     utf8.decode(resp.bodyBytes, allowMalformed: true);
 
-/// 智谱（BigModel / z.ai）系的「关闭思维链」字段。
+/// 智谱（BigModel / z.ai）系的思考相关请求字段。
 ///
-/// 只有智谱认 `thinking.type = disabled`；别家可能把未知字段当错误拒掉，
-/// 所以按 baseUrl 的 host 判断，识别不到就返回 null（不插入）。
-/// 返回 null 而不是空 Map，是为了让调用处能用 `...?` 直接展开。
-Map<String, dynamic>? thinkingOffFor(String baseUrl) {
+/// 只有智谱认这些字段；别家可能把未知字段当错误拒掉，所以按 baseUrl 的
+/// host 判断，识别不到就返回空 Map（调用处用 `...?` 直接展开）。
+///
+/// - 普通模型（如 glm-4.7-flash / glm-4-flash）：发 `thinking.type=disabled`
+///   关闭思维链，省掉思考 token 与延迟。
+/// - GLM-5.3 / 5.4 等「始终思考」模型：不支持 disabled（传了会 HTTP 400 /
+///   code 1210「该模型始终思考，不支持关闭思考」），改发 `reasoning_effort:
+///   low` 把思考压到最低档；默认 max 档会把 max_tokens 整个吃光导致 content
+///   为空（实测 2048 token 全是 reasoning）。
+Map<String, dynamic> thinkingParamsFor(String baseUrl, {String model = ''}) {
   final b = baseUrl.toLowerCase();
-  if (b.contains('bigmodel.cn') || b.contains('z.ai')) {
-    return const {
-      'thinking': {'type': 'disabled'},
-    };
+  if (!(b.contains('bigmodel.cn') || b.contains('z.ai'))) return const {};
+  final m = model.trim().toLowerCase();
+  if (RegExp(r'^glm-(?:5\.[3-9]|[6-9](?:\.|$))').hasMatch(m)) {
+    return const {'reasoning_effort': 'low'};
   }
-  return null;
+  return const {
+    'thinking': {'type': 'disabled'},
+  };
 }
 
 /// 从 `/chat/completions` 响应里抽取 `choices[0]` 的关键字段。

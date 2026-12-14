@@ -180,7 +180,7 @@ Future<String> _callOpenai(
     // 降到 9 token，直接省掉约两个数量级的花费与延迟。
     // 这个字段只有智谱认，发给别家可能被当成未知参数拒绝，所以按 host 判断
     // 而不是无条件加。
-    ...?thinkingOffFor(effectiveBase),
+    ...thinkingParamsFor(effectiveBase, model: modelOverride ?? cfg.model),
   });
   final retries = cfg.maxRetries < 0 ? 0 : cfg.maxRetries;
   http.Response? resp;
