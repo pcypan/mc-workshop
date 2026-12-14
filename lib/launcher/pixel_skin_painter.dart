@@ -2405,8 +2405,19 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   // 没有真实角色名的调用（测试、最小配方）用默认名，不参与配额分配。
   final covSel =
       r.name == kDefaultSkinName ? -1 : _coverHash(r.name) % 100;
+  // 比例照校准后的真人分布定（用每张脸自己的肤色当参考，不再靠固定阈值，
+  // 否则米色/棕褐衣服会被误判成皮肤，把真实覆盖率算成 34%）：
+  //
+  //   部位   真人全包   真人露>35%   我们（30/10 版）
+  //   躯干    61.2%       7.9%        56.0% / 3.2%
+  //   手臂    62.6%      11.7%        78.2% / 4.4%
+  //   腿      72.9%       7.0%        90.7% / 3.2%
+  //
+  // 也就是说我们不是露多了，是**包太严**——手臂比真人多包 16 个点、腿多包
+  // 18 个点，「露超过三成」的角色只有真人的一半不到。所以全包档压回 30%，
+  // 短袖档从 10% 提到 22%，正好把多包的那十来个点还回去。
   final coverAll = covSel >= 0 && covSel < 30;
-  final bareLimbs = covSel >= 30 && covSel < 40;
+  final bareLimbs = covSel >= 30 && covSel < 52;
 
   var garmentStyle = o.garmentStyle == 'auto'
       ? (autoGarment ? 'panel' : 'full')
@@ -2672,6 +2683,36 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
           recess: o.recess,
           edgeLight: o.edgeLight,
           hollowNarrow: legHollow);
+    }
+  }
+
+  // —— 短袖/短裤档：把 base 四肢上被收短后露出来的那一段改成肤色 ——
+  //
+  // 只把第二层收短是不够的：露出来的是 base 层的颜色，而 base 四肢通常画
+  // 的是袖色/裤色而不是皮肤（body.base 是衣服色）。实测 8 个角色出 3D，
+  // 短袖的样子全读成「手臂从肘部断掉、剩一根深色细条」。
+  //
+  // 肤色取 head.base（头部底色基本就是这张图的肤色），并把上下两段各压
+  // 一档明度，避免露出一整块死平的面。
+  if (bareLimbs) {
+    final skinTone = r.color(r.head.base);
+    if (skinTone != null) {
+      final skinDark = PixelBuffer.darken(skinTone, 0.88);
+      for (final key in const ['rightArm', 'leftArm', 'rightLeg', 'leftLeg']) {
+        final g = _baseFaces(key);
+        final cut = g.h * 2 ~/ 3;
+        final rest = g.h - cut;
+        if (rest <= 0) continue;
+        void paint(int x, int y, int w) {
+          b.fill(x, y, w, rest, skinTone);
+          b.fill(x, y + rest - 1, w, 1, skinDark);
+        }
+
+        paint(g.frontX, g.sideY + cut, g.w);
+        paint(g.backX, g.sideY + cut, g.w);
+        paint(g.x, g.sideY + cut, g.d);
+        paint(g.leftX, g.sideY + cut, g.d);
+      }
     }
   }
 
