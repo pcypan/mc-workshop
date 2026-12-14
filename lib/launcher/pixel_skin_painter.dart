@@ -1600,12 +1600,29 @@ void _fillGarment(
 
   // 每面画一层。facing 决定基础明度，gradient 只在够宽的面上开启，
   // 因为 4 像素宽的手臂面做渐变会碎成花斑。
+  //
+  // 纵向不再走线性 sculpt，改成「分区明暗」：肩部抬亮、腰线压一档、
+  // 下摆两行再压一档，其余行保持基础明度。依据是外层试过的两条路
+  // 都不行 —— 连续插值（forLight→atLight）把黑外套提成灰、暗像素
+  // 30.2%→28.6%（真人 42%）；sculpt 0.40→0.55 出横向暗带像贴胶带。
+  // 量化体系下要的是「结构边界」而不是「平滑过渡」，手绘皮肤也是这么画的。
+  double bandOffset(int row, int h) {
+    if (h < 5) return 0;
+    if (row == 0) return 0.07;
+    if (row == 1) return 0.035;
+    final waist = (h * 0.58).round().clamp(2, h - 3);
+    if (row == waist) return -0.07;
+    if (row >= h - 2) return -0.12;
+    return 0;
+  }
+
   void paintFace(int x, int y, int w, int h, double facing) {
     if (ramp) {
-      fillShaded(b, x, y, w, h, shade, facing,
-          gradient: w >= 6,
-          gradientAmount: 0.26,
-          sculpt: (0.40 * recess).clamp(0.0, 1.6));
+      for (var row = 0; row < h; row++) {
+        fillShaded(b, x, y + row, w, 1, shade,
+            facing + bandOffset(row, h) * recess,
+            gradient: w >= 6, gradientAmount: 0.26, sculpt: 0);
+      }
     } else {
       b.fill(x, y, w, h, shade.forLight(facing));
     }
@@ -1625,10 +1642,11 @@ void _fillGarment(
   // 4 像素宽的面直接铺满，靠色阶和接缝阴影做层次。
   void paintRingFace(int x, int y, int w, int h, double facing, int thickness) {
     if (ramp) {
-      fillShaded(b, x, y, w, h, shade, facing,
-          gradient: w >= 6,
-          gradientAmount: 0.26,
-          sculpt: (0.40 * recess).clamp(0.0, 1.6));
+      for (var row = 0; row < h; row++) {
+        fillShaded(b, x, y + row, w, 1, shade,
+            facing + bandOffset(row, h) * recess,
+            gradient: w >= 6, gradientAmount: 0.26, sculpt: 0);
+      }
     } else {
       b.fill(x, y, w, h, shade.forLight(facing));
     }
