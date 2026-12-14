@@ -183,9 +183,13 @@ void main() {
   });
 
   group('色阶工具', () {
-    test('ShadeRamp 5 阶由暗到亮单调递增', () {
+    test('ShadeRamp 9 阶由暗到亮单调递增', () {
+      // 5 → 9 阶：旧 5 阶（0.62/0.78/1.00/1.16/1.32）跨度太窄，最亮 1.32 在
+      // 明度 0.55 的主色上只到 0.69，出不了近白高光，躯干明度跨度只有 0.24，
+      // 而真人手绘中位数 0.64。现取 0.40..1.58 共 9 阶，跨度落在 0.75 上下，
+      // 与手绘同一档，同时步长压到 ~0.15 一档，段与段之间还能看出台阶。
       final ramp = ShadeRamp(const ui.Color(0xFF808080));
-      expect(ramp.length, 5);
+      expect(ramp.length, 9);
       var prev = -1.0;
       for (var i = 0; i < ramp.length; i++) {
         final v = ramp.step(i).toARGB32();

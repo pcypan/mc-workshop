@@ -1179,8 +1179,14 @@ void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
   //   * 只放闸门（260 → 130）：频次补满那一步会把候选压回高频色，实测躯干
   //     色数反而从 12.3 掉到 11.2；
   //   * 只放名额（22 → 32）：闸门照样把相邻色阶并掉，实测只从 22 到 24。
-  // 所以两个一起放：名额 ×1.5，闸门 140。目标是把躯干 11.7 拉到真人 17 附近。
-  limit = (limit * 2.0).round();
+  // 所以两个一起放：名额 ×2，闸门 260 → 110。目标是把躯干 11.7 拉到真人 17 附近。
+  //
+  // 只对 ramp 模式放宽。flat 是「刻意少色」的平涂档（shading != 'ramp'），
+  // 名额一起放会把它的色数从 10 抬到 34，等于把 flat 变成「没有色阶的 ramp」，
+  // 那两档就没有区别了（skin_shading_ramp_test 的 <20 断言就是守这条）。
+  if (r.shading == 'ramp') {
+    limit = (limit * 2.0).round();
+  }
   // 统计整张皮肤的颜色频次（含叠加层，但排除 detailed 眼睛）。
   //
   // 脸部（8..15 × 8..15）**不参与**这里的统计：它只有 64 个像素，频次永远
@@ -3492,8 +3498,13 @@ void _drawHead(
   // 缺这个梯度比任何碎度问题都更容易被一眼看出来。
   // 只走纵向：横向渐变会让中间一列跳到上一阶，形成鼻梁竖线（旧坑）。
   // 幅度压在 1 阶色阶的十分之一以内，不跨档，所以是「连续过渡」而不是「分层」。
-  {
-    final faceBase = rampMode ? headRamp.forLight(FaceLight.front) : base;
+  //
+  // **只在 ramp 模式加**：flat 是「旧配方外观冻结」的兼容档
+  // （skin_shading_ramp_test「缺省 shading 为 flat，旧配方外观不变」守这条）。
+  // 放在外面会让 flat 的脸跟着变一档，实测 hex(11,13) #E8BD93 → #EAC29B，
+  // 旧皮肤会静默变脸。
+  if (rampMode) {
+    final faceBase = headRamp.forLight(FaceLight.front);
     for (var i = 0; i < 8; i++) {
       final d = -0.055 + i * 0.026;
       final c = d >= 0
@@ -3505,7 +3516,8 @@ void _drawHead(
   // 脸区逐行底色。紧凑脸重画 y10–14 时必须用这个，而不是一个常量 base：
   // 否则清空出来的一行会和上下渐变对不上，在脸中间留一条亮带（旧坑）。
   ui.Color faceRow(int y) {
-    final fb = rampMode ? headRamp.forLight(FaceLight.front) : base;
+    if (!rampMode) return base;
+    final fb = headRamp.forLight(FaceLight.front);
     final i = (y - 8).clamp(0, 7);
     final d = -0.055 + i * 0.026;
     return d >= 0
@@ -3731,12 +3743,17 @@ void _drawHead(
     // 顶面发流必须排在 _drawHair 之后：发型会把整个顶面整块盖掉，画在前面
     // 等于白画（实测色数 5.7 → 5.8，就是这个原因）。
     //
+    // 只在 ramp 模式加。flat 是「刻意少色」的平涂档，加一层逐格斑块会把它的
+    // 整图色数从 10 顶到 34（skin_shading_ramp_test 的 flat <20 就是守这条）。
+    //
     // 基准色取「顶面现在已经画好的那一格」，不要重新用 ShadeRamp 算：算出来
     // 的 top 档比发型实际落笔的色亮一倍，实测头顶均值从 0.30 直接跳到 0.69
     // （真人 0.41），整颗头变成白头。
-    final topBase = b.get(11, 2) ?? hc;
-    _hairTopStrands(b, 8, 0, 8, 8, topBase,
-        seed: _coverHash('${r.name}#hairtop'));
+    if (rampMode) {
+      final topBase = b.get(11, 2) ?? hc;
+      _hairTopStrands(b, 8, 0, 8, 8, topBase,
+          seed: _coverHash('${r.name}#hairtop'));
+    }
     _snap('01f_hair', b);  }
 
   // 面罩也在最后：它必须盖住嘴/胡须/下颌，否则透出来就是「面罩有洞」。
