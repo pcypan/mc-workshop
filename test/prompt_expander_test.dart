@@ -521,4 +521,133 @@ void main() {
           reason: '截断后出现了半个单词：${out.trim().split(RegExp(r'\s+')).last}');
     });
   });
+
+  group('截断与思考模型防护', () {
+    http.Response chatResp(
+      String content, {
+      String finish = 'stop',
+      String? reasoning,
+    }) {
+      return http.Response.bytes(
+        utf8.encode(jsonEncode({
+          'choices': [
+            {
+              'finish_reason': finish,
+              'message': {
+                'content': content,
+                if (reasoning != null) 'reasoning_content': reasoning,
+              },
+            }
+          ]
+        })),
+        200,
+        // 故意不带 charset：真实 OpenAI 兼容接口常只回 application/json，
+        // 必须按 UTF-8 解码字节，否则中文会乱码。
+        headers: {'Content-Type': 'application/json'},
+      );
+    }
+
+    test('提示词槽位数量文案一致：twenty-two，不再写 eighteen', () {
+      expect(kPromptExpandSystem, contains('twenty-two fixed slots'));
+      expect(kPromptExpandSystem, contains('twenty-two slots EXACTLY ONCE'));
+      expect(kPromptExpandSystem, isNot(contains('eighteen slots')));
+    });
+
+    test('智谱地址请求体带 thinking.type=disabled，非智谱不带', () async {
+      final captured = <Map<String, dynamic>>[];
+      final client = MockClient((req) async {
+        captured.add(jsonDecode(req.body) as Map<String, dynamic>);
+        return chatResp('Sun Wukong, golden fur.');
+      });
+      final expander = PromptExpander(client: client);
+      await expander.expand(
+        PromptExpandConfig.fromImageApi(
+          cfgFor('zhipu', 'https://open.bigmodel.cn/api/paas/v4'),
+        ),
+        '孙悟空',
+      );
+      await expander.expand(
+        PromptExpandConfig.fromImageApi(
+          cfgFor('siliconflow', 'https://api.siliconflow.cn/v1'),
+        ),
+        '孙悟空',
+      );
+      expect(captured[0]['thinking'], {'type': 'disabled'});
+      expect(captured[0]['max_tokens'], 2048);
+      expect(captured[1].containsKey('thinking'), isFalse);
+    });
+
+    test('finish_reason=length 时翻倍 max_tokens 重试一次并成功', () async {
+      final sizes = <int>[];
+      final client = MockClient((req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        sizes.add(body['max_tokens'] as int);
+        if (sizes.length == 1) {
+          return chatResp('PART 1 ... tail cut', finish: 'length');
+        }
+        return chatResp('PART 1 complete.\nmotif = hero - ok');
+      });
+      final expander = PromptExpander(client: client);
+      final text = await expander.expand(
+        PromptExpandConfig.fromImageApi(
+          cfgFor('siliconflow', 'https://api.siliconflow.cn/v1'),
+        ),
+        '孙悟空',
+      );
+      expect(sizes, [2048, 4096]);
+      expect(text, contains('motif = hero'));
+    });
+
+    test('持续截断时抛出明确的截断异常而不是内容为空', () async {
+      final client = MockClient(
+        (req) async => chatResp('PART 1 only', finish: 'length'),
+      );
+      final expander = PromptExpander(client: client);
+      await expectLater(
+        expander.expand(
+          PromptExpandConfig.fromImageApi(
+            cfgFor('siliconflow', 'https://api.siliconflow.cn/v1'),
+          ),
+          '孙悟空',
+        ),
+        throwsA(predicate(
+          (e) => e is PromptExpandException && e.message.contains('截断'),
+        )),
+      );
+    });
+
+    test('只有 reasoning_content、content 为空时也会重试并成功', () async {
+      var calls = 0;
+      final client = MockClient((req) async {
+        calls++;
+        if (calls == 1) {
+          return chatResp('', finish: 'length', reasoning: 'thinking...');
+        }
+        return chatResp('PART 1 complete.');
+      });
+      final expander = PromptExpander(client: client);
+      final text = await expander.expand(
+        PromptExpandConfig.fromImageApi(
+          cfgFor('siliconflow', 'https://api.siliconflow.cn/v1'),
+        ),
+        '孙悟空',
+      );
+      expect(calls, 2);
+      expect(text, 'PART 1 complete.');
+    });
+
+    test('响应头不带 charset 时中文仍按 UTF-8 正确解码', () async {
+      final client = MockClient(
+        (req) async => chatResp('PART 1: 银色铠甲骑士'),
+      );
+      final expander = PromptExpander(client: client);
+      final text = await expander.expand(
+        PromptExpandConfig.fromImageApi(
+          cfgFor('openai', 'https://api.openai.com/v1'),
+        ),
+        '骑士',
+      );
+      expect(text, contains('银色铠甲骑士'));
+    });
+  });
 }

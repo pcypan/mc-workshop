@@ -2639,63 +2639,87 @@ Future<SkinRecipe> _generateRecipeWithChat(
   final systemPrompt = isWeakExpandModel(chatCfg.model)
       ? kRecipeGenSystemLite
       : kRecipeGenSystem;
-  final body = jsonEncode({
-    'model': chatCfg.model,
-    'messages': [
-      {'role': 'system', 'content': systemPrompt},
-      {
-        'role': 'user',
-        'content':
-            'Character to design as a Minecraft pixel skin: $t'
-            '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}',
-      },
-    ],
-    // 低温度让配色/结构稳定，避免旗舰模型自由发挥破坏 JSON。
-    'temperature': temperature,
-    'max_tokens': 1200,
-  });
+  // 2400：实测普通配方已用约 819 token，旧值 1200 余量仅约 380，字段更细
+  // 或模型啰嗦时 JSON 会被截断，parseRecipeResponse 只会报“不是合法 JSON”。
+  // 智谱默认带思维链，必须显式关闭，否则额度会被 reasoning 吃光导致 content
+  // 为空；若仍被 max_tokens 截断（finish_reason=length）自动翻倍预算重试一次。
+  const baseMaxTokens = 2400;
+  var maxTokens = baseMaxTokens;
+  final thinkingOff = thinkingOffFor(chatCfg.baseUrl);
+  final messages = <Map<String, dynamic>>[
+    {'role': 'system', 'content': systemPrompt},
+    {
+      'role': 'user',
+      'content':
+          'Character to design as a Minecraft pixel skin: $t'
+          '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}',
+    },
+  ];
   final ownsClient = client == null;
   final effectiveClient = client ?? newHttpClient();
-  http.Response resp;
+  late ChatChoiceView view;
   try {
-    resp = await postChatCompletion(
-      baseUrl: chatCfg.baseUrl,
-      apiKey: chatCfg.apiKey,
-      body: body,
-      timeout: timeout,
-      client: effectiveClient,
-    );
-  } on http.ClientException catch (e) {
-    throw RecipeGenException('配方接口网络错误：$e');
+    for (var attempt = 0; ; attempt++) {
+      final body = jsonEncode({
+        'model': chatCfg.model,
+        'messages': messages,
+        // 低温度让配色/结构稳定，避免旗舰模型自由发挥破坏 JSON。
+        'temperature': temperature,
+        'max_tokens': maxTokens,
+        ...?thinkingOff,
+      });
+      http.Response resp;
+      try {
+        resp = await postChatCompletion(
+          baseUrl: chatCfg.baseUrl,
+          apiKey: chatCfg.apiKey,
+          body: body,
+          timeout: timeout,
+          client: effectiveClient,
+        );
+      } on http.ClientException catch (e) {
+        throw RecipeGenException('配方接口网络错误：$e');
+      }
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw RecipeGenException(
+          '配方接口失败（${resp.statusCode}）：${chatCompletionError(resp)}',
+        );
+      }
+      // 按 UTF-8 解码字节（不依赖响应头的 charset），避免中文角色名乱码。
+      final bodyText = decodeChatBody(resp);
+      Map<String, dynamic> map;
+      try {
+        final decoded = jsonDecode(bodyText);
+        if (decoded is! Map<String, dynamic>) {
+          throw const RecipeGenException('配方接口响应不是 JSON 对象。');
+        }
+        map = decoded;
+      } on FormatException {
+        throw const RecipeGenException('配方接口响应不是合法 JSON。');
+      }
+      final choices = map['choices'];
+      if (choices is! List || choices.isEmpty) {
+        throw const RecipeGenException('配方接口未返回内容。');
+      }
+      view = parseChatChoice(map);
+      final needRetry = view.truncated ||
+          (view.content.trim().isEmpty && view.hasReasoning);
+      if (!needRetry) break;
+      if (attempt >= 1) {
+        throw RecipeGenException(
+          view.truncated
+              ? '配方接口输出被截断（max_tokens=$maxTokens 用尽，finish_reason=length）。'
+              : '配方接口返回内容为空（模型思考耗尽了 max_tokens=$maxTokens）。',
+        );
+      }
+      maxTokens = maxTokens * 2 > 8192 ? 8192 : maxTokens * 2;
+    }
   } finally {
     // 原先自己 new 出来的 client 从不关闭，长会话里会攒下一堆连接。
     if (ownsClient) effectiveClient.close();
   }
-  if (resp.statusCode < 200 || resp.statusCode >= 300) {
-    throw RecipeGenException(
-      '配方接口失败（${resp.statusCode}）：${chatCompletionError(resp)}',
-    );
-  }
-  // 按 UTF-8 解码字节（不依赖响应头的 charset），避免中文角色名乱码。
-  final bodyText = utf8.decode(resp.bodyBytes, allowMalformed: true);
-  Map<String, dynamic> map;
-  try {
-    final decoded = jsonDecode(bodyText);
-    if (decoded is! Map<String, dynamic>) {
-      throw const RecipeGenException('配方接口响应不是 JSON 对象。');
-    }
-    map = decoded;
-  } on FormatException {
-    throw const RecipeGenException('配方接口响应不是合法 JSON。');
-  }
-  final choices = map['choices'];
-  if (choices is! List || choices.isEmpty) {
-    throw const RecipeGenException('配方接口未返回内容。');
-  }
-  final first = choices.first;
-  final msg = first is Map ? first['message'] : null;
-  final content = msg is Map ? msg['content'] : null;
-  if (content is! String || content.trim().isEmpty) {
+  final content = view.content;
+  if (content.trim().isEmpty) {
     throw const RecipeGenException('配方接口返回内容为空。');
   }
   try {

@@ -603,7 +603,7 @@ const String kPromptExpandSystem =
     'defaulting to black.\n'
     'Rules:\n'
     '- Never invent an enum value. Use ONLY the values listed above.\n'
-    '- Emit each of the eighteen slots EXACTLY ONCE, in the listed order. '
+    '- Emit each of the twenty-two slots EXACTLY ONCE, in the listed order. '
     'Do not repeat a slot (a second "face =" line is wrong). Fill every slot '
     'with a single value — never a pipe-separated list such as "detailed|none".\n'
     '- The reason must agree with the value: "false - body is not near white" is '
@@ -723,52 +723,73 @@ class PromptExpander {
     if (t.isEmpty) {
       throw const PromptExpandException('扩写内容为空。');
     }
-    final body = jsonEncode({
-      'model': cfg.model,
-      'messages': [
-        {'role': 'system', 'content': systemPrompt ?? kPromptExpandSystem},
-        {
-          'role': 'user',
-          'content':
-              'Character: $t'
-              '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}',
-        },
-      ],
-      'temperature': temperature,
-      // 1400：Part 1 不再限字数，细节多的角色描述 + 十二槽实测可达 1100 token。
-      // 旧值 900 会在尾部决策槽处被模型侧截断，比本地截断更糟（拿不到任何报错）。
-      'max_tokens': 1400,
-    });
-    final resp = await postChatCompletion(
-      baseUrl: cfg.baseUrl,
-      apiKey: cfg.apiKey,
-      body: body,
-      timeout: timeout,
-      client: _client,
-    );
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw PromptExpandException(
-        '扩写接口失败（${resp.statusCode}）：${chatCompletionError(resp)}',
+    // 2048：Part 1 不再限字数，22 个决策槽实测约 650 token；旧值 1400 在
+    // 细节多的角色上余量偏小，尾部槽位会被模型侧静默截断。
+    // 智谱默认开启思维链，必须显式关闭，否则额度全被 reasoning 吃光、content
+    // 为空；若模型仍因 max_tokens 用尽被截断（finish_reason=length），自动翻倍
+    // 预算重试一次，并把截断原因明确报出来而不是伪装成“内容为空”。
+    const baseMaxTokens = 2048;
+    var maxTokens = baseMaxTokens;
+    final messages = <Map<String, dynamic>>[
+      {'role': 'system', 'content': systemPrompt ?? kPromptExpandSystem},
+      {
+        'role': 'user',
+        'content':
+            'Character: $t'
+            '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}',
+      },
+    ];
+    final thinkingOff = thinkingOffFor(cfg.baseUrl);
+    late ChatChoiceView view;
+    for (var attempt = 0; ; attempt++) {
+      final body = jsonEncode({
+        'model': cfg.model,
+        'messages': messages,
+        'temperature': temperature,
+        'max_tokens': maxTokens,
+        ...?thinkingOff,
+      });
+      final resp = await postChatCompletion(
+        baseUrl: cfg.baseUrl,
+        apiKey: cfg.apiKey,
+        body: body,
+        timeout: timeout,
+        client: _client,
       );
-    }
-    Map<String, dynamic> map;
-    try {
-      final decoded = jsonDecode(resp.body);
-      if (decoded is! Map<String, dynamic>) {
-        throw const PromptExpandException('扩写接口响应不是 JSON 对象。');
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw PromptExpandException(
+          '扩写接口失败（${resp.statusCode}）：${chatCompletionError(resp)}',
+        );
       }
-      map = decoded;
-    } on FormatException {
-      throw const PromptExpandException('扩写接口响应不是合法 JSON。');
+      Map<String, dynamic> map;
+      try {
+        final decoded = jsonDecode(decodeChatBody(resp));
+        if (decoded is! Map<String, dynamic>) {
+          throw const PromptExpandException('扩写接口响应不是 JSON 对象。');
+        }
+        map = decoded;
+      } on FormatException {
+        throw const PromptExpandException('扩写接口响应不是合法 JSON。');
+      }
+      final choices = map['choices'];
+      if (choices is! List || choices.isEmpty) {
+        throw const PromptExpandException('扩写接口未返回内容。');
+      }
+      view = parseChatChoice(map);
+      final needRetry = view.truncated ||
+          (view.content.trim().isEmpty && view.hasReasoning);
+      if (!needRetry) break;
+      if (attempt >= 1) {
+        throw PromptExpandException(
+          view.truncated
+              ? '扩写接口输出被截断（max_tokens=$maxTokens 用尽，finish_reason=length）。'
+              : '扩写接口返回内容为空（模型思考耗尽了 max_tokens=$maxTokens）。',
+        );
+      }
+      maxTokens = maxTokens * 2 > 8192 ? 8192 : maxTokens * 2;
     }
-    final choices = map['choices'];
-    if (choices is! List || choices.isEmpty) {
-      throw const PromptExpandException('扩写接口未返回内容。');
-    }
-    final first = choices.first;
-    final msg = first is Map ? first['message'] : null;
-    final content = msg is Map ? msg['content'] : null;
-    if (content is! String || content.trim().isEmpty) {
+    final content = view.content;
+    if (content.trim().isEmpty) {
       throw const PromptExpandException('扩写接口返回内容为空。');
     }
     var text = content.trim();

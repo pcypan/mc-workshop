@@ -180,7 +180,7 @@ Future<String> _callOpenai(
     // 降到 9 token，直接省掉约两个数量级的花费与延迟。
     // 这个字段只有智谱认，发给别家可能被当成未知参数拒绝，所以按 host 判断
     // 而不是无条件加。
-    ...?_thinkingOffFor(effectiveBase),
+    ...?thinkingOffFor(effectiveBase),
   });
   final retries = cfg.maxRetries < 0 ? 0 : cfg.maxRetries;
   http.Response? resp;
@@ -212,21 +212,6 @@ Future<String> _callOpenai(
     throw Exception('响应中无 content');
   }
   return content.toString();
-}
-
-/// 智谱（BigModel）系的「关闭思维链」字段。
-///
-/// 只有智谱的 flash 系列认 `thinking.type = disabled`；别家可能把未知字段
-/// 当错误拒掉，所以按 baseUrl 的 host 判断，识别不到就返回 null（不插入）。
-/// 返回 null 而不是空 Map，是为了让调用处能用 `...?` 直接展开。
-Map<String, dynamic>? _thinkingOffFor(String baseUrl) {
-  final b = baseUrl.toLowerCase();
-  if (b.contains('bigmodel.cn') || b.contains('z.ai')) {
-    return {
-      'thinking': {'type': 'disabled'},
-    };
-  }
-  return null;
 }
 
 /// 退避时长：优先尊重 Retry-After（秒，或 HTTP 日期），否则指数退避

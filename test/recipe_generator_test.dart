@@ -1303,6 +1303,99 @@ void main() {
     });
 
   });
+  group('截断与思考模型防护', () {
+    Map<String, dynamic> respBody(
+      String content, {
+      String finish = 'stop',
+      String? reasoning,
+    }) {
+      return {
+        'choices': [
+          {
+            'finish_reason': finish,
+            'message': {
+              'content': content,
+              if (reasoning != null) 'reasoning_content': reasoning,
+            },
+          }
+        ],
+      };
+    }
+
+    test('智谱地址请求体带 thinking.type=disabled', () async {
+      final bodies = <Map<String, dynamic>>[];
+      final client = _MockClient((req) async {
+        bodies.add(
+          jsonDecode((req as http.Request).body) as Map<String, dynamic>,
+        );
+        return jsonResponse(respBody(jsonEncode(recipeJson)));
+      });
+      await generateRecipe(
+        cfgFor('zhipu'),
+        '测试',
+        model: 'glm-4.7-flash',
+        client: client,
+      );
+      expect(bodies.single['thinking'], {'type': 'disabled'});
+      expect(bodies.single['max_tokens'], 2400);
+    });
+
+    test('finish_reason=length 时翻倍 max_tokens 重试一次并成功', () async {
+      final tokens = <int>[];
+      final client = _MockClient((req) async {
+        final body =
+            jsonDecode((req as http.Request).body) as Map<String, dynamic>;
+        tokens.add(body['max_tokens'] as int);
+        if (tokens.length == 1) {
+          return jsonResponse(respBody('{"name": "cut', finish: 'length'));
+        }
+        return jsonResponse(respBody(jsonEncode(recipeJson)));
+      });
+      final r = await generateRecipe(
+        cfgFor('siliconflow'),
+        '测试',
+        model: 'm',
+        client: client,
+      );
+      expect(tokens, [2400, 4800]);
+      expect(r.name, '迪迦奥特曼 复合型');
+    });
+
+    test('持续截断时抛出明确的截断异常', () async {
+      final client = _MockClient(
+        (req) async => jsonResponse(respBody('{"name": "cut', finish: 'length')),
+      );
+      await expectLater(
+        generateRecipe(cfgFor('siliconflow'), '测试', model: 'm', client: client),
+        throwsA(predicate(
+          (e) => e is RecipeGenException && e.message.contains('截断'),
+        )),
+      );
+    });
+
+    test('content 为空但有 reasoning_content 时重试并成功', () async {
+      var calls = 0;
+      final client = _MockClient((req) async {
+        calls++;
+        if (calls == 1) {
+          return jsonResponse(respBody(
+            '',
+            finish: 'length',
+            reasoning: 'thinking...',
+          ));
+        }
+        return jsonResponse(respBody(jsonEncode(recipeJson)));
+      });
+      final r = await generateRecipe(
+        cfgFor('siliconflow'),
+        '测试',
+        model: 'm',
+        client: client,
+      );
+      expect(calls, 2);
+      expect(r.name, '迪迦奥特曼 复合型');
+    });
+  });
 }
 
 class _MockClient extends http.BaseClient {

@@ -42,6 +42,66 @@ Future<http.Response> postChatCompletion({
   }
 }
 
+/// 统一按 UTF-8 解码响应体（不依赖响应头的 charset），避免中文或非 ASCII 乱码。
+String decodeChatBody(http.Response resp) =>
+    utf8.decode(resp.bodyBytes, allowMalformed: true);
+
+/// 智谱（BigModel / z.ai）系的「关闭思维链」字段。
+///
+/// 只有智谱认 `thinking.type = disabled`；别家可能把未知字段当错误拒掉，
+/// 所以按 baseUrl 的 host 判断，识别不到就返回 null（不插入）。
+/// 返回 null 而不是空 Map，是为了让调用处能用 `...?` 直接展开。
+Map<String, dynamic>? thinkingOffFor(String baseUrl) {
+  final b = baseUrl.toLowerCase();
+  if (b.contains('bigmodel.cn') || b.contains('z.ai')) {
+    return const {
+      'thinking': {'type': 'disabled'},
+    };
+  }
+  return null;
+}
+
+/// 从 `/chat/completions` 响应里抽取 `choices[0]` 的关键字段。
+///
+/// [truncated] 依据 `finish_reason == 'length'`；[hasReasoning] 表示模型
+/// 返回了思考内容（reasoning_content），这类模型在 max_tokens 不足时会把
+/// 额度全部耗在思考上，导致 `content` 为空。
+class ChatChoiceView {
+  const ChatChoiceView({
+    required this.content,
+    required this.finishReason,
+    required this.reasoningChars,
+  });
+
+  final String content;
+  final String finishReason;
+  final int reasoningChars;
+
+  bool get truncated => finishReason == 'length';
+  bool get hasReasoning => reasoningChars > 0;
+}
+
+ChatChoiceView parseChatChoice(Map<String, dynamic> map) {
+  final choices = map['choices'];
+  if (choices is! List || choices.isEmpty) {
+    return const ChatChoiceView(
+      content: '',
+      finishReason: '',
+      reasoningChars: 0,
+    );
+  }
+  final first = choices.first;
+  final msg = first is Map ? first['message'] : null;
+  final content = msg is Map ? msg['content'] : null;
+  final reasoning = msg is Map ? msg['reasoning_content'] : null;
+  final finish = first is Map ? first['finish_reason'] : null;
+  return ChatChoiceView(
+    content: content is String ? content : '',
+    finishReason: finish is String ? finish : '',
+    reasoningChars: reasoning is String ? reasoning.length : 0,
+  );
+}
+
 /// 从失败响应里取一段可读的错误说明。
 ///
 /// 优先取 OpenAI 风格的 `error.message`，否则退回响应体；用 `bodyBytes` +
