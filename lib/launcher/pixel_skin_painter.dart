@@ -1305,7 +1305,7 @@ void _limitGlobal(PixelBuffer b, int limit, SkinRecipe r) {
 /// 脸部局部限色：脸只有 64 个像素，明度差 0.15 的眉毛/瞳孔/疤痕在全局限色
 /// 里活不下来。这里给脸单独一套代表色（上限 [kFacePaletteMax]），色距阈值
 /// 比全局细一档——脸内本来就该有更多层次，但仍然会收敛，不会退回几百色。
-const int kFacePaletteMax = 10;
+const int kFacePaletteMax = 16;
 
 void _limitFace(PixelBuffer b, Set<int> faceIdx) {
   final counts = <int, int>{};
