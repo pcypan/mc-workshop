@@ -805,10 +805,14 @@ class RecipeCape {
       };
 }
 
+/// 配方的默认角色名。渲染层用它判断「这条配方有没有真实角色身份」——
+/// 内置皮肤、测试用例都带名字，只有最小配方与单元测试会落到这个默认值。
+const String kDefaultSkinName = '角色皮肤';
+
 /// 一份完整皮肤配方。
 class SkinRecipe {
   const SkinRecipe({
-    this.name = '角色皮肤',
+    this.name = kDefaultSkinName,
     this.palette = kDefaultPalette,
     this.head = const RecipeHead(),
     this.body = const RecipeBody(),

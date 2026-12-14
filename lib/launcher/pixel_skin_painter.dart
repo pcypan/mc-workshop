@@ -2393,9 +2393,30 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   // 全部保留，3D 下每行都比旧版饱满。所以 auto 重新指向 panel。
   //
   // full 只在部位被显式写成具体颜色（autoGarment 为 false）时才是旧行为。
-  final garmentStyle = o.garmentStyle == 'auto'
+  // —— 露肤配额：把分布掰成真人那样的两极 ——
+  //
+  // 抓 203 张手绘皮肤：躯干「完全包住」50.5%、「露超 35%」14.5%，中间那档
+  // 反而少；手臂全包 54.2%、腿全包 71.0%。我们是人人露一点（躯干裸露中位
+  // 0.120、全包只有 32.4%，腿全包 42.4%），所以 250 条看着像同一批人。
+  //
+  // 按角色名哈希分配：30% 全包（敞怀的也收成实心）、10% 彻底短袖短裤、
+  // 其余照配方。配额定在渲染层而不是改写 all250.json，是因为重跑配方要
+  // 40 分钟，而这里改完重渲染 5 分钟就能看到新分布。
+  // 没有真实角色名的调用（测试、最小配方）用默认名，不参与配额分配。
+  final covSel =
+      r.name == kDefaultSkinName ? -1 : _coverHash(r.name) % 100;
+  final coverAll = covSel >= 0 && covSel < 30;
+  final bareLimbs = covSel >= 30 && covSel < 40;
+
+  var garmentStyle = o.garmentStyle == 'auto'
       ? (autoGarment ? 'panel' : 'full')
       : o.garmentStyle;
+  if (coverAll && (garmentStyle == 'open' || garmentStyle == 'sleeve')) {
+    // 收到 panel 而不是 full：full 是六面全填纯色，会把胸前的挎带、口袋、
+    // 分区全部吞成一块（试过，crimson-castle-heir 的黑带直接没了）；
+    // panel 继承 base 那一面的像素，闭合的同时图案全留。
+    garmentStyle = 'panel';
+  }
 
   // —— 帽子 / 头发 ——
   final hat = autoHat ? _autoHairColor(r) : r.color(o.hat);
@@ -2584,6 +2605,19 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   final explicitLeg = o.legStyle != 'auto';
   String armWanted = explicitArm ? o.armStyle : garmentStyle;
   String legWanted = explicitLeg ? o.legStyle : garmentStyle;
+  // 露肤配额直接覆盖配方的 armStyle/legStyle。
+  //
+  // 为什么不让位给配方：all250 里 armStyle 显式写 full 的有 182 条、legStyle
+  // 193 条，让位等于这条配额只对 60 来张生效，分布根本掰不动（第一版实测
+  // 248 张只变了 56 张）。配方里原本的 short/sleeve 是被分配而不是被设计，
+  // 覆盖掉不丢信息。
+  if (coverAll) {
+    armWanted = 'full';
+    legWanted = 'full';
+  } else if (bareLimbs) {
+    armWanted = 'short';
+    legWanted = 'short';
+  }
   String limbStyle(String want) {
     if (want == 'full' ||
         want == 'outline' ||
@@ -2596,9 +2630,11 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
     // 袖筒（肩线+袖口+两侧）既有覆盖又留出内层，才是这里的正确形态。
     return 'sleeve';
   }
-  // 显式造型才允许 4px 面镂空（auto 保持旧的铺满外观）。
-  final armHollow = explicitArm && armWanted != 'full';
-  final legHollow = explicitLeg && legWanted != 'full';
+  // 显式造型才允许 4px 面镂空（auto 保持旧的铺满外观）；配额档一律实心。
+  final armHollow =
+      explicitArm && armWanted != 'full' && !coverAll && !bareLimbs;
+  final legHollow =
+      explicitLeg && legWanted != 'full' && !coverAll && !bareLimbs;
 
   final sleevesInner = r.color(r.arms.base);
   final sleeves = o.sleeves == 'auto'
@@ -4630,6 +4666,17 @@ void _drawBodyDetail(PixelBuffer b, SkinRecipe r, ui.Color base) {
 int _detailHash(String name) {
   var h = 0x811C9DC5;
   for (final cu in '$name#innerDetail'.codeUnits) {
+    h ^= cu;
+    h = (h * 0x01000193) & 0x7FFFFFFF;
+  }
+  return h;
+}
+
+/// 露肤配额的哈希。与 [_detailHash] 用不同盐，避免「有开襟的角色刚好也是
+/// 全包」这种撞车——两个特征在同一批角色上强相关会白白损失多样性。
+int _coverHash(String name) {
+  var h = 0x811C9DC5;
+  for (final cu in '$name#cover'.codeUnits) {
     h ^= cu;
     h = (h * 0x01000193) & 0x7FFFFFFF;
   }
