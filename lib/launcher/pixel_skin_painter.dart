@@ -2455,8 +2455,16 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   final outerCovSel =
       r.name == kDefaultSkinName ? -1 : _coverHash('${r.name}#outer') % 100;
   var effDrop = outerDrop;
-  if (effDrop.isEmpty && outerCovSel >= 0 && outerCovSel < 76) {
-    effDrop = 'limbsBody';
+  // 三档：55% 无外层 / 23% 装饰（躯干只留轮廓、四肢只留袖口）/ 22% 现状。
+  //   躯干外层 = 0.23×37.5% + 0.22×79% ≈ 26%（真人 19%）
+  //   四肢外层 = 0.23×17%   + 0.22×79% ≈ 21%（真人 18~21%）
+  var decorOuter = false;
+  if (effDrop.isEmpty && outerCovSel >= 0) {
+    if (outerCovSel < 55) {
+      effDrop = 'limbsBody';
+    } else if (outerCovSel < 78) {
+      decorOuter = true;
+    }
   }
   final dropBody = effDrop == 'limbsBody';
   final dropLimbs = effDrop == 'limbs' || dropBody;
@@ -2525,10 +2533,24 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
     // panel 继承 base 那一面的像素，闭合的同时图案全留。
     garmentStyle = 'panel';
   }
+  // 装饰档：外层不画整件，只留一圈轮廓（＝领口 + 两襟 + 下摆）。
+  //
+  // 依据是真人躯干外层的实际形状——把 588 张里外层非空的裁出来看，那上面
+  // 是背带、领口线、腰带点、裙摆边这几样零散件，没有一张是整件衣服；
+  // 衣服本体全画在内层。我们反过来了：内层一套、外层又套一件，等于穿两件。
+  // outline 在 8×12 的躯干上正好是那一圈，落在内层同一件衣服上就是「有边」。
+  if (decorOuter && garmentStyle != 'full') {
+    garmentStyle = 'outline';
+  }
 
   // —— 帽子 / 头发 ——
   final hat = autoHat ? _autoHairColor(r) : r.color(o.hat);
-  if (hat != null && o.hat != 'none') {
+  // 25% 角色不外画帽子/头发，直接露出内层那块短发（真人有相当一部分是这样：
+  // 外层头覆盖只有 31%，而「顶+背」两面就占 33%，说明不少角色的头外层是空的）。
+  // 这条同时把 headO 从 55% 往 31% 压，是 3D 里最显眼的「脑袋大一圈」。
+  final noHatOuter = r.name != kDefaultSkinName &&
+      _coverHash('${r.name}#noHat') % 100 < 25;
+  if (hat != null && o.hat != 'none' && !noHatOuter) {
     final f = _faces('head');
     final trim = r.color(o.hatTrim);
     // auto 帽子的本体是头发；写死了颜色但没写造型时保持旧的 helmet 行为。
@@ -2548,12 +2570,18 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       b.fill(f.topX, f.y + 1, f.w, f.d - 1, hat);
       b.fill(f.topX + f.w, f.y, f.w, f.d, hat);
       b.fill(f.backX, f.sideY, f.w, f.h, hat);
-      // 两侧整面铺，不能只铺 2 列。
-      //
-      // 旧写法是 `b.fill(f.x, f.sideY, 2, f.h, hat)`：只覆盖侧面 8 列里的
-      // 前 2 列。侧脸 45° 一转就露出一大片头皮，头发像两片贴纸贴在耳朵前面。
-      b.fill(f.x, f.sideY, f.d, f.h, hat);
-      b.fill(f.leftX, f.sideY, f.d, f.h, hat);
+      // 两侧：60% 整面，40% 只留前 2 列 + 后 2 列。减下来的部分靠内层侧面
+      // 自带的那块发面接住，不会露皮肤。
+      final hairSideFull = _coverHash('${r.name}#hairSide') % 100 < 60;
+      if (hairSideFull) {
+        b.fill(f.x, f.sideY, f.d, f.h, hat);
+        b.fill(f.leftX, f.sideY, f.d, f.h, hat);
+      } else {
+        b.fill(f.x, f.sideY, 2, f.h, hat);
+        b.fill(f.x + f.d - 2, f.sideY, 2, f.h, hat);
+        b.fill(f.leftX, f.sideY, 2, f.h, hat);
+        b.fill(f.leftX + f.d - 2, f.sideY, 2, f.h, hat);
+      }
       b.fill(f.frontX, f.sideY, f.w, 1, hat);
       // 刘海下缘补两缕垂到第二行，破掉「一条笔直横线」的机械感。
       // 只取 2 列：整排 2 行会把内层眉毛削掉一半（旧版本踩过这个坑）。
@@ -2678,7 +2706,7 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       ? (jacketInner == null ? null : _deriveAutoGarment(jacketInner))
       : r.color(o.jacket);
   if (jacket != null && o.jacket != 'none' && !dropBody) {
-    if (garmentStyle == 'panel') {
+    if (garmentStyle == 'panel' && !decorOuter) {
       // panel 走「继承内层分区的实心衣面」，见 [_fillPanelFromInner]。
       // 不能再先调 _fillGarment：那会先铺一层单色再被继承整面覆写，
       // 肩线/下摆/描边/反光全部作废（上一版就是这个缺陷，实测 overlay/base
@@ -2726,6 +2754,11 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
     armWanted = 'short';
     legWanted = 'short';
   }
+  // 装饰档的四肢：只留末端一道袖口/裤脚，跟真人外层里那几格同义。
+  if (decorOuter) {
+    armWanted = 'short';
+    legWanted = 'short';
+  }
   String limbStyle(String want) {
     if (want == 'full' ||
         want == 'outline' ||
@@ -2750,7 +2783,7 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       : r.color(o.sleeves);
   // 四肢只有 4 列宽，色阶要封顶（见 kSkinLimbRampCap 的注释）。
   final limbSteps = o.rampSteps > limbRampCap ? limbRampCap : o.rampSteps;
-  if (sleeves != null && o.sleeves != 'none' && !dropLimbs) {
+  if (sleeves != null && o.sleeves != 'none' && !dropLimbs && !decorOuter) {
     for (final key in ['rightArm', 'leftArm']) {
       _fillGarment(b, key, sleeves,
           ramp: rampMode,
@@ -2768,7 +2801,7 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   final pants = o.pants == 'auto'
       ? (pantsInner == null ? null : _deriveAutoGarment(pantsInner))
       : r.color(o.pants);
-  if (pants != null && o.pants != 'none' && !dropLimbs) {
+  if (pants != null && o.pants != 'none' && !dropLimbs && !decorOuter) {
     for (final key in ['rightLeg', 'leftLeg']) {
       _fillGarment(b, key, pants,
           ramp: rampMode,
@@ -3432,12 +3465,25 @@ void _drawHead(
   _fillJaw(b, 24, r.head.jawStyle, jaw);
 
   // —— 左右侧 (0,8) (16,8) ——
+  // 侧面上部补一块「发面」：真人 588 张里内层头不透明覆盖 78%、外层头只有
+  // 31%，差出来的那 47% 就是侧脸——真人把短发画在内层，才敢让外层不铺侧面。
+  // 我们内层侧面原来整块是肤色，外层一侧过去就露出亮皮肤（试过，像剃了半边头）。
+  // 这里按外层发/帽色补上鬓角与后脑，让「内层侧面是头发」这个前提成立。
+  final hairSkin = r.outer.hat == 'none'
+      ? null
+      : (r.color(r.outer.hat) ?? _autoHairColor(r));
   for (final sx in [0, 16]) {
     faceFill(sx, 8, 8, 8, FaceLight.side);
     if (crest != null) {
       for (var j = 0; j < 8; j++) {
         b.set(sx + 1, 8 + j, crest);
       }
+    }
+    if (hairSkin != null) {
+      final hs =
+          rampMode ? ShadeRamp(hairSkin).forLight(FaceLight.side) : hairSkin;
+      b.fill(sx, 8, 8, 3, hs);
+      b.fill(sx + 5, 11, 3, 2, hs);
     }
     _fillJaw(b, sx, r.head.jawStyle, jaw);
   }
@@ -3450,6 +3496,13 @@ void _drawHead(
         gradient: true, gradientAmount: 0.16);
   } else {
     b.fill(8, 0, 8, 8, light);
+  }
+  // 顶面也补发色：和侧面同一块「内层短发」。外层有帽时被完全盖住，
+  // 只有走「无外层帽」配额的角色才露出来——那时顶面就是短发，不是光头。
+  if (hairSkin != null) {
+    final ht =
+        rampMode ? ShadeRamp(hairSkin).forLight(FaceLight.top) : hairSkin;
+    b.fill(8, 0, 8, 8, ht);
   }
   if (crest != null) {
     for (var i = 0; i < 8; i++) {
