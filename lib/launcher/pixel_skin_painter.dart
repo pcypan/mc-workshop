@@ -2427,13 +2427,39 @@ ui.Color _deriveAutoGarment(ui.Color inner) {
 void _drawOuter(PixelBuffer b, SkinRecipe r,
     {int limbRampCap = kSkinLimbRampCap, String outerDrop = ''}) {
   final o = r.outer;
-  // 外层覆盖率 A/B 用：只做对照，默认不丢任何部件。
+  // —— 外层覆盖率配额（v14）——
   //
-  // 为什么要它：外层覆盖率我们 88%、583 张真人样本 18%（其中 22% 整层全空）。
-  // 密度本身两层已经接近真人（外层 0.705 对 0.727），差距全在"铺得多满"。
-  // 这条是产品取舍——整件外套 vs 只留帽子和装饰，得看效果才能定。
-  final dropBody = outerDrop == 'limbsBody';
-  final dropLimbs = outerDrop == 'limbs' || dropBody;
+  // 按 UV 逐区统计覆盖率，这是"我们像剪纸、真人像玩具"最直接的一条：
+  //
+  //   区域        我们    真人 588 张
+  //   躯干外层    79%     19%
+  //   手臂外层    79%     18%
+  //   腿外层      79%     21%
+  //   头外层      57%     31%
+  //
+  // 真人约八成角色根本不穿外层——64×64 双层皮肤的第二层在他们手里是
+  // "可选装饰"（帽檐、袖口、裤脚留几格），在我们这里是"人人一件外套"。
+  // 这多出来的一圈直接把模型撑大，还把内层的高光全盖住（腿区亮度我们
+  // 0.25 / 真人 0.39），细节也只能堆在外层上（手臂碎度我们 28% / 真人 7%）。
+  //
+  // 配额按角色名哈希分档，不改配方、不重跑模型。
+  //
+  // 分档比例是反推出来的：真人躯干 19%、四肢 18~21%，三个区几乎一致，
+  // 说明他们的分布是**二选一**——要么整件外套，要么一件都没有，几乎没有
+  // 「只留躯干不留袖子」这类中间态。所以这里也只做两档，任何中间档都会把
+  // 躯干覆盖率顶回 30% 以上。
+  //   76%  只有内层 + 帽子（外层躯干/四肢全不画）→ 躯干 0 / 四肢 0
+  //   24%  维持现状                             → 躯干 79 / 四肢 79
+  // 加权后 19 / 19，与真人一致。没有真实角色名的调用（测试、最小配方）
+  // 保持原样，不参与配额。
+  final outerCovSel =
+      r.name == kDefaultSkinName ? -1 : _coverHash('${r.name}#outer') % 100;
+  var effDrop = outerDrop;
+  if (effDrop.isEmpty && outerCovSel >= 0 && outerCovSel < 76) {
+    effDrop = 'limbsBody';
+  }
+  final dropBody = effDrop == 'limbsBody';
+  final dropLimbs = effDrop == 'limbs' || dropBody;
   // 外层衣物同样要跟着配方的着色模式走：ramp 配方下用色阶，
   // 否则外层会以纯色盖住内层，整块正面变成死平板。
   final rampMode = r.shading == 'ramp';
