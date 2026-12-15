@@ -195,6 +195,42 @@ class ChatChoiceView {
   bool get hasReasoning => reasoningChars > 0;
 }
 
+/// 把 `choices[0].message.content` 归一化成纯文本。
+///
+/// 三种形态都要认，少一种就会静默变成「空内容」：
+/// - `"..."`                         —— 标准 OpenAI 文本模型；
+/// - `[{"type":"text","text":"…"}]`  —— 多模态输出 / 部分网关的数组形态；
+/// - `{"text":"…"}`                  —— 少数实现的单对象形态。
+///
+/// 空内容会被上层当成「模型没答」，进而触发重试与降级，所以这里必须宽容：
+/// 只要里面有一处文字就拼出来，实在没有才返回空串。
+String contentToText(Object? content) {
+  if (content is String) return content;
+  if (content is List) {
+    final buf = StringBuffer();
+    for (final part in content) {
+      if (part is String) {
+        buf.write(part);
+        continue;
+      }
+      if (part is! Map) continue;
+      final text = part['text'];
+      if (text is String) {
+        buf.write(text);
+        continue;
+      }
+      final inner = part['content'];
+      if (inner is String) buf.write(inner);
+    }
+    return buf.toString();
+  }
+  if (content is Map) {
+    final text = content['text'];
+    if (text is String) return text;
+  }
+  return '';
+}
+
 ChatChoiceView parseChatChoice(Map<String, dynamic> map) {
   final choices = map['choices'];
   if (choices is! List || choices.isEmpty) {
@@ -210,7 +246,9 @@ ChatChoiceView parseChatChoice(Map<String, dynamic> map) {
   final reasoning = msg is Map ? msg['reasoning_content'] : null;
   final finish = first is Map ? first['finish_reason'] : null;
   return ChatChoiceView(
-    content: content is String ? content : '',
+    // 多模态网关会把 content 返成数组，只认 String 会解析成空串，
+    // 上层随即误判「空内容 → 重试 → 降级」。统一走 contentToText。
+    content: contentToText(content),
     finishReason: finish is String ? finish : '',
     reasoningChars: reasoning is String ? reasoning.length : 0,
   );

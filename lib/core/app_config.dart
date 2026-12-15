@@ -266,6 +266,38 @@ class AppConfig {
   /// 强模型知识量大，能认出「迪迦奥特曼」这类中文 IP 名并保留标志性配色。
   String imageApiExpandModel = '';
 
+  /// 「看图」用的多模态模型；留空时按接口地址推一个该服务商的视觉模型。
+  ///
+  /// 为什么单独一个槽而不是跟配方模型共用一个：实测把 4.3 万字符的配方
+  /// 提示词喂给多模态模型，出配方要 93.9 秒（DeepSeek 同任务 3.9 秒），
+  /// 而且配色会退化成一串概念正色（蓝就 `#0000FF`）。所以固定分工：
+  /// 视觉模型只「看图说话」，配方模型只「按描述出 JSON」。
+  String skinVisionModel = '';
+
+  /// 视觉模型实际生效的模型名。
+  ///
+  /// 留空时按接口地址推一个「这个服务商一定有的」视觉模型，让用户不填也能
+  /// 用；认不出的服务商返回空串，调用方据此跳过看图并提示去设置里选。
+  String get effectiveSkinVisionModel {
+    final own = skinVisionModel.trim();
+    if (own.isNotEmpty) return own;
+    return defaultVisionModelFor(engine.baseUrl);
+  }
+
+  /// 按服务商推默认视觉模型。纯函数，便于单测。
+  static String defaultVisionModelFor(String baseUrl) {
+    final b = baseUrl.trim().toLowerCase();
+    if (b.isEmpty) return '';
+    if (b.contains('siliconflow')) return 'Qwen/Qwen3-VL-32B-Instruct';
+    if (b.contains('dashscope') || b.contains('aliyuncs')) {
+      return 'qwen3-vl-plus';
+    }
+    if (b.contains('bigmodel') || b.contains('zhipu')) return 'glm-4.5v';
+    if (b.contains('volces') || b.contains('ark.cn')) return 'doubao-1.5-vision-pro';
+    if (b.contains('openai.com')) return 'gpt-4o-mini';
+    return '';
+  }
+
   /// 图像 API Key 只在内存态，真实值存系统凭据库（kPrefImageApi），
   /// config.json 永久只写占位符，不落明文。
   String imageApiKey = '';
@@ -1028,6 +1060,7 @@ class AppConfig {
         cfg.imageApiT2iModel = _str(data, 'imageApiT2iModel');
         cfg.imageApiI2iModel = _str(data, 'imageApiI2iModel');
         cfg.imageApiExpandModel = _str(data, 'imageApiExpandModel');
+        cfg.skinVisionModel = _str(data, 'skinVisionModel');
         final rawImageKey = _str(data, 'imageApiKey');
         cfg.imageApiKey = rawImageKey == kKeyPlaceholder ? '' : rawImageKey;
         cfg.workshopFilter = _str(data, 'workshopFilter', 'all');
@@ -1147,6 +1180,7 @@ class AppConfig {
         'imageApiT2iModel': imageApiT2iModel,
         'imageApiI2iModel': imageApiI2iModel,
         'imageApiExpandModel': imageApiExpandModel,
+        'skinVisionModel': skinVisionModel,
         // 图像 Key 真实值在凭据库，config.json 只写占位符。
         'imageApiKey': imageApiKey.isEmpty ? '' : kKeyPlaceholder,
         'workshopFilter': workshopFilter,

@@ -2,8 +2,11 @@
 ///
 /// 三条来源（2026-12-11：「图片制作」入口已替换为「皮肤编辑」——把皮肤库/
 /// 文件夹里的现成 PNG 加载进来智能换色，不再做「普通照片转贴图」）：
-/// - AI 设计（推荐）：输入描述 + 选角色性别 → 文本模型出 JSON 配方
-///   → **本机按 UV 逐像素绘制**。全程不生成图片，失败直接报错不降级。
+/// - AI 设计（推荐）：输入描述**或传一张参考图** + 选角色性别 → 文本模型出
+///   JSON 配方 → **本机按 UV 逐像素绘制**。全程不生成图片，失败直接报错不降级。
+///   参考图走「多模态模型看图 → 分层描述 + 分区色 → 配方模型出配方」，
+///   两个模型各干一件事（单模型直出配方实测 93.9 秒且配色退化，见
+///   AppConfig.skinVisionModel 的注释）。
 /// - 皮肤编辑：加载现成皮肤 → 智能换色（同色系含阴影一起换）→ 改色结果。
 /// - 手动绘制：逐格编辑，改 AI 设计稿里个别笔触。
 ///
@@ -16,6 +19,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:file_picker/file_picker.dart';
 
 import '../core/app_config.dart';
 import '../core/api_presets.dart';
@@ -24,9 +28,11 @@ import '../core/prompt_expander.dart';
 import '../core/recipe_generator.dart';
 import '../core/image_api.dart' show ImageApiConfig;
 import '../core/skin_image_channel.dart';
+import '../core/skin_reference.dart';
 import '../core/skin_batch.dart';
 import '../core/skin_recipe.dart';
 import '../core/skin_prompt.dart';
+import '../core/vision_chat.dart';
 import '../launcher/pixel_skin_painter.dart';
 import 'draggable_app_bar.dart';
 import 'manual_skin_painter_page.dart';
@@ -53,6 +59,7 @@ class _CraftResult {
     required this.prompt,
     required this.gender,
     this.label = '生成',
+    this.lockTone = false,
   });
 
   final SkinRecipe recipe;
@@ -61,6 +68,9 @@ class _CraftResult {
   final String prompt; // 实际送给配方模型的文本（扩写后或原输入）
   final CharacterGender gender;
   final String label; // '生成' / '重试' / '微调'
+  /// 这张图是否关掉了明暗哈希配额（参考图出的图 = true）。微调重绘要沿用它，
+  /// 否则改一个颜色会把整张图的明暗重新洗一遍。
+  final bool lockTone;
 
   DateTime get at => _at;
   final DateTime _at = DateTime.now();
@@ -112,10 +122,33 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   final List<_CraftResult> _history = <_CraftResult>[];
   int _historyIndex = -1;
   String _lastPrompt = ''; // 最近一次实际送模型的文本，重试时复用（不再扩写扣费）
+  /// 上一次生成是否走的参考图路线。「换一批」要沿用同一条路线：
+  /// 否则图出的配方会被 canonical 预设或明暗配额悄悄改掉。
+  bool _lastWasReference = false;
 
   // AI 自动扩写：短输入/中文角色名先让文本模型补成完整英文角色形象。
   bool _autoExpand = true;
   String _expandedPrompt = ''; // 最近一次扩写结果（展示 + 让用户微调）
+
+  // ===== 参考图（可选）=====
+  //
+  // 有图时整条链路换一种走法：图 → 视觉模型看懂 → 描述 + 分区色 → 配方。
+  // 与文字路线有三处必须不同的地方，都写在这里免得后人踩回去：
+  // 1) 跳过扩写：图已经把「长什么样」说清了，再让文本模型补写只会引入
+  //    与图不一致的臆测（尤其角色名对不上时）；
+  // 2) 跳过文生图取色：那一步是为「文字路线没见过角色」准备的，有真图时
+  //    再画一张纯属多花一次钱、且画出来的色会盖掉原图；
+  // 3) 关掉 canonical 预设 + 关掉明暗配额（lockTone）：图里的配色是事实，
+  //    不能被「我们以为这个角色长什么样」和「随机哈希压暗」改掉。
+  Uint8List? _refImage;
+  String _refName = '';
+  SkinReferenceAnalysis? _refAnalysis;
+  bool _analyzingRef = false;
+
+  /// 视觉模型名输入框：留空 = 按接口地址自动推一个（见
+  /// AppConfig.effectiveSkinVisionModel），所以这里不需要默认值。
+  late final TextEditingController _visionModelCtrl =
+      TextEditingController(text: widget.cfg.skinVisionModel);
 
   // 一次生成出几张候选：扩写只做一次，配方并发 N 次，结果全进历史任挑。
   // 上限 3：再多会瞬间吃掉 N 倍额度、且容易撞供应商限流（429）。
@@ -193,6 +226,141 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     widget.cfg.saveConfig();
     setState(() {});
     widget.onLog('模型已切换为 $model');
+  }
+
+  /// 视觉模型名落盘。留空是合法操作：等于「按接口地址自动挑」。
+  void _saveVisionModel() {
+    widget.cfg.skinVisionModel = _visionModelCtrl.text.trim();
+    widget.cfg.saveConfig();
+    setState(() {});
+    final effective = widget.cfg.effectiveSkinVisionModel;
+    widget.onLog(widget.cfg.skinVisionModel.isEmpty
+        ? '视觉模型留空，按接口地址自动使用：${effective.isEmpty ? '无可用默认值' : effective}'
+        : '视觉模型已设为 $effective');
+  }
+
+  /// 从模型列表里点选视觉模型 → 立即生效；已有参考图时顺手重认一遍。
+  Future<void> _applyVisionModel(String model) async {
+    if (_busy || _analyzingRef) return;
+    widget.cfg.skinVisionModel = model;
+    widget.cfg.saveConfig();
+    _visionModelCtrl.text = model;
+    setState(() {
+      _refAnalysis = null; // 换模型后旧结论不再可信
+    });
+    widget.onLog('视觉模型已切换为 $model');
+    if (_refImage != null) await _analyzeReference();
+  }
+
+  /// 名字看起来像多模态模型（给「挑一个」列表用，只是提示不是硬判断）。
+  static bool _looksLikeVisionModel(String id) {
+    final s = id.toLowerCase();
+    if (s.contains('vl-') || s.contains('-vl') || s.contains('/qwen3-vl')) return true;
+    return s.contains('vision') ||
+        s.contains('omni') ||
+        s.contains('glm-4.5v') ||
+        s.contains('glm-5') ||
+        s.contains('gpt-4o') ||
+        s.contains('gemini');
+  }
+
+  // ===== 参考图：选图 → 视觉模型看懂 =====
+
+  /// 视觉接口配置：地址与 Key 跟随翻译接口，只有模型名单独一格。
+  VisionChatConfig get _visionConfig => VisionChatConfig(
+        baseUrl: widget.cfg.engine.baseUrl.trim(),
+        apiKey: widget.cfg.engine.apiKey.trim(),
+        model: widget.cfg.effectiveSkinVisionModel.trim(),
+      );
+
+  /// 选一张参考图：立刻跑一次识别，让用户在点生成前就知道「它认成了什么」。
+  ///
+  /// 为什么先认一遍再生成：识别是最容易出错的一步（模型看错、图太糊、
+  /// 只给了半身），先给结论，用户能当场换图，而不是等 30 秒拿到一张
+  /// 配色离谱的皮肤再猜哪里错了。识别结果会缓存，生成时不再重复扣费。
+  Future<void> _pickReferenceImage() async {
+    if (_busy || _analyzingRef) return;
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.image,
+      withData: true,
+      dialogTitle: '选一张角色参考图',
+    );
+    final file = picked?.files.isNotEmpty == true ? picked!.files.first : null;
+    if (file == null) return;
+    var bytes = file.bytes;
+    if (bytes == null && file.path != null) {
+      try {
+        bytes = await File(file.path!).readAsBytes();
+      } catch (e) {
+        widget.onWarn('读取图片失败：$e');
+        return;
+      }
+    }
+    if (bytes == null || bytes.isEmpty) {
+      widget.onWarn('这张图读出来是空的，换一张试试。');
+      return;
+    }
+    setState(() {
+      _refImage = bytes;
+      _refName = file.name;
+      _refAnalysis = null;
+    });
+    await _analyzeReference();
+  }
+
+  /// 对当前参考图跑一次视觉识别；已有结果直接复用（不重复扣费）。
+  Future<SkinReferenceAnalysis?> _analyzeReference({bool force = false}) async {
+    final image = _refImage;
+    if (image == null) return null;
+    if (!force && _refAnalysis != null) return _refAnalysis;
+
+    final cfg = _visionConfig;
+    if (cfg.baseUrl.isEmpty || cfg.apiKey.isEmpty) {
+      widget.onWarn('参考图需要多模态接口：请先到「设置 → 翻译接口」填好 API 地址与 Key。');
+      return null;
+    }
+    if (cfg.model.isEmpty) {
+      widget.onWarn('没有可用的多模态模型：请在下方「视觉模型」里手动填一个（如 Qwen/Qwen3-VL-32B-Instruct）。');
+      return null;
+    }
+
+    setState(() => _analyzingRef = true);
+    widget.onLog('正在用 ${cfg.model} 识别参考图…');
+    try {
+      final analysis = await analyzeSkinReference(
+        cfg,
+        imageBytes: image,
+        hintText: _promptCtrl.text.trim(),
+      );
+      if (!mounted) return null;
+      setState(() => _refAnalysis = analysis);
+      final zones = analysis.colors.keys
+          .map((k) => SkinReferenceAnalysis.zoneLabels[k] ?? k)
+          .join('、');
+      widget.onLog('识别完成：${analysis.subject.isEmpty ? _refName : analysis.subject}'
+          '${zones.isEmpty ? '（只拿到描述，没有分区色）' : ' · $zones'}');
+      if (!analysis.hasColors) {
+        widget.onWarn('只拿到了外观描述、没拿到分区配色；生成时会靠模型按描述配色，准确度会低一些。');
+      }
+      return analysis;
+    } on VisionChatException catch (e) {
+      widget.onWarn('参考图识别失败：${e.message}');
+      return null;
+    } catch (e) {
+      widget.onWarn('参考图识别失败：$e');
+      return null;
+    } finally {
+      if (mounted) setState(() => _analyzingRef = false);
+    }
+  }
+
+  void _clearReference() {
+    if (_busy || _analyzingRef) return;
+    setState(() {
+      _refImage = null;
+      _refName = '';
+      _refAnalysis = null;
+    });
   }
 
   // ===== 皮肤编辑（加载现成皮肤换色）=====
@@ -388,8 +556,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       return;
     }
     final input = _promptCtrl.text.trim();
-    if (input.isEmpty) {
-      widget.onWarn('请先输入角色名或提示词，例如：迪迦奥特曼。');
+    final usingRef = _refImage != null;
+    if (input.isEmpty && !usingRef) {
+      widget.onWarn('请先输入角色名或提示词，或上传一张参考图，例如：迪迦奥特曼。');
       return;
     }
 
@@ -427,10 +596,57 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       var didExpand = false;
       String? expandError;
 
+      // —— 分支 A：有参考图 ——
+      //
+      // 图是事实，所以这里只做一件事：把图翻译成配方模型能吃的文字 +
+      // 分区色。看懂之后，扩写与文生图取色都必须跳过（理由见字段注释）。
+      //
+      // 失败语义：识别失败但有文字输入 → 退回文字路线，用户不会白等；
+      // 识别失败且没有文字 → 如实报错，不要拿空描述去生成一堆随机皮肤。
+      var refActive = false;
+      if (usingRef) {
+        _advanceProgress(0.1, '视觉模型正在看懂参考图…');
+        var analysis = _refAnalysis ?? await _analyzeReference();
+        if (analysis != null) {
+          final clause = analysis.toRecipePromptClause();
+          if (clause.isNotEmpty) {
+            sourceText = clause;
+            refActive = true;
+            if (mounted) setState(() => _expandedPrompt = '');
+            widget.onLog('参考图已解析：${analysis.subject.isEmpty ? '未命名' : analysis.subject} · '
+                '识别到 ${analysis.colors.length} 个部位配色');
+            if (analysis.isPartialFrame) {
+              widget.onWarn('这张图只看到上半身：靴子/裤子等下半身配色会由模型补全，可能与原角色不符。');
+            }
+            final guessedGender = analysis.genderHint;
+            if (guessedGender != 'unknown' &&
+                guessedGender != (_gender == CharacterGender.female ? 'female' : 'male')) {
+              // 实测女性角色也会被判 male，所以只提示不改设置：性别决定的是
+              // Steve/Alex 模型（臂宽），改错比不改更明显。
+              widget.onWarn('视觉模型判断这张图更像「${guessedGender == 'female' ? '女性（Alex 细臂）' : '男性（Steve 宽臂）'}」，'
+                  '与当前选择不同；如需要请手动切换角色性别。');
+            }
+          }
+        }
+        if (!refActive) {
+          if (input.isEmpty) {
+            _clearProgress();
+            widget.onWarn('参考图没有解析出可用信息，且没有文字描述可回退。请换一张图，或补一句角色名。');
+            if (mounted) setState(() => _status = '参考图解析失败');
+            return;
+          }
+          widget.onWarn('参考图解析失败，改用文字描述继续生成。');
+          sourceText = input;
+        }
+      }
+      final lockTone = refActive;
+
       // 主流程必须用扩写后的英文外观描述：原始短输入（如「红发女骑士」）
       // 信息量太少，模型会套用默认英雄配色，画出来跟提示词对不上。
       // 已有本地标准配方的角色（如「超人」）跳过扩写，保持标准造型且省一次调用。
-      if (_autoExpand &&
+      // 参考图路线一律跳过：图里已经写清了长什么样，再扩写只会引入与图冲突的臆测。
+      if (!refActive &&
+          _autoExpand &&
           canonicalRecipeFor(input) == null &&
           shouldExpandPrompt(sourceText)) {
         _advanceProgress(0.16, '${SkinGenSkill.phases[0].label}…');
@@ -472,7 +688,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         i2iModel: widget.cfg.imageApiI2iModel,
         apiKey: widget.cfg.effectiveImageApiKey,
       );
-      if (imgCfg.configured && imgCfg.t2iModel.trim().isNotEmpty) {
+      if (!refActive &&
+          imgCfg.configured &&
+          imgCfg.t2iModel.trim().isNotEmpty) {
         _advanceProgress(0.18, '图像模型正在绘制角色立绘并采样配色…');
         try {
           final palette = await samplePaletteFromImageModel(imgCfg, sourceText);
@@ -494,6 +712,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         count: _batchCount,
         modelOverride: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
         slim: slim,
+        // 有参考图时不许命中本地 canonical：否则图会被静默忽略。
+        allowPreset: !refActive,
         onProgress: (done, total) {
           if (mounted) {
             _advanceProgress(
@@ -504,6 +724,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         },
       );
       if (!mounted) return;
+      _lastWasReference = refActive;
       // 批量里每张的 raw / 耗时 / 成败独立埋点，见 _finishBatch。
       final okCount = await _finishBatch(
         batch,
@@ -515,13 +736,16 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         expanded: didExpand,
         expandMs: didExpand ? expandMs : null,
         expandError: expandError,
+        lockTone: lockTone,
       );
       // 全失败且刚才扩写过：扩写文本可能丢了否定词或过于冗长，用原输入再试一批。
       // 部分成功不重试——已有候选可挑，重试只会重复扣费。
       if (okCount == 0 &&
           sourceText != input &&
           input.trim().isNotEmpty) {
-        widget.onWarn('扩写后的配方全部失败，用原输入重试一批…');
+        widget.onWarn(refActive
+            ? '按参考图出的配方全部失败，用文字描述重试一批…'
+            : '扩写后的配方全部失败，用原输入重试一批…');
         _advanceProgress(0.12, '配方失败，原输入重试…');
         final retryBatch = await generateSkinBatch(
           engine,
@@ -529,6 +753,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           count: _batchCount,
           modelOverride: designModel,
           slim: slim,
+          // 参考图模式下即使退回文字，也不能让 canonical 顶掉用户的图。
+          allowPreset: !refActive,
         );
         if (!mounted) return;
         _lastPrompt = input;
@@ -543,6 +769,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           expandMs: null,
           expandError: expandError,
           trigger: SkinGenTrigger.retry,
+          lockTone: lockTone,
         );
       }
     } catch (e) {
@@ -568,17 +795,27 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   /// 配方 → 皮肤/披风 PNG → 写入历史并展示。生成、重试、微调共用这条出口。
   /// [select] 为 false 时只渲染并入历史，不切当前预览、不推进度条——批量生成
   /// 时由调用方在全部完成后统一选第一张并收尾，避免 N 次 setState 互相覆盖。
+  /// [lockTone] 为 true 时关掉「压暗 + 高光增强」的哈希分档：配色来自参考图，
+  /// 属于事实，不该再被随机档位洗一遍（见 pixel_skin_painter 的 lockTone）。
+  /// 同一个开关还会连带打开 [paintPixelSkin] 的 lockOuter：外层覆盖率、露肤、
+  /// 免帽子三处按角色名哈希的配额一起让位，否则「模型照图报了红色外套、渲染
+  /// 出来却是灰的」——实测这一档吃掉 42% 配方的外层色。
   Future<_CraftResult> _finishRecipe(
     SkinRecipe recipe,
     bool slim, {
     required String label,
     bool select = true,
+    bool lockTone = false,
   }) async {
     if (select) {
       _advanceProgress(0.55, '配方已生成，${SkinGenSkill.phases[2].label}…');
     }
     widget.onLog('皮肤配方：${recipe.name}（${recipe.palette.length} 色调色板）');
-    final png = await paintPixelSkin(recipe);
+    final png = await paintPixelSkin(
+      recipe,
+      lockTone: lockTone,
+      lockOuter: lockTone,
+    );
     Uint8List? capePng;
     if (recipe.cape.enabled) {
       if (select) {
@@ -594,6 +831,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       prompt: _lastPrompt,
       gender: _gender,
       label: label,
+      lockTone: lockTone,
     );
     if (!mounted) return result;
     setState(() {
@@ -629,6 +867,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     required int? expandMs,
     required String? expandError,
     SkinGenTrigger trigger = SkinGenTrigger.create,
+    bool lockTone = false,
   }) async {
     final firstIndex = _history.length;
     var okCount = 0;
@@ -665,7 +904,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         ok: true,
         idSuffix: suffix,
       );
-      await _finishRecipe(recipe, slim, label: label, select: false);
+      await _finishRecipe(recipe, slim,
+          label: label, select: false, lockTone: lockTone);
       okCount++;
       if (mounted) {
         _advanceProgress(
@@ -721,12 +961,16 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       final slim = _gender == CharacterGender.female;
       // 换一批同样按「一次 N 张」批量出图，文本复用上次扩写结果不再扣费。
       final designModel = skinDesignModel(engine, widget.cfg.imageApiExpandModel);
+      // 沿用上一次的路线：图出的配方换一批时也要继续忽略 canonical + 关配额，
+      // 否则「换一批」会悄悄退回预设配色，用户会以为是随机的。
+      final refMode = _lastWasReference;
       final batch = await generateSkinBatch(
         engine,
         prompt,
         count: _batchCount,
         modelOverride: designModel,
         slim: slim,
+        allowPreset: !refMode,
         onProgress: (done, total) {
           if (mounted) {
             _advanceProgress(0.2 + 0.5 * done / total, '换一批：已返回 $done/$total 张…');
@@ -746,6 +990,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         expandMs: null,
         expandError: null,
         trigger: SkinGenTrigger.regenerate,
+        lockTone: refMode,
       );
     } catch (e) {
       _clearProgress();
@@ -813,7 +1058,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       json['palette'] = palette;
       final tuned = SkinRecipe.fromJson(json);
       final slim = current.gender == CharacterGender.female;
-      await _finishRecipe(tuned, slim, label: '微调');
+      // 微调只是换色，配方来源没变：参考图出的那张要继续关掉明暗配额，
+      // 否则"改个色"会顺带把整张图的明暗重新洗一遍，色改对了整体却变了。
+      await _finishRecipe(tuned, slim, label: '微调', lockTone: current.lockTone);
     } catch (e) {
       widget.onWarn('微调失败：$e');
     } finally {
@@ -1121,13 +1368,236 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         ],
       );
 
-  // ===== AI 生成区：提示词 → 性别 → 生成 → 进度 → 预览 =====
+  // ===== AI 生成区：参考图 → 提示词 → 性别 → 生成 → 进度 → 预览 =====
+
+  /// 参考图卡片：选图 / 显示识别结果 / 重识别 / 移除。
+  ///
+  /// 为什么把「识别结果」摊在界面上而不是藏着：配色对不对，用户一眼就能
+  /// 判断；藏起来的话只能靠"生成完发现皮肤颜色不对"反推，代价是几十秒和
+  /// 一次调用费。分区色小色块就是给人看这个的。
+  Widget _buildReferenceCard(McColors c) {
+    final image = _refImage;
+    final analysis = _refAnalysis;
+    return Container(
+      key: const Key('skin_ai_reference'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: image == null ? c.line2 : c.grass.withValues(alpha: 0.6),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.image_outlined, size: 15, color: c.grass),
+              const SizedBox(width: 6),
+              Text(
+                '参考图（可选）',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const SizedBox(width: 6),
+              if (image != null)
+                Text(
+                  '按图配色 · 不套内置配方',
+                  style: TextStyle(fontSize: 10.5, color: c.grass),
+                ),
+              const Spacer(),
+              if (image == null)
+                OutlinedButton.icon(
+                  key: const Key('skin_ai_ref_pick'),
+                  onPressed: _busy || _analyzingRef ? null : _pickReferenceImage,
+                  icon: const Icon(Icons.add_photo_alternate_outlined, size: 15),
+                  label: const Text('选图'),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    minimumSize: const Size(0, 30),
+                    textStyle: const TextStyle(fontSize: 11.5),
+                  ),
+                )
+              else ...[
+                TextButton(
+                  key: const Key('skin_ai_ref_reanalyze'),
+                  onPressed: _busy || _analyzingRef
+                      ? null
+                      : () => _analyzeReference(force: true),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: const Size(0, 30),
+                    textStyle: const TextStyle(fontSize: 11.5),
+                  ),
+                  child: const Text('重新识别'),
+                ),
+                IconButton(
+                  key: const Key('skin_ai_ref_clear'),
+                  onPressed: _busy || _analyzingRef ? null : _clearReference,
+                  icon: const Icon(Icons.close, size: 16),
+                  tooltip: '移除参考图',
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints(),
+                  padding: const EdgeInsets.all(4),
+                ),
+              ],
+            ],
+          ),
+          if (image == null) ...[
+            const SizedBox(height: 6),
+            Text(
+              '传一张角色立绘或剧照：多模态模型先看懂（分层外观描述 + 各部位主色），'
+              '再交给配方模型写成 UV 配方，最后由本机逐像素绘制。'
+              '有图时不会命中「内置标准配方」，也不会再调文生图取色。',
+              style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+            ),
+          ] else ...[
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: c.line2),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.memory(image, fit: BoxFit.contain),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _refName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11, color: c.text),
+                      ),
+                      const SizedBox(height: 4),
+                      if (_analyzingRef)
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 10,
+                              height: 10,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.5,
+                                color: c.grass,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '视觉模型正在看图…',
+                              style: TextStyle(fontSize: 11, color: c.grass),
+                            ),
+                          ],
+                        )
+                      else if (analysis != null)
+                        Text(
+                          '识别为：${analysis.subject.trim().isEmpty ? '未命名角色' : analysis.subject}'
+                          '${analysis.tags.isEmpty ? '' : ' · ${analysis.tags.take(4).join(' / ')}'}',
+                          style: TextStyle(fontSize: 11, color: c.text2, height: 1.4),
+                        )
+                      else
+                        Text(
+                          '尚未识别（识别失败不影响点生成，届时会用文字描述）',
+                          style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+                        ),
+                      if (analysis != null && analysis.isPartialFrame) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          '这张图只看到头部/上半身：下半身（裤子、靴子）配色由模型补全，'
+                          '可能与原角色不符。',
+                          style: TextStyle(fontSize: 10.5, color: c.gold, height: 1.4),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (analysis != null && analysis.colors.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final entry in analysis.colors.entries)
+                    _refSwatch(
+                      c,
+                      SkinReferenceAnalysis.zoneLabels[entry.key] ?? entry.key,
+                      entry.value,
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 参考图识别到的一个分区色：小色块 + 中文字段名 + hex。
+  Widget _refSwatch(McColors c, String label, String hex) {
+    final color = _parseHexColor(hex) ?? c.muted;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(4, 3, 7, 3),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(4),
+        border: Border.all(color: c.line2),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(2),
+              border: Border.all(color: c.line),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(label, style: TextStyle(fontSize: 10.5, color: c.text2)),
+          const SizedBox(width: 4),
+          Text(
+            hex.toLowerCase(),
+            style: TextStyle(
+              fontSize: 10,
+              color: c.muted,
+              fontFamily: 'monospace',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// `#RRGGBB` / `RRGGBB` / `#AARRGGBB` → Color；认不出来返回 null。
+  static Color? _parseHexColor(String hex) {
+    var s = hex.trim().replaceAll('#', '');
+    if (s.length == 6) s = 'FF$s';
+    if (s.length != 8) return null;
+    final v = int.tryParse(s, radix: 16);
+    return v == null ? null : Color(v);
+  }
 
   Widget _buildAiSource(McColors c) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionLabel(c, Icons.edit_outlined, '1 · 描述皮肤'),
+        _sectionLabel(c, Icons.edit_outlined, '1 · 描述角色（文字或参考图）'),
         const SizedBox(height: 10),
         TextField(
           key: const Key('skin_ai_prompt'),
@@ -1149,7 +1619,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               child: Checkbox(
                 key: const Key('skin_ai_auto_expand'),
                 value: _autoExpand,
-                onChanged: _busy
+                onChanged: _busy || _refImage != null
                     ? null
                     : (v) => setState(() => _autoExpand = v ?? true),
                 materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -1158,12 +1628,16 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             const SizedBox(width: 4),
             Expanded(
               child: Text(
-                '输入角色名/短描述时，AI 自动扩写成完整角色形象（复用已填的 API Key）',
+                _refImage != null
+                    ? '已有参考图，自动扩写已跳过（图里已经写清长什么样，再扩写会与图冲突）'
+                    : '输入角色名/短描述时，AI 自动扩写成完整角色形象（复用已填的 API Key）',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
               ),
             ),
           ],
         ),
+        const SizedBox(height: 12),
+        _buildReferenceCard(c),
         if (_expandedPrompt.isNotEmpty) ...[
           const SizedBox(height: 8),
           Container(
@@ -1270,10 +1744,17 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         FilledButton.icon(
           key: const Key('skin_ai_generate'),
           onPressed: _busy ? null : _generateAi,
-          icon: const Icon(Icons.auto_awesome, size: 18),
+          icon: Icon(
+            _refImage != null ? Icons.image_search : Icons.auto_awesome,
+            size: 18,
+          ),
           label: Text(_busy
               ? '正在生成皮肤…'
-              : (_batchCount > 1 ? '生成 $_batchCount 张候选皮肤' : '生成皮肤')),
+              : _refImage != null
+                  ? (_batchCount > 1
+                      ? '按参考图生成 $_batchCount 张候选'
+                      : '按参考图生成皮肤')
+                  : (_batchCount > 1 ? '生成 $_batchCount 张候选皮肤' : '生成皮肤')),
           style: FilledButton.styleFrom(
             minimumSize: const Size(double.infinity, 44),
           ),
@@ -1283,7 +1764,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           key: const Key('skin_ai_regenerate'),
           onPressed: _busy || _lastPrompt.isEmpty ? null : _regenerate,
           icon: const Icon(Icons.refresh, size: 16),
-          label: const Text('换一批（复用提示词，不再扩写扣费）'),
+          label: Text(_lastWasReference
+              ? '换一批（复用参考图配方文本，不再看图扣费）'
+              : '换一批（复用提示词，不再扩写扣费）'),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(double.infinity, 40),
           ),
@@ -1470,9 +1953,105 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               Text(
                 '文本模型输出配色/零件配方 → 本地按 UV 精确绘制硬边像素皮肤。'
                 '**不调用生图模型**：图生图那条路出来的图是「概念图硬拆到 64×64」，'
-                '质感差一个档次，已经整条移除。配方失败会直接报错，不再静默兜底。',
+                '质感差一个档次，已经整条移除。配方失败会直接报错，不再静默兜底。'
+                '传了参考图时，只会多一次「看图」调用（视觉模型），配方与绘制完全不变。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
+              const SizedBox(height: 12),
+              Text(
+                '视觉模型（参考图用）',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '只有上传参考图时才会调用这一步。地址与 Key 仍复用上面的翻译接口，'
+                '这里只单独挑「看图」的模型——看图要的是多模态，出配方要的是长文本，'
+                '两类模型各干各的才不会互相打折（实测让多模态模型直接出配方：93.9 秒、'
+                '两万输入 token，配色还退化成纯红纯蓝）。留空会按接口地址自动选一个。',
+                style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('skin_ai_vision_model'),
+                      controller: _visionModelCtrl,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: widget.cfg.effectiveSkinVisionModel.isEmpty
+                            ? '例如 Qwen/Qwen3-VL-32B-Instruct'
+                            : '留空 = ${widget.cfg.effectiveSkinVisionModel}',
+                        helperText: '当前生效：${widget.cfg.effectiveSkinVisionModel.isEmpty ? '未确定（请手填）' : widget.cfg.effectiveSkinVisionModel}',
+                        border: const OutlineInputBorder(),
+                      ),
+                      style: const TextStyle(fontSize: 12),
+                      onChanged: (v) => widget.cfg.skinVisionModel = v.trim(),
+                      onSubmitted: (_) => _saveVisionModel(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    key: const Key('skin_ai_vision_model_save'),
+                    onPressed: _saveVisionModel,
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('保存'),
+                  ),
+                ],
+              ),
+              if (_remoteModels.where((m) => _looksLikeVisionModel(m.id)).isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  '从列表里挑一个多模态型号（点即生效）',
+                  style: TextStyle(fontSize: 11, color: c.muted),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final m in _remoteModels
+                        .where((m) => _looksLikeVisionModel(m.id))
+                        .take(12))
+                      InkWell(
+                        key: Key('skin_ai_vision_pick_${m.id}'),
+                        onTap: _busy || _analyzingRef
+                            ? null
+                            : () => _applyVisionModel(m.id),
+                        borderRadius: BorderRadius.circular(6),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: m.id == widget.cfg.effectiveSkinVisionModel
+                                ? c.grass.withValues(alpha: 0.18)
+                                : c.card,
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: m.id == widget.cfg.effectiveSkinVisionModel
+                                  ? c.grass
+                                  : c.line,
+                            ),
+                          ),
+                          child: Text(
+                            m.id,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: c.text,
+                              fontFamily: 'monospace',
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               Row(
                 children: [

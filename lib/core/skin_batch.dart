@@ -55,6 +55,12 @@ Future<List<SkinBatchOutcome>> generateSkinBatch(
   required int count,
   String modelOverride = '',
   bool slim = false,
+  /// 是否允许命中本地 canonical 预设（内置标准配色）。
+  ///
+  /// 带参考图时必须为 false：图是事实，而 canonical 是「我们认为这个角色
+  /// 长什么样」。用户传了一张钢铁侠照片却拿到内置那份，看起来在跑，其实
+  /// 图被静默忽略了 —— 这类失败最难排查。
+  bool allowPreset = true,
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
   void Function(int done, int total)? onProgress,
@@ -63,7 +69,7 @@ Future<List<SkinBatchOutcome>> generateSkinBatch(
   if (text.isEmpty) throw ArgumentError.value(character, 'character', '不能为空');
 
   final total = count.clamp(1, 3);
-  final fromPreset = canonicalRecipeFor(text) != null;
+  final fromPreset = allowPreset && canonicalRecipeFor(text) != null;
   // canonical 角色每次拿到的都是同一份本地配方，并发只会灌满历史。
   final actual = fromPreset ? 1 : total;
   var done = 0;
@@ -77,6 +83,7 @@ Future<List<SkinBatchOutcome>> generateSkinBatch(
         text,
         modelOverride: modelOverride,
         slim: slim,
+        allowPreset: allowPreset,
         client: client,
         timeout: timeout,
         onRawRecipe: (value) => raw = value,

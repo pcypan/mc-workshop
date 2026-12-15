@@ -2599,6 +2599,13 @@ Future<SkinRecipe> generateRecipeFromEngine(
   /// 做成参数是为了 A/B 实测时能固定输出（见 `expand()` 同名参数注释）：
   /// 写死 0.3 时同一份样本两次生成会有 7–8 个字段同时不同，改动无法归因。
   double temperature = 0.3,
+
+  /// 是否允许命中本地 canonical 预设。
+  ///
+  /// 带参考图时必须为 false：图是事实，canonical 是「我们认为这个角色长
+  /// 什么样」。两者同时存在时如果仍走 canonical，用户会看到一张与参考图
+  /// 无关的皮肤，而且没有任何报错 —— 静默走错路最难排查。
+  bool allowPreset = true,
 }) {
   final chatCfg =
       recipeChatConfigFromEngine(engine, modelOverride: modelOverride);
@@ -2611,6 +2618,7 @@ Future<SkinRecipe> generateRecipeFromEngine(
     chatCfg,
     character,
     slim: slim,
+    allowPreset: allowPreset,
     client: client,
     timeout: timeout,
     onRawRecipe: onRawRecipe,
@@ -2623,6 +2631,7 @@ Future<SkinRecipe> _generateRecipeWithChat(
   PromptExpandConfig chatCfg,
   String character, {
   required bool slim,
+  bool allowPreset = true,
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
   RawRecipeObserver? onRawRecipe,
@@ -2632,8 +2641,11 @@ Future<SkinRecipe> _generateRecipeWithChat(
   if (t.isEmpty) throw const RecipeGenException('角色描述为空。');
 
   // canonical 角色先用本地标准配方，避免模型把披风主色扩散成全身纯色。
-  final preset = canonicalRecipeFor(t);
-  if (preset != null) return ensureCapeFromDescription(preset, t);
+  // 带参考图时（allowPreset=false）必须跳过：否则用户传的图会被静默忽略。
+  if (allowPreset) {
+    final preset = canonicalRecipeFor(t);
+    if (preset != null) return ensureCapeFromDescription(preset, t);
+  }
 
   // 弱模型走精简提示词：长指令对小模型反而是干扰，容易输出非法 JSON。
   final systemPrompt = isWeakExpandModel(chatCfg.model)

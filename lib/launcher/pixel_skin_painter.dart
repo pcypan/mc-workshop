@@ -234,7 +234,8 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
     int bakeMinFaceWidth = kSkinBakeMinFaceWidth,
     int limbRampCap = kSkinLimbRampCap,
     String outerDrop = '',
-    bool lockTone = false}) async {
+    bool lockTone = false,
+    bool lockOuter = false}) async {
   // 主体明暗配额：一份被推深/推亮的配色副本，后续所有部件都读它。
   // 只换配色，不动造型与结构，所以和露肤/细节配额互不干扰。
   //
@@ -269,7 +270,8 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
   _snap('03_arms', b);
   _drawLegs(b, t, legsBase, dark, light);
   _snap('04_legs', b);
-  _drawOuter(b, t, limbRampCap: limbRampCap, outerDrop: outerDrop);
+  _drawOuter(b, t,
+      limbRampCap: limbRampCap, outerDrop: outerDrop, lockOuter: lockOuter);
   _snap('05_outer', b);
 
   // —— 面内柔边 ——
@@ -2594,8 +2596,20 @@ ui.Color _deriveAutoGarment(ui.Color inner) {
 }
 
 /// 画外层配件。没有配件时一个像素都不写，外层保持全透明（露出内层）。
+///
+/// [lockOuter] 为 true 时**三处随机配额全部让位**：外层覆盖率配额（55% 直接
+/// 不画外层）、露肤配额（30% 全包 / 22% 短袖短裤）、免帽子配额（25% 不外画
+/// 头发）。含义是「配方说要穿什么就穿什么」。
+///
+/// 为什么需要这个开关：这三条配额按角色名哈希分档，是为了把整体分布掰向真人
+/// （真人只有 19% 穿外层），代价是**配方里的外层颜色有 42% 根本不生效**
+/// （248 张内置配方实测：改 jacket 只有 105 张出现像素变化）。文字路线看不出来
+/// ——模型本来就在猜；但参考图路线不行：用户传了张红蓝配色的角色，模型照实
+/// 报了 `outer.jacket=red`，被配额整片删掉，渲染出来是一只灰的，图就白传了。
 void _drawOuter(PixelBuffer b, SkinRecipe r,
-    {int limbRampCap = kSkinLimbRampCap, String outerDrop = ''}) {
+    {int limbRampCap = kSkinLimbRampCap,
+    String outerDrop = '',
+    bool lockOuter = false}) {
   final o = r.outer;
   // —— 外层覆盖率配额（v14）——
   //
@@ -2622,8 +2636,10 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   //   24%  维持现状                             → 躯干 79 / 四肢 79
   // 加权后 19 / 19，与真人一致。没有真实角色名的调用（测试、最小配方）
   // 保持原样，不参与配额。
-  final outerCovSel =
-      r.name == kDefaultSkinName ? -1 : _coverHash('${r.name}#outer') % 100;
+  // 参考图模式（lockOuter）下不参与：外层颜色是用户给的事实，不能被配额删掉。
+  final outerCovSel = (lockOuter || r.name == kDefaultSkinName)
+      ? -1
+      : _coverHash('${r.name}#outer') % 100;
   var effDrop = outerDrop;
   // 两档：55% 无外层 / 45% 装饰档（躯干只留领口+下摆两行、四肢只留袖口一行）。
   //   躯干外层 = 0.45×25% ≈ 11~17%（真人 19%）
@@ -2680,8 +2696,9 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   // 其余照配方。配额定在渲染层而不是改写 all250.json，是因为重跑配方要
   // 40 分钟，而这里改完重渲染 5 分钟就能看到新分布。
   // 没有真实角色名的调用（测试、最小配方）用默认名，不参与配额分配。
-  final covSel =
-      r.name == kDefaultSkinName ? -1 : _coverHash(r.name) % 100;
+  final covSel = (lockOuter || r.name == kDefaultSkinName)
+      ? -1
+      : _coverHash(r.name) % 100;
   // 比例照校准后的真人分布定（用每张脸自己的肤色当参考，不再靠固定阈值，
   // 否则米色/棕褐衣服会被误判成皮肤，把真实覆盖率算成 34%）：
   //
@@ -2720,7 +2737,9 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   // 25% 角色不外画帽子/头发，直接露出内层那块短发（真人有相当一部分是这样：
   // 外层头覆盖只有 31%，而「顶+背」两面就占 33%，说明不少角色的头外层是空的）。
   // 这条同时把 headO 从 55% 往 31% 压，是 3D 里最显眼的「脑袋大一圈」。
-  final noHatOuter = r.name.isNotEmpty &&
+  // lockOuter 时不参与：参考图里看到的头发/头盔得照画。
+  final noHatOuter = !lockOuter &&
+      r.name.isNotEmpty &&
       r.name != kDefaultSkinName &&
       _coverHash('${r.name}#noHat') % 100 < 25;
   if (hat != null && o.hat != 'none' && !noHatOuter) {

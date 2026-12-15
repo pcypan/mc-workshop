@@ -71,6 +71,11 @@ void main() {
     expect(find.text('图生图（参考图重绘）'), findsNothing);
     expect(find.byKey(const Key('skin_ai_ref')), findsNothing);
     expect(find.byKey(const Key('skin_ai_ref_prompt')), findsNothing);
+    // 参考图改成了「选图 → 视觉模型识别 → 分区色」这一套，入口是卡片上的选图按钮。
+    expect(find.byKey(const Key('skin_ai_reference')), findsOneWidget);
+    expect(find.byKey(const Key('skin_ai_ref_pick')), findsOneWidget);
+    expect(find.byKey(const Key('skin_ai_ref_clear')), findsNothing,
+        reason: '没选图时不该出现移除按钮');
 
     // 性别选择：默认男，可切到女。
     final male = find.byKey(const Key('skin_craft_gender_male'));
@@ -109,6 +114,8 @@ void main() {
     expect(find.text('生成预览'), findsNothing);
     expect(find.byKey(const Key('skin_craft_figure_front')), findsNothing);
     expect(find.byKey(const Key('skin_craft_figure_back')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('skin_ai_generate')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('skin_ai_generate')));
     await tester.pumpAndSettle();
     // 未配置时必须是「指向翻译设置」的提示，而不是笼统的「填 API Key」。

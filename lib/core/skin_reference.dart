@@ -1,0 +1,489 @@
+/// 参考图 → 皮肤配方的「看懂这张图」环节。
+///
+/// 与 `skin_image_channel.dart` 的分工：
+///
+/// - `skin_image_channel` 是**文生图**路线：让图像模型画一张新立绘，再从立绘
+///   采主色。它解决的是「文字模型没见过这个角色」；
+/// - 这里是**用户自带参考图**路线：图是事实，谁也不用画，只需要「看懂」。
+///
+/// 实测结论（决定了这里的做法）：
+///
+/// 1. 视觉模型能稳定给出分层描述（内层/外层/描边/靴/腰带/纹章），并且守
+///    `NOT_VISIBLE` 不瞎编 —— 但它报的 hex 是**概念正色**（蓝就报 `#0000FF`），
+///    不是照片实测色；
+/// 2. 本地 `paletteFromPng` 在**白底立绘**上很准，在**真实照片**上会采到背景
+///    墙、阴影、肤色，把衣服色挤掉。
+///
+/// 所以两边都要，但角色不同：**视觉模型定「哪个部位是什么色」，本地采样定
+/// 「这个色到底偏多少」**。前者给分区语义，后者给偏差校正。任何一边缺了都
+/// 能降级，不阻断主流程。
+library;
+
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'skin_image_channel.dart';
+import 'vision_chat.dart';
+
+/// 视觉模型的系统指令。
+///
+/// 三条硬约束都是踩过的坑：
+/// - `NOT_VISIBLE`：不写这条，模型会给半身像脑补靴子和腰带；
+/// - 「忽略背景与高光」：不写这条，真实照片会报出墙灰和反光白；
+/// - 「只输出一个 JSON」：不写这条，模型会先夸两句再给 JSON。
+const String kSkinReferenceSystemPrompt = '''
+You are a visual analyst for Minecraft pixel-art skin design. You read one
+reference image of a character and report what you actually see.
+
+Rules:
+1. Output ONLY one JSON object. No markdown fence, no prose before or after.
+2. Describe only what is visible. If a body part is not visible in the image,
+   write exactly "NOT_VISIBLE" for its text field and "" for its color field.
+   Never guess a boot or belt that is not in the frame.
+3. For colors, report the flat mid-tone of the part, as a 6-digit hex without
+   "#". Ignore background pixels, cast shadows and specular highlights.
+4. Separate inner garment from outer garment. If the character wears a coat,
+   jacket, cape or armor over a shirt, the shirt is the inner garment and the
+   coat is the outer garment. If only one layer is visible, say so.
+5. Keep hex values distinct between inner and outer layers whenever the image
+   shows two different fabrics; do not collapse them into one color.
+
+JSON schema:
+{
+  "subject": "short english name",
+  "description_en": "70-95 words: hair/head, eye color, skin tone, inner garment, outer garment, trim/accent parts, boots, belt, emblem, body build",
+  "tags": ["6-10 short english tags"],
+  "gender_hint": "male | female",
+  "frame_hint": "face_only | upper_body | full_body",
+  "colors": {
+    "skin": "RRGGBB",
+    "hair": "RRGGBB",
+    "eye": "RRGGBB",
+    "inner_garment": "RRGGBB",
+    "outer_garment": "RRGGBB",
+    "trim": "RRGGBB",
+    "boots": "RRGGBB",
+    "belt": "RRGGBB",
+    "emblem": "RRGGBB"
+  }
+}
+''';
+
+/// 视觉模型对一张参考图的解读结果。
+class SkinReferenceAnalysis {
+  const SkinReferenceAnalysis({
+    required this.subject,
+    required this.descriptionEn,
+    required this.colors,
+    required this.tags,
+    required this.genderHint,
+    required this.frameHint,
+    this.sampled,
+  });
+
+  /// 角色名（模型自己起的，只用于日志与配方 name 提示）。
+  final String subject;
+
+  /// 英文外观描述，直接作为配方模型的输入。
+  final String descriptionEn;
+
+  /// 部位 → `#RRGGBB`。缺失的部位不会出现在 map 里。
+  final Map<String, String> colors;
+
+  final List<String> tags;
+
+  /// `male` / `female` / `unknown`。**不可直接采信**：实测女性角色也会被判
+  /// male，页面上应让用户手动开关优先。
+  final String genderHint;
+
+  /// `face_only` / `upper_body` / `full_body`。半身像时下半身配色靠猜。
+  final String frameHint;
+
+  /// 本地像素采样结果（校正用，可能为 null）。
+  final SkinImagePalette? sampled;
+
+  bool get hasColors => colors.isNotEmpty;
+
+  /// 图上明确看不到下半身 —— 此时不应让模型的「靴子/腰带」猜测主导配色。
+  bool get isPartialFrame => frameHint == 'face_only' || frameHint == 'upper_body';
+
+  /// 部位名 → 中文，用于日志与提示。
+  static const Map<String, String> zoneLabels = {
+    'skin': '肤色',
+    'hair': '头发',
+    'eye': '眼睛',
+    'inner_garment': '内层衣物',
+    'outer_garment': '外层衣物',
+    'trim': '描边/镶边',
+    'boots': '靴子',
+    'belt': '腰带',
+    'emblem': '纹章',
+  };
+
+  /// 拼给配方模型的输入串。
+  ///
+  /// 关键点：**不能只给描述**。只给描述时配方模型会把 `garmentStyle` 留在
+  /// `auto`，款式靠猜；把分区色明确写出来，并点名「内层/外层必须是两个色」，
+  /// 外层才会从「一块同色」变成「一件有边界的衣服」。
+  String toRecipePromptClause() {
+    final buf = StringBuffer();
+    buf.writeln(descriptionEn.trim());
+
+    if (colors.isNotEmpty) {
+      buf.writeln();
+      buf.writeln('Observed colors in the reference image (hex):');
+      for (final zone in zoneLabels.keys) {
+        final hex = colors[zone];
+        if (hex == null || hex.isEmpty) continue;
+        buf.writeln('- ${zone.replaceAll('_', ' ')}: $hex');
+      }
+      buf.writeln();
+      buf.writeln('Map these observations into the recipe:');
+      buf.writeln('- inner garment → body.base (and palette.base)');
+      buf.writeln('- outer garment → outer.jacket and outer.sleeves');
+      buf.writeln('- trim → palette.accent / palette.trim / outer.hatTrim');
+      buf.writeln('- boots → legs.boot');
+      buf.writeln('- belt → legs.belt and outer.belt, buckle from trim');
+      buf.writeln('- emblem → body.emblem');
+      buf.writeln('- hair → palette.hair, outer.hat by hatStyle');
+      buf.writeln('- skin → palette.skin / palette.skinShade');
+      buf.writeln(
+        'Set outer.garmentStyle to "open" when the outer garment is worn open '
+        'over the inner one, "panel" when it is closed but trimmed, and '
+        '"outline" when only edges of it are visible.',
+      );
+      buf.writeln(
+        'Inner and outer garment must stay two different colors; never collapse '
+        'them into one.',
+      );
+    }
+
+    final swatches = sampled?.swatches ?? const <String>[];
+    if (swatches.isNotEmpty) {
+      buf.writeln();
+      buf.writeln(
+        'A local pixel sample of the same image found these hues '
+        '(${swatches.join(', ')}). They include background and skin tones, so '
+        'use them only to judge how far the observed colors above should be '
+        'shaded — not as additional garment colors.',
+      );
+    }
+    return buf.toString().trim();
+  }
+
+  @override
+  String toString() =>
+      'SkinReferenceAnalysis($subject, colors=${colors.length}, '
+      'frame=$frameHint, gender=$genderHint)';
+}
+
+/// 把参考图缩到视觉模型友好的尺寸并统一成 PNG。
+///
+/// 为什么要缩：手机照片 13.8MB，直接 base64 是 19MB，网关必然拒绝；
+/// 缩到长边 900 后实测只有几百 KB，识别质量没有肉眼可见的差别。
+/// 已经够小的图原样返回，避免无谓的重编码。
+Future<Uint8List> shrinkImageForVision(
+  Uint8List bytes, {
+  int maxEdge = 900,
+}) async {
+  if (bytes.isEmpty) return bytes;
+  ui.Image? probe;
+  try {
+    final codec = await ui.instantiateImageCodec(bytes);
+    final frame = await codec.getNextFrame();
+    probe = frame.image;
+  } catch (_) {
+    // 解不开就原样发，让服务端去报错，至少错误信息更准确。
+    return bytes;
+  }
+  final w = probe.width;
+  final h = probe.height;
+  probe.dispose();
+  if (w <= maxEdge && h <= maxEdge) return bytes;
+
+  final longest = w > h ? w : h;
+  final scale = maxEdge / longest;
+  final tw = (w * scale).round().clamp(1, maxEdge);
+  final th = (h * scale).round().clamp(1, maxEdge);
+  try {
+    final codec =
+        await ui.instantiateImageCodec(bytes, targetWidth: tw, targetHeight: th);
+    final frame = await codec.getNextFrame();
+    final data = await frame.image.toByteData(format: ui.ImageByteFormat.png);
+    frame.image.dispose();
+    if (data == null) return bytes;
+    return data.buffer.asUint8List();
+  } catch (_) {
+    return bytes;
+  }
+}
+
+/// 按文件头猜 MIME。视觉接口对 `data:` 前缀的类型很挑，猜错会被 400。
+String sniffImageMime(Uint8List bytes) {
+  if (bytes.length >= 8 &&
+      bytes[0] == 0x89 &&
+      bytes[1] == 0x50 &&
+      bytes[2] == 0x4E &&
+      bytes[3] == 0x47) {
+    return 'image/png';
+  }
+  if (bytes.length >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8) {
+    return 'image/jpeg';
+  }
+  if (bytes.length >= 12 &&
+      bytes[0] == 0x52 &&
+      bytes[1] == 0x49 &&
+      bytes[2] == 0x46 &&
+      bytes[3] == 0x46 &&
+      bytes[8] == 0x57 &&
+      bytes[9] == 0x45 &&
+      bytes[10] == 0x42 &&
+      bytes[11] == 0x50) {
+    return 'image/webp';
+  }
+  return 'image/png';
+}
+
+/// 看懂一张参考图：视觉描述 + 分区色 + 本地采样。
+///
+/// 失败语义分两级：
+/// - 视觉调用失败 → 抛 [VisionChatException]，由调用方决定是否回退到纯文字；
+/// - 本地采样失败 → 只是 [SkinReferenceAnalysis.sampled] 为 null，不影响返回。
+Future<SkinReferenceAnalysis> analyzeSkinReference(
+  VisionChatConfig cfg, {
+  required Uint8List imageBytes,
+  String? hintText,
+  Duration timeout = const Duration(seconds: 120),
+}) async {
+  final shrunk = await shrinkImageForVision(imageBytes);
+  final mime = sniffImageMime(shrunk);
+
+  final userText = StringBuffer(
+    'Analyze this character for a Minecraft pixel skin.',
+  );
+  final hint = (hintText ?? '').trim();
+  if (hint.isNotEmpty) {
+    // 用户写的角色名往往是「这是什么角色」的唯一线索，必须带给模型；
+    // 但要提醒它别拿先验覆盖图上看到的东西。
+    userText.write(
+      '\nThe user calls this character: $hint. Use it only to name the subject; '
+      'the colors must still come from the image itself.',
+    );
+  }
+
+  final raw = await chatWithImage(
+    cfg,
+    imageBytes: shrunk,
+    mimeType: mime,
+    systemPrompt: kSkinReferenceSystemPrompt,
+    userText: userText.toString(),
+    timeout: timeout,
+  );
+
+  final json = extractJsonObject(raw);
+  if (json == null) {
+    throw const VisionChatException(
+      '视觉模型没有返回可解析的 JSON，请换一个多模态模型再试。',
+    );
+  }
+
+  final rawColors = <String, String>{};
+  final rawColorsJson = json['colors'];
+  if (rawColorsJson is Map) {
+    for (final entry in rawColorsJson.entries) {
+      final key = '${entry.key}'.trim().toLowerCase();
+      if (!SkinReferenceAnalysis.zoneLabels.containsKey(key)) continue;
+      final hex = _normalizeHex(entry.value);
+      if (hex != null) rawColors[key] = hex;
+    }
+  }
+
+  final description = _stringOr(json['description_en'], '');
+  if (description.isEmpty && rawColors.isEmpty) {
+    throw const VisionChatException(
+      '视觉模型认出了图，但没给出可用的外观描述或配色。',
+    );
+  }
+
+  final tags = <String>[];
+  final rawTags = json['tags'];
+  if (rawTags is List) {
+    for (final t in rawTags) {
+      final s = '$t'.trim();
+      if (s.isNotEmpty) tags.add(s);
+    }
+  }
+
+  SkinImagePalette? sampled;
+  try {
+    // 采样只是校正参考，失败不影响主流程。
+    sampled = await paletteFromPng(imageBytes);
+  } catch (_) {
+    sampled = null;
+  }
+
+  // 视觉模型报的 hex 是概念正色（蓝就报 #0000FF），直接用会渲染出荧光条纹；
+  // 本地采样拿到的是这张图真实的明暗与饱和度。两者结合才是「图上是什么色」。
+  final colors = refineColorsWithSample(
+    rawColors,
+    sampled?.swatches ?? const <String>[],
+  );
+
+  return SkinReferenceAnalysis(
+    subject: _stringOr(json['subject'], ''),
+    descriptionEn: description,
+    colors: colors,
+    tags: tags,
+    genderHint: _genderOf(json['gender_hint']),
+    frameHint: _frameOf(json['frame_hint']),
+    sampled: sampled,
+  );
+}
+
+String _stringOr(Object? v, String fallback) {
+  if (v is String) {
+    final t = v.trim();
+    if (t.isNotEmpty && t.toUpperCase() != 'NOT_VISIBLE') return t;
+  }
+  return fallback;
+}
+
+/// `#aabbcc` / `aabbcc` / `AABBCC` / `"NOT_VISIBLE"` → `#AABBCC` 或 null。
+String? _normalizeHex(Object? v) {
+  if (v is! String) return null;
+  var t = v.trim().replaceAll('#', '').toUpperCase();
+  if (t.length == 3) {
+    // 简写 rgb → rrggbb
+    t = t.split('').map((c) => '$c$c').join();
+  }
+  if (!RegExp(r'^[0-9A-F]{6}$').hasMatch(t)) return null;
+  return '#$t';
+}
+
+/// 用本地像素采样给视觉模型报的色「降调」。
+///
+/// 为什么必须有这一步：视觉模型报的是**概念正色** —— 蓝就报 `#0000FF`、
+/// 红就报 `#FF0000`。这套色直接进配方，64×64 上会渲染成荧光条纹，跟照片
+/// 里那件深海军蓝的衣服完全不是一回事（实测奥特曼立绘：`#0000FF` 描边
+/// 渲染出来是几道亮蓝条）。
+///
+/// 做法是有意保守的：
+/// - 只在**色相接近**（≤20°）的采样色之间找参照，绝不跨色相硬套 ——
+///   真实照片的采样里混着墙纸棕、背景灰，跨色相套会把衣服染成背景色；
+/// - 只把饱和度与明度往采样值拉一半（并夹在 `S≤0.82`、`V∈[0.26,0.80]`），
+///   色相仍用视觉模型的判断。任一边单独都不够可信，各退一步最稳；
+/// - 采样色是中性灰（S<0.15）时**完全不碰**：银白盔甲、白衬衫就该是银白，
+///   拉向"画面平均色"只会把它染脏。
+///
+/// [swatches] 为空、没有色相接近的采样色、或者原色本身是中性色时，原样返回。
+Map<String, String> refineColorsWithSample(
+  Map<String, String> colors,
+  List<String> swatches,
+) {
+  if (colors.isEmpty || swatches.isEmpty) return colors;
+  final samples = <_Hsv>[];
+  for (final s in swatches) {
+    final hsv = _parseHsv(s);
+    if (hsv != null) samples.add(hsv);
+  }
+  if (samples.isEmpty) return colors;
+
+  final out = <String, String>{};
+  for (final entry in colors.entries) {
+    final hsv = _parseHsv(entry.value);
+    // 中性色（银/白/黑/灰）不动：这类"没有色相"的颜色最容易被采样带偏。
+    if (hsv == null || hsv.s < 0.15) {
+      out[entry.key] = entry.value;
+      continue;
+    }
+    _Hsv? best;
+    var bestDist = double.infinity;
+    for (final s in samples) {
+      if (s.s < 0.12) continue; // 采样里的灰不是这件衣服的色
+      final dh = _hueDistance(hsv.h, s.h);
+      if (dh > 20) continue;
+      if (dh < bestDist) {
+        bestDist = dh;
+        best = s;
+      }
+    }
+    if (best == null) {
+      out[entry.key] = entry.value;
+      continue;
+    }
+    final s = (((hsv.s + best.s) / 2).clamp(0.0, 0.82));
+    final v = (((hsv.v + best.v) / 2).clamp(0.26, 0.80));
+    out[entry.key] = _toHex(_Hsv(hsv.h, s, v));
+  }
+  return out;
+}
+
+/// 色相环上的最短距离（0–180°）。
+double _hueDistance(double a, double b) {
+  final d = (a - b).abs() % 360;
+  return d > 180 ? 360 - d : d;
+}
+
+class _Hsv {
+  const _Hsv(this.h, this.s, this.v);
+  final double h; // 0–360
+  final double s; // 0–1
+  final double v; // 0–1
+}
+
+_Hsv? _parseHsv(String hex) {
+  var t = hex.trim().replaceAll('#', '');
+  if (t.length == 3) t = t.split('').map((c) => '$c$c').join();
+  if (!RegExp(r'^[0-9A-Fa-f]{6}$').hasMatch(t)) return null;
+  final r = int.parse(t.substring(0, 2), radix: 16) / 255;
+  final g = int.parse(t.substring(2, 4), radix: 16) / 255;
+  final b = int.parse(t.substring(4, 6), radix: 16) / 255;
+  final max = [r, g, b].reduce((x, y) => x > y ? x : y);
+  final min = [r, g, b].reduce((x, y) => x < y ? x : y);
+  final delta = max - min;
+  var h = 0.0;
+  if (delta > 0) {
+    if (max == r) {
+      h = 60 * (((g - b) / delta) % 6);
+    } else if (max == g) {
+      h = 60 * ((b - r) / delta + 2);
+    } else {
+      h = 60 * ((r - g) / delta + 4);
+    }
+  }
+  if (h < 0) h += 360;
+  return _Hsv(h, max == 0 ? 0 : delta / max, max);
+}
+
+String _toHex(_Hsv c) {
+  final v = c.v;
+  final s = c.s;
+  final i = (c.h / 60).floor();
+  final f = c.h / 60 - i;
+  final p = v * (1 - s);
+  final q = v * (1 - s * f);
+  final t = v * (1 - s * (1 - f));
+  final (r, g, b) = switch (i % 6) {
+    0 => (v, t, p),
+    1 => (q, v, p),
+    2 => (p, v, t),
+    3 => (p, q, v),
+    4 => (t, p, v),
+    _ => (v, p, q),
+  };
+  String h2(double x) =>
+      (x * 255).round().clamp(0, 255).toRadixString(16).padLeft(2, '0').toUpperCase();
+  return '#${h2(r)}${h2(g)}${h2(b)}';
+}
+
+String _genderOf(Object? v) {
+  final t = '${v ?? ''}'.trim().toLowerCase();
+  if (t == 'male' || t == 'female') return t;
+  return 'unknown';
+}
+
+String _frameOf(Object? v) {
+  final t = '${v ?? ''}'.trim().toLowerCase();
+  if (t == 'face_only' || t == 'upper_body' || t == 'full_body') return t;
+  return 'unknown';
+}
