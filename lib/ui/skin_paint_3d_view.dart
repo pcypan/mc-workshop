@@ -60,6 +60,43 @@ class SkinTexelHit {
   }
 }
 
+/// 3D 涂画：页面推回来的指针阶段（按下 / 拖动 / 抬起）。
+enum SkinPaintPhase { down, move, up }
+
+/// 一次 3D 涂画事件：down/move 带命中的纹理格，up 不带。
+class SkinPaintEvent {
+  const SkinPaintEvent(this.phase, [this.hit]);
+
+  final SkinPaintPhase phase;
+  final SkinTexelHit? hit;
+
+  /// 解析页面 postMessage 过来的消息（`{type:'paint', phase, hit, gx, ...}`）。
+  /// 不是涂画消息或格式不对时返回 null。
+  static SkinPaintEvent? tryParse(Object? raw) {
+    dynamic data = raw;
+    if (data is String) {
+      try {
+        data = jsonDecode(data);
+      } catch (_) {
+        return null;
+      }
+    }
+    if (data is! Map) return null;
+    if (data['type'] != 'paint') return null;
+    final phase = switch (data['phase']) {
+      'down' => SkinPaintPhase.down,
+      'move' => SkinPaintPhase.move,
+      'up' => SkinPaintPhase.up,
+      _ => null,
+    };
+    if (phase == null) return null;
+    return SkinPaintEvent(
+      phase,
+      phase == SkinPaintPhase.up ? null : SkinTexelHit.tryParse(data),
+    );
+  }
+}
+
 /// 3D 拖放视图。外面用 [GlobalKey<SkinPaint3dViewState>] 调 [pickAt]/[hoverAt]。
 class SkinPaint3dView extends StatefulWidget {
   const SkinPaint3dView({
@@ -69,6 +106,8 @@ class SkinPaint3dView extends StatefulWidget {
     this.slim = false,
     this.height = 360,
     this.onUnavailable,
+    this.onPaint,
+    this.brushSize = 1,
   });
 
   /// 当前皮肤 PNG（64×64）。变化时只换纹理，相机视角保留。
@@ -81,6 +120,12 @@ class SkinPaint3dView extends StatefulWidget {
 
   /// WebView2 运行时缺失等硬失败时回调（页面据此隐藏 3D 入口，2D 继续可用）。
   final void Function(String reason)? onUnavailable;
+
+  /// 三期：3D 涂画事件（涂画模式开启时，左键在模型上按下/拖动/抬起）。
+  final void Function(SkinPaintEvent event)? onPaint;
+
+  /// 三期：笔刷尺寸（1..4），用于 3D 视图里的光标圈大小。
+  final int brushSize;
 
   @override
   State<SkinPaint3dView> createState() => SkinPaint3dViewState();
@@ -101,8 +146,13 @@ class SkinPaint3dViewState extends State<SkinPaint3dView> {
   /// 最近一次成功推送的皮肤，用于判断要不要换纹理。
   int _pushedHash = 0;
 
+  /// 三期：是否处于 3D 涂画模式（页面里左键落笔、右键旋转）。
+  bool _paintMode = false;
+  StreamSubscription<dynamic>? _msgSub;
+
   SkinTexelHit? get lastHit => _lastHit;
   bool get available => _ready && !_failed;
+  bool get paintMode => _paintMode;
 
   @override
   void initState() {
@@ -119,10 +169,14 @@ class SkinPaint3dViewState extends State<SkinPaint3dView> {
         png.hashCode != _pushedHash) {
       _pushTexture();
     }
+    if (widget.brushSize != oldWidget.brushSize && _paintMode) {
+      _applyBrushSize();
+    }
   }
 
   @override
   void dispose() {
+    _msgSub?.cancel();
     _controller?.dispose();
     super.dispose();
   }
@@ -139,6 +193,11 @@ class SkinPaint3dViewState extends State<SkinPaint3dView> {
         return;
       }
       setState(() => _controller = controller);
+      // 三期：页面用 chrome.webview.postMessage 推涂画事件（按下/拖动/抬起）。
+      _msgSub = controller.webMessage.listen(
+        _onWebMessage,
+        onError: (Object _) {},
+      );
       // #edit：页面收起标题条与工具栏，只留模型和拾取
       await controller.loadUrl('${pageUri.toString()}#edit');
       // loadUrl 返回时脚本不一定跑完，轮询等 loadSkin 就绪
@@ -150,6 +209,7 @@ class SkinPaint3dViewState extends State<SkinPaint3dView> {
             if (!mounted) return;
             setState(() => _ready = true);
             await _pushTexture();
+            if (_paintMode) await setPaintMode(true, brushSize: widget.brushSize);
             return;
           }
         } catch (_) {
@@ -245,6 +305,35 @@ class SkinPaint3dViewState extends State<SkinPaint3dView> {
     } finally {
       _pickInFlight = false;
     }
+  }
+
+  /// 页面推来的消息：只关心 `{type:'paint'}`，其余（如宿主自定义消息）忽略。
+  void _onWebMessage(dynamic msg) {
+    final ev = SkinPaintEvent.tryParse(msg);
+    if (ev == null) return;
+    widget.onPaint?.call(ev);
+  }
+
+  /// 三期：开关 3D 涂画。开启后左键在模型上落笔、右键拖动旋转；
+  /// 关闭恢复默认的左键旋转。页面未就绪时只记状态，就绪后自动补发。
+  Future<void> setPaintMode(bool on, {int? brushSize}) async {
+    _paintMode = on;
+    final c = _controller;
+    if (c == null || !_ready) return;
+    final size = brushSize ?? widget.brushSize;
+    try {
+      await c.executeScript('window.setPaintMode(${on ? 'true' : 'false'}, $size);');
+    } catch (_) {
+      // 页面脚本出错不抛给上层：下一次切换会再试
+    }
+  }
+
+  Future<void> _applyBrushSize() async {
+    final c = _controller;
+    if (c == null || !_ready) return;
+    try {
+      await c.executeScript('window.setPaintBrushSize(${widget.brushSize});');
+    } catch (_) {}
   }
 
   Future<void> clearHover() async {

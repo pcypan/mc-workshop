@@ -997,6 +997,199 @@
 
   window.clearHover = function () { window.hideGhost(); };
 
+  // -------------------------------- 三期：3D 直接涂画
+  //
+  // 涂画模式下「左键在模型上落笔」：在 window 捕获阶段截住 pointerdown /
+  // pointermove / pointerup，用同一套 pickTexel 射线拿到 (gx, gy)，再把消息
+  // 通过 chrome.webview.postMessage 发给 Dart（Dart 侧转给 _strokeBegin /
+  // _strokeContinue / _strokeEnd，与 2D 画布逐格一致）。
+  // 命中失败（点在空白处）不拦截，事件照旧落到 OrbitControls 上旋转；
+  // OrbitControls 的 RIGHT 在涂画模式下改成 0（ROTATE，原本是 PAN），
+  // 左键仍保留 ROTATE —— 模型上被捕获阶段截走、空白处照常旋转，
+  // 所以涂画模式下：左键在模型上落笔 / 空白处旋转，右键拖动旋转，滚轮缩放。
+  var paintMode = false;
+  var painting = false;
+  var paintPointer = null;
+  var paintLast = null;
+  var paintHooksInstalled = false;
+  var paintMouseSaved = null;
+
+  function postPaint(phase, hit) {
+    var msg = { type: 'paint', phase: phase };
+    if (hit && hit.hit) {
+      msg.hit = true;
+      msg.gx = hit.gx;
+      msg.gy = hit.gy;
+      msg.part = hit.part;
+      msg.layer = hit.layer;
+    } else {
+      msg.hit = false;
+    }
+    window.__lastPaintMsg = msg;
+    if (!window.__paintMsgs) window.__paintMsgs = [];
+    window.__paintMsgs.push(msg);
+    if (window.__paintMsgs.length > 300) window.__paintMsgs.shift();
+    try {
+      if (window.chrome && window.chrome.webview &&
+          typeof window.chrome.webview.postMessage === 'function') {
+        window.chrome.webview.postMessage(msg);
+      }
+    } catch (e) { /* 宿主不在（普通浏览器打开预览）时忽略 */ }
+  }
+
+  function setPaintMouseButtons(on) {
+    var v = viewer;
+    if (!v || !v.controls || !v.controls.mouseButtons) return;
+    var mb = v.controls.mouseButtons;
+    if (on) {
+      if (!paintMouseSaved) {
+        paintMouseSaved = { RIGHT: mb.RIGHT };
+      }
+      // LEFT 保持 ROTATE：点在模型上会被捕获阶段截走，空白处照常旋转；
+      // RIGHT 改成 ROTATE（原本是 PAN），给涂画模式留一个明确的旋转键。
+      mb.RIGHT = 0;
+    } else if (paintMouseSaved) {
+      mb.RIGHT = paintMouseSaved.RIGHT;
+      paintMouseSaved = null;
+    }
+  }
+
+  /// 笔刷光标：命中的纹理格画半透明幽灵格 + 按笔刷尺寸换算的圆环。
+  function paintHoverAt(clientX, clientY, hitOpt) {
+    var r = hitOpt || window.pickTexel(clientX, clientY);
+    window.__paintLastHover = (r && r.hit)
+      ? { hit: true, gx: r.gx, gy: r.gy, part: r.part, layer: r.layer }
+      : { hit: false };
+    if (!ghostCtx) return r;
+    if (r && r.hit && r.corners) {
+      window.showGhost(r.corners);
+      var c = r.corners;
+      var edge = 0;
+      for (var i = 0; i < 4; i++) {
+        var a = c[i], b = c[(i + 1) % 4];
+        edge += Math.sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]));
+      }
+      edge /= 4;
+      var rad = Math.max(3, edge * 0.5 * Math.max(1, paintSize));
+      ghostCtx.beginPath();
+      ghostCtx.arc(clientX, clientY, rad + 1.5, 0, Math.PI * 2);
+      ghostCtx.strokeStyle = 'rgba(0,0,0,0.55)';
+      ghostCtx.lineWidth = 2.5;
+      ghostCtx.stroke();
+      ghostCtx.beginPath();
+      ghostCtx.arc(clientX, clientY, rad, 0, Math.PI * 2);
+      ghostCtx.strokeStyle = 'rgba(255,255,255,0.95)';
+      ghostCtx.lineWidth = 1.5;
+      ghostCtx.stroke();
+    } else {
+      sizeGhost();
+      ghostCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    }
+    return r;
+  }
+
+  function installPaintHooks() {
+    if (paintHooksInstalled) return;
+    paintHooksInstalled = true;
+
+    window.addEventListener('pointerdown', function (e) {
+      if (!paintMode || !viewer) return;
+      if (e.target !== viewer.canvas) return;
+      if (e.pointerType === 'touch') return;
+      if (e.button !== 0) return;   // 右键/中键照旧交给 OrbitControls
+      var hit = window.pickTexel(e.clientX, e.clientY);
+      if (!hit.hit) return;         // 点在空白处：不拦截，左键仍可旋转
+      e.stopPropagation();
+      e.preventDefault();
+      painting = true;
+      paintPointer = e.pointerId;
+      paintLast = hit.gx + ',' + hit.gy;
+      try { viewer.canvas.setPointerCapture(e.pointerId); } catch (err) { /* 合成事件无捕获 */ }
+      paintHoverAt(e.clientX, e.clientY, hit);
+      postPaint('down', hit);
+    }, true);
+
+    window.addEventListener('pointermove', function (e) {
+      if (!paintMode || !viewer) return;
+      if (e.pointerType === 'touch') return;
+      if (painting && e.pointerId === paintPointer) {
+        e.stopPropagation();
+        var hit = window.pickTexel(e.clientX, e.clientY);
+        paintHoverAt(e.clientX, e.clientY, hit);
+        if (hit.hit) {
+          var key = hit.gx + ',' + hit.gy;
+          if (key !== paintLast) {
+            paintLast = key;
+            postPaint('move', hit);
+          }
+        }
+        return;
+      }
+      if (e.target !== viewer.canvas) {
+        window.__paintLastHover = { hit: false };
+        return;
+      }
+      if (e.buttons !== 0) {
+        // 正在用右键旋转/中键缩放：先收起涂画光标，避免残留
+        if (ghostCtx) {
+          sizeGhost();
+          ghostCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        }
+        return;
+      }
+      paintHoverAt(e.clientX, e.clientY);
+    }, true);
+
+    function paintEnd(e) {
+      if (!paintMode || !painting) return;
+      if (e.pointerId !== paintPointer) return;
+      e.stopPropagation();
+      painting = false;
+      paintPointer = null;
+      paintLast = null;
+      postPaint('up', null);
+      paintHoverAt(e.clientX, e.clientY);
+    }
+    window.addEventListener('pointerup', paintEnd, true);
+    window.addEventListener('pointercancel', paintEnd, true);
+  }
+
+  /// 开关 3D 涂画。on=false 时恢复左键旋转与默认光标。
+  window.setPaintMode = function (on, size) {
+    paintMode = !!on;
+    if (typeof size === 'number' && size > 0) paintSize = size;
+    installPaintHooks();
+    setPaintMouseButtons(paintMode);
+    if (!paintMode) {
+      painting = false;
+      paintPointer = null;
+      paintLast = null;
+      window.hideGhost();
+    }
+    var v = viewer;
+    if (v && v.canvas) v.canvas.style.cursor = paintMode ? 'crosshair' : '';
+    return { ok: true, paintMode: paintMode, size: paintSize };
+  };
+
+  window.setPaintBrushSize = function (size) {
+    if (typeof size === 'number' && size > 0) paintSize = size;
+    return paintSize;
+  };
+
+  /// 探针/排查用：涂画状态快照（只读）。
+  window.__paintState = function () {
+    var mb = (viewer && viewer.controls) ? viewer.controls.mouseButtons : null;
+    return {
+      paintMode: paintMode,
+      painting: painting,
+      size: paintSize,
+      mouseButtons: mb ? { LEFT: mb.LEFT, RIGHT: mb.RIGHT } : null,
+      lastHover: window.__paintLastHover || null,
+      lastMsg: window.__lastPaintMsg || null,
+      msgCount: window.__paintMsgs ? window.__paintMsgs.length : 0
+    };
+  };
+
   /// 只换纹理，不动相机、不重建场景。
   ///
   /// skinview3d 把皮肤画在 viewer.skinCanvas 上再由 skinTexture 采样，

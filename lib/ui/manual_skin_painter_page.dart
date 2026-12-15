@@ -253,6 +253,7 @@ class ManualSkinPainterPage extends StatefulWidget {
     this.title = '手动绘制器',
     this.onWarn,
     this.partPoolOverride,
+    this.debugAllow3dPaint = false,
   });
 
   /// 进来时的底图（通常是当前预览里的皮肤）；为空则从透明画布开始。
@@ -266,6 +267,11 @@ class ManualSkinPainterPage extends StatefulWidget {
 
   /// 仅测试注入：跳过 asset 加载直接给部件池。生产留空走 load()。
   final SkinPartPool? partPoolOverride;
+
+  /// 仅测试注入：单测环境没有 WebView2，允许打开「3D 涂画」开关并用
+  /// `debugFeed3dPaint` 直接喂事件，走的是与 WebView postMessage 同一条
+  /// `_on3dPaint` 链路（生产恒为 false，视图不可用时开关会被禁用并提示）。
+  final bool debugAllow3dPaint;
 
   @override
   State<ManualSkinPainterPage> createState() => _ManualSkinPainterPageState();
@@ -357,6 +363,15 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   /// 拖动经过 3D 时的当前命中，用于状态栏提示（不画东西：幽灵格在页面里画）。
   SkinTexelHit? _drag3dHit;
   String _pick3dNote = '';
+
+  // ===== 三期：3D 直接涂画 =====
+  //
+  // 3D 视图只负责「指针落在哪一格」，像素写入仍走 _strokeBegin /
+  // _strokeContinue / _strokeEnd 这三条与 2D 画布完全相同的入口——
+  // 所以撤销、选区、镜像、抖动、不透明度、预览与草稿全部自动继承。
+  bool _paint3d = false;
+  SkinTexelHit? _paint3dHit;
+  Timer? _paint3dPreviewTimer;
 
   // ===== 参考图描摹（按面贴入）=====
   //
@@ -519,6 +534,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   void dispose() {
     _draftTimer?.cancel();
     _previewTimer?.cancel();
+    _paint3dPreviewTimer?.cancel();
     super.dispose();
   }
 
@@ -556,7 +572,11 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       _pan = Offset.zero;
       _skinPalette = extractDominantColors(_pixels);
       _recomputeRecolorMask();
+      // 3D 涂画只认皮肤：切图层时统一退出涂画模式，避免笔误落到别的层。
+      _paint3d = false;
+      _paint3dHit = null;
     });
+    _view3dKey.currentState?.setPaintMode(false);
     _refreshPreview();
   }
 
@@ -1519,6 +1539,88 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     await _placeDropped(data, (hit.gx, hit.gy), faceRect: faceRect);
   }
 
+  // ===== 三期：3D 直接涂画 =====
+
+  /// 开关 3D 涂画。只作用于皮肤层和可用的 3D 视图；走不通就明确提示、不改状态。
+  Future<void> _set3dPaint(bool on) async {
+    final st = _view3dKey.currentState;
+    if (on) {
+      if (_layer != SkinEditLayer.skin) {
+        setState(() => _pick3dNote = '3D 涂画只作用于皮肤层：披风请在 2D 画布上绘制');
+        return;
+      }
+      if (st == null || (!st.available && !widget.debugAllow3dPaint)) {
+        setState(() => _pick3dNote =
+            '3D 涂画不可用：3D 视图尚未就绪或 WebView2 运行时缺失，2D 画布与部件拖放不受影响');
+        return;
+      }
+    }
+    setState(() {
+      _paint3d = on;
+      _paint3dHit = null;
+      _pick3dNote = on
+          ? '3D 涂画已开启：左键在模型上落笔，右键拖动旋转，滚轮缩放'
+          : '已退出 3D 涂画：左键拖动恢复旋转视角';
+      _statusHint = on ? '3D 涂画中：左键落笔 / 右键旋转' : '已退出 3D 涂画';
+    });
+    await st?.setPaintMode(on, brushSize: _brushSize);
+  }
+
+  /// 页面推来的 3D 涂画事件（left down/move/up → postMessage）。
+  /// 直接喂给与 2D 画布同一套笔触函数，像素结果逐格一致。
+  void _on3dPaint(SkinPaintEvent e) {
+    if (!mounted || !_paint3d) return;
+    if (_layer != SkinEditLayer.skin) return;
+    switch (e.phase) {
+      case SkinPaintPhase.down:
+        final hit = e.hit;
+        if (hit == null) return;
+        _paint3dHit = hit;
+        if (_showOriginal) {
+          widget.onWarn?.call('当前显示原图（对比模式），关闭对比后再涂画。');
+          return;
+        }
+        _strokeBegin((hit.gx, hit.gy));
+        _schedulePaint3dPreview();
+      case SkinPaintPhase.move:
+        final hit = e.hit;
+        if (hit == null) return;
+        _paint3dHit = hit;
+        _strokeContinue((hit.gx, hit.gy));
+        _schedulePaint3dPreview();
+      case SkinPaintPhase.up:
+        _paint3dPreviewTimer?.cancel();
+        _paint3dPreviewTimer = null;
+        _strokeEnd();
+        if (mounted) {
+          final hit = _paint3dHit;
+          final label = hit == null
+              ? ''
+              : '${uvFaceAt(hit.gx, hit.gy, outer: hit.outer)?.label ?? ''} ';
+          setState(() {
+            _pick3dNote = '3D 涂画：一笔已写入（$label可 Ctrl+Z 撤销）';
+            // 清掉落点，让面板底部显示上面这条「一笔已写入」提示
+            _paint3dHit = null;
+          });
+        }
+    }
+  }
+
+  /// 单测入口：模拟 WebView 推来一条 3D 涂画事件（生产走 onPaint 同一条链路）。
+  @visibleForTesting
+  void debugFeed3dPaint(SkinPaintEvent e) => _on3dPaint(e);
+
+  /// 3D 涂画过程中的实时回显：节流刷新当前图层纹理（80ms 一次），
+  /// 抬笔后仍由 _strokeEnd → _afterEdit 的防抖预览做最终落盘。
+  void _schedulePaint3dPreview() {
+    if (_paint3dPreviewTimer != null) return;
+    _paint3dPreviewTimer = Timer(const Duration(milliseconds: 80), () {
+      _paint3dPreviewTimer = null;
+      if (!mounted || !_paint3d) return;
+      _refreshPreview(only: _layer);
+    });
+  }
+
   // ===== 参考图描摹 =====
 
   Future<void> _pickTraceImage() async {
@@ -1853,10 +1955,21 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   children: [
                     _chipToggle(
                       key: const Key('manual_3d_toggle'),
-                      label: '3D 落点贴入',
+                      label: '3D 落点与涂画',
                       on: _show3dPanel,
-                      onTap: () =>
-                          setState(() => _show3dPanel = !_show3dPanel),
+                      onTap: () {
+                        final next = !_show3dPanel;
+                        setState(() {
+                          _show3dPanel = next;
+                          if (!next) {
+                            _paint3d = false;
+                            _paint3dHit = null;
+                          }
+                        });
+                        if (!next) {
+                          _view3dKey.currentState?.setPaintMode(false);
+                        }
+                      },
                     ),
                     const SizedBox(width: 8),
                     _chipToggle(
@@ -2156,17 +2269,34 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     );
   }
 
-  /// 3D 落点面板：部件从货架长按拖到模型上，松手贴在命中的那一面里。
+  /// 3D 落点面板：部件从货架长按拖到模型上，松手贴在命中的那一面里；
+  /// 三期起也是 3D 涂画画布（左键在模型上落笔，右键拖动旋转）。
   Widget _build3dPanel(McColors c) {
     final hit = _drag3dHit;
     final note = _pick3dNote;
+    final paintHit = _paint3dHit;
+    final String noteText;
+    if (hit != null) {
+      noteText = '将贴入：${uvFaceAt(hit.gx, hit.gy, outer: hit.outer)?.label ?? ''} '
+          '(${hit.gx}, ${hit.gy})';
+    } else if (_paint3d && paintHit != null) {
+      noteText = '3D 涂画：${uvFaceAt(paintHit.gx, paintHit.gy, outer: paintHit.outer)?.label ?? ''} '
+          '(${paintHit.gx}, ${paintHit.gy}) · 右键拖动旋转';
+    } else if (note.isNotEmpty) {
+      noteText = note;
+    } else if (_paint3d) {
+      noteText = '3D 涂画中：左键在模型上落笔，右键拖动旋转，滚轮缩放';
+    } else {
+      noteText = '提示：打开「3D 涂画」可直接在模型上落笔；不开时把部件拖到模型上可贴入';
+    }
     return Container(
       key: const Key('manual_3d_panel'),
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: c.card2,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: c.line),
+        border: Border.all(
+            color: _paint3d ? c.diamond.withValues(alpha: 0.7) : c.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -2177,8 +2307,12 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  '把部件拖到模型上：松手贴在指针所在的那一面',
-                  style: TextStyle(fontSize: 11.5, color: c.muted),
+                  _paint3d
+                      ? '3D 涂画中：左键落笔 · 右键旋转 · 滚轮缩放'
+                      : '左键拖动旋转；把部件拖到模型上可贴入',
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      color: _paint3d ? c.diamond : c.muted),
                 ),
               ),
               TextButton(
@@ -2198,6 +2332,29 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   if (mounted) setState(() => _pick3dNote = '自检：$r');
                 },
                 child: const Text('自检', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilterChip(
+                key: const Key('manual_3d_paint'),
+                avatar: Icon(Icons.brush, size: 14,
+                    color: _paint3d ? c.diamond : c.muted),
+                label: const Text('3D 涂画', style: TextStyle(fontSize: 12)),
+                selected: _paint3d,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => _set3dPaint(v),
+              ),
+              Text(
+                _paint3d
+                    ? '当前工具：${_tool.label} · 笔刷 $_brushSize · 写满一笔可 Ctrl+Z 撤销'
+                    : '开启后左键在模型上直接画（与 2D 画布逐格一致），右键拖动旋转',
+                style: TextStyle(fontSize: 11, color: c.muted),
               ),
             ],
           ),
@@ -2223,9 +2380,16 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                     capePng: _capePreviewPng,
                     slim: _model == SkinModel.slim,
                     height: 340,
+                    brushSize: _brushSize,
+                    onPaint: _on3dPaint,
                     onUnavailable: (reason) {
                       if (mounted) {
-                        setState(() => _pick3dNote = '3D 落点不可用：$reason');
+                        setState(() {
+                          _pick3dNote = '3D 落点不可用：$reason';
+                          // WebView2 不可用：退掉涂画模式，2D 画布照常可用。
+                          _paint3d = false;
+                          _paint3dHit = null;
+                        });
                       }
                     },
                   ),
@@ -2235,12 +2399,10 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           ),
           const SizedBox(height: 6),
           Text(
-            hit == null
-                ? (note.isEmpty ? '提示：先把鼠标停在模型上，状态栏会显示当前格' : note)
-                : '将贴入：${uvFaceAt(hit.gx, hit.gy, outer: hit.outer)?.label ?? ''} '
-                    '(${hit.gx}, ${hit.gy})',
+            noteText,
             key: const Key('manual_3d_note'),
-            style: TextStyle(fontSize: 11, color: c.muted),
+            style: TextStyle(
+                fontSize: 11, color: _paint3d ? c.diamond : c.muted),
           ),
         ],
       ),
