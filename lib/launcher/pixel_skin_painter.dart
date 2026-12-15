@@ -316,7 +316,8 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
     _finishRampDetail(b, t,
         bakeStrength: bakeStrength,
         bakeAo: bakeAo,
-        bakeMinFaceWidth: bakeMinFaceWidth);
+        bakeMinFaceWidth: bakeMinFaceWidth,
+        lockOuter: lockOuter);
     _snap('06_detail', b);
   }
 
@@ -722,7 +723,8 @@ void _shadowLowerEdge(
 void _finishRampDetail(PixelBuffer b, SkinRecipe r,
     {double bakeStrength = kSkinBakeStrength,
     double bakeAo = kSkinBakeAo,
-    int bakeMinFaceWidth = kSkinBakeMinFaceWidth}) {
+    int bakeMinFaceWidth = kSkinBakeMinFaceWidth,
+    bool lockOuter = false}) {
   final amount = r.noise;
 
   // —— 噪声 ——
@@ -789,12 +791,17 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
     //   rightLeg (0,32)  w4 d4 h12 → x 0..16,  y 32..48
     //   leftArm  (48,48) w4 d4 h12 → x 48..64, y 48..64
     //   leftLeg  (0,48)  w4 d4 h12 → x 0..16,  y 48..64
-    [32, 0, 32, 16], // 头部外层
-    [16, 32, 24, 16], // 身体外层
-    [40, 32, 16, 16], // 右臂外层
-    [0, 32, 16, 16], // 右腿外层
-    [48, 48, 16, 16], // 左臂外层
-    [0, 48, 16, 16], // 左腿外层
+    // 参考图模式（lockOuter）下外层不参与交界描边：外层色是照内层明暗
+    // 结构染出来的，内层深色分区（腿心条、侧条）在浅色外层上仍保留较大
+    // 明度差，描边会把这些列整条涂成 trim 深色，浅色外套/裤子变成黑白条码。
+    if (!lockOuter) ...[
+      [32, 0, 32, 16], // 头部外层
+      [16, 32, 24, 16], // 身体外层
+      [40, 32, 16, 16], // 右臂外层
+      [0, 32, 16, 16], // 右腿外层
+      [48, 48, 16, 16], // 左臂外层
+      [0, 48, 16, 16], // 左腿外层
+    ],
   ];
   // 正面脸 8×8 **不参与交界描边**：脸部所有「交界」都是我们自己画的五官
   // （暗眉、暗眼、嘴角），它们的明度差天然超过阈值，描边只会随机啃掉紧贴
