@@ -97,8 +97,10 @@ void main() {
   test('内层色阶阶数注入口子确实接通（1 阶比 5 阶平）', () async {
     final raw = jsonDecode(
         File('tools/replacement_recipes.json').readAsStringSync()) as List;
-    final recipe = parseRecipeResponse(
-        jsonEncode((raw.first as Map)['recipe'] as Map));
+    // 必须走 recipeNoLimit：这条配方（Crimson Tidecaller）亮端会顶到限色闸门，
+    // 5 档多出来的颜色被 `_limitGlobal` 合并，色数反而比 1 档少 2 —— 那是限色
+    // 在起作用，不是注入口没接上。去掉 colorLimit 才能单独看色阶阶数。
+    final recipe = recipeNoLimit(raw);
 
     // 内层躯干正面 UV (20,20,8,12)。
     setInnerRampStepsOverride(1);
