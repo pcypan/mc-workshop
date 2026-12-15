@@ -343,6 +343,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       GlobalKey<SkinPaint3dViewState>();
   final GlobalKey _view3dBoxKey = GlobalKey();
   bool _show3dPanel = false;
+  bool _view3dOuter = true;
 
   /// 拖动经过 3D 时的当前命中，用于状态栏提示（不画东西：幽灵格在页面里画）。
   SkinTexelHit? _drag3dHit;
@@ -2050,6 +2051,16 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   '把部件拖到模型上：松手贴在指针所在的那一面',
                   style: TextStyle(fontSize: 11.5, color: c.muted),
                 ),
+              ),
+              TextButton(
+                key: const Key('manual_3d_outer'),
+                onPressed: () async {
+                  final next = !_view3dOuter;
+                  await _view3dKey.currentState?.setOuter(next);
+                  if (mounted) setState(() => _view3dOuter = next);
+                },
+                child: Text(_view3dOuter ? '外层·显示' : '外层·隐藏',
+                    style: const TextStyle(fontSize: 12)),
               ),
               TextButton(
                 key: const Key('manual_3d_selftest'),

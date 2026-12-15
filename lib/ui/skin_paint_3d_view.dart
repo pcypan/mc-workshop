@@ -253,6 +253,19 @@ class SkinPaint3dViewState extends State<SkinPaint3dView> {
     } catch (_) {}
   }
 
+  /// 外层（帽子/外套/外袖/外裤）显隐。
+  ///
+  /// 射线永远先撞到最外层网格，所以外层一开着就拾不到内层——想涂内层皮肤
+  /// 必须先在 3D 上把它关掉，否则用户点了半天改的全是外套。
+  Future<void> setOuter(bool visible) async {
+    _outerVisible = visible;
+    try {
+      await _controller?.executeScript('window.setOption("outer", $visible);');
+    } catch (_) {}
+  }
+
+  bool _outerVisible = true;
+
   /// 自检：返回 (通过数, 总数, 头部正面是否落对)。
   Future<String> selfTest() async {
     final c = _controller;
@@ -266,7 +279,8 @@ class SkinPaint3dViewState extends State<SkinPaint3dView> {
         final headText = head is Map
             ? '头部正面 → (${head['gx']},${head['gy']}) ${head['pass'] == true ? '通过' : '不通过'}'
             : '头部正面未测';
-        return '部位命中 ${data['partPass']}/${data['partTotal']} · $headText';
+        final layer = _outerVisible ? '外层' : '内层';
+        return '拾取$layer · 部位 ${data['partPass']}/${data['partTotal']} · $headText';
       }
       return text;
     } catch (e) {

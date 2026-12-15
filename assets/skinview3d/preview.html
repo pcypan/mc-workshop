@@ -569,15 +569,32 @@
     head: 1, body: 1, rightArm: 1, leftArm: 1, rightLeg: 1, leftLeg: 1
   };
 
-  /// 各部位「正面」在 64×64 里的矩形，仅供自检断言用（与 kBaseRegions 一致）。
-  var FRONT_RECTS = {
+  /// 各部位「正面」在 64×64 里的矩形，仅供自检断言用。
+  /// 内层与 kBaseBlocks 一致、外层与 kOuterBlocks 一致——两张表必须分开：
+  /// 3D 上射线先撞到的永远是最外层网格，拿内层表去断外层必然误报。
+  var FRONT_RECTS_INNER = {
     head: [8, 8, 8, 8],
     body: [20, 20, 8, 12],
     rightArm: [44, 20, 4, 12],
-    leftArm: [52, 52, 4, 12],
+    leftArm: [36, 52, 4, 12],
     rightLeg: [4, 20, 4, 12],
     leftLeg: [20, 52, 4, 12]
   };
+  var FRONT_RECTS_OUTER = {
+    head: [40, 8, 8, 8],
+    body: [20, 36, 8, 12],
+    rightArm: [44, 36, 4, 12],
+    leftArm: [52, 52, 4, 12],
+    rightLeg: [4, 36, 4, 12],
+    leftLeg: [4, 52, 4, 12]
+  };
+  function frontRectFor(part, layer) {
+    var t = layer === 'outer' ? FRONT_RECTS_OUTER : FRONT_RECTS_INNER;
+    return t[part] || null;
+  }
+  function inRect(gx, gy, r) {
+    return !!r && gx >= r[0] && gx < r[0] + r[2] && gy >= r[1] && gy < r[1] + r[3];
+  }
 
   function matInv(m) {
     var a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3],
@@ -924,9 +941,16 @@
       var sy = (1 - (clip[1] / clip[3] * 0.5 + 0.5)) * rect.height + rect.top;
       var r = window.pickTexel(sx, sy);
       total++;
-      var pass = r.hit && r.part === part;
+      // 部位名要对上，纹理格还得落在「命中层的正面矩形」里——这一条能同时
+      // 抓出 U/V 轴翻转、部位串线、内外层张冠李戴。
+      var frect = frontRectFor(part, r.layer);
+      var inBox = inRect(r.gx, r.gy, frect);
+      var pass = !!r.hit && r.part === part && inBox;
       if (pass) okCount++;
-      parts.push({ part: part, hit: r.hit, got: r.part || null, gx: r.gx, gy: r.gy, pass: pass });
+      parts.push({
+        part: part, hit: r.hit, got: r.part || null, layer: r.layer || null,
+        gx: r.gx, gy: r.gy, rect: frect, inBox: inBox, pass: pass
+      });
     });
     // 头部正面专项
     var headFront = null;
@@ -938,11 +962,10 @@
         var hx = (cl[0] / cl[3] * 0.5 + 0.5) * rect.width + rect.left;
         var hy = (1 - (cl[1] / cl[3] * 0.5 + 0.5)) * rect.height + rect.top;
         var hr = window.pickTexel(hx, hy);
-        var fr = FRONT_RECTS.head;
+        var fr = frontRectFor('head', hr.layer);
         headFront = {
-          hit: hr.hit, gx: hr.gx, gy: hr.gy, layer: hr.layer,
-          pass: !!hr.hit && hr.gx >= fr[0] && hr.gx < fr[0] + fr[2] &&
-                hr.gy >= fr[1] && hr.gy < fr[1] + fr[3]
+          hit: hr.hit, gx: hr.gx, gy: hr.gy, layer: hr.layer || null, rect: fr,
+          pass: !!hr.hit && hr.part === 'head' && inRect(hr.gx, hr.gy, fr)
         };
       }
     }
