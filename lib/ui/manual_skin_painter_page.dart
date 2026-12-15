@@ -16,8 +16,10 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -33,6 +35,9 @@ import 'skin_draft_store.dart';
 import 'skin_edit_layers.dart';
 import 'skin_edit_preview.dart';
 import 'skin_history_strip.dart';
+import 'skin_paint_3d_view.dart';
+import 'skin_trace_math.dart';
+import 'skin_uv_faces.dart';
 import 'uv_paint_ops.dart';
 
 /// 部件侧栏的三种形态。
@@ -329,6 +334,35 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   _LastPlacement? _lastPlacement;
   (int, int)? _ghostCell;
   _PartDragData? _ghostData;
+
+  // ===== 3D 落点贴入：把部件拖到模型表面 =====
+  //
+  // 这一层的边界很清楚：3D 视图只回答「指针指着哪一格」，落点写像素仍回到
+  // 现有的 _applyPart。所以这里只存视图句柄与提示文案，不存第二份像素。
+  final GlobalKey<SkinPaint3dViewState> _view3dKey =
+      GlobalKey<SkinPaint3dViewState>();
+  final GlobalKey _view3dBoxKey = GlobalKey();
+  bool _show3dPanel = false;
+
+  /// 拖动经过 3D 时的当前命中，用于状态栏提示（不画东西：幽灵格在页面里画）。
+  SkinTexelHit? _drag3dHit;
+  String _pick3dNote = '';
+
+  // ===== 参考图描摹（按面贴入）=====
+  //
+  // 底图不进皮肤数据：不进 _pixels、不进撤销、不进草稿 PNG。
+  // 目的是「垫在下面照着画」，不是自动转换；导出与草稿都不该知道它的存在。
+  ui.Image? _traceImage;
+  Uint8List? _traceRgba;
+  int _traceImgW = 0;
+  int _traceImgH = 0;
+  double _traceOpacity = 0.35;
+  double _traceScale = 1.0;
+  Offset _traceOffset = Offset.zero;
+  bool _traceFlip = false;
+  bool _traceVisible = true;
+  bool _tracePanelOpen = false;
+  List<ui.Color> _traceSwatches = const [];
 
   // ===== 草稿自动保存 / 未保存提醒 =====
   SkinDraft? _draft;
@@ -779,8 +813,22 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   /// 贴片/整面走单块 placePart（整面全不透明即整块覆盖）；联动壳走六面 placeKit。
   ///
   /// [dropCell] 为拖放落点（以落点为中心贴）；[anchorOverride] 供微调重贴。
-  Future<void> _applyPart({(int, int)? dropCell, (int, int)? anchorOverride}) async {
+  Future<void> _applyPart(
+      {(int, int)? dropCell, (int, int)? anchorOverride, UvRect? faceRect}) async {
     if (_layer != SkinEditLayer.skin) return;
+    // 3D 落点给了面矩形时，先确认部件整块塞得进这个面：塞不进就明确拒绝，
+    // 而不是夹到一半越界到隔壁部位（那是"半个眼睛长在头顶"的来源）。
+    final dropping = _selectedPart;
+    if (faceRect != null && _partMode != _PartMode.shell && dropping != null) {
+      if (!partFitsFace(dropping.w, dropping.h, faceRect)) {
+        if (mounted) {
+          setState(() => _statusHint =
+              '「${dropping.category.label}」${dropping.w}×${dropping.h} 塞不进这个面'
+              '（${faceRect.w}×${faceRect.h}）。换更小的部件，或用「整面替换」贴到更大的面。');
+        }
+        return;
+      }
+    }
     final brush = _brush.toARGB32();
     // 贴入前留一份像素底片：贴完后 diff 出真正被部件盖写的像素，
     // 记进 _pasteRecords 供「无+确认」按部位还原（只还原被盖的，不碰手绘）。
@@ -814,7 +862,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         final colored = recolorPart(part, brush);
         final (ax, ay) = anchorOverride ??
             (dropCell != null
-                ? _dropAnchorFor(part, dropCell)
+                ? _dropAnchorFor(part, dropCell, faceRect)
                 : _partAnchor(part.category));
         final mirrorTo = part.category.mirrorAnchor;
         if (_partMirror && mirrorTo != null) {
@@ -1232,7 +1280,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   // ===== 部件拖放 =====
   /// 把拖入的部件/壳贴到拖放格（拖放点为部件中心）。
-  Future<void> _placeDropped(_PartDragData data, (int, int) cell) async {
+  Future<void> _placeDropped(_PartDragData data, (int, int) cell,
+      {UvRect? faceRect}) async {
     if (_layer != SkinEditLayer.skin) {
       widget.onWarn?.call('只能在皮肤层贴部件，请先切到皮肤层。');
       return;
@@ -1245,7 +1294,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         _selectedPart = null;
         _clearRegionPending = false;
       });
-      await _applyPart(dropCell: cell);
+      await _applyPart(dropCell: cell, faceRect: faceRect);
     } else if (data.part != null) {
       setState(() {
         _partMode = data.part!.category.isPanel ? _PartMode.panel : _PartMode.patch;
@@ -1254,7 +1303,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         _selectedKit = null;
         _clearRegionPending = false;
       });
-      await _applyPart(dropCell: cell);
+      await _applyPart(dropCell: cell, faceRect: faceRect);
     }
     _rememberRecentPart(data.key);
   }
@@ -1266,10 +1315,172 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   }
 
   /// 拖入画布时计算落点锚点（居中到拖放格）。
-  (int, int) _dropAnchorFor(SkinPart part, (int, int) cell) {
+  ///
+  /// 给了 [faceRect] 时改成「在面内居中 + 夹回面矩形」：3D 落点常常贴着
+  /// 面的边缘，纯居中会整块飘到隔壁部位去。
+  (int, int) _dropAnchorFor(SkinPart part, (int, int) cell, [UvRect? faceRect]) {
+    if (faceRect != null) {
+      final inside =
+          anchorCenteredInFace(cell.$1, cell.$2, part.w, part.h, faceRect);
+      if (inside != null) return inside;
+    }
     final ax = (cell.$1 - part.w ~/ 2).clamp(0, 64 - 1);
     final ay = (cell.$2 - part.h ~/ 2).clamp(0, 64 - 1);
     return (ax, ay);
+  }
+
+  // ===== 3D 落点：拾取 → 部位校验 → 仍走 _placeDropped =====
+
+  /// 部件分类属于哪个部位 / 哪一层：看它默认锚点落在哪个 UV 面就知道了，
+  /// 不另写一张 category → part 的表（写了必然和部件池脱节）。
+  UvFace? _categoryFace(SkinPartCategory cat) =>
+      uvFaceAt(cat.anchorX, cat.anchorY);
+
+  UvFace? _faceOf(String part, String face, {required bool outer}) {
+    for (final f in kAllSkinFaces) {
+      if (f.part == part && f.face == face && f.outer == outer) return f;
+    }
+    return null;
+  }
+
+  /// 拖动经过 3D 视图：拾取当前格并让页面画幽灵格。
+  ///
+  /// 节流在视图内部做（同一时刻只允许一个拾取在途），这里不用再管——
+  /// 每一帧都发一个 await 才是拖动迟滞的真凶。
+  Future<void> _hover3dDuringDrag(Offset globalPos) async {
+    final st = _view3dKey.currentState;
+    final box = _view3dBoxKey.currentContext?.findRenderObject();
+    if (st == null || box is! RenderBox) return;
+    final hit = await st.hoverAt(box.globalToLocal(globalPos));
+    if (!mounted) return;
+    if (hit?.gx != _drag3dHit?.gx ||
+        hit?.gy != _drag3dHit?.gy ||
+        hit?.part != _drag3dHit?.part) {
+      setState(() => _drag3dHit = hit);
+    }
+  }
+
+  /// 松手：把落点翻成网格坐标，做部位校验，再交给原地贴入链路。
+  Future<void> _dropOn3d(DragTargetDetails<_PartDragData> details) async {
+    final st = _view3dKey.currentState;
+    final box = _view3dBoxKey.currentContext?.findRenderObject();
+    setState(() => _drag3dHit = null);
+    if (st == null || box is! RenderBox) return;
+    final hit = await st.pickAt(box.globalToLocal(details.offset), force: true);
+    await st.clearHover();
+    if (!mounted) return;
+    if (hit == null) {
+      setState(() => _pick3dNote = '落点不在模型上，松手要落在人物身上');
+      widget.onWarn?.call('落点不在模型上，请松手在人物身上。');
+      return;
+    }
+    final hitFace = uvFaceAt(hit.gx, hit.gy, outer: hit.outer);
+    final data = details.data;
+    final cat = data.part?.category;
+    UvRect? faceRect;
+    if (hitFace != null && cat != null) {
+      final catFace = _categoryFace(cat);
+      if (catFace != null &&
+          (catFace.part != hitFace.part || catFace.outer != hitFace.outer)) {
+        final msg = '「${cat.label}」属于 ${partLabel(catFace.part)}，'
+            '落点是 ${hitFace.label}——请贴到对应部位。';
+        setState(() => _pick3dNote = msg);
+        widget.onWarn?.call(msg);
+        return;
+      }
+      // 同部位同层：锚点夹在「同类面」里，落点只在这个面上挪，不跨到隔壁面。
+      final sameFace =
+          _faceOf(hitFace.part, catFace?.face ?? hitFace.face, outer: hitFace.outer);
+      faceRect = (sameFace ?? hitFace).rect;
+    }
+    setState(() => _pick3dNote =
+        '已贴到 ${hitFace?.label ?? '(${hit.gx},${hit.gy})'}');
+    await _placeDropped(data, (hit.gx, hit.gy), faceRect: faceRect);
+  }
+
+  // ===== 参考图描摹 =====
+
+  Future<void> _pickTraceImage() async {
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        withData: true,
+        dialogTitle: '选一张参考图垫在画布下面',
+      );
+      final file = picked?.files.isNotEmpty == true ? picked!.files.first : null;
+      if (file == null) return;
+      var bytes = file.bytes;
+      if (bytes == null && file.path != null) {
+        bytes = await File(file.path!).readAsBytes();
+      }
+      if (bytes == null) return;
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final img = frame.image;
+      final data = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (!mounted) return;
+      setState(() {
+        _traceImage?.dispose();
+        _traceImage = img;
+        _traceRgba = data?.buffer.asUint8List();
+        _traceImgW = img.width;
+        _traceImgH = img.height;
+        _traceScale = 1;
+        _traceOffset = Offset.zero;
+        _traceVisible = true;
+        _traceSwatches = const [];
+      });
+    } catch (e) {
+      widget.onWarn?.call('读取参考图失败：$e');
+    }
+  }
+
+  void _clearTrace() {
+    setState(() {
+      _traceImage?.dispose();
+      _traceImage = null;
+      _traceRgba = null;
+      _traceImgW = 0;
+      _traceImgH = 0;
+      _traceSwatches = const [];
+      _traceScale = 1;
+      _traceOffset = Offset.zero;
+    });
+  }
+
+  /// 底图落位：整块画布就是「当前面」（聚焦时画布本身就是那个面），
+  /// 所以按面贴入 = 铺满当前画布 + 超出部分裁掉。
+  ({Rect dest, Rect clip})? _traceGeometry(double w, double h) {
+    final img = _traceImage;
+    if (img == null || !_traceVisible || w <= 0 || h <= 0) return null;
+    final view = Rect.fromLTWH(0, 0, w, h);
+    final dest = traceDestRect(
+      target: view,
+      image: Size(img.width.toDouble(), img.height.toDouble()),
+      scale: _traceScale,
+      offset: _traceOffset,
+    );
+    return (dest: dest, clip: view);
+  }
+
+  /// 取色：只看「当前铺在面上的那一块」，整图平均出来永远是灰的。
+  List<ui.Color> _traceColorsForCurrentFace() {
+    final rgba = _traceRgba;
+    final img = _traceImage;
+    if (rgba == null || img == null) return const [];
+    final faceW = (_focus?.w ?? 64).toDouble();
+    final faceH = (_focus?.h ?? _layer.bufferRows).toDouble();
+    final imgSize = Size(img.width.toDouble(), img.height.toDouble());
+    final view = Rect.fromLTWH(0, 0, faceW, faceH);
+    final dest = traceDestRect(
+        target: view, image: imgSize, scale: _traceScale, offset: _traceOffset);
+    final src = traceSourceRegion(dest: dest, image: imgSize, visible: view);
+    return dominantColorsFromRgba(
+      rgba: rgba,
+      width: img.width,
+      height: img.height,
+      region: src,
+    );
   }
 
   // ===== 键盘快捷键 =====
@@ -1293,6 +1504,19 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         HardwareKeyboard.instance.isMetaPressed;
     if (ctrl || HardwareKeyboard.instance.isAltPressed) {
       return KeyEventResult.ignored;
+    }
+    // 描摹底图微调：底图不写像素，方向键只挪它，所以优先级高于工具键。
+    if (_traceImage != null) {
+      const step = 2.0;
+      Offset? delta;
+      if (key == LogicalKeyboardKey.arrowLeft) delta = const Offset(-step, 0);
+      if (key == LogicalKeyboardKey.arrowRight) delta = const Offset(step, 0);
+      if (key == LogicalKeyboardKey.arrowUp) delta = const Offset(0, -step);
+      if (key == LogicalKeyboardKey.arrowDown) delta = const Offset(0, step);
+      if (delta != null) {
+        setState(() => _traceOffset = _traceOffset + delta!);
+        return KeyEventResult.handled;
+      }
     }
     if (key == LogicalKeyboardKey.keyB) {
       _selectTool(PaintTool.brush);
@@ -1494,6 +1718,39 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 ],
                 const SizedBox(height: 12),
                 Center(child: _buildCanvas(c, side)),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    _chipToggle(
+                      key: const Key('manual_3d_toggle'),
+                      label: '3D 落点贴入',
+                      on: _show3dPanel,
+                      onTap: () =>
+                          setState(() => _show3dPanel = !_show3dPanel),
+                    ),
+                    const SizedBox(width: 8),
+                    _chipToggle(
+                      key: const Key('manual_trace_toggle'),
+                      label: '参考图描摹',
+                      on: _tracePanelOpen,
+                      onTap: () =>
+                          setState(() => _tracePanelOpen = !_tracePanelOpen),
+                    ),
+                    if (_traceImage != null) ...[
+                      const SizedBox(width: 8),
+                      Text('底图已加载',
+                          style: TextStyle(fontSize: 11, color: c.muted)),
+                    ],
+                  ],
+                ),
+                if (_tracePanelOpen) ...[
+                  const SizedBox(height: 8),
+                  _buildTracePanel(c),
+                ],
+                if (_show3dPanel) ...[
+                  const SizedBox(height: 8),
+                  _build3dPanel(c),
+                ],
                 if (_layer == SkinEditLayer.skin) ...[
                   const SizedBox(height: 12),
                   _buildRegionJumper(c),
@@ -1611,6 +1868,268 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
               style: TextStyle(
                   fontSize: 14, fontWeight: FontWeight.w600, color: c.text)),
         ],
+      );
+
+  /// 参考图描摹面板：垫图照着画，底图不进皮肤数据。
+  Widget _buildTracePanel(McColors c) {
+    final img = _traceImage;
+    return Container(
+      key: const Key('manual_trace_panel'),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.texture, size: 15, color: c.grass),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  img == null
+                      ? '参考图描摹：垫一张图在画布下面照着画（不进导出、不进草稿）'
+                      : '底图 $_traceImgW×$_traceImgH · 铺满当前画布，超出部分裁掉',
+                  style: TextStyle(fontSize: 11.5, color: c.muted),
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('manual_trace_pick'),
+                onPressed: _pickTraceImage,
+                icon: const Icon(Icons.add_photo_alternate, size: 15),
+                label: Text(img == null ? '选图' : '换图',
+                    style: const TextStyle(fontSize: 12)),
+              ),
+              if (img != null)
+                IconButton(
+                  key: const Key('manual_trace_clear'),
+                  onPressed: _clearTrace,
+                  tooltip: '移除底图',
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.close, size: 16),
+                ),
+            ],
+          ),
+          if (img != null) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Text('透明度', style: TextStyle(fontSize: 11.5, color: c.muted)),
+                Expanded(
+                  child: Slider(
+                    key: const Key('manual_trace_opacity'),
+                    value: _traceOpacity,
+                    min: 0.10,
+                    max: 0.90,
+                    divisions: 16,
+                    label: '${(_traceOpacity * 100).round()}%',
+                    onChanged: (v) => setState(() => _traceOpacity = v),
+                  ),
+                ),
+                Text('${(_traceOpacity * 100).round()}%',
+                    style: TextStyle(fontSize: 11.5, color: c.muted)),
+              ],
+            ),
+            Row(
+              children: [
+                Text('缩放', style: TextStyle(fontSize: 11.5, color: c.muted)),
+                IconButton(
+                  key: const Key('manual_trace_zoom_out'),
+                  onPressed: () => setState(
+                      () => _traceScale = (_traceScale * 0.9).clamp(0.4, 4.0)),
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.zoom_out, size: 16),
+                ),
+                Text('${_traceScale.toStringAsFixed(2)}×',
+                    style: TextStyle(fontSize: 11.5, color: c.muted)),
+                IconButton(
+                  key: const Key('manual_trace_zoom_in'),
+                  onPressed: () => setState(
+                      () => _traceScale = (_traceScale * 1.1).clamp(0.4, 4.0)),
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.zoom_in, size: 16),
+                ),
+                const SizedBox(width: 4),
+                _chipToggle(
+                  key: const Key('manual_trace_flip'),
+                  label: '水平翻转',
+                  on: _traceFlip,
+                  onTap: () => setState(() => _traceFlip = !_traceFlip),
+                ),
+                const SizedBox(width: 6),
+                _chipToggle(
+                  key: const Key('manual_trace_visible'),
+                  label: _traceVisible ? '显示中' : '已隐藏',
+                  on: _traceVisible,
+                  onTap: () => setState(() => _traceVisible = !_traceVisible),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                TextButton(
+                  key: const Key('manual_trace_align'),
+                  onPressed: () => setState(() {
+                    _traceScale = 1;
+                    _traceOffset = Offset.zero;
+                  }),
+                  child: const Text('对齐到当前面', style: TextStyle(fontSize: 12)),
+                ),
+                TextButton(
+                  key: const Key('manual_trace_sample'),
+                  onPressed: () {
+                    final colors = _traceColorsForCurrentFace();
+                    setState(() => _traceSwatches = colors);
+                    if (colors.isEmpty) {
+                      widget.onWarn?.call('这张参考图在当前范围内取不到颜色。');
+                    }
+                  },
+                  child: const Text('从参考图取色', style: TextStyle(fontSize: 12)),
+                ),
+                Expanded(
+                  child: Text(
+                    '上下左右用方向键微调：先点一下画布',
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
+                  ),
+                ),
+              ],
+            ),
+            if (_traceSwatches.isNotEmpty)
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final col in _traceSwatches)
+                    InkWell(
+                      onTap: () => setState(() {
+                        _brush = col;
+                        _rememberColor(col);
+                      }),
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: col,
+                          borderRadius: BorderRadius.circular(4),
+                          border: Border.all(color: c.line),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 3D 落点面板：部件从货架长按拖到模型上，松手贴在命中的那一面里。
+  Widget _build3dPanel(McColors c) {
+    final hit = _drag3dHit;
+    final note = _pick3dNote;
+    return Container(
+      key: const Key('manual_3d_panel'),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.threed_rotation, size: 15, color: c.grass),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '把部件拖到模型上：松手贴在指针所在的那一面',
+                  style: TextStyle(fontSize: 11.5, color: c.muted),
+                ),
+              ),
+              TextButton(
+                key: const Key('manual_3d_selftest'),
+                onPressed: () async {
+                  final r = await _view3dKey.currentState?.selfTest() ?? '视图未就绪';
+                  if (mounted) setState(() => _pick3dNote = '自检：$r');
+                },
+                child: const Text('自检', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          DragTarget<_PartDragData>(
+            onWillAcceptWithDetails: (d) => _layer == SkinEditLayer.skin,
+            onMove: (d) => _hover3dDuringDrag(d.offset),
+            onLeave: (_) {
+              _view3dKey.currentState?.clearHover();
+              if (mounted) setState(() => _drag3dHit = null);
+            },
+            onAcceptWithDetails: _dropOn3d,
+            builder: (ctx, candidates, rejected) {
+              return KeyedSubtree(
+                key: _view3dBoxKey,
+                child: IgnorePointer(
+                  // 拖动经过时把 WebView 的指针通道关掉：它在收 pointermove，
+                  // 不然一边拖部件模型一边跟着转，落点根本瞄不准。
+                  ignoring: candidates.isNotEmpty,
+                  child: SkinPaint3dView(
+                    key: _view3dKey,
+                    skinPng: _previewPng,
+                    capePng: _capePreviewPng,
+                    slim: _model == SkinModel.slim,
+                    height: 340,
+                    onUnavailable: (reason) {
+                      if (mounted) {
+                        setState(() => _pick3dNote = '3D 落点不可用：$reason');
+                      }
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 6),
+          Text(
+            hit == null
+                ? (note.isEmpty ? '提示：先把鼠标停在模型上，状态栏会显示当前格' : note)
+                : '将贴入：${uvFaceAt(hit.gx, hit.gy, outer: hit.outer)?.label ?? ''} '
+                    '(${hit.gx}, ${hit.gy})',
+            key: const Key('manual_3d_note'),
+            style: TextStyle(fontSize: 11, color: c.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _chipToggle({
+    required Key key,
+    required String label,
+    required bool on,
+    required VoidCallback onTap,
+  }) =>
+      InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: on ? const Color(0x2A4AA8FF) : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+                color: on ? const Color(0x8C4AA8FF) : const Color(0x33FFFFFF)),
+          ),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 11.5,
+                  color: on ? const Color(0xFFB9DCFF) : const Color(0xFF9AA0AD))),
+        ),
       );
 
   Widget _manualLayerChip(McColors c, SkinEditLayer layer) {
@@ -2134,6 +2653,11 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 ghostCell: _ghostCell,
                 ghostData: _ghostData,
                 ghostColor: _brush,
+                traceImage: _traceImage,
+                traceOpacity: _traceOpacity,
+                traceFlip: _traceFlip,
+                traceDest: _traceGeometry(canvasW, canvasH)?.dest,
+                traceClip: _traceGeometry(canvasW, canvasH)?.clip,
               ),
             ),
           ),
@@ -3313,6 +3837,11 @@ class _SkinCanvasPainter extends CustomPainter {
     this.ghostCell,
     this.ghostData,
     this.ghostColor = const Color(0xFF3A6EA5),
+    this.traceImage,
+    this.traceOpacity = 0.35,
+    this.traceFlip = false,
+    this.traceDest,
+    this.traceClip,
   });
 
   final Uint8List pixels;
@@ -3345,6 +3874,13 @@ class _SkinCanvasPainter extends CustomPainter {
   final (int, int)? ghostCell;
   final _PartDragData? ghostData;
   final Color ghostColor;
+
+  /// 描摹底图：画在棋盘底之上、像素层之下，不参与任何像素运算。
+  final ui.Image? traceImage;
+  final double traceOpacity;
+  final bool traceFlip;
+  final Rect? traceDest;
+  final Rect? traceClip;
 
   bool _isOuterCell(int x, int y) {
     for (final v in kOuterBlocks.values) {
@@ -3388,6 +3924,31 @@ class _SkinCanvasPainter extends CustomPainter {
 
     canvas.save();
     canvas.clipRect(Offset.zero & size);
+
+    // 描摹底图：夹在棋盘底和像素之间，且裁在当前视图范围内。
+    // 位置由外面算好传进来（traceDest），这里只负责画和翻转——画布 painter
+    // 里再算一遍缩放/平移，必然和交互层算出两个不同结果。
+    final trace = traceImage;
+    final dest = traceDest;
+    if (trace != null && dest != null && traceOpacity > 0.01) {
+      final clip = traceClip ?? (Offset.zero & size);
+      canvas.save();
+      canvas.clipRect(clip);
+      final paint = Paint()
+        ..filterQuality = FilterQuality.none
+        ..color = Color.fromRGBO(255, 255, 255, traceOpacity);
+      if (traceFlip) {
+        canvas.translate(dest.center.dx * 2, 0);
+        canvas.scale(-1, 1);
+      }
+      canvas.drawImageRect(
+        trace,
+        Rect.fromLTWH(0, 0, trace.width.toDouble(), trace.height.toDouble()),
+        dest,
+        paint,
+      );
+      canvas.restore();
+    }
 
     bool visibleCell(int gx, int gy) {
       if (!showOuterOnlySkin) return true;

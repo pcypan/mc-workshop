@@ -30,13 +30,13 @@
 library;
 
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:path_provider/path_provider.dart';
 import 'package:webview_flutter_windows/webview_flutter_windows.dart';
+
+import 'skin_view_assets.dart' show materializeSkinViewPage;
 
 /// 3D 预览入参。内置皮肤与用户自己导入的皮肤都走同一条路径。
 class SkinPreviewRequest {
@@ -119,29 +119,10 @@ class _SkinPreviewPageState extends State<SkinPreviewPage> {
 
   /// 把预览页与 bundle 落到临时目录，返回 index.html 的 file URI。
   ///
-  /// 临时目录用 `skin3d/` 固定子目录，每次覆盖写：避免每次打开都堆新目录，
-  /// 也避免并发打开两个预览时互相踩（后写覆盖同内容，无副作用）。
-  Future<Uri> _materializePage() async {
-    final base = await getTemporaryDirectory();
-    final dir = Directory('${base.path}${Platform.pathSeparator}skin3d');
-    if (!dir.existsSync()) dir.createSync(recursive: true);
-
-    final htmlFile = File('${dir.path}${Platform.pathSeparator}index.html');
-    final bundleFile =
-        File('${dir.path}${Platform.pathSeparator}skinview3d.bundle.js');
-
-    // 只在内容变化时写，减少无谓 IO（bundle 466KB，反复写没必要）
-    final html = await rootBundle.loadString('assets/skinview3d/preview.html');
-    if (!htmlFile.existsSync() || htmlFile.lengthSync() != html.length) {
-      htmlFile.writeAsStringSync(html);
-    }
-    final bundleData = await rootBundle.load('assets/skinview3d/skinview3d.bundle.js');
-    if (!bundleFile.existsSync() ||
-        bundleFile.lengthSync() != bundleData.lengthInBytes) {
-      bundleFile.writeAsBytesSync(bundleData.buffer.asUint8List());
-    }
-    return htmlFile.uri;
-  }
+  /// 落在临时目录、每次按长度覆盖写：避免每次打开都堆新目录，也避免并发
+  /// 打开两个预览时互相踩（后写覆盖同内容，无副作用）。真正的实现搬到
+  /// `skin_view_assets.dart`，手绘页的 3D 拖放面板共用同一份。
+  Future<Uri> _materializePage() => materializeSkinViewPage();
 
   Future<void> _init() async {
     try {

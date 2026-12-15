@@ -25,6 +25,14 @@
   #stage { position: fixed; inset: 0; }
   #stage canvas { display: block; width: 100%; height: 100%; outline: none; }
 
+  /* 拾取幽灵格：在 3D 之上画一个半透明四边形标出将要落笔的那一格。
+     pointer-events 必须关掉——否则它会抢走旋转手势。 */
+  #ghost { position: fixed; inset: 0; pointer-events: none; z-index: 20; }
+
+  /* 编辑模式（URL 带 #edit）：没有顶部标题条，也没有底部工具栏，
+     这个 3D 视图只负责取格，不提供换模型/放动画的按钮。 */
+  body.edit #toolbar, body.edit #topbar { display: none; }
+
   /* 顶部标题条：显示当前皮肤名，左上一个返回按钮（由 Flutter 侧控制显隐） */
   #topbar {
     position: fixed; top: 0; left: 0; right: 0; height: 52px;
@@ -76,6 +84,7 @@
 </head>
 <body>
 <div id="stage"></div>
+<canvas id="ghost"></canvas>
 
 <div id="topbar">
   <div>
@@ -544,6 +553,405 @@
     } catch (e) { /* 旧内核没有 ResizeObserver，resize 事件兜底 */ }
   }
 
+  // ==================== 屏幕坐标 → 皮肤纹理格（拾取） ====================
+  //
+  // 为什么自己算射线：bundle 是压缩过的 UMD，three.js 没有挂到 window（见上面
+  // applyMinecraftLook 的注释），拿不到 THREE.Raycaster / Vector3。但相机矩阵、
+  // 网格 matrixWorld、几何的 position / uv 都是普通数组，手算
+  // 「射线 → 三角形 → 重心坐标 → UV」既够用也不用改 bundle。
+  //
+  // UV 约定已按 bundle 的 sV() 核对（不是猜的）：
+  //   sV 里把纹理像素写成 u = px/64、v = 1 - py/64，
+  //   所以反解是 gx = floor(u*64)、gy = floor((1-v)*64)。
+  //   页脚的 __pickSelfTest 会实测头部正面是否落在 (8..15, 8..15) 来自证。
+
+  var PART_NAMES = {
+    head: 1, body: 1, rightArm: 1, leftArm: 1, rightLeg: 1, leftLeg: 1
+  };
+
+  /// 各部位「正面」在 64×64 里的矩形，仅供自检断言用（与 kBaseRegions 一致）。
+  var FRONT_RECTS = {
+    head: [8, 8, 8, 8],
+    body: [20, 20, 8, 12],
+    rightArm: [44, 20, 4, 12],
+    leftArm: [52, 52, 4, 12],
+    rightLeg: [4, 20, 4, 12],
+    leftLeg: [20, 52, 4, 12]
+  };
+
+  function matInv(m) {
+    var a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3],
+        a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7],
+        a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11],
+        a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+    var b00 = a00 * a11 - a01 * a10, b01 = a00 * a12 - a02 * a10,
+        b02 = a00 * a13 - a03 * a10, b03 = a01 * a12 - a02 * a11,
+        b04 = a01 * a13 - a03 * a11, b05 = a02 * a13 - a03 * a12,
+        b06 = a20 * a31 - a21 * a30, b07 = a20 * a32 - a22 * a30,
+        b08 = a20 * a33 - a23 * a30, b09 = a21 * a32 - a22 * a31,
+        b10 = a21 * a33 - a23 * a31, b11 = a22 * a33 - a23 * a32;
+    var det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+    if (!det) return null;
+    det = 1 / det;
+    return [
+      (a11 * b11 - a12 * b10 + a13 * b09) * det,
+      (a02 * b10 - a01 * b11 - a03 * b09) * det,
+      (a31 * b05 - a32 * b04 + a33 * b03) * det,
+      (a22 * b04 - a21 * b05 - a23 * b03) * det,
+      (a12 * b08 - a10 * b11 - a13 * b07) * det,
+      (a00 * b11 - a02 * b08 + a03 * b07) * det,
+      (a32 * b02 - a30 * b05 - a33 * b01) * det,
+      (a20 * b05 - a22 * b02 + a23 * b01) * det,
+      (a10 * b10 - a11 * b08 + a13 * b06) * det,
+      (a01 * b08 - a00 * b10 - a03 * b06) * det,
+      (a30 * b04 - a31 * b02 + a33 * b00) * det,
+      (a21 * b02 - a20 * b04 - a23 * b00) * det,
+      (a11 * b07 - a10 * b09 - a12 * b06) * det,
+      (a00 * b09 - a01 * b07 + a02 * b06) * det,
+      (a31 * b01 - a30 * b03 - a32 * b00) * det,
+      (a20 * b03 - a21 * b01 + a22 * b00) * det
+    ];
+  }
+
+  function mulV(m, v) {
+    return [
+      m[0] * v[0] + m[4] * v[1] + m[8] * v[2] + m[12] * v[3],
+      m[1] * v[0] + m[5] * v[1] + m[9] * v[2] + m[13] * v[3],
+      m[2] * v[0] + m[6] * v[1] + m[10] * v[2] + m[14] * v[3],
+      m[3] * v[0] + m[7] * v[1] + m[11] * v[2] + m[15] * v[3]
+    ];
+  }
+
+  function pointV(m, p) {
+    var r = mulV(m, [p[0], p[1], p[2], 1]);
+    if (r[3] && r[3] !== 1) { r[0] /= r[3]; r[1] /= r[3]; r[2] /= r[3]; }
+    return [r[0], r[1], r[2]];
+  }
+
+  function dirV(m, d) {
+    var r = mulV(m, [d[0], d[1], d[2], 0]);
+    return [r[0], r[1], r[2]];
+  }
+
+  function sub3(a, b) { return [a[0] - b[0], a[1] - b[1], a[2] - b[2]]; }
+  function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+  function cross3(a, b) {
+    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  }
+  function norm3(a) {
+    var l = Math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]) || 1;
+    return [a[0] / l, a[1] / l, a[2] / l];
+  }
+
+  /// Möller–Trumbore。返回 {t, b1, b2}，b1/b2 是相对 v0 的重心权重。
+  function triHit(o, d, p0, p1, p2) {
+    var e1 = sub3(p1, p0), e2 = sub3(p2, p0);
+    var pv = cross3(d, e2), det = dot3(e1, pv);
+    if (Math.abs(det) < 1e-9) return null;
+    var inv = 1 / det;
+    var tv = sub3(o, p0);
+    var b1 = dot3(tv, pv) * inv;
+    if (b1 < 0 || b1 > 1) return null;
+    var qv = cross3(tv, e1);
+    var b2 = dot3(d, qv) * inv;
+    if (b2 < 0 || b1 + b2 > 1) return null;
+    var t = dot3(e2, qv) * inv;
+    if (t <= 1e-6) return null;
+    return { t: t, b1: b1, b2: b2 };
+  }
+
+  /// 屏幕（CSS 像素，相对页面）→ 世界空间射线。
+  function screenRay(clientX, clientY) {
+    var v = viewer;
+    if (!v || !v.camera) return null;
+    var rect = v.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    var nx = ((clientX - rect.left) / rect.width) * 2 - 1;
+    var ny = -(((clientY - rect.top) / rect.height) * 2 - 1);
+    var invP = v.camera.projectionMatrixInverse;
+    if (!invP) return null;
+    var pn = mulV(invP.elements, [nx, ny, -1, 1]);
+    var pf = mulV(invP.elements, [nx, ny, 1, 1]);
+    if (!pn[3] || !pf[3]) return null;
+    pn = [pn[0] / pn[3], pn[1] / pn[3], pn[2] / pn[3]];
+    pf = [pf[0] / pf[3], pf[1] / pf[3], pf[2] / pf[3]];
+    var mw = v.camera.matrixWorld.elements;
+    var o = pointV(mw, pn), e = pointV(mw, pf);
+    return { o: o, d: norm3(sub3(e, o)) };
+  }
+
+  function parentPart(mesh) {
+    var p = mesh;
+    while (p) {
+      if (p.name && PART_NAMES[p.name]) return p.name;
+      p = p.parent;
+    }
+    return null;
+  }
+
+  /// 最近命中：{t, u, v, mesh, part, layer, tri:[p0,p1,p2], uv:[u0,v0,u1,v1,u2,v2]}
+  function pickRaw(clientX, clientY) {
+    var v = ensureViewer();
+    if (!v) return null;
+    var ray = screenRay(clientX, clientY);
+    if (!ray) return null;
+    var best = null;
+    v.playerWrapper.traverse(function (mesh) {
+      if (!mesh.isMesh || !mesh.visible) return;
+      var part = parentPart(mesh);
+      if (!part) return;
+      var g = mesh.geometry;
+      if (!g || !g.attributes) return;
+      var posA = g.attributes.position, uvA = g.attributes.uv;
+      if (!posA || !uvA) return;
+      var inv = matInv(mesh.matrixWorld.elements);
+      if (!inv) return;
+      var o = pointV(inv, ray.o);
+      var d = norm3(dirV(inv, ray.d));
+      var pos = posA.array, uv = uvA.array;
+      var idx = g.index ? g.index.array : null;
+      var count = idx ? idx.length : posA.count;
+      for (var i = 0; i + 2 < count; i += 3) {
+        var i0 = idx ? idx[i] : i;
+        var i1 = idx ? idx[i + 1] : i + 1;
+        var i2 = idx ? idx[i + 2] : i + 2;
+        var p0 = [pos[i0 * 3], pos[i0 * 3 + 1], pos[i0 * 3 + 2]];
+        var p1 = [pos[i1 * 3], pos[i1 * 3 + 1], pos[i1 * 3 + 2]];
+        var p2 = [pos[i2 * 3], pos[i2 * 3 + 1], pos[i2 * 3 + 2]];
+        var hit = triHit(o, d, p0, p1, p2);
+        if (!hit) continue;
+        if (best && hit.t >= best.t) continue;
+        var u0 = uv[i0 * 2], v0 = uv[i0 * 2 + 1];
+        var u1 = uv[i1 * 2], v1 = uv[i1 * 2 + 1];
+        var u2 = uv[i2 * 2], v2 = uv[i2 * 2 + 1];
+        best = {
+          t: hit.t,
+          u: u0 + hit.b1 * (u1 - u0) + hit.b2 * (u2 - u0),
+          v: v0 + hit.b1 * (v1 - v0) + hit.b2 * (v2 - v0),
+          mesh: mesh, part: part,
+          layer: mesh.name === 'outer' ? 'outer' : 'inner',
+          tri: [p0, p1, p2], uv: [u0, v0, u1, v1, u2, v2]
+        };
+      }
+    });
+    return best;
+  }
+
+  function localToScreen(mesh, p) {
+    var v = viewer;
+    var world = pointV(mesh.matrixWorld.elements, p);
+    var camSpace = pointV(v.camera.matrixWorldInverse.elements, world);
+    var clip = mulV(v.camera.projectionMatrix.elements, [camSpace[0], camSpace[1], camSpace[2], 1]);
+    if (!clip[3]) return null;
+    var rect = v.canvas.getBoundingClientRect();
+    var px = (clip[0] / clip[3] * 0.5 + 0.5) * rect.width + rect.left;
+    var py = (1 - (clip[1] / clip[3] * 0.5 + 0.5)) * rect.height + rect.top;
+    return [px, py];
+  }
+
+  /// 命中三角形所在平面上的仿射基：P(u,v) = P0 + A*(u-u0) + B*(v-v0)。
+  ///
+  /// 有了它就能把「这一格的四个角」外推到三角形之外再投影——不用知道
+  /// 这面在盒子上是哪一面，也算得准。
+  function triAffine(hit) {
+    var u = hit.uv;
+    var du1 = u[2] - u[0], dv1 = u[3] - u[1];
+    var du2 = u[4] - u[0], dv2 = u[5] - u[1];
+    var det = du1 * dv2 - du2 * dv1;
+    if (Math.abs(det) < 1e-12) return null;
+    var e1 = sub3(hit.tri[1], hit.tri[0]);
+    var e2 = sub3(hit.tri[2], hit.tri[0]);
+    var ia = (dv2 / det), ib = (-dv1 / det), ic = (-du2 / det), id = (du1 / det);
+    var A = [e1[0] * ia + e2[0] * ic, e1[1] * ia + e2[1] * ic, e1[2] * ia + e2[2] * ic];
+    var B = [e1[0] * ib + e2[0] * id, e1[1] * ib + e2[1] * id, e1[2] * ib + e2[2] * id];
+    return { p0: hit.tri[0], u0: u[0], v0: u[1], A: A, B: B };
+  }
+
+  function texelCorners(hit, gx, gy) {
+    var aff = triAffine(hit);
+    if (!aff) return null;
+    var uA = gx / 64, uB = (gx + 1) / 64;
+    var vTop = 1 - gy / 64, vBottom = 1 - (gy + 1) / 64;
+    var pts = [[uA, vTop], [uB, vTop], [uB, vBottom], [uA, vBottom]];
+    var out = [];
+    for (var i = 0; i < pts.length; i++) {
+      var du = pts[i][0] - aff.u0, dv = pts[i][1] - aff.v0;
+      var p = [
+        aff.p0[0] + aff.A[0] * du + aff.B[0] * dv,
+        aff.p0[1] + aff.A[1] * du + aff.B[1] * dv,
+        aff.p0[2] + aff.A[2] * du + aff.B[2] * dv
+      ];
+      var s = localToScreen(hit.mesh, p);
+      if (!s) return null;
+      out.push(s);
+    }
+    return out;
+  }
+
+  // -------------------------------- 幽灵格覆盖层
+  var ghostCanvas = document.getElementById('ghost');
+  var ghostCtx = ghostCanvas ? ghostCanvas.getContext('2d') : null;
+
+  function sizeGhost() {
+    if (!ghostCanvas) return;
+    var dpr = window.devicePixelRatio || 1;
+    var w = window.innerWidth || 1, h = window.innerHeight || 1;
+    if (ghostCanvas.width !== Math.round(w * dpr) ||
+        ghostCanvas.height !== Math.round(h * dpr)) {
+      ghostCanvas.width = Math.round(w * dpr);
+      ghostCanvas.height = Math.round(h * dpr);
+      ghostCanvas.style.width = w + 'px';
+      ghostCanvas.style.height = h + 'px';
+    }
+    if (ghostCtx) ghostCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  window.showGhost = function (corners) {
+    if (!ghostCtx || !corners || corners.length !== 4) return false;
+    sizeGhost();
+    ghostCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    ghostCtx.beginPath();
+    ghostCtx.moveTo(corners[0][0], corners[0][1]);
+    for (var i = 1; i < 4; i++) ghostCtx.lineTo(corners[i][0], corners[i][1]);
+    ghostCtx.closePath();
+    ghostCtx.fillStyle = 'rgba(74,168,255,0.34)';
+    ghostCtx.fill();
+    ghostCtx.strokeStyle = 'rgba(150,210,255,0.95)';
+    ghostCtx.lineWidth = 1.5;
+    ghostCtx.stroke();
+    return true;
+  };
+
+  window.hideGhost = function () {
+    if (!ghostCtx) return;
+    ghostCtx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+  };
+
+  // -------------------------------- 对外：拾取 / 悬停 / 换纹理
+
+  /// 拾取一格：{hit, gx, gy, part, layer, corners}
+  window.pickTexel = function (clientX, clientY) {
+    var best = pickRaw(clientX, clientY);
+    if (!best) return { hit: false };
+    var gx = Math.floor(best.u * 64);
+    var gy = Math.floor((1 - best.v) * 64);
+    gx = Math.max(0, Math.min(63, gx));
+    gy = Math.max(0, Math.min(63, gy));
+    return {
+      hit: true, gx: gx, gy: gy, part: best.part, layer: best.layer,
+      corners: texelCorners(best, gx, gy)
+    };
+  };
+
+  /// 悬停：拾取并直接画幽灵格（拖动预览用，省一次跨语言往返）。
+  window.hoverTexel = function (clientX, clientY) {
+    var r = window.pickTexel(clientX, clientY);
+    if (r.hit && r.corners) window.showGhost(r.corners);
+    else window.hideGhost();
+    return r;
+  };
+
+  window.clearHover = function () { window.hideGhost(); };
+
+  /// 只换纹理，不动相机、不重建场景。
+  ///
+  /// skinview3d 把皮肤画在 viewer.skinCanvas 上再由 skinTexture 采样，
+  /// 所以把新图叠画进那块 canvas 再 needsUpdate 就够了——比再调一次
+  /// loadSkin 便宜，也不会把用户转好的视角弹回去。
+  window.updateSkinTexture = function (dataUrl) {
+    var v = ensureViewer();
+    if (!v) return false;
+    var sc = v.skinCanvas;
+    if (!sc || !v.skinTexture) {
+      v.loadSkin(dataUrl);
+      return true;
+    }
+    var img = new Image();
+    img.onload = function () {
+      try {
+        var ctx = sc.getContext('2d');
+        ctx.clearRect(0, 0, sc.width, sc.height);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, 0, 0, sc.width, sc.height);
+        v.skinTexture.needsUpdate = true;
+        window.__skinTexVersion = (window.__skinTexVersion || 0) + 1;
+      } catch (e) { /* 画不上就保持旧图，不炸整页 */ }
+    };
+    img.src = dataUrl;
+    return true;
+  };
+
+  /// 自检：把各部位包围盒中心投到屏幕再拾回来，看命中的是不是同一部位；
+  /// 另外专门验一次「头部正面」必须落在 (8..15, 8..15)——这一条能抓出
+  /// V 轴翻转方向搞反的错（翻了会落到头顶或下巴那一面）。
+  window.__pickSelfTest = function () {
+    var v = ensureViewer();
+    if (!v) return { ok: false, reason: 'viewer 未就绪' };
+    var rect = v.canvas.getBoundingClientRect();
+    var parts = [];
+    var centers = {};
+    v.playerWrapper.traverse(function (mesh) {
+      if (!mesh.isMesh || !mesh.geometry) return;
+      var part = parentPart(mesh);
+      if (!part || centers[part]) return;
+      var g = mesh.geometry;
+      if (!g.attributes || !g.attributes.position) return;
+      var pos = g.attributes.position.array;
+      var min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9];
+      for (var i = 0; i < pos.length; i += 3) {
+        var w = pointV(mesh.matrixWorld.elements, [pos[i], pos[i + 1], pos[i + 2]]);
+        for (var k = 0; k < 3; k++) {
+          if (w[k] < min[k]) min[k] = w[k];
+          if (w[k] > max[k]) max[k] = w[k];
+        }
+      }
+      centers[part] = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2];
+      // 正面还取 +z 面中心（MC 模型的正面朝 +z）
+      centers[part + ':front'] = [
+        (min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2] - (max[2] - min[2]) * 0.01
+      ];
+      mesh.__min = min; mesh.__max = max;
+    });
+    var okCount = 0, total = 0;
+    Object.keys(centers).forEach(function (key) {
+      if (key.indexOf(':front') >= 0) return;
+      var part = key;
+      var c = centers[part];
+      var camSpace = pointV(v.camera.matrixWorldInverse.elements, c);
+      var clip = mulV(v.camera.projectionMatrix.elements, [camSpace[0], camSpace[1], camSpace[2], 1]);
+      if (!clip[3]) return;
+      var sx = (clip[0] / clip[3] * 0.5 + 0.5) * rect.width + rect.left;
+      var sy = (1 - (clip[1] / clip[3] * 0.5 + 0.5)) * rect.height + rect.top;
+      var r = window.pickTexel(sx, sy);
+      total++;
+      var pass = r.hit && r.part === part;
+      if (pass) okCount++;
+      parts.push({ part: part, hit: r.hit, got: r.part || null, gx: r.gx, gy: r.gy, pass: pass });
+    });
+    // 头部正面专项
+    var headFront = null;
+    var hc = centers['head:front'];
+    if (hc) {
+      var cs = pointV(v.camera.matrixWorldInverse.elements, hc);
+      var cl = mulV(v.camera.projectionMatrix.elements, [cs[0], cs[1], cs[2], 1]);
+      if (cl[3]) {
+        var hx = (cl[0] / cl[3] * 0.5 + 0.5) * rect.width + rect.left;
+        var hy = (1 - (cl[1] / cl[3] * 0.5 + 0.5)) * rect.height + rect.top;
+        var hr = window.pickTexel(hx, hy);
+        var fr = FRONT_RECTS.head;
+        headFront = {
+          hit: hr.hit, gx: hr.gx, gy: hr.gy, layer: hr.layer,
+          pass: !!hr.hit && hr.gx >= fr[0] && hr.gx < fr[0] + fr[2] &&
+                hr.gy >= fr[1] && hr.gy < fr[1] + fr[3]
+        };
+      }
+    }
+    return {
+      ok: total > 0 && okCount === total && (!headFront || headFront.pass),
+      partPass: okCount, partTotal: total, parts: parts, headFront: headFront
+    };
+  };
+
   // -------------------------------- 自检（供 Flutter 侧 / 测试脚本探针使用）
   //
   // __previewViewer：把 viewer 暴露给探针脚本，用于读取场景里的光源 / 材质
@@ -572,6 +980,13 @@
     }
     return info;
   };
+
+  // 编辑模式的 3D 视图：URL 带 #edit 时收起标题条与工具栏——这块只负责
+  // 「指针指到哪一格」，换模型 / 放动画 / 自转全都不该出现在拖放面板里。
+  if (location.hash === '#edit') {
+    document.body.classList.add('edit');
+    state.spin = false;
+  }
 
   // 通知 Flutter 侧「页面就绪」，避免它在 bundle 还没解析完时注入皮肤
   window.__previewReady = true;
