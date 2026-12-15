@@ -771,3 +771,213 @@ Uint8List pasteSelection(
   }
   return out;
 }
+
+// ===== 笔刷增强（四期）：不透明度 / 形状 / 抖动 / 渐变 =====
+//
+// 四条全部是纯函数、确定性（不引随机数），输入当前层像素 + 可选选区掩码，
+// 便于单测钉住「连续笔触对同一格只混合一次」「选区限制同样作用于渐变/抖动」。
+
+/// 笔刷形状。
+enum BrushShape {
+  square('方形'),
+  circle('圆形'),
+  cross('十字');
+
+  const BrushShape(this.label);
+  final String label;
+}
+
+/// 抖动模式。
+enum DitherMode {
+  none('关'),
+  checker('棋盘格'),
+  bayer('有序抖动');
+
+  const DitherMode(this.label);
+  final String label;
+}
+
+/// 笔刷形状在锚点周围覆盖的格子偏移（确定性）。
+///
+/// 尺寸 1..4 与既有 `_brushSize` 语义一致：锚点落在足迹中央（偶数尺寸时
+/// 足迹范围是 `-half .. size-1-half`，与方形笔刷的旧行为逐格相同）。
+/// - 方形：整个 `size×size`；
+/// - 圆形：按到足迹中心的距离取圆，3 号去掉四角、4 号去掉四角成 12 格；
+/// - 十字：过中心的横竖两条（3 号 5 格、4 号 12 格）。
+List<(int, int)> brushShapeOffsets(int size, BrushShape shape) {
+  final s = size.clamp(1, 4);
+  final half = s ~/ 2;
+  final center = s.isOdd ? 0.5 : 0.0;
+  final radius = s / 2 - 0.25;
+  final out = <(int, int)>[];
+  for (var dy = -half; dy <= s - 1 - half; dy++) {
+    for (var dx = -half; dx <= s - 1 - half; dx++) {
+      final rx = dx + 0.5 - center;
+      final ry = dy + 0.5 - center;
+      final ok = switch (shape) {
+        BrushShape.square => true,
+        BrushShape.circle => rx * rx + ry * ry <= radius * radius + 1e-9,
+        BrushShape.cross => rx.abs() <= 0.5 || ry.abs() <= 0.5,
+      };
+      if (ok) out.add((dx, dy));
+    }
+  }
+  return out;
+}
+
+/// source-over 混合：把 [src] 以 [opacity]（0..1）叠到 [dst] 上。
+///
+/// 按 straight alpha 计算：`outA = sa + da*(1-sa)`，
+/// `outC = (cs*sa + cd*da*(1-sa)) / outA`。dst 为空表示底下完全透明。
+/// 只叠一次：连续笔触要先把格子还原成「起笔前快照」再调它，避免越描越实。
+ui.Color blendOver(ui.Color? dst, ui.Color src, double opacity) {
+  final sa = (src.a * opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
+  if (dst == null || dst.a <= 0) {
+    return ui.Color.fromARGB(
+      (sa * 255).round().clamp(0, 255),
+      (src.r * 255).round().clamp(0, 255),
+      (src.g * 255).round().clamp(0, 255),
+      (src.b * 255).round().clamp(0, 255),
+    );
+  }
+  final da = dst.a.clamp(0.0, 1.0);
+  final outA = sa + da * (1 - sa);
+  if (outA <= 0) return const ui.Color(0x00000000);
+  double chan(double cs, double cd) =>
+      ((cs * sa + cd * da * (1 - sa)) / outA).clamp(0.0, 1.0);
+  return ui.Color.fromARGB(
+    (outA * 255).round().clamp(0, 255),
+    (chan(src.r, dst.r) * 255).round().clamp(0, 255),
+    (chan(src.g, dst.g) * 255).round().clamp(0, 255),
+    (chan(src.b, dst.b) * 255).round().clamp(0, 255),
+  );
+}
+
+/// 在半透明笔刷下写一格：[base] 非空时以 base 里那一格作为「起笔前底色」，
+/// 保证同一笔里重复经过同一格只混合一次；[base] 为空则直接叠在当前像素上。
+/// opacity >= 1 时退化为直接覆盖（与旧行为逐位一致）。
+void blendCell(
+  Uint8List pixels,
+  int x,
+  int y,
+  ui.Color src, {
+  double opacity = 1.0,
+  Uint8List? base,
+}) {
+  if (x < 0 || y < 0 || x >= kCanvasSize || y >= kCanvasSize) return;
+  if (opacity >= 0.999) {
+    writeCell(pixels, x, y, src);
+    return;
+  }
+  final under = readCell(base ?? pixels, x, y);
+  writeCell(pixels, x, y, blendOver(under, src, opacity));
+}
+
+/// 4×4 Bayer 有序抖动矩阵（阈值 0..15）。
+const List<List<int>> kBayer4 = [
+  [0, 8, 2, 10],
+  [12, 4, 14, 6],
+  [3, 11, 1, 9],
+  [15, 7, 13, 5],
+];
+
+int bayerThreshold(int x, int y) => kBayer4[y & 3][x & 3];
+
+/// 这一格在给定抖动模式下是否落笔。
+///
+/// [density] 为 0..1 的落笔密度（与笔刷不透明度共用同一个滑块）：
+/// - 棋盘格：偶数格阈值 0.25、奇数格阈值 0.75 —— density ≤ 0.25 不落笔，
+///   0.25 < density ≤ 0.75 落一半（棋盘格），> 0.75 落满；
+/// - 有序抖动：阈值 `(bayer+0.5)/16`，density 50% 恰好落一半，100% 全落；
+/// - 关闭：恒落笔。
+bool ditherPasses(DitherMode mode, int x, int y, double density) {
+  final d = density.clamp(0.0, 1.0);
+  return switch (mode) {
+    DitherMode.none => true,
+    DitherMode.checker => d > (((x + y) & 1) == 0 ? 0.25 : 0.75),
+    DitherMode.bayer => d > (bayerThreshold(x, y) + 0.5) / 16.0,
+  };
+}
+
+/// 两色线性插值（含 alpha）。
+ui.Color lerpColor(ui.Color a, ui.Color b, double t) {
+  final k = t.clamp(0.0, 1.0);
+  double mix(double x, double y) => x + (y - x) * k;
+  return ui.Color.fromARGB(
+    (mix(a.a, b.a) * 255).round().clamp(0, 255),
+    (mix(a.r, b.r) * 255).round().clamp(0, 255),
+    (mix(a.g, b.g) * 255).round().clamp(0, 255),
+    (mix(a.b, b.b) * 255).round().clamp(0, 255),
+  );
+}
+
+/// 把颜色吸附到色板里最近的一格（RGB 欧氏距离；并列时取色板里靠前的）。
+ui.Color snapToPalette(ui.Color c, List<ui.Color> palette) {
+  if (palette.isEmpty) return c;
+  var best = palette.first;
+  var bestD = double.infinity;
+  for (final p in palette) {
+    final dr = p.r - c.r, dg = p.g - c.g, db = p.b - c.b, da = p.a - c.a;
+    final d = dr * dr + dg * dg + db * db + da * da;
+    if (d < bestD) {
+      bestD = d;
+      best = p;
+    }
+  }
+  return best;
+}
+
+/// 渐变填充：从 [from] 到 [to] 在 [area] 内插值落笔。
+///
+/// [radial] 为 false 时沿左上 → 右下的对角线做线性渐变；为 true 时从
+/// [area] 中心向四周径向渐变。[mask] 非空时只写 mask!=0 的格（选区限制）。
+/// [palette] 非空时每个结果色吸附到色板最近色 —— 满足「限定在皮肤主色板内
+/// 插值」，出来的是一组已有肤色/衣服色的色带而不是一堆新颜色。
+/// 返回落笔格数。
+int fillGradient(
+  Uint8List pixels, {
+  required ui.Color from,
+  required ui.Color to,
+  required UvRect area,
+  bool radial = false,
+  Uint8List? mask,
+  List<ui.Color>? palette,
+}) {
+  if (area.w <= 0 || area.h <= 0) return 0;
+  final cx = area.x + (area.w - 1) / 2.0;
+  final cy = area.y + (area.h - 1) / 2.0;
+  var maxR = 1.0;
+  if (radial) {
+    for (final (px, py) in [
+      (area.x, area.y),
+      (area.right, area.y),
+      (area.x, area.bottom),
+      (area.right, area.bottom),
+    ]) {
+      final d = math.sqrt(
+          (px - cx) * (px - cx) + (py - cy) * (py - cy));
+      if (d > maxR) maxR = d;
+    }
+  }
+  final pal = palette != null && palette.isNotEmpty ? palette : null;
+  var n = 0;
+  for (var y = area.y; y <= area.bottom; y++) {
+    for (var x = area.x; x <= area.right; x++) {
+      if (x < 0 || y < 0 || x >= kCanvasSize || y >= kCanvasSize) continue;
+      if (mask != null && mask[y * kCanvasSize + x] == 0) continue;
+      double t;
+      if (radial) {
+        t = math.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy)) / maxR;
+      } else {
+        final tx = area.w <= 1 ? 0.0 : (x - area.x) / (area.w - 1);
+        final ty = area.h <= 1 ? 0.0 : (y - area.y) / (area.h - 1);
+        t = (tx + ty) / 2.0;
+      }
+      var c = lerpColor(from, to, t.clamp(0.0, 1.0));
+      if (pal != null) c = snapToPalette(c, pal);
+      writeCell(pixels, x, y, c);
+      n++;
+    }
+  }
+  return n;
+}

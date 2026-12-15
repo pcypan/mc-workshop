@@ -189,6 +189,9 @@
         height: vp.h,
         // "match-device" 会根据设备像素比自动调整，高分屏不糊
         pixelRatio: 'match-device',
+        // 导出图片要读回 WebGL 画布（toDataURL），必须保留绘制缓冲，
+        // 否则 rAF 之外读到的可能是已清空的空白画面。
+        preserveDrawingBuffer: true,
         // 外层壳（帽子 / 外套 / 袖子 / 裤腿）由 skinview3d 按 MC 真实几何
         // 生成：头 9×9×9、躯干 8.5×12.5×4.5、臂与腿各 +0.5。
         // 这里不需要额外参数，只要 skin 载入后调用 setOuterLayerVisible。
@@ -552,6 +555,130 @@
       new ResizeObserver(function () { fit(); }).observe(el('stage'));
     } catch (e) { /* 旧内核没有 ResizeObserver，resize 事件兜底 */ }
   }
+
+  // ==================== 姿势与渲染图导出（二期③） ====================
+  //
+  // 在页面里同步做完：定格姿势 → 按倍率临时抬像素比 → 渲染 → 读回 PNG /
+  // 透明底走内部渲染目标读 RGBA（renderer 的 WebGL 上下文 alpha:false，
+  // 画布本身没有 alpha 通道，透明底只能从 composer 的 renderTarget 读）。
+  // 全程同步执行，rAF 插不进来；结束时恢复现场，不改动皮肤数据。
+  var EXPORT_POSES = {
+    stand: null,
+    idle: { cls: 'IdleAnimation', progress: 0.65 },
+    walk: { cls: 'WalkingAnimation', progress: 0.32 },
+    wave: { cls: 'WaveAnimation', progress: 0.28 },
+    run: { cls: 'RunningAnimation', progress: 0.25 }
+  };
+
+  window.exportRenderPng = function (opt) {
+    opt = opt || {};
+    var v = ensureViewer();
+    if (!v) return { ok: false, error: 'viewer 未就绪' };
+    var A = skinview3d;
+    var poseKey = String(opt.pose || 'stand');
+    if (!(poseKey in EXPORT_POSES)) {
+      return { ok: false, error: '不支持的姿势：' + poseKey };
+    }
+    var poseDef = EXPORT_POSES[poseKey];
+    if (poseDef && !A[poseDef.cls]) {
+      return { ok: false, error: 'bundle 未提供该动画：' + poseDef.cls };
+    }
+    var scale = Number(opt.scale) === 2 ? 2 : 1;
+    var bgKey = String(opt.bg || 'page');
+    var isTransparent = bgKey === 'transparent';
+
+    var oldPixelRatio = v.pixelRatio;
+    var oldBackground = v.background;
+    var wasSpin = v.autoRotate;
+    try {
+      // 1) 倍率：像素比 ×scale（相机、视角、构图不变 → 不拉伸变形）
+      var basePr = oldPixelRatio === 'match-device'
+        ? (window.devicePixelRatio || 1)
+        : (Number(oldPixelRatio) || 1);
+      if (scale !== 1) v.pixelRatio = basePr * scale;
+
+      // 2) 姿势：暂停在固定进度，直接调用 animate 落一次姿态，不靠 rAF 推进
+      if (poseDef) {
+        var anim = new A[poseDef.cls]();
+        v.animation = anim;
+        anim.progress = poseDef.progress;
+        anim.speed = 0;
+        anim.paused = true; // 冻结，避免万一有帧推进
+        anim.animate(v.playerObject, 0);
+      } else {
+        v.animation = null;
+        v.playerObject.resetJoints();
+      }
+      v.autoRotate = false;
+
+      var out, pw, ph;
+      if (isTransparent) {
+        // 3a) 透明底：关 FXAA，用 composer 内部的 RGBA 渲染目标读像素
+        v.background = null;
+        var rt = v.composer.readBuffer;
+        if (!rt || !rt.texture || (rt.texture.type !== undefined && rt.texture.type !== 1009)) {
+          throw new Error('当前渲染器不支持透明导出（需要 WebGL2 / RGBA8 渲染目标）');
+        }
+        var fxOn = v.fxaaPass.enabled;
+        var rts = v.composer.renderToScreen;
+        v.fxaaPass.enabled = false;
+        v.composer.renderToScreen = false;
+        v.render();
+        pw = rt.width;
+        ph = rt.height;
+        var buf = new Uint8Array(pw * ph * 4);
+        v.renderer.readRenderTargetPixels(rt, 0, 0, pw, ph, buf);
+        v.fxaaPass.enabled = fxOn;
+        v.composer.renderToScreen = rts;
+        // readPixels 原点在左下，翻成 2D canvas 的左上原点
+        var cv = document.createElement('canvas');
+        cv.width = pw;
+        cv.height = ph;
+        var cx2 = cv.getContext('2d');
+        var img = cx2.createImageData(pw, ph);
+        for (var y = 0; y < ph; y++) {
+          var sy = ph - 1 - y;
+          img.data.set(buf.subarray(sy * pw * 4, (sy + 1) * pw * 4), y * pw * 4);
+        }
+        cx2.putImageData(img, 0, 0);
+        out = cv.toDataURL('image/png');
+      } else {
+        // 3b) 纯色底：直接渲到 WebGL 画布再读回
+        var bgNum = 0x1b1d24;
+        if (bgKey !== 'page' && bgKey !== 'default') {
+          var hex = bgKey.replace('#', '');
+          if (/^[0-9a-fA-F]{6}$/.test(hex)) bgNum = parseInt(hex, 16);
+        }
+        v.background = bgNum;
+        v.render();
+        pw = v.canvas.width;
+        ph = v.canvas.height;
+        out = v.canvas.toDataURL('image/png');
+      }
+      if (!out || out.indexOf('data:image/png;base64,') !== 0) {
+        throw new Error('导出结果为空');
+      }
+      var res = {
+        ok: true, dataUrl: out, width: pw, height: ph,
+        pose: poseKey, bg: isTransparent ? 'transparent' : bgKey, scale: scale
+      };
+      // 4) 恢复现场（倍率 / 背景 / 自转 / 页面当前动画状态）
+      if (scale !== 1) v.pixelRatio = oldPixelRatio;
+      v.background = oldBackground;
+      v.autoRotate = wasSpin;
+      applyState();
+      v.render();
+      return res;
+    } catch (e) {
+      try {
+        v.pixelRatio = oldPixelRatio;
+        v.background = oldBackground;
+        v.autoRotate = wasSpin;
+        applyState();
+      } catch (e2) { /* 恢复失败也以原始错误为主 */ }
+      return { ok: false, error: String((e && e.message) || e) };
+    }
+  };
 
   // ==================== 屏幕坐标 → 皮肤纹理格（拾取） ====================
   //

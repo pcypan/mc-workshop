@@ -38,6 +38,7 @@ import 'skin_history_strip.dart';
 import 'skin_paint_3d_view.dart';
 import 'skin_trace_math.dart';
 import 'skin_uv_faces.dart';
+import 'skin_uv_wrap.dart';
 import 'uv_paint_ops.dart';
 
 /// 部件侧栏的三种形态。
@@ -211,6 +212,7 @@ enum PaintTool {
   eraser('橡皮', Icons.cleaning_services),
   picker('吸管', Icons.colorize),
   fill('填充', Icons.format_color_fill),
+  gradient('渐变', Icons.blur_on),
   line('直线', Icons.show_chart),
   rect('矩形', Icons.crop_square),
   filledRect('实心框', Icons.square),
@@ -221,6 +223,12 @@ enum PaintTool {
   const PaintTool(this.label, this.icon);
   final String label;
   final IconData icon;
+
+  /// 是否是「连续笔」类：按住拖动一路落格（跨面续笔、半透明笔触只对它们生效）。
+  bool get isContinuous =>
+      this == PaintTool.brush ||
+      this == PaintTool.eraser ||
+      this == PaintTool.shade;
 
   /// 是否是「拖拽成形」类：先预览、抬手落笔。
   bool get isShape =>
@@ -306,6 +314,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   // ===== 按色系替换面板 =====
   bool _recolorPanelOpen = false;
+  bool _brushAdvOpen = false;
   Color _recolorSrc = const Color(0xFF3A6EA5);
   Color _recolorDst = const Color(0xFFCC3344);
   double _recolorHue = 22;
@@ -377,6 +386,34 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   Color _brush = const Color(0xFF3A6EA5);
   int _brushSize = 1;
+
+  // ===== 四期：笔刷增强 =====
+  /// 画笔不透明度 0.1..1.0（source-over）。连续笔触按「起笔前快照」混合，
+  /// 同一笔重复经过同一格只混一次，不会越描越实。
+  double _brushOpacity = 1.0;
+
+  /// 笔刷形状：方形（默认）/ 圆形 / 十字，尺寸仍复用 [_brushSize]。
+  BrushShape _brushShape = BrushShape.square;
+
+  /// 抖动笔刷：关 / 棋盘格 / 有序抖动，配合 [_ditherDensity] 做两色过渡。
+  DitherMode _dither = DitherMode.none;
+  double _ditherDensity = 0.5;
+
+  /// 渐变填充：线性（左上→右下）或径向（从面中心向外）。
+  bool _gradientRadial = false;
+
+  /// 渐变结果是否吸附回当前皮肤主色板（避免引入陌生颜色）。
+  bool _gradientPalette = true;
+
+  /// 起笔前像素快照：只给半透明画笔的「同一格只混一次」兜底，抬笔即清。
+  Uint8List? _strokeBase;
+
+  // ===== 二期①：跨面续笔 =====
+  /// 聚焦单面时，笔拖出该面边缘是否自动折到同一立方体的相邻面。
+  bool _crossFace = true;
+
+  /// 当前这一笔的「源面」：指针坐标先按它延伸再折叠（起笔时确定，抬笔清空）。
+  UvFace? _strokeFace;
 
   PaintTool _tool = PaintTool.brush;
 
@@ -710,6 +747,11 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       : UvRect(_focus!.x, _focus!.y, _focus!.w, _focus!.h);
 
   /// 笔刷落一格（含镜像）。
+  ///
+  /// 四期：足迹按 [_brushShape] 取形状偏移；画笔按 [_brushOpacity] source-over
+  /// 混合（底色取起笔前快照 [_strokeBase]，同一笔重复经过只混一次）；
+  /// [_dither] 开启时按有序阈值决定是否落笔（画笔与明暗笔都吃抖动）；
+  /// 有选区时只写选区内的格（选区限制对画笔、抖动、明暗同样生效）。
   void _stampCell(int gx, int gy) {
     _noteActiveRegion(gx, gy);
     final cells = <(int, int)>[(gx, gy)];
@@ -717,24 +759,44 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       final mx = mirrorX(gx, _viewBounds);
       if (mx != null) cells.add((mx, gy));
     }
-    final half = _brushSize ~/ 2;
+    final shape = (_tool == PaintTool.brush || _tool == PaintTool.eraser)
+        ? _brushShape
+        : BrushShape.square;
+    final offsets = brushShapeOffsets(_brushSize, shape);
+    final sel = _selectionMask;
     for (final (cx, cy) in cells) {
-      for (var dy = -half; dy <= _brushSize - 1 - half; dy++) {
-        for (var dx = -half; dx <= _brushSize - 1 - half; dx++) {
-          final x = cx + dx, y = cy + dy;
-          switch (_tool) {
-            case PaintTool.eraser:
-              writeCell(_pixels, x, y, null);
-            case PaintTool.shade:
-              shadeCell(
-                _pixels,
-                x,
-                y,
-                delta: _shadeDir == ShadeDirection.darken ? -0.08 : 0.08,
-              );
-            default:
-              writeCell(_pixels, x, y, _brush);
-          }
+      for (final (dx, dy) in offsets) {
+        final x = cx + dx, y = cy + dy;
+        if (x < 0 || y < 0 || x >= kCanvasSize || y >= kCanvasSize) continue;
+        if (sel != null && sel[y * kCanvasSize + x] == 0) continue;
+        switch (_tool) {
+          case PaintTool.eraser:
+            writeCell(_pixels, x, y, null);
+          case PaintTool.shade:
+            if (_dither != DitherMode.none &&
+                !ditherPasses(_dither, x, y, _ditherDensity)) {
+              break;
+            }
+            shadeCell(
+              _pixels,
+              x,
+              y,
+              delta: _shadeDir == ShadeDirection.darken ? -0.08 : 0.08,
+            );
+          default:
+            if (_dither != DitherMode.none &&
+                _tool == PaintTool.brush &&
+                !ditherPasses(_dither, x, y, _ditherDensity)) {
+              break;
+            }
+            blendCell(
+              _pixels,
+              x,
+              y,
+              _brush,
+              opacity: _brushOpacity,
+              base: _strokeBase,
+            );
         }
       }
     }
@@ -1152,6 +1214,64 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       _afterEdit(preview: false);
     });
     _refreshPreview(only: _layer);
+  }
+
+  // ===== 二期②：按当前色一键换整图色系 =====
+
+  /// 手绘页最顺手的标准动作：把画笔当前色（作为源色系）在**整张图**上按色系
+  /// 换成第二色，保留明暗层次；可撤销、可刷新主色板与预览。容差沿用
+  /// 「按色系替换」面板里的色相/饱和容差（面板收起也生效）。
+  void _quickRecolorFamily() {
+    if (_showOriginal) {
+      widget.onWarn?.call('对比原图中，关闭对比后再替换。');
+      return;
+    }
+    _pushUndo();
+    final changed = recolorFamily(
+      _pixels,
+      source: _brush,
+      target: _brush2,
+      hueTolerance: _recolorHue,
+      saturationTolerance: _recolorSat,
+    );
+    setState(() {
+      _recolorSrc = _brush;
+      _recolorDst = _brush2;
+      _dominantsRefresh();
+      _recomputeRecolorMask();
+      _statusHint = changed == 0
+          ? '没有与当前色同色系的像素（可换主色，或在「按色系替换」面板放宽容差）'
+          : '已把与当前色同色系的 $changed 格换成第二色（整图）';
+      _afterEdit(preview: false);
+    });
+    _refreshPreview(only: _layer);
+  }
+
+  // ===== 四期：渐变填充 =====
+
+  /// 渐变落点：有选区就用选区（mask 限制）；没选区就取点击处所在 UV 面。
+  int _applyGradientAt(int gx, int gy) {
+    final sel = _selectionMask;
+    UvRect? area;
+    if (sel != null) {
+      area = selectionBounds(sel);
+    } else {
+      final outer = _layer == SkinEditLayer.skin ? _focus?.outer : false;
+      area = uvFaceAt(gx, gy, outer: outer)?.rect ??
+          (outer == true ? null : _faceRectAt(gx, gy));
+    }
+    area ??= _viewBounds;
+    final pal =
+        _gradientPalette ? _skinPalette.map((e) => e.color).toList() : null;
+    return fillGradient(
+      _pixels,
+      from: _brush,
+      to: _brush2,
+      area: area,
+      radial: _gradientRadial,
+      mask: sel,
+      palette: pal,
+    );
   }
 
   // ===== 颜色工具 =====
@@ -1584,6 +1704,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       _selStart = null;
       _selEnd = null;
       _lassoPoints = [];
+      _strokeFace = null;
+      _strokeBase = null;
     });
   }
 
@@ -1713,6 +1835,13 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   ),
                 const SizedBox(height: 16),
                 _buildToolbar(c),
+                if (_brushAdvOpen &&
+                    (_tool == PaintTool.brush ||
+                        _tool == PaintTool.eraser ||
+                        _tool == PaintTool.shade)) ...[
+                  const SizedBox(height: 8),
+                  _buildBrushAdvPanel(c),
+                ],
                 if (_recolorPanelOpen) ...[
                   const SizedBox(height: 10),
                   _buildRecolorPanel(c),
@@ -2310,6 +2439,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
               // 笔刷尺寸只在连续笔与形状工具上有效
               if (_tool != PaintTool.picker &&
                   _tool != PaintTool.fill &&
+                  _tool != PaintTool.gradient &&
                   !_tool.isSelection)
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -2329,6 +2459,56 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                       ),
                   ],
                 ),
+              // 四期：形状 / 不透明度 / 抖动收在可展开面板里，默认不占工具栏高度
+              // （手绘页是纵向滚动的，工具栏多一行会把下方部件货架顶出首屏）。
+              if (_tool == PaintTool.brush ||
+                  _tool == PaintTool.eraser ||
+                  _tool == PaintTool.shade)
+                FilterChip(
+                  key: const Key('manual_brush_adv_toggle'),
+                  avatar: const Icon(Icons.tune, size: 14),
+                  label: const Text('笔刷高级', style: TextStyle(fontSize: 11.5)),
+                  selected: _brushAdvOpen,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) => setState(() => _brushAdvOpen = v),
+                ),
+              if (_tool == PaintTool.gradient) ...[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('渐变', style: TextStyle(fontSize: 12, color: c.muted)),
+                    const SizedBox(width: 4),
+                    ChoiceChip(
+                      key: const Key('manual_gradient_linear'),
+                      label:
+                          const Text('线性', style: TextStyle(fontSize: 11.5)),
+                      selected: !_gradientRadial,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) =>
+                          setState(() => _gradientRadial = false),
+                    ),
+                    const SizedBox(width: 4),
+                    ChoiceChip(
+                      key: const Key('manual_gradient_radial'),
+                      label:
+                          const Text('径向', style: TextStyle(fontSize: 11.5)),
+                      selected: _gradientRadial,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) =>
+                          setState(() => _gradientRadial = true),
+                    ),
+                  ],
+                ),
+                FilterChip(
+                  key: const Key('manual_gradient_palette'),
+                  label: const Text('限定主色板', style: TextStyle(fontSize: 11.5)),
+                  selected: _gradientPalette,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) => setState(() => _gradientPalette = v),
+                ),
+                Text('主色 → 第二色 · 点画布应用（有选区只填选区，否则填当前 UV 面）',
+                    style: TextStyle(fontSize: 11, color: c.muted)),
+              ],
               if (_tool == PaintTool.shade)
                 Row(
                   mainAxisSize: MainAxisSize.min,
@@ -2462,6 +2642,20 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   });
                 },
               ),
+              // 二期②：一键把「当前色系」整图换成第二色（可撤销）。
+              Tooltip(
+                message: '整图换色系：把与主色同色系的像素（含阴影/高光）换成第二色，保留明暗层次；容差沿用「按色系替换」面板',
+                child: OutlinedButton.icon(
+                  key: const Key('manual_quick_recolor'),
+                  onPressed: _quickRecolorFamily,
+                  icon: const Icon(Icons.swap_horiz, size: 15),
+                  label: const Text('整图换色系', style: TextStyle(fontSize: 11.5)),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                ),
+              ),
               // 镜像开关
               FilterChip(
                 key: const Key('manual_mirror'),
@@ -2495,6 +2689,110 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           ),
         ],
       );
+
+  /// 四期：笔刷增强（形状 / 不透明度 / 抖动）的可展开面板。
+  Widget _buildBrushAdvPanel(McColors c) {
+    return Container(
+      key: const Key('manual_brush_adv_panel'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.line),
+      ),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (_tool == PaintTool.brush || _tool == PaintTool.eraser)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('形状', style: TextStyle(fontSize: 12, color: c.muted)),
+                const SizedBox(width: 4),
+                for (final s in BrushShape.values)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: ChoiceChip(
+                      key: Key('manual_shape_${s.name}'),
+                      label:
+                          Text(s.label, style: const TextStyle(fontSize: 11.5)),
+                      selected: _brushShape == s,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() => _brushShape = s),
+                    ),
+                  ),
+              ],
+            ),
+          if (_tool == PaintTool.brush)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('不透明度',
+                    style: TextStyle(fontSize: 12, color: c.muted)),
+                SizedBox(
+                  width: 110,
+                  child: Slider(
+                    key: const Key('manual_brush_opacity'),
+                    value: _brushOpacity.clamp(0.1, 1.0),
+                    min: 0.1,
+                    max: 1.0,
+                    divisions: 9,
+                    onChanged: (v) => setState(() => _brushOpacity = v),
+                  ),
+                ),
+                Text('${(_brushOpacity * 100).round()}%',
+                    style: TextStyle(fontSize: 11, color: c.text)),
+              ],
+            ),
+          if (_tool == PaintTool.brush || _tool == PaintTool.shade) ...[
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('抖动', style: TextStyle(fontSize: 12, color: c.muted)),
+                const SizedBox(width: 4),
+                for (final d in DitherMode.values)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: ChoiceChip(
+                      key: Key('manual_dither_${d.name}'),
+                      label:
+                          Text(d.label, style: const TextStyle(fontSize: 11.5)),
+                      selected: _dither == d,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() => _dither = d),
+                    ),
+                  ),
+              ],
+            ),
+            if (_dither != DitherMode.none)
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('抖动密度',
+                      style: TextStyle(fontSize: 12, color: c.muted)),
+                  SizedBox(
+                    width: 100,
+                    child: Slider(
+                      key: const Key('manual_dither_density'),
+                      value: _ditherDensity.clamp(0.05, 0.95),
+                      min: 0.05,
+                      max: 0.95,
+                      onChanged: (v) => setState(() => _ditherDensity = v),
+                    ),
+                  ),
+                  Text('${(_ditherDensity * 100).round()}%',
+                      style: TextStyle(fontSize: 11, color: c.text)),
+                ],
+              ),
+          ],
+          Text('形状作用于画笔/橡皮；不透明度按 source-over 混合，整条笔触只混一次；抖动用两色错位过渡，可配合明暗工具',
+              style: TextStyle(fontSize: 11, color: c.muted)),
+        ],
+      ),
+    );
+  }
 
   /// 一个工具按钮。
   Widget _toolChip(McColors c, PaintTool t) {
@@ -2722,7 +3020,18 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     );
   }
 
+  /// 当前聚焦区恰好是**一个** UV 面时返回该面（外层聚焦是 3 面合并的宽矩形，
+  /// 返回 null，由起笔落点决定源面）。
+  UvFace? _faceForFocus() {
+    final f = _focus;
+    if (f == null) return null;
+    return uvFaceByRect(UvRect(f.x, f.y, f.w, f.h), outer: f.outer);
+  }
+
   /// 画布局部坐标 → 全图网格坐标。聚焦态加上区域偏移，缩放/平移按当前视图换算。
+  ///
+  /// 跨面续笔：聚焦单面（或起笔后）且工具是连续笔时，指针越出源面矩形不乱落
+  /// 到图集里的邻居，而是按立方体几何折叠到相邻面（见 skin_uv_wrap.dart）。
   (int, int)? _toGrid(
     Offset local,
     double cell,
@@ -2736,8 +3045,18 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     final z = cell * _zoom;
     final originX = -(vw * cell * (_zoom - 1)) / 2 + _pan.dx;
     final originY = -(vh * cell * (_zoom - 1)) / 2 + _pan.dy;
-    final gx = ((local.dx - originX) / z).floor() + ox;
-    final gy = ((local.dy - originY) / z).floor() + oy;
+    var gx = ((local.dx - originX) / z).floor() + ox;
+    var gy = ((local.dy - originY) / z).floor() + oy;
+    if (_crossFace && region != null && _tool.isContinuous) {
+      final src = _strokeFace ?? _faceForFocus();
+      if (src != null && !src.rect.contains(gx, gy)) {
+        final wrapped = wrapAcrossFaces(src, gx, gy);
+        if (wrapped != null) {
+          gx = wrapped.gx;
+          gy = wrapped.gy;
+        }
+      }
+    }
     if (gx < 0 || gy < 0 || gx >= 64 || gy >= _layer.bufferRows) return null;
     return (gx, gy);
   }
@@ -2747,6 +3066,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   /// 分多条路：连续笔立刻落格；形状工具只记起点预览；选区工具建立/移动选区。
   void _strokeBegin((int, int) p) {
     HapticFeedback.selectionClick();
+    _strokeFace = null;
+    _strokeBase = null;
 
     if (_showOriginal) {
       widget.onWarn?.call('当前显示原图（对比模式），关闭对比后再编辑。');
@@ -2757,6 +3078,25 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     if (HardwareKeyboard.instance.isAltPressed) {
       _pickColor(p.$1, p.$2, keepTool: true);
       return;
+    }
+
+    // 渐变填充：一次点击即落一次（选区优先，否则点击处所在 UV 面）。
+    if (_tool == PaintTool.gradient) {
+      setState(() {
+        _pushUndo();
+        final n = _applyGradientAt(p.$1, p.$2);
+        _statusHint = n == 0 ? '渐变没有落到任何格子' : '已渐变填充 $n 格';
+        _afterEdit(preview: false);
+      });
+      _refreshPreview(only: _layer);
+      return;
+    }
+
+    // 跨面续笔：连续笔起笔时记下「源面」——聚焦区是单面就是它；外层宽矩形
+    // 聚焦时按落点所在的面。
+    if (_crossFace && _tool.isContinuous && _focus != null) {
+      _strokeFace = _faceForFocus() ??
+          uvFaceAt(p.$1, p.$2, outer: _focus!.outer);
     }
 
     // 选区工具：选框拖拽新建/移动；套索拖拽手绘多边形。
@@ -2814,6 +3154,11 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         floodFill(_pixels, p.$1, p.$2, _brush,
             bounds: bounds, tolerance: _fillTolerance.round());
       } else {
+        // 半透明画笔：起笔前先留一份快照，同一笔里重复经过同一格时以快照为底
+        // 只混一次，不会越描越实。
+        if (_tool == PaintTool.brush && _brushOpacity < 0.999) {
+          _strokeBase = Uint8List.fromList(_pixels);
+        }
         _stampCell(p.$1, p.$2);
       }
       _dragKey = p.$2 * 64 + p.$1;
@@ -2860,6 +3205,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       // 取色/填充是一次性动作，拖着不该连续触发。
       return;
     }
+    if (_tool == PaintTool.gradient) return;
     final key = p.$2 * 64 + p.$1;
     if (key == _dragKey) return;
     setState(() {
@@ -2924,6 +3270,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       edited = true;
     }
     _dragKey = null;
+    _strokeBase = null;
+    _strokeFace = null;
     if (edited) {
       // 抬笔后：更新主色/换色掩码、安排防抖预览与草稿保存。
       setState(() => _afterEdit());
@@ -3295,6 +3643,14 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           selected: _showSeams,
           visualDensity: VisualDensity.compact,
           onSelected: (v) => setState(() => _showSeams = v),
+        ),
+        FilterChip(
+          key: const Key('manual_cross_face'),
+          label: const Text('跨面续笔', style: TextStyle(fontSize: 11)),
+          tooltip: '聚焦单面时，笔拖出边缘自动续到同一立方体的相邻面（画笔/橡皮/明暗）',
+          selected: _crossFace,
+          visualDensity: VisualDensity.compact,
+          onSelected: (v) => setState(() => _crossFace = v),
         ),
       ],
     );

@@ -30,13 +30,92 @@
 library;
 
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:webview_flutter_windows/webview_flutter_windows.dart';
 
 import 'skin_view_assets.dart' show materializeSkinViewPage;
+
+/// 导出选项：姿势 / 背景 / 倍率（二期③）。
+class SkinExportOptions {
+  const SkinExportOptions({
+    this.pose = 'stand',
+    this.bg = 'page',
+    this.scale = 1,
+  });
+
+  /// stand / idle / walk / wave / run（与 preview.html 的 EXPORT_POSES 对应）。
+  final String pose;
+
+  /// transparent / page / #ffffff / #000000 等。
+  final String bg;
+
+  /// 1 或 2。
+  final int scale;
+}
+
+/// 解析页面 `window.exportRenderPng()` 的返回值。
+///
+/// WebView2 的 executeScript 可能回 String(JSON) 或已解码的 Map，两者都接。
+/// 返回 null 表示不是可识别的导出结果（页面未就绪等），调用方按其报错。
+class SkinExportResult {
+  const SkinExportResult({
+    required this.ok,
+    this.dataUrl,
+    this.width = 0,
+    this.height = 0,
+    this.error,
+  });
+  final bool ok;
+  final String? dataUrl;
+  final int width;
+  final int height;
+  final String? error;
+}
+
+SkinExportResult? parseSkinExportResult(Object? raw) {
+  dynamic data = raw;
+  if (data is String) {
+    try {
+      data = jsonDecode(data);
+    } catch (_) {
+      return null;
+    }
+  }
+  if (data is! Map) return null;
+  final ok = data['ok'] == true;
+  if (!ok) {
+    return SkinExportResult(
+        ok: false, error: (data['error'] ?? '导出失败').toString());
+  }
+  final url = data['dataUrl'];
+  if (url is! String || !url.startsWith('data:image/png;base64,')) {
+    return const SkinExportResult(ok: false, error: '导出的 PNG 数据为空');
+  }
+  final w = data['width'];
+  final h = data['height'];
+  return SkinExportResult(
+    ok: true,
+    dataUrl: url,
+    width: w is num ? w.round() : 0,
+    height: h is num ? h.round() : 0,
+  );
+}
+
+/// 把导出返回的 PNG data URL 解码成原始字节；格式不对返回 null。
+Uint8List? decodeExportPng(String dataUrl) {
+  const prefix = 'data:image/png;base64,';
+  if (!dataUrl.startsWith(prefix)) return null;
+  try {
+    return base64Decode(dataUrl.substring(prefix.length));
+  } catch (_) {
+    return null;
+  }
+}
 
 /// 3D 预览入参。内置皮肤与用户自己导入的皮肤都走同一条路径。
 class SkinPreviewRequest {
@@ -100,10 +179,200 @@ class SkinPreviewPage extends StatefulWidget {
   State<SkinPreviewPage> createState() => _SkinPreviewPageState();
 }
 
+class _ExportSectionLabel extends StatelessWidget {
+  const _ExportSectionLabel(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFFB9C0CC),
+        ),
+      ),
+    );
+  }
+}
+
 class _SkinPreviewPageState extends State<SkinPreviewPage> {
   WebviewController? _controller;
   String? _error;
   bool _pushing = false;
+  bool _exporting = false;
+
+  // ===== 二期③：姿势与渲染图导出 =====
+
+  Future<void> _openExportDialog() async {
+    if (_controller == null) return;
+    var pose = 'stand';
+    var bg = 'page';
+    var scale = 1;
+    final options = await showDialog<SkinExportOptions>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          Widget chip(String key, String label, bool selected,
+                  VoidCallback onTap) =>
+              Padding(
+                padding: const EdgeInsets.only(right: 6, bottom: 4),
+                child: ChoiceChip(
+                  key: Key(key),
+                  label: Text(label, style: const TextStyle(fontSize: 12)),
+                  selected: selected,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (_) => onTap(),
+                ),
+              );
+          return AlertDialog(
+            backgroundColor: const Color(0xFF23262F),
+            title: const Text(
+              '导出渲染图',
+              style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFE6E8EE)),
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const _ExportSectionLabel('姿势（定格在当前视角）'),
+                  Wrap(
+                    children: [
+                      chip('export_pose_stand', '站立', pose == 'stand',
+                          () => setLocal(() => pose = 'stand')),
+                      chip('export_pose_idle', '待机', pose == 'idle',
+                          () => setLocal(() => pose = 'idle')),
+                      chip('export_pose_walk', '行走', pose == 'walk',
+                          () => setLocal(() => pose = 'walk')),
+                      chip('export_pose_wave', '挥手', pose == 'wave',
+                          () => setLocal(() => pose = 'wave')),
+                      chip('export_pose_run', '奔跑', pose == 'run',
+                          () => setLocal(() => pose = 'run')),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const _ExportSectionLabel('背景'),
+                  Wrap(
+                    children: [
+                      chip('export_bg_transparent', '透明',
+                          bg == 'transparent',
+                          () => setLocal(() => bg = 'transparent')),
+                      chip('export_bg_page', '页面底色', bg == 'page',
+                          () => setLocal(() => bg = 'page')),
+                      chip('export_bg_white', '白色', bg == '#ffffff',
+                          () => setLocal(() => bg = '#ffffff')),
+                      chip('export_bg_black', '黑色', bg == '#000000',
+                          () => setLocal(() => bg = '#000000')),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const _ExportSectionLabel('倍率'),
+                  Wrap(
+                    children: [
+                      chip('export_scale_1', '1×（视图原尺寸）', scale == 1,
+                          () => setLocal(() => scale = 1)),
+                      chip('export_scale_2', '2×（两倍清晰度）', scale == 2,
+                          () => setLocal(() => scale = 2)),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    '导出当前 3D 视角的静帧 PNG，不改动皮肤数据；\n'
+                    '取消保存不会产生文件。透明背景导出为真透明通道。',
+                    style: TextStyle(
+                        fontSize: 11,
+                        height: 1.6,
+                        color: Color(0xFF8A92A0)),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                key: const Key('export_cancel'),
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                key: const Key('export_confirm'),
+                onPressed: () => Navigator.of(ctx).pop(
+                  SkinExportOptions(pose: pose, bg: bg, scale: scale),
+                ),
+                child: const Text('导出 PNG'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (options == null) return;
+    await _exportWith(options);
+  }
+
+  Future<void> _exportWith(SkinExportOptions options) async {
+    final c = _controller;
+    if (c == null || _exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final payload = jsonEncode({
+        'pose': options.pose,
+        'bg': options.bg,
+        'scale': options.scale,
+      });
+      final raw =
+          await c.executeScript('window.exportRenderPng($payload);');
+      final parsed = parseSkinExportResult(raw);
+      if (parsed == null) {
+        _toast('导出失败：预览页未返回结果');
+        return;
+      }
+      if (!parsed.ok) {
+        _toast('导出失败：${parsed.error ?? '未知错误'}');
+        return;
+      }
+      final bytes = decodeExportPng(parsed.dataUrl!);
+      if (bytes == null || bytes.isEmpty) {
+        _toast('导出失败：PNG 数据无法解码');
+        return;
+      }
+      final safeName =
+          widget.request.name.replaceAll(RegExp(r'[\\/:*?"<>|\s]+'), '_');
+      final defaultName = 'skin_${safeName.isEmpty ? 'preview' : safeName}'
+          '_${options.pose}${options.scale == 2 ? '_2x' : ''}'
+          '${options.bg == 'transparent' ? '_transparent' : ''}.png';
+      final out = await FilePicker.platform.saveFile(
+        dialogTitle: '保存渲染图',
+        fileName: defaultName,
+        type: FileType.custom,
+        allowedExtensions: const ['png'],
+      );
+      if (out == null) return; // 取消保存：不产生文件、不改皮肤数据
+      final path = out.toLowerCase().endsWith('.png') ? out : '$out.png';
+      await File(path).writeAsBytes(bytes, flush: true);
+      _toast('已导出 ${parsed.width}×${parsed.height} 渲染图：$path');
+    } catch (e) {
+      _toast('导出失败：$e');
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        content: Text(msg, style: const TextStyle(fontSize: 12)),
+        duration: const Duration(seconds: 4),
+      ));
+  }
 
   @override
   void initState() {
@@ -206,6 +475,20 @@ class _SkinPreviewPageState extends State<SkinPreviewPage> {
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
         ),
         actions: [
+          IconButton(
+            key: const Key('skin_preview_export'),
+            tooltip: '导出渲染图（姿势 / 背景 / 倍率）',
+            onPressed: _controller == null || _error != null || _exporting
+                ? null
+                : _openExportDialog,
+            icon: _exporting
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.save_alt, size: 20),
+          ),
           IconButton(
             tooltip: '复位视角',
             onPressed: () {
