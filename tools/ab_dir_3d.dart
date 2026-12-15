@@ -32,16 +32,22 @@ void main() {
   test('两目录 3D 对比', () async {
     final a = Platform.environment['DIR_A'] ?? 'assets/builtin_skins';
     final b = Platform.environment['DIR_B'] ?? 'build/ab_cg';
+    // DIRS 优先：支持 3 列以上（如 A/B/A2 三方对比）。
+    final dirs = (Platform.environment['DIRS'] ?? '$a,$b')
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
     final out = Platform.environment['OUT'] ?? 'build/ab_dir.png';
     final view = int.tryParse(Platform.environment['VIEW'] ?? '0') ?? 0;
+    final cell = int.tryParse(Platform.environment['CELL'] ?? '200') ?? 200;
     final names = (Platform.environment['NAMES'] ?? '').split(',')
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
         .toList();
     expect(names, isNotEmpty, reason: 'NAMES 不能为空');
 
-    const cell = 200;
-    final w = cell * 2;
+    final w = cell * dirs.length;
     final h = cell * names.length;
     final canvas = Uint8List(w * h * 4);
     for (var i = 0; i < canvas.length; i += 4) {
@@ -53,8 +59,8 @@ void main() {
 
     for (var i = 0; i < names.length; i++) {
       final n = names[i];
-      for (var col = 0; col < 2; col++) {
-        final dir = col == 0 ? a : b;
+      for (var col = 0; col < dirs.length; col++) {
+        final dir = dirs[col];
         final f = File('$dir/$n');
         if (!f.existsSync()) {
           // ignore: avoid_print
@@ -63,7 +69,7 @@ void main() {
         }
         final skin = await _rgba(f.readAsBytesSync());
         final patch = renderOrthographic(skin, cell, cell);
-        const prow = cell * 4;
+        final prow = cell * 4;
         final ox = col * cell;
         final oy = i * cell;
         for (var y = 0; y < cell; y++) {
@@ -82,6 +88,6 @@ void main() {
     Directory('build').createSync(recursive: true);
     await _writePng(canvas, w, h, out);
     // ignore: avoid_print
-    print('已写入 $out  ${w}x$h（左 $a / 右 $b，view=$view）');
+    print('已写入 $out  ${w}x$h（${dirs.join(" | ")}，view=$view）');
   }, timeout: const Timeout(Duration(minutes: 10)));
 }

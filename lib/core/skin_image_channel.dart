@@ -126,7 +126,7 @@ Future<SkinImagePalette?> paletteFromPng(
       final r = px[i], g = px[i + 1], b = px[i + 2], a = px[i + 3];
       if (a < 200) continue;
       if (!_isColorful(r, g, b)) continue;
-      _absorb(sums, r, g, b, 26);
+      _absorb(sums, r, g, b, _kMergeSq);
     }
   }
   image.dispose();
@@ -138,10 +138,41 @@ Future<SkinImagePalette?> paletteFromPng(
     if (out.length >= maxSwatches) break;
     // 太小的簇是抗锯齿边缘，不是真实色块。
     if (c.count < 3) continue;
-    out.add(_hex(c.r, c.g, c.b));
+    final hex = _hex(c.r, c.g, c.b);
+    // 同色系去重：金色甲面上那点细微渐变会被切成七八个簇，若照单全收，
+    // 名额会被一个色系吃光，真正的对比色（钢铁侠的红）反而挤不进来。
+    if (out.any((s) => _hexDistance(s, hex) < _kMinSeparation * _kMinSeparation)) {
+      continue;
+    }
+    out.add(hex);
+  }
+  // 多样性筛太狠时按占比补齐，保证永远有可用配色。
+  if (out.length < 3) {
+    for (final c in sums) {
+      if (out.length >= 3) break;
+      if (c.count < 3) continue;
+      final hex = _hex(c.r, c.g, c.b);
+      if (out.contains(hex)) continue;
+      out.add(hex);
+    }
   }
   if (out.isEmpty) return null;
   return SkinImagePalette(swatches: out, width: w, height: h);
+}
+
+/// 聚类合并阈值（RGB 距离的平方）。26 太细，实测一张钢铁侠立绘会被切成
+/// 八个同色系的金色簇、红色一个都进不来；44 能把同一色系的细微明暗并掉。
+const int _kMergeSq = 44 * 44;
+
+/// 选色时两条配色之间的最小 RGB 距离。保证「主色 + 对比色」而不是「八种金」。
+const int _kMinSeparation = 72;
+
+int _hexDistance(String a, String b) {
+  int ch(String s, int i) => int.parse(s.substring(1 + i * 2, 3 + i * 2), radix: 16);
+  final dr = ch(a, 0) - ch(b, 0);
+  final dg = ch(a, 1) - ch(b, 1);
+  final db = ch(a, 2) - ch(b, 2);
+  return (dr * dr + dg * dg + db * db);
 }
 
 /// 背景白、描边黑、以及近灰的像素都不要：它们不携带角色配色信息，

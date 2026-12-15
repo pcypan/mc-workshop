@@ -227,10 +227,15 @@ Future<Uint8List> paintPixelSkin(SkinRecipe r,
     double bakeAo = kSkinBakeAo,
     int bakeMinFaceWidth = kSkinBakeMinFaceWidth,
     int limbRampCap = kSkinLimbRampCap,
-    String outerDrop = ''}) async {
+    String outerDrop = '',
+    bool lockTone = false}) async {
   // 主体明暗配额：一份被推深/推亮的配色副本，后续所有部件都读它。
   // 只换配色，不动造型与结构，所以和露肤/细节配额互不干扰。
-  final t = _toneRecipe(r);
+  //
+  // [lockTone] 为 true 时跳过这一步：配色已由图像模型采样锁定（品牌色是
+  // 「事实」不是「风格」），再按角色名 hash 乘 0.33 会把正红洗成棕 ——
+  // 实测钢铁侠 #B3201E 渲染后躯干是 #3B2B0B，整张看不出红金。
+  final t = lockTone ? r : _toneRecipe(r);
   final b = PixelBuffer();
   final base = t.color(t.head.base) ?? const ui.Color(0xFFC8CCD4);
   final dark = t.color('dark') ?? const ui.Color(0xFF969CA6);
