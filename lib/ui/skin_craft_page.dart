@@ -365,7 +365,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       _refName = '';
       _refAnalysis = null;
       _refUsePreset = false;
+      // 移除参考图后不能继续沿用上一轮的参考图配方文本：否则「换一批」
+      // 会把看图得出的描述当普通提示词发出去，还会继续跳过内置预设。
+      _lastWasReference = false;
+      _lastPrompt = '';
     });
+    widget.onLog('已移除参考图，下次生成按文字描述走。');
   }
 
   /// 内置标准配方里各部位的实际颜色，作为「图上没看到的部位」的先验。
@@ -1500,7 +1505,14 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                     border: Border.all(color: c.line2),
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: Image.memory(image, fit: BoxFit.contain),
+                  // 缩略图只有 72×72，按展示尺寸解码：手机原图十几 MB 按原分辨率
+                  // 解码会在每次重绘时吃掉几十 MB 内存并卡住界面。
+                  child: Image.memory(
+                    image,
+                    fit: BoxFit.contain,
+                    cacheWidth: 216,
+                    filterQuality: FilterQuality.medium,
+                  ),
                 ),
                 const SizedBox(width: 10),
                 Expanded(

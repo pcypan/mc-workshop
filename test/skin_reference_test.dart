@@ -84,6 +84,48 @@ void main() {
       expect(descOnly.hasColors, isFalse);
       expect(descOnly.isPartialFrame, isTrue);
     });
+
+    test('只有一层衣物时不逼配方模型造出第二层外套', () {
+      const single = SkinReferenceAnalysis(
+        subject: 'suit hero',
+        descriptionEn: 'Silver and red armored giant in one tight suit.',
+        colors: {'inner_garment': '#C0C0C0', 'trim': '#00008B'},
+        tags: const [],
+        genderHint: 'male',
+        frameHint: 'full_body',
+      );
+      final clause = single.toRecipePromptClause();
+      expect(clause, contains('- inner garment: #C0C0C0'));
+      expect(clause, isNot(contains('- outer garment: ')));
+      expect(clause, isNot(contains('outer garment → outer.jacket')));
+      expect(clause, isNot(contains('never collapse')));
+      expect(clause, contains('Only one garment layer is visible'));
+    });
+  });
+
+  group('dropDuplicateOuterLayer', () {
+    test('内外层同色时丢掉外层，按单层处理', () {
+      final out = dropDuplicateOuterLayer(
+        const {'inner_garment': '#C0C0C0', 'outer_garment': '#C0C0C0', 'trim': '#00008B'},
+      );
+      expect(out.containsKey('outer_garment'), isFalse);
+      expect(out['inner_garment'], '#C0C0C0');
+      expect(out['trim'], '#00008B');
+    });
+
+    test('几乎同色（单通道差 ≤10）也视为同一层', () {
+      final out = dropDuplicateOuterLayer(
+        const {'inner_garment': '#C0C0C0', 'outer_garment': '#C6C4C1'},
+      );
+      expect(out.containsKey('outer_garment'), isFalse);
+    });
+
+    test('明确不同的两层照常保留', () {
+      const input = {'inner_garment': '#F4F4F4', 'outer_garment': '#C0C0C0'};
+      final out = dropDuplicateOuterLayer(input);
+      expect(out['outer_garment'], '#C0C0C0');
+      expect(out['inner_garment'], '#F4F4F4');
+    });
   });
 
   group('isPartialFrame', () {

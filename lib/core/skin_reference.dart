@@ -42,11 +42,15 @@ Rules:
    Never guess a boot or belt that is not in the frame.
 3. For colors, report the flat mid-tone of the part, as a 6-digit hex without
    "#". Ignore background pixels, cast shadows and specular highlights.
-4. Separate inner garment from outer garment. If the character wears a coat,
-   jacket, cape or armor over a shirt, the shirt is the inner garment and the
-   coat is the outer garment. If only one layer is visible, say so.
+4. Separate inner garment from outer garment ONLY when two layers are visibly
+   stacked. If the character wears a coat, jacket, cape or armor over a shirt,
+   the shirt is the inner garment and the coat is the outer garment. For a
+   single-layer outfit (bodysuit, jumpsuit, dress, full armor with nothing
+   under it), report it as inner_garment and leave outer_garment as "" — do
+   not copy the same garment into both fields.
 5. Keep hex values distinct between inner and outer layers whenever the image
-   shows two different fabrics; do not collapse them into one color.
+   shows two different fabrics; never report the same or near-identical hex
+   for both. When only one layer exists, outer_garment must be "".
 
 JSON schema:
 {
@@ -60,7 +64,7 @@ JSON schema:
     "hair": "RRGGBB",
     "eye": "RRGGBB",
     "inner_garment": "RRGGBB",
-    "outer_garment": "RRGGBB",
+    "outer_garment": "RRGGBB (empty string when no second layer is visible)",
     "trim": "RRGGBB",
     "boots": "RRGGBB",
     "belt": "RRGGBB",
@@ -154,24 +158,44 @@ class SkinReferenceAnalysis {
         buf.writeln('- ${zone.replaceAll('_', ' ')}: $hex');
       }
       buf.writeln();
+      // 分区色只写图上真正观察到的部位：给缺失部位也留一行映射，模型会顺手
+      // 给它编个颜色（半身像的靴子、单层衣物的外层都是这么来的）。
+      void mapLine(String zone, String text) {
+        final hex = colors[zone];
+        if (hex == null || hex.isEmpty) return;
+        buf.writeln(text);
+      }
+
       buf.writeln('Map these observations into the recipe:');
-      buf.writeln('- inner garment → body.base (and palette.base)');
-      buf.writeln('- outer garment → outer.jacket and outer.sleeves');
-      buf.writeln('- trim → palette.accent / palette.trim / outer.hatTrim');
-      buf.writeln('- boots → legs.boot');
-      buf.writeln('- belt → legs.belt and outer.belt, buckle from trim');
-      buf.writeln('- emblem → body.emblem');
-      buf.writeln('- hair → palette.hair, outer.hat by hatStyle');
-      buf.writeln('- skin → palette.skin / palette.skinShade');
-      buf.writeln(
-        'Set outer.garmentStyle to "open" when the outer garment is worn open '
-        'over the inner one, "panel" when it is closed but trimmed, and '
-        '"outline" when only edges of it are visible.',
-      );
-      buf.writeln(
-        'Inner and outer garment must stay two different colors; never collapse '
-        'them into one.',
-      );
+      mapLine('inner_garment', '- inner garment → body.base (and palette.base)');
+      mapLine('outer_garment', '- outer garment → outer.jacket and outer.sleeves');
+      mapLine('trim', '- trim → palette.accent / palette.trim / outer.hatTrim');
+      mapLine('boots', '- boots → legs.boot');
+      mapLine('belt', '- belt → legs.belt and outer.belt, buckle from trim');
+      mapLine('emblem', '- emblem → body.emblem');
+      mapLine('hair', '- hair → palette.hair, outer.hat by hatStyle');
+      mapLine('skin', '- skin → palette.skin / palette.skinShade');
+
+      final hasInner = colors['inner_garment']?.isNotEmpty == true;
+      final hasOuter = colors['outer_garment']?.isNotEmpty == true;
+      if (hasInner && hasOuter) {
+        buf.writeln(
+          'Set outer.garmentStyle to "open" when the outer garment is worn open '
+          'over the inner one, "panel" when it is closed but trimmed, and '
+          '"outline" when only edges of it are visible.',
+        );
+        buf.writeln(
+          'Inner and outer garment must stay two different colors; never collapse '
+          'them into one.',
+        );
+      } else if (hasInner || hasOuter) {
+        buf.writeln(
+          'Only one garment layer is visible: do not invent a second contrasting '
+          'garment. Leave outer.garmentStyle at "auto" (or "full" for a tight '
+          'suit) and outer.jacket/outer.sleeves at "auto" or the same family as '
+          'the one garment colour.',
+        );
+      }
     }
 
     final swatches = sampled?.swatches ?? const <String>[];
@@ -389,9 +413,13 @@ Future<SkinReferenceAnalysis> analyzeSkinReference(
 
   // 视觉模型报的 hex 是概念正色（蓝就报 #0000FF），直接用会渲染出荧光条纹；
   // 本地采样拿到的是这张图真实的明暗与饱和度。两者结合才是「图上是什么色」。
-  final colors = refineColorsWithSample(
-    rawColors,
-    sampled?.swatches ?? const <String>[],
+  final colors = dropDuplicateOuterLayer(
+    Map<String, String>.from(
+      refineColorsWithSample(
+        rawColors,
+        sampled?.swatches ?? const <String>[],
+      ),
+    ),
   );
 
   return SkinReferenceAnalysis(
@@ -403,6 +431,34 @@ Future<SkinReferenceAnalysis> analyzeSkinReference(
     frameHint: _frameOf(json['frame_hint']),
     sampled: sampled,
   );
+}
+
+/// 丢掉与内层同色的外层衣物色。
+///
+/// 视觉模型偶尔把同一身连体衣/全身装甲同时写进内层和外层（实测奥特曼：
+/// 两层都是 `#C0C0C0`）。同色外层没有独立信息，交给配方反而会多盖一层
+/// 同色壳，平白生出明暗条纹；这种输入按「只有一层衣物」处理。
+///
+/// 只在两色几乎一致（单通道差 ≤ 10）时才丢；明确不同的两件衣服照常保留。
+Map<String, String> dropDuplicateOuterLayer(Map<String, String> colors) {
+  final inner = colors['inner_garment'];
+  final outer = colors['outer_garment'];
+  if (inner == null || outer == null) return colors;
+  if (!_hexesClose(inner, outer, tolerance: 10)) return colors;
+  return Map<String, String>.from(colors)..remove('outer_garment');
+}
+
+bool _hexesClose(String a, String b, {required int tolerance}) {
+  final ha = a.trim().replaceAll('#', '');
+  final hb = b.trim().replaceAll('#', '');
+  if (ha.length != 6 || hb.length != 6) return false;
+  for (var i = 0; i < 6; i += 2) {
+    final ca = int.tryParse(ha.substring(i, i + 2), radix: 16);
+    final cb = int.tryParse(hb.substring(i, i + 2), radix: 16);
+    if (ca == null || cb == null) return false;
+    if ((ca - cb).abs() > tolerance) return false;
+  }
+  return true;
 }
 
 String _stringOr(Object? v, String fallback) {
