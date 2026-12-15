@@ -91,6 +91,8 @@ void main() {
     addTearDown(() => tmp.deleteSync(recursive: true));
     final cfg = AppConfig(dataDir: tmp.path);
     cfg.backend = BackendKind.openai;
+    // 假的 Key，只为了让「复用翻译接口的 Key（••••abcd）」这行显示真实形态。
+    cfg.engine.apiKey = 'sk-demo-0000-abcd';
     cfg.saveConfig();
 
     await tester.binding.setSurfaceSize(const Size(760, 900));

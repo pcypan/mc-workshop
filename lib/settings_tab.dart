@@ -206,6 +206,10 @@ class _SettingsTabState extends State<SettingsTab> {
   late String _imgProvider;
   bool _customImgModel = false;
 
+  /// 是否给图像接口单独填 Key。默认 false = 直接用翻译接口那一把，
+  /// 这是绝大多数人的情形（同一家供应商、同一个账号），不该逼人多填一遍。
+  bool _imgKeyCustom = false;
+
   /// 模型下拉里代表「自定义」的哨兵值。用不可能与真实模型重名的字符串。
   static const String _kCustomModel = '__custom__';
 
@@ -275,6 +279,8 @@ class _SettingsTabState extends State<SettingsTab> {
     );
     // Key 留空 = 复用翻译接口的 Key（imageUsesSharedKey），不强制用户再填一遍。
     _imgKeyCtl = TextEditingController(text: cfgForImage.imageApiKey.trim());
+    // 以前单独填过 Key 的，保持「单独一把」；从没填过就默认共用翻译接口的。
+    _imgKeyCustom = cfgForImage.imageApiKey.trim().isNotEmpty;
     final imgIds = (kT2iModelOptions[_imgProvider] ?? const <T2iModelOption>[])
         .map((o) => o.model)
         .toList();
@@ -798,7 +804,10 @@ class _SettingsTabState extends State<SettingsTab> {
     widget.cfg.imageApiT2iModel =
         imgPreset == null ? '' : _imgModelCtl.text.trim();
     widget.cfg.imageApiI2iModel = imgPreset?.i2iModel ?? '';
-    widget.cfg.imageApiKey = _imgKeyCtl.text.trim();
+    // 共用态必须写成空串：留着上一把 Key 会让 effectiveImageApiKey 误判成
+    // 「自己有一把」，切供应商后不会跟着翻译接口走。
+    widget.cfg.imageApiKey =
+        _imgKeyCustom ? _imgKeyCtl.text.trim() : '';
     final temp = double.tryParse(_tempCtl.text.trim());
     if (temp != null || !strictNumbers) e.temperature = temp ?? 0.3;
     final workers = int.tryParse(_workersCtl.text.trim());
@@ -1192,22 +1201,12 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ],
           const SizedBox(height: 8),
-          TextField(
-            key: const Key('settings_image_model_key'),
-            controller: _imgKeyCtl,
-            onChanged: (_) => _schedulePersist(),
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: '图像接口密钥（留空复用翻译 Key）',
-              hintText: 'sk-...',
-              border: OutlineInputBorder(),
-            ),
-          ),
+          _buildImageKeyRow(c),
           const SizedBox(height: 6),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.image, size: 14, color: c.muted),
+              Icon(Icons.palette, size: 14, color: c.muted),
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
@@ -1230,6 +1229,99 @@ class _SettingsTabState extends State<SettingsTab> {
       ],
     );
   }
+
+  /// 图像接口的密钥行。
+  ///
+  /// 默认就是「和翻译接口同一把 Key」——同一家供应商、同一个账号是最常见的情形，
+  /// 默认摊一个空输入框只会让人以为还得再填一遍。想用另一把 Key（换账号/换家）
+  /// 才点开输入框。
+  Widget _buildImageKeyRow(McColors c) {
+    final shared = _keyCtl.text.trim();
+    if (!_imgKeyCustom) {
+      final masked = shared.length >= 4
+          ? '****${shared.substring(shared.length - 4)}'
+          : (shared.isEmpty ? '未填写' : '****');
+      final sameFamily = _imageProviderForChatPreset(_apiPreset) == _imgProvider;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            key: const Key('settings_image_model_key_shared'),
+            padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+            decoration: BoxDecoration(
+              border: Border.all(color: c.muted.withValues(alpha: 0.5)),
+              borderRadius: BorderRadius.circular(4),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.key, size: 15, color: c.muted),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '图像接口密钥：复用翻译接口的 Key（$masked）',
+                    style: TextStyle(fontSize: 13, color: c.muted),
+                  ),
+                ),
+                TextButton(
+                  key: const Key('settings_image_model_key_switch'),
+                  onPressed: () => setState(() => _imgKeyCustom = true),
+                  child: const Text('改用其他 Key'),
+                ),
+              ],
+            ),
+          ),
+          if (shared.isEmpty || !sameFamily)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                shared.isEmpty
+                    ? '翻译接口还没填 Key，图像接口调不起来 —— 先在「OpenAI 兼容接口」里把 Key 填上。'
+                    : '图像供应商和翻译接口不是同一家，共用一把 Key 大概率鉴权失败，建议点「改用其他 Key」。',
+                style: TextStyle(fontSize: 11, color: c.gold),
+              ),
+            ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          key: const Key('settings_image_model_key'),
+          controller: _imgKeyCtl,
+          onChanged: (_) => _schedulePersist(),
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: '图像接口密钥',
+            hintText: 'sk-...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton(
+            key: const Key('settings_image_model_key_share'),
+            onPressed: () {
+              setState(() {
+                _imgKeyCustom = false;
+                _imgKeyCtl.text = '';
+              });
+              _schedulePersist();
+            },
+            child: const Text('改回共用翻译接口的 Key'),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 聊天接口预设 id → 图像接口预设 id。两家命名不统一（glm/zhipu、qwen/dashscope），
+  /// 只用于判断「是不是同一家、能不能共用一把 Key」。
+  String _imageProviderForChatPreset(String chatPreset) => switch (chatPreset) {
+        'glm' => 'zhipu',
+        'qwen' => 'dashscope',
+        _ => chatPreset,
+      };
 
   /// 皮肤生成模型选择：与汉化模型分开。
   ///
