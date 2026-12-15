@@ -55,6 +55,64 @@ class SkinDraft {
   bool get hasLayers => layers.isNotEmpty;
 }
 
+/// 把草稿保存时间戳格式化成一句人话，供恢复横幅显示（已含「保存」二字）。
+///
+/// 规则：1 分钟内「刚刚保存」；1 小时内「N 分钟前保存」；当天「今天 HH:mm 保存」；
+/// 昨天「昨天 HH:mm 保存」；今年「M 月 D 日 HH:mm 保存」；更早「YYYY-MM-DD HH:mm 保存」。
+/// [savedAtMs] ≤ 0（老草稿没写 meta）或时钟回拨时返回空串，横幅就不显示时间。
+String formatDraftSavedAt(int savedAtMs, {DateTime? now}) {
+  if (savedAtMs <= 0) return '';
+  final t = DateTime.fromMillisecondsSinceEpoch(savedAtMs);
+  final n = now ?? DateTime.now();
+  final diff = n.difference(t);
+  if (diff.isNegative || diff.inSeconds < 60) return '刚刚保存';
+  if (diff.inMinutes < 60) return '${diff.inMinutes} 分钟前保存';
+  final hm = '${t.hour.toString().padLeft(2, '0')}:'
+      '${t.minute.toString().padLeft(2, '0')}';
+  final today = DateTime(n.year, n.month, n.day);
+  final day = DateTime(t.year, t.month, t.day);
+  if (day == today) return '今天 $hm 保存';
+  if (day == DateTime(n.year, n.month, n.day).subtract(const Duration(days: 1))) {
+    return '昨天 $hm 保存';
+  }
+  if (t.year == n.year) return '${t.month} 月 ${t.day} 日 $hm 保存';
+  final md = '${t.month.toString().padLeft(2, '0')}-'
+      '${t.day.toString().padLeft(2, '0')}';
+  return '${t.year}-$md $hm 保存';
+}
+
+/// 草稿距今是否已算「较早前」（默认 7 天）：较早的草稿很可能是别的皮肤留下的，
+/// 恢复会覆盖当前底图，横幅里要额外提醒一句。
+bool isStaleDraft(int savedAtMs, {DateTime? now}) {
+  if (savedAtMs <= 0) return false;
+  final t = DateTime.fromMillisecondsSinceEpoch(savedAtMs);
+  final n = now ?? DateTime.now();
+  return n.difference(t) >= const Duration(days: 7);
+}
+
+/// 恢复草稿横幅的整句文案：
+/// `发现上次自动保存的草稿（2 层 · 含披风 · 12 分钟前保存）`，
+/// 较早前保存时句尾追加 ` · 较早前保存，恢复会覆盖当前底图`。
+String draftBannerText({
+  required int savedAtMs,
+  int layerCount = 0,
+  bool hasCape = false,
+  DateTime? now,
+  String kind = '草稿',
+}) {
+  final bits = <String>[];
+  if (layerCount > 0) bits.add('$layerCount 层');
+  if (hasCape) bits.add('含披风');
+  final when = formatDraftSavedAt(savedAtMs, now: now);
+  if (when.isNotEmpty) bits.add(when);
+  final head = bits.isEmpty
+      ? '发现上次自动保存的$kind'
+      : '发现上次自动保存的$kind（${bits.join(' · ')}）';
+  return isStaleDraft(savedAtMs, now: now)
+      ? '$head · 较早前保存，恢复会覆盖当前底图'
+      : head;
+}
+
 class SkinDraftStore {
   /// 测试用：覆盖草稿根目录（默认走 path_provider）。
   @visibleForTesting

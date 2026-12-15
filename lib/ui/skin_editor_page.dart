@@ -1011,8 +1011,14 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
                   Icon(Icons.restore, size: 16, color: c.diamond),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text('发现上次自动保存的换色草稿',
-                        style: TextStyle(fontSize: 12, color: c.text)),
+                    child: Text(
+                      draftBannerText(
+                        savedAtMs: _draft!.savedAt,
+                        hasCape: _draft!.hasCape,
+                        kind: '换色草稿',
+                      ),
+                      style: TextStyle(fontSize: 12, color: c.text),
+                    ),
                   ),
                   TextButton(
                     key: const Key('skin_edit_restore_draft'),

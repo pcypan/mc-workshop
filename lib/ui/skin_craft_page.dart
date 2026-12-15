@@ -149,6 +149,22 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   /// 只在参考图卡片里显示，且只有当输入的角色名确实有内置配方时才出现。
   bool _refUsePreset = false;
 
+  /// 参考图模式两个可调开关（只影响本次页面会话，不改生成器配方）：
+  ///
+  /// 1. [_refFullPrior]：命中内置配方且选了「按图重设计」时，把内置配方的
+  ///    整份配色当作全量软先验交给配方模型（不只半身像的缺失部位）。
+  ///    默认关——多数图看得清，全量先验反而可能把图上的颜色拉向标准造型。
+  bool _refFullPrior = false;
+
+  /// 2. [_refCapBatch]：带参考图时把「一次出几张」压到最多 2 张。
+  ///    参考图路线的每张候选都带着较长的描述 + 分区色提示词，3 张并发
+  ///    更贵也更容易撞限流；默认开，想凑满 3 张可关掉。
+  bool _refCapBatch = true;
+
+  /// 带参考图时「一次出几张」的实际张数（受 [_refCapBatch] 上限约束）。
+  int get _refBatchCount =>
+      (_refImage != null && _refCapBatch && _batchCount > 2) ? 2 : _batchCount;
+
   /// 视觉模型名输入框：留空 = 按接口地址自动推一个（见
   /// AppConfig.effectiveSkinVisionModel），所以这里不需要默认值。
   late final TextEditingController _visionModelCtrl =
@@ -378,6 +394,20 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   /// 实现在 core（`presetZoneColors`），这里只做转发：颜色反查要跟配方同源，
   /// 放在页面里迟早会和 core 分叉。
   Map<String, String>? _presetZoneColors(String name) => presetZoneColors(name);
+
+  /// 仅测试：绕过系统选图框直接塞一张参考图（可选连带识别结果）。
+  @visibleForTesting
+  void debugSetReference(
+    Uint8List bytes, {
+    String name = 'ref.png',
+    SkinReferenceAnalysis? analysis,
+  }) {
+    setState(() {
+      _refImage = bytes;
+      _refName = name;
+      _refAnalysis = analysis;
+    });
+  }
 
   // ===== 皮肤编辑（加载现成皮肤换色）=====
 
@@ -634,6 +664,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           final clause = analysis.toRecipePromptClause(
             priorColors: prior,
             priorName: prior == null ? null : input,
+            fullPrior: _refFullPrior && prior != null,
           );
           if (clause.isNotEmpty) {
             sourceText = clause;
@@ -741,7 +772,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       final batch = await generateSkinBatch(
         engine,
         sourceText,
-        count: _batchCount,
+        count: _refBatchCount,
         modelOverride: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
         slim: slim,
         // 有参考图时不许命中本地 canonical：否则图会被静默忽略。
@@ -782,7 +813,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         final retryBatch = await generateSkinBatch(
           engine,
           input,
-          count: _batchCount,
+          count: _refBatchCount,
           modelOverride: designModel,
           slim: slim,
           // 参考图模式下即使退回文字，也不能让 canonical 顶掉用户的图。
@@ -999,7 +1030,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       final batch = await generateSkinBatch(
         engine,
         prompt,
-        count: _batchCount,
+        count: (refMode && _refCapBatch && _batchCount > 2) ? 2 : _batchCount,
         modelOverride: designModel,
         slim: slim,
         allowPreset: !refMode,
@@ -1350,6 +1381,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           initialPng: _skinPng,
           initialCapePng: _capePng,
           initialModel: _gender.expectedModel,
+          allowRecolorJump: true,
           onWarn: widget.onWarn,
         ),
       ),
@@ -1357,10 +1389,11 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     if (result == null || !mounted) return;
     await _applySkinPng(result.png,
         updateCape: true, capePng: result.capePng);
-    if (mounted) {
-      setState(() => _status = '手动绘制完成'
-          '${result.capePng != null ? '（含披风）' : ''}');
-    }
+    if (!mounted) return;
+    setState(() => _status = '手动绘制完成'
+        '${result.capePng != null ? '（含披风）' : ''}');
+    // 「保存并去换色」：画完直接接皮肤编辑器，省得退回再找入口。
+    if (result.openRecolor) await _openSkinEditor();
   }
 
   Widget _buildManualSource(McColors c) => Column(
@@ -1637,6 +1670,30 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                   '会多一次视觉模型调用。',
           style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
         ),
+        if (!_refUsePreset) ...[
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '把内置配色当作全量软先验',
+                  style: TextStyle(fontSize: 11.5, color: c.text2),
+                ),
+              ),
+              Switch(
+                key: const Key('skin_ai_ref_full_prior'),
+                value: _refFullPrior,
+                onChanged: _busy
+                    ? null
+                    : (v) => setState(() => _refFullPrior = v),
+              ),
+            ],
+          ),
+          Text(
+            '图上看清的颜色仍优先；只在图上看不清或被遮挡的部位向内置标准配色靠拢（默认关）。',
+            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
+          ),
+        ],
       ],
     );
   }
@@ -1851,8 +1908,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               : _refImage != null && _refUsePreset && _canonicalHit
                   ? '用内置标准配方生成'
                   : _refImage != null
-                      ? (_batchCount > 1
-                          ? '按参考图生成 $_batchCount 张候选'
+                      ? (_refBatchCount > 1
+                          ? '按参考图生成 $_refBatchCount 张候选'
                           : '按参考图生成皮肤')
                       : (_batchCount > 1
                           ? '生成 $_batchCount 张候选皮肤'
@@ -1946,10 +2003,33 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           Text(
             _batchCount == 1
                 ? '只出 1 张，最省额度。'
-                : '一次并发出 $_batchCount 张不同候选（扩写只扣一次费），生成后点下方缩略图任挑；'
-                    '会同时消耗 $_batchCount 倍配方额度。',
+                : _refImage != null && _refCapBatch && _batchCount > 2
+                    ? '一次并发出 $_refBatchCount 张不同候选（参考图模式默认最多 2 张，省额度）；'
+                        '可在下方关闭上限，恢复 $_batchCount 张。'
+                    : '一次并发出 $_batchCount 张不同候选（扩写只扣一次费），生成后点下方缩略图任挑；'
+                        '会同时消耗 $_batchCount 倍配方额度。',
             style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
           ),
+          if (_refImage != null && _batchCount > 2) ...[
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '参考图模式最多出 2 张',
+                    style: TextStyle(fontSize: 11.5, color: c.text2),
+                  ),
+                ),
+                Switch(
+                  key: const Key('skin_ai_ref_cap_batch'),
+                  value: _refCapBatch,
+                  onChanged: _busy
+                      ? null
+                      : (v) => setState(() => _refCapBatch = v),
+                ),
+              ],
+            ),
+          ],
         ],
       );
 

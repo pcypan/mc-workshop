@@ -142,9 +142,13 @@ class SkinReferenceAnalysis {
   /// [priorColors]：已知角色（命中内置标准配方）缺失部位的先验色。半身像
   /// 看不到靴子时，与其让模型自由发挥，不如告诉它「这个角色的靴子是 #xxxxxx」。
   /// [priorName]：先验来源的角色名，只用于让提示词读起来有指代。
+  /// [fullPrior]：全量软先验开关 —— 为 true 且给了 [priorColors] 时，把该角色
+  /// 内置标准配方的整份配色（所有部位，不只缺失部位）都写进提示词，作为
+  /// 「拿不准时往这儿靠」的软参考；图上明确观察到的颜色仍然优先。
   String toRecipePromptClause({
     Map<String, String>? priorColors,
     String? priorName,
+    bool fullPrior = false,
   }) {
     final buf = StringBuffer();
     buf.writeln(descriptionEn.trim());
@@ -254,6 +258,30 @@ class SkinReferenceAnalysis {
           'Do not invent a contrasting color scheme for them: continue the '
           'observed palette, using its dark or neutral end for boots and belt, '
           'and keep garmentStyle consistent with the upper body.',
+        );
+      }
+    }
+
+    // —— 全量软先验（可选开关）——
+    //
+    // 默认只在半身像的缺失部位用先验；开了这个开关（且角色命中内置配方）时，
+    // 把整套标准配色都摊给配方模型，让它对「看不太清」的部位（阴影、遮挡、
+    // 反光）有处可依。措辞必须压住模型：图上看清的色优先，先验只兜底。
+    if (fullPrior && priorColors != null && priorColors.isNotEmpty) {
+      final entries = <String>[];
+      for (final zone in zoneLabels.keys) {
+        final hex = priorColors[zone]?.trim() ?? '';
+        if (hex.isNotEmpty) entries.add('${zone.replaceAll('_', ' ')} $hex');
+      }
+      if (entries.isNotEmpty) {
+        final who = (priorName ?? '').trim();
+        buf.writeln();
+        buf.writeln(
+          'The character${who.isEmpty ? '' : ' ($who)'} has a known canonical '
+          'design. As a soft prior only, its palette is: ${entries.join(', ')}. '
+          'Where the reference image clearly shows a part, the observed color '
+          'above wins; use the canonical color only for parts the image does '
+          'not show or leaves unclear (shadows, highlights, occlusion).',
         );
       }
     }

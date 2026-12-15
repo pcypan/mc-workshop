@@ -210,7 +210,10 @@ class ManualPaintResult {
 
   /// 编辑后的披风 PNG（64×32）；为空表示没有披风。
   final Uint8List? capePng;
-  const ManualPaintResult(this.png, {this.capePng});
+
+  /// 用户点的是「保存并去换色」：调用方应用完这张皮肤后，应接着打开皮肤编辑器（换色页）。
+  final bool openRecolor;
+  const ManualPaintResult(this.png, {this.capePng, this.openRecolor = false});
 }
 
 /// 绘制工具。
@@ -265,6 +268,7 @@ class ManualSkinPainterPage extends StatefulWidget {
     this.initialModel = SkinModel.classic,
     this.title = '手动绘制器',
     this.onWarn,
+    this.allowRecolorJump = false,
     this.partPoolOverride,
     this.debugAllow3dPaint = false,
   });
@@ -277,6 +281,11 @@ class ManualSkinPainterPage extends StatefulWidget {
   final SkinModel initialModel;
   final String title;
   final void Function(String)? onWarn;
+
+  /// 是否在标题栏显示「保存并去换色」：点它等于保存并把结果以
+  /// `openRecolor: true` 回传，调用方（皮肤制作页的手动绘制 tab）随后打开换色页。
+  /// 从皮肤编辑器「去手绘微调」进来的那一路不需要——返回即回到编辑器，留 false。
+  final bool allowRecolorJump;
 
   /// 仅测试注入：跳过 asset 加载直接给部件池。生产留空走 load()。
   final SkinPartPool? partPoolOverride;
@@ -1420,7 +1429,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     return encodeLayerPng(buffer, layer);
   }
 
-  Future<void> _save() async {
+  Future<void> _save({bool thenRecolor = false}) async {
     if (_saving) return;
     setState(() => _saving = true);
     try {
@@ -1435,7 +1444,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       _draftTimer?.cancel();
       _previewTimer?.cancel();
       unawaited(SkinDraftStore.clear(slot: 'manual'));
-      Navigator.of(context).pop(ManualPaintResult(png, capePng: capePng));
+      Navigator.of(context)
+          .pop(ManualPaintResult(png, capePng: capePng, openRecolor: thenRecolor));
     } catch (e) {
       widget.onWarn?.call('导出失败：$e');
     } finally {
@@ -2168,17 +2178,29 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           ),
           Padding(
             padding: const EdgeInsets.only(right: 8),
-            child: FilledButton.icon(
-              key: const Key('manual_save'),
-              onPressed: _saving ? null : _save,
-              icon: _saving
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.check, size: 18),
-              label: const Text('用这张'),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.allowRecolorJump)
+                  IconButton(
+                    key: const Key('manual_goto_recolor'),
+                    tooltip: '保存并去换色（打开皮肤编辑器）',
+                    onPressed: _saving ? null : () => _save(thenRecolor: true),
+                    icon: const Icon(Icons.palette_outlined),
+                  ),
+                FilledButton.icon(
+                  key: const Key('manual_save'),
+                  onPressed: _saving ? null : _save,
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.check, size: 18),
+                  label: const Text('用这张'),
+                ),
+              ],
             ),
           ),
         ],
@@ -2208,7 +2230,11 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            '发现上次自动保存的草稿${_draft!.hasCape ? '（含披风）' : ''}',
+                            draftBannerText(
+                              savedAtMs: _draft!.savedAt,
+                              layerCount: _draft!.layers.length,
+                              hasCape: _draft!.hasCape,
+                            ),
                             style: TextStyle(fontSize: 12, color: c.text),
                           ),
                         ),
