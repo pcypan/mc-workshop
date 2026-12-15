@@ -15,8 +15,10 @@
 /// 靠部位定位按钮跳转。
 library;
 
+import 'dart:async';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -27,8 +29,10 @@ import '../ui/theme.dart';
 import '../ui/wheel_scroll.dart';
 import '../launcher/pixel_skin_painter.dart';
 import '../launcher/skin_service.dart' show SkinModel;
+import 'skin_draft_store.dart';
 import 'skin_edit_layers.dart';
 import 'skin_edit_preview.dart';
+import 'skin_history_strip.dart';
 import 'uv_paint_ops.dart';
 
 /// 部件侧栏的三种形态。
@@ -60,6 +64,45 @@ class PasteRecord {
     required this.region,
     required this.offsets,
     required this.oldValues,
+  });
+}
+
+/// 部件拖放数据：从货架长按拖到画布时携带的载荷。
+class _PartDragData {
+  final SkinPart? part;
+  final SkinKit? kit;
+  final String? shellName;
+  final String key;
+  const _PartDragData({
+    this.part,
+    this.kit,
+    this.shellName,
+    required this.key,
+  });
+}
+
+/// 最近一次部件贴入的参数，供「← → ↑ ↓」微调时原位重贴。
+class _LastPlacement {
+  final String region;
+  final SkinPart? part;
+  final SkinKit? kit;
+  final Uint8List? coloredPart;
+  final List<Uint8List>? coloredKit;
+  final int anchorX;
+  final int anchorY;
+  final bool dropPlaced;
+  final bool partMirror;
+
+  const _LastPlacement({
+    required this.region,
+    this.part,
+    this.kit,
+    this.coloredPart,
+    this.coloredKit,
+    required this.anchorX,
+    required this.anchorY,
+    required this.dropPlaced,
+    required this.partMirror,
   });
 }
 
@@ -166,7 +209,9 @@ enum PaintTool {
   line('直线', Icons.show_chart),
   rect('矩形', Icons.crop_square),
   filledRect('实心框', Icons.square),
-  shade('明暗', Icons.brightness_6);
+  shade('明暗', Icons.brightness_6),
+  select('选框', Icons.crop_free),
+  lasso('套索', Icons.gesture);
 
   const PaintTool(this.label, this.icon);
   final String label;
@@ -174,7 +219,13 @@ enum PaintTool {
 
   /// 是否是「拖拽成形」类：先预览、抬手落笔。
   bool get isShape =>
-      this == PaintTool.line || this == PaintTool.rect || this == PaintTool.filledRect;
+      this == PaintTool.line ||
+      this == PaintTool.rect ||
+      this == PaintTool.filledRect;
+
+  /// 是否是选区工具：拖拽创建选区/移动选区内容。
+  bool get isSelection =>
+      this == PaintTool.select || this == PaintTool.lasso;
 }
 
 /// 明暗笔方向：加深 / 提亮。
@@ -223,6 +274,69 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   Uint8List? _previewPng;
   Uint8List? _capePreviewPng;
   String _previewKey = '';
+
+  // ===== 原图对比 =====
+  Uint8List? _origSkinPixels;
+  Uint8List? _origCapePixels;
+  bool _showOriginal = false;
+
+  // ===== 缩放 / 平移 / 悬停信息 =====
+  double _zoom = 1.0;
+  Offset _pan = Offset.zero;
+  bool _spaceDown = false;
+  bool _panning = false;
+  Offset _panStartLocal = Offset.zero;
+  Offset _panStartOffset = Offset.zero;
+  (int, int)? _hoverCell;
+  static const double _maxZoom = 6.0;
+
+  // ===== 第二画笔色 / 自动色阶 / 皮肤主色 =====
+  Color _brush2 = const Color(0xFFFFFFFF);
+  List<ui.Color> _toneRamp = const [];
+  List<({ui.Color color, int count})> _skinPalette = const [];
+
+  // ===== 油漆桶选项 =====
+  double _fillTolerance = 0; // 每通道允许差 0..48
+  bool _fillLimitFace = false; // 只填充点击处所在 UV 面
+
+  // ===== 按色系替换面板 =====
+  bool _recolorPanelOpen = false;
+  Color _recolorSrc = const Color(0xFF3A6EA5);
+  Color _recolorDst = const Color(0xFFCC3344);
+  double _recolorHue = 22;
+  double _recolorSat = 0.20;
+  bool _recolorLimitFocus = true;
+  Uint8List? _recolorMask;
+  int _recolorCount = 0;
+
+  // ===== 视图过滤 / 接缝提示 =====
+  int _layerView = 0; // 0 全部 / 1 只看内层 / 2 只看外层
+  bool _showSeams = false;
+
+  // ===== 选区与变换 =====
+  Uint8List? _selectionMask;
+  SelectionClipboard? _clipboard;
+  (int, int)? _selStart;
+  (int, int)? _selEnd;
+  List<(int, int)> _lassoPoints = [];
+  bool _movingSelection = false;
+  Uint8List? _moveBeforePixels;
+  Uint8List? _moveBeforeMask;
+  (int, int)? _moveStart;
+
+  // ===== 部件拖放 / 最近使用 / 微调 =====
+  final List<String> _recentPartIds = [];
+  _LastPlacement? _lastPlacement;
+  (int, int)? _ghostCell;
+  _PartDragData? _ghostData;
+
+  // ===== 草稿自动保存 / 未保存提醒 =====
+  SkinDraft? _draft;
+  Timer? _draftTimer;
+  Timer? _previewTimer;
+  bool _dirty = false;
+  String _draftStatus = '';
+  final GlobalKey _canvasKey = GlobalKey();
 
   bool get _hasCape => _capePixels != null;
 
@@ -315,19 +429,35 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     _model = widget.initialModel;
     _skinPixels = newLayerBuffer();
     _pixels = _skinPixels!; // 当前活动层 = 皮肤
+    _skinPalette = extractDominantColors(_skinPixels!);
     if (widget.initialPng != null) {
       _loadInitial(widget.initialPng!);
+    } else {
+      // 没有底图时才提示恢复草稿，避免覆盖用户明确传入的当前皮肤。
+      SkinDraftStore.load(slot: 'manual').then((d) {
+        if (mounted && d != null) setState(() => _draft = d);
+      });
     }
     if (widget.initialCapePng != null) {
       _loadCape(widget.initialCapePng!);
     }
   }
 
+  @override
+  void dispose() {
+    _draftTimer?.cancel();
+    _previewTimer?.cancel();
+    super.dispose();
+  }
+
   /// 载入披风底图到独立缓冲（不影响当前皮肤画布）。
   Future<void> _loadCape(Uint8List png) async {
     final buf = await decodeLayerPng(png, SkinEditLayer.cape);
     if (buf == null || !mounted) return;
-    setState(() => _capePixels = buf);
+    setState(() {
+      _capePixels = buf;
+      _origCapePixels = Uint8List.fromList(buf);
+    });
     _refreshPreview();
   }
 
@@ -345,25 +475,101 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       _focus = null; // 披风没有皮肤的部位划分，回全图
       _undo.clear();
       _redo.clear();
+      _selectionMask = null;
+      _selStart = null;
+      _selEnd = null;
+      _lassoPoints = [];
+      _showOriginal = false;
+      _zoom = 1.0;
+      _pan = Offset.zero;
+      _skinPalette = extractDominantColors(_pixels);
+      _recomputeRecolorMask();
     });
+    _refreshPreview();
   }
 
-  /// 重新编码当前两层，供实时预览刷新。
-  Future<void> _refreshPreview() async {
+  /// 重新编码预览；[only] 指定只重编码有改动的那一层，另一层复用缓存 PNG。
+  Future<void> _refreshPreview({SkinEditLayer? only}) async {
     final skinBuf = _layer == SkinEditLayer.skin ? _pixels : _skinPixels;
     final capeBuf = _layer == SkinEditLayer.cape ? _pixels : _capePixels;
-    final sPng = skinBuf == null
-        ? null
-        : await encodeLayerPng(skinBuf, SkinEditLayer.skin);
-    final cPng = capeBuf == null
-        ? null
-        : await encodeLayerPng(capeBuf, SkinEditLayer.cape);
+    var sPng = _previewPng;
+    var cPng = _capePreviewPng;
+    if (only == null || only == SkinEditLayer.skin) {
+      sPng = skinBuf == null
+          ? null
+          : await encodeLayerPng(skinBuf, SkinEditLayer.skin);
+    }
+    if (only == null || only == SkinEditLayer.cape) {
+      cPng = capeBuf == null
+          ? null
+          : await encodeLayerPng(capeBuf, SkinEditLayer.cape);
+    }
     if (!mounted) return;
     setState(() {
       _previewPng = sPng;
       _capePreviewPng = cPng;
       _previewKey = 'p${DateTime.now().microsecondsSinceEpoch}';
     });
+  }
+
+  /// 抬笔/贴入后防抖刷新 3D 预览，只编码当前图层。
+  void _schedulePreview() {
+    _previewTimer?.cancel();
+    _previewTimer = Timer(const Duration(milliseconds: 140), () {
+      _refreshPreview(only: _layer);
+    });
+  }
+
+  /// 自动保存草稿（防抖 500ms），并标记有未保存修改。
+  void _scheduleDraftSave() {
+    _dirty = true;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 500), () async {
+      final skinPng = await _exportLayer(SkinEditLayer.skin);
+      if (skinPng == null) return;
+      final capePng = _capePixels == null
+          ? null
+          : await _exportLayer(SkinEditLayer.cape);
+      final ok = await SkinDraftStore.save(
+          skinPng: skinPng, capePng: capePng, slot: 'manual');
+      if (mounted && ok) {
+        setState(() => _draftStatus =
+            '草稿已自动保存 ${TimeOfDay.now().format(context)}');
+      }
+    });
+  }
+
+  /// 编辑发生后统一处理：刷新主色/换色掩码、安排预览与草稿。
+  void _afterEdit({bool preview = true}) {
+    _skinPalette = extractDominantColors(_pixels);
+    _recomputeRecolorMask();
+    _scheduleDraftSave();
+    if (preview) _schedulePreview();
+  }
+
+  Future<void> _restoreDraft() async {
+    final d = _draft;
+    if (d == null) return;
+    final skin = await decodeLayerPng(d.skinPng, SkinEditLayer.skin);
+    if (skin == null || !mounted) return;
+    final cape = d.capePng == null
+        ? null
+        : await decodeLayerPng(d.capePng!, SkinEditLayer.cape);
+    if (!mounted) return;
+    setState(() {
+      _skinPixels = skin;
+      _pixels = _layer == SkinEditLayer.cape && cape != null ? cape : skin;
+      if (cape != null) _capePixels = cape;
+      _undo.clear();
+      _redo.clear();
+      _draft = null;
+      _dirty = true;
+      _showOriginal = false;
+      _skinPalette = extractDominantColors(_pixels);
+      _recomputeRecolorMask();
+      _statusHint = '已恢复上次草稿（尚未保存到皮肤库）';
+    });
+    _refreshPreview();
   }
 
   Future<void> _loadInitial(Uint8List png) async {
@@ -388,6 +594,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
             _pixels[di + 3] = src[si + 3];
           }
         }
+        _origSkinPixels = Uint8List.fromList(_pixels);
+        _skinPalette = extractDominantColors(_pixels);
       });
       _refreshPreview();
     } catch (e) {
@@ -407,19 +615,53 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   void _undoStep() {
     if (_undo.isEmpty) return;
     setState(() {
+      _showOriginal = false;
       _redo.add(Uint8List.fromList(_pixels));
       _pixels = Uint8List.fromList(_undo.removeLast());
+      _selectionMask = null;
+      _skinPalette = extractDominantColors(_pixels);
+      _recomputeRecolorMask();
     });
-    _refreshPreview();
+    _dirty = true;
+    _scheduleDraftSave();
+    _refreshPreview(only: _layer);
   }
 
   void _redoStep() {
     if (_redo.isEmpty) return;
     setState(() {
+      _showOriginal = false;
       _undo.add(Uint8List.fromList(_pixels));
       _pixels = Uint8List.fromList(_redo.removeLast());
+      _selectionMask = null;
+      _skinPalette = extractDominantColors(_pixels);
+      _recomputeRecolorMask();
     });
-    _refreshPreview();
+    _dirty = true;
+    _scheduleDraftSave();
+    _refreshPreview(only: _layer);
+  }
+
+  /// 历史缩略图列表：撤销栈（旧→新）+ 当前态。
+  List<Uint8List> get _historySnapshots =>
+      [..._undo, Uint8List.fromList(_pixels)];
+
+  /// 点历史缩略图回到某一步。
+  void _restoreHistory(int i) {
+    if (i >= _undo.length) return;
+    setState(() {
+      _showOriginal = false;
+      _redo.add(Uint8List.fromList(_pixels));
+      final target = Uint8List.fromList(_undo[i]);
+      _undo.removeRange(i, _undo.length);
+      _pixels = target;
+      _selectionMask = null;
+      _skinPalette = extractDominantColors(_pixels);
+      _recomputeRecolorMask();
+    });
+    _dirty = true;
+    _scheduleDraftSave();
+    _refreshPreview(only: _layer);
   }
 
   // ===== 写像素 =====
@@ -507,7 +749,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     }
   }
 
-  void _pickColor(int gx, int gy) {
+  void _pickColor(int gx, int gy, {bool keepTool = false}) {
     if (gx < 0 || gy < 0 || gx >= 64 || gy >= 64) return;
     final i = (gy * 64 + gx) * 4;
     if (_pixels[i + 3] == 0) {
@@ -522,8 +764,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         _pixels[i + 2],
       );
       _rememberColor(_brush);
-      // 吸管取完色自动回到画笔，符合"拿起来接着画"的直觉。
-      _tool = PaintTool.brush;
+      // 吸管取完色自动回到画笔，符合"拿起来接着画"的直觉；Alt 临时取色保持原工具。
+      if (!keepTool) _tool = PaintTool.brush;
     });
   }
 
@@ -535,7 +777,9 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   /// 把当前选中的部件按画笔色重着色后贴到画布。走 undo/预览链路，
   /// 和手动画的一笔完全一样可撤销。三种形态分派：
   /// 贴片/整面走单块 placePart（整面全不透明即整块覆盖）；联动壳走六面 placeKit。
-  Future<void> _applyPart() async {
+  ///
+  /// [dropCell] 为拖放落点（以落点为中心贴）；[anchorOverride] 供微调重贴。
+  Future<void> _applyPart({(int, int)? dropCell, (int, int)? anchorOverride}) async {
     if (_layer != SkinEditLayer.skin) return;
     final brush = _brush.toARGB32();
     // 贴入前留一份像素底片：贴完后 diff 出真正被部件盖写的像素，
@@ -543,6 +787,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     final before = Uint8List.fromList(_pixels);
     _pushUndo();
     String hint;
+    _LastPlacement? placement;
     if (_partMode == _PartMode.shell) {
       final kit = _selectedKit;
       if (kit == null) {
@@ -551,6 +796,15 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         final colored = recolorKit(kit, brush);
         placeKit(_pixels, kit, colored, mirror: _partMirror);
         hint = '已换「${kit.name}」整套六面并成套着色';
+        placement = _LastPlacement(
+          region: _activeRegion ?? 'arms',
+          kit: kit,
+          coloredKit: colored,
+          anchorX: 0,
+          anchorY: 0,
+          dropPlaced: false,
+          partMirror: _partMirror,
+        );
       }
     } else {
       final part = _selectedPart;
@@ -558,7 +812,10 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         hint = '先选一个部件';
       } else {
         final colored = recolorPart(part, brush);
-        final (ax, ay) = _partAnchor(part.category);
+        final (ax, ay) = anchorOverride ??
+            (dropCell != null
+                ? _dropAnchorFor(part, dropCell)
+                : _partAnchor(part.category));
         final mirrorTo = part.category.mirrorAnchor;
         if (_partMirror && mirrorTo != null) {
           // 四肢镜像：左右臂/腿是 y16 / y48 两个独立 UV 区，原锚点 + 对侧锚点各贴一份，
@@ -584,15 +841,82 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           );
         }
         hint = '已${part.category.isPanel ? '替换整面' : '贴入'}「${part.category.label}」并换成当前画笔色';
+        placement = _LastPlacement(
+          region: _activeRegion ?? 'arms',
+          part: part,
+          coloredPart: colored,
+          anchorX: ax,
+          anchorY: ay,
+          dropPlaced: dropCell != null || anchorOverride != null,
+          partMirror: _partMirror,
+        );
       }
     }
     // 记下这次贴入实际改写的像素（透明区不覆盖，diff 自动跳过），
     // 落到「当前落笔部位」名下；没落过笔就归到 'arms' 兜底，
     // 保证「无+确认」总能清掉最近贴的那批部件。
     _recordPaste(before);
+    _lastPlacement = placement;
+    if (_selectedPart != null) _rememberRecentPart(_selectedPart!.id);
+    if (_selectedKit != null) _rememberRecentPart(_selectedKit!.id);
     _rememberColor(_brush);
-    await _refreshPreview();
+    _ghostCell = null;
+    _ghostData = null;
+    _afterEdit(preview: false);
+    await _refreshPreview(only: _layer);
     if (mounted) setState(() => _statusHint = hint);
+  }
+
+  /// 微调最近一次贴入的部件 1 格：先还原上次贴入覆盖区，再在新位置重贴。
+  Future<void> _nudgeLastPlacement(int dx, int dy) async {
+    final last = _lastPlacement;
+    if (last == null || last.part == null || last.coloredPart == null) return;
+    if (_layer != SkinEditLayer.skin) return;
+    final part = last.part!;
+    final nx = last.anchorX + dx;
+    final ny = last.anchorY + dy;
+    if (nx < 0 || ny < 0 || nx + part.w > 64 || ny + part.h > 64) return;
+    // 还原最近一次贴入（仅当记录仍存在）。
+    if (_pasteRecords.isNotEmpty) {
+      _pushUndo();
+      final rec = _pasteRecords.removeLast();
+      setState(() {
+        restorePaste(_pixels, rec);
+      });
+    }
+    final colored = last.coloredPart!;
+    final mirrorTo = part.category.mirrorAnchor;
+    setState(() {
+      if (last.partMirror && mirrorTo != null) {
+        placePart(_pixels, colored,
+            w: part.w, h: part.h, anchorX: nx, anchorY: ny);
+        placePart(_pixels, colored,
+            w: part.w,
+            h: part.h,
+            anchorX: mirrorTo.$1,
+            anchorY: mirrorTo.$2,
+            mirror: true);
+      } else {
+        placePart(_pixels, colored,
+            w: part.w,
+            h: part.h,
+            anchorX: nx,
+            anchorY: ny,
+            mirror: last.partMirror && mirrorTo == null);
+      }
+      _lastPlacement = _LastPlacement(
+        region: last.region,
+        part: part,
+        coloredPart: colored,
+        anchorX: nx,
+        anchorY: ny,
+        dropPlaced: true,
+        partMirror: last.partMirror,
+      );
+    });
+    _afterEdit(preview: false);
+    await _refreshPreview(only: _layer);
+    if (mounted) setState(() => _statusHint = '已微调到 ($nx, $ny)');
   }
 
   /// 把这次贴入实际改写的像素记成一条记录，落到当前落笔部位名下。
@@ -623,11 +947,15 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       return;
     }
     _pushUndo();
-    for (final rec in hits.reversed) {
-      restorePaste(_pixels, rec);
-    }
-    _pasteRecords.removeWhere((r) => r.region == region);
-    await _refreshPreview();
+    setState(() {
+      for (final rec in hits.reversed) {
+        restorePaste(_pixels, rec);
+      }
+      _pasteRecords.removeWhere((r) => r.region == region);
+      _lastPlacement = null;
+      _afterEdit(preview: false);
+    });
+    await _refreshPreview(only: _layer);
     if (mounted) {
       setState(() {
         _clearRegionPending = false;
@@ -662,12 +990,376 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           ? null
           : await _exportLayer(SkinEditLayer.cape);
       if (!mounted) return;
+      _dirty = false;
+      _draftTimer?.cancel();
+      _previewTimer?.cancel();
+      unawaited(SkinDraftStore.clear(slot: 'manual'));
       Navigator.of(context).pop(ManualPaintResult(png, capePng: capePng));
     } catch (e) {
       widget.onWarn?.call('导出失败：$e');
     } finally {
       if (mounted) setState(() => _saving = false);
     }
+  }
+
+  /// 有未保存修改时返回上一页先弹确认框。
+  Future<void> _handleBack(bool didPop, Object? result) async {
+    if (didPop) return;
+    if (!_dirty) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('还有未保存的修改'),
+        content: const Text('直接离开会丢失当前绘制结果；草稿已自动暂存，下次打开可从空白画布恢复。'),
+        actions: [
+          TextButton(
+            key: const Key('manual_leave_cancel'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('继续编辑'),
+          ),
+          TextButton(
+            key: const Key('manual_leave_confirm'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('放弃修改并离开'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) {
+      setState(() => _dirty = false);
+      Navigator.of(context).pop();
+    }
+  }
+
+  // ===== 换色面板（按色系替换） =====
+
+  void _recomputeRecolorMask() {
+    final src = _recolorSrc;
+    final p = _pixels;
+    if (!_recolorPanelOpen || _showOriginal) {
+      _recolorMask = null;
+      _recolorCount = 0;
+      return;
+    }
+    final bounds = _recolorLimitFocus ? _viewBounds : null;
+    final m = recolorMatchMask(
+      p,
+      source: src,
+      hueTolerance: _recolorHue,
+      saturationTolerance: _recolorSat,
+      bounds: bounds,
+    );
+    _recolorMask = m;
+    _recolorCount = countMask(m);
+  }
+
+  void _applyRecolorPanel() {
+    if (_showOriginal) {
+      widget.onWarn?.call('对比原图中，关闭对比后再替换。');
+      return;
+    }
+    _pushUndo();
+    final changed = recolorFamily(
+      _pixels,
+      source: _recolorSrc,
+      target: _recolorDst,
+      hueTolerance: _recolorHue,
+      saturationTolerance: _recolorSat,
+      bounds: _recolorLimitFocus ? _viewBounds : null,
+    );
+    setState(() {
+      _dominantsRefresh();
+      _recomputeRecolorMask();
+      _statusHint = changed == 0
+          ? '没有匹配的像素：放宽色相容差或关闭「限当前视图」'
+          : '已按色系替换 $changed 格';
+      _afterEdit(preview: false);
+    });
+    _refreshPreview(only: _layer);
+  }
+
+  void _dominantsRefresh() {
+    _skinPalette = extractDominantColors(_pixels);
+  }
+
+  /// 精确替换整图某色（不走容差）。
+  void _applyExactReplace() {
+    if (_showOriginal) return;
+    _pushUndo();
+    final changed = replaceColor(
+      _pixels,
+      from: _recolorSrc,
+      to: _recolorDst,
+      bounds: _recolorLimitFocus ? _viewBounds : null,
+    );
+    setState(() {
+      _recomputeRecolorMask();
+      _statusHint = changed == 0
+          ? '没有与源色完全相同的像素'
+          : '已精确替换 $changed 格';
+      _afterEdit(preview: false);
+    });
+    _refreshPreview(only: _layer);
+  }
+
+  // ===== 颜色工具 =====
+
+  void _swapBrushColors() {
+    setState(() {
+      final t = _brush;
+      _brush = _brush2;
+      _brush2 = t;
+    });
+  }
+
+  void _selectBrushColor(Color c, {bool remember = true}) {
+    setState(() {
+      _brush = c;
+      if (remember) _rememberColor(c);
+      if (_tool == PaintTool.picker || _tool == PaintTool.eraser) {
+        _tool = PaintTool.brush;
+      }
+    });
+  }
+
+  // ===== 视图 / 对比 / 缩放 =====
+
+  void _toggleCompare() {
+    final hasOrig =
+        _layer == SkinEditLayer.cape ? _origCapePixels != null : _origSkinPixels != null;
+    if (!hasOrig) return;
+    setState(() {
+      _showOriginal = !_showOriginal;
+      _recomputeRecolorMask();
+      _statusHint = _showOriginal ? '正在显示原图（对比模式，只读）' : '已回到当前绘制结果';
+    });
+  }
+
+  /// 油漆桶「只填当前面」：找出点击处所在的内层 UV 面。
+  UvRect? _faceRectAt(int gx, int gy) {
+    for (final r in kBaseRegions) {
+      final rect = UvRect(r.x, r.y, r.w, r.h);
+      if (rect.contains(gx, gy)) return rect;
+    }
+    return null;
+  }
+
+  void _resetZoom() {
+    setState(() {
+      _zoom = 1.0;
+      _pan = Offset.zero;
+    });
+  }
+
+  String _hoverText() {
+    final h = _hoverCell;
+    if (h == null) return '悬停画布查看坐标与像素色（滚轮缩放 / 空格+拖动平移）';
+    final c = readCell(
+        _showOriginal
+            ? (_layer == SkinEditLayer.cape
+                ? (_origCapePixels ?? _pixels)
+                : (_origSkinPixels ?? _pixels))
+            : _pixels,
+        h.$1,
+        h.$2);
+    final hex = c == null || c.a == 0
+        ? '透明'
+        : '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+    return '坐标 (${h.$1}, ${h.$2}) · $hex${_mirror ? ' · 镜像已开' : ''}';
+  }
+
+  // ===== 选区操作 =====
+
+  void _clearSelection() {
+    setState(() {
+      _selectionMask = null;
+      _selStart = null;
+      _selEnd = null;
+      _lassoPoints = [];
+      _movingSelection = false;
+    });
+  }
+
+  PaintRegion? _regionByName(String name) {
+    for (final r in kBaseRegions) {
+      if (r.name == name) return r;
+    }
+    return null;
+  }
+
+  String? _oppositeRegionName(String name) {
+    const pairs = <String, String>{
+      '右臂·前': '左臂·前',
+      '左臂·前': '右臂·前',
+      '右臂·后': '左臂·后',
+      '左臂·后': '右臂·后',
+      '右臂·右': '左臂·左',
+      '左臂·左': '右臂·右',
+      '右臂·左': '左臂·右',
+      '左臂·右': '右臂·左',
+      '右臂·顶': '左臂·顶',
+      '左臂·顶': '右臂·顶',
+      '右臂·下': '左臂·下',
+      '左臂·下': '右臂·下',
+      '右腿·前': '左腿·前',
+      '左腿·前': '右腿·前',
+      '右腿·后': '左腿·后',
+      '左腿·后': '右腿·后',
+      '右腿·右': '左腿·左',
+      '左腿·左': '右腿·右',
+      '右腿·左': '左腿·右',
+      '左腿·右': '右腿·左',
+      '右腿·顶': '左腿·顶',
+      '左腿·顶': '右腿·顶',
+      '右腿·下': '左腿·下',
+      '左腿·下': '右腿·下',
+    };
+    return pairs[name];
+  }
+
+  void _selectionAction(void Function() body) {
+    if (_selectionMask == null || _showOriginal) return;
+    _pushUndo();
+    setState(() {
+      body();
+      _afterEdit(preview: false);
+    });
+    _refreshPreview(only: _layer);
+  }
+
+  // ===== 部件拖放 =====
+  /// 把拖入的部件/壳贴到拖放格（拖放点为部件中心）。
+  Future<void> _placeDropped(_PartDragData data, (int, int) cell) async {
+    if (_layer != SkinEditLayer.skin) {
+      widget.onWarn?.call('只能在皮肤层贴部件，请先切到皮肤层。');
+      return;
+    }
+    if (data.kit != null) {
+      setState(() {
+        _partMode = _PartMode.shell;
+        _shellName = data.shellName ?? _shellName;
+        _selectedKit = data.kit;
+        _selectedPart = null;
+        _clearRegionPending = false;
+      });
+      await _applyPart(dropCell: cell);
+    } else if (data.part != null) {
+      setState(() {
+        _partMode = data.part!.category.isPanel ? _PartMode.panel : _PartMode.patch;
+        _partCategory = data.part!.category;
+        _selectedPart = data.part;
+        _selectedKit = null;
+        _clearRegionPending = false;
+      });
+      await _applyPart(dropCell: cell);
+    }
+    _rememberRecentPart(data.key);
+  }
+
+  void _rememberRecentPart(String key) {
+    _recentPartIds.remove(key);
+    _recentPartIds.insert(0, key);
+    if (_recentPartIds.length > 8) _recentPartIds.removeLast();
+  }
+
+  /// 拖入画布时计算落点锚点（居中到拖放格）。
+  (int, int) _dropAnchorFor(SkinPart part, (int, int) cell) {
+    final ax = (cell.$1 - part.w ~/ 2).clamp(0, 64 - 1);
+    final ay = (cell.$2 - part.h ~/ 2).clamp(0, 64 - 1);
+    return (ax, ay);
+  }
+
+  // ===== 键盘快捷键 =====
+
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.space) {
+      if (event is KeyDownEvent && !_spaceDown) {
+        setState(() => _spaceDown = true);
+      } else if (event is KeyUpEvent && _spaceDown) {
+        setState(() {
+          _spaceDown = false;
+          _panning = false;
+        });
+      }
+      return KeyEventResult.handled;
+    }
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final ctrl = HardwareKeyboard.instance.isControlPressed ||
+        HardwareKeyboard.instance.isMetaPressed;
+    if (ctrl || HardwareKeyboard.instance.isAltPressed) {
+      return KeyEventResult.ignored;
+    }
+    if (key == LogicalKeyboardKey.keyB) {
+      _selectTool(PaintTool.brush);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyE) {
+      _selectTool(PaintTool.eraser);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyG) {
+      _selectTool(PaintTool.fill);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyL) {
+      _selectTool(PaintTool.line);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyR) {
+      _selectTool(PaintTool.rect);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyF) {
+      _selectTool(PaintTool.filledRect);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyP) {
+      _selectTool(PaintTool.picker);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyS) {
+      _selectTool(PaintTool.shade);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.keyX) {
+      _swapBrushColors();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.escape) {
+      _clearSelection();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.delete || key == LogicalKeyboardKey.backspace) {
+      if (_selectionMask != null) {
+        _selectionAction(() => clearSelectionPixels(_pixels, _selectionMask!));
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    final ch = event.character;
+    if (ch == '1' || ch == '2' || ch == '3' || ch == '4') {
+      final s = int.parse(ch!);
+      setState(() => _brushSize = s);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _selectTool(PaintTool t) {
+    setState(() {
+      _tool = t;
+      _shapeStart = null;
+      _shapeEnd = null;
+      _dragKey = null;
+      _selStart = null;
+      _selEnd = null;
+      _lassoPoints = [];
+    });
   }
 
   // ===== UI =====
@@ -686,11 +1378,26 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       },
       child: Focus(
         autofocus: true,
-        child: Scaffold(
+        onKeyEvent: _onKeyEvent,
+        child: PopScope(
+          canPop: !_dirty,
+          onPopInvokedWithResult: _handleBack,
+          child: Scaffold(
       backgroundColor: c.page,
       appBar: DraggableAppBar(
         title: Text(widget.title),
         actions: [
+          IconButton(
+            key: const Key('manual_compare'),
+            tooltip: _showOriginal ? '返回当前结果' : '对比原图（只读）',
+            onPressed: (_layer == SkinEditLayer.cape
+                        ? _origCapePixels
+                        : _origSkinPixels) ==
+                    null
+                ? null
+                : _toggleCompare,
+            icon: Icon(_showOriginal ? Icons.visibility : Icons.compare),
+          ),
           IconButton(
             key: const Key('manual_undo_appbar'),
             tooltip: '撤销（Ctrl+Z）',
@@ -729,6 +1436,39 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (_draft != null && !_dirty)
+                  Container(
+                    key: const Key('manual_draft_banner'),
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: c.card2,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: c.diamond.withValues(alpha: 0.6)),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.restore, size: 16, color: c.diamond),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '发现上次自动保存的草稿${_draft!.hasCape ? '（含披风）' : ''}',
+                            style: TextStyle(fontSize: 12, color: c.text),
+                          ),
+                        ),
+                        TextButton(
+                          key: const Key('manual_restore_draft'),
+                          onPressed: _restoreDraft,
+                          child: const Text('恢复草稿'),
+                        ),
+                        TextButton(
+                          key: const Key('manual_dismiss_draft'),
+                          onPressed: () => setState(() => _draft = null),
+                          child: const Text('忽略'),
+                        ),
+                      ],
+                    ),
+                  ),
                 _sectionLabel(c, Icons.layers, '编辑图层'),
                 const SizedBox(height: 8),
                 Row(
@@ -748,6 +1488,10 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   ),
                 const SizedBox(height: 16),
                 _buildToolbar(c),
+                if (_recolorPanelOpen) ...[
+                  const SizedBox(height: 10),
+                  _buildRecolorPanel(c),
+                ],
                 const SizedBox(height: 12),
                 Center(child: _buildCanvas(c, side)),
                 if (_layer == SkinEditLayer.skin) ...[
@@ -755,7 +1499,83 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   _buildRegionJumper(c),
                   const SizedBox(height: 16),
                   _buildPartShelf(c),
+                  const SizedBox(height: 10),
+                  _buildViewControls(c),
                 ],
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _hoverText(),
+                        key: const Key('manual_cursor_info'),
+                        style: TextStyle(fontSize: 11.5, color: c.muted),
+                      ),
+                    ),
+                    if (_zoom != 1.0)
+                      TextButton(
+                        key: const Key('manual_zoom_reset'),
+                        onPressed: _resetZoom,
+                        child: Text('重置缩放 ${_zoom.toStringAsFixed(1)}×',
+                            style: const TextStyle(fontSize: 11.5)),
+                      ),
+                  ],
+                ),
+                if (_tool.isSelection || _selectionMask != null) ...[
+                  const SizedBox(height: 8),
+                  _buildSelectionBar(c),
+                ],
+                if (_lastPlacement?.part != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Text('微调刚贴的部件：',
+                          style: TextStyle(fontSize: 11.5, color: c.muted)),
+                      IconButton(
+                        key: const Key('manual_nudge_left'),
+                        onPressed: () => _nudgeLastPlacement(-1, 0),
+                        icon: const Icon(Icons.west, size: 17),
+                        tooltip: '左移 1 格',
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      IconButton(
+                        key: const Key('manual_nudge_up'),
+                        onPressed: () => _nudgeLastPlacement(0, -1),
+                        icon: const Icon(Icons.north, size: 17),
+                        tooltip: '上移 1 格',
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      IconButton(
+                        key: const Key('manual_nudge_down'),
+                        onPressed: () => _nudgeLastPlacement(0, 1),
+                        icon: const Icon(Icons.south, size: 17),
+                        tooltip: '下移 1 格',
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      IconButton(
+                        key: const Key('manual_nudge_right'),
+                        onPressed: () => _nudgeLastPlacement(1, 0),
+                        icon: const Icon(Icons.east, size: 17),
+                        tooltip: '右移 1 格',
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                ],
+                if (_undo.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  SkinHistoryStrip(
+                    snapshots: _historySnapshots,
+                    onSelect: _restoreHistory,
+                    bufferHeight: _layer.bufferRows,
+                  ),
+                ],
+                if (_draftStatus.isNotEmpty && _dirty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(_draftStatus,
+                        style: TextStyle(fontSize: 10.5, color: c.muted)),
+                  ),
                 const SizedBox(height: 20),
                 SkinEditPreview(
                   skinPng: _previewPng,
@@ -778,6 +1598,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         },
         ),      // LayoutBuilder
         ),    // Scaffold
+        ),    // PopScope
       ),      // Focus
     );        // CallbackShortcuts
   }
@@ -879,6 +1700,38 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   ),
                 ),
               ),
+              // 第二颜色（背景色）：X 键与主色互换。
+              Tooltip(
+                message: '第二颜色（按 X 与主色互换）',
+                child: InkWell(
+                  key: const Key('manual_color2'),
+                  onTap: () async {
+                    final picked = await ColorPickerDialog.show(
+                      context,
+                      initialColor: _brush2,
+                      title: '第二颜色（X 互换）',
+                    );
+                    if (picked != null) setState(() => _brush2 = picked);
+                  },
+                  borderRadius: BorderRadius.circular(8),
+                  child: Container(
+                    width: 30,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: _brush2,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: c.line),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                key: const Key('manual_swap_colors'),
+                tooltip: '交换主色/第二色（X）',
+                onPressed: _swapBrushColors,
+                icon: const Icon(Icons.swap_vert, size: 18),
+                visualDensity: VisualDensity.compact,
+              ),
               // 最近用色：手绘时反复在两三个颜色之间切换，比每次开调色盘快得多。
               if (_recentColors.isNotEmpty)
                 Wrap(
@@ -925,7 +1778,9 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               // 笔刷尺寸只在连续笔与形状工具上有效
-              if (_tool != PaintTool.picker && _tool != PaintTool.fill)
+              if (_tool != PaintTool.picker &&
+                  _tool != PaintTool.fill &&
+                  !_tool.isSelection)
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -972,6 +1827,111 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                       ),
                   ],
                 ),
+              if (_tool == PaintTool.fill) ...[
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('容差', style: TextStyle(fontSize: 12, color: c.muted)),
+                    SizedBox(
+                      width: 110,
+                      child: Slider(
+                        key: const Key('manual_fill_tolerance'),
+                        value: _fillTolerance.clamp(0, 48),
+                        min: 0,
+                        max: 48,
+                        onChanged: (v) =>
+                            setState(() => _fillTolerance = v.roundToDouble()),
+                      ),
+                    ),
+                    Text('${_fillTolerance.round()}',
+                        style: TextStyle(fontSize: 11, color: c.text)),
+                  ],
+                ),
+                FilterChip(
+                  key: const Key('manual_fill_limit_face'),
+                  label: const Text('只填当前 UV 面', style: TextStyle(fontSize: 11.5)),
+                  selected: _fillLimitFace,
+                  visualDensity: VisualDensity.compact,
+                  onSelected: (v) => setState(() => _fillLimitFace = v),
+                ),
+              ],
+              if (_skinPalette.isNotEmpty)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('主色', style: TextStyle(fontSize: 11.5, color: c.muted)),
+                    const SizedBox(width: 4),
+                    for (final d in _skinPalette.take(8))
+                      Padding(
+                        padding: const EdgeInsets.only(right: 3),
+                        child: Tooltip(
+                          message:
+                              '#${(d.color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()} · ${d.count} 格',
+                          child: InkWell(
+                            key: Key('manual_skin_color_${d.color.toARGB32()}'),
+                            onTap: () => _selectBrushColor(d.color),
+                            borderRadius: BorderRadius.circular(4),
+                            child: Container(
+                              width: 20,
+                              height: 20,
+                              decoration: BoxDecoration(
+                                color: d.color,
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                  color: d.color.toARGB32() == _brush.toARGB32()
+                                      ? c.diamond
+                                      : c.line,
+                                  width: d.color.toARGB32() == _brush.toARGB32()
+                                      ? 2
+                                      : 1,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              OutlinedButton.icon(
+                key: const Key('manual_tone_ramp'),
+                onPressed: () => setState(() =>
+                    _toneRamp = toneRampColors(_brush, steps: 5)),
+                icon: const Icon(Icons.gradient, size: 15),
+                label: const Text('自动色阶', style: TextStyle(fontSize: 11.5)),
+                style: OutlinedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+              ),
+              for (var i = 0; i < _toneRamp.length; i++)
+                InkWell(
+                  key: Key('manual_ramp_$i'),
+                  onTap: () => _selectBrushColor(_toneRamp[i]),
+                  borderRadius: BorderRadius.circular(4),
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      color: _toneRamp[i],
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(color: c.line),
+                    ),
+                  ),
+                ),
+              FilterChip(
+                key: const Key('manual_recolor_toggle'),
+                avatar: const Icon(Icons.palette_outlined, size: 14),
+                label: const Text('按色系替换', style: TextStyle(fontSize: 11.5)),
+                selected: _recolorPanelOpen,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) {
+                  setState(() {
+                    _recolorPanelOpen = v;
+                    if (v) _recolorSrc = _brush;
+                    _recomputeRecolorMask();
+                  });
+                },
+              ),
               // 镜像开关
               FilterChip(
                 key: const Key('manual_mirror'),
@@ -1011,13 +1971,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     final on = _tool == t;
     return InkWell(
       key: Key('manual_tool_${t.name}'),
-      onTap: () => setState(() {
-        _tool = t;
-        // 切换工具时丢弃未落笔的形状预览，避免「换了工具还挂着半截矩形」。
-        _shapeStart = null;
-        _shapeEnd = null;
-        _dragKey = null;
-      }),
+      onTap: () => _selectTool(t),
       borderRadius: BorderRadius.circular(8),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
@@ -1054,59 +2008,186 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     final cell = side / (viewW > viewH ? viewW : viewH);
     final canvasW = cell * viewW;
     final canvasH = cell * viewH;
+    final shownPixels = _showOriginal
+        ? (_layer == SkinEditLayer.cape
+            ? (_origCapePixels ?? _pixels)
+            : (_origSkinPixels ?? _pixels))
+        : _pixels;
 
-    return Container(
+    Offset clampPan(Offset p, double z) {
+      final maxDx = (canvasW * z - canvasW) / 2;
+      final maxDy = (canvasH * z - canvasH) / 2;
+      return Offset(
+        p.dx.clamp(-maxDx, maxDx).toDouble(),
+        p.dy.clamp(-maxDy, maxDy).toDouble(),
+      );
+    }
+
+    final canvas = Container(
+      key: _canvasKey,
       decoration: BoxDecoration(
         border: Border.all(color: c.line),
         borderRadius: BorderRadius.circular(4),
       ),
       width: canvasW,
       height: canvasH,
-      child: GestureDetector(
-        // 所有手势统一走 _toGrid：把画布局部坐标换成全图 64×64 坐标。
-        // 之前每种手势各写一套换算，聚焦态下 offset 还写反了方向，
-        // 现在收成一处，不再有第二套逻辑。
-        onPanStart: (d) {
-          final p = _toGrid(d.localPosition, cell, region, viewW);
-          if (p != null) _strokeBegin(p);
+      clipBehavior: Clip.hardEdge,
+      child: Listener(
+        onPointerSignal: (e) {
+          if (e is! PointerScrollEvent) return;
+          final oldZoom = _zoom;
+          final factor = e.scrollDelta.dy > 0 ? 0.88 : 1.14;
+          final next = (oldZoom * factor).clamp(1.0, _maxZoom).toDouble();
+          if (next == oldZoom) return;
+          setState(() {
+            _zoom = next;
+            _pan = next <= 1.001 ? Offset.zero : clampPan(_pan, next);
+          });
         },
-        onPanUpdate: (d) {
-          final p = _toGrid(d.localPosition, cell, region, viewW);
-          if (p != null) _strokeContinue(p);
-        },
-        onPanEnd: (_) => _strokeEnd(),
-        onPanCancel: () => _strokeEnd(),
-        onLongPressStart: (d) {
-          // 长按取色：手绘时最常用的动作——「把这块的颜色拿来接着画」。
-          final p = _toGrid(d.localPosition, cell, region, viewW);
-          if (p == null) return;
-          HapticFeedback.mediumImpact();
-          _pickColor(p.$1, p.$2);
-        },
-        child: CustomPaint(
-          painter: _SkinCanvasPainter(
-            pixels: _pixels,
-            region: region,
-            bufferHeight: _layer.bufferRows,
-            gridLine: c.line.withValues(alpha: 0.35),
-            focusRing: c.diamond,
-            // 形状工具的实时预览：只画在预览层，抬手才写进像素。
-            shapeStart: _shapeStart,
-            shapeEnd: _shapeEnd,
-            shapeTool: _tool,
-            shapeColor: _brush,
-            mirrorAxisX: _mirror ? (region?.x ?? 0) + ((region?.w ?? 64) / 2) : null,
+        child: MouseRegion(
+          onHover: (e) {
+            final p = _toGrid(e.localPosition, cell, region, viewW);
+            if (p != _hoverCell) {
+              setState(() => _hoverCell = p);
+            }
+          },
+          onExit: (_) {
+            if (_hoverCell != null) setState(() => _hoverCell = null);
+          },
+          child: GestureDetector(
+            key: const Key('manual_canvas'),
+            // 所有手势统一走 _toGrid：把画布局部坐标换成全图 64×64 坐标。
+            onPanStart: (d) {
+              if (_spaceDown) {
+                setState(() {
+                  _panning = true;
+                  _panStartLocal = d.localPosition;
+                  _panStartOffset = _pan;
+                });
+                return;
+              }
+              final p = _toGrid(d.localPosition, cell, region, viewW);
+              if (p != null) _strokeBegin(p);
+            },
+            onPanUpdate: (d) {
+              if (_panning) {
+                final delta = d.localPosition - _panStartLocal;
+                setState(() {
+                  _pan = clampPan(_panStartOffset + delta, _zoom);
+                });
+                return;
+              }
+              final p = _toGrid(d.localPosition, cell, region, viewW);
+              if (p != null) _strokeContinue(p);
+            },
+            onPanEnd: (_) {
+              if (_panning) {
+                setState(() => _panning = false);
+                return;
+              }
+              _strokeEnd();
+            },
+            onPanCancel: () {
+              if (_panning) {
+                setState(() => _panning = false);
+                return;
+              }
+              _strokeEnd();
+            },
+            onLongPressStart: (d) {
+              // 长按取色：手绘时最常用的动作——「把这块的颜色拿来接着画」。
+              if (_showOriginal) return;
+              final p = _toGrid(d.localPosition, cell, region, viewW);
+              if (p == null) return;
+              HapticFeedback.mediumImpact();
+              _pickColor(p.$1, p.$2);
+            },
+            child: CustomPaint(
+              painter: _SkinCanvasPainter(
+                pixels: shownPixels,
+                region: region,
+                bufferHeight: _layer.bufferRows,
+                gridLine: c.line.withValues(alpha: 0.35),
+                focusRing: c.diamond,
+                zoom: _zoom,
+                pan: _pan,
+                // 形状工具的实时预览：只画在预览层，抬手才写进像素。
+                shapeStart: _shapeStart,
+                shapeEnd: _shapeEnd,
+                shapeTool: _tool,
+                shapeColor: _brush,
+                mirrorAxisX: _mirror
+                    ? (region?.x ?? 0) + ((region?.w ?? 64) / 2)
+                    : null,
+                selectionMask: _showOriginal ? null : _selectionMask,
+                previewMask: _showOriginal
+                    ? null
+                    : (_recolorMask ?? (_tool.isSelection ? null : null)),
+                previewColor: _recolorDst,
+                selStart: _selStart,
+                selEnd: _selEnd,
+                lassoPoints: _lassoPoints,
+                hoverCell: _hoverCell,
+                layerView: _layerView,
+                showSeams: _showSeams,
+                showOuterOnlySkin: _layer == SkinEditLayer.skin,
+                ghostCell: _ghostCell,
+                ghostData: _ghostData,
+                ghostColor: _brush,
+              ),
+            ),
           ),
         ),
       ),
     );
+
+    // 拖放部件到画布：长按货架部件拖进来，松手即按落点贴入。
+    return DragTarget<_PartDragData>(
+      onWillAcceptWithDetails: (d) => _layer == SkinEditLayer.skin,
+      onMove: (d) {
+        final box = _canvasKey.currentContext?.findRenderObject();
+        if (box is! RenderBox) return;
+        final p = _toGrid(
+            box.globalToLocal(d.offset), cell, region, viewW);
+        if (p != null) {
+          setState(() {
+            _ghostCell = p;
+            _ghostData = d.data;
+          });
+        }
+      },
+      onLeave: (_) {
+        if (_ghostCell != null) {
+          setState(() {
+            _ghostCell = null;
+            _ghostData = null;
+          });
+        }
+      },
+      onAcceptWithDetails: (d) {
+        final box = _canvasKey.currentContext?.findRenderObject();
+        setState(() {
+          _ghostCell = null;
+          _ghostData = null;
+        });
+        if (box is! RenderBox) return;
+        final p = _toGrid(box.globalToLocal(d.offset), cell, region, viewW);
+        if (p != null) _placeDropped(d.data, p);
+      },
+      builder: (ctx, candidates, rejected) {
+        return MouseRegion(
+          cursor: _spaceDown
+              ? SystemMouseCursors.grab
+              : (candidates.isNotEmpty
+                  ? SystemMouseCursors.alias
+                  : MouseCursor.defer),
+          child: canvas,
+        );
+      },
+    );
   }
 
-  /// 画布局部坐标 → 全图网格坐标。聚焦态加上区域偏移。
-  ///
-  /// [cell] 是「一格画布像素对应多少逻辑像素」，[viewW] 是当前视图横向格数。
-  /// 全图态下 viewW 就是 64、cell = 画布宽 / 64，和聚焦态形式一致，
-  /// 所以这里只需要一个偏移量区分两种状态。
+  /// 画布局部坐标 → 全图网格坐标。聚焦态加上区域偏移，缩放/平移按当前视图换算。
   (int, int)? _toGrid(
     Offset local,
     double cell,
@@ -1115,20 +2196,70 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   ) {
     final ox = region?.x ?? 0;
     final oy = region?.y ?? 0;
-    final gx = (local.dx / cell).floor() + ox;
-    final gy = (local.dy / cell).floor() + oy;
+    final vw = region?.w ?? 64;
+    final vh = region?.h ?? _layer.bufferRows;
+    final z = cell * _zoom;
+    final originX = -(vw * cell * (_zoom - 1)) / 2 + _pan.dx;
+    final originY = -(vh * cell * (_zoom - 1)) / 2 + _pan.dy;
+    final gx = ((local.dx - originX) / z).floor() + ox;
+    final gy = ((local.dy - originY) / z).floor() + oy;
     if (gx < 0 || gy < 0 || gx >= 64 || gy >= _layer.bufferRows) return null;
     return (gx, gy);
   }
 
   /// 起笔。
   ///
-  /// 分两条路：连续笔立刻落格；拖拽成形工具只记起点并进入预览态。
+  /// 分多条路：连续笔立刻落格；形状工具只记起点预览；选区工具建立/移动选区。
   void _strokeBegin((int, int) p) {
     HapticFeedback.selectionClick();
 
+    if (_showOriginal) {
+      widget.onWarn?.call('当前显示原图（对比模式），关闭对比后再编辑。');
+      return;
+    }
+
+    // Alt+左键：临时吸管取色，不改变当前工具。
+    if (HardwareKeyboard.instance.isAltPressed) {
+      _pickColor(p.$1, p.$2, keepTool: true);
+      return;
+    }
+
+    // 选区工具：选框拖拽新建/移动；套索拖拽手绘多边形。
+    if (_tool == PaintTool.select) {
+      final mask = _selectionMask;
+      if (mask != null && mask[p.$2 * 64 + p.$1] != 0) {
+        // 点在选区内：拖动移动选区内容。
+        _pushUndo();
+        setState(() {
+          _movingSelection = true;
+          _moveStart = p;
+          _moveBeforePixels = Uint8List.fromList(_pixels);
+          _moveBeforeMask = Uint8List.fromList(mask);
+          _selStart = null;
+          _selEnd = null;
+        });
+        return;
+      }
+      setState(() {
+        _selectionMask = null;
+        _movingSelection = false;
+        _selStart = p;
+        _selEnd = p;
+        _lassoPoints = [];
+      });
+      return;
+    }
+    if (_tool == PaintTool.lasso) {
+      setState(() {
+        _selectionMask = null;
+        _selStart = p;
+        _selEnd = p;
+        _lassoPoints = [p];
+      });
+      return;
+    }
+
     // 吸管不写像素，也就没有"撤销"可言——单独处理，不压栈。
-    // （压了栈的话，Ctrl+Z 会把像素恢复成"原样"，用户完全看不出发生了什么。）
     if (_tool == PaintTool.picker) {
       _pickColor(p.$1, p.$2);
       return;
@@ -1142,7 +2273,11 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       }
       _pushUndo();
       if (_tool == PaintTool.fill) {
-        floodFill(_pixels, p.$1, p.$2, _brush, bounds: _viewBounds);
+        final bounds = _fillLimitFace
+            ? (_faceRectAt(p.$1, p.$2) ?? _viewBounds)
+            : _viewBounds;
+        floodFill(_pixels, p.$1, p.$2, _brush,
+            bounds: bounds, tolerance: _fillTolerance.round());
       } else {
         _stampCell(p.$1, p.$2);
       }
@@ -1152,6 +2287,35 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   /// 拖动。
   void _strokeContinue((int, int) p) {
+    if (_showOriginal) return;
+    if (_tool == PaintTool.select) {
+      if (_movingSelection) {
+        final before = _moveBeforePixels;
+        final beforeMask = _moveBeforeMask;
+        final start = _moveStart;
+        if (before == null || beforeMask == null || start == null) return;
+        final dx = p.$1 - start.$1;
+        final dy = p.$2 - start.$2;
+        setState(() {
+          _pixels.setAll(0, before);
+          _selectionMask = moveSelection(_pixels, beforeMask, dx, dy);
+        });
+        return;
+      }
+      if (_selStart != null) {
+        if (_selEnd == p) return;
+        setState(() => _selEnd = p);
+      }
+      return;
+    }
+    if (_tool == PaintTool.lasso) {
+      if (_lassoPoints.isNotEmpty && _lassoPoints.last == p) return;
+      setState(() {
+        _lassoPoints.add(p);
+        _selEnd = p;
+      });
+      return;
+    }
     if (_tool.isShape) {
       if (_shapeEnd == p) return;
       setState(() => _shapeEnd = p);
@@ -1169,10 +2333,50 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     });
   }
 
-  /// 抬手：形状工具到这里才真正写像素。
+  /// 抬手：形状/选区到这里才真正完成。
   void _strokeEnd() {
+    if (_showOriginal) return;
+    if (_tool == PaintTool.select) {
+      if (_movingSelection) {
+        setState(() {
+          _movingSelection = false;
+          _moveBeforePixels = null;
+          _moveBeforeMask = null;
+          _moveStart = null;
+        });
+        _afterEdit();
+        return;
+      }
+      final a = _selStart;
+      final b = _selEnd;
+      if (a != null && b != null) {
+        final left = a.$1 < b.$1 ? a.$1 : b.$1;
+        final top = a.$2 < b.$2 ? a.$2 : b.$2;
+        final w = (a.$1 - b.$1).abs() + 1;
+        final h = (a.$2 - b.$2).abs() + 1;
+        setState(() {
+          _selectionMask = selectionMaskFromRect(UvRect(left, top, w, h));
+          _selStart = null;
+          _selEnd = null;
+        });
+      }
+      return;
+    }
+    if (_tool == PaintTool.lasso) {
+      final pts = List<(int, int)>.of(_lassoPoints);
+      setState(() {
+        if (pts.length >= 3) {
+          _selectionMask = selectionMaskFromPolygon(pts);
+        }
+        _selStart = null;
+        _selEnd = null;
+        _lassoPoints = [];
+      });
+      return;
+    }
     final start = _shapeStart;
     final end = _shapeEnd;
+    var edited = false;
     if (_tool.isShape && start != null && end != null) {
       setState(() {
         _pushUndo();
@@ -1180,9 +2384,385 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         _shapeStart = null;
         _shapeEnd = null;
       });
+      edited = true;
+    } else if (_dragKey != null) {
+      edited = true;
     }
     _dragKey = null;
-    _refreshPreview(); // 抬笔后刷新实时预览（皮肤/披风各自编码）
+    if (edited) {
+      // 抬笔后：更新主色/换色掩码、安排防抖预览与草稿保存。
+      setState(() => _afterEdit());
+    }
+  }
+
+  Widget _miniColor({
+    required McColors c,
+    required Key key,
+    required Color color,
+    required String label,
+    required Future<void> Function() onPick,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onPick,
+      borderRadius: BorderRadius.circular(6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(color: c.line),
+            ),
+          ),
+          const SizedBox(width: 5),
+          Text(label, style: TextStyle(fontSize: 11.5, color: c.muted)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildRecolorPanel(McColors c) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.palette_outlined, size: 15, color: c.grass),
+              const SizedBox(width: 6),
+              Text('按色系替换（保留明暗层次）',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: c.text)),
+              const Spacer(),
+              TextButton(
+                onPressed: () => setState(() {
+                  _recolorPanelOpen = false;
+                  _recomputeRecolorMask();
+                }),
+                child: const Text('收起', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
+          ),
+          Wrap(
+            spacing: 12,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _miniColor(
+                c: c,
+                key: const Key('manual_recolor_src'),
+                color: _recolorSrc,
+                label: '源色',
+                onPick: () async {
+                  final picked = await ColorPickerDialog.show(context,
+                      initialColor: _recolorSrc, title: '要替换的源色');
+                  if (picked != null) {
+                    setState(() {
+                      _recolorSrc = picked;
+                      _recomputeRecolorMask();
+                    });
+                  }
+                },
+              ),
+              TextButton(
+                key: const Key('manual_recolor_use_brush'),
+                onPressed: () => setState(() {
+                  _recolorSrc = _brush;
+                  _recomputeRecolorMask();
+                }),
+                child: const Text('用画笔色作源色', style: TextStyle(fontSize: 11)),
+              ),
+              _miniColor(
+                c: c,
+                key: const Key('manual_recolor_dst'),
+                color: _recolorDst,
+                label: '目标色',
+                onPick: () async {
+                  final picked = await ColorPickerDialog.show(context,
+                      initialColor: _recolorDst, title: '换成的新颜色');
+                  if (picked != null) {
+                    setState(() {
+                      _recolorDst = picked;
+                      _recomputeRecolorMask();
+                    });
+                  }
+                },
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('色相容差', style: TextStyle(fontSize: 11.5, color: c.muted)),
+                  SizedBox(
+                    width: 120,
+                    child: Slider(
+                      key: const Key('manual_recolor_hue'),
+                      value: _recolorHue.clamp(5, 60),
+                      min: 5,
+                      max: 60,
+                      onChanged: (v) => setState(() {
+                        _recolorHue = v;
+                        _recomputeRecolorMask();
+                      }),
+                    ),
+                  ),
+                  Text(_recolorHue.round().toString(),
+                      style: TextStyle(fontSize: 11, color: c.text)),
+                ],
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('饱和容差', style: TextStyle(fontSize: 11.5, color: c.muted)),
+                  SizedBox(
+                    width: 110,
+                    child: Slider(
+                      key: const Key('manual_recolor_sat'),
+                      value: _recolorSat.clamp(0.05, 0.5),
+                      min: 0.05,
+                      max: 0.5,
+                      onChanged: (v) => setState(() {
+                        _recolorSat = v;
+                        _recomputeRecolorMask();
+                      }),
+                    ),
+                  ),
+                ],
+              ),
+              FilterChip(
+                key: const Key('manual_recolor_limit'),
+                label: const Text('限当前视图', style: TextStyle(fontSize: 11.5)),
+                selected: _recolorLimitFocus,
+                visualDensity: VisualDensity.compact,
+                onSelected: (v) => setState(() {
+                  _recolorLimitFocus = v;
+                  _recomputeRecolorMask();
+                }),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '预览：将替换 $_recolorCount 格（画布高亮处）',
+                  key: const Key('manual_recolor_count'),
+                  style: TextStyle(
+                      fontSize: 11.5,
+                      color: _recolorCount > 0 ? c.grass : c.muted),
+                ),
+              ),
+              TextButton(
+                key: const Key('manual_recolor_exact'),
+                onPressed: _applyExactReplace,
+                child: const Text('精确替换同色', style: TextStyle(fontSize: 11.5)),
+              ),
+              FilledButton(
+                key: const Key('manual_recolor_apply'),
+                onPressed: _applyRecolorPanel,
+                style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact),
+                child: const Text('应用替换', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  PaintRegion? _regionForSelection() {
+    final mask = _selectionMask;
+    if (mask == null) return null;
+    final b = selectionBounds(mask);
+    if (b == null) return null;
+    for (final r in kBaseRegions) {
+      final rect = UvRect(r.x, r.y, r.w, r.h);
+      if (rect.x <= b.x &&
+          rect.y <= b.y &&
+          rect.right >= b.right &&
+          rect.bottom >= b.bottom) {
+        return r;
+      }
+    }
+    return null;
+  }
+
+  void _pasteClipboard() {
+    final clip = _clipboard;
+    if (clip == null || _showOriginal) return;
+    _pushUndo();
+    setState(() {
+      final out = pasteSelection(_pixels, clip);
+      if (countMask(out) > 0) _selectionMask = out;
+      _statusHint = '已粘贴 ${countMask(out)} 格';
+      _afterEdit(preview: false);
+    });
+    _refreshPreview(only: _layer);
+  }
+
+  void _copySelectionToOpposite() {
+    final srcReg = _regionForSelection();
+    final mask = _selectionMask;
+    if (srcReg == null || mask == null) {
+      setState(() => _statusHint = '先把选区完整放在一个部位面内（如右臂·前）再复制到对侧');
+      return;
+    }
+    final oppName = _oppositeRegionName(srcReg.name);
+    if (oppName == null) {
+      setState(() => _statusHint = '「${srcReg.name}」没有对侧部位');
+      return;
+    }
+    final tgtReg = _regionByName(oppName);
+    if (tgtReg == null) return;
+    _selectionAction(() {
+      final out = copySelectionToRegion(
+        _pixels,
+        mask,
+        source: UvRect(srcReg.x, srcReg.y, srcReg.w, srcReg.h),
+        target: UvRect(tgtReg.x, tgtReg.y, tgtReg.w, tgtReg.h),
+      );
+      if (countMask(out) > 0) _selectionMask = out;
+      _statusHint = '已镜像复制「${srcReg.name}」到「${tgtReg.name}」';
+    });
+  }
+
+  Widget _selButton(McColors c, String key, String label, VoidCallback? onTap,
+      {IconData? icon}) {
+    return OutlinedButton.icon(
+      key: Key(key),
+      onPressed: onTap,
+      icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 14),
+      label: Text(label, style: const TextStyle(fontSize: 11)),
+      style: OutlinedButton.styleFrom(
+        visualDensity: VisualDensity.compact,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        minimumSize: const Size(0, 32),
+      ),
+    );
+  }
+
+  Widget _buildSelectionBar(McColors c) {
+    final mask = _selectionMask;
+    final n = mask == null ? 0 : countMask(mask);
+    final enabled = mask != null && !_showOriginal;
+    final canOpposite = _regionForSelection() != null &&
+        _oppositeRegionName(_regionForSelection()!.name) != null;
+    return Container(
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            n > 0
+                ? '选区：$n 格 · 选框内拖动可移动；Esc 取消；Delete 清除像素'
+                : '拖动创建选区：选框=矩形，套索=自由多边形',
+            style: TextStyle(fontSize: 11.5, color: n > 0 ? c.grass : c.muted),
+          ),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              _selButton(c, 'manual_sel_copy', '复制', enabled
+                  ? () {
+                      final clip = copySelection(_pixels, mask);
+                      setState(() {
+                        _clipboard = clip;
+                        _statusHint = '已复制选区';
+                      });
+                    }
+                  : null, icon: Icons.copy),
+              _selButton(c, 'manual_sel_cut', '剪切', enabled
+                  ? () => _selectionAction(() {
+                        _clipboard = copySelection(_pixels, mask);
+                        clearSelectionPixels(_pixels, mask);
+                        _selectionMask = null;
+                        _statusHint = '已剪切选区';
+                      })
+                  : null, icon: Icons.content_cut),
+              _selButton(c, 'manual_sel_paste', '粘贴',
+                  _clipboard != null && !_showOriginal ? _pasteClipboard : null,
+                  icon: Icons.content_paste),
+              _selButton(c, 'manual_sel_flip_h', '左右翻转', enabled
+                  ? () => _selectionAction(() => flipSelection(_pixels, mask,
+                      horizontal: true))
+                  : null, icon: Icons.flip),
+              _selButton(c, 'manual_sel_flip_v', '上下翻转', enabled
+                  ? () => _selectionAction(() => flipSelection(_pixels, mask,
+                      horizontal: false))
+                  : null, icon: Icons.swap_vert),
+              _selButton(c, 'manual_sel_mirror', '镜像复制', enabled
+                  ? () => _selectionAction(() {
+                        final out = mirrorSelectionCopy(
+                            _pixels, mask, _viewBounds);
+                        _selectionMask = out;
+                      })
+                  : null, icon: Icons.auto_fix_high),
+              _selButton(c, 'manual_sel_opposite', '复制到对侧', canOpposite && !_showOriginal
+                  ? _copySelectionToOpposite
+                  : null, icon: Icons.compare_arrows),
+              _selButton(c, 'manual_sel_fill', '填充选区', enabled
+                  ? () => _selectionAction(
+                      () => fillSelection(_pixels, mask, _brush))
+                  : null, icon: Icons.format_color_fill),
+              _selButton(c, 'manual_sel_delete', '清除像素', enabled
+                  ? () => _selectionAction(
+                      () => clearSelectionPixels(_pixels, mask))
+                  : null, icon: Icons.backspace_outlined),
+              _selButton(c, 'manual_sel_clear', '取消选区', mask != null
+                  ? _clearSelection
+                  : null, icon: Icons.close),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildViewControls(McColors c) {
+    final opts = <(int, String, Key)>[
+      (0, '全部', const Key('manual_view_all')),
+      (1, '只看内层', const Key('manual_view_inner')),
+      (2, '只看外层', const Key('manual_view_outer')),
+    ];
+    return Wrap(
+      spacing: 6,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text('UV 视图', style: TextStyle(fontSize: 12, color: c.muted)),
+        for (final (v, label, key) in opts)
+          ChoiceChip(
+            key: key,
+            label: Text(label, style: const TextStyle(fontSize: 11)),
+            selected: _layerView == v,
+            visualDensity: VisualDensity.compact,
+            onSelected: (_) => setState(() => _layerView = v),
+          ),
+        FilterChip(
+          key: const Key('manual_show_seams'),
+          label: const Text('UV 接缝', style: TextStyle(fontSize: 11)),
+          selected: _showSeams,
+          visualDensity: VisualDensity.compact,
+          onSelected: (v) => setState(() => _showSeams = v),
+        ),
+      ],
+    );
   }
 
   /// 部件侧栏：类别切换 + 候选网格 + 落笔联想高亮。
@@ -1315,11 +2895,14 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
               final bool selected;
               final Widget thumb;
               final String label;
+              late final _PartDragData dragData;
               if (_partMode == _PartMode.shell) {
                 final kit = pool.shells(_shellName)[index];
                 selected = _selectedKit?.id == kit.id;
                 recommended = false;
                 label = kit.id.split('_').last;
+                dragData = _PartDragData(
+                    kit: kit, shellName: _shellName, key: 'kit_${kit.id}');
                 thumb = kit.faces.isEmpty
                     ? const SizedBox()
                     : CustomPaint(
@@ -1337,6 +2920,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 recommended = _isRecommended(p);
                 selected = _selectedPart?.id == p.id;
                 label = recommended ? '推荐' : p.id.split('_').last;
+                dragData = _PartDragData(part: p, key: p.id);
                 thumb = CustomPaint(
                   size: Size.infinite,
                   painter: _PartThumbPainter(
@@ -1346,45 +2930,66 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   ),
                 );
               }
-              return GestureDetector(
-                key: Key('manual_part_slot_$index'),
-                // deferToChild 只有点到文字/图标才算命中，格子空白处点不动；
-                // opaque 让整格 68×72 都是可点区域。
-                behavior: HitTestBehavior.opaque,
-                onTap: () => setState(() {
-                  if (_partMode == _PartMode.shell) {
-                    _selectedKit = pool.shells(_shellName)[index];
-                  } else {
-                    _selectedPart = _orderedParts(pool)[index];
-                  }
-                  _clearRegionPending = false;
-                }),
-                child: Container(
-                  padding: const EdgeInsets.all(3),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? c.diamond.withValues(alpha: 0.18)
-                        : c.card2,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(
-                      color: selected
-                          ? c.diamond
-                          : (recommended ? c.grass : c.line2),
-                      width: selected || recommended ? 2 : 1,
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      Expanded(child: thumb),
-                      Text(
-                        label,
-                        style: TextStyle(
-                            fontSize: 9,
-                            color: recommended ? c.grass : c.muted),
+              Widget buildTile() => GestureDetector(
+                    key: Key('manual_part_slot_$index'),
+                    // deferToChild 只有点到文字/图标才算命中，格子空白处点不动；
+                    // opaque 让整格 68×72 都是可点区域。
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() {
+                      if (_partMode == _PartMode.shell) {
+                        _selectedKit = pool.shells(_shellName)[index];
+                      } else {
+                        _selectedPart = _orderedParts(pool)[index];
+                      }
+                      _clearRegionPending = false;
+                    }),
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? c.diamond.withValues(alpha: 0.18)
+                            : c.card2,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: selected
+                              ? c.diamond
+                              : (recommended ? c.grass : c.line2),
+                          width: selected || recommended ? 2 : 1,
+                        ),
                       ),
-                    ],
+                      child: Column(
+                        children: [
+                          Expanded(child: thumb),
+                          Text(
+                            label,
+                            style: TextStyle(
+                                fontSize: 9,
+                                color: recommended ? c.grass : c.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+              // 长按拖到画布上可按落点贴入；普通点选仍走 onTap。
+              return LongPressDraggable<_PartDragData>(
+                data: dragData,
+                delay: const Duration(milliseconds: 280),
+                feedback: Material(
+                  color: Colors.transparent,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: c.card,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: c.diamond),
+                    ),
+                    child: Text('拖到画布放置 · $label',
+                        style: TextStyle(fontSize: 11, color: c.text)),
                   ),
                 ),
+                childWhenDragging: Opacity(opacity: 0.35, child: buildTile()),
+                child: buildTile(),
               );
             },
                 ), // _PartGrid
@@ -1551,14 +3156,41 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
         _ => r,
       };
 
-  /// 当前类别部件，按色相接近画笔色排序（联想高亮用）。
+  /// 当前聚焦部位对应的身体 wire（用于候选排序）。
+  String? _focusRegionWire() {
+    final f = _focus;
+    if (f == null) return null;
+    if (f.name.startsWith('头')) return 'head';
+    if (f.name.startsWith('身')) return 'body';
+    if (f.name.contains('臂')) return 'arms';
+    if (f.name.contains('腿')) return 'legs';
+    return null;
+  }
+
+  /// 当前类别部件：最近用过的置顶，其次匹配聚焦部位，再按色相接近画笔色。
   List<SkinPart> _orderedParts(SkinPartPool pool) {
     final list = List<SkinPart>.of(pool.get(_partCategory));
     final brushHue = HSLColor.fromColor(_brush).hue;
+    final region = _focusRegionWire() ?? _activeRegion;
+    int recentRank(SkinPart p) {
+      final i = _recentPartIds.indexOf(p.id);
+      return i < 0 ? 999 : i;
+    }
+
+    double hueGap(SkinPart p) {
+      final d = (p.baseHue - brushHue).abs();
+      return d > 180 ? 360 - d : d;
+    }
+
     list.sort((a, b) {
-      final da = (a.baseHue - brushHue).abs();
-      final db = (b.baseHue - brushHue).abs();
-      return (da > 180 ? 360 - da : da).compareTo(db > 180 ? 360 - db : db);
+      final ra = recentRank(a), rb = recentRank(b);
+      if (ra != rb) return ra.compareTo(rb);
+      if (region != null) {
+        final aa = a.category.regions.contains(region) ? 0 : 1;
+        final ab = b.category.regions.contains(region) ? 0 : 1;
+        if (aa != ab) return aa.compareTo(ab);
+      }
+      return hueGap(a).compareTo(hueGap(b));
     });
     return list;
   }
@@ -1653,7 +3285,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       };
 }
 
-/// 画布绘制：像素块 + 网格线 + 聚焦框 + 形状预览 + 镜像轴。
+/// 画布绘制：像素块 + 网格线 + 聚焦框 + 形状/选区/替换预览 + 缩放平移。
 class _SkinCanvasPainter extends CustomPainter {
   _SkinCanvasPainter({
     required this.pixels,
@@ -1661,20 +3293,35 @@ class _SkinCanvasPainter extends CustomPainter {
     required this.gridLine,
     required this.focusRing,
     this.bufferHeight = 64,
+    this.zoom = 1.0,
+    this.pan = Offset.zero,
     this.shapeStart,
     this.shapeEnd,
     this.shapeTool = PaintTool.brush,
     this.shapeColor = const Color(0xFF3A6EA5),
     this.mirrorAxisX,
+    this.selectionMask,
+    this.previewMask,
+    this.previewColor,
+    this.selStart,
+    this.selEnd,
+    this.lassoPoints = const [],
+    this.hoverCell,
+    this.layerView = 0,
+    this.showSeams = false,
+    this.showOuterOnlySkin = true,
+    this.ghostCell,
+    this.ghostData,
+    this.ghostColor = const Color(0xFF3A6EA5),
   });
 
   final Uint8List pixels;
   final PaintRegion? region;
   final Color gridLine;
   final Color focusRing;
-
-  /// 当前图层的缓冲行数：皮肤 64、披风 32。
   final int bufferHeight;
+  final double zoom;
+  final Offset pan;
 
   /// 形状预览的起止点（网格坐标）。
   final (int, int)? shapeStart;
@@ -1685,6 +3332,30 @@ class _SkinCanvasPainter extends CustomPainter {
   /// 镜像轴所在的网格 x（可含 .5），null 表示不画轴线。
   final double? mirrorAxisX;
 
+  final Uint8List? selectionMask;
+  final Uint8List? previewMask;
+  final Color? previewColor;
+  final (int, int)? selStart;
+  final (int, int)? selEnd;
+  final List<(int, int)> lassoPoints;
+  final (int, int)? hoverCell;
+  final int layerView; // 0 全部 / 1 内层 / 2 外层
+  final bool showSeams;
+  final bool showOuterOnlySkin;
+  final (int, int)? ghostCell;
+  final _PartDragData? ghostData;
+  final Color ghostColor;
+
+  bool _isOuterCell(int x, int y) {
+    for (final v in kOuterBlocks.values) {
+      final xx = v[0], yy = v[1];
+      final ww = 2 * v[2] + 2 * v[3];
+      final hh = v[3] + v[4];
+      if (x >= xx && x < xx + ww && y >= yy && y < yy + hh) return true;
+    }
+    return false;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     final r = region;
@@ -1693,30 +3364,52 @@ class _SkinCanvasPainter extends CustomPainter {
     final viewW = r?.w ?? 64;
     final viewH = r?.h ?? bufferHeight;
 
-    final cell = size.width / viewW;
-    final cellY = size.height / viewH;
+    final baseCellX = size.width / viewW;
+    final baseCellY = size.height / viewH;
+    final cell = baseCellX * zoom;
+    final cellY = baseCellY * zoom;
+    final originX = -(viewW * baseCellX * (zoom - 1)) / 2 + pan.dx;
+    final originY = -(viewH * baseCellY * (zoom - 1)) / 2 + pan.dy;
 
     // 透明棋盘底，才能看清「哪里是空的」。
     final checker = Paint();
-    final cw = cell * 2;
+    final cw = baseCellX * 2;
     for (var y = 0; y < viewH; y += 2) {
       for (var x = 0; x < viewW; x += 2) {
         checker.color = ((x ~/ 2 + y ~/ 2) % 2 == 0)
             ? const Color(0xFF2A2A2E)
             : const Color(0xFF1E1E22);
         canvas.drawRect(
-          Rect.fromLTWH(x * cell, y * cellY, cw, cellY * 2),
+          Rect.fromLTWH(x * baseCellX, y * baseCellY, cw, baseCellY * 2),
           checker,
         );
       }
     }
+
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
+
+    bool visibleCell(int gx, int gy) {
+      if (!showOuterOnlySkin) return true;
+      if (layerView == 0) return true;
+      final outer = _isOuterCell(gx, gy);
+      return layerView == 1 ? !outer : outer;
+    }
+
+    Rect cellRect(int gx, int gy) => Rect.fromLTWH(
+          originX + (gx - viewX) * cell,
+          originY + (gy - viewY) * cellY,
+          cell,
+          cellY,
+        );
 
     // 像素。
     final p = Paint()..isAntiAlias = false;
     for (var y = 0; y < viewH; y++) {
       for (var x = 0; x < viewW; x++) {
         final gx = viewX + x, gy = viewY + y;
-        if (gx >= 64 || gy >= 64) continue;
+        if (gx >= 64 || gy >= bufferHeight) continue;
+        if (!visibleCell(gx, gy)) continue;
         final i = (gy * 64 + gx) * 4;
         if (pixels[i + 3] == 0) continue;
         p.color = Color.fromARGB(
@@ -1725,10 +3418,124 @@ class _SkinCanvasPainter extends CustomPainter {
           pixels[i + 1],
           pixels[i + 2],
         );
-        canvas.drawRect(
-          Rect.fromLTWH(x * cell, y * cellY, cell, cellY),
-          p,
+        canvas.drawRect(cellRect(gx, gy), p);
+      }
+    }
+
+    // 按色系替换预览高亮。
+    final pm = previewMask;
+    final pc = previewColor;
+    if (pm != null && pc != null) {
+      final fill = Paint()
+        ..color = pc.withValues(alpha: 0.5)
+        ..isAntiAlias = false;
+      final edge = Paint()
+        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..isAntiAlias = false;
+      bool inMask(int ax, int ay) =>
+          ax >= 0 &&
+          ay >= 0 &&
+          ax < 64 &&
+          ay < bufferHeight &&
+          pm[ay * 64 + ax] != 0;
+      for (var y = 0; y < viewH; y++) {
+        for (var x = 0; x < viewW; x++) {
+          final gx = viewX + x, gy = viewY + y;
+          if (gx >= 64 || gy >= bufferHeight) continue;
+          if (!visibleCell(gx, gy) || pm[gy * 64 + gx] == 0) continue;
+          final rect = cellRect(gx, gy);
+          canvas.drawRect(rect, fill);
+          if (!inMask(gx, gy - 1)) {
+            canvas.drawLine(rect.topLeft, rect.topRight, edge);
+          }
+          if (!inMask(gx, gy + 1)) {
+            canvas.drawLine(rect.bottomLeft, rect.bottomRight, edge);
+          }
+          if (!inMask(gx - 1, gy)) {
+            canvas.drawLine(rect.topLeft, rect.bottomLeft, edge);
+          }
+          if (!inMask(gx + 1, gy)) {
+            canvas.drawLine(rect.topRight, rect.bottomRight, edge);
+          }
+        }
+      }
+    }
+
+    // 选区高亮与边界。
+    final sel = selectionMask;
+    if (sel != null) {
+      final fill = Paint()
+        ..color = focusRing.withValues(alpha: 0.22)
+        ..isAntiAlias = false;
+      final edge = Paint()
+        ..color = focusRing
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4
+        ..isAntiAlias = false;
+      bool inSel(int ax, int ay) =>
+          ax >= 0 &&
+          ay >= 0 &&
+          ax < 64 &&
+          ay < bufferHeight &&
+          sel[ay * 64 + ax] != 0;
+      for (var y = 0; y < viewH; y++) {
+        for (var x = 0; x < viewW; x++) {
+          final gx = viewX + x, gy = viewY + y;
+          if (gx >= 64 || gy >= bufferHeight) continue;
+          if (sel[gy * 64 + gx] == 0) continue;
+          final rect = cellRect(gx, gy);
+          canvas.drawRect(rect, fill);
+          if (!inSel(gx, gy - 1)) {
+            canvas.drawLine(rect.topLeft, rect.topRight, edge);
+          }
+          if (!inSel(gx, gy + 1)) {
+            canvas.drawLine(rect.bottomLeft, rect.bottomRight, edge);
+          }
+          if (!inSel(gx - 1, gy)) {
+            canvas.drawLine(rect.topLeft, rect.bottomLeft, edge);
+          }
+          if (!inSel(gx + 1, gy)) {
+            canvas.drawLine(rect.topRight, rect.bottomRight, edge);
+          }
+        }
+      }
+    }
+
+    // UV 接缝提示。
+    if (showSeams) {
+      final seam = Paint()
+        ..color = focusRing.withValues(alpha: 0.65)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1;
+      void strokeGridRect(int gx, int gy, int w, int h) {
+        final rect = Rect.fromLTWH(
+          originX + (gx - viewX) * cell,
+          originY + (gy - viewY) * cellY,
+          w * cell,
+          h * cellY,
         );
+        canvas.drawRect(rect, seam);
+      }
+
+      for (final reg in kBaseRegions) {
+        strokeGridRect(reg.x, reg.y, reg.w, reg.h);
+      }
+      if (showOuterOnlySkin) {
+        final outerPaint = Paint()
+          ..color = const Color(0xFF6FCF97).withValues(alpha: 0.65)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1;
+        for (final v in kOuterBlocks.values) {
+          final rect = Rect.fromLTWH(
+            originX + (v[0] - viewX) * cell,
+            originY + (v[1] - viewY) * cellY,
+            (2 * v[2] + 2 * v[3]) * cell,
+            (v[3] + v[4]) * cellY,
+          );
+          canvas.drawRect(rect, outerPaint);
+        }
       }
     }
 
@@ -1737,27 +3544,31 @@ class _SkinCanvasPainter extends CustomPainter {
       final g = Paint()
         ..color = gridLine
         ..strokeWidth = 0.6;
-      for (var x = 1; x < viewW; x++) {
-        canvas.drawLine(Offset(x * cell, 0), Offset(x * cell, size.height), g);
+      for (var x = 0; x <= viewW; x++) {
+        final px = originX + x * cell;
+        canvas.drawLine(
+            Offset(px, originY), Offset(px, originY + viewH * cellY), g);
       }
-      for (var y = 1; y < viewH; y++) {
-        canvas.drawLine(Offset(0, y * cellY), Offset(size.width, y * cellY), g);
+      for (var y = 0; y <= viewH; y++) {
+        final py = originY + y * cellY;
+        canvas.drawLine(
+            Offset(originX, py), Offset(originX + viewW * cell, py), g);
       }
     }
 
     // 镜像轴线：让用户明确知道对称是绕哪条线做的。
     final axis = mirrorAxisX;
     if (axis != null) {
-      final ax = (axis - viewX) * cell;
-      if (ax >= 0 && ax <= size.width) {
-        final a = Paint()
-          ..color = focusRing.withValues(alpha: 0.55)
-          ..strokeWidth = 1
-          ..style = PaintingStyle.stroke;
-        // 虚线，避免和网格线混淆。
-        for (var y = 0.0; y < size.height; y += 6) {
-          canvas.drawLine(Offset(ax, y), Offset(ax, (y + 3).clamp(0, size.height)), a);
-        }
+      final ax = originX + (axis - viewX) * cell;
+      final a = Paint()
+        ..color = focusRing.withValues(alpha: 0.55)
+        ..strokeWidth = 1
+        ..style = PaintingStyle.stroke;
+      for (var y = originY; y < originY + viewH * cellY; y += 6) {
+        canvas.drawLine(
+            Offset(ax, y),
+            Offset(ax, (y + 3).clamp(originY, originY + viewH * cellY)),
+            a);
       }
     }
 
@@ -1772,12 +3583,11 @@ class _SkinCanvasPainter extends CustomPainter {
         ..color = shapeColor.withValues(alpha: 0.30)
         ..isAntiAlias = false;
 
-      double gxOf(int gx) => (gx - viewX) * cell;
-      double gyOf(int gy) => (gy - viewY) * cellY;
+      double gxOf(int gx) => originX + (gx - viewX) * cell;
+      double gyOf(int gy) => originY + (gy - viewY) * cellY;
 
       switch (shapeTool) {
         case PaintTool.line:
-          // 预览用逐格方块模拟，保证和最终 Bresenham 结果视觉一致。
           _paintPreviewLine(canvas, pv, s, e, gxOf, gyOf, cell, cellY);
         case PaintTool.rect:
         case PaintTool.filledRect:
@@ -1804,6 +3614,99 @@ class _SkinCanvasPainter extends CustomPainter {
       }
     }
 
+    // 拖拽中的矩形选区 / 套索预览。
+    if (selStart != null && selEnd != null && shapeTool == PaintTool.select) {
+      final left = selStart!.$1 < selEnd!.$1 ? selStart!.$1 : selEnd!.$1;
+      final top = selStart!.$2 < selEnd!.$2 ? selStart!.$2 : selEnd!.$2;
+      final right = selStart!.$1 < selEnd!.$1 ? selEnd!.$1 : selStart!.$1;
+      final bottom = selStart!.$2 < selEnd!.$2 ? selEnd!.$2 : selStart!.$2;
+      final rect = Rect.fromLTWH(
+        originX + (left - viewX) * cell,
+        originY + (top - viewY) * cellY,
+        (right - left + 1) * cell,
+        (bottom - top + 1) * cellY,
+      );
+      final paint = Paint()
+        ..color = focusRing
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5;
+      canvas.drawRect(rect, paint);
+    } else if (lassoPoints.length > 1) {
+      final path = Path();
+      final first = lassoPoints.first;
+      path.moveTo(originX + (first.$1 - viewX + 0.5) * cell,
+          originY + (first.$2 - viewY + 0.5) * cellY);
+      for (final pt in lassoPoints.skip(1)) {
+        path.lineTo(originX + (pt.$1 - viewX + 0.5) * cell,
+            originY + (pt.$2 - viewY + 0.5) * cellY);
+      }
+      if (lassoPoints.length > 2) path.close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = focusRing
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+
+    // 悬停光标格。
+    final hc = hoverCell;
+    if (hc != null && hc.$1 >= viewX && hc.$1 < viewX + viewW && hc.$2 >= viewY && hc.$2 < viewY + viewH) {
+      final rect = cellRect(hc.$1, hc.$2);
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = const Color(0xFFFFFFFF)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+    }
+
+    // 拖放部件幽灵预览。
+    final gc = ghostCell;
+    final gd = ghostData;
+    if (gc != null) {
+      final marker = cellRect(gc.$1, gc.$2);
+      canvas.drawRect(
+        marker,
+        Paint()
+          ..color = focusRing.withValues(alpha: 0.35)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+    if (gc != null && gd?.part != null) {
+      final part = gd!.part!;
+      final ax = (gc.$1 - part.w ~/ 2).clamp(0, 63);
+      final ay = (gc.$2 - part.h ~/ 2).clamp(0, 63);
+      final colored = recolorPart(part, ghostColor.toARGB32());
+      final ghostPaint = Paint()..isAntiAlias = false;
+      for (var y = 0; y < part.h; y++) {
+        for (var x = 0; x < part.w; x++) {
+          final o = (y * part.w + x) * 4;
+          if (colored[o + 3] == 0) continue;
+          ghostPaint.color = Color.fromARGB(
+            150,
+            colored[o],
+            colored[o + 1],
+            colored[o + 2],
+          );
+          final gx = ax + x, gy = ay + y;
+          if (gx >= 64 || gy >= bufferHeight) continue;
+          canvas.drawRect(
+            Rect.fromLTWH(
+              originX + (gx - viewX) * cell,
+              originY + (gy - viewY) * cellY,
+              cell,
+              cellY,
+            ),
+            ghostPaint,
+          );
+        }
+      }
+    }
+
     // 聚焦框。
     if (r != null) {
       final f = Paint()
@@ -1815,6 +3718,8 @@ class _SkinCanvasPainter extends CustomPainter {
         f,
       );
     }
+
+    canvas.restore();
   }
 
   /// 直线预览：用和 Bresenham 一致的走法画方块。
@@ -1859,10 +3764,25 @@ class _SkinCanvasPainter extends CustomPainter {
   bool shouldRepaint(covariant _SkinCanvasPainter old) =>
       old.pixels != pixels ||
       old.region != region ||
+      old.zoom != zoom ||
+      old.pan != pan ||
       old.shapeStart != shapeStart ||
       old.shapeEnd != shapeEnd ||
       old.shapeTool != shapeTool ||
-      old.mirrorAxisX != mirrorAxisX;
+      old.mirrorAxisX != mirrorAxisX ||
+      old.selectionMask != selectionMask ||
+      old.previewMask != previewMask ||
+      old.previewColor != previewColor ||
+      old.selStart != selStart ||
+      old.selEnd != selEnd ||
+      old.lassoPoints != lassoPoints ||
+      old.hoverCell != hoverCell ||
+      old.layerView != layerView ||
+      old.showSeams != showSeams ||
+      old.showOuterOnlySkin != showOuterOnlySkin ||
+      old.ghostCell != ghostCell ||
+      old.ghostData != ghostData ||
+      old.ghostColor != ghostColor;
 }
 
 /// 部件缩略图：按模板 + 当前画笔色直接画像素格，不编码 PNG。

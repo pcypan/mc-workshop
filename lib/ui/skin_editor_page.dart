@@ -14,6 +14,7 @@
 /// 导出后由调用方复用皮肤生成器的「保存并启用」链路（写库 + setCurrent）。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -24,7 +25,10 @@ import '../launcher/pixel_skin_painter.dart' show kOuterBlocks;
 import '../launcher/skin_service.dart' show SkinLibrary, SkinEntry, SkinModel;
 import 'color_picker_dialog.dart';
 import 'draggable_app_bar.dart';
-import 'manual_skin_painter_page.dart' show PaintRegion, kBaseRegions;
+import 'manual_skin_painter_page.dart'
+    show PaintRegion, kBaseRegions, ManualSkinPainterPage, ManualPaintResult;
+import 'skin_draft_store.dart';
+import 'skin_history_strip.dart';
 import 'skin_edit_layers.dart';
 import 'skin_edit_preview.dart';
 import 'theme.dart';
@@ -119,10 +123,32 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
 
   final List<Uint8List> _undo = [];
   final List<Uint8List> _redo = [];
+  // 与撤销栈同步的披风快照：只有「披风联动换色」改动披风时才有值。
+  final List<Uint8List?> _undoCape = [];
+  final List<Uint8List?> _redoCape = [];
   static const int _undoLimit = 40;
+
+  /// 皮肤层换色时把同色系替换同步应用到披风。
+  bool _linkCapeRecolor = false;
 
   bool _busy = false;
   String _status = '';
+
+  // ===== 草稿自动保存 / 未保存提醒 =====
+  SkinDraft? _draft;
+  Timer? _draftTimer;
+  bool _dirty = false;
+  String _draftStatus = '';
+
+  // ===== 换色预览 / 原图对比 =====
+  /// 当前源色/容差/部位下会被换色命中的掩码，用于画布高亮与格数提示。
+  Uint8List? _recolorMask;
+  int _recolorCount = 0;
+
+  /// 载入时的原始像素，供「对比原图」查看（不随编辑变化）。
+  Uint8List? _origSkinPixels;
+  Uint8List? _origCapePixels;
+  bool _showOriginal = false;
 
   // ===== 实时预览 =====
   Uint8List? _previewPng;
@@ -141,6 +167,90 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     }
     if (widget.initialCapePng != null) {
       _decodeInto(widget.initialCapePng!, layer: SkinEditLayer.cape);
+    }
+    if (widget.initialPng == null) {
+      SkinDraftStore.load(slot: 'editor').then((d) {
+        if (mounted && d != null) setState(() => _draft = d);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _draftTimer?.cancel();
+    super.dispose();
+  }
+
+  void _scheduleDraftSave() {
+    _dirty = true;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 500), () async {
+      final s = await _exportLayer(SkinEditLayer.skin);
+      if (s == null) return;
+      final c = _capePixels == null ? null : await _exportLayer(SkinEditLayer.cape);
+      final ok = await SkinDraftStore.save(
+          skinPng: s, capePng: c, slot: 'editor');
+      if (mounted && ok) setState(() => _draftStatus = '草稿已自动保存');
+    });
+  }
+
+  Future<void> _restoreDraft() async {
+    final d = _draft;
+    if (d == null) return;
+    final skin = await decodeLayerPng(d.skinPng, SkinEditLayer.skin);
+    if (skin == null || !mounted) return;
+    final cape = d.capePng == null
+        ? null
+        : await decodeLayerPng(d.capePng!, SkinEditLayer.cape);
+    if (!mounted) return;
+    setState(() {
+      _skinPixels = skin;
+      _capePixels = cape;
+      _layer = SkinEditLayer.skin;
+      _undo.clear();
+      _redo.clear();
+      _undoCape.clear();
+      _redoCape.clear();
+      _draft = null;
+      _dirty = true;
+      _sourceColor = null;
+      _focus = null;
+      _showOriginal = false;
+      _dominants = extractDominantColors(skin);
+      _recomputeMaskInSetState();
+      _status = '已恢复上次换色草稿（尚未应用回生成器）';
+    });
+    _refreshPreview();
+  }
+
+  Future<void> _handleBack(bool didPop, Object? result) async {
+    if (didPop) return;
+    if (!_dirty) {
+      if (mounted) Navigator.of(context).pop();
+      return;
+    }
+    final leave = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('还有未应用的修改'),
+        content: const Text('直接离开会丢失当前换色结果；草稿已自动暂存，下次打开空白编辑器可恢复。'),
+        actions: [
+          TextButton(
+            key: const Key('skin_edit_leave_cancel'),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('继续编辑'),
+          ),
+          TextButton(
+            key: const Key('skin_edit_leave_confirm'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('放弃修改并离开'),
+          ),
+        ],
+      ),
+    );
+    if (leave == true && mounted) {
+      setState(() => _dirty = false);
+      Navigator.of(context).pop();
     }
   }
 
@@ -164,15 +274,19 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
       setState(() {
         if (layer == SkinEditLayer.cape) {
           _capePixels = out;
+          _origCapePixels = Uint8List.fromList(out);
         } else {
           _skinPixels = out;
+          _origSkinPixels = Uint8List.fromList(out);
         }
         _undo.clear();
         _redo.clear();
         _focus = null;
         _sourceColor = null;
         _layer = layer;
+        _showOriginal = false;
         _dominants = extractDominantColors(out);
+        _recomputeMaskInSetState();
         if (currentOnly) {
           _status = '已载入当前皮肤，可点画布取色后换色';
         }
@@ -209,8 +323,12 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     } else if (mounted) {
       setState(() {
         _capePixels = null;
+        _origCapePixels = null;
         _capePreviewPng = null;
         _layer = SkinEditLayer.skin;
+        _sourceColor = null;
+        _showOriginal = false;
+        _recomputeMaskInSetState();
       });
     }
     if (mounted) {
@@ -258,38 +376,65 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
       _sourceColor = null;
       _undo.clear();
       _redo.clear();
+      _showOriginal = false;
       final p = _pixels;
       if (p != null) _dominants = extractDominantColors(p);
+      _recomputeMaskInSetState();
       _status = '当前编辑：${to.label}';
     });
   }
 
   // ===== 撤销 / 重做 =====
-  void _pushUndo() {
+  void _pushUndo({bool includeCape = false}) {
     final p = _pixels;
     if (p == null) return;
     _undo.add(Uint8List.fromList(p));
-    if (_undo.length > _undoLimit) _undo.removeAt(0);
+    _undoCape.add(includeCape && _capePixels != null
+        ? Uint8List.fromList(_capePixels!)
+        : null);
+    if (_undo.length > _undoLimit) {
+      _undo.removeAt(0);
+      if (_undoCape.isNotEmpty) _undoCape.removeAt(0);
+    }
     _redo.clear();
+    _redoCape.clear();
   }
 
   void _undoStep() {
     if (_undo.isEmpty || _pixels == null) return;
     setState(() {
+      _showOriginal = false;
       _redo.add(Uint8List.fromList(_pixels!));
+      final undoCape = _undoCape.isEmpty ? null : _undoCape.removeLast();
+      _redoCape.add(undoCape != null && _capePixels != null
+          ? Uint8List.fromList(_capePixels!)
+          : null);
       _setActivePixels(Uint8List.fromList(_undo.removeLast()));
+      if (undoCape != null) _capePixels = Uint8List.fromList(undoCape);
       _dominants = extractDominantColors(_pixels!);
+      _recomputeMaskInSetState();
     });
+    _dirty = true;
+    _scheduleDraftSave();
     _refreshPreview();
   }
 
   void _redoStep() {
     if (_redo.isEmpty || _pixels == null) return;
     setState(() {
+      _showOriginal = false;
       _undo.add(Uint8List.fromList(_pixels!));
+      final redoCape = _redoCape.isEmpty ? null : _redoCape.removeLast();
+      _undoCape.add(redoCape != null && _capePixels != null
+          ? Uint8List.fromList(_capePixels!)
+          : null);
       _setActivePixels(Uint8List.fromList(_redo.removeLast()));
+      if (redoCape != null) _capePixels = Uint8List.fromList(redoCape);
       _dominants = extractDominantColors(_pixels!);
+      _recomputeMaskInSetState();
     });
+    _dirty = true;
+    _scheduleDraftSave();
     _refreshPreview();
   }
 
@@ -302,15 +447,41 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
   void _pickSource(int gx, int gy) {
     final p = _pixels;
     if (p == null) return;
+    if (_showOriginal) {
+      widget.onWarn?.call('当前显示原图（对比模式），关闭对比后再取色。');
+      return;
+    }
     final i = (gy * 64 + gx) * 4;
     if (p[i + 3] == 0) {
       widget.onWarn?.call('这个格是透明的，取不到颜色。');
       return;
     }
     setState(() {
+      _showOriginal = false;
       _sourceColor = Color.fromARGB(255, p[i], p[i + 1], p[i + 2]);
+      _recomputeMaskInSetState();
       _status = '已取源色，选目标颜色后点「应用换色」';
     });
+  }
+
+  /// 在 setState 内重算换色预览掩码。
+  void _recomputeMaskInSetState() {
+    final p = _pixels;
+    final src = _sourceColor;
+    if (p == null || src == null || _showOriginal) {
+      _recolorMask = null;
+      _recolorCount = 0;
+      return;
+    }
+    final m = recolorMatchMask(
+      p,
+      source: src,
+      hueTolerance: _hueTolerance,
+      saturationTolerance: _saturationTolerance,
+      bounds: _limitToRegion ? _bounds : null,
+    );
+    _recolorMask = m;
+    _recolorCount = countMask(m);
   }
 
   void _applyRecolor() {
@@ -320,7 +491,10 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
       widget.onWarn?.call('请先在画布上点一下要改的颜色（取源色）。');
       return;
     }
-    _pushUndo();
+    final linkCape = _linkCapeRecolor &&
+        _layer == SkinEditLayer.skin &&
+        _capePixels != null;
+    _pushUndo(includeCape: linkCape);
     final changed = recolorFamily(
       p,
       source: src,
@@ -329,13 +503,139 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
       saturationTolerance: _saturationTolerance,
       bounds: _limitToRegion ? _bounds : null,
     );
+    var capeChanged = 0;
+    if (linkCape) {
+      capeChanged = recolorFamily(
+        _capePixels!,
+        source: src,
+        target: _targetColor,
+        hueTolerance: _hueTolerance,
+        saturationTolerance: _saturationTolerance,
+      );
+    }
     setState(() {
       _dominants = extractDominantColors(p);
+      _recomputeMaskInSetState();
       _status = changed == 0
           ? '没有匹配的像素：试试放宽色相容差，或关掉「只换当前部位」'
           : '已换色 $changed 格（${_layer.label}'
-              '${_limitToRegion && _focus != null ? ' · ${_focus!.name}' : ''}）';
+              '${_limitToRegion && _focus != null ? ' · ${_focus!.name}' : ''}）'
+              '${linkCape ? ' · 披风联动换色 $capeChanged 格' : ''}';
     });
+    _dirty = true;
+    _scheduleDraftSave();
+    _refreshPreview();
+  }
+
+  /// 精确替换：只换与源色完全相同的格，不走色系容差。
+  void _applyExactReplace() {
+    final p = _pixels;
+    final src = _sourceColor;
+    if (p == null || src == null) {
+      widget.onWarn?.call('请先取源色。');
+      return;
+    }
+    final linkCape = _linkCapeRecolor &&
+        _layer == SkinEditLayer.skin &&
+        _capePixels != null;
+    _pushUndo(includeCape: linkCape);
+    final changed = replaceColor(
+      p,
+      from: src,
+      to: _targetColor,
+      bounds: _limitToRegion ? _bounds : null,
+    );
+    final capeChanged = linkCape
+        ? replaceColor(_capePixels!, from: src, to: _targetColor)
+        : 0;
+    setState(() {
+      _dominants = extractDominantColors(p);
+      _recomputeMaskInSetState();
+      _status = changed == 0 && capeChanged == 0
+          ? '没有与源色完全相同的像素'
+          : '已精确替换 $changed 格'
+              '${linkCape ? ' · 披风 $capeChanged 格' : ''}';
+    });
+    _dirty = true;
+    _scheduleDraftSave();
+    _refreshPreview();
+  }
+
+  void _toggleCompare() {
+    if (_layer == SkinEditLayer.skin && _origSkinPixels == null) return;
+    if (_layer == SkinEditLayer.cape && _origCapePixels == null) return;
+    setState(() {
+      _showOriginal = !_showOriginal;
+      _recomputeMaskInSetState();
+      _status = _showOriginal ? '正在显示原图（对比模式，只读）' : '已回到当前编辑结果';
+    });
+  }
+
+  /// 历史快照：撤销栈（旧→新）+ 当前态。
+  List<Uint8List> get _historySnapshots => [
+        ..._undo,
+        if (_pixels != null) Uint8List.fromList(_pixels!),
+      ];
+
+  /// 点历史缩略图回到那一步（末尾当前态无需操作）。
+  void _restoreHistory(int i) {
+    if (i >= _undo.length || _pixels == null) return;
+    setState(() {
+      _showOriginal = false;
+      _redo.add(Uint8List.fromList(_pixels!));
+      _redoCape.add(null);
+      final target = Uint8List.fromList(_undo[i]);
+      _undo.removeRange(i, _undo.length);
+      if (_undoCape.length > i) _undoCape.removeRange(i, _undoCape.length);
+      _setActivePixels(target);
+      _dominants = extractDominantColors(_pixels!);
+      _recomputeMaskInSetState();
+      _status = '已回到历史第 ${i + 1} 步';
+    });
+    _dirty = true;
+    _scheduleDraftSave();
+    _refreshPreview();
+  }
+
+  /// 去手动绘制页微调，返回后把结果载回本页（保留继续换色/导出的能力）。
+  Future<void> _openManualPolish() async {
+    if (_busy || _skinPixels == null) return;
+    final sPng = await _exportLayer(SkinEditLayer.skin);
+    if (sPng == null || !mounted) return;
+    final cPng = _capePixels == null ? null : await _exportLayer(SkinEditLayer.cape);
+    if (!mounted) return;
+    final result = await Navigator.of(context).push<ManualPaintResult>(
+      MaterialPageRoute<ManualPaintResult>(
+        fullscreenDialog: true,
+        builder: (_) => ManualSkinPainterPage(
+          initialPng: sPng,
+          initialCapePng: cPng,
+          initialModel: _model,
+          title: '手绘微调',
+          onWarn: widget.onWarn,
+        ),
+      ),
+    );
+    if (result == null || !mounted) return;
+    final skin = await decodeLayerPng(result.png, SkinEditLayer.skin);
+    final cape = result.capePng == null
+        ? null
+        : await decodeLayerPng(result.capePng!, SkinEditLayer.cape);
+    if (!mounted) return;
+    _pushUndo();
+    setState(() {
+      if (skin != null) _skinPixels = skin;
+      _capePixels = cape;
+      _showOriginal = false;
+      if (_layer == SkinEditLayer.cape && _capePixels == null) {
+        _layer = SkinEditLayer.skin;
+      }
+      _dominants = extractDominantColors(_pixels!);
+      _recomputeMaskInSetState();
+      _status = '已应用手绘微调${cape != null ? '（含披风）' : ''}';
+    });
+    _dirty = true;
+    _scheduleDraftSave();
     _refreshPreview();
   }
 
@@ -362,6 +662,9 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
 
   Future<void> _useIt() async {
     if (_busy) return;
+    _dirty = false;
+    _draftTimer?.cancel();
+    unawaited(SkinDraftStore.clear(slot: 'editor'));
     final png = await _exportLayer(SkinEditLayer.skin);
     if (png == null || !mounted) return;
     final capePng = _capePixels == null
@@ -388,11 +691,27 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
       },
       child: Focus(
         autofocus: true,
-        child: Scaffold(
+        child: PopScope(
+          canPop: !_dirty,
+          onPopInvokedWithResult: _handleBack,
+          child: Scaffold(
           backgroundColor: c.page,
           appBar: DraggableAppBar(
             title: const Text('皮肤编辑 · 换色'),
             actions: [
+              IconButton(
+                key: const Key('skin_edit_compare'),
+                tooltip: _showOriginal ? '返回当前编辑结果' : '对比原图（只读）',
+                onPressed: (_layer == SkinEditLayer.skin
+                            ? _origSkinPixels
+                            : _origCapePixels) ==
+                        null
+                    ? null
+                    : _toggleCompare,
+                icon: Icon(_showOriginal
+                    ? Icons.visibility
+                    : Icons.compare),
+              ),
               IconButton(
                 key: const Key('skin_edit_undo'),
                 tooltip: '撤销（Ctrl+Z）',
@@ -443,6 +762,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
             },
           ),
         ),
+        ),
       ),
     );
   }
@@ -472,9 +792,27 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
           style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
         ),
         const SizedBox(height: 16),
-        _sectionLabel(c, Icons.colorize, '画布 · 点一下取要改的颜色'),
+        _sectionLabel(c, Icons.colorize,
+            _showOriginal ? '画布 · 原图对比（只读）' : '画布 · 点一下取要改的颜色'),
         const SizedBox(height: 10),
         Center(child: _buildCanvas(c, side)),
+        if (_undo.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          SkinHistoryStrip(
+            snapshots: _historySnapshots,
+            onSelect: _restoreHistory,
+            bufferHeight: _layer.bufferRows,
+          ),
+        ],
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          key: const Key('skin_edit_to_manual'),
+          onPressed: _skinPixels == null || _busy ? null : _openManualPolish,
+          icon: const Icon(Icons.draw_outlined, size: 18),
+          label: const Text('去手绘微调（逐格画笔 / 选区）'),
+          style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 40)),
+        ),
         if (_layer == SkinEditLayer.skin) ...[
           const SizedBox(height: 12),
           _buildRegionJumper(c),
@@ -533,6 +871,9 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     final viewW = region?.w ?? 64;
     final viewH = region?.h ?? _layer.bufferRows;
     final cell = side / (viewW > viewH ? viewW : viewH);
+    final shownPixels = _showOriginal
+        ? (_layer == SkinEditLayer.cape ? _origCapePixels : _origSkinPixels)
+        : _pixels;
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: c.line),
@@ -548,12 +889,14 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
         },
         child: CustomPaint(
           painter: _EditorCanvasPainter(
-            pixels: _pixels,
+            pixels: shownPixels,
             region: region,
             bufferHeight: _layer.bufferRows,
             gridLine: c.line.withValues(alpha: 0.35),
             focusRing: c.diamond,
             sourceColor: _sourceColor,
+            previewMask: _showOriginal ? null : _recolorMask,
+            previewColor: _targetColor,
           ),
         ),
       ),
@@ -591,7 +934,10 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
             if (_focus != null)
               TextButton.icon(
                 key: const Key('skin_edit_focus_clear'),
-                onPressed: () => setState(() => _focus = null),
+                onPressed: () => setState(() {
+                  _focus = null;
+                  _recomputeMaskInSetState();
+                }),
                 icon: const Icon(Icons.fullscreen_exit, size: 15),
                 label: const Text('全图', style: TextStyle(fontSize: 12)),
               ),
@@ -607,7 +953,10 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
                 message: r.outer ? kOuterLayerHint : '内层：角色本体。',
                 child: InkWell(
                   key: Key('skin_edit_region_${r.name}'),
-                  onTap: () => setState(() => _focus = r),
+                  onTap: () => setState(() {
+                    _focus = r;
+                    _recomputeMaskInSetState();
+                  }),
                   borderRadius: BorderRadius.circular(6),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -647,6 +996,37 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
   Widget _buildTools(McColors c) => Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (_draft != null && !_dirty)
+            Container(
+              key: const Key('skin_edit_draft_banner'),
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: c.card2,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: c.diamond.withValues(alpha: 0.6)),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.restore, size: 16, color: c.diamond),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text('发现上次自动保存的换色草稿',
+                        style: TextStyle(fontSize: 12, color: c.text)),
+                  ),
+                  TextButton(
+                    key: const Key('skin_edit_restore_draft'),
+                    onPressed: _restoreDraft,
+                    child: const Text('恢复草稿'),
+                  ),
+                  TextButton(
+                    key: const Key('skin_edit_dismiss_draft'),
+                    onPressed: () => setState(() => _draft = null),
+                    child: const Text('忽略'),
+                  ),
+                ],
+              ),
+            ),
           _sectionLabel(c, Icons.folder_open, '1 · 载入皮肤'),
           const SizedBox(height: 10),
           Container(
@@ -715,7 +1095,12 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
                   initialColor: _targetColor,
                   title: '换成的目标颜色',
                 );
-                if (picked != null) setState(() => _targetColor = picked);
+                if (picked != null) {
+                  setState(() {
+                    _targetColor = picked;
+                    _recomputeMaskInSetState();
+                  });
+                }
               }),
             ],
           ),
@@ -731,7 +1116,11 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
                 for (final d in _dominants.take(8))
                   InkWell(
                     key: Key('skin_edit_dom_${d.color.toARGB32()}'),
-                    onTap: () => setState(() => _sourceColor = d.color),
+                    onTap: () => setState(() {
+                      _showOriginal = false;
+                      _sourceColor = d.color;
+                      _recomputeMaskInSetState();
+                    }),
                     borderRadius: BorderRadius.circular(5),
                     child: Container(
                       width: 30,
@@ -753,11 +1142,58 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
               ],
             ),
           ],
+          const SizedBox(height: 12),
+          Text('目标色自动色阶（点一下切换目标色）：',
+              style: TextStyle(fontSize: 11.5, color: c.muted)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (var i = 0; i < toneRampColors(_targetColor).length; i++)
+                Tooltip(
+                  message: '色阶 ${i + 1}/${toneRampColors(_targetColor).length}',
+                  child: InkWell(
+                    key: Key('skin_edit_ramp_$i'),
+                    onTap: () => setState(() {
+                      _targetColor = toneRampColors(_targetColor)[i];
+                      _recomputeMaskInSetState();
+                    }),
+                    borderRadius: BorderRadius.circular(5),
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: toneRampColors(_targetColor)[i],
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(
+                          color: toneRampColors(_targetColor)[i]
+                                      .toARGB32() ==
+                                  _targetColor.toARGB32()
+                              ? c.diamond
+                              : c.line,
+                          width: toneRampColors(_targetColor)[i]
+                                      .toARGB32() ==
+                                  _targetColor.toARGB32()
+                              ? 2
+                              : 1,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           const SizedBox(height: 14),
-          _slider(c, '色相容差', _hueTolerance, 5, 60,
-              (v) => setState(() => _hueTolerance = v)),
+          _slider(c, '色相容差', _hueTolerance, 5, 60, (v) => setState(() {
+                _hueTolerance = v;
+                _recomputeMaskInSetState();
+              })),
           _slider(c, '饱和容差', _saturationTolerance, 0.05, 0.5,
-              (v) => setState(() => _saturationTolerance = v)),
+              (v) => setState(() {
+                    _saturationTolerance = v;
+                    _recomputeMaskInSetState();
+                  })),
           FilterChip(
             key: const Key('skin_edit_limit_region'),
             avatar: const Icon(Icons.center_focus_strong, size: 14),
@@ -765,9 +1201,32 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
                 style: TextStyle(fontSize: 12)),
             selected: _limitToRegion && _layer == SkinEditLayer.skin,
             visualDensity: VisualDensity.compact,
-            onSelected: (v) => setState(() => _limitToRegion = v),
+            onSelected: (v) => setState(() {
+              _limitToRegion = v;
+              _recomputeMaskInSetState();
+            }),
           ),
-          const SizedBox(height: 12),
+          if (_capePixels != null && _layer == SkinEditLayer.skin)
+            FilterChip(
+              key: const Key('skin_edit_link_cape'),
+              avatar: const Icon(Icons.flag_outlined, size: 14),
+              label: const Text('披风同色系联动换色', style: TextStyle(fontSize: 12)),
+              selected: _linkCapeRecolor,
+              visualDensity: VisualDensity.compact,
+              onSelected: (v) => setState(() => _linkCapeRecolor = v),
+            ),
+          const SizedBox(height: 8),
+          Text(
+            _sourceColor == null
+                ? '先在画布上点取源色，这里会预览将被替换的格数。'
+                : '预览：将替换 $_recolorCount 格（画布高亮处）',
+            key: const Key('skin_edit_preview_count'),
+            style: TextStyle(
+                fontSize: 12,
+                color: _recolorCount > 0 ? c.grass : c.muted,
+                height: 1.5),
+          ),
+          const SizedBox(height: 8),
           FilledButton.icon(
             key: const Key('skin_edit_apply'),
             onPressed: _pixels == null || _sourceColor == null || _busy
@@ -778,11 +1237,28 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
             style: FilledButton.styleFrom(
                 minimumSize: const Size(double.infinity, 44)),
           ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const Key('skin_edit_replace_exact'),
+            onPressed: _pixels == null || _sourceColor == null || _busy
+                ? null
+                : _applyExactReplace,
+            icon: const Icon(Icons.format_color_reset_outlined, size: 18),
+            label: const Text('精确替换同色（不走容差）'),
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 40)),
+          ),
           if (_status.isNotEmpty) ...[
             const SizedBox(height: 10),
             Text(_status,
                 style: TextStyle(fontSize: 12, color: c.grass, height: 1.5)),
           ],
+          if (_draftStatus.isNotEmpty && _dirty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(_draftStatus,
+                  style: TextStyle(fontSize: 11, color: c.muted)),
+            ),
           const SizedBox(height: 18),
           _sectionLabel(c, Icons.info_outline, '说明'),
           const SizedBox(height: 8),
@@ -948,6 +1424,8 @@ class _EditorCanvasPainter extends CustomPainter {
     required this.focusRing,
     this.bufferHeight = 64,
     this.sourceColor,
+    this.previewMask,
+    this.previewColor,
   });
 
   final Uint8List? pixels;
@@ -956,6 +1434,10 @@ class _EditorCanvasPainter extends CustomPainter {
   final Color focusRing;
   final int bufferHeight;
   final Color? sourceColor;
+
+  /// 换色预览掩码（64×64，1=将替换）。
+  final Uint8List? previewMask;
+  final Color? previewColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -995,6 +1477,48 @@ class _EditorCanvasPainter extends CustomPainter {
       }
     }
 
+    // 换色预览高亮：半透明盖目标色，并在掩码边界描白边。
+    final pm = previewMask;
+    final pc = previewColor;
+    if (pm != null && pc != null) {
+      final fill = Paint()
+        ..color = pc.withValues(alpha: 0.55)
+        ..isAntiAlias = false;
+      final edge = Paint()
+        ..color = const Color(0xFFFFFFFF).withValues(alpha: 0.9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0
+        ..isAntiAlias = false;
+      for (var y = 0; y < viewH; y++) {
+        for (var x = 0; x < viewW; x++) {
+          final gx = viewX + x, gy = viewY + y;
+          if (gx >= 64 || gy >= bufferHeight) continue;
+          if (pm[gy * 64 + gx] == 0) continue;
+          final rect =
+              Rect.fromLTWH(x * cell, y * cellY, cell, cellY);
+          canvas.drawRect(rect, fill);
+          bool inMask(int ax, int ay) =>
+              ax >= 0 &&
+              ay >= 0 &&
+              ax < 64 &&
+              ay < bufferHeight &&
+              pm[ay * 64 + ax] != 0;
+          if (!inMask(gx, gy - 1)) {
+            canvas.drawLine(rect.topLeft, rect.topRight, edge);
+          }
+          if (!inMask(gx, gy + 1)) {
+            canvas.drawLine(rect.bottomLeft, rect.bottomRight, edge);
+          }
+          if (!inMask(gx - 1, gy)) {
+            canvas.drawLine(rect.topLeft, rect.bottomLeft, edge);
+          }
+          if (!inMask(gx + 1, gy)) {
+            canvas.drawLine(rect.topRight, rect.bottomRight, edge);
+          }
+        }
+      }
+    }
+
     if (cell >= 5) {
       final g = Paint()
         ..color = gridLine
@@ -1021,5 +1545,7 @@ class _EditorCanvasPainter extends CustomPainter {
       old.pixels != pixels ||
       old.region != region ||
       old.bufferHeight != bufferHeight ||
-      old.sourceColor != sourceColor;
+      old.sourceColor != sourceColor ||
+      old.previewMask != previewMask ||
+      old.previewColor != previewColor;
 }

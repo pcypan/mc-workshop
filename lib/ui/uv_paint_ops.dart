@@ -85,6 +85,7 @@ void floodFill(
   int gy,
   ui.Color color, {
   required UvRect bounds,
+  int tolerance = 0,
 }) {
   if (!bounds.contains(gx, gy)) return;
   if (gx < 0 || gy < 0 || gx >= kCanvasSize || gy >= kCanvasSize) return;
@@ -106,10 +107,17 @@ void floodFill(
 
   bool same(int x, int y) {
     final i = (y * kCanvasSize + x) * 4;
-    return pixels[i] == target.$1 &&
-        pixels[i + 1] == target.$2 &&
-        pixels[i + 2] == target.$3 &&
-        pixels[i + 3] == target.$4;
+    if (tolerance <= 0) {
+      return pixels[i] == target.$1 &&
+          pixels[i + 1] == target.$2 &&
+          pixels[i + 2] == target.$3 &&
+          pixels[i + 3] == target.$4;
+    }
+    // 容差模式：只比较颜色通道差，且要求透明/不透明状态一致。
+    if ((pixels[i + 3] == 0) != (target.$4 == 0)) return false;
+    return (pixels[i] - target.$1).abs() <= tolerance &&
+        (pixels[i + 1] - target.$2).abs() <= tolerance &&
+        (pixels[i + 2] - target.$3).abs() <= tolerance;
   }
 
   final stack = <(int, int)>[(gx, gy)];
@@ -382,4 +390,384 @@ List<({ui.Color color, int count})> extractDominantColors(
     for (final e in list.take(limit))
       (color: ui.Color.fromARGB(255, e.r, e.g, e.b), count: e.count)
   ];
+}
+
+// ===== 换色预览 / 精确替换 / 色阶 / 选区工具 =====
+
+/// 换色命中判定（供 [recolorFamily] 与预览掩码共用，避免两处规则分叉）。
+class _RecolorMatcher {
+  _RecolorMatcher(ui.Color source, double hueTolerance, double saturationTolerance)
+      : src = HSLColor.fromColor(source),
+        hueTol = hueTolerance,
+        satTol = saturationTolerance,
+        srcNeutral = _isNeutral(HSLColor.fromColor(source));
+
+  final HSLColor src;
+  final double hueTol;
+  final double satTol;
+  final bool srcNeutral;
+
+  bool matches(HSLColor px) {
+    if (srcNeutral) {
+      return _isNeutral(px) && (px.lightness - src.lightness).abs() <= 0.30;
+    }
+    return !_isNeutral(px) &&
+        _hueGap(px.hue, src.hue) <= hueTol &&
+        (px.saturation - src.saturation).abs() <= satTol;
+  }
+}
+
+/// 计算 [recolorFamily] 会命中的像素掩码（1=命中），不修改像素。
+///
+/// 供换色面板实时预览「将替换 N 格」并高亮覆盖位置。
+Uint8List recolorMatchMask(
+  Uint8List pixels, {
+  required ui.Color source,
+  double hueTolerance = 20,
+  double saturationTolerance = 0.20,
+  UvRect? bounds,
+}) {
+  final mask = Uint8List(kCanvasSize * kCanvasSize);
+  final m = _RecolorMatcher(source, hueTolerance, saturationTolerance);
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (bounds != null && !bounds.contains(x, y)) continue;
+      final i = (y * kCanvasSize + x) * 4;
+      final a = pixels[i + 3];
+      if (a == 0) continue;
+      final px = HSLColor.fromColor(
+          ui.Color.fromARGB(a, pixels[i], pixels[i + 1], pixels[i + 2]));
+      if (m.matches(px)) mask[y * kCanvasSize + x] = 1;
+    }
+  }
+  return mask;
+}
+
+/// 全局精确替换：把与 [from] 每通道差都不超过 [tolerance] 的不透明像素
+/// 直接改成 [to]（不走色系、不保留明暗）。返回改写格数。
+int replaceColor(
+  Uint8List pixels, {
+  required ui.Color from,
+  required ui.Color to,
+  int tolerance = 0,
+  UvRect? bounds,
+}) {
+  final fr = (from.r * 255).round();
+  final fg = (from.g * 255).round();
+  final fb = (from.b * 255).round();
+  final tr = (to.r * 255).round();
+  final tg = (to.g * 255).round();
+  final tb = (to.b * 255).round();
+  var changed = 0;
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (bounds != null && !bounds.contains(x, y)) continue;
+      final i = (y * kCanvasSize + x) * 4;
+      if (pixels[i + 3] == 0) continue;
+      if ((pixels[i] - fr).abs() <= tolerance &&
+          (pixels[i + 1] - fg).abs() <= tolerance &&
+          (pixels[i + 2] - fb).abs() <= tolerance) {
+        pixels[i] = tr;
+        pixels[i + 1] = tg;
+        pixels[i + 2] = tb;
+        changed++;
+      }
+    }
+  }
+  return changed;
+}
+
+/// 从主色自动生成 [steps] 档色阶（暗→亮），供像素画明暗分层一键取色。
+List<ui.Color> toneRampColors(ui.Color base, {int steps = 5}) {
+  final n = steps < 2 ? 2 : (steps > 9 ? 9 : steps);
+  final hsl = HSLColor.fromColor(base);
+  final out = <ui.Color>[];
+  for (var i = 0; i < n; i++) {
+    final t = i / (n - 1); // 0 = 最暗，1 = 最亮
+    final offset = (t - 0.5) * 0.36;
+    final l = (hsl.lightness + offset).clamp(0.05, 0.95).toDouble();
+    final s = (hsl.saturation * (1.0 - (t - 0.5) * 0.18)).clamp(0.0, 1.0).toDouble();
+    out.add(HSLColor.fromAHSL(1, hsl.hue, s, l).toColor());
+  }
+  return out;
+}
+
+// ===== 选区 =====
+
+/// 选中掩码格数。
+int countMask(Uint8List mask) {
+  var n = 0;
+  for (final v in mask) {
+    if (v != 0) n++;
+  }
+  return n;
+}
+
+Uint8List _emptyMask() => Uint8List(kCanvasSize * kCanvasSize);
+
+/// 矩形选区掩码（自动裁到画布内）。
+Uint8List selectionMaskFromRect(UvRect r) {
+  final mask = _emptyMask();
+  final left = r.x.clamp(0, kCanvasSize - 1);
+  final top = r.y.clamp(0, kCanvasSize - 1);
+  final right = r.right.clamp(0, kCanvasSize - 1);
+  final bottom = r.bottom.clamp(0, kCanvasSize - 1);
+  for (var y = top; y <= bottom; y++) {
+    for (var x = left; x <= right; x++) {
+      mask[y * kCanvasSize + x] = 1;
+    }
+  }
+  return mask;
+}
+
+/// 套索多边形选区：顶点为格坐标，按中心点奇偶规则填充并补上边线格。
+Uint8List selectionMaskFromPolygon(List<(int, int)> vertices) {
+  final mask = _emptyMask();
+  if (vertices.length < 3) return mask;
+  // 边线：相邻顶点之间用 Bresenham 补格，避免细长选区漏线。
+  for (var i = 0; i < vertices.length; i++) {
+    final a = vertices[i];
+    final b = vertices[(i + 1) % vertices.length];
+    var x = a.$1, y = a.$2;
+    final dx = (b.$1 - x).abs();
+    final dy = -(b.$2 - y).abs();
+    final sx = x < b.$1 ? 1 : -1;
+    final sy = y < b.$2 ? 1 : -1;
+    var err = dx + dy;
+    var guard = 0;
+    while (guard++ < 4096) {
+      if (x >= 0 && y >= 0 && x < kCanvasSize && y < kCanvasSize) {
+        mask[y * kCanvasSize + x] = 1;
+      }
+      if (x == b.$1 && y == b.$2) break;
+      final e2 = 2 * err;
+      if (e2 >= dy) {
+        err += dy;
+        x += sx;
+      }
+      if (e2 <= dx) {
+        err += dx;
+        y += sy;
+      }
+    }
+  }
+  // 内部：按行扫描线与多边形求交。
+  final n = vertices.length;
+  for (var y = 0; y < kCanvasSize; y++) {
+    final cy = y + 0.5;
+    final xs = <double>[];
+    for (var i = 0; i < n; i++) {
+      final x1 = vertices[i].$1 + 0.5;
+      final y1 = vertices[i].$2 + 0.5;
+      final x2 = vertices[(i + 1) % n].$1 + 0.5;
+      final y2 = vertices[(i + 1) % n].$2 + 0.5;
+      if ((y1 <= cy && y2 > cy) || (y2 <= cy && y1 > cy)) {
+        final t = (cy - y1) / (y2 - y1);
+        xs.add(x1 + t * (x2 - x1));
+      }
+    }
+    xs.sort();
+    for (var k = 0; k + 1 < xs.length; k += 2) {
+      final xa = xs[k].floor();
+      final xb = xs[k + 1].ceil() - 1;
+      for (var x = xa; x <= xb; x++) {
+        if (x >= 0 && x < kCanvasSize) mask[y * kCanvasSize + x] = 1;
+      }
+    }
+  }
+  return mask;
+}
+
+/// 选区包围盒；空选区返回 null。
+UvRect? selectionBounds(Uint8List mask) {
+  var minX = kCanvasSize, minY = kCanvasSize, maxX = -1, maxY = -1;
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (mask[y * kCanvasSize + x] == 0) continue;
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
+    }
+  }
+  if (maxX < 0) return null;
+  return UvRect(minX, minY, maxX - minX + 1, maxY - minY + 1);
+}
+
+/// 用 [color] 填充选区（[color] 为 null 时擦除）。返回写入格数。
+int fillSelection(Uint8List pixels, Uint8List mask, ui.Color? color) {
+  var n = 0;
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (mask[y * kCanvasSize + x] == 0) continue;
+      writeCell(pixels, x, y, color);
+      n++;
+    }
+  }
+  return n;
+}
+
+/// 翻转选区（左右或上下），只动包围盒内的选中像素，未选中像素保持原位。
+void flipSelection(Uint8List pixels, Uint8List mask,
+    {bool horizontal = true}) {
+  final b = selectionBounds(mask);
+  if (b == null) return;
+  final screen = <int, ui.Color?>{};
+  for (var y = b.y; y <= b.bottom; y++) {
+    for (var x = b.x; x <= b.right; x++) {
+      if (mask[y * kCanvasSize + x] == 0) continue;
+      final c = readCell(pixels, x, y);
+      screen[y * kCanvasSize + x] = (c == null || c.a == 0) ? null : c;
+    }
+  }
+  // 先擦掉选中位置，再按镜像写入，未选中位置不动。
+  for (final key in screen.keys) {
+    final x = key % kCanvasSize, y = key ~/ kCanvasSize;
+    writeCell(pixels, x, y, null);
+  }
+  screen.forEach((key, c) {
+    final x = key % kCanvasSize, y = key ~/ kCanvasSize;
+    final tx = horizontal ? b.x + (b.right - x) : x;
+    final ty = horizontal ? y : b.y + (b.bottom - y);
+    writeCell(pixels, tx, ty, c);
+  });
+}
+
+/// 移动选区内容 [dx],[dy] 格，返回移动后的新掩码（越界部分丢弃）。
+Uint8List moveSelection(Uint8List pixels, Uint8List mask, int dx, int dy) {
+  if (dx == 0 && dy == 0) return mask;
+  final moved = <(int, int, int, ui.Color?)>[];
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (mask[y * kCanvasSize + x] == 0) continue;
+      final c = readCell(pixels, x, y);
+      moved.add((x, y, 0, (c == null || c.a == 0) ? null : c));
+    }
+  }
+  // 清空原选区位置。
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (mask[y * kCanvasSize + x] != 0) writeCell(pixels, x, y, null);
+    }
+  }
+  final next = _emptyMask();
+  for (final (x, y, _, c) in moved) {
+    final nx = x + dx, ny = y + dy;
+    if (nx < 0 || ny < 0 || nx >= kCanvasSize || ny >= kCanvasSize) continue;
+    writeCell(pixels, nx, ny, c);
+    next[ny * kCanvasSize + nx] = 1;
+  }
+  return next;
+}
+
+/// 选区内容按当前视图/包围盒水平镜像后复制一份（原选区保留）。返回合并后的掩码。
+Uint8List mirrorSelectionCopy(
+  Uint8List pixels,
+  Uint8List mask,
+  UvRect bounds,
+) {
+  final cells = <(int, int, ui.Color?)>[];
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (mask[y * kCanvasSize + x] == 0) continue;
+      if (!bounds.contains(x, y)) continue;
+      final c = readCell(pixels, x, y);
+      cells.add((x, y, (c == null || c.a == 0) ? null : c));
+    }
+  }
+  final out = Uint8List.fromList(mask);
+  for (final (x, y, c) in cells) {
+    if (c == null) continue;
+    final mx = mirrorX(x, bounds);
+    if (mx == null) continue;
+    writeCell(pixels, mx, y, c);
+    out[y * kCanvasSize + mx] = 1;
+  }
+  return out;
+}
+
+/// 把选区从 [source] 面复制到 [target] 面（例如右臂正面 → 左臂正面）。
+/// 目标面尺寸与源面相同时按相对坐标映射，默认水平镜像。返回目标格掩码。
+Uint8List copySelectionToRegion(
+  Uint8List pixels,
+  Uint8List mask, {
+  required UvRect source,
+  required UvRect target,
+  bool mirror = true,
+}) {
+  final out = _emptyMask();
+  if (source.w != target.w || source.h != target.h) return out;
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (mask[y * kCanvasSize + x] == 0) continue;
+      if (!source.contains(x, y)) continue;
+      final c = readCell(pixels, x, y);
+      if (c == null || c.a == 0) continue;
+      final relX = x - source.x;
+      final relY = y - source.y;
+      final tx = target.x + (mirror ? target.w - 1 - relX : relX);
+      final ty = target.y + relY;
+      if (tx < 0 || ty < 0 || tx >= kCanvasSize || ty >= kCanvasSize) continue;
+      writeCell(pixels, tx, ty, c);
+      out[ty * kCanvasSize + tx] = 1;
+    }
+  }
+  return out;
+}
+
+/// 清空选区像素（擦成透明）。返回擦除格数。
+int clearSelectionPixels(Uint8List pixels, Uint8List mask) {
+  var n = 0;
+  for (var y = 0; y < kCanvasSize; y++) {
+    for (var x = 0; x < kCanvasSize; x++) {
+      if (mask[y * kCanvasSize + x] == 0) continue;
+      writeCell(pixels, x, y, null);
+      n++;
+    }
+  }
+  return n;
+}
+
+/// 系统剪贴板（皮肤内部）：保存复制时的像素快照与选区掩码。
+class SelectionClipboard {
+  final Uint8List pixels;
+  final Uint8List mask;
+  final UvRect bounds;
+  const SelectionClipboard({
+    required this.pixels,
+    required this.mask,
+    required this.bounds,
+  });
+}
+
+SelectionClipboard? copySelection(Uint8List pixels, Uint8List mask) {
+  final b = selectionBounds(mask);
+  if (b == null) return null;
+  return SelectionClipboard(
+    pixels: Uint8List.fromList(pixels),
+    mask: Uint8List.fromList(mask),
+    bounds: b,
+  );
+}
+
+/// 把剪贴板粘到 (b.x+dx, b.y+dy)，返回粘贴区域掩码。
+Uint8List pasteSelection(
+  Uint8List pixels,
+  SelectionClipboard clip, {
+  int dx = 0,
+  int dy = 0,
+}) {
+  final out = _emptyMask();
+  for (var y = clip.bounds.y; y <= clip.bounds.bottom; y++) {
+    for (var x = clip.bounds.x; x <= clip.bounds.right; x++) {
+      if (clip.mask[y * kCanvasSize + x] == 0) continue;
+      final c = readCell(clip.pixels, x, y);
+      if (c == null || c.a == 0) continue;
+      final tx = x + dx, ty = y + dy;
+      if (tx < 0 || ty < 0 || tx >= kCanvasSize || ty >= kCanvasSize) continue;
+      writeCell(pixels, tx, ty, c);
+      out[ty * kCanvasSize + tx] = 1;
+    }
+  }
+  return out;
 }
