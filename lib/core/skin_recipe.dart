@@ -916,7 +916,7 @@ class SkinRecipe {
   /// 0 表示不做限制（历史行为，与旧版像素完全一致）。
   final int colorLimit;
 
-  /// 主体明暗配额系数（渲染期参数，不参与 JSON 序列化）。
+  /// 主体明暗配额系数（**参与** JSON 序列化，非默认值才写）。
   ///
   /// 1.0 = 原色；<1 整体压深；>1 整体提亮。**只在取色出口生效**，不改造型、
   /// 不改配色分区，所以图案/徽记/接缝全都不受影响。
@@ -924,9 +924,13 @@ class SkinRecipe {
   /// 为什么挂在 [color] 而不是改写 palette：实测大量配方把颜色**直接写成
   /// hex**（`body.base: "#C8CCD4"`）而不走 palette 键，只改 palette 会出现
   /// 「袖口压深了、躯干还是亮」的黑手套。挂在取色口才能保证所有部件同步。
+  ///
+  /// 早期它被当作「纯渲染期参数」不序列化，代价是配方存盘再读回来明暗配额
+  /// 消失：`normalizeRenderFields` 本身就是 `toJson → 改 json → fromJson`，
+  /// 于是「编辑器里看到的样子」与「导出的配方再渲一遍」不一致。现在写盘。
   final double toneK;
 
-  /// 高光件提亮比例（渲染期参数，不参与 JSON 序列化）。
+  /// 高光件提亮比例（**参与** JSON 序列化，非默认值才写）。
   ///
   /// 深色系角色无法靠「整体乘系数」提亮——底色本来就是 0.1 量级，乘上去
   /// 仍是暗的，硬提只会把整件衣服洗成灰。真人皮肤那 16% 的亮，靠的是
@@ -1004,6 +1008,8 @@ class SkinRecipe {
       shading: _parseShading(json['shading']),
       noise: _parseNoise(json['noise']),
       colorLimit: _parseColorLimit(json['colorLimit']),
+      toneK: _parseTone(json['toneK'], 1.0),
+      highlightBoost: _parseTone(json['highlightBoost'], 0.0),
     );
   }
 
@@ -1019,7 +1025,22 @@ class SkinRecipe {
         'shading': shading,
         'noise': noise,
         'colorLimit': colorLimit,
+        // 非默认才写：1.0 / 0.0 是绝大多数配方，写出来只会让配方库与
+        // 快照测试的 diff 变噪。
+        if (toneK != 1.0) 'toneK': toneK,
+        if (highlightBoost != 0.0) 'highlightBoost': highlightBoost,
       };
+}
+
+/// 解析渲染系数（[SkinRecipe.toneK] / `highlightBoost`）：缺失走默认，
+/// 非数或越界一律夹回安全区间。
+///
+/// 夹区间是为了防止手改配方或旧实验数据把整张皮肤乘成纯黑（K=0）或全白。
+/// 上限 3.0 对 8 位通道来说已经足够，再高只会溢出后又被截断。
+double _parseTone(Object? v, double fallback) {
+  final d = v is num ? v.toDouble() : double.tryParse('${v ?? ''}');
+  if (d == null || d.isNaN || d.isInfinite) return fallback;
+  return d.clamp(0.2, 3.0).toDouble();
 }
 
 /// 解析着色模式：只接受 ramp，其余（含缺失）一律走 flat 以兼容旧配方。
