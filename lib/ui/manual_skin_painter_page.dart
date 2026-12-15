@@ -35,6 +35,7 @@ import 'skin_draft_store.dart';
 import 'skin_edit_layers.dart';
 import 'skin_edit_preview.dart';
 import 'skin_history_strip.dart';
+import 'skin_layers.dart';
 import 'skin_paint_3d_view.dart';
 import 'skin_trace_math.dart';
 import 'skin_uv_faces.dart';
@@ -110,6 +111,18 @@ class _LastPlacement {
     required this.dropPlaced,
     required this.partMirror,
   });
+}
+
+/// 一步撤销快照：整栈图层深拷贝 + 活动层下标 + 披风缓冲拷贝。
+///
+/// 上限 8 层 × 16KB 一层，40 步最坏约 5MB —— 换来层增删 / 隐藏 / 锁定 /
+/// 合并都能被 Ctrl+Z 原样还原（技术方案 §五（一）「撤销可还原层状态」）。
+class _PaintSnapshot {
+  final List<SkinLayer> skinLayers;
+  final int activeSkinLayer;
+  final Uint8List? capePixels;
+
+  const _PaintSnapshot(this.skinLayers, this.activeSkinLayer, this.capePixels);
 }
 
 /// 对比贴入前后缓冲，生成一条 [PasteRecord]：只收真正变化的整像素。
@@ -278,13 +291,40 @@ class ManualSkinPainterPage extends StatefulWidget {
 }
 
 class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
-  /// 64×64×4 的 RGBA 像素——始终指向**当前活动图层**的缓冲。
-  /// 所有绘制函数直接改它；切层时把当前缓冲存回 [_skinPixels]/[_capePixels]
-  /// 再换上目标层，绘制代码因此无需关心图层。
-  late Uint8List _pixels;
+  // ===== 五期：绘制图层（仅皮肤层；披风仍是独立单层）=====
+  //
+  // 层序自下而上：下标 0 是最底层、末尾是最上层。默认只有 1 层，老流程无感。
+  late List<SkinLayer> _skinLayers;
+  int _activeSkinLayer = 0;
+  int _skinLayerSeq = 1;
+  bool _layersPanelOpen = false;
 
-  /// 两层各自的持久缓冲。皮肤永远存在；披风为 null 表示这张皮肤没有披风。
-  Uint8List? _skinPixels;
+  SkinLayer get _activeSkinLayerObj => _skinLayers[_activeSkinLayer];
+
+  /// 64×64×4 的 RGBA 像素——始终指向**当前活动图层**的缓冲：
+  /// 皮肤模式 = 活动绘制层的像素；披风模式 = [_capePixels]。
+  /// 所有绘制函数直接原地改它；切层只换索引，绘制代码因此无需关心图层。
+  Uint8List get _pixels => _layer == SkinEditLayer.cape
+      ? _capePixels!
+      : _skinLayers[_activeSkinLayer].pixels;
+
+  /// 皮肤可见层合成图（预览 / 3D / 草稿用；未做内层归一）。
+  Uint8List get _skinComposite => compositeSkinLayers(_skinLayers);
+
+  /// 皮肤导出缓冲：合成 + 内层不透明归一（Java 版内层不允许透明）。
+  Uint8List get _skinExportBuffer => normalizeInnerOpaque(_skinComposite);
+
+  /// 画布显示的像素：对比模式看原图，否则披风看披风、皮肤看可见层合成。
+  Uint8List get _displayPixels {
+    if (_showOriginal) {
+      return _layer == SkinEditLayer.cape
+          ? (_origCapePixels ?? _pixels)
+          : (_origSkinPixels ?? _pixels);
+    }
+    return _layer == SkinEditLayer.cape ? _pixels : _skinComposite;
+  }
+
+  /// 两层各自的持久缓冲：披风为 null 表示这张皮肤没有披风。
   Uint8List? _capePixels;
   SkinEditLayer _layer = SkinEditLayer.skin;
   SkinModel _model = SkinModel.classic;
@@ -449,14 +489,17 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   /// 当前聚焦的部位；null 表示看全图。
   PaintRegion? _focus;
 
-  /// 撤销栈（每笔一格）。
-  final List<Uint8List> _undo = [];
+  /// 撤销栈（五期：每步一份整栈快照——层结构 + 各层像素深拷贝）。
+  final List<_PaintSnapshot> _undo = [];
   static const int _undoLimit = 40;
 
   /// 重做栈：撤销时把当前态压进来，画新的一笔就清空。
   ///
   /// 之前只有撤销没重做，误按一次 `Ctrl+Z` 就再也回不来 —— 手绘里这很致命。
-  final List<Uint8List> _redo = [];
+  final List<_PaintSnapshot> _redo = [];
+
+  /// 历史缩略图的撤销栈合成图缓存（[_undo] 变化时置空）。
+  List<Uint8List>? _historyUndoCache;
 
   /// 拖动时的当前格，用于跳过重复落笔。
   int? _dragKey;
@@ -514,9 +557,12 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       });
     }
     _model = widget.initialModel;
-    _skinPixels = newLayerBuffer();
-    _pixels = _skinPixels!; // 当前活动层 = 皮肤
-    _skinPalette = extractDominantColors(_skinPixels!);
+    _skinLayers = [
+      SkinLayer(id: 'L1', name: '图层 1', pixels: newLayerBuffer()),
+    ];
+    _activeSkinLayer = 0;
+    _skinLayerSeq = 1;
+    _skinPalette = extractDominantColors(_skinComposite);
     if (widget.initialPng != null) {
       _loadInitial(widget.initialPng!);
     } else {
@@ -549,20 +595,15 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     _refreshPreview();
   }
 
-  /// 切换编辑图层：把当前缓冲存回原层，再换上目标层。绘制代码无需感知。
+  /// 切换编辑图层（皮肤 / 披风）。[_pixels] 是指向活动缓冲的 getter，切换只改状态。
   void _switchLayer(SkinEditLayer to) {
     if (to == SkinEditLayer.cape && _capePixels == null) return;
     setState(() {
-      if (_layer == SkinEditLayer.skin) {
-        _skinPixels = _pixels;
-      } else {
-        _capePixels = _pixels;
-      }
       _layer = to;
-      _pixels = to == SkinEditLayer.cape ? _capePixels! : _skinPixels!;
       _focus = null; // 披风没有皮肤的部位划分，回全图
       _undo.clear();
       _redo.clear();
+      _historyUndoCache = null;
       _selectionMask = null;
       _selStart = null;
       _selEnd = null;
@@ -570,7 +611,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       _showOriginal = false;
       _zoom = 1.0;
       _pan = Offset.zero;
-      _skinPalette = extractDominantColors(_pixels);
+      _skinPalette = extractDominantColors(_displayPixels);
       _recomputeRecolorMask();
       // 3D 涂画只认皮肤：切图层时统一退出涂画模式，避免笔误落到别的层。
       _paint3d = false;
@@ -581,20 +622,17 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   }
 
   /// 重新编码预览；[only] 指定只重编码有改动的那一层，另一层复用缓存 PNG。
+  /// 皮肤预览 = 全部可见绘制层自下而上合成（外层不出现在这里，仍是同一张 64×64）。
   Future<void> _refreshPreview({SkinEditLayer? only}) async {
-    final skinBuf = _layer == SkinEditLayer.skin ? _pixels : _skinPixels;
-    final capeBuf = _layer == SkinEditLayer.cape ? _pixels : _capePixels;
     var sPng = _previewPng;
     var cPng = _capePreviewPng;
     if (only == null || only == SkinEditLayer.skin) {
-      sPng = skinBuf == null
-          ? null
-          : await encodeLayerPng(skinBuf, SkinEditLayer.skin);
+      sPng = await encodeLayerPng(_skinComposite, SkinEditLayer.skin);
     }
     if (only == null || only == SkinEditLayer.cape) {
-      cPng = capeBuf == null
+      cPng = _capePixels == null
           ? null
-          : await encodeLayerPng(capeBuf, SkinEditLayer.cape);
+          : await encodeLayerPng(_capePixels!, SkinEditLayer.cape);
     }
     if (!mounted) return;
     setState(() {
@@ -613,27 +651,51 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   }
 
   /// 自动保存草稿（防抖 500ms），并标记有未保存修改。
+  ///
+  /// 五期起：除合成图 `skin.png` 外，还把每层单独编码成 PNG，连同
+  /// 名称 / 可见 / 锁定 / 不透明度 / 活动层下标一起落盘（见 SkinDraftStore）。
   void _scheduleDraftSave() {
     _dirty = true;
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 500), () async {
-      final skinPng = await _exportLayer(SkinEditLayer.skin);
+      final skinPng = await _exportLayer(SkinEditLayer.skin, normalize: false);
       if (skinPng == null) return;
       final capePng = _capePixels == null
           ? null
           : await _exportLayer(SkinEditLayer.cape);
+      final layerPngs = <SkinDraftLayer>[];
+      for (final l in _skinLayers) {
+        final png = await encodeLayerPng(l.pixels, SkinEditLayer.skin);
+        if (png == null) {
+          layerPngs.clear();
+          break; // 任一层编码失败就退回「只有合成图」的老格式，绝不写半套
+        }
+        layerPngs.add(SkinDraftLayer(
+          name: l.name,
+          visible: l.visible,
+          locked: l.locked,
+          opacity: l.opacity,
+          png: png,
+        ));
+      }
       final ok = await SkinDraftStore.save(
-          skinPng: skinPng, capePng: capePng, slot: 'manual');
+        skinPng: skinPng,
+        capePng: capePng,
+        slot: 'manual',
+        layers: layerPngs.isEmpty ? null : layerPngs,
+        activeLayer: _activeSkinLayer,
+      );
       if (mounted && ok) {
         setState(() => _draftStatus =
-            '草稿已自动保存 ${TimeOfDay.now().format(context)}');
+            '草稿已自动保存 ${TimeOfDay.now().format(context)}'
+            '（${_skinLayers.length} 层）');
       }
     });
   }
 
   /// 编辑发生后统一处理：刷新主色/换色掩码、安排预览与草稿。
   void _afterEdit({bool preview = true}) {
-    _skinPalette = extractDominantColors(_pixels);
+    _skinPalette = extractDominantColors(_displayPixels);
     _recomputeRecolorMask();
     _scheduleDraftSave();
     if (preview) _schedulePreview();
@@ -647,17 +709,43 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     final cape = d.capePng == null
         ? null
         : await decodeLayerPng(d.capePng!, SkinEditLayer.cape);
+    // 五期：逐层解码还原层结构与属性；老草稿没有层信息就当单层。
+    final restored = <SkinLayer>[];
+    for (var i = 0; i < d.layers.length && i < kMaxSkinLayers; i++) {
+      final dl = d.layers[i];
+      final buf = await decodeLayerPng(dl.png, SkinEditLayer.skin);
+      if (buf == null) {
+        restored.clear();
+        break;
+      }
+      restored.add(SkinLayer(
+        id: 'L${i + 1}',
+        name: dl.name,
+        pixels: buf,
+        visible: dl.visible,
+        locked: dl.locked,
+        opacity: dl.opacity,
+      ));
+    }
     if (!mounted) return;
     setState(() {
-      _skinPixels = skin;
-      _pixels = _layer == SkinEditLayer.cape && cape != null ? cape : skin;
+      if (restored.isNotEmpty) {
+        _skinLayers = restored;
+        _activeSkinLayer = d.activeLayer.clamp(0, restored.length - 1);
+        _skinLayerSeq = restored.length;
+      } else {
+        _skinLayers = [SkinLayer(id: 'L1', name: '图层 1', pixels: skin)];
+        _activeSkinLayer = 0;
+        _skinLayerSeq = 1;
+      }
       if (cape != null) _capePixels = cape;
       _undo.clear();
       _redo.clear();
+      _historyUndoCache = null;
       _draft = null;
       _dirty = true;
       _showOriginal = false;
-      _skinPalette = extractDominantColors(_pixels);
+      _skinPalette = extractDominantColors(_displayPixels);
       _recomputeRecolorMask();
       _statusHint = '已恢复上次草稿（尚未保存到皮肤库）';
     });
@@ -695,24 +783,43 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     }
   }
 
-  // ===== 撤销 / 重做 =====
+  // ===== 撤销 / 重做（五期：整栈快照，含层结构与活动层） =====
+
+  _PaintSnapshot _captureSnapshot() => _PaintSnapshot(
+        [for (final l in _skinLayers) l.copy()],
+        _activeSkinLayer,
+        _capePixels == null ? null : Uint8List.fromList(_capePixels!),
+      );
+
+  /// 把快照写回状态（深拷贝一层，保证快照可被重复使用）。
+  void _applySnapshot(_PaintSnapshot s) {
+    _skinLayers = [for (final l in s.skinLayers) l.copy()];
+    final maxIdx = _skinLayers.isEmpty ? 0 : _skinLayers.length - 1;
+    _activeSkinLayer = s.activeSkinLayer.clamp(0, maxIdx);
+    _capePixels =
+        s.capePixels == null ? null : Uint8List.fromList(s.capePixels!);
+    _selectionMask = null;
+    _shapeStart = null;
+    _shapeEnd = null;
+    _historyUndoCache = null;
+    _skinPalette = extractDominantColors(_displayPixels);
+    _recomputeRecolorMask();
+  }
 
   void _pushUndo() {
-    _undo.add(Uint8List.fromList(_pixels));
+    _undo.add(_captureSnapshot());
     if (_undo.length > _undoLimit) _undo.removeAt(0);
     // 画了新的一笔，重做链就断了 —— 这是所有编辑器的通行约定。
     _redo.clear();
+    _historyUndoCache = null;
   }
 
   void _undoStep() {
     if (_undo.isEmpty) return;
     setState(() {
       _showOriginal = false;
-      _redo.add(Uint8List.fromList(_pixels));
-      _pixels = Uint8List.fromList(_undo.removeLast());
-      _selectionMask = null;
-      _skinPalette = extractDominantColors(_pixels);
-      _recomputeRecolorMask();
+      _redo.add(_captureSnapshot());
+      _applySnapshot(_undo.removeLast());
     });
     _dirty = true;
     _scheduleDraftSave();
@@ -723,38 +830,235 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     if (_redo.isEmpty) return;
     setState(() {
       _showOriginal = false;
-      _undo.add(Uint8List.fromList(_pixels));
-      _pixels = Uint8List.fromList(_redo.removeLast());
-      _selectionMask = null;
-      _skinPalette = extractDominantColors(_pixels);
-      _recomputeRecolorMask();
+      _undo.add(_captureSnapshot());
+      _historyUndoCache = null;
+      _applySnapshot(_redo.removeLast());
     });
     _dirty = true;
     _scheduleDraftSave();
     _refreshPreview(only: _layer);
   }
 
-  /// 历史缩略图列表：撤销栈（旧→新）+ 当前态。
-  List<Uint8List> get _historySnapshots =>
-      [..._undo, Uint8List.fromList(_pixels)];
+  /// 历史缩略图列表：撤销栈（旧→新）+ 当前态。皮肤模式每张取该步的层合成图。
+  List<Uint8List> get _historySnapshots {
+    Uint8List capeOf(_PaintSnapshot s) =>
+        Uint8List.fromList(s.capePixels ?? Uint8List(64 * 64 * 4));
+    var cached = _historyUndoCache;
+    if (cached == null) {
+      cached = [
+        for (final s in _undo)
+          _layer == SkinEditLayer.cape
+              ? capeOf(s)
+              : compositeSkinLayers(s.skinLayers),
+      ];
+      _historyUndoCache = cached;
+    }
+    final cur = _layer == SkinEditLayer.cape
+        ? Uint8List.fromList(_capePixels ?? Uint8List(64 * 64 * 4))
+        : _skinComposite;
+    return [...cached, cur];
+  }
 
   /// 点历史缩略图回到某一步。
   void _restoreHistory(int i) {
     if (i >= _undo.length) return;
     setState(() {
       _showOriginal = false;
-      _redo.add(Uint8List.fromList(_pixels));
-      final target = Uint8List.fromList(_undo[i]);
+      _redo.add(_captureSnapshot());
+      final target = _undo[i];
       _undo.removeRange(i, _undo.length);
-      _pixels = target;
-      _selectionMask = null;
-      _skinPalette = extractDominantColors(_pixels);
-      _recomputeRecolorMask();
+      _historyUndoCache = null;
+      _applySnapshot(target);
     });
     _dirty = true;
     _scheduleDraftSave();
     _refreshPreview(only: _layer);
   }
+
+  // ===== 五期：绘制图层操作 =====
+
+  /// 活动层现在能否接收写入：锁定 / 隐藏的层一律拦住并提示。
+  bool _ensureEditable() {
+    if (_layer != SkinEditLayer.skin) return true;
+    final l = _activeSkinLayerObj;
+    if (l.locked) {
+      widget.onWarn?.call('「${l.name}」已锁定，解锁后再编辑。');
+      return false;
+    }
+    if (!l.visible) {
+      widget.onWarn?.call('「${l.name}」已隐藏，先显示再编辑。');
+      return false;
+    }
+    return true;
+  }
+
+  /// 静默版（拖动过程中每格都会问一次，不能刷提示）。
+  bool get _activeLayerWritable =>
+      _layer != SkinEditLayer.skin ||
+      (_activeSkinLayerObj.visible && !_activeSkinLayerObj.locked);
+
+  /// 图层结构/属性变化后统一收尾：标脏、存草稿、刷新合成预览。
+  void _afterLayerChange({bool preview = true}) {
+    _historyUndoCache = null;
+    _dirty = true;
+    _scheduleDraftSave();
+    if (preview) _schedulePreview();
+  }
+
+  void _setActiveSkinLayer(int i) {
+    if (i < 0 || i >= _skinLayers.length || i == _activeSkinLayer) return;
+    setState(() {
+      _activeSkinLayer = i;
+      _selectionMask = null;
+      _selStart = null;
+      _selEnd = null;
+      _lassoPoints = [];
+      _shapeStart = null;
+      _shapeEnd = null;
+      _paint3dHit = null;
+      _skinPalette = extractDominantColors(_displayPixels);
+      _recomputeRecolorMask();
+      _statusHint = '活动图层：${_skinLayers[i].name}';
+    });
+  }
+
+  String _nextLayerName() {
+    final used = _skinLayers.map((e) => e.name).toSet();
+    var n = _skinLayers.length + 1;
+    while (used.contains('图层 $n')) {
+      n++;
+    }
+    return '图层 $n';
+  }
+
+  void _addSkinLayer() {
+    if (_layer != SkinEditLayer.skin) {
+      widget.onWarn?.call('请先切到皮肤层再新建图层。');
+      return;
+    }
+    if (_skinLayers.length >= kMaxSkinLayers) {
+      widget.onWarn?.call('最多 $kMaxSkinLayers 层，已到上限。');
+      return;
+    }
+    _pushUndo();
+    setState(() {
+      _skinLayerSeq++;
+      final layer = SkinLayer(
+        id: 'L$_skinLayerSeq',
+        name: _nextLayerName(),
+        pixels: newLayerBuffer(),
+      );
+      final at = _activeSkinLayer + 1; // 插到活动层上方
+      _skinLayers.insert(at, layer);
+      _activeSkinLayer = at;
+      _selectionMask = null;
+      _statusHint = '已新建「${layer.name}」，接下来画的一笔只落在这一层';
+    });
+    _afterLayerChange();
+  }
+
+  void _deleteActiveSkinLayer() {
+    if (_skinLayers.length <= 1) {
+      widget.onWarn?.call('至少要保留一层。');
+      return;
+    }
+    final removed = _skinLayers[_activeSkinLayer];
+    _pushUndo();
+    setState(() {
+      _skinLayers.removeAt(_activeSkinLayer);
+      if (_activeSkinLayer >= _skinLayers.length) {
+        _activeSkinLayer = _skinLayers.length - 1;
+      }
+      _selectionMask = null;
+      _statusHint = '已删除「${removed.name}」（可 Ctrl+Z 撤销）';
+    });
+    _afterLayerChange();
+  }
+
+  void _moveActiveSkinLayer(int delta) {
+    final to = _activeSkinLayer + delta;
+    if (to < 0 || to >= _skinLayers.length) return;
+    _pushUndo();
+    setState(() {
+      final l = _skinLayers.removeAt(_activeSkinLayer);
+      _skinLayers.insert(to, l);
+      _activeSkinLayer = to;
+      _statusHint = '已将「${l.name}」${delta > 0 ? '上移' : '下移'}';
+    });
+    _afterLayerChange();
+  }
+
+  void _mergeActiveLayerDown() {
+    if (_activeSkinLayer == 0) {
+      widget.onWarn?.call('最底层下面没有图层可合并。');
+      return;
+    }
+    final top = _skinLayers[_activeSkinLayer];
+    final below = _skinLayers[_activeSkinLayer - 1];
+    _pushUndo();
+    setState(() {
+      final merged = mergeLayerPixels(below, top);
+      below.pixels.setAll(0, merged);
+      _skinLayers.removeAt(_activeSkinLayer);
+      _activeSkinLayer -= 1;
+      _selectionMask = null;
+      _statusHint = '已把「${top.name}」合并到「${below.name}」';
+    });
+    _afterLayerChange();
+  }
+
+  void _toggleLayerVisible(int i) {
+    if (i < 0 || i >= _skinLayers.length) return;
+    _pushUndo();
+    setState(() {
+      final l = _skinLayers[i];
+      l.visible = !l.visible;
+      _statusHint = l.visible ? '已显示「${l.name}」' : '已隐藏「${l.name}」';
+    });
+    _afterLayerChange();
+  }
+
+  void _toggleLayerLocked(int i) {
+    if (i < 0 || i >= _skinLayers.length) return;
+    _pushUndo();
+    setState(() {
+      final l = _skinLayers[i];
+      l.locked = !l.locked;
+      _statusHint = l.locked ? '已锁定「${l.name}」' : '已解锁「${l.name}」';
+    });
+    _afterLayerChange();
+  }
+
+  void _setLayerOpacity(int i, double v, {bool pushUndo = false}) {
+    if (i < 0 || i >= _skinLayers.length) return;
+    if (pushUndo) _pushUndo();
+    setState(() {
+      _skinLayers[i].opacity = v.clamp(0.0, 1.0);
+    });
+    _dirty = true;
+    _scheduleDraftSave();
+    _schedulePreview();
+  }
+
+  // ===== 单测探针（@visibleForTesting）：只读快照，不参与生产逻辑 =====
+  @visibleForTesting
+  List<Uint8List> get debugLayerPixels =>
+      [for (final l in _skinLayers) Uint8List.fromList(l.pixels)];
+  @visibleForTesting
+  List<bool> get debugLayerVisible => [for (final l in _skinLayers) l.visible];
+  @visibleForTesting
+  List<bool> get debugLayerLocked => [for (final l in _skinLayers) l.locked];
+  @visibleForTesting
+  List<double> get debugLayerOpacity =>
+      [for (final l in _skinLayers) l.opacity];
+  @visibleForTesting
+  List<String> get debugLayerNames => [for (final l in _skinLayers) l.name];
+  @visibleForTesting
+  int get debugActiveLayer => _activeSkinLayer;
+  @visibleForTesting
+  Uint8List get debugCompositeSkin => _skinComposite;
+  @visibleForTesting
+  Uint8List get debugExportSkinBuffer => _skinExportBuffer;
 
   // ===== 写像素 =====
 
@@ -869,16 +1173,18 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   void _pickColor(int gx, int gy, {bool keepTool = false}) {
     if (gx < 0 || gy < 0 || gx >= 64 || gy >= 64) return;
     final i = (gy * 64 + gx) * 4;
-    if (_pixels[i + 3] == 0) {
+    // 吸管取「看到」的颜色：披风看披风缓冲，皮肤看可见层合成。
+    final src = _displayPixels;
+    if (src[i + 3] == 0) {
       widget.onWarn?.call('这个格是透明的，取不到颜色。');
       return;
     }
     setState(() {
       _brush = Color.fromARGB(
         255,
-        _pixels[i],
-        _pixels[i + 1],
-        _pixels[i + 2],
+        src[i],
+        src[i + 1],
+        src[i + 2],
       );
       _rememberColor(_brush);
       // 吸管取完色自动回到画笔，符合"拿起来接着画"的直觉；Alt 临时取色保持原工具。
@@ -899,6 +1205,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   Future<void> _applyPart(
       {(int, int)? dropCell, (int, int)? anchorOverride, UvRect? faceRect}) async {
     if (_layer != SkinEditLayer.skin) return;
+    if (!_ensureEditable()) return;
     // 3D 落点给了面矩形时，先确认部件整块塞得进这个面：塞不进就明确拒绝，
     // 而不是夹到一半越界到隔壁部位（那是"半个眼睛长在头顶"的来源）。
     final dropping = _selectedPart;
@@ -1003,6 +1310,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     final last = _lastPlacement;
     if (last == null || last.part == null || last.coloredPart == null) return;
     if (_layer != SkinEditLayer.skin) return;
+    if (!_ensureEditable()) return;
     final part = last.part!;
     final nx = last.anchorX + dx;
     final ny = last.anchorY + dy;
@@ -1065,6 +1373,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   /// 只动落在 [region] 的那批记录，逆序还原（后贴的先撤），不碰其它部位和手绘。
   Future<void> _clearRegionParts() async {
     if (_layer != SkinEditLayer.skin) return;
+    if (!_ensureEditable()) return;
     final region = _activeRegion ?? 'arms';
     // 找出属于该部位的记录；没有就只清状态，不动画布。
     final hits = _pasteRecords.where((r) => r.region == region).toList();
@@ -1099,9 +1408,15 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   // ===== 导出 =====
 
-  Future<Uint8List?> _exportLayer(SkinEditLayer layer) async {
-    final buffer = layer == SkinEditLayer.cape ? _capePixels : _skinPixels;
-    if (buffer == null) return null;
+  /// [normalize] 只对皮肤层生效：合成后把内层透明/半透明像素补成不透明
+  /// （Java 版内层不允许透明，否则游戏里会出现占位色），外层保留透明与半透明。
+  Future<Uint8List?> _exportLayer(SkinEditLayer layer,
+      {bool normalize = true}) async {
+    if (layer == SkinEditLayer.cape) {
+      final buffer = _capePixels;
+      return buffer == null ? null : encodeLayerPng(buffer, layer);
+    }
+    final buffer = normalize ? _skinExportBuffer : _skinComposite;
     return encodeLayerPng(buffer, layer);
   }
 
@@ -1109,12 +1424,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      // 先把当前活动层存回对应缓冲，保证导出的是最新像素。
-      if (_layer == SkinEditLayer.skin) {
-        _skinPixels = _pixels;
-      } else {
-        _capePixels = _pixels;
-      }
+      // 导出 = 全部可见层合成 + 内层不透明归一；不再需要先把 _pixels 存回。
       final png = await _exportLayer(SkinEditLayer.skin);
       if (png == null || !mounted) return;
       final capePng = _capePixels == null
@@ -1192,6 +1502,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       widget.onWarn?.call('对比原图中，关闭对比后再替换。');
       return;
     }
+    if (!_ensureEditable()) return;
     _pushUndo();
     final changed = recolorFamily(
       _pixels,
@@ -1213,12 +1524,13 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   }
 
   void _dominantsRefresh() {
-    _skinPalette = extractDominantColors(_pixels);
+    _skinPalette = extractDominantColors(_displayPixels);
   }
 
   /// 精确替换整图某色（不走容差）。
   void _applyExactReplace() {
     if (_showOriginal) return;
+    if (!_ensureEditable()) return;
     _pushUndo();
     final changed = replaceColor(
       _pixels,
@@ -1246,6 +1558,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       widget.onWarn?.call('对比原图中，关闭对比后再替换。');
       return;
     }
+    if (!_ensureEditable()) return;
     _pushUndo();
     final changed = recolorFamily(
       _pixels,
@@ -1346,14 +1659,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   String _hoverText() {
     final h = _hoverCell;
     if (h == null) return '悬停画布查看坐标与像素色（滚轮缩放 / 空格+拖动平移）';
-    final c = readCell(
-        _showOriginal
-            ? (_layer == SkinEditLayer.cape
-                ? (_origCapePixels ?? _pixels)
-                : (_origSkinPixels ?? _pixels))
-            : _pixels,
-        h.$1,
-        h.$2);
+    final c = readCell(_displayPixels, h.$1, h.$2);
     final hex = c == null || c.a == 0
         ? '透明'
         : '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
@@ -1411,6 +1717,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   void _selectionAction(void Function() body) {
     if (_selectionMask == null || _showOriginal) return;
+    if (!_ensureEditable()) return;
     _pushUndo();
     setState(() {
       body();
@@ -1979,6 +2286,14 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                       onTap: () =>
                           setState(() => _tracePanelOpen = !_tracePanelOpen),
                     ),
+                    const SizedBox(width: 8),
+                    _chipToggle(
+                      key: const Key('manual_layers_toggle'),
+                      label: '图层（${_skinLayers.length}）',
+                      on: _layersPanelOpen,
+                      onTap: () =>
+                          setState(() => _layersPanelOpen = !_layersPanelOpen),
+                    ),
                     if (_traceImage != null) ...[
                       const SizedBox(width: 8),
                       Text('底图已加载',
@@ -1993,6 +2308,10 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 if (_show3dPanel) ...[
                   const SizedBox(height: 8),
                   _build3dPanel(c),
+                ],
+                if (_layersPanelOpen) ...[
+                  const SizedBox(height: 8),
+                  _buildLayerPanel(c),
                 ],
                 if (_layer == SkinEditLayer.skin) ...[
                   const SizedBox(height: 12),
@@ -2112,6 +2431,183 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   fontSize: 14, fontWeight: FontWeight.w600, color: c.text)),
         ],
       );
+
+  /// 五期：图层面板 —— 新建 / 删除 / 上移 / 下移 / 合并 / 显隐 / 锁定 /
+  /// 不透明度 / 切换活动层。绘制、选区、部件与换色只作用于活动层；
+  /// 画布 / 3D / 草稿 / 导出都看全部可见层的合成结果。
+  Widget _buildLayerPanel(McColors c) {
+    final isSkin = _layer == SkinEditLayer.skin;
+    final activeIdx = _activeSkinLayer;
+    return Container(
+      key: const Key('manual_layers_panel'),
+      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.line),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.layers, size: 15, color: c.grass),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  isSkin
+                      ? '绘制图层（共 ${_skinLayers.length}/$kMaxSkinLayers 层，自下而上合成；绘制只落在活动层）'
+                      : '绘制图层只作用于皮肤层；当前在披风层（披风是独立单层）',
+                  style: TextStyle(fontSize: 11.5, color: c.muted),
+                ),
+              ),
+              TextButton.icon(
+                key: const Key('manual_layer_add'),
+                onPressed:
+                    (isSkin && _skinLayers.length < kMaxSkinLayers)
+                        ? _addSkinLayer
+                        : null,
+                icon: const Icon(Icons.add, size: 15),
+                label: const Text('新建图层', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          // 顶层排最上面
+          for (var i = _skinLayers.length - 1; i >= 0; i--) _layerRow(c, i),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                key: const Key('manual_layer_up'),
+                onPressed: (isSkin && activeIdx < _skinLayers.length - 1)
+                    ? () => _moveActiveSkinLayer(1)
+                    : null,
+                icon: const Icon(Icons.arrow_upward, size: 14),
+                label: const Text('上移', style: TextStyle(fontSize: 12)),
+              ),
+              OutlinedButton.icon(
+                key: const Key('manual_layer_down'),
+                onPressed:
+                    (isSkin && activeIdx > 0) ? () => _moveActiveSkinLayer(-1) : null,
+                icon: const Icon(Icons.arrow_downward, size: 14),
+                label: const Text('下移', style: TextStyle(fontSize: 12)),
+              ),
+              OutlinedButton.icon(
+                key: const Key('manual_layer_merge'),
+                onPressed:
+                    (isSkin && activeIdx > 0) ? _mergeActiveLayerDown : null,
+                icon: const Icon(Icons.vertical_align_bottom, size: 14),
+                label: const Text('合并到下层', style: TextStyle(fontSize: 12)),
+              ),
+              OutlinedButton.icon(
+                key: const Key('manual_layer_delete'),
+                onPressed: (isSkin && _skinLayers.length > 1)
+                    ? _deleteActiveSkinLayer
+                    : null,
+                icon: const Icon(Icons.delete_outline, size: 14),
+                label: const Text('删除活动层', style: TextStyle(fontSize: 12)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            '导出时自动合成全部可见层，并把内层透明像素补成不透明（外层保持透明）。',
+            style: TextStyle(fontSize: 11, color: c.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _layerRow(McColors c, int i) {
+    final l = _skinLayers[i];
+    final isActive = i == _activeSkinLayer;
+    return Container(
+      key: Key('manual_layer_row_$i'),
+      margin: const EdgeInsets.only(bottom: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: isActive ? c.diamond.withValues(alpha: 0.12) : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+            color: isActive ? c.diamond : c.line.withValues(alpha: 0.5)),
+      ),
+      child: Row(
+        children: [
+          InkWell(
+            key: Key('manual_layer_select_$i'),
+            onTap: () => _setActiveSkinLayer(i),
+            borderRadius: BorderRadius.circular(4),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                      isActive
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked,
+                      size: 15,
+                      color: isActive ? c.diamond : c.muted),
+                  const SizedBox(width: 4),
+                  Text(
+                    l.name,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
+                      color: isActive ? c.diamond : c.text,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const Spacer(),
+          IconButton(
+            key: Key('manual_layer_vis_$i'),
+            tooltip: l.visible ? '隐藏图层' : '显示图层',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+            padding: EdgeInsets.zero,
+            onPressed: () => _toggleLayerVisible(i),
+            icon: Icon(l.visible ? Icons.visibility : Icons.visibility_off,
+                size: 16, color: l.visible ? c.text : c.muted),
+          ),
+          IconButton(
+            key: Key('manual_layer_lock_$i'),
+            tooltip: l.locked ? '解锁图层' : '锁定图层',
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+            padding: EdgeInsets.zero,
+            onPressed: () => _toggleLayerLocked(i),
+            icon: Icon(l.locked ? Icons.lock : Icons.lock_open,
+                size: 16, color: l.locked ? c.diamond : c.muted),
+          ),
+          SizedBox(
+            width: 96,
+            child: Slider(
+              key: Key('manual_layer_opacity_$i'),
+              value: l.opacity.clamp(0.1, 1.0),
+              min: 0.1,
+              max: 1.0,
+              onChangeStart: (_) => _pushUndo(),
+              onChanged: (v) => _setLayerOpacity(i, v),
+            ),
+          ),
+          SizedBox(
+            width: 34,
+            child: Text('${(l.opacity * 100).round()}%',
+                textAlign: TextAlign.right,
+                style: TextStyle(fontSize: 10.5, color: c.muted)),
+          ),
+        ],
+      ),
+    );
+  }
 
   /// 参考图描摹面板：垫图照着画，底图不进皮肤数据。
   Widget _buildTracePanel(McColors c) {
@@ -2998,11 +3494,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     final cell = side / (viewW > viewH ? viewW : viewH);
     final canvasW = cell * viewW;
     final canvasH = cell * viewH;
-    final shownPixels = _showOriginal
-        ? (_layer == SkinEditLayer.cape
-            ? (_origCapePixels ?? _pixels)
-            : (_origSkinPixels ?? _pixels))
-        : _pixels;
+    // 画布显示合成结果：隐藏的层不参与，改透明度/切层立刻可见。
+    final shownPixels = _displayPixels;
 
     Offset clampPan(Offset p, double z) {
       final maxDx = (canvasW * z - canvasW) / 2;
@@ -3242,6 +3735,14 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       return;
     }
 
+    // 五期：锁定 / 隐藏的图层不接收任何写入（取色、选区仍可用）。
+    if (_tool != PaintTool.picker &&
+        _tool != PaintTool.select &&
+        _tool != PaintTool.lasso &&
+        !_ensureEditable()) {
+      return;
+    }
+
     // 渐变填充：一次点击即落一次（选区优先，否则点击处所在 UV 面）。
     if (_tool == PaintTool.gradient) {
       setState(() {
@@ -3330,6 +3831,12 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   /// 拖动。
   void _strokeContinue((int, int) p) {
     if (_showOriginal) return;
+    // 起笔时被锁/隐藏拦下（或中途被锁）：拖动也不能隔空写像素（静默，不刷提示）。
+    if (!_activeLayerWritable &&
+        _tool != PaintTool.select &&
+        _tool != PaintTool.lasso) {
+      return;
+    }
     if (_tool == PaintTool.select) {
       if (_movingSelection) {
         final before = _moveBeforePixels;
@@ -3645,6 +4152,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   void _pasteClipboard() {
     final clip = _clipboard;
     if (clip == null || _showOriginal) return;
+    if (!_ensureEditable()) return;
     _pushUndo();
     setState(() {
       final out = pasteSelection(_pixels, clip);
