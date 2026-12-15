@@ -2,8 +2,8 @@
   "version": "1.9.1",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.9.1：内置皮肤按 248 张自研 vs 588 张真人再校准——外层降为只留领口/下摆/袖口的装饰层（躯干覆盖 33%→13%）、面内加纵向明暗坡、限色名额×2 + 色距闸门 260→110（躯干色数 12.3→16.3、臂 8.5→10.8）、脸部代表色 10→16、头顶加发流斑块（3.6→7.2）；扁平档（flat）保持旧外观不变，新绘制只在色阶档生效；设置页 API 供应商预设全面更新（智谱默认 glm-4.7-flash、新增魔搭 ModelScope 每日免费、DeepSeek 移除已停用的 chat/reasoner、Kimi/通义/OpenAI 补最新型号），免费标注从「仅硅基流动」扩展为按供应商映射；全量测试 2832 项通过。",
-  "sha256": "",
+  "notes": "v1.9.1：内置皮肤按 248 张自研 vs 588 张真人再校准——外层降为只留领口/下摆/袖口的装饰层（躯干覆盖 33%→13%）、面内加纵向明暗坡、限色名额×2 + 色距闸门 260→110（躯干色数 12.3→16.3、臂 8.5→10.8）、脸部代表色 10→16、头顶加发流斑块（3.6→7.2）；扁平档（flat）保持旧外观不变，新绘制只在色阶档生效；设置页 API 供应商预设全面更新（智谱默认 glm-4.7-flash、新增魔搭 ModelScope 每日免费、DeepSeek 移除已停用的 chat/reasoner、Kimi/通义/OpenAI 补最新型号），免费标注从「仅硅基流动」扩展为按供应商映射；手绘双模式全面优化：皮肤编辑实时换色预览与「将替换 N 格」统计、目标色自动色阶、全局精确替换色彩、披风同色系联动换色、可「去手绘微调」双模式互通；手动绘制器支持滚轮缩放/Space 平移/Alt 临时吸色与 B/E/G/L/R/F/P/S、1-4、X 快捷键，矩形/套索选区及移动/复制粘贴/翻转/镜像/跨面复制/填充/清除，油漆桶 0-48 容差与只填当前 UV 面，部件长按拖拽落点贴入与 1 格微调，内层/外层视图、UV 接缝、草稿自动保存恢复与未保存退出提醒、原图对比、撤销历史缩略图条；全量测试 2909 项通过。",
+  "sha256": "98cf86ca9d238f1e6cd5626d77b29e68552851ef91dc3149a5de55b056101572",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.9.1/MCWorkshop_Setup_v1.9.1.exe",
   "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.9.1/MCWorkshop_Setup_v1.9.1.exe"
 }
