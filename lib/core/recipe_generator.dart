@@ -812,6 +812,9 @@ typedef RawRecipeObserver = void Function(SkinRecipe raw);
 /// 主色蔓延成全身纯色（超人全身红、奥特曼没有彩色计时器）。这里用 v9 标准
 /// 固定配方保证标志性造型：超人蓝衣红裤黄腰带 S 徽记，奥特曼红银双色 +
 /// 额头/胸口计时器 + 头部冠饰；带额外描述（如「赛博朋克超人」）时不套模板。
+///
+/// 参考图路线会用到它的另一面：半身像看不到靴子/腰带时，`presetZoneColors`
+/// 从这份配方里反查该角色的真实配色，当先验交给配方模型。
 SkinRecipe? canonicalRecipeFor(String input) {
   final n = input.trim().toLowerCase().replaceAll(RegExp(r'[\s·・._-]+'), '');
 
@@ -2754,4 +2757,36 @@ Future<SkinRecipe> _generateRecipeWithChat(
   } on FormatException catch (e) {
     throw RecipeGenException('模型返回的配方不是合法 JSON：$e');
   }
+}
+
+/// 内置标准配方里各部位的实际颜色，作为「参考图上没看到的部位」的先验。
+///
+/// 为什么不写一张 zone → hex 的固定表：配方里的颜色是按 key 引用的（`base` /
+/// `accent` / `glow`…），同一个 key 在不同角色身上是完全不同的色。只有走
+/// `SkinRecipe.color()` 解析出来的，才是这个角色真正的颜色；写死表必然过期。
+///
+/// 返回 `null` 表示这个输入没有内置配方（不是"有配方但没颜色"）。
+Map<String, String>? presetZoneColors(String input) {
+  final r = canonicalRecipeFor(input);
+  if (r == null) return null;
+  String? hex(Color? c) {
+    if (c == null) return null;
+    return '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+  }
+
+  final out = <String, String>{};
+  void put(String zone, Color? c) {
+    final h = hex(c);
+    if (h != null) out[zone] = h;
+  }
+
+  put('inner_garment', r.color(r.body.base));
+  put('outer_garment', r.color(r.outer.jacket));
+  put('trim', r.color('trim') ?? r.color(r.outer.hatTrim));
+  put('boots', r.color(r.legs.boot));
+  put('belt', r.color(r.legs.belt));
+  put('hair', r.color('hair') ?? r.color(r.outer.hat));
+  put('skin', r.color(r.head.base));
+  put('emblem', r.color(r.body.emblem));
+  return out.isEmpty ? null : out;
 }

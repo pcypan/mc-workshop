@@ -2159,6 +2159,100 @@ void _fillPanelFromInner(
   // 死白亮边。反光留给 outline/open/sleeve 这些只有单色填充的造型用。
 }
 
+/// 外层「用外层色、借内层结构」的填充（参考图模式专用）。
+///
+/// 与 [_fillPanelFromInner] 的区别只有一个，但很关键：
+/// - panel 是**继承内层的颜色**（再压暗 14%）——文字路线里外层与内层本来就是
+///   同色系，继承不会串色；
+/// - 参考图路线里外层色是图上看来的（红外套 / 银内衬），颜色**必须听配方的**，
+///   所以这里只继承内层的**明暗结构**：把内层每个像素相对该面平均亮度的比值，
+///   映射成外层色的乘数。内层上的口袋、挎带、胸口分界、褶皱，在外层上就变成
+///   同色系的布纹与接缝。
+///
+/// 为什么非有这一步：lockOuter 打开后外层不再被配额删掉，但 `garmentStyle`
+/// 常常是 `full` —— 整面平涂，一件红外套渲染出来就是一块红板子，身上所有
+/// 结构全没了。实测奥特曼那张：红外套把胸口的分界、腰带位置一起吃掉，
+/// 3D 里读作「穿了一件红背心」。
+void _fillOuterTintFromInner(
+  PixelBuffer b,
+  String part,
+  ui.Color color,
+  RecipeOuter o, {
+  required bool ramp,
+}) {
+  final f = _faces(part);
+  final bf = _baseFaces(part);
+
+  /// 该面内层像素的平均亮度。用它当「本色」，比值才不会因为整面偏亮/偏暗
+  /// 而系统性偏色。
+  double faceMean(int bx, int by, int w, int h) {
+    var sum = 0.0;
+    var n = 0;
+    for (var j = 0; j < h; j++) {
+      for (var i = 0; i < w; i++) {
+        final c = b.get(bx + i, by + j);
+        if (c == null) continue;
+        if (((c.toARGB32() >> 24) & 0xFF) == 0) continue;
+        sum += _lumOf(c);
+        n++;
+      }
+    }
+    return n == 0 ? 0.5 : sum / n;
+  }
+
+  void tintFace(
+    int bx,
+    int by,
+    int ox,
+    int oy,
+    int w,
+    int h, {
+    double faceKeep = 1.0,
+    double Function(int row)? rowShade,
+  }) {
+    final mean = faceMean(bx, by, w, h);
+    for (var j = 0; j < h; j++) {
+      final rk = rowShade == null ? 1.0 : rowShade(j);
+      for (var i = 0; i < w; i++) {
+        final c = b.get(bx + i, by + j);
+        if (c == null) continue;
+        if (((c.toARGB32() >> 24) & 0xFF) == 0) continue;
+        final ratio = mean <= 0.001 ? 1.0 : _lumOf(c) / mean;
+        // 相对明度 0.6~1.5 → 乘数约 0.75~1.17。留出纹理，但不至于把
+        // 一件外套画成迷彩：这一档是看着 8 个角色调出来的。
+        final m = (0.86 + (ratio - 1.0) * 0.55) * faceKeep * rk;
+        b.set(ox + i, oy + j, PixelBuffer.scale(color, m.clamp(0.58, 1.16)));
+      }
+    }
+  }
+
+  // 肩线抬亮、下摆压暗：与 panel 同一套梯度，保证「是件衣服」这个读法一致。
+  double frontShade(int row) {
+    if (row == 0) return 1.06;
+    if (row >= f.h - 2) return 0.82;
+    return 1.0;
+  }
+
+  final shade = ramp ? frontShade : null;
+  tintFace(bf.frontX, bf.sideY, f.frontX, f.sideY, f.w, f.h, rowShade: shade);
+  tintFace(bf.backX, bf.sideY, f.backX, f.sideY, f.w, f.h,
+      faceKeep: 0.95, rowShade: shade);
+  tintFace(bf.x, bf.sideY, f.x, f.sideY, f.d, f.h, faceKeep: 0.90);
+  tintFace(bf.leftX, bf.sideY, f.leftX, f.sideY, f.d, f.h, faceKeep: 0.90);
+  tintFace(bf.topX, bf.y, f.topX, f.y, f.w, f.d, faceKeep: 0.92);
+  tintFace(bf.topX + f.w, bf.y, f.topX + f.w, f.y, f.w, f.d, faceKeep: 0.86);
+
+  if (o.hemCut != 'none') {
+    _applyHemCut(b, f, o.hemCut, 'panel');
+  }
+  if (o.trimOutline) {
+    final anchor = b.get(f.frontX, f.sideY + 1) ?? b.get(f.frontX, f.sideY);
+    final edge = PixelBuffer.darken(anchor ?? color, 0.55);
+    _outlineOuterFace(b, f.frontX, f.sideY, f.w, f.h, edge);
+    _outlineOuterFace(b, f.backX, f.sideY, f.w, f.h, edge);
+  }
+}
+
 /// 给外层衣物的某个面描一圈轮廓。
 ///
 /// 只描**该面内已有不透明像素的最外圈**，不描整面矩形——因为 outline/open
@@ -2905,7 +2999,18 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       // 不能再先调 _fillGarment：那会先铺一层单色再被继承整面覆写，
       // 肩线/下摆/描边/反光全部作废（上一版就是这个缺陷，实测 overlay/base
       // 亮度比稳定 0.80~0.90 且没有任何梯度），而且白白画一遍。
-      _fillPanelFromInner(b, 'body', o, ramp: rampMode);
+      //
+      // 参考图模式下改成「用外层色、借内层结构」：panel 会连**颜色**一起
+      // 继承，红外套会被染回内层的银色（实测奥特曼），所以必须换实现。
+      if (lockOuter) {
+        _fillOuterTintFromInner(b, 'body', jacket, o, ramp: rampMode);
+      } else {
+        _fillPanelFromInner(b, 'body', o, ramp: rampMode);
+      }
+    } else if (lockOuter && garmentStyle == 'full') {
+      // full 是整面平涂，参考图路线里等于把胸口结构全部抹掉。锁外层时
+      // 换成「外层色 + 内层结构」，一件红外套才有领口、下摆、口袋的位置感。
+      _fillOuterTintFromInner(b, 'body', jacket, o, ramp: rampMode);
     } else {
       _fillGarment(b, 'body', jacket,
           ramp: rampMode,
@@ -2985,11 +3090,18 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       }
     }
   } else if (sleeves != null && o.sleeves != 'none' && !dropLimbs) {
+    final armStyleFinal = limbStyle(armWanted);
     for (final key in ['rightArm', 'leftArm']) {
+      // 参考图模式 + 实心长袖：4px 宽的整面平涂会把手臂糊成一根同色柱子，
+      // 连肘部的明暗都没了。这里同样换成「外层色 + 内层结构」。
+      if (lockOuter && armStyleFinal == 'full') {
+        _fillOuterTintFromInner(b, key, sleeves, o, ramp: rampMode);
+        continue;
+      }
       _fillGarment(b, key, sleeves,
           ramp: rampMode,
           noise: r.noise,
-          style: limbStyle(armWanted),
+          style: armStyleFinal,
           hemCut: o.hemCut,
           trimOutline: o.trimOutline,
           rampSteps: limbSteps,
@@ -3009,11 +3121,16 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       }
     }
   } else if (pants != null && o.pants != 'none' && !dropLimbs) {
+    final legStyleFinal = limbStyle(legWanted);
     for (final key in ['rightLeg', 'leftLeg']) {
+      if (lockOuter && legStyleFinal == 'full') {
+        _fillOuterTintFromInner(b, key, pants, o, ramp: rampMode);
+        continue;
+      }
       _fillGarment(b, key, pants,
           ramp: rampMode,
           noise: r.noise,
-          style: limbStyle(legWanted),
+          style: legStyleFinal,
           hemCut: o.hemCut,
           trimOutline: o.trimOutline,
           rampSteps: limbSteps,

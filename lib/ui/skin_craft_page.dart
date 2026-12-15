@@ -145,6 +145,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   SkinReferenceAnalysis? _refAnalysis;
   bool _analyzingRef = false;
 
+  /// 命中内置标准配方时，用户选「用内置」而不是「按图重设计」。
+  /// 只在参考图卡片里显示，且只有当输入的角色名确实有内置配方时才出现。
+  bool _refUsePreset = false;
+
   /// 视觉模型名输入框：留空 = 按接口地址自动推一个（见
   /// AppConfig.effectiveSkinVisionModel），所以这里不需要默认值。
   late final TextEditingController _visionModelCtrl =
@@ -360,8 +364,15 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       _refImage = null;
       _refName = '';
       _refAnalysis = null;
+      _refUsePreset = false;
     });
   }
+
+  /// 内置标准配方里各部位的实际颜色，作为「图上没看到的部位」的先验。
+  ///
+  /// 实现在 core（`presetZoneColors`），这里只做转发：颜色反查要跟配方同源，
+  /// 放在页面里迟早会和 core 分叉。
+  Map<String, String>? _presetZoneColors(String name) => presetZoneColors(name);
 
   // ===== 皮肤编辑（加载现成皮肤换色）=====
 
@@ -604,11 +615,21 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       // 失败语义：识别失败但有文字输入 → 退回文字路线，用户不会白等；
       // 识别失败且没有文字 → 如实报错，不要拿空描述去生成一堆随机皮肤。
       var refActive = false;
-      if (usingRef) {
+      // 命中内置标准配方的角色，用户可以选「用内置 / 按图重设计」。
+      // 选内置时必须真的走预设：否则"用内置"按下去还是按图重画，等于骗人。
+      final presetHit = canonicalRecipeFor(input) != null;
+      final usePreset = usingRef && presetHit && _refUsePreset;
+      if (usingRef && !usePreset) {
         _advanceProgress(0.1, '视觉模型正在看懂参考图…');
         var analysis = _refAnalysis ?? await _analyzeReference();
         if (analysis != null) {
-          final clause = analysis.toRecipePromptClause();
+          // 半身像/头像：缺失部位若能对上已知角色，就把该角色的先验色一并交给
+          // 配方模型，别让它自由发挥出一套不属于这个角色的靴子腰带。
+          final prior = presetHit ? _presetZoneColors(input) : null;
+          final clause = analysis.toRecipePromptClause(
+            priorColors: prior,
+            priorName: prior == null ? null : input,
+          );
           if (clause.isNotEmpty) {
             sourceText = clause;
             refActive = true;
@@ -616,7 +637,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             widget.onLog('参考图已解析：${analysis.subject.isEmpty ? '未命名' : analysis.subject} · '
                 '识别到 ${analysis.colors.length} 个部位配色');
             if (analysis.isPartialFrame) {
-              widget.onWarn('这张图只看到上半身：靴子/裤子等下半身配色会由模型补全，可能与原角色不符。');
+              widget.onWarn(prior == null
+                  ? '这张图只看到头部/上半身：下半身（裤子、靴子）会按上半身配色补全，可能和原角色不符。'
+                  : '这张图只看到头部/上半身：缺失部位已按「$input」的标准配色补全。');
             }
             final guessedGender = analysis.genderHint;
             if (guessedGender != 'unknown' &&
@@ -638,6 +661,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           widget.onWarn('参考图解析失败，改用文字描述继续生成。');
           sourceText = input;
         }
+      } else if (usePreset) {
+        // 走内置配方：不调视觉模型（省一次调用），配方也省掉。
+        sourceText = input;
+        widget.onLog('按你的选择使用内置标准配方：$input');
       }
       final lockTone = refActive;
 
@@ -1447,6 +1474,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               ],
             ],
           ),
+          if (image != null && _canonicalHit) ...[
+            const SizedBox(height: 8),
+            _buildRefModeChoice(c),
+          ],
           if (image == null) ...[
             const SizedBox(height: 6),
             Text(
@@ -1546,6 +1577,58 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     );
   }
 
+  /// 输入的角色名是否有内置标准配方 —— 有才需要「用内置 / 按图重设计」这个选择。
+  bool get _canonicalHit => canonicalRecipeFor(_promptCtrl.text.trim()) != null;
+
+  /// 二选一：按参考图重设计 / 用内置标准配方。
+  ///
+  /// 为什么必须给这个选择：内置配方是手工调过的（配色、外层档位、明暗都按
+  /// 配额校准过），稳定但"不像照片"；按图重设计贴图但会继承照片的瑕疵。
+  /// 这两个诉求是冲突的，只能让用户当场选，不能替他猜。
+  Widget _buildRefModeChoice(McColors c) {
+    final name = _promptCtrl.text.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '「$name」有内置标准配方，选一种走法：',
+          style: TextStyle(fontSize: 11, color: c.text2, height: 1.4),
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 6,
+          children: [
+            ChoiceChip(
+              key: const Key('skin_ai_ref_mode_design'),
+              label: const Text('按参考图重设计'),
+              selected: !_refUsePreset,
+              onSelected: _busy
+                  ? null
+                  : (_) => setState(() => _refUsePreset = false),
+            ),
+            ChoiceChip(
+              key: const Key('skin_ai_ref_mode_preset'),
+              label: const Text('用内置标准配方'),
+              selected: _refUsePreset,
+              onSelected:
+                  _busy ? null : (_) => setState(() => _refUsePreset = true),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          _refUsePreset
+              ? '将直接使用内置配方，不看这张图、也不调视觉模型（最省、最稳）；'
+                  '图和内置造型的差异会被忽略。'
+              : '看这张图取配色与款式，输出会贴图但不与内置造型一致；'
+                  '会多一次视觉模型调用。',
+          style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
+        ),
+      ],
+    );
+  }
+
   /// 参考图识别到的一个分区色：小色块 + 中文字段名 + hex。
   Widget _refSwatch(McColors c, String label, String hex) {
     final color = _parseHexColor(hex) ?? c.muted;
@@ -1603,6 +1686,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           key: const Key('skin_ai_prompt'),
           controller: _promptCtrl,
           maxLines: 4,
+          // 输入变化要立刻反映到「有没有内置配方」的二选一上，
+          // 否则用户打完字还得点别处才看得到那个选择。
+          onChanged: (_) => setState(() {}),
           decoration: InputDecoration(
             hintText: '例如：迪迦奥特曼、孙悟空、红发女骑士',
             helperText: kSkinPromptHint,
@@ -1750,11 +1836,15 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           ),
           label: Text(_busy
               ? '正在生成皮肤…'
-              : _refImage != null
-                  ? (_batchCount > 1
-                      ? '按参考图生成 $_batchCount 张候选'
-                      : '按参考图生成皮肤')
-                  : (_batchCount > 1 ? '生成 $_batchCount 张候选皮肤' : '生成皮肤')),
+              : _refImage != null && _refUsePreset && _canonicalHit
+                  ? '用内置标准配方生成'
+                  : _refImage != null
+                      ? (_batchCount > 1
+                          ? '按参考图生成 $_batchCount 张候选'
+                          : '按参考图生成皮肤')
+                      : (_batchCount > 1
+                          ? '生成 $_batchCount 张候选皮肤'
+                          : '生成皮肤')),
           style: FilledButton.styleFrom(
             minimumSize: const Size(double.infinity, 44),
           ),

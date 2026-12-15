@@ -107,6 +107,15 @@ class SkinReferenceAnalysis {
   /// 图上明确看不到下半身 —— 此时不应让模型的「靴子/腰带」猜测主导配色。
   bool get isPartialFrame => frameHint == 'face_only' || frameHint == 'upper_body';
 
+  /// 图上没有观察到的部位（`NOT_VISIBLE` 或模型干脆没报）。
+  ///
+  /// 这份清单必须显式交给配方模型，否则它会「礼貌地」自己编一套靴子和腰带：
+  /// 实测半身人像的产出常常是「上半身对得上、下半身突然换了个色系」。
+  List<String> get missingZones => [
+        for (final zone in zoneLabels.keys)
+          if (!colors.containsKey(zone)) zone,
+      ];
+
   /// 部位名 → 中文，用于日志与提示。
   static const Map<String, String> zoneLabels = {
     'skin': '肤色',
@@ -125,7 +134,14 @@ class SkinReferenceAnalysis {
   /// 关键点：**不能只给描述**。只给描述时配方模型会把 `garmentStyle` 留在
   /// `auto`，款式靠猜；把分区色明确写出来，并点名「内层/外层必须是两个色」，
   /// 外层才会从「一块同色」变成「一件有边界的衣服」。
-  String toRecipePromptClause() {
+  ///
+  /// [priorColors]：已知角色（命中内置标准配方）缺失部位的先验色。半身像
+  /// 看不到靴子时，与其让模型自由发挥，不如告诉它「这个角色的靴子是 #xxxxxx」。
+  /// [priorName]：先验来源的角色名，只用于让提示词读起来有指代。
+  String toRecipePromptClause({
+    Map<String, String>? priorColors,
+    String? priorName,
+  }) {
     final buf = StringBuffer();
     buf.writeln(descriptionEn.trim());
 
@@ -167,6 +183,55 @@ class SkinReferenceAnalysis {
         'use them only to judge how far the observed colors above should be '
         'shaded — not as additional garment colors.',
       );
+    }
+
+    // —— 图上没有的部位：先验优先，其次才是「跟着上半身走」 ——
+    //
+    // 只在**半身像/头像**时写这一段。全身图里模型偶尔漏报某个部位（比如没提
+    // 纹章），那不是"看不到"，写进提示词反而误导。
+    //
+    // 不写这一段的后果很具体：半身像看不到靴子、腰带、裤腿，模型会各显神通
+    // 地编，常见结果是下半身换了一个完全不同的色系（上半身冷灰、下半身暖棕）。
+    const priorZones = [
+      'boots',
+      'belt',
+      'inner_garment',
+      'outer_garment',
+      'trim',
+      'hair',
+    ];
+    final missing = isPartialFrame
+        ? [
+            for (final zone in priorZones)
+              if (!colors.containsKey(zone)) zone,
+          ]
+        : const <String>[];
+    if (missing.isNotEmpty) {
+      final prior = priorColors ?? const <String, String>{};
+      final usable = <String>[];
+      for (final zone in missing) {
+        final hex = prior[zone];
+        if (hex != null && hex.trim().isNotEmpty) usable.add('$zone $hex');
+      }
+      buf.writeln();
+      buf.writeln(
+        'Not visible in this image: ${missing.map((z) => z.replaceAll('_', ' ')).join(', ')}.',
+      );
+      if (usable.isNotEmpty) {
+        final who = (priorName ?? '').trim();
+        buf.writeln(
+          'This character${who.isEmpty ? '' : ' ($who)'} has a known canonical '
+          'design; use these colors for the parts the image does not show: '
+          '${usable.join(', ')}. Keep every other field consistent with the '
+          'observed colors above.',
+        );
+      } else {
+        buf.writeln(
+          'Do not invent a contrasting color scheme for them: continue the '
+          'observed palette, using its dark or neutral end for boots and belt, '
+          'and keep garmentStyle consistent with the upper body.',
+        );
+      }
     }
     return buf.toString().trim();
   }

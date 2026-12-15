@@ -79,7 +79,7 @@ void main() {
         frameHint: 'face_only',
       );
       final clause = descOnly.toRecipePromptClause();
-      expect(clause, 'A blue blob.');
+      expect(clause.startsWith('A blue blob.'), isTrue);
       expect(clause, isNot(contains('Observed colors')));
       expect(descOnly.hasColors, isFalse);
       expect(descOnly.isPartialFrame, isTrue);
@@ -198,6 +198,50 @@ void main() {
         const ['#060628'],
       );
       expect(out['trim'], 'NOT_A_COLOR');
+    });
+  });
+
+  group('missingZones / 半身像先验', () {
+    const halfBody = SkinReferenceAnalysis(
+      subject: 'hero',
+      descriptionEn: 'Red armored hero, upper body only.',
+      colors: {'inner_garment': '#F4F4F4', 'hair': '#222222'},
+      tags: const [],
+      genderHint: 'unknown',
+      frameHint: 'upper_body',
+    );
+
+    test('缺哪些部位要能点出来', () {
+      expect(halfBody.missingZones, contains('boots'));
+      expect(halfBody.missingZones, contains('belt'));
+      expect(halfBody.missingZones, isNot(contains('hair')));
+      // 样板里模型没报 hair/eye/belt，它们就该算"没观察到"。
+      expect(analysis.missingZones, contains('belt'));
+      expect(analysis.missingZones, isNot(contains('inner_garment')));
+    });
+
+    test('半身像 + 已知角色：把内置配方的先验色写进提示词', () {
+      final clause = halfBody.toRecipePromptClause(
+        priorColors: {'boots': '#8B0000', 'belt': '#101010'},
+        priorName: '钢铁侠',
+      );
+      expect(clause, contains('Not visible in this image'));
+      expect(clause, contains('boots #8B0000'));
+      expect(clause, contains('belt #101010'));
+      expect(clause, contains('钢铁侠'));
+    });
+
+    test('半身像 + 未知角色：不许换色系，跟着上半身走', () {
+      final clause = halfBody.toRecipePromptClause();
+      expect(clause, contains('Do not invent a contrasting color scheme'));
+      expect(clause, contains('dark or neutral end'));
+    });
+
+    test('全身图不写「看不到」段，避免把漏报当缺失', () {
+      final clause = analysis.toRecipePromptClause(
+        priorColors: {'boots': '#8B0000'},
+      );
+      expect(clause, isNot(contains('Not visible in this image')));
     });
   });
 

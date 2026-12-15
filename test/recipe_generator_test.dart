@@ -511,6 +511,27 @@ void main() {
     expect(recipe.palette['accent2'], isNot('#E8B830'));
   });
 
+  group('presetZoneColors（内置配方反查分区色，当半身像先验）', () {
+    test('超人：给得出靴/腰带/内层色，且都是合法 hex', () {
+      final zones = presetZoneColors('超人');
+      expect(zones, isNotNull);
+      expect(zones!.containsKey('boots'), isTrue);
+      expect(zones.containsKey('belt'), isTrue);
+      expect(zones.containsKey('inner_garment'), isTrue);
+      for (final v in zones.values) {
+        expect(RegExp(r'^#[0-9A-F]{6}$').hasMatch(v), isTrue, reason: '$v 不是 #RRGGBB');
+      }
+    });
+
+    test('未知角色返回 null，不瞎造一套色', () {
+      expect(presetZoneColors('一只企鹅'), isNull);
+    });
+
+    test('带额外描述就不算 canonical，也不给先验', () {
+      expect(presetZoneColors('赛博朋克超人'), isNull);
+    });
+  });
+
   group('披风描述兜底（模型漏写 cape 时不丢披风）', () {
     test('描述含 crimson cape 但模型未输出 cape 时自动启用并取红色', () {
       final base = parseRecipeResponse('''{
