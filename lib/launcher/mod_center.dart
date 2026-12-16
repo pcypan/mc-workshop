@@ -35,12 +35,22 @@ import '../core/modpack_resources.dart'
         resolveCfSlug;
 import 'download_manager.dart' show DownloadManager;
 import 'download_registry.dart' show DownloadItemStatus;
+import 'downloader.dart' show runPool;
 import 'net_engine.dart';
 
 const _mrApi = 'https://api.modrinth.com/v2';
 const _cfApi = 'https://mod.mcimirror.top/curseforge/v1';
 const _cfOfficialApi = 'https://api.curseforge.com/v1';
 const _cfGameId = 432;
+
+/// 整合包安装时的文件下载并发。默认 6 在几百个 Mod 的包上会被单文件往返
+/// 拖长；PCL 同级的批量安装用十几到几十并发。
+const int _kPackDownloadConcurrency = 16;
+
+/// CurseForge 直链解析并发。每个条目至少一次镜像往返，逐个 await 在
+/// 300 个 Mod 的 CF 包上要几分钟；8 路并发足够把这一段压到几十秒，
+/// 又不至于把按 IP 限流的镜像一次打满。
+const int _kCfResolveConcurrency = 8;
 
 const _ua = {
   'User-Agent': 'MCModLocalizer/4.0 (download center)',
@@ -1123,6 +1133,7 @@ Future<(int, String)> _installMrpackBytes(
     final session = await manager.runNetTask(
       '下载整合包文件（$name）',
       tasks,
+      concurrency: _kPackDownloadConcurrency,
       onProgress: onProgress,
       cancel: cancel,
     );
@@ -1135,6 +1146,7 @@ Future<(int, String)> _installMrpackBytes(
   } else {
     final task = NetTask(tasks);
     await task.run(
+      concurrency: _kPackDownloadConcurrency,
       onProgress: onProgress,
       cancel: cancel,
     );
@@ -1273,9 +1285,8 @@ Future<(int, String)> _installCurseforgeBytes(
   final optionalMods = <String>[];
   if (raw is List) {
     final entries = raw.whereType<Map<String, dynamic>>().toList();
-    // 与 PCL 等价的容错：逐个解析（镜像没有批量端点），失败的条目重试一轮；
-    // 仍失败或拿不到下载地址的，明确记入缺失清单，绝不静默吞掉。
-    final unresolved = <(int, int, String)>[];
+    // 先做纯解析（不联网）：过滤非法条目与 optional，收集要查直链的 (pid, fid)。
+    final pending = <(int, int)>[];
     for (final e in entries) {
       final pid = (e['projectID'] as num?)?.toInt() ??
           int.tryParse('${e['projectID'] ?? ''}');
@@ -1291,37 +1302,77 @@ Future<(int, String)> _installCurseforgeBytes(
         optionalMods.add('CurseForge #$pid/$fid');
         continue;
       }
-      final parsed = await resolveCfModLink(
-        pid,
-        fid,
-        cancel: cancel,
-        cache: linkCache,
-      );
-      if (parsed != null) {
-        files.add(parsed);
-      } else {
-        unresolved.add((pid, fid, '$pid/$fid'));
-      }
+      pending.add((pid, fid));
     }
-    // 第二轮重试：网络抖动/限流导致的失败通常在这一轮恢复。
-    for (final (pid, fid, label) in unresolved) {
-      final d = await resolveCfModLink(
+    // 并发解析直链：镜像没有批量端点，只能逐个查，但不必串行 await。
+    // 失败的条目统一重试一轮；仍失败或拿不到下载地址的，明确记入缺失清单，
+    // 绝不静默吞掉。
+    final links = List<CfModLink?>.filled(pending.length, null);
+    final totalSteps = pending.length;
+    var done = 0;
+    Future<void> resolveAt(int i) async {
+      final (pid, fid) = pending[i];
+      links[i] = await resolveCfModLink(
         pid,
         fid,
         cancel: cancel,
         cache: linkCache,
       );
-      if (d != null) {
-        files.add(d);
-      } else {
+      done++;
+      final shown = done > totalSteps ? totalSteps : done;
+      onProgress?.call(NetProgress(
+        '解析直链',
+        shown,
+        totalSteps,
+        'CurseForge 直链 $shown/$totalSteps',
+      ));
+    }
+
+    await runPool<int>(
+      List<int>.generate(pending.length, (i) => i),
+      resolveAt,
+      concurrency: _kCfResolveConcurrency,
+      cancel: cancel,
+    );
+    // 第二轮重试：网络抖动/限流导致的失败通常在这一轮恢复。
+    final retry = <int>[
+      for (var i = 0; i < pending.length; i++)
+        if (links[i] == null) i,
+    ];
+    if (retry.isNotEmpty) {
+      await runPool<int>(
+        retry,
+        resolveAt,
+        concurrency: _kCfResolveConcurrency,
+        cancel: cancel,
+      );
+    }
+    // 仍未解析出来的：并发补 slug，拼上可直接点开的手动下载页链接。
+    final stillFailed = <int>[
+      for (var i = 0; i < pending.length; i++)
+        if (links[i] == null) i,
+    ];
+    final missingNotes = List<String?>.filled(pending.length, null);
+    await runPool<int>(
+      stillFailed,
+      (i) async {
+        final (pid, fid) = pending[i];
         final slug = await resolveCfSlug(pid, cache: linkCache);
-        parseMissing.add(
-          ModpackMissingFile(
-            'CurseForge #$label',
-            '解析下载地址失败（已重试）→ ${cfFilePageUrl(pid, fid, slug: slug)}',
-          ),
-        );
-      }
+        missingNotes[i] =
+            '解析下载地址失败（已重试）→ ${cfFilePageUrl(pid, fid, slug: slug)}';
+      },
+      concurrency: _kCfResolveConcurrency,
+      cancel: cancel,
+    );
+    for (final i in stillFailed) {
+      final (pid, fid) = pending[i];
+      parseMissing.add(ModpackMissingFile(
+        'CurseForge #$pid/$fid',
+        missingNotes[i] ?? '解析下载地址失败（已重试）',
+      ));
+    }
+    for (final l in links) {
+      if (l != null) files.add(l);
     }
   }
   final tasks = <NetFile>[];
@@ -1356,6 +1407,7 @@ Future<(int, String)> _installCurseforgeBytes(
     final session = await manager.runNetTask(
       '下载整合包文件（$name）',
       tasks,
+      concurrency: _kPackDownloadConcurrency,
       onProgress: onProgress,
       cancel: cancel,
     );
@@ -1367,7 +1419,11 @@ Future<(int, String)> _installCurseforgeBytes(
     failedPaths = failed.map((e) => e.path ?? e.id).toList();
   } else {
     final task = NetTask(tasks);
-    await task.run(onProgress: onProgress, cancel: cancel);
+    await task.run(
+      concurrency: _kPackDownloadConcurrency,
+      onProgress: onProgress,
+      cancel: cancel,
+    );
     wasCancelled = task.isCancelled;
     failedCount = task.failed;
     failedPaths = task.failedFiles;

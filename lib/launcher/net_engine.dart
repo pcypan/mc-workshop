@@ -809,6 +809,13 @@ class DlSources {
   }
 }
 
+/// 该下载地址是否直连 CurseForge 的官方 CDN（会按 IP 限流的那一类）。
+/// 镜像（`mod.mcimirror.top`）和 Modrinth CDN 不算。
+bool _isCurseForgeHost(String url) {
+  final low = url.toLowerCase();
+  return low.contains('forgecdn.net') || low.contains('curseforge.com');
+}
+
 /// 批量下载任务（对应 PCL 的 LoaderDownload）：统一并发、聚合进度、取消。
 class NetTask {
   final List<NetFile> files;
@@ -848,8 +855,10 @@ class NetTask {
     var next = 0;
     final total = files.length;
     final bytes = List<int>.filled(total, 0);
-    // 小文件闸门：CurseForge 按 IP 限流，几百个小文件同时打过去必然 429。
+    // 小文件闸门：CurseForge 官方 CDN 按 IP 限流，几百个小文件同时打过去会 429。
     // 小于 1 MB 的请求串行化到约 4 次/秒（250 ms 间隔），大文件不排队。
+    // 只对官方 CDN 直连生效：走镜像（mod.mcimirror.top）或 Modrinth CDN 时
+    // 不排队——以前所有小文件都过闸门，几百个小 Mod 光排队就一分多钟。
     const int smallFileBytes = 1024 * 1024;
     const Duration smallFileGap = Duration(milliseconds: 250);
     Future<void> smallTail = Future<void>.value();
@@ -887,10 +896,14 @@ class NetTask {
         if (i >= total) return;
         try {
           final f = files[i];
-          // 小文件先过闸门，避免瞬时并发把 CF 的 IP 限流打满。
+          // 小文件先过闸门，避免瞬时并发把 CF 官方 CDN 的 IP 限流打满。
+          // 只有首选源是 CurseForge 官方 CDN 才排队；镜像与 Modrinth 不限。
           final sizeHint =
               f.checker.actualSize > 0 ? f.checker.actualSize : sizes[i];
-          if (sizeHint < smallFileBytes) await smallFileGate();
+          final firstSource = f.sources.isEmpty ? '' : f.sources.first;
+          if (sizeHint < smallFileBytes && _isCurseForgeHost(firstSource)) {
+            await smallFileGate();
+          }
           final skipped = !(await f.download(
             onProgress: (p) {
               if (p.stage == '下载') {

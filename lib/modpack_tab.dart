@@ -865,7 +865,6 @@ class _ModpackTabState extends State<ModpackTab> {
       // 不再每个文件都把镜像和原址的超时各等一遍（300 个 Mod 会等于卡死）。
       final health = ChannelHealth();
       var unresolved = 0;
-      var resolved = 0;
       var rateLimited = 0;
       // 连续「非限流」的解析失败（镜像 30 秒超时 / 官方 API 不通）。
       // 429 有 Key 池轮换与止损，超时没有——这条计数补的就是那个缺口。
@@ -907,6 +906,9 @@ class _ModpackTabState extends State<ModpackTab> {
       final needResolve = toFetch
           .where((m) => !m.hasUrl && m.needsResolve && !alreadyThere(m.label))
           .length;
+      // 先做本地判定（不联网）：已存在的跳过，带直链的直接入队，
+      // 其余需要解析 CurseForge 直链的收集起来统一并发解析。
+      final toResolve = <MissingModResource>[];
       for (final m in toFetch) {
         // 已存在则跳过（幂等，重复点不会重复下载）。
         final out = resolvePackModPath(rootDir, m.relativePath);
@@ -919,88 +921,106 @@ class _ModpackTabState extends State<ModpackTab> {
             health: health,
           ));
         } else if (m.needsResolve) {
-          resolved++;
-          if (mounted) {
-            final text = '解析直链 $resolved/$needResolve · ${m.label}';
-            onPhaseProgress?.call(
-                0.5 + (needResolve > 0 ? (resolved / needResolve) * 0.1 : 0.1),
-                text);
-            setState(() {
-              _modStage = text;
-              _status = text;
-              if (needResolve > 0) _modProgress = (resolved / needResolve) * 0.3;
-            });
+          toResolve.add(m);
+        }
+      }
+      // 并发解析 CurseForge 直链：每个条目至少一次镜像往返，逐个 await 在
+      // 300 个 Mod 的包上要几分钟。固定并发池同时查；失败条目到达止损阈值
+      // 后置 aborted，池里还没开始的条目直接跳过。
+      var aborted = false;
+      var abortRate = false;
+      var finished = 0;
+      if (toResolve.isNotEmpty) {
+        await runPool<MissingModResource>(
+          toResolve,
+          (m) async {
+            if (aborted) return;
+            if (mounted) {
+              final text = '解析直链 $finished/$needResolve · ${m.label}';
+              onPhaseProgress?.call(
+                  0.5 + (needResolve > 0 ? (finished / needResolve) * 0.1 : 0.1),
+                  text);
+              setState(() {
+                _modStage = text;
+                _status = text;
+                if (needResolve > 0) _modProgress = (finished / needResolve) * 0.3;
+              });
+            }
+            var failReason = '';
+            final link = await resolveCfModLink(
+              m.projectId,
+              m.fileId,
+              cache: cfCache,
+              onFail: (reason) => failReason = reason,
+            );
+            finished++;
+            if (link == null) {
+              unresolved++;
+              if (failReason.contains('429')) {
+                rateLimited++;
+                resolveStall = 0;
+              } else {
+                resolveStall++;
+              }
+              if (failedLabels.add(m.label)) {
+                var label = m.projectId > 0
+                    ? '${m.label}（CF #${m.projectId}/${m.fileId}）'
+                    : m.label;
+                if (m.projectId > 0) {
+                  final slug = await resolveCfSlug(m.projectId, cache: cfCache);
+                  label = '$label → ${cfFilePageUrl(m.projectId, m.fileId, slug: slug)}';
+                }
+                _modFetchFailures.add(
+                  failReason.isEmpty ? label : '$label｜$failReason',
+                );
+              }
+              // 提前止损：只有**整池 Key 都在限流冷却**时继续请求才是白跑。
+              // 池里还有能用的 Key 就让它继续轮换——换一枚账号 Key 通常能接着跑完。
+              if (rateLimited >= 3 && cfApiKeyPool.allThrottled) {
+                aborted = true;
+                abortRate = true;
+                return;
+              }
+              // 通道级熔断：连续 3 个 Mod 都是「非限流」的解析失败（镜像与官方
+              // 都等满了超时），继续跑只是把后面每个 Mod 的超时再重复一遍。
+              // 429 由上面的 Key 池止损负责，这里只管超时/不通。
+              if (resolveStall >= 3) {
+                aborted = true;
+              }
+              return;
+            }
+            resolveStall = 0;
+            // 解析出的真实文件名可能与占位名不同，用真实名重建目标路径；
+            // 包内已自带（含只差加载器段的命名变体）就直接跳过，不重复下载。
+            final realOut = resolvePackModPath(rootDir, 'mods/${link.fileName}');
+            if (alreadyThere(link.fileName) || File(realOut).existsSync()) return;
+            tasks.add(NetFile(
+              DlSources.mod(link.url),
+              realOut,
+              checker: FileChecker(actualSize: link.size),
+              health: health,
+            ));
+          },
+          concurrency: 8,
+          cancel: () => aborted,
+        );
+        if (aborted) {
+          final rest = needResolve - finished;
+          if (rest > 0) {
+            _modFetchFailures.add(abortRate
+                ? '其余 $rest 个 Mod 因 CurseForge Key 限流未解析，稍后重跑即可'
+                : '其余 $rest 个 Mod 因 CurseForge 通道连续无响应未解析，稍后重跑即可');
           }
-          var failReason = '';
-          final link = await resolveCfModLink(
-            m.projectId,
-            m.fileId,
-            cache: cfCache,
-            onFail: (reason) => failReason = reason,
-          );
-          if (link == null) {
-            unresolved++;
-            if (failReason.contains('429')) {
-              rateLimited++;
-              resolveStall = 0;
-            } else {
-              resolveStall++;
-            }
-            if (failedLabels.add(m.label)) {
-              var label = m.projectId > 0
-                  ? '${m.label}（CF #${m.projectId}/${m.fileId}）'
-                  : m.label;
-              if (m.projectId > 0) {
-                final slug = await resolveCfSlug(m.projectId, cache: cfCache);
-                label = '$label → ${cfFilePageUrl(m.projectId, m.fileId, slug: slug)}';
-              }
-              _modFetchFailures.add(
-                failReason.isEmpty ? label : '$label｜$failReason',
-              );
-            }
-            // 提前止损：只有**整池 Key 都在限流冷却**时继续逐个请求才是白跑。
-            // 池里还有能用的 Key 就让它继续轮换——换一枚账号 Key 通常能接着跑完。
-            if (rateLimited >= 3 && cfApiKeyPool.allThrottled) {
-              final rest = needResolve - resolved;
-              if (rest > 0) {
-                _modFetchFailures.add('其余 $rest 个 Mod 因 CurseForge Key 限流未解析，稍后重跑即可');
-              }
-              widget.onWarn(cfApiKeyPool.total > 1
+          widget.onWarn(abortRate
+              ? (cfApiKeyPool.total > 1
                   ? 'CurseForge Key 池（${cfApiKeyPool.total} 枚）已全部限流，先停在已解析的部分。'
                       '等 1–2 分钟重跑会从断点继续；填一枚自己的 Key 可立即恢复。'
                   : 'CurseForge 直链解析连续限流（HTTP 429），先停在已解析的部分。'
                       '等 1–2 分钟重跑会从断点继续；'
-                      '或在设置页填一枚自己的 Key 立即恢复。');
-              break;
-            }
-            // 通道级熔断：连续 3 个 Mod 都是「非限流」的解析失败（镜像与官方
-            // 都等满了超时），继续跑只是把后面每个 Mod 的 60 秒再重复一遍。
-            // 429 由上面的 Key 池止损负责，这里只管超时/不通。
-            if (resolveStall >= 3) {
-              final rest = needResolve - resolved;
-              if (rest > 0) {
-                _modFetchFailures.add(
-                    '其余 $rest 个 Mod 因 CurseForge 通道连续无响应未解析，稍后重跑即可');
-              }
-              widget.onWarn(
-                  'CurseForge 直链解析连续 3 次无响应（公益镜像与官方 API 均未返回），'
+                      '或在设置页填一枚自己的 Key 立即恢复。')
+              : 'CurseForge 直链解析连续 3 次无响应（公益镜像与官方 API 均未返回），'
                   '已提前停止解析，避免每个 Mod 都等满超时。'
                   '稍后重跑会从断点继续。');
-              break;
-            }
-            continue;
-          }
-          resolveStall = 0;
-          // 解析出的真实文件名可能与占位名不同，用真实名重建目标路径；
-          // 包内已自带（含只差加载器段的命名变体）就直接跳过，不重复下载。
-          final realOut = resolvePackModPath(rootDir, 'mods/${link.fileName}');
-          if (alreadyThere(link.fileName) || File(realOut).existsSync()) continue;
-          tasks.add(NetFile(
-            DlSources.mod(link.url),
-            realOut,
-            checker: FileChecker(actualSize: link.size),
-            health: health,
-          ));
         }
       }
       if (!mounted) return;
@@ -1041,6 +1061,7 @@ class _ModpackTabState extends State<ModpackTab> {
       final session = await DownloadManager.instance.runNetTask(
         '整合包 Mod（${tasks.length} 个）',
         tasks,
+        concurrency: 16,
         onProgress: (p) {
           final downloadPart = p.total > 0 ? p.done / p.total : 0.0;
           // 合并阶段报的是「分片 i/n」，不是字节，别拿它算百分比，
