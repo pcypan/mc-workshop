@@ -500,12 +500,22 @@ class NetFile {
     final client = newHttpClient();
     try {
       // 先探头部：拿大小 + 是否支持 Range。
-      final headReq = http.Request('HEAD', Uri.parse(url))..headers.addAll(_ua);
-      final head = await client.send(headReq).timeout(const Duration(seconds: 25));
-      final cl = head.headers['content-length'];
-      final size = int.tryParse(cl ?? '') ?? -1;
-      final rangeOk = head.headers['accept-ranges']?.toLowerCase() == 'bytes';
-      await head.stream.drain<void>();
+      // HEAD 只是优化（分块/续传）；部分源（实测 Forge 官方 maven 偶发）
+      // HEAD 会挂住而 GET 能出数据，探不到时退回普通单线程 GET，不能直接判死。
+      var size = -1;
+      var rangeOk = false;
+      try {
+        final headReq = http.Request('HEAD', Uri.parse(url))..headers.addAll(_ua);
+        final head =
+            await client.send(headReq).timeout(const Duration(seconds: 10));
+        final cl = head.headers['content-length'];
+        size = int.tryParse(cl ?? '') ?? -1;
+        rangeOk = head.headers['accept-ranges']?.toLowerCase() == 'bytes';
+        await head.stream.drain<void>().timeout(const Duration(seconds: 5));
+      } catch (_) {
+        size = -1;
+        rangeOk = false;
+      }
       final expect = checker.actualSize > 0 ? checker.actualSize : size;
       // HEAD 给出的大小补进 declaredSize，供低速检测判断是否为大文件。
       final guardSize = declaredSize > 0 ? declaredSize : size;
@@ -838,12 +848,20 @@ class DlSources {
   /// 原址是 Forge/Fabric 自己的 maven（不是 Mojang 官方域），本身有效；
   /// BMCLAPI 整站不可达时若没有这一层，加载器库会全部失败、加载器装不上。
   static List<String> library(String original) {
+    // 加载器 maven（Forge/NeoForge/Fabric/Quilt）同样有 BMCLAPI 镜像；
+    // 实测官方 maven.minecraftforge.net 在部分网络下直接不可达，而
+    // bmclapi2 的 /maven 能正常提供同一路径（PCL 也走这里）。
     final maven = _rewrite(
       original,
       const {
         'https://piston-data.mojang.com': '$_mirror/maven',
         'https://piston-meta.mojang.com': '$_mirror/maven',
         'https://libraries.minecraft.net': '$_mirror/maven',
+        'https://maven.minecraftforge.net': '$_mirror/maven',
+        'https://files.minecraftforge.net/maven': '$_mirror/maven',
+        'https://maven.neoforged.net/releases': '$_mirror/maven',
+        'https://maven.fabricmc.net': '$_mirror/maven',
+        'https://maven.quiltmc.org/repository/release': '$_mirror/maven',
       },
     );
     final libraries = _rewrite(
@@ -855,10 +873,6 @@ class DlSources {
       },
     );
     // 原址对所有库都保留：普通库是 Mojang 官方 CDN，加载器库是各自的 maven。
-    //
-    // 注意 _rewrite 只认得 piston-* / libraries.minecraft.net：Forge / NeoForge /
-    // Fabric 自己的 maven 不在映射表里，上面两项会原样返回，旧实现等于把同一个
-    // 官方地址塞了三遍——失败时对着同一条死连接白打三次超时。按序去重。
     final out = <String>[];
     for (final u in [maven, libraries, original]) {
       if (!out.contains(u)) out.add(u);

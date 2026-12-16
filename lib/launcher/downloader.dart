@@ -1441,42 +1441,66 @@ Future<void> prefetchForgeProfileLibraries(
   final entries = <({String rel, String url, String sha1, int size})>[];
   try {
     final archive = ZipDecoder().decodeBytes(File(jarPath).readAsBytesSync());
-    ArchiveFile? prof;
-    for (final f in archive.files) {
-      if (f.name == 'install_profile.json') {
-        prof = f;
-        break;
-      }
-    }
-    if (prof == null) return;
-    final decoded = jsonDecode(utf8.decode(prof.content));
-    if (decoded is! Map) return;
-    final libs = decoded['libraries'];
-    if (libs is! List) return;
     final seen = <String>{};
-    for (final raw in libs) {
-      if (raw is! Map) continue;
-      // 老式 install_profile 可能带仅服务端 / 客户端不需要的库。
-      if (raw['clientreq'] == false || raw['serverOnly'] == true) continue;
-      final name = '${raw['name'] ?? ''}';
-      final downloads = raw['downloads'];
-      Map<String, dynamic>? art;
-      if (downloads is Map && downloads['artifact'] is Map) {
-        art = Map<String, dynamic>.from(downloads['artifact'] as Map);
+    void collect(ArchiveFile? f) {
+      if (f == null) return;
+      final decoded = jsonDecode(utf8.decode(f.content));
+      if (decoded is! Map) return;
+      final libs = decoded['libraries'];
+      if (libs is! List) return;
+      for (final raw in libs) {
+        if (raw is! Map) continue;
+        // 老式 install_profile 可能带仅服务端 / 客户端不需要的库。
+        if (raw['clientreq'] == false || raw['serverOnly'] == true) continue;
+        final name = '${raw['name'] ?? ''}';
+        final downloads = raw['downloads'];
+        Map<String, dynamic>? art;
+        if (downloads is Map && downloads['artifact'] is Map) {
+          art = Map<String, dynamic>.from(downloads['artifact'] as Map);
+        }
+        var rel = '${art?['path'] ?? ''}'.trim();
+        if (rel.isEmpty) rel = mavenRelativePath(name);
+        if (rel.isEmpty || !isSafeRelativeZipPath(rel)) continue;
+        var url = '${art?['url'] ?? ''}'.trim();
+        if (url.isEmpty) {
+          final group = name.split(':').first;
+          url = '${_mavenRepoFor(group)}$rel';
+        }
+        final size = (art?['size'] as num?)?.toInt() ?? 0;
+        final sha1 = '${art?['sha1'] ?? ''}'.trim();
+        if (!seen.add(rel.toLowerCase())) continue;
+        entries.add((rel: rel, url: url, sha1: sha1, size: size));
+        // 版本清单里的库也可能带 classifiers（natives 等）。
+        if (downloads is Map && downloads['classifiers'] is Map) {
+          for (final cls in (downloads['classifiers'] as Map).values) {
+            if (cls is! Map) continue;
+            var crel = '${cls['path'] ?? ''}'.trim();
+            var curl = '${cls['url'] ?? ''}'.trim();
+            if (crel.isEmpty || !isSafeRelativeZipPath(crel)) continue;
+            if (curl.isEmpty) curl = url.replaceFirst(rel, crel);
+            if (!seen.add(crel.toLowerCase())) continue;
+            entries.add((
+              rel: crel,
+              url: curl,
+              sha1: '${cls['sha1'] ?? ''}'.trim(),
+              size: (cls['size'] as num?)?.toInt() ?? 0,
+            ));
+          }
+        }
       }
-      var rel = '${art?['path'] ?? ''}'.trim();
-      if (rel.isEmpty) rel = mavenRelativePath(name);
-      if (rel.isEmpty || !isSafeRelativeZipPath(rel)) continue;
-      var url = '${art?['url'] ?? ''}'.trim();
-      if (url.isEmpty) {
-        final group = name.split(':').first;
-        url = '${_mavenRepoFor(group)}$rel';
-      }
-      final size = (art?['size'] as num?)?.toInt() ?? 0;
-      final sha1 = '${art?['sha1'] ?? ''}'.trim();
-      if (!seen.add(rel.toLowerCase())) continue;
-      entries.add((rel: rel, url: url, sha1: sha1, size: size));
     }
+
+    ArchiveFile? prof;
+    ArchiveFile? ver;
+    for (final f in archive.files) {
+      if (f.name == 'install_profile.json') prof = f;
+      if (f.name == 'version.json') ver = f;
+    }
+    // install_profile 是 installer 跑 processors 需要的工具库；
+    // version.json 是最终游戏 profile 依赖（asm/jline/night-config 等）——
+    // 缺了这些 installer 会自己单线程去官方 maven 拉，慢源下能卡好几分钟。
+    collect(prof);
+    collect(ver);
   } catch (_) {
     return;
   }

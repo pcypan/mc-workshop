@@ -1,4 +1,4 @@
-import 'dart:io';
+﻿import 'dart:io';
 
 import 'package:mc_localizer_flutter/launcher/net_engine.dart';
 import 'package:test/test.dart';
@@ -85,13 +85,19 @@ void main() {
     );
   }, timeout: const Timeout(Duration(seconds: 20)));
 
-  test('Forge/NeoForge 自己的 maven 不再重复塞三个相同源', () {
+  test('Forge/NeoForge 自己的 maven 走 BMCLAPI 镜像且不重复', () {
     const forge =
         'https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.6/forge-1.20.1-47.4.6-installer.jar';
-    expect(DlSources.library(forge), [forge]);
+    expect(DlSources.library(forge), [
+      'https://bmclapi2.bangbang93.com/maven/net/minecraftforge/forge/1.20.1-47.4.6/forge-1.20.1-47.4.6-installer.jar',
+      forge,
+    ]);
     const neo =
         'https://maven.neoforged.net/releases/net/neoforged/neoforge/21.1.172/neoforge-21.1.172-installer.jar';
-    expect(DlSources.library(neo), [neo]);
+    expect(DlSources.library(neo), [
+      'https://bmclapi2.bangbang93.com/maven/net/neoforged/neoforge/21.1.172/neoforge-21.1.172-installer.jar',
+      neo,
+    ]);
     // Mojang 官方库仍是三源（两条 BMCLAPI 镜像 + 原址）。
     final mojang = DlSources.library(
       'https://libraries.minecraft.net/com/mojang/gson/gson-2.10.jar',

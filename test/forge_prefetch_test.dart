@@ -10,6 +10,7 @@ void main() {
   test('预下载 install_profile 声明的 Forge 支持库到 libraries/', () async {
     final libA = List<int>.generate(4096, (i) => i % 251);
     final libB = List<int>.generate(1024, (i) => (i * 3) % 253);
+    final libC = List<int>.generate(2048, (i) => (i * 7) % 241);
     final requested = <String>[];
     final server = await HttpServer.bind('127.0.0.1', 0);
     addTearDown(() => server.close(force: true));
@@ -18,6 +19,7 @@ void main() {
       final bytes = switch (req.uri.path) {
         '/a-1.0.jar' => libA,
         '/b-2.0.jar' => libB,
+        '/c-3.0.jar' => libC,
         _ => null,
       };
       if (bytes == null) {
@@ -78,9 +80,26 @@ void main() {
       ],
     };
     final jar = File('${tmp.path}${Platform.pathSeparator}installer.jar');
+    final versionJson = {
+      'libraries': [
+        {
+          'name': 'org.example:c:3.0',
+          'downloads': {
+            'artifact': {
+              'path': 'org/example/c/3.0/c-3.0.jar',
+              'url': urlOf('/c-3.0.jar'),
+              'sha1': sha1.convert(libC).toString(),
+              'size': libC.length,
+            },
+          },
+        },
+      ],
+    };
     final archive = Archive()
       ..addFile(ArchiveFile.bytes(
-          'install_profile.json', utf8.encode(jsonEncode(profile))));
+          'install_profile.json', utf8.encode(jsonEncode(profile))))
+      ..addFile(ArchiveFile.bytes(
+          'version.json', utf8.encode(jsonEncode(versionJson))));
     jar.writeAsBytesSync(ZipEncoder().encode(archive));
 
     final mc = Directory('${tmp.path}${Platform.pathSeparator}mc')
@@ -103,6 +122,11 @@ void main() {
       File('${libRoot}com${Platform.pathSeparator}example${Platform.pathSeparator}b${Platform.pathSeparator}2.0${Platform.pathSeparator}b-2.0.jar')
           .readAsBytesSync(),
       libB,
+    );
+    expect(
+      File('${libRoot}org${Platform.pathSeparator}example${Platform.pathSeparator}c${Platform.pathSeparator}3.0${Platform.pathSeparator}c-3.0.jar')
+          .readAsBytesSync(),
+      libC,
     );
     expect(
       File('${libRoot}com${Platform.pathSeparator}example${Platform.pathSeparator}server${Platform.pathSeparator}1.0${Platform.pathSeparator}server-1.0.jar')
