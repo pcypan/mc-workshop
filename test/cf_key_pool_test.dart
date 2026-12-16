@@ -122,5 +122,26 @@ void main() {
       expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(50),
           reason: '立即再请求应被压到间隔之后');
     });
+
+    test('throttle 并发安全：同时到达的多路请求按时间槽依次排开', () async {
+      const gap = Duration(milliseconds: 60);
+      final pool = CfKeyPool(const ['k1'], minRequestGap: gap);
+      final sw = Stopwatch()..start();
+      final stamps = <int>[];
+      await Future.wait(List.generate(5, (_) async {
+        await pool.throttle();
+        stamps.add(sw.elapsedMicroseconds);
+      }));
+      sw.stop();
+      stamps.sort();
+      // 5 路并发若同时读到旧时间戳会一起放行（旧实现的 bug）；
+      // 预占时间槽后应排成 0/60/120/180/240ms，总耗时至少 4×gap。
+      expect(sw.elapsedMilliseconds, greaterThanOrEqualTo(200),
+          reason: '并发调用也必须逐次相隔 minRequestGap，不能打成一次突发');
+      for (var i = 1; i < stamps.length; i++) {
+        expect(stamps[i] - stamps[i - 1], greaterThanOrEqualTo(45000),
+            reason: '相邻放行间隔应接近 minRequestGap（留 15ms 调度余量）');
+      }
+    });
   });
 }

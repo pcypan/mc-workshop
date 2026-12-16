@@ -295,6 +295,9 @@ class NetFile {
     Future<void> Function()? gate,
     /// 限速钩子：写入每个 chunk 前按字节数 await，全局限速由共享令牌桶实现。
     Future<void> Function(int bytes)? throttle,
+    /// 每个实际尝试的下载源发起请求前的钩子（小文件闸门）：
+    /// 不只是看首个源，换源回退到官方 CDN 时也会再经过它。
+    Future<void> Function(String url)? beforeSource,
     /// 响应体停滞超时：两次数据到达间隔超过它即认定这个源卡死并切换。
     /// 生产用默认值；测试可传短值快速覆盖卡源场景。
     Duration stallTimeout = streamStallTimeout,
@@ -348,6 +351,11 @@ class NetFile {
         src.failed = true;
         src.error = '本批次该通道已判定不可用';
         continue;
+      }
+      // 小文件闸门按「实际尝试的源」判断：首源是镜像时不排队，但镜像失败
+      // 回退到官方 CDN 的这一次也必须过闸，否则并发回退仍会突发打满 429。
+      if (beforeSource != null) {
+        await beforeSource(src.url);
       }
       report(
         '下载',
@@ -811,9 +819,16 @@ class DlSources {
 
 /// 该下载地址是否直连 CurseForge 的官方 CDN（会按 IP 限流的那一类）。
 /// 镜像（`mod.mcimirror.top`）和 Modrinth CDN 不算。
+///
+/// 按 URL 的 host 后缀判断，不用 `contains`：避免路径/参数里出现
+/// `curseforge.com` 字样时被误判成官方源而白吃闸门。
 bool _isCurseForgeHost(String url) {
-  final low = url.toLowerCase();
-  return low.contains('forgecdn.net') || low.contains('curseforge.com');
+  final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  if (host.isEmpty) return false;
+  return host == 'curseforge.com' ||
+      host.endsWith('.curseforge.com') ||
+      host == 'forgecdn.net' ||
+      host.endsWith('.forgecdn.net');
 }
 
 /// 批量下载任务（对应 PCL 的 LoaderDownload）：统一并发、聚合进度、取消。
@@ -897,13 +912,10 @@ class NetTask {
         try {
           final f = files[i];
           // 小文件先过闸门，避免瞬时并发把 CF 官方 CDN 的 IP 限流打满。
-          // 只有首选源是 CurseForge 官方 CDN 才排队；镜像与 Modrinth 不限。
+          // 闸门按实际尝试的源判断（放在 NetFile.download 的换源循环里）：
+          // 首选镜像不排队，镜像失败回退到官方 CDN 时仍然排队。
           final sizeHint =
               f.checker.actualSize > 0 ? f.checker.actualSize : sizes[i];
-          final firstSource = f.sources.isEmpty ? '' : f.sources.first;
-          if (sizeHint < smallFileBytes && _isCurseForgeHost(firstSource)) {
-            await smallFileGate();
-          }
           final skipped = !(await f.download(
             onProgress: (p) {
               if (p.stage == '下载') {
@@ -915,6 +927,11 @@ class NetTask {
             cancel: () => _cancelled || (cancel?.call() ?? false),
             gate: gate == null ? null : () => gate(i),
             throttle: throttle,
+            beforeSource: (url) async {
+              if (sizeHint < smallFileBytes && _isCurseForgeHost(url)) {
+                await smallFileGate();
+              }
+            },
           ));
           // 成功或已有文件：按真实大小计入，忽略引擎内部的 1/1 占位进度。
           reportFile(i, sizes[i], sizes[i]);

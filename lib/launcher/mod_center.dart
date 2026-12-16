@@ -1308,16 +1308,24 @@ Future<(int, String)> _installCurseforgeBytes(
     // 失败的条目统一重试一轮；仍失败或拿不到下载地址的，明确记入缺失清单，
     // 绝不静默吞掉。
     final links = List<CfModLink?>.filled(pending.length, null);
+    final linkErrors = List<String?>.filled(pending.length, null);
+    final poolErrors = <String>[];
     final totalSteps = pending.length;
     var done = 0;
     Future<void> resolveAt(int i) async {
       final (pid, fid) = pending[i];
-      links[i] = await resolveCfModLink(
-        pid,
-        fid,
-        cancel: cancel,
-        cache: linkCache,
-      );
+      try {
+        links[i] = await resolveCfModLink(
+          pid,
+          fid,
+          cancel: cancel,
+          cache: linkCache,
+        );
+      } catch (e) {
+        // 异常不再抛给并发池被静默吞掉：按条目下标记下，重试与缺失清单
+        // 都能带上具体原因与可点的手动下载页。
+        linkErrors[i] = '$e';
+      }
       done++;
       final shown = done > totalSteps ? totalSteps : done;
       onProgress?.call(NetProgress(
@@ -1328,24 +1336,24 @@ Future<(int, String)> _installCurseforgeBytes(
       ));
     }
 
-    await runPool<int>(
+    poolErrors.addAll(await runPool<int>(
       List<int>.generate(pending.length, (i) => i),
       resolveAt,
       concurrency: _kCfResolveConcurrency,
       cancel: cancel,
-    );
+    ));
     // 第二轮重试：网络抖动/限流导致的失败通常在这一轮恢复。
     final retry = <int>[
       for (var i = 0; i < pending.length; i++)
         if (links[i] == null) i,
     ];
     if (retry.isNotEmpty) {
-      await runPool<int>(
+      poolErrors.addAll(await runPool<int>(
         retry,
         resolveAt,
         concurrency: _kCfResolveConcurrency,
         cancel: cancel,
-      );
+      ));
     }
     // 仍未解析出来的：并发补 slug，拼上可直接点开的手动下载页链接。
     final stillFailed = <int>[
@@ -1353,22 +1361,33 @@ Future<(int, String)> _installCurseforgeBytes(
         if (links[i] == null) i,
     ];
     final missingNotes = List<String?>.filled(pending.length, null);
-    await runPool<int>(
+    poolErrors.addAll(await runPool<int>(
       stillFailed,
       (i) async {
         final (pid, fid) = pending[i];
-        final slug = await resolveCfSlug(pid, cache: linkCache);
-        missingNotes[i] =
-            '解析下载地址失败（已重试）→ ${cfFilePageUrl(pid, fid, slug: slug)}';
+        try {
+          final slug = await resolveCfSlug(pid, cache: linkCache);
+          missingNotes[i] =
+              '解析下载地址失败（已重试）→ ${cfFilePageUrl(pid, fid, slug: slug)}';
+        } catch (e) {
+          missingNotes[i] = '解析下载地址失败（已重试）｜补项目名异常：$e';
+        }
       },
       concurrency: _kCfResolveConcurrency,
       cancel: cancel,
-    );
+    ));
+    // 并发池兜底：worker 内已捕获常规异常；若进度回调等更外层仍抛出错误，
+    // 也并入原因，避免条目被无声漏掉。
+    final poolErrorNote =
+        poolErrors.isEmpty ? null : '解析异常（已重试）：${poolErrors.first}';
     for (final i in stillFailed) {
       final (pid, fid) = pending[i];
       parseMissing.add(ModpackMissingFile(
         'CurseForge #$pid/$fid',
-        missingNotes[i] ?? '解析下载地址失败（已重试）',
+        missingNotes[i] ??
+            (linkErrors[i] != null
+                ? '解析异常（已重试）：${linkErrors[i]}'
+                : poolErrorNote ?? '解析下载地址失败（已重试）'),
       ));
     }
     for (final l in links) {

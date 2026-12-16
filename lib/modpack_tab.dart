@@ -903,9 +903,6 @@ class _ModpackTabState extends State<ModpackTab> {
         return localIds.contains(modNameKey(base).split('-').first);
       }
 
-      final needResolve = toFetch
-          .where((m) => !m.hasUrl && m.needsResolve && !alreadyThere(m.label))
-          .length;
       // 先做本地判定（不联网）：已存在的跳过，带直链的直接入队，
       // 其余需要解析 CurseForge 直链的收集起来统一并发解析。
       final toResolve = <MissingModResource>[];
@@ -924,38 +921,57 @@ class _ModpackTabState extends State<ModpackTab> {
           toResolve.add(m);
         }
       }
+      // 进度分母与「其余 N 个」都按实际进入解析队列的条数算：
+      // 本地已有、被跳过的条目不应被计入待解析数。
+      final resolveTotal = toResolve.length;
       // 并发解析 CurseForge 直链：每个条目至少一次镜像往返，逐个 await 在
       // 300 个 Mod 的包上要几分钟。固定并发池同时查；失败条目到达止损阈值
       // 后置 aborted，池里还没开始的条目直接跳过。
+      // 池内含 try/catch：任何 worker 异常都按失败写入清单，不再被静默吞掉。
       var aborted = false;
       var abortRate = false;
       var finished = 0;
       if (toResolve.isNotEmpty) {
-        await runPool<MissingModResource>(
+        final poolErrors = await runPool<MissingModResource>(
           toResolve,
           (m) async {
             if (aborted) return;
             if (mounted) {
-              final text = '解析直链 $finished/$needResolve · ${m.label}';
+              final text = '解析直链 $finished/$resolveTotal · ${m.label}';
               onPhaseProgress?.call(
-                  0.5 + (needResolve > 0 ? (finished / needResolve) * 0.1 : 0.1),
-                  text);
+                  0.5 + (finished / resolveTotal) * 0.1, text);
               setState(() {
                 _modStage = text;
                 _status = text;
-                if (needResolve > 0) _modProgress = (finished / needResolve) * 0.3;
+                _modProgress = (finished / resolveTotal) * 0.3;
               });
             }
             var failReason = '';
-            final link = await resolveCfModLink(
-              m.projectId,
-              m.fileId,
-              cache: cfCache,
-              onFail: (reason) => failReason = reason,
-            );
+            CfModLink? link;
+            Object? error;
+            try {
+              link = await resolveCfModLink(
+                m.projectId,
+                m.fileId,
+                cache: cfCache,
+                onFail: (reason) => failReason = reason,
+              );
+            } catch (e) {
+              error = e;
+            }
             finished++;
             if (link == null) {
               unresolved++;
+              if (error != null) {
+                resolveStall++;
+                if (failedLabels.add(m.label)) {
+                  _modFetchFailures.add(
+                    '${m.label}（CF #${m.projectId}/${m.fileId}）｜解析异常：$error',
+                  );
+                }
+                if (resolveStall >= 3) aborted = true;
+                return;
+              }
               if (failReason.contains('429')) {
                 rateLimited++;
                 resolveStall = 0;
@@ -967,8 +983,14 @@ class _ModpackTabState extends State<ModpackTab> {
                     ? '${m.label}（CF #${m.projectId}/${m.fileId}）'
                     : m.label;
                 if (m.projectId > 0) {
-                  final slug = await resolveCfSlug(m.projectId, cache: cfCache);
-                  label = '$label → ${cfFilePageUrl(m.projectId, m.fileId, slug: slug)}';
+                  try {
+                    final slug =
+                        await resolveCfSlug(m.projectId, cache: cfCache);
+                    label =
+                        '$label → ${cfFilePageUrl(m.projectId, m.fileId, slug: slug)}';
+                  } catch (_) {
+                    // slug 只影响链接是否可点，拿不到就用搜索页兜底。
+                  }
                 }
                 _modFetchFailures.add(
                   failReason.isEmpty ? label : '$label｜$failReason',
@@ -992,20 +1014,38 @@ class _ModpackTabState extends State<ModpackTab> {
             resolveStall = 0;
             // 解析出的真实文件名可能与占位名不同，用真实名重建目标路径；
             // 包内已自带（含只差加载器段的命名变体）就直接跳过，不重复下载。
-            final realOut = resolvePackModPath(rootDir, 'mods/${link.fileName}');
-            if (alreadyThere(link.fileName) || File(realOut).existsSync()) return;
-            tasks.add(NetFile(
-              DlSources.mod(link.url),
-              realOut,
-              checker: FileChecker(actualSize: link.size),
-              health: health,
-            ));
+            try {
+              final realOut =
+                  resolvePackModPath(rootDir, 'mods/${link.fileName}');
+              if (alreadyThere(link.fileName) || File(realOut).existsSync()) {
+                return;
+              }
+              tasks.add(NetFile(
+                DlSources.mod(link.url),
+                realOut,
+                checker: FileChecker(actualSize: link.size),
+                health: health,
+              ));
+            } catch (e) {
+              // 结果落地（路径/入队）异常同样记失败，不静默漏掉。
+              unresolved++;
+              if (failedLabels.add(m.label)) {
+                _modFetchFailures.add(
+                  '${m.label}（CF #${m.projectId}/${m.fileId}）｜加入下载队列异常：$e',
+                );
+              }
+            }
           },
           concurrency: 8,
           cancel: () => aborted,
         );
+        // 池兜底：worker 内部已捕获常见异常，这里防止更外层异常被静默丢弃。
+        for (final e in poolErrors) {
+          unresolved++;
+          _modFetchFailures.add('CurseForge 直链解析异常：$e');
+        }
         if (aborted) {
-          final rest = needResolve - finished;
+          final rest = resolveTotal - finished;
           if (rest > 0) {
             _modFetchFailures.add(abortRate
                 ? '其余 $rest 个 Mod 因 CurseForge Key 限流未解析，稍后重跑即可'
@@ -1053,7 +1093,7 @@ class _ModpackTabState extends State<ModpackTab> {
 
       setState(() {
         _modStage = '正在下载 ${tasks.length} 个 Mod…';
-        _modProgress = needResolve > 0 ? 0.3 : 0;
+        _modProgress = resolveTotal > 0 ? 0.3 : 0;
         _status = _modStage;
       });
       // 登记成 PCL 式逐文件会话：下载管理页与本页内嵌卡片都能看到每个
@@ -1074,8 +1114,8 @@ class _ModpackTabState extends State<ModpackTab> {
           onPhaseProgress?.call(0.6 + downloadPart * 0.4, stageText);
           if (!mounted) return;
           setState(() {
-            _modProgress = (needResolve > 0 ? 0.3 : 0) +
-                downloadPart * (needResolve > 0 ? 0.7 : 1);
+            _modProgress = (resolveTotal > 0 ? 0.3 : 0) +
+                downloadPart * (resolveTotal > 0 ? 0.7 : 1);
             _modStage = stageText;
             _status = _modStage;
           });

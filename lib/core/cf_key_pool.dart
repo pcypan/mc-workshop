@@ -61,7 +61,11 @@ class CfKeyPool {
   final Duration minRequestGap;
 
   int _cursor = 0;
-  DateTime _lastRequestAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// 下一个可发请求的时间槽。并发调用 [throttle] 时在进入 await 之前就同步
+  /// 预占各自的槽位：否则多路同时读到同一个旧时间戳、一起等待又一起发出，
+  /// 最小间隔会被击穿成一次突发，反而更容易撞 429。
+  DateTime _nextSlot = DateTime.fromMillisecondsSinceEpoch(0);
 
   List<String> get keys => List.unmodifiable(_keys);
   int get total => _keys.length;
@@ -137,14 +141,18 @@ class CfKeyPool {
     return false;
   }
 
-  /// 官方 API 发请求前调用，保证两次请求间隔不小于 [minRequestGap]。
+  /// 官方 API 发请求前调用，保证任意两次请求间隔不小于 [minRequestGap]。
+  ///
+  /// 并发安全：时间槽在第一个 await 之前同步预占，多个并发调用会按进入顺序
+  /// 依次排开，而不是同时读完旧时间戳后一起放行。
   Future<void> throttle() async {
     final now = DateTime.now();
-    final earliest = _lastRequestAt.add(minRequestGap);
-    if (earliest.isAfter(now)) {
-      await Future<void>.delayed(earliest.difference(now));
+    final slot = _nextSlot.isAfter(now) ? _nextSlot : now;
+    _nextSlot = slot.add(minRequestGap);
+    final wait = slot.difference(now);
+    if (wait > Duration.zero) {
+      await Future<void>.delayed(wait);
     }
-    _lastRequestAt = DateTime.now();
   }
 
   /// 清空冷却与失效记录（设置页改 Key、用户手动重试时调用）。
@@ -152,6 +160,6 @@ class CfKeyPool {
     _dead.clear();
     _cooldown.clear();
     _cursor = 0;
-    _lastRequestAt = DateTime.fromMillisecondsSinceEpoch(0);
+    _nextSlot = DateTime.fromMillisecondsSinceEpoch(0);
   }
 }
