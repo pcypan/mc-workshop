@@ -33,6 +33,40 @@ const _ua = {
 /// `Stream.timeout` 按事件间隔计时，正好覆盖这种场景。
 const Duration streamStallTimeout = Duration(seconds: 30);
 
+/// 同一源断流后原地续传的重试次数。
+///
+/// 实测 Forge installer jar（6 MB）下到 5.5 MB 时遇到一次 30s 无数据，
+/// 旧逻辑直接换源并清掉 .part，对着同一个官方地址从 0 重新下了三遍；
+/// 断流多半是 TCP 假死而不是源挂了，带着已有 .part 用 Range 续传即可。
+const int _kSameSourceResumeRetries = 2;
+
+/// 断流类错误是否值得对同一个源续传重试。
+/// 4xx/5xx 状态码与校验失败重试同源没有意义，直接换源。
+bool _isResumableStreamError(Object e) {
+  if (e is NetCancelled) return false;
+  if (e is TimeoutException || e is SocketException || e is HttpException) {
+    return true;
+  }
+  final s = e.toString();
+  if (s.contains('HTTP ') || s.contains('校验失败')) return false;
+  if (s.contains('大小不符')) return true;
+  return s.contains('No stream event') ||
+      s.contains('Connection closed') ||
+      s.contains('Connection reset') ||
+      s.contains('Broken pipe');
+}
+
+/// 是否存在可续传的半截文件（单线程 .part 或分块 .partN）。
+bool _hasResumablePartial(String outPath) {
+  final p = File('$outPath.part');
+  if (p.existsSync() && p.lengthSync() > 0) return true;
+  for (var i = 0; i < NetFile.pieces; i++) {
+    final pf = File('$outPath.part$i');
+    if (pf.existsSync() && pf.lengthSync() > 0) return true;
+  }
+  return false;
+}
+
 /// 低速切源：只有超过此大小的文件才检测（小文件慢启动属正常，切源反而更慢）。
 const int slowSpeedMinFileBytes = 1024 * 1024; // 1 MiB
 
@@ -364,36 +398,58 @@ class NetFile {
         '${i + 1}/${srcs.length} · ${src.url.split('/').last}',
       );
       try {
-        await _downloadFrom(
-          src.url,
-          localPath,
-          checker,
-          // 只有第一次尝试能复用 .part：换源后内容可能不同，不能接着写。
-          allowResume: i == 0,
-          onProgress: (d, t) => report('下载', d, t, t > 0 ? '$d / $t' : '$d B'),
-          onPieces: (done) {
-            lastPieces = List<int>.from(done);
-            onPieces?.call(done);
-          },
-          cancel: cancel,
-          gate: gate,
-          throttle: throttle,
-          stallTimeout: stallTimeout,
-          declaredSize: declaredSize,
-          slowGrace: slowGrace,
-          slowMinBps: slowMinBps,
-          slowGuardEnabled: slowGuardEnabled,
-          onMerge: (i, n) => report('合并', 0, 1, '合并分片 $i/$n'),
-        );
-        // 刚下载的新文件必须严格校验：这里**不**传 isLocalized。
-        // 同目录存在 _zh_cn.jar 时若也豁免，损坏的下载会被放行。
-        final bad = await checker.verifyAsync(localPath);
-        if (bad != null) throw Exception('校验失败：$bad');
+        // 同一源断流时先原地续传，不急着换源：换源会清掉 .part，
+        // 对同一个官方地址（如 Forge maven，BMCLAPI 没镜像）等于白下重来。
+        for (var attempt = 0;; attempt++) {
+          try {
+            await _downloadFrom(
+              src.url,
+              localPath,
+              checker,
+              // 只有第一次尝试能复用 .part：换源后内容可能不同，不能接着写。
+              // 同一源续传重试（attempt > 0）可以继续用。
+              allowResume: i == 0 || attempt > 0,
+              onProgress: (d, t) =>
+                  report('下载', d, t, t > 0 ? '$d / $t' : '$d B'),
+              onPieces: (done) {
+                lastPieces = List<int>.from(done);
+                onPieces?.call(done);
+              },
+              cancel: cancel,
+              gate: gate,
+              throttle: throttle,
+              stallTimeout: stallTimeout,
+              declaredSize: declaredSize,
+              slowGrace: slowGrace,
+              slowMinBps: slowMinBps,
+              slowGuardEnabled: slowGuardEnabled,
+              onMerge: (i, n) => report('合并', 0, 1, '合并分片 $i/$n'),
+            );
+            // 刚下载的新文件必须严格校验：这里**不**传 isLocalized。
+            // 同目录存在 _zh_cn.jar 时若也豁免，损坏的下载会被放行。
+            final bad = await checker.verifyAsync(localPath);
+            if (bad != null) throw Exception('校验失败：$bad');
+            break;
+          } catch (e) {
+            if (e is NetCancelled) rethrow;
+            if (attempt < _kSameSourceResumeRetries &&
+                _isResumableStreamError(e) &&
+                _hasResumablePartial(localPath)) {
+              report(
+                '下载',
+                0,
+                1,
+                '连接中断，断点续传重试（第 ${attempt + 1}/$_kSameSourceResumeRetries 次）',
+              );
+              continue;
+            }
+            rethrow;
+          }
+        }
         health?.ok(src.url);
         report('完成', 1, 1, '就绪：$localPath');
         return true;
       } catch (e) {
-        if (e is NetCancelled) rethrow;
         src.failed = true;
         src.error = e;
         lastError = e;
@@ -791,7 +847,15 @@ class DlSources {
       },
     );
     // 原址对所有库都保留：普通库是 Mojang 官方 CDN，加载器库是各自的 maven。
-    return [maven, libraries, original];
+    //
+    // 注意 _rewrite 只认得 piston-* / libraries.minecraft.net：Forge / NeoForge /
+    // Fabric 自己的 maven 不在映射表里，上面两项会原样返回，旧实现等于把同一个
+    // 官方地址塞了三遍——失败时对着同一条死连接白打三次超时。按序去重。
+    final out = <String>[];
+    for (final u in [maven, libraries, original]) {
+      if (!out.contains(u)) out.add(u);
+    }
+    return out;
   }
 
   /// Mod 下载源：CurseForge CDN 走国内镜像 mod.mcimirror.top，原址兜底。

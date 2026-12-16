@@ -809,6 +809,130 @@ String forgeInstallerFailure(String log, int exitCode) {
   return '安装器退出码 $exitCode$hint：$cause';
 }
 
+/// 安装器进程连续多久没有任何输出就判定为挂死。
+///
+/// 实测常见挂法：Java 安装器连 maven.minecraftforge.net 的 TCP 已建立，
+/// 但对方一个字节都不回；Java 默认没有读超时，[Process.run] 也没有超时，
+/// 于是进程能 27 分钟零输出、CPU 几乎不动地一直挂着。安装器每做一个步骤
+/// 都会往 stdout 打日志，超过这个时长完全无输出基本就是死连接。
+const Duration installerIdleTimeout = Duration(minutes: 3);
+
+/// 安装器无输出被终止时给用户看的原因。
+String installerStalledMessage(Duration idle) =>
+    '${idle.inMinutes > 0 ? '${idle.inMinutes} 分钟' : '${idle.inSeconds} 秒'}'
+    '没有任何输出，安装器疑似网络挂死已终止（常见于连 maven.minecraftforge.net 卡住）；'
+    '已下载的依赖会保留，直接重试即可';
+
+/// [runInstallerProcess] 的结果。
+class InstallerProcessResult {
+  /// 进程退出码；被看门狗终止或读取不到时为 -1。
+  final int exitCode;
+
+  /// stdout + stderr 全文。
+  final String log;
+
+  /// 因长时间无输出被看门狗终止。
+  final bool idleTimedOut;
+
+  /// 被调用方取消。
+  final bool cancelled;
+
+  const InstallerProcessResult({
+    required this.exitCode,
+    required this.log,
+    this.idleTimedOut = false,
+    this.cancelled = false,
+  });
+}
+
+/// 运行 Forge/NeoForge 安装器，带「无输出看门狗」与取消支持。
+///
+/// 与 [Process.run] 的区别：
+/// - 持续收集 stdout/stderr，每收到一行就重新计时；
+/// - 超过 [idleTimeout] 没有任何输出 → 杀掉进程并标记 [InstallerProcessResult.idleTimedOut]；
+/// - [cancel] 返回 true → 杀掉进程并标记 cancelled。
+Future<InstallerProcessResult> runInstallerProcess(
+  String executable,
+  List<String> args, {
+  required String workingDirectory,
+  Duration idleTimeout = installerIdleTimeout,
+  bool Function()? cancel,
+}) async {
+  final proc = await Process.start(
+    executable,
+    args,
+    workingDirectory: workingDirectory,
+  );
+  final buf = StringBuffer();
+  final done = Completer<int>();
+  var idleTimedOut = false;
+  var cancelled = false;
+  Timer? idleTimer;
+  Timer? cancelTimer;
+
+  void killAndGuard() {
+    proc.kill();
+    // 个别情况下进程卡在内核态杀不掉：exitCode 永不完成会又把主流程挂住。
+    Timer(const Duration(seconds: 5), () {
+      if (!done.isCompleted) done.complete(-1);
+    });
+  }
+
+  void armIdle() {
+    idleTimer?.cancel();
+    idleTimer = Timer(idleTimeout, () {
+      if (done.isCompleted) return;
+      idleTimedOut = true;
+      killAndGuard();
+    });
+  }
+
+  final outDone = Completer<void>();
+  final errDone = Completer<void>();
+  proc.stdout
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .listen((s) {
+    buf.write(s);
+    armIdle();
+  }, onDone: outDone.complete, onError: (_) => outDone.complete());
+  proc.stderr
+      .transform(const Utf8Decoder(allowMalformed: true))
+      .listen((s) {
+    buf.write(s);
+    armIdle();
+  }, onDone: errDone.complete, onError: (_) => errDone.complete());
+
+  proc.exitCode.then((code) {
+    if (!done.isCompleted) done.complete(code);
+  });
+  armIdle();
+  if (cancel != null) {
+    cancelTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (done.isCompleted) return;
+      if (cancel.call()) {
+        cancelled = true;
+        killAndGuard();
+      }
+    });
+  }
+
+  var code = await done.future;
+  idleTimer?.cancel();
+  cancelTimer?.cancel();
+  // 等输出流收尾，避免日志截断；被杀进程的管道可能迟迟不关，限时等待。
+  try {
+    await Future.wait([outDone.future, errDone.future])
+        .timeout(const Duration(seconds: 3));
+  } catch (_) {}
+  if (idleTimedOut && code == 0) code = -1;
+  return InstallerProcessResult(
+    exitCode: cancelled || idleTimedOut ? -1 : code,
+    log: buf.toString(),
+    idleTimedOut: idleTimedOut,
+    cancelled: cancelled,
+  );
+}
+
 /// [resolveInstallerJava] 的结果。
 ///
 /// 失败时也带上 [need] 与 [found]，报错文案能直接说清「需要几、本机只有几」，
@@ -1206,17 +1330,24 @@ Future<String> installForgeLike(
   onProgress?.call(
     const DownloadTaskProgress('安装', 0, 1, '运行安装器（可能需要 1–3 分钟）'),
   );
-  final r = await Process.run(
+  final r = await runInstallerProcess(
     installerJava.path,
     ['-jar', jarPath, '--installClient', mcDir],
     workingDirectory: mcDir,
+    cancel: cancel,
   );
-  final log = '${r.stdout}\n${r.stderr}';
+  final log = r.log;
   // 完整日志落盘：失败时供用户/反馈排查，避免只留 8 行丢掉真正原因。
   try {
     File('$cacheDir$sep${info.fileId}-installer.log').writeAsStringSync(log);
   } catch (_) {
     // 日志落盘失败不应影响安装主流程。
+  }
+  if (r.cancelled) throw const NetCancelled();
+  if (r.idleTimedOut) {
+    throw Exception(
+      '${neoForge ? 'NeoForge' : 'Forge'} ${installerStalledMessage(installerIdleTimeout)}',
+    );
   }
   if (r.exitCode != 0) {
     throw Exception(forgeInstallerFailure(log, r.exitCode));
