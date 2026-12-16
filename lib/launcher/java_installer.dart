@@ -417,6 +417,8 @@ Future<JavaDownloadResult> downloadJava(
   List<JavaRootCandidate> fallbackRoots = const [],
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
+  /// 协作式暂停门：暂停时在分块写入前挂起，恢复或取消后继续。
+  Future<void> Function()? gate,
   JavaFlavor? flavor,
 }) async {
   final sep = Platform.pathSeparator;
@@ -454,7 +456,15 @@ Future<JavaDownloadResult> downloadJava(
           '下载 ${asset.name}（${Uri.parse(url).host}）',
         ),
       );
-      await _downloadTo(url, zipPath, asset.size, onProgress, cancel, asset.name);
+      await _downloadTo(
+        url,
+        zipPath,
+        asset.size,
+        onProgress,
+        cancel,
+        asset.name,
+        gate: gate,
+      );
       ok = true;
       break;
     } catch (e) {
@@ -528,8 +538,11 @@ Future<void> _downloadTo(
   int size,
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
-  String name,
-) async {
+  String name, {
+  Future<void> Function()? gate,
+}) async {
+  if (gate != null) await gate();
+  if (cancel?.call() == true) throw Exception('已取消');
   final client = newHttpClient();
   try {
     final req = http.Request('GET', Uri.parse(url));
@@ -549,6 +562,7 @@ Future<void> _downloadTo(
         const Duration(seconds: 90),
         onTimeout: (s) => s.addError(Exception('下载超时')),
       )) {
+        if (gate != null) await gate();
         if (cancel?.call() == true) throw Exception('已取消');
         sink.add(chunk);
         done += chunk.length;

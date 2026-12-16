@@ -25,6 +25,8 @@ void main() {
     final manager = DownloadManager(registry: registry);
     final a = DownloadItem(id: 'a', label: 'client.jar', expectedBytes: 100);
     final s = registry.start('补全 1.20.1', items: [a]);
+    // 真实下载会由 DownloadManager 为条目建暂停门；测试里同样补上。
+    manager.gateFor(s, a);
     registry.progress(s, a, 40, 100);
 
     await tester.pumpWidget(MaterialApp(

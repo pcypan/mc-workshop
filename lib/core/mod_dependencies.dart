@@ -11,6 +11,7 @@ import 'dart:convert';
 
 import 'http_client.dart' show newHttpClient;
 import '../launcher/download_manager.dart' show DownloadManager;
+import '../launcher/download_registry.dart' show DownloadSession;
 import '../launcher/mod_center.dart'
     show CenterItem, CenterKind, fetchCenterFiles, downloadCenterFile, pickCenterFile;
 
@@ -148,6 +149,7 @@ Future<String> installDependency(
   String loader = '',
   void Function(String)? onLog,
   DownloadManager? manager,
+  void Function(DownloadSession session)? onSessionReady,
 }) async {
   final probe = CenterItem(
     platform: 'modrinth',
@@ -165,7 +167,12 @@ Future<String> installDependency(
   final picked = pickCenterFile(files,
       gameVersion: gameVersion, loader: loader);
   if (picked == null) throw Exception('${dep.title} 没有可用版本');
-  final out = await downloadCenterFile(picked, targetDir, manager: manager);
+  final out = await downloadCenterFile(
+    picked,
+    targetDir,
+    manager: manager,
+    onSessionReady: onSessionReady,
+  );
   onLog?.call('前置已安装：${dep.title} → $out');
   return out;
 }

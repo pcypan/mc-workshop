@@ -34,7 +34,7 @@ import '../core/modpack_resources.dart'
         resolveCfModLink,
         resolveCfSlug;
 import 'download_manager.dart' show DownloadManager;
-import 'download_registry.dart' show DownloadItemStatus;
+import 'download_registry.dart' show DownloadItemStatus, DownloadSession;
 import 'downloader.dart' show runPool;
 import 'net_engine.dart';
 
@@ -736,6 +736,9 @@ Future<String> downloadCenterFile(
   /// 传入后把这次下载登记到统一的下载管理页（会话进度 / 暂停 / 取消）。
   /// 不传时保持原有直连行为，老调用方无需改动。
   DownloadManager? manager,
+
+  /// 会话登记完成时回调，供调用页面绑定暂停/继续按钮。
+  void Function(DownloadSession session)? onSessionReady,
 }) async {
   if (!Directory(dir).existsSync()) Directory(dir).createSync(recursive: true);
   final name = file.name.split(RegExp(r'[\\/]')).last;
@@ -762,6 +765,7 @@ Future<String> downloadCenterFile(
       [nf],
       onProgress: onProgress,
       cancel: cancel,
+      onSessionReady: onSessionReady,
     );
     // runNetTask 不抛异常，失败体现在会话条目上。这里必须还原成
     // 「失败即抛」的老契约，否则调用方（如 Mod 更新）会误判为成功，
@@ -928,6 +932,9 @@ Future<(int, String)> installModpack(
   /// 汉化会改写 jar，大小与清单 hash 不再一致，这里刻意不按 hash 否决，
   /// 否则重装会把汉化成果覆盖掉。
   List<String> reuseModRoots = const [],
+
+  /// 外层阶段会话的暂停门：传入后整合包文件下载也随外层暂停/继续。
+  Future<void> Function()? gate,
 }) async {
   final f = File(archivePath);
   if (!f.existsSync()) {
@@ -957,6 +964,7 @@ Future<(int, String)> installModpack(
       requireVersion: requireVersion,
       versionRoots: versionRoots,
       reuseModRoots: reuseModRoots,
+      gate: gate,
     );
   }
   if (names.containsKey('manifest.json')) {
@@ -974,6 +982,7 @@ Future<(int, String)> installModpack(
       requireVersion: requireVersion,
       versionRoots: versionRoots,
       reuseModRoots: reuseModRoots,
+      gate: gate,
     );
   }
   throw Exception('未识别的整合包：需要 modrinth.index.json 或 manifest.json');
@@ -1049,6 +1058,7 @@ Future<(int, String)> _installMrpackBytes(
   bool requireVersion = true,
   List<String> versionRoots = const [],
   List<String> reuseModRoots = const [],
+  Future<void> Function()? gate,
 }) async {
   final zip = ZipDecoder().decodeBytes(bytes);
   ArchiveFile? indexRec;
@@ -1143,6 +1153,7 @@ Future<(int, String)> _installMrpackBytes(
       concurrency: _kPackDownloadConcurrency,
       onProgress: onProgress,
       cancel: cancel,
+      gate: gate,
     );
     wasCancelled = session.cancelled;
     final failed = session.items
@@ -1156,6 +1167,9 @@ Future<(int, String)> _installMrpackBytes(
       concurrency: _kPackDownloadConcurrency,
       onProgress: onProgress,
       cancel: cancel,
+      gate: (j) async {
+        if (gate != null) await gate();
+      },
     );
     wasCancelled = task.isCancelled;
     failedCount = task.failed;
@@ -1264,6 +1278,7 @@ Future<(int, String)> _installCurseforgeBytes(
   bool requireVersion = true,
   List<String> versionRoots = const [],
   List<String> reuseModRoots = const [],
+  Future<void> Function()? gate,
 }) async {
   final zip = ZipDecoder().decodeBytes(bytes);
   ArchiveFile? manifestRec;
@@ -1436,6 +1451,7 @@ Future<(int, String)> _installCurseforgeBytes(
       concurrency: _kPackDownloadConcurrency,
       onProgress: onProgress,
       cancel: cancel,
+      gate: gate,
     );
     wasCancelled = session.cancelled;
     final failed = session.items
@@ -1449,6 +1465,9 @@ Future<(int, String)> _installCurseforgeBytes(
       concurrency: _kPackDownloadConcurrency,
       onProgress: onProgress,
       cancel: cancel,
+      gate: (j) async {
+        if (gate != null) await gate();
+      },
     );
     wasCancelled = task.isCancelled;
     failedCount = task.failed;

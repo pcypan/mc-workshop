@@ -22,9 +22,13 @@ import 'net_engine.dart' show NetCancelled, NetFile, NetProgress, NetTask;
 class StagedDownloadTracker {
   final DownloadRegistry registry;
   final DownloadSession session;
+  /// 整个阶段型流程的协作式暂停门：各下载函数收到作为 `gate` 后，
+  /// 暂停期间会卡在分块/下一个请求前，恢复或取消时放行。
+  final DownloadGate gate;
   final Map<String, DownloadItem> _byStage = {};
 
-  StagedDownloadTracker._(this.registry, this.session, Iterable<String> stages) {
+  StagedDownloadTracker._(this.registry, this.session, Iterable<String> stages,
+      this.gate) {
     for (final s in stages) {
       final item = DownloadItem(id: 'stage:$s', label: s);
       _byStage[s] = item;
@@ -273,6 +277,10 @@ class DownloadManager {
     void Function(NetProgress p)? onProgress,
     /// 原调用页自己的取消开关（如面板上的取消按钮），与会话取消合并。
     bool Function()? cancel,
+    /// 外部暂停门（阶段型流程外层会话的暂停控制），每个文件下载前合并检查。
+    Future<void> Function()? gate,
+    /// 会话登记完成后立即回调，供页面拿住会话引用做暂停/继续等操作。
+    void Function(DownloadSession session)? onSessionReady,
   }) async {
     final items = [
       for (final f in files)
@@ -297,7 +305,10 @@ class DownloadManager {
       await task.run(
         concurrency: concurrency,
         cancel: () => session.cancelled || (cancel?.call() ?? false),
-        gate: (j) => gates[subset[j].localPath]!.gate(),
+        gate: (j) async {
+          await gates[subset[j].localPath]!.gate();
+          if (gate != null) await gate();
+        },
         throttle: DownloadLimiter.instance.take,
         onFileProgress: (j, p) {
           onProgress?.call(p);
@@ -363,6 +374,7 @@ class DownloadManager {
       retryAll: retryAll,
     );
     _gates[session.id] = gates;
+    onSessionReady?.call(session);
 
     await runSubset([
       for (var i = 0; i < files.length; i++) i,
@@ -378,11 +390,29 @@ class DownloadManager {
     List<String> stages = const [],
   }) {
     final session = registry.start(label, items: <DownloadItem>[]);
-    return StagedDownloadTracker._(registry, session, stages);
+    final gate = DownloadGate();
+    _sessionGates[session.id] = gate;
+    return StagedDownloadTracker._(registry, session, stages, gate);
+  }
+
+  /// 该条目是否支持暂停/继续（阶段占位条目只能整场会话级暂停）。
+  bool itemPausable(DownloadSession session, DownloadItem item) =>
+      _gates[session.id]?.containsKey(item.id) == true;
+
+  /// 该会话是否有可用的暂停控制（逐文件下载或已接入暂停门的阶段流程）。
+  bool sessionPausable(DownloadSession session) =>
+      _gates.containsKey(session.id) || _sessionGates.containsKey(session.id);
+
+  /// 会话当前是否处于暂停态：任一文件被暂停，或阶段会话门处于暂停。
+  bool isSessionPaused(DownloadSession session) {
+    final sg = _sessionGates[session.id];
+    if (sg != null && sg.isPaused) return true;
+    return session.items.any((i) => i.status == DownloadItemStatus.paused);
   }
 
   /// 单条暂停/恢复：切换状态并操作对应门。
   void togglePause(DownloadSession session, DownloadItem item) {
+    if (!itemPausable(session, item)) return;
     registry.togglePause(session, item);
     final gate = _gates[session.id]?[item.id];
     if (item.status == DownloadItemStatus.paused) {
@@ -392,15 +422,61 @@ class DownloadManager {
     }
   }
 
+  /// 整场会话暂停/继续：
+  /// - 逐文件会话（下载管理/资源下载/整合包/补全）：暂停所有在跑/排队文件；
+  /// - 阶段会话（原版安装/加载器/Java）：切换会话级暂停门。
+  void toggleSessionPause(DownloadSession session) {
+    final gates = _gates[session.id];
+    if (gates != null && gates.isNotEmpty) {
+      final anyPaused =
+          session.items.any((i) => i.status == DownloadItemStatus.paused);
+      for (final item in List<DownloadItem>.of(session.items)) {
+        final g = gates[item.id];
+        if (g == null) continue;
+        if (!anyPaused) {
+          if (item.status == DownloadItemStatus.running ||
+              item.status == DownloadItemStatus.queued) {
+            item.status = DownloadItemStatus.paused;
+            g.pause();
+          }
+        } else if (item.status == DownloadItemStatus.paused) {
+          item.status = DownloadItemStatus.running;
+          g.resume();
+        }
+      }
+      session.refreshStatus();
+      registry.notifyNow();
+      return;
+    }
+    final sg = _sessionGates.putIfAbsent(session.id, () => DownloadGate());
+    if (sg.isPaused) {
+      sg.resume();
+    } else {
+      sg.pause();
+    }
+    registry.notifyNow();
+  }
+
   void cancelAll(DownloadSession session) {
     registry.cancelSession(session);
+    _sessionGates[session.id]?.cancel();
     for (final g in _gates[session.id]?.values ?? const <DownloadGate>[]) {
       g.cancel();
     }
   }
 
+  /// 取消所有在途/暂停中的会话（页面级取消按钮在暂停态也要能解开暂停门）。
+  void cancelAllActive() {
+    for (final s in List<DownloadSession>.of(registry.active)) {
+      cancelAll(s);
+    }
+  }
+
   /// 会话 id → 各文件门。UI 关页后仍可 Mesh 恢复，不随 widget 销毁。
   final Map<String, Map<String, DownloadGate>> _gates = {};
+
+  /// 阶段型会话 id → 整场暂停门。
+  final Map<String, DownloadGate> _sessionGates = {};
 
   DownloadGate gateFor(DownloadSession session, DownloadItem item) =>
       _gates.putIfAbsent(session.id, () => {})[item.id] ??= DownloadGate();

@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'core/app_config.dart';
 import 'core/modpack_resources.dart' show CfLinkCache;
 import 'launcher/download_manager.dart' show DownloadManager;
+import 'launcher/download_registry.dart' show DownloadSession;
 import 'launcher/downloader.dart' show DownloadSource, DownloadTaskProgress;
 import 'launcher/game_root_discovery.dart';
 import 'launcher/java_runtime.dart';
@@ -71,6 +72,7 @@ class ModpackInstallCard extends StatefulWidget {
 
 class _ModpackInstallCardState extends State<ModpackInstallCard> {
   bool _modpackBusy = false;
+  DownloadSession? _modpackSession;
   bool _modpackCancel = false;
   String _modpackMsg = '';
 
@@ -453,6 +455,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
       '整合包安装 · $packName',
       stages: const ['游戏本体', '加载器', '整合包文件', '完成'],
     );
+    _modpackSession = tracker.session;
     try {
       // 本地游戏根：版本管理的 .minecraft + 游戏库里已收录的各 root，用于
       // 「完全相同版本」复制与依赖校验；加载器小版本不同则自动重新下载。
@@ -500,6 +503,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         onStage: (stage, done, total, msg) {
           tracker.report(DownloadTaskProgress(stage, done, total, msg));
         },
+        gate: tracker.gate.gate,
         cancel: () => _modpackCancel || tracker.cancelled,
         onFailures: (n) => widget.onWarn('$n 个整合包文件下载失败，内容可能不完整'),
         onMissing: (missing) {
@@ -600,6 +604,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
       setState(() => _modpackMsg = '安装失败：$e');
       widget.onWarn('整合包安装失败：$e');
     } finally {
+      _modpackSession = null;
       if (mounted) setState(() => _modpackBusy = false);
     }
   }
@@ -933,7 +938,13 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
                 ),
               if (_modpackBusy)
                 TextButton(
-                  onPressed: () => setState(() => _modpackCancel = true),
+                  onPressed: () {
+                    final sess = _modpackSession;
+                    if (sess != null) {
+                      DownloadManager.instance.cancelAll(sess);
+                    }
+                    setState(() => _modpackCancel = true);
+                  },
                   child: const Text('取消', style: TextStyle(fontSize: 11)),
                 ),
             ],

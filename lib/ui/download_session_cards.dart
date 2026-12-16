@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import '../launcher/download_manager.dart';
 import '../launcher/download_registry.dart';
+import 'download_pause_button.dart';
 import 'theme.dart';
 
 /// 内嵌的多会话进度卡片列表。
@@ -137,13 +138,17 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
   Widget _card(McColors c, DownloadSession s) {
     final ratio = s.ratio;
     final staged = _isStaged(s);
-    final (statusLabel, statusColor) = switch (s.status) {
-      DownloadSessionStatus.running => (staged ? '安装中' : '下载中', c.grass),
-      DownloadSessionStatus.paused => ('已暂停', c.gold),
-      DownloadSessionStatus.done => ('已完成', c.diamond),
-      DownloadSessionStatus.failed => ('部分失败', c.red),
-      DownloadSessionStatus.cancelled => ('已取消', c.muted),
-    };
+    final paused = widget.manager.isSessionPaused(s);
+    final (statusLabel, statusColor) = paused
+        ? ('已暂停', c.gold)
+        : switch (s.status) {
+            DownloadSessionStatus.running =>
+              (staged ? '安装中' : '下载中', c.grass),
+            DownloadSessionStatus.paused => ('已暂停', c.gold),
+            DownloadSessionStatus.done => ('已完成', c.diamond),
+            DownloadSessionStatus.failed => ('部分失败', c.red),
+            DownloadSessionStatus.cancelled => ('已取消', c.muted),
+          };
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(9),
@@ -214,6 +219,12 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
                 style: TextStyle(fontSize: 9.5, color: c.muted),
               ),
               const Spacer(),
+              if (_isRunning(s) && widget.manager.sessionPausable(s))
+                DownloadPauseButton(
+                  session: s,
+                  manager: widget.manager,
+                  fontSize: 10,
+                ),
               if (_isRunning(s))
                 TextButton(
                   onPressed: () => widget.manager.cancelAll(s),
@@ -344,6 +355,30 @@ class _DownloadSessionCardsState extends State<DownloadSessionCards> {
               style: TextStyle(fontSize: 9, color: c.muted),
             ),
           ),
+          if (widget.manager.itemPausable(s, item) &&
+              (item.status == DownloadItemStatus.running ||
+                  item.status == DownloadItemStatus.queued ||
+                  item.status == DownloadItemStatus.paused))
+            Padding(
+              padding: const EdgeInsets.only(left: 2),
+              child: Tooltip(
+                message: item.status == DownloadItemStatus.paused ? '继续' : '暂停',
+                child: InkWell(
+                  onTap: () => widget.manager.togglePause(s, item),
+                  borderRadius: BorderRadius.circular(3),
+                  child: Padding(
+                    padding: const EdgeInsets.all(1),
+                    child: Icon(
+                      item.status == DownloadItemStatus.paused
+                          ? Icons.play_arrow_rounded
+                          : Icons.pause_rounded,
+                      size: 14,
+                      color: c.text2,
+                    ),
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );

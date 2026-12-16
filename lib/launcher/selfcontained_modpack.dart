@@ -921,6 +921,8 @@ Future<SelfContainedResult> installSelfContainedModpack(
   DownloadSource source = const DownloadSource(),
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
+  /// 外层阶段会话的暂停门：传给本体/加载器/整合包文件下载。
+  Future<void> Function()? gate,
   void Function(int failed)? onFailures,
   void Function(List<ModpackMissingFile> missing)? onMissing,
   StageReporter? onStage,
@@ -1062,6 +1064,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
             manager: DownloadManager.instance,
             versionRoots: [target, ...searchRoots],
             reuseModRoots: reuseRoots.toList(),
+            gate: gate,
             onProgress: (p) {
               packAgg.feed(p.stage, p.done, p.total, p.message);
               report(p.stage, p.done, p.total, p.message);
@@ -1176,6 +1179,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
           report(p.stage, p.done, p.total, p.message);
         },
         cancel: stop,
+        gate: gate,
       ));
     }
     vanillaJob = guard(installVanilla(
@@ -1187,6 +1191,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
         report(p.stage, p.done, p.total, p.message);
       },
       cancel: stop,
+      gate: gate,
     ).then((_) => true));
 
     Future<Never> failFast() async {

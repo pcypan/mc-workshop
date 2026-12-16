@@ -396,6 +396,8 @@ Future<void> installVanilla(
   DownloadSource source, {
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
+  /// 协作式暂停门：暂停时停在分块/下一个请求前，恢复或取消后继续。
+  Future<void> Function()? gate,
   bool includeAssets = true,
 }) async {
   final sep = Platform.pathSeparator;
@@ -440,6 +442,7 @@ Future<void> installVanilla(
       expectSize: clientSize,
       hash: clientHash,
       cancel: cancel,
+      gate: gate,
       onBytes: (d, t) => report('客户端', d, t, '下载 ${version.id}.jar'),
     );
     report('客户端', 1, 1, '客户端就绪');
@@ -471,6 +474,7 @@ Future<void> installVanilla(
         expectSize: (lib.artifact?['size'] as num?)?.toInt() ?? 0,
         hash: lib.artifact?['sha1'] as String?,
         cancel: cancel,
+        gate: gate,
       );
       libDone++;
       report('依赖库', libDone, libs.length, '已下载 $libDone/${libs.length}');
@@ -502,6 +506,7 @@ Future<void> installVanilla(
     expectSize: (ai['size'] as num?)?.toInt() ?? 0,
     hash: ai['sha1'] as String?,
     cancel: cancel,
+    gate: gate,
   );
   report('资源索引', 1, 1, '资源索引就绪');
 
@@ -551,6 +556,7 @@ Future<void> installVanilla(
       // 必须传入校验；否则镜像返回错误内容会静默写进 objects 缓存。
       hash: hash,
       cancel: cancel,
+      gate: gate,
       health: health,
       throttle: DownloadLimiter.instance.take,
     );
@@ -622,6 +628,7 @@ Future<String> installFabricLike(
   DownloadSource source = const DownloadSource(),
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
+  Future<void> Function()? gate,
 }) async {
   final sep = Platform.pathSeparator;
   final metaBase = quilt
@@ -684,7 +691,7 @@ Future<String> installFabricLike(
       final base = quilt
           ? 'https://maven.quiltmc.org/repository/release'
           : 'https://maven.fabricmc.net';
-      await fetchFile(source, '$base/$rel', out, cancel: cancel);
+      await fetchFile(source, '$base/$rel', out, cancel: cancel, gate: gate);
       done++;
       onProgress?.call(
         DownloadTaskProgress('加载器库', done, libs.length, '$done/${libs.length}'),
@@ -1083,6 +1090,7 @@ Future<bool> prepareInstallerMojmaps(
   String cacheDir = '',
   void Function(int done, int total)? onBytes,
   bool Function()? cancel,
+  Future<void> Function()? gate,
 }) async {
   final sep = Platform.pathSeparator;
   final Archive archive;
@@ -1165,6 +1173,7 @@ Future<bool> prepareInstallerMojmaps(
         hash: wantSha1,
         onBytes: onBytes,
         cancel: cancel,
+        gate: gate,
       );
     } catch (_) {
       return false;
@@ -1258,6 +1267,7 @@ Future<PreparedForgeInstaller> prepareForgeInstaller(
   DownloadSource source = const DownloadSource(),
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
+  Future<void> Function()? gate,
 }) async {
   final sep = Platform.pathSeparator;
   final cacheDir = '$mcDir${sep}launcher_cache';
@@ -1304,6 +1314,7 @@ Future<PreparedForgeInstaller> prepareForgeInstaller(
     info.url,
     jarPath,
     cancel: cancel,
+    gate: gate,
     onBytes: (done, total) {
       onProgress?.call(
         DownloadTaskProgress(
@@ -1330,6 +1341,7 @@ Future<PreparedForgeInstaller> prepareForgeInstaller(
     source: source,
     cacheDir: cacheDir,
     cancel: cancel,
+    gate: gate,
     onBytes: (done, total) {
       onProgress?.call(
         DownloadTaskProgress(
@@ -1352,6 +1364,7 @@ Future<PreparedForgeInstaller> prepareForgeInstaller(
     source: source,
     onProgress: onProgress,
     cancel: cancel,
+    gate: gate,
   );
 
   return PreparedForgeInstaller(
@@ -1444,6 +1457,7 @@ Future<void> prefetchForgeProfileLibraries(
   required DownloadSource source,
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
+  Future<void> Function()? gate,
 }) async {
   final sep = Platform.pathSeparator;
   final entries = <({String rel, String url, String sha1, int size})>[];
@@ -1528,6 +1542,7 @@ Future<void> prefetchForgeProfileLibraries(
         expectSize: e.size,
         hash: e.sha1.isEmpty ? null : e.sha1,
         cancel: cancel,
+        gate: gate,
       );
       done++;
       onProgress?.call(DownloadTaskProgress(
@@ -1588,6 +1603,7 @@ Future<String> installForgeLike(
   DownloadSource source = const DownloadSource(),
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
+  Future<void> Function()? gate,
 }) async {
   final prep = await prepareForgeInstaller(
     mcDir,
@@ -1598,6 +1614,7 @@ Future<String> installForgeLike(
     source: source,
     onProgress: onProgress,
     cancel: cancel,
+    gate: gate,
   );
   return runForgeInstaller(
     mcDir,

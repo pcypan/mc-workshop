@@ -20,6 +20,7 @@ import 'core/web_launcher.dart';
 import 'launcher/center_zh_names.dart';
 import 'launcher/download_diagnostics.dart';
 import 'launcher/download_manager.dart' show DownloadManager;
+import 'launcher/download_registry.dart' show DownloadSession;
 import 'launcher/instance.dart' show gameInstanceResourceDir;
 import 'launcher/mcmod_center.dart';
 import 'launcher/mod_center.dart';
@@ -27,6 +28,7 @@ import 'launcher/net_engine.dart';
 import 'ui/download_dependencies_panel.dart';
 import 'ui/download_mcmod_panel.dart';
 import 'ui/modpack_more_dialog.dart' show showModpackMoreDialog;
+import 'ui/download_pause_button.dart';
 import 'ui/theme.dart';
 import 'ui/wheel_scroll.dart';
 import 'ui/widgets.dart';
@@ -301,6 +303,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   NetProgress? _progress;
   bool _cancelRequested = false;
   bool _canCancel = false;
+  DownloadSession? _activeSession;
   final List<_FailedItem> _failures = [];
 
   /// 当前是否处于「批量重试失败项」流程（避免与主下载状态混淆）。
@@ -1010,6 +1013,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         },
         cancel: () => _cancelRequested,
         manager: DownloadManager.instance,
+      onSessionReady: (s) {
+        if (mounted) setState(() => _activeSession = s);
+      },
       );
       if (!mounted) return;
       widget.onLog('已下载：${File(out).lengthSync()} 字节 → $out');
@@ -1048,6 +1054,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         setState(() {
           _busy = false;
           _canCancel = false;
+          _activeSession = null;
           _progress = null;
         });
       }
@@ -1125,6 +1132,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           },
           cancel: () => _cancelRequested,
           manager: DownloadManager.instance,
+        onSessionReady: (s) {
+          if (mounted) setState(() => _activeSession = s);
+        },
         );
         if (!mounted) return;
         widget.onLog('批量安装：${File(out).lengthSync()} 字节 → $out');
@@ -1149,6 +1159,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           : '批量安装完成：成功 $ok，失败 $fail';
       _busy = false;
       _canCancel = false;
+      _activeSession = null;
       _progress = null;
       // 成功的项从购物车移除，失败的保留方便重试。
       for (final item in succeeded) {
@@ -1192,6 +1203,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         },
         cancel: () => _cancelRequested,
         manager: DownloadManager.instance,
+      onSessionReady: (s) {
+        if (mounted) setState(() => _activeSession = s);
+      },
       );
       if (!mounted) return;
       widget.onLog('整合包已下载：${File(out).lengthSync()} 字节 → $out');
@@ -1249,6 +1263,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         setState(() {
           _busy = false;
           _canCancel = false;
+          _activeSession = null;
           _progress = null;
         });
       }
@@ -1296,6 +1311,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
             item.target,
             cancel: () => _cancelRequested,
             manager: DownloadManager.instance,
+          onSessionReady: (s) {
+            if (mounted) setState(() => _activeSession = s);
+          },
           );
           ok++;
           if (mounted) {
@@ -1329,6 +1347,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           _busy = false;
           _retrying = false;
           _canCancel = false;
+          _activeSession = null;
         });
       }
     }
@@ -2262,6 +2281,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         loader: _effectiveLoader,
         onLog: widget.onLog,
         manager: DownloadManager.instance,
+        onSessionReady: (s) {
+          if (mounted) setState(() => _activeSession = s);
+        },
       );
       if (!mounted) return;
       _recordStats(d.title);
@@ -2272,6 +2294,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       widget.onWarn('前置 ${d.title} 安装失败：$e');
       setState(() => _status = '前置安装失败：$e');
     } finally {
+      _activeSession = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -2299,6 +2322,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           loader: _effectiveLoader,
           onLog: widget.onLog,
           manager: DownloadManager.instance,
+          onSessionReady: (s) {
+            if (mounted) setState(() => _activeSession = s);
+          },
         );
         ok++;
       } catch (e) {
@@ -2308,6 +2334,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     if (!mounted) return;
     setState(() => _status = '前置安装完成：$ok/${required.length}');
     if (ok > 0) widget.onInstalled();
+    _activeSession = null;
     if (mounted) setState(() => _busy = false);
   }
 
@@ -2488,11 +2515,25 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (_canCancel)
+              if (_activeSession != null &&
+                  DownloadManager.instance.sessionPausable(_activeSession!))
+                DownloadPauseButton(
+                  session: _activeSession!,
+                  manager: DownloadManager.instance,
+                  fontSize: 12,
+                ),
+              if (_canCancel) ...[
                 TextButton(
-                  onPressed: () => setState(() => _cancelRequested = true),
+                  onPressed: () {
+                    final sess = _activeSession;
+                    if (sess != null) {
+                      DownloadManager.instance.cancelAll(sess);
+                    }
+                    setState(() => _cancelRequested = true);
+                  },
                   child: const Text('取消'),
                 ),
+              ],
               if (_kind == CenterKind.modpack)
                 FilledButton.icon(
                   onPressed: _busy || _picked == null ? null : _downloadModpack,

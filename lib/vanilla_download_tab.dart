@@ -13,11 +13,13 @@ import 'package:flutter/material.dart';
 import 'core/app_config.dart';
 import 'launcher/downloader.dart';
 import 'launcher/download_manager.dart' show DownloadManager;
+import 'launcher/download_registry.dart' show DownloadSession;
 import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/loader_missing_check.dart';
 import 'launcher/loader_version_resolver.dart';
 import 'launcher/vanilla_versions.dart';
+import 'ui/download_pause_button.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
@@ -73,6 +75,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
   bool _useMirror = true;
   bool _loading = false;
   bool _busy = false;
+  DownloadSession? _activeSession;
   bool _cancelRequested = false;
   String _status = '';
 
@@ -322,12 +325,14 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       '安装原版 ${v.id}',
       stages: const ['版本描述', 'client.jar', '库', '资源'],
     );
+    _activeSession = tracker.session;
     try {
       await installVanilla(
         dir,
         v,
         _source,
         cancel: () => _cancelRequested || tracker.cancelled,
+        gate: tracker.gate.gate,
         onProgress: (p) {
           tracker.report(p);
           if (!mounted) return;
@@ -365,6 +370,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       });
       widget.onWarn('安装原版 ${v.id} 失败：$e');
     } finally {
+      _activeSession = null;
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -419,6 +425,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       widget.onWarn('安装 OptiFine 失败：$e');
       if (mounted) setState(() => _status = '安装 OptiFine 失败：$e');
     } finally {
+      _activeSession = null;
       if (mounted) setState(() => _loaderBusy = false);
     }
   }
@@ -460,6 +467,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       '安装 $label 加载器',
       stages: const ['加载器', '加载器库', '安装包', '安装'],
     );
+    _activeSession = tracker.session;
     try {
       // 自动选版：Forge/NeoForge 联网解析推荐版；Fabric/Quilt 留空由安装函数选。
       var loaderVer = _loaderVersion.trim();
@@ -505,6 +513,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
               source: _source,
               onProgress: report,
               cancel: () => _cancelRequested || tracker.cancelled,
+              gate: tracker.gate.gate,
             )
           : await installFabricLike(
               _mcDir,
@@ -514,6 +523,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
               source: _source,
               onProgress: report,
               cancel: () => _cancelRequested || tracker.cancelled,
+              gate: tracker.gate.gate,
             );
       tracker.finish();
       if (!mounted) return;
@@ -534,6 +544,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       widget.onWarn('安装 $label 失败：$e');
       if (mounted) setState(() => _status = '安装失败：$e');
     } finally {
+      _activeSession = null;
       if (mounted) setState(() => _loaderBusy = false);
     }
   }
@@ -625,10 +636,28 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
         if (_busy)
           Align(
             alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: () => setState(() => _cancelRequested = true),
-              icon: const Icon(Icons.cancel_outlined, size: 15),
-              label: const Text('取消安装'),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton.icon(
+                  onPressed: () {
+                    final sess = _activeSession;
+                    if (sess != null) {
+                      DownloadManager.instance.cancelAll(sess);
+                    }
+                    setState(() => _cancelRequested = true);
+                  },
+                  icon: const Icon(Icons.cancel_outlined, size: 15),
+                  label: const Text('取消安装'),
+                ),
+                if (_activeSession != null &&
+                    DownloadManager.instance.sessionPausable(_activeSession!))
+                  DownloadPauseButton(
+                    session: _activeSession!,
+                    manager: DownloadManager.instance,
+                    fontSize: 12,
+                  ),
+              ],
             ),
           ),
         const SizedBox(height: 8),
@@ -1006,6 +1035,16 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
             ),
           ),
         ),
+        if (working &&
+            _activeSession != null &&
+            DownloadManager.instance.sessionPausable(_activeSession!))
+          Center(
+            child: DownloadPauseButton(
+              session: _activeSession!,
+              manager: DownloadManager.instance,
+              fontSize: 12,
+            ),
+          ),
         const SizedBox(height: 10),
       ],
     );

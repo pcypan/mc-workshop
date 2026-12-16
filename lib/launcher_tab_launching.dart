@@ -189,6 +189,7 @@ extension _LauncherLaunching on LauncherTabState {
               setState(() => _prepMsg = '${p.stage}：${p.message}');
             },
             cancel: () => tracker.cancelled,
+            gate: tracker.gate.gate,
           );
           tracker.finish();
           _memoJavaRoot(r.root);
@@ -777,6 +778,7 @@ extension _LauncherLaunching on LauncherTabState {
           quilt: suggestion.kind == ModLoaderKind.quilt,
           source: source,
           onProgress: progress,
+          gate: tracker.gate.gate,
         );
       } else {
         // 整合包清单里写明了加载器版本（如 forge-47.4.0）就严格按清单装，
@@ -813,6 +815,7 @@ extension _LauncherLaunching on LauncherTabState {
           neoForge: suggestion.kind == ModLoaderKind.neoForge,
           source: source,
           onProgress: progress,
+          gate: tracker.gate.gate,
         );
       }
 

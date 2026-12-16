@@ -790,15 +790,26 @@ extension _LauncherUi on LauncherTabState {
                           ],
                         ),
                         const SizedBox(height: 4),
-                        Text(
-                          _preparing ? _prepMsg : inst?.id ?? '未选择实例',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: c.text,
-                          ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _preparing ? _prepMsg : inst?.id ?? '未选择实例',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
+                                  color: c.text,
+                                ),
+                              ),
+                            ),
+                            if (_preparing)
+                              ActiveDownloadPauseButton(
+                                manager: DownloadManager.instance,
+                                fontSize: 12,
+                              ),
+                          ],
                         ),
                         if (inst != null) ...[
                           const SizedBox(height: 8),
@@ -1312,6 +1323,7 @@ extension _LauncherUi on LauncherTabState {
               setState(() => _prepMsg = '${p.stage}：${p.message}');
             },
             cancel: () => tracker.cancelled,
+            gate: tracker.gate.gate,
           );
           tracker.finish();
           _memoJavaRoot(r.root);

@@ -93,6 +93,7 @@ import 'launcher/pcl_import.dart';
 import 'launcher_panels.dart';
 import 'multiplayer_panel.dart';
 import 'ui/lazy_pages.dart';
+import 'ui/download_pause_button.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 

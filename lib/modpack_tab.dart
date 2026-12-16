@@ -716,6 +716,7 @@ class _ModpackTabState extends State<ModpackTab> {
           });
         },
         cancel: cancel,
+        gate: tracker.gate.gate,
       );
 
       // ② 加载器：Forge/NeoForge 需要 Java，Fabric/Quilt 不需要。
@@ -753,6 +754,7 @@ class _ModpackTabState extends State<ModpackTab> {
             });
           },
           cancel: cancel,
+          gate: tracker.gate.gate,
         );
       } else if (loaderKind == 'fabric' || loaderKind == 'quilt') {
         await installFabricLike(
@@ -774,6 +776,7 @@ class _ModpackTabState extends State<ModpackTab> {
             });
           },
           cancel: cancel,
+          gate: tracker.gate.gate,
         );
       }
       onPhaseProgress?.call(0.5, '必要依赖就绪');
@@ -2678,8 +2681,10 @@ class _ModpackTabState extends State<ModpackTab> {
                         ),
                       )
                     : TextButton(
-                        onPressed: () =>
-                            setState(() => _cancelRequested = true),
+                        onPressed: () {
+                          DownloadManager.instance.cancelAllActive();
+                          setState(() => _cancelRequested = true);
+                        },
                         child: const Text('取消'),
                       ),
               if (_repackedPackPath != null && !_pipelineRunning) ...[

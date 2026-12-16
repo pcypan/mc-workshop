@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 
 import 'launcher/download_manager.dart';
 import 'launcher/download_registry.dart';
+import 'ui/download_pause_button.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
@@ -161,20 +162,25 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
   Widget _sessionCard(McColors c, DownloadSession s) {
     final ratio = s.ratio;
     final staged = _isStaged(s);
-    final statusLabel = switch (s.status) {
-      DownloadSessionStatus.running => (staged ? '安装中' : '下载中'),
-      DownloadSessionStatus.paused => '已暂停',
-      DownloadSessionStatus.done => '已完成',
-      DownloadSessionStatus.failed => '部分失败',
-      DownloadSessionStatus.cancelled => '已取消',
-    };
-    final statusColor = switch (s.status) {
-      DownloadSessionStatus.running => c.grass,
-      DownloadSessionStatus.paused => c.gold,
-      DownloadSessionStatus.done => c.diamond,
-      DownloadSessionStatus.failed => c.red,
-      DownloadSessionStatus.cancelled => c.muted,
-    };
+    final paused = widget.manager.isSessionPaused(s);
+    final statusLabel = paused
+        ? '已暂停'
+        : switch (s.status) {
+            DownloadSessionStatus.running => (staged ? '安装中' : '下载中'),
+            DownloadSessionStatus.paused => '已暂停',
+            DownloadSessionStatus.done => '已完成',
+            DownloadSessionStatus.failed => '部分失败',
+            DownloadSessionStatus.cancelled => '已取消',
+          };
+    final statusColor = paused
+        ? c.gold
+        : switch (s.status) {
+            DownloadSessionStatus.running => c.grass,
+            DownloadSessionStatus.paused => c.gold,
+            DownloadSessionStatus.done => c.diamond,
+            DownloadSessionStatus.failed => c.red,
+            DownloadSessionStatus.cancelled => c.muted,
+          };
     final eta = s.etaSeconds;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -249,6 +255,12 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
                     style: TextStyle(fontSize: 10.5, color: c.muted)),
               if (_isRunning(s)) ...[
                 const SizedBox(width: 8),
+                if (widget.manager.sessionPausable(s))
+                  DownloadPauseButton(
+                    session: s,
+                    manager: widget.manager,
+                    fontSize: 11,
+                  ),
                 TextButton(
                   onPressed: () => widget.manager.cancelAll(s),
                   style: TextButton.styleFrom(
@@ -326,9 +338,10 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
             _pieceDots(c, item),
           ],
           const SizedBox(width: 6),
-          if (item.status == DownloadItemStatus.running ||
-              item.status == DownloadItemStatus.queued ||
-              item.status == DownloadItemStatus.paused)
+          if (widget.manager.itemPausable(s, item) &&
+              (item.status == DownloadItemStatus.running ||
+                  item.status == DownloadItemStatus.queued ||
+                  item.status == DownloadItemStatus.paused))
             IconButton(
               icon: Icon(
                 item.status == DownloadItemStatus.paused
