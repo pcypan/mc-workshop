@@ -1382,7 +1382,15 @@ Future<String> runForgeInstaller(
   );
   final r = await runInstallerProcess(
     prep.javaPath,
-    ['-jar', prep.jarPath, '--installClient', mcDir],
+    [
+      '-jar',
+      prep.jarPath,
+      '--installClient',
+      mcDir,
+      // Forge 安装器启动时会先访问 files.minecraftforge.net 拉 mirrors.json，
+      // 国内网络常挂死（直到看门狗杀进程）。显式指定 BMCLAPI 镜像可跳过该请求。
+      if (!neoForge) ...['--mirror', 'https://bmclapi2.bangbang93.com/maven'],
+    ],
     workingDirectory: mcDir,
     cancel: cancel,
   );
