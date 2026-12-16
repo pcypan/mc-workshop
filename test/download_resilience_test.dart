@@ -117,5 +117,28 @@ void main() {
       const url = 'https://cdn.modrinth.com/data/abc/versions/v1/jei.jar';
       expect(DlSources.mod(url), [url]);
     });
+
+    test('forFile 按域名统一分发源规则', () {
+      // CF CDN 镜像优先
+      final cf = DlSources.forFile(
+          'https://mediafilez.forgecdn.net/files/5/6/c.jar');
+      expect(cf.first, 'https://mod.mcimirror.top/files/5/6/c.jar');
+      expect(cf.last, 'https://mediafilez.forgecdn.net/files/5/6/c.jar');
+      // Mojang 资源：官方优先
+      final res = DlSources.forFile(
+          'https://resources.download.minecraft.net/ab/abc123');
+      expect(res.first, 'https://resources.download.minecraft.net/ab/abc123');
+      expect(res.last, contains('bmclapi2.bangbang93.com/assets'));
+      // 加载器 maven：BMCLAPI 优先、原址兜底
+      const forgeMaven =
+          'https://maven.minecraftforge.net/net/minecraftforge/forge/1.20.1-47.4.6/forge-1.20.1-47.4.6-installer.jar';
+      expect(DlSources.forFile(forgeMaven).first, contains('/maven/'));
+      expect(DlSources.forFile(forgeMaven).last, forgeMaven);
+      // Modrinth CDN 直连
+      const mr = 'https://cdn.modrinth.com/data/abc/versions/v1/jei.jar';
+      expect(DlSources.forFile(mr), [mr]);
+      // 空串
+      expect(DlSources.forFile('  '), isEmpty);
+    });
   });
 }

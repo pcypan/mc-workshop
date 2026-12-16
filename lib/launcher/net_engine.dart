@@ -885,14 +885,56 @@ class DlSources {
   /// Modrinth CDN（cdn.modrinth.com）暂无可靠的国内 mod 镜像，
   /// 保留原址直连——避免瞎编域名导致下载失败。PCL 的 DlSourceModGet
   /// 同样只对 forgecdn 做镜像改写。
-  static const _modMirror = 'https://mod.mcimirror.top';
+  static const _modMirrorHost = 'mod.mcimirror.top';
 
   static List<String> mod(String original) {
-    final mirrored = original
-        .replaceFirst('https://edge.forgecdn.net', _modMirror)
-        .replaceFirst('https://media.forgecdn.net', _modMirror)
-        .replaceFirst('https://mediafilez.forgecdn.net', _modMirror);
+    final uri = Uri.tryParse(original);
+    final host = uri?.host.toLowerCase() ?? '';
+    if (host != 'forgecdn.net' && !host.endsWith('.forgecdn.net')) {
+      return [original];
+    }
+    // 任一 forgecdn 子域（edge/media/mediafilez/...）都按同一路径规则换镜像。
+    final mirrored = uri!
+        .replace(scheme: 'https', host: _modMirrorHost)
+        .toString();
     return mirrored == original ? [original] : [mirrored, original];
+  }
+
+  /// 所有单文件/MC 资源下载的统一入口：按 URL 的域名自动套用对应源规则。
+  ///
+  /// 规则与 PCL 对齐，各处下载（资源下载中心、整合包安装、补下、Mod 更新）
+  /// 一律先经过这里，不再各自手写 DlSources.mod/resource/library：
+  /// - CurseForge CDN（*.forgecdn.net）→ mod.mcimirror.top 优先，原址兜底
+  /// - Mojang 资源对象 → 官方优先，BMCLAPI /assets 兜底
+  /// - Mojang/加载器库 maven → BMCLAPI /maven 优先，原址兜底
+  /// - Mojang meta/launcher → BMCLAPI 优先，原址兜底
+  /// - 其它（Modrinth CDN、常见外链等）→ 原址直连
+  static List<String> forFile(String original) {
+    final url = original.trim();
+    if (url.isEmpty) return const [];
+    final host = (Uri.tryParse(url)?.host ?? '').toLowerCase();
+    if (host == 'forgecdn.net' || host.endsWith('.forgecdn.net')) {
+      return mod(url);
+    }
+    if (host == 'resources.download.minecraft.net') {
+      return resource(url);
+    }
+    if (host == 'libraries.minecraft.net' ||
+        host == 'maven.minecraftforge.net' ||
+        host == 'files.minecraftforge.net' ||
+        host == 'maven.neoforged.net' ||
+        host == 'maven.fabricmc.net' ||
+        host == 'maven.quiltmc.org' ||
+        host == 'piston-data.mojang.com' ||
+        host == 'piston-meta.mojang.com') {
+      return library(url);
+    }
+    if (host == 'launcher.mojang.com' ||
+        host == 'launchermeta.mojang.com' ||
+        host.endsWith('.mojang.com')) {
+      return launcherOrMeta(url);
+    }
+    return [url];
   }
 
   static String _rewrite(String url, Map<String, String> map) {

@@ -745,7 +745,7 @@ Future<String> downloadCenterFile(
 
   // 统一走 DlSources.mod()：CurseForge CDN 换国内镜像、原址兜底，
   // Modrinth CDN 保持原址（无可靠国内镜像）。多源自动回退。
-  final srcs = DlSources.mod(file.url);
+  final srcs = DlSources.forFile(file.url);
 
   final nf = NetFile(
     srcs,
@@ -1100,9 +1100,16 @@ Future<(int, String)> _installMrpackBytes(
       final hashes = e['hashes'];
       final sha = hashes is Map ? hashes['sha1'] as String? : null;
       final downloads = e['downloads'];
-      final urls = downloads is List
+      final rawUrls = downloads is List
           ? downloads.whereType<String>().toList()
           : <String>[];
+      // 统一源规则：清单里的每个下载地址都过 DlSources.forFile 展开/去重。
+      final urls = <String>[];
+      for (final u in rawUrls) {
+        for (final resolved in DlSources.forFile(u)) {
+          if (!urls.contains(resolved)) urls.add(resolved);
+        }
+      }
       if (urls.isEmpty) {
         // PCL 同款兜底：清单没给下载地址时用 sha1 从 Modrinth 反查，
         // 该端点 302 到真实 CDN，作为额外源交给 NetFile 自动回退。
@@ -1410,7 +1417,7 @@ Future<(int, String)> _installCurseforgeBytes(
       reused++;
       continue;
     }
-    final urls = DlSources.mod(f.url);
+    final urls = DlSources.forFile(f.url);
     tasks.add(
       NetFile(
         urls,

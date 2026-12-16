@@ -36,6 +36,17 @@ import 'ui/download_session_cards.dart' show DownloadSessionCards;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
+/// 把清单里的多个候选地址统一按域名镜像规则展开、去重。
+List<String> _unifiedUrls(List<String> urls) {
+  final out = <String>[];
+  for (final u in urls) {
+    for (final r in DlSources.forFile(u)) {
+      if (!out.contains(r)) out.add(r);
+    }
+  }
+  return out;
+}
+
 /// 翻译阶段两条并列进度：Mod 词条 / 手册类（Patchouli + FTB Quests）。
 /// 独立成公开组件，便于 widget 测试直接验证「两条进度条上下并列」。
 class TranslateProgressCard extends StatelessWidget {
@@ -912,7 +923,7 @@ class _ModpackTabState extends State<ModpackTab> {
         if (alreadyThere(m.relativePath) || File(out).existsSync()) continue;
         if (m.hasUrl) {
           tasks.add(NetFile(
-            DlSources.mod(m.urls.first),
+            _unifiedUrls(m.urls),
             out,
             checker: FileChecker(actualSize: m.size, hash: m.sha1),
             health: health,
@@ -1021,7 +1032,7 @@ class _ModpackTabState extends State<ModpackTab> {
                 return;
               }
               tasks.add(NetFile(
-                DlSources.mod(link.url),
+                DlSources.forFile(link.url),
                 realOut,
                 checker: FileChecker(actualSize: link.size),
                 health: health,
