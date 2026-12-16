@@ -77,7 +77,12 @@ const Duration slowSpeedGrace = Duration(seconds: 10);
 ///
 /// 与 [streamStallTimeout] 互补：后者抓「完全不发数据」，本阈值抓
 /// 「每秒滴 1 字节」这类间隔够短、不会触发停滞超时但实际下不动的源。
-const int slowSpeedMinBps = 20 * 1024; // 20 KiB/s
+///
+/// 实测 Forge 官方 maven 在部分网络下约 9–25 KiB/s 但一直在走；之前 20 KiB/s
+/// 的阈值会在下载到一半时把正在推进的 Forge installer 判死并换源重来，
+/// 最终「所有源均失败」。阈值下调到 2 KiB/s，只拦真正将近停滞的源，
+/// 慢但持续有进展的连接交给 30s 无数据停滞超时兜底。
+const int slowSpeedMinBps = 2 * 1024; // 2 KiB/s
 
 /// 单个下载源的状态（PCL 的 NetSource.IsFailed）。
 class NetSource {
@@ -812,7 +817,11 @@ class DlSources {
       'http://resources.download.minecraft.net',
       'https://resources.download.minecraft.net',
     );
+    // 资源对象是成千上万个几 KB 的小文件，瓶颈在单请求延迟而不是带宽。
+    // 实测（同一网络）BMCLAPI 单资源平均 ~3.2s，Mojang 官方 ~0.7s：
+    // 镜像在前会让 3600 个资源拖成几小时，所以官方在前、镜像兜底。
     return [
+      norm,
       _rewrite(
         norm,
         const {
@@ -821,7 +830,6 @@ class DlSources {
           'https://resources.download.minecraft.net': '$_mirror/assets',
         },
       ),
-      norm,
     ];
   }
 

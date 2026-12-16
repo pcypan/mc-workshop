@@ -569,7 +569,7 @@ Future<void> installVanilla(
         cancel: cancel,
       ).then((_) {});
 
-  await runBatch(entries, 10);
+  await runBatch(entries, 16);
   // 失败重试一轮：网络抖动、限流、镜像 5xx 都会让单个对象失败，
   // 单次尝试就放弃正是以前「只下到 186/3637 却报成功」的原因。
   if (failed.isNotEmpty && cancel?.call() != true) {

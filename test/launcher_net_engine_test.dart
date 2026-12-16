@@ -88,11 +88,12 @@ void main() {
         'https://resources.download.minecraft.net/ab/abcdef',
       );
       expect(urls.length, 2);
+      // 几千个资源小文件的瓶颈是单请求延迟，官方在前、镜像兜底。
+      expect(urls.first, contains('resources.download.minecraft.net'));
       expect(
-        urls.first,
+        urls.last,
         'https://bmclapi2.bangbang93.com/assets/ab/abcdef',
       );
-      expect(urls.last, contains('resources.download.minecraft.net'));
     });
 
     test('元数据 JSON 走镜像后必须保留原址兜底', () {
