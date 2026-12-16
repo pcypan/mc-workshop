@@ -1029,6 +1029,58 @@ Future<SelfContainedResult> installSelfContainedModpack(
     }
   }
 
+  // Mod + overrides 安装封装成独立任务：串行路径直接 await，下载分支里
+  // 提前启动与原版 / 加载器并行。
+  Future<(int, String)> runPackFiles({
+    required bool requireVersion,
+    bool Function()? cancelFn,
+  }) async {
+    final stop = cancelFn ?? cancel;
+    report('整合包文件', 0, 1, '安装 mods 与 overrides');
+    // 外层「整合包文件」跟随内层明细推进（下载 Mod / 解压 overrides…）。
+    final packAgg = StageAggregator(report, '整合包文件');
+    // Mod 复用来源与汉化页保持一致：目标目录、本地游戏根，以及这个包的
+    // 汉化工作目录（`modpack_work/<包名>`）。汉化时下好的 jar 直接复制，
+    // 已汉化的 jar 也原样保留，不再按清单 hash 重下覆盖。
+    final reuseRoots = <String>{
+      target,
+      ...searchRoots,
+      if (dataDir.trim().isNotEmpty) modpackWorkDir(dataDir, req.name),
+    }..removeWhere((r) => r.trim().isEmpty);
+    // 完整包没有 modrinth/manifest 清单，installModpack 会直接拒绝；
+    // 这里的 mods/config/资源包都在 .minecraft/ 下，按完整包专用路径落盘。
+    final (int count, String name) = req.fullPack
+        ? (await installFullPackClientFilesWithRetry(
+            archivePath,
+            target,
+            onRetry: (a, e) =>
+                report('整合包文件', 0, 1, '解压被占用，第 $a 次重试…'),
+          ), req.name)
+        : await installModpack(
+            archivePath,
+            target,
+            manager: DownloadManager.instance,
+            versionRoots: [target, ...searchRoots],
+            reuseModRoots: reuseRoots.toList(),
+            onProgress: (p) {
+              packAgg.feed(p.stage, p.done, p.total, p.message);
+              report(p.stage, p.done, p.total, p.message);
+            },
+            cancel: stop,
+            onFailures: onFailures,
+            onMissing: onMissing,
+            onOptionalMods: onOptionalMods,
+            linkCache: linkCache,
+            includeOptionalMods: includeOptionalMods,
+            requireVersion: requireVersion,
+          );
+    report('整合包文件', 1, 1, '已安装 $count 个文件');
+    packAgg.complete('已安装 $count 个文件');
+    return (count, name);
+  }
+
+  (int, String)? parallelPackResult;
+
   // ④ 都没有：按依赖重新下载原版 + 对应加载器。
   if (!fetchOnly && !ready) {
     if (req.mcVersion.isEmpty) {
@@ -1074,22 +1126,45 @@ Future<SelfContainedResult> installSelfContainedModpack(
           (v) => v.id == req.mcVersion,
           orElse: () => throw Exception('版本清单里没有 ${req.mcVersion}'),
         );
-    await installVanilla(
-      target,
-      rv,
-      source,
-      onProgress: (p) {
-        gameAgg.feed(p.stage, p.done, p.total, p.message);
-        report(p.stage, p.done, p.total, p.message);
-      },
-      cancel: cancel,
-    );
-    gameAgg.complete('原版 ${req.mcVersion} 就绪');
+
     final loader = _normalizeLoader(req.loader);
-    if (loader == 'forge' || loader == 'neoforge') {
+    final needForge = loader == 'forge' || loader == 'neoforge';
+
+    // ---- 并行下载：原版、Forge 准备（installer / 映射 / 支持库）、
+    // Mod + overrides 互不依赖，同时开跑，总时长取决于最慢一路（PCL 同款）。
+    // 任一任务失败立即置 aborted，兄弟任务在下一个取消检查点退出，
+    // 等全部收尾后抛出第一个错误，不留后台孤儿任务继续写盘。
+    var aborted = false;
+    bool stop() => cancel?.call() == true || aborted;
+    Object? firstError;
+    StackTrace? firstStack;
+    Future<T?> guard<T>(Future<T> future) async {
+      try {
+        return await future;
+      } catch (e, st) {
+        if (firstError == null) {
+          firstError = e;
+          firstStack = st;
+        }
+        aborted = true;
+        return null;
+      }
+    }
+
+    // Mod 与 overrides 立刻开下，不等游戏本体和加载器。
+    // requireVersion=false：清单要求的 MC 版本正在由本流程并行安装。
+    final packJob = req.fullPack
+        ? null
+        : guard(runPackFiles(requireVersion: false, cancelFn: stop));
+
+    Future<bool?>? vanillaJob;
+    Future<PreparedForgeInstaller?>? forgePrepJob;
+    StageAggregator? loaderAgg;
+    if (needForge) {
       report('加载器', 0, 1, '安装 ${loader.toUpperCase()} ${req.loaderVersion}');
-      final loaderAgg = StageAggregator(report, '加载器');
-      await installForgeLike(
+      loaderAgg = StageAggregator(report, '加载器');
+      final agg = loaderAgg;
+      forgePrepJob = guard(prepareForgeInstaller(
         target,
         mcVersion: req.mcVersion,
         loaderVersion: req.loaderVersion,
@@ -1097,75 +1172,101 @@ Future<SelfContainedResult> installSelfContainedModpack(
         neoForge: loader == 'neoforge',
         source: source,
         onProgress: (p) {
-          loaderAgg.feed(p.stage, p.done, p.total, p.message);
+          agg.feed(p.stage, p.done, p.total, p.message);
           report(p.stage, p.done, p.total, p.message);
         },
-        cancel: cancel,
-      );
-      loaderAgg.complete('${loader.toUpperCase()} 安装完成');
+        cancel: stop,
+      ));
+    }
+    vanillaJob = guard(installVanilla(
+      target,
+      rv,
+      source,
+      onProgress: (p) {
+        gameAgg.feed(p.stage, p.done, p.total, p.message);
+        report(p.stage, p.done, p.total, p.message);
+      },
+      cancel: stop,
+    ).then((_) => true));
+
+    Future<Never> failFast() async {
+      aborted = true;
+      await Future.wait<void>([
+        if (vanillaJob != null) vanillaJob.then((_) {}),
+        if (forgePrepJob != null) forgePrepJob.then((_) {}),
+        if (packJob != null) packJob.then((_) {}),
+      ]);
+      if (firstError != null) {
+        Error.throwWithStackTrace(
+          firstError!,
+          firstStack ?? StackTrace.current,
+        );
+      }
+      throw Exception('整合包安装失败');
+    }
+
+    final vanillaOk = await vanillaJob;
+    if (vanillaOk != true || firstError != null) {
+      await failFast();
+    }
+    gameAgg.complete('原版 ${req.mcVersion} 就绪');
+
+    if (needForge) {
+      final prep = await forgePrepJob;
+      if (prep == null || firstError != null) {
+        await failFast();
+      }
+      final agg = loaderAgg!;
+      final runOk = await guard(runForgeInstaller(
+        target,
+        prep,
+        mcVersion: req.mcVersion,
+        onProgress: (p) {
+          agg.feed(p.stage, p.done, p.total, p.message);
+          report(p.stage, p.done, p.total, p.message);
+        },
+        cancel: stop,
+      ).then((_) => true));
+      if (runOk != true || firstError != null) {
+        await failFast();
+      }
+      agg.complete('${loader.toUpperCase()} 安装完成');
     } else if (loader == 'fabric' || loader == 'quilt') {
       report('加载器', 0, 1, '安装 ${loader.toUpperCase()}');
-      final loaderAgg = StageAggregator(report, '加载器');
-      await installFabricLike(
+      final agg = StageAggregator(report, '加载器');
+      final fabOk = await guard(installFabricLike(
         target,
         mcVersion: req.mcVersion,
         quilt: loader == 'quilt',
         loaderVersion: req.loaderVersion,
         source: source,
         onProgress: (p) {
-          loaderAgg.feed(p.stage, p.done, p.total, p.message);
+          agg.feed(p.stage, p.done, p.total, p.message);
           report(p.stage, p.done, p.total, p.message);
         },
-        cancel: cancel,
-      );
-      loaderAgg.complete('${loader.toUpperCase()} 安装完成');
+        cancel: stop,
+      ).then((_) => true));
+      if (fabOk != true || firstError != null) {
+        await failFast();
+      }
+      agg.complete('${loader.toUpperCase()} 安装完成');
     }
     if (loader == 'vanilla') {
       report('加载器', 1, 1, '原版无需加载器');
     }
+
+    if (packJob != null) {
+      final res = await packJob;
+      if (res == null || firstError != null) {
+        await failFast();
+      }
+      parallelPackResult = res;
+    }
     gameSource = GameRootSource.downloaded;
   }
 
-  report('整合包文件', 0, 1, '安装 mods 与 overrides');
-  // 外层「整合包文件」同样跟随内层明细推进（下载 Mod / 解压 overrides…）。
-  final packAgg = StageAggregator(report, '整合包文件');
-  // Mod 复用来源与汉化页保持一致：目标目录、本地游戏根，以及这个包的
-  // 汉化工作目录（`modpack_work/<包名>`）。汉化时下好的 jar 直接复制，
-  // 已汉化的 jar 也原样保留，不再按清单 hash 重下覆盖。
-  final reuseRoots = <String>{
-    target,
-    ...searchRoots,
-    if (dataDir.trim().isNotEmpty) modpackWorkDir(dataDir, req.name),
-  }..removeWhere((r) => r.trim().isEmpty);
-  // 完整包没有 modrinth/manifest 清单，installModpack 会直接拒绝；
-  // 这里的 mods/config/资源包都在 .minecraft/ 下，按完整包专用路径落盘。
-  final (int count, String name) = req.fullPack
-      ? (await installFullPackClientFilesWithRetry(
-          archivePath,
-          target,
-          onRetry: (a, e) =>
-              report('整合包文件', 0, 1, '解压被占用，第 $a 次重试…'),
-        ), req.name)
-      : await installModpack(
-          archivePath,
-          target,
-          manager: DownloadManager.instance,
-          versionRoots: [target, ...searchRoots],
-          reuseModRoots: reuseRoots.toList(),
-          onProgress: (p) {
-            packAgg.feed(p.stage, p.done, p.total, p.message);
-            report(p.stage, p.done, p.total, p.message);
-          },
-          cancel: cancel,
-          onFailures: onFailures,
-          onMissing: onMissing,
-          onOptionalMods: onOptionalMods,
-          linkCache: linkCache,
-          includeOptionalMods: includeOptionalMods,
-          requireVersion: !fetchOnly,
-        );
-  report('整合包文件', 1, 1, '已安装 $count 个文件');
-  packAgg.complete('已安装 $count 个文件');
+  final (int count, String name) = parallelPackResult ??
+      await runPackFiles(requireVersion: !fetchOnly);
   // 把清单里的版本要求留在包根：启动时若加载器仍缺（例如这次是「仅补下」），
   // 一键补装按清单装 forge-47.4.0，而不是去取该 MC 版本的最新 Forge。
   writePackRequirement(target, req);

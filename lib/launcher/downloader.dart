@@ -12,6 +12,7 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
+import '../core/http_client.dart' show newHttpClient;
 import '../core/zip_path_guard.dart' show isSafeRelativeZipPath;
 import 'java_runtime.dart'
     show JavaInfo, findJavaRuntimesInIsolate, recommendedJavaMajor;
@@ -89,15 +90,20 @@ Future<Map<String, dynamic>> _getJson(
   bool Function()? cancel,
 }) async {
   if (cancel?.call() == true) throw const DownloadCancelledError();
-  final resp = await http
-      .get(Uri.parse(url), headers: _ua)
-      .timeout(Duration(seconds: timeout));
-  if (resp.statusCode != 200) {
-    throw Exception('HTTP ${resp.statusCode}：$url');
+  final client = newHttpClient();
+  try {
+    final resp = await client
+        .get(Uri.parse(url), headers: _ua)
+        .timeout(Duration(seconds: timeout));
+    if (resp.statusCode != 200) {
+      throw Exception('HTTP ${resp.statusCode}：$url');
+    }
+    return Map<String, dynamic>.from(
+      jsonDecode(utf8.decode(resp.bodyBytes)) as Map,
+    );
+  } finally {
+    client.close();
   }
-  return Map<String, dynamic>.from(
-    jsonDecode(utf8.decode(resp.bodyBytes)) as Map,
-  );
 }
 
 /// JSON 元数据请求的候选地址：镜像优先，原址兜底。
@@ -1223,12 +1229,27 @@ bool installerJarWasPatched(String path) {
   }
 }
 
-/// Forge / NeoForge 安装：下载官方 installer 并用 Java 跑 `--installClient`。
+/// Forge/NeoForge 安装准备完成后的产物。
+class PreparedForgeInstaller {
+  final String javaPath;
+  final String jarPath;
+  final String fileId;
+  final bool neoForge;
+
+  const PreparedForgeInstaller({
+    required this.javaPath,
+    required this.jarPath,
+    required this.fileId,
+    required this.neoForge,
+  });
+}
+
+/// Forge / NeoForge 安装的「准备」阶段：探测 Java、下载 installer、预置
+/// Mojang mappings，并提前把 install_profile 声明的支持库下载到 libraries。
 ///
-/// 这是最稳的做法 —— 安装器会自己生成合并好的 version json 与依赖，
-/// 不必在这里重复实现加载器安装逻辑。installer 走 PCL 镜像源展开
-/// （BMCLAPI 的 /maven 优先，失败回退官方），带字节进度与阶段提示。
-Future<String> installForgeLike(
+/// 拆出来是为了让整合包安装能把这一步和原版 / Mod 下载并行；
+/// 也避免官方 installer 运行时自己去 maven 拉库（无进度、慢源下等同卡死）。
+Future<PreparedForgeInstaller> prepareForgeInstaller(
   String mcDir, {
   required String mcVersion,
   required String loaderVersion,
@@ -1297,7 +1318,7 @@ Future<String> installForgeLike(
       );
     },
   );
-  onProgress?.call(DownloadTaskProgress('安装包', 1, 1, '安装包就绪'));
+  onProgress?.call(const DownloadTaskProgress('安装包', 1, 1, '安装包就绪'));
 
   // installer 下载 Mojang mappings 时不做长度校验（详见 prepareInstallerMojmaps
   // 的注释），先自己按 sha1 备好并让它跳过这一步，避免半截文件把整条
@@ -1324,6 +1345,35 @@ Future<String> installForgeLike(
     },
   );
 
+  // 预下 Forge 支持库：installer 缺少这些库时会自己慢速拉取且无进度输出。
+  await prefetchForgeProfileLibraries(
+    jarPath,
+    mcDir,
+    source: source,
+    onProgress: onProgress,
+    cancel: cancel,
+  );
+
+  return PreparedForgeInstaller(
+    javaPath: installerJava.path,
+    jarPath: jarPath,
+    fileId: info.fileId,
+    neoForge: neoForge,
+  );
+}
+
+/// 执行 Forge/NeoForge 官方 installer（要求原版版本已就位）。
+Future<String> runForgeInstaller(
+  String mcDir,
+  PreparedForgeInstaller prep, {
+  required String mcVersion,
+  void Function(DownloadTaskProgress)? onProgress,
+  bool Function()? cancel,
+}) async {
+  final sep = Platform.pathSeparator;
+  final cacheDir = '$mcDir${sep}launcher_cache';
+  final neoForge = prep.neoForge;
+
   // installer 硬性要求 launcher_profiles.json，缺了就退出码 1。
   // 我们自己的启动器目录没有这个文件，补一份最小兼容配置再运行。
   ensureLauncherProfile(mcDir, mcVersion);
@@ -1331,15 +1381,15 @@ Future<String> installForgeLike(
     const DownloadTaskProgress('安装', 0, 1, '运行安装器（可能需要 1–3 分钟）'),
   );
   final r = await runInstallerProcess(
-    installerJava.path,
-    ['-jar', jarPath, '--installClient', mcDir],
+    prep.javaPath,
+    ['-jar', prep.jarPath, '--installClient', mcDir],
     workingDirectory: mcDir,
     cancel: cancel,
   );
   final log = r.log;
   // 完整日志落盘：失败时供用户/反馈排查，避免只留 8 行丢掉真正原因。
   try {
-    File('$cacheDir$sep${info.fileId}-installer.log').writeAsStringSync(log);
+    File('$cacheDir$sep${prep.fileId}-installer.log').writeAsStringSync(log);
   } catch (_) {
     // 日志落盘失败不应影响安装主流程。
   }
@@ -1372,6 +1422,158 @@ Future<String> installForgeLike(
     throw Exception('安装器执行成功，但没有找到新生成的版本目录');
   }
   return found;
+}
+
+/// 预下载 `install_profile.json` 里声明的 Forge 支持库到 `libraries/`。
+///
+/// 官方 installer 缺少这些库时会自己逐个去 maven 拉：无进度输出、单连接，
+/// 慢源下整个 `--installClient` 看起来就是卡死。这里用我们自己的多源 /
+/// 校验 / 重试提前备好，installer 只需跑 processors。
+/// 读不到清单或结构不含 libraries 时静默跳过（交给 installer 自己处理）。
+Future<void> prefetchForgeProfileLibraries(
+  String jarPath,
+  String mcDir, {
+  required DownloadSource source,
+  void Function(DownloadTaskProgress)? onProgress,
+  bool Function()? cancel,
+}) async {
+  final sep = Platform.pathSeparator;
+  final entries = <({String rel, String url, String sha1, int size})>[];
+  try {
+    final archive = ZipDecoder().decodeBytes(File(jarPath).readAsBytesSync());
+    ArchiveFile? prof;
+    for (final f in archive.files) {
+      if (f.name == 'install_profile.json') {
+        prof = f;
+        break;
+      }
+    }
+    if (prof == null) return;
+    final decoded = jsonDecode(utf8.decode(prof.content));
+    if (decoded is! Map) return;
+    final libs = decoded['libraries'];
+    if (libs is! List) return;
+    final seen = <String>{};
+    for (final raw in libs) {
+      if (raw is! Map) continue;
+      // 老式 install_profile 可能带仅服务端 / 客户端不需要的库。
+      if (raw['clientreq'] == false || raw['serverOnly'] == true) continue;
+      final name = '${raw['name'] ?? ''}';
+      final downloads = raw['downloads'];
+      Map<String, dynamic>? art;
+      if (downloads is Map && downloads['artifact'] is Map) {
+        art = Map<String, dynamic>.from(downloads['artifact'] as Map);
+      }
+      var rel = '${art?['path'] ?? ''}'.trim();
+      if (rel.isEmpty) rel = mavenRelativePath(name);
+      if (rel.isEmpty || !isSafeRelativeZipPath(rel)) continue;
+      var url = '${art?['url'] ?? ''}'.trim();
+      if (url.isEmpty) {
+        final group = name.split(':').first;
+        url = '${_mavenRepoFor(group)}$rel';
+      }
+      final size = (art?['size'] as num?)?.toInt() ?? 0;
+      final sha1 = '${art?['sha1'] ?? ''}'.trim();
+      if (!seen.add(rel.toLowerCase())) continue;
+      entries.add((rel: rel, url: url, sha1: sha1, size: size));
+    }
+  } catch (_) {
+    return;
+  }
+  if (entries.isEmpty) return;
+
+  final libRoot = '$mcDir${sep}libraries';
+  var done = 0;
+  final failed = <({String rel, String url, String sha1, int size})>[];
+  Future<void> one(({String rel, String url, String sha1, int size}) e) async {
+    if (cancel?.call() == true) throw const NetCancelled();
+    final out = '$libRoot$sep${e.rel.replaceAll('/', sep)}';
+    try {
+      await fetchFile(
+        source,
+        e.url,
+        out,
+        expectSize: e.size,
+        hash: e.sha1.isEmpty ? null : e.sha1,
+        cancel: cancel,
+      );
+      done++;
+      onProgress?.call(DownloadTaskProgress(
+        'Forge 支持库',
+        done,
+        entries.length,
+        'Forge 支持库 $done/${entries.length}',
+      ));
+    } catch (err) {
+      if (err is NetCancelled) rethrow;
+      failed.add(e);
+    }
+  }
+
+  onProgress?.call(DownloadTaskProgress(
+    'Forge 支持库',
+    0,
+    entries.length,
+    '准备 Forge 支持库（${entries.length} 个）',
+  ));
+  await runPool(entries, one, concurrency: 8, cancel: cancel);
+  if (cancel?.call() == true) throw const NetCancelled();
+  if (failed.isNotEmpty) {
+    onProgress?.call(DownloadTaskProgress(
+      'Forge 支持库',
+      done,
+      entries.length,
+      '${failed.length} 个支持库失败，重试一轮',
+    ));
+    final retry = List.of(failed);
+    failed.clear();
+    await runPool(retry, one, concurrency: 4, cancel: cancel);
+    if (cancel?.call() == true) throw const NetCancelled();
+  }
+  if (failed.isNotEmpty) {
+    throw Exception(
+      'Forge 支持库缺失 ${failed.length}/${entries.length} 个（重试后仍失败，'
+      '如 ${failed.first.rel.split('/').last}），请检查网络后重试',
+    );
+  }
+  if (done >= entries.length) {
+    onProgress?.call(DownloadTaskProgress(
+      'Forge 支持库',
+      entries.length,
+      entries.length,
+      'Forge 支持库就绪（${entries.length} 个）',
+    ));
+  }
+}
+
+/// Forge / NeoForge 安装：准备（下载 installer / mappings / 支持库）+ 执行。
+Future<String> installForgeLike(
+  String mcDir, {
+  required String mcVersion,
+  required String loaderVersion,
+  required String javaPath,
+  required bool neoForge,
+  DownloadSource source = const DownloadSource(),
+  void Function(DownloadTaskProgress)? onProgress,
+  bool Function()? cancel,
+}) async {
+  final prep = await prepareForgeInstaller(
+    mcDir,
+    mcVersion: mcVersion,
+    loaderVersion: loaderVersion,
+    javaPath: javaPath,
+    neoForge: neoForge,
+    source: source,
+    onProgress: onProgress,
+    cancel: cancel,
+  );
+  return runForgeInstaller(
+    mcDir,
+    prep,
+    mcVersion: mcVersion,
+    onProgress: onProgress,
+    cancel: cancel,
+  );
 }
 
 /// 启动体检认定的缺失文件类型。
