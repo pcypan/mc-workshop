@@ -2,10 +2,14 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/launcher/byte_token_bucket.dart';
 import 'package:mc_localizer_flutter/launcher/download_coordinator.dart';
+import 'package:mc_localizer_flutter/launcher/downloader.dart'
+    show DownloadSource, fetchFile;
 import 'package:mc_localizer_flutter/launcher/net_engine.dart';
 
 void main() {
@@ -139,6 +143,77 @@ void main() {
       expect(DlSources.forFile(mr), [mr]);
       // 空串
       expect(DlSources.forFile('  '), isEmpty);
+    });
+
+    test('forFile：Mojang 元数据走根路径镜像，不误带 /maven', () {
+      // 回归：piston-meta / piston-data 曾被归到 library()，首个候选会变成
+      // https://bmclapi2.bangbang93.com/maven/mc/game/version_manifest_v2.json
+      // ——一条必然 404 的错路径，白白多花一次往返。
+      const meta =
+          'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json';
+      final metaSrcs = DlSources.forFile(meta);
+      expect(metaSrcs.first, 'https://bmclapi2.bangbang93.com/mc/game/version_manifest_v2.json');
+      expect(metaSrcs.first, isNot(contains('/maven')));
+      expect(metaSrcs.last, meta);
+
+      // piston-data 的对象文件同理走根路径。
+      const obj = 'https://piston-data.mojang.com/v1/objects/ab/cd/client.jar';
+      final objSrcs = DlSources.forFile(obj);
+      expect(objSrcs.first, 'https://bmclapi2.bangbang93.com/v1/objects/ab/cd/client.jar');
+      expect(objSrcs.last, obj);
+    });
+
+    test('forFile：piston-data 的 /assets/ 走资源镜像规则', () {
+      const url =
+          'https://piston-data.mojang.com/v1/packages/abc/assets/5.json';
+      final srcs = DlSources.forFile(url);
+      // 资源规则：官方优先，BMCLAPI /assets 兜底（而非 /maven）。
+      expect(srcs.last, contains('bmclapi2.bangbang93.com/assets'));
+      expect(srcs.last, isNot(contains('/maven')));
+    });
+
+    test('forFile：piston-data 上的 libraries 路径仍按库规则走', () {
+      const url =
+          'https://piston-data.mojang.com/libraries/net/minecraft/client/1.20.1/client-1.20.1.jar';
+      final srcs = DlSources.forFile(url);
+      expect(srcs.first, contains('/maven/'));
+      expect(srcs.last, url);
+    });
+  });
+
+  group('fetchFile 同路径协调', () {
+    test('共用 coordinator 时同一目标路径只下载一次', () async {
+      final gets = <String>[];
+      final server = await HttpServer.bind('127.0.0.1', 0);
+      addTearDown(() => server.close(force: true));
+      final body = utf8.encode('shared-library-bytes');
+      server.listen((req) async {
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+        if (req.method == 'GET') gets.add(req.uri.path);
+        req.response.headers.set('content-length', '${body.length}');
+        req.response.add(body);
+        await req.response.close();
+      });
+      final tmp = Directory.systemTemp.createTempSync('fetch_coord');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final out = '${tmp.path}${Platform.pathSeparator}lib.jar';
+      final url = 'http://127.0.0.1:${server.port}/lib.jar';
+
+      // 模拟 installVanilla 与 Forge 预取同时写同一个库文件。
+      final coord = DownloadCoordinator();
+      await Future.wait([
+        fetchFile(const DownloadSource(), url, out, coordinator: coord),
+        fetchFile(const DownloadSource(), url, out, coordinator: coord),
+      ]);
+
+      expect(File(out).readAsBytesSync(), body);
+      // 只统计 GET（HEAD 是探测）：后来者要么复用前者结果、要么在前者
+      // 落盘后走「已存在且校验通过」跳过路径，都不应再发一次 GET。
+      expect(gets.length, 1, reason: '同路径应 single-flight，不重复下载');
     });
   });
 }

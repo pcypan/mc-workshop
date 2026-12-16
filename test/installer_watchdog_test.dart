@@ -67,4 +67,37 @@ void main() {
     expect(msg, contains('3 分钟'));
     expect(msg, contains('重试'));
   });
+
+  test('连续多次取消/超时不会因重复收尾抛异常', () async {
+    // 回归：stdout/stderr 流可能「先 onError 再 onDone」，旧实现直接
+    // complete 会二次完成抛 StateError；此外 5 秒兜底定时器未撤销。
+    // 这里连续跑三轮，任何未捕获异常都会让测试失败。
+    for (var i = 0; i < 3; i++) {
+      final sw = Stopwatch()..start();
+      final r = await runInstallerProcess(
+        exe,
+        script(isWin
+            ? 'Write-Output started; Start-Sleep -Seconds 30'
+            : 'echo started; sleep 30'),
+        workingDirectory: cwd,
+        idleTimeout: const Duration(seconds: 20),
+        cancel: () => sw.elapsed > const Duration(milliseconds: 800),
+      );
+      expect(r.cancelled, isTrue);
+      expect(r.exitCode, -1);
+    }
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
+  test('进程立即正常退出后不再等 5 秒兜底（定时器已撤销）', () async {
+    final sw = Stopwatch()..start();
+    final r = await runInstallerProcess(
+      exe,
+      script('Write-Output done'),
+      workingDirectory: cwd,
+      idleTimeout: const Duration(seconds: 10),
+    );
+    expect(r.exitCode, 0);
+    // 正常退出路径不应被 5 秒兜底定时器拖住。
+    expect(sw.elapsed, lessThan(const Duration(seconds: 4)));
+  }, timeout: const Timeout(Duration(seconds: 20)));
 }

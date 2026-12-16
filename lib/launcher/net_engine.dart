@@ -396,6 +396,10 @@ class NetFile {
       if (beforeSource != null) {
         await beforeSource(src.url);
       }
+      // 暂停门要在「发请求之前」先过一道：只在数据块前检查的话，点暂停仍会
+      // 先发出 HEAD/GET 并读到第一个 chunk，慢源上体感是「暂停没反应」。
+      if (gate != null) await gate();
+      if (cancel?.call() == true) throw const NetCancelled();
       report(
         '下载',
         0,
@@ -497,6 +501,9 @@ class NetFile {
     bool slowGuardEnabled = true,
     void Function(int index, int total)? onMerge,
   }) async {
+    // 暂停门：HEAD 探测与后续请求都不能在暂停期间发出去。
+    if (gate != null) await gate();
+    if (cancel?.call() == true) throw const NetCancelled();
     final client = newHttpClient();
     try {
       // 先探头部：拿大小 + 是否支持 Range。
@@ -607,6 +614,10 @@ class NetFile {
     }
     final req = http.Request('GET', Uri.parse(url))..headers.addAll(_ua);
     if (start > 0) req.headers['Range'] = 'bytes=$start-';
+    // 分块前的那道门只能拦住「读数据」，请求本身仍会发出去；这里补一道，
+    // 让暂停态下连 GET 都不发，恢复后才真正开始下载。
+    if (gate != null) await gate();
+    if (cancel?.call() == true) throw const NetCancelled();
     final resp = await client.send(req).timeout(const Duration(seconds: 60));
     if (resp.statusCode != 200 && resp.statusCode != 206) {
       await resp.stream.drain<void>().timeout(stallTimeout);
@@ -716,6 +727,9 @@ class NetFile {
       }
       final req = http.Request('GET', Uri.parse(url))..headers.addAll(_ua);
       req.headers['Range'] = 'bytes=$start-$to';
+      // 同单线程：暂停态下不要发出分块 GET，否则 4 条车道会同时悬在网络上。
+      if (gate != null) await gate();
+      if (cancel?.call() == true) throw const NetCancelled();
       final resp = await client.send(req).timeout(const Duration(seconds: 60));
       if (resp.statusCode != 206) {
         await resp.stream.drain<void>().timeout(stallTimeout);
@@ -912,24 +926,41 @@ class DlSources {
   static List<String> forFile(String original) {
     final url = original.trim();
     if (url.isEmpty) return const [];
-    final host = (Uri.tryParse(url)?.host ?? '').toLowerCase();
+    final uri = Uri.tryParse(url);
+    final host = (uri?.host ?? '').toLowerCase();
+    final path = uri?.path ?? '';
     if (host == 'forgecdn.net' || host.endsWith('.forgecdn.net')) {
       return mod(url);
     }
     if (host == 'resources.download.minecraft.net') {
       return resource(url);
     }
+    // Mojang 版本对象里的资源文件（piston-data /assets/）走资源镜像规则；
+    // 其余 piston-data / piston-meta 是元数据与对象，根路径镜像即可，
+    // 不能归到 maven（会先请求一条带 /maven 的错路径浪费一次往返）。
+    if (host == 'piston-data.mojang.com' && path.contains('/assets/')) {
+      return resource(url);
+    }
+    // 部分 version json 把 libraries 挂在 piston-data / piston-meta 上
+    // （如 net.minecraft:client 的映射）。这类路径必须按库规则走，
+    // 归到 launcherOrMeta 只会把 /maven 前缀镜像错位。
+    const libPrefixes = ['/libraries/', '/maven/', '/maven2/'];
+    if ((host == 'piston-data.mojang.com' ||
+            host == 'piston-meta.mojang.com') &&
+        libPrefixes.any(path.startsWith)) {
+      return library(url);
+    }
     if (host == 'libraries.minecraft.net' ||
         host == 'maven.minecraftforge.net' ||
         host == 'files.minecraftforge.net' ||
         host == 'maven.neoforged.net' ||
         host == 'maven.fabricmc.net' ||
-        host == 'maven.quiltmc.org' ||
-        host == 'piston-data.mojang.com' ||
-        host == 'piston-meta.mojang.com') {
+        host == 'maven.quiltmc.org') {
       return library(url);
     }
-    if (host == 'launcher.mojang.com' ||
+    if (host == 'piston-meta.mojang.com' ||
+        host == 'piston-data.mojang.com' ||
+        host == 'launcher.mojang.com' ||
         host == 'launchermeta.mojang.com' ||
         host.endsWith('.mojang.com')) {
       return launcherOrMeta(url);

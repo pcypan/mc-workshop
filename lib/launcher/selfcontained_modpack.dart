@@ -30,6 +30,7 @@ import '../core/modpack.dart'
 import '../core/modpack_resources.dart' show CfLinkCache, extractLoaderVersion;
 import '../core/retry_unpack.dart' show retryUnpack;
 import 'downloader.dart';
+import 'download_coordinator.dart' show DownloadCoordinator;
 import 'download_manager.dart' show DownloadManager;
 import 'instance.dart';
 import 'mod_center.dart' show ModpackMissingFile, installModpack;
@@ -1160,6 +1161,12 @@ Future<SelfContainedResult> installSelfContainedModpack(
         ? null
         : guard(runPackFiles(requireVersion: false, cancelFn: stop));
 
+    // 原版依赖库与 Forge 支持库预取会并行跑，且两边的库文件大面积重叠
+    // （Forge 的 version.json 里就含整套 Minecraft 库）。共用同一个下载
+    // 协调器把「同一条目标路径」串行化，避免两个任务同时写同一个 .part
+    // 互相删文件，最后双双校验失败。
+    final fileCoord = DownloadCoordinator();
+
     Future<bool?>? vanillaJob;
     Future<PreparedForgeInstaller?>? forgePrepJob;
     StageAggregator? loaderAgg;
@@ -1180,6 +1187,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
         },
         cancel: stop,
         gate: gate,
+        coordinator: fileCoord,
       ));
     }
     vanillaJob = guard(installVanilla(
@@ -1192,6 +1200,7 @@ Future<SelfContainedResult> installSelfContainedModpack(
       },
       cancel: stop,
       gate: gate,
+      coordinator: fileCoord,
     ).then((_) => true));
 
     Future<Never> failFast() async {
@@ -1250,6 +1259,8 @@ Future<SelfContainedResult> installSelfContainedModpack(
           report(p.stage, p.done, p.total, p.message);
         },
         cancel: stop,
+        gate: gate,
+        coordinator: fileCoord,
       ).then((_) => true));
       if (fabOk != true || firstError != null) {
         await failFast();

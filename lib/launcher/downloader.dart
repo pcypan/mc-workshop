@@ -14,6 +14,7 @@ import 'package:http/http.dart' as http;
 
 import '../core/http_client.dart' show newHttpClient;
 import '../core/zip_path_guard.dart' show isSafeRelativeZipPath;
+import 'download_coordinator.dart' show DownloadCoordinator;
 import 'java_runtime.dart'
     show JavaInfo, findJavaRuntimesInIsolate, recommendedJavaMajor;
 import 'launch_plan.dart' show kLaunchFeaturesForRepair;
@@ -223,6 +224,10 @@ List<String> _sourceUrls(DownloadSource source, String url) {
 
 /// 单个文件下载：PCL 引擎（多源回退 + 断点续传 + 分块 + SHA1/MD5 校验）。
 /// [expectSize] 与 [hash] 来自版本清单，缺失时退化为最小尺寸检查。
+///
+/// [coordinator] 传入后同一目标路径的下载会 single-flight 串行化：整合包
+/// 安装里「原版依赖库」与「Forge 支持库预取」会并行跑、库文件大面积重叠，
+/// 两条链路同时写同一个 `.part` 会互相删文件导致校验失败。
 Future<void> fetchFile(
   DownloadSource source,
   String url,
@@ -235,23 +240,33 @@ Future<void> fetchFile(
   String? hash,
   /// 批次级通道健康：同一批文件共享一个实例，某通道连续失败后整批跳过。
   ChannelHealth? health,
+  /// 同路径下载协调器（可选）：并行安装链路共用同一个实例避免写冲突。
+  DownloadCoordinator? coordinator,
 }) async {
-  final file = NetFile(
-    _sourceUrls(source, url),
-    outPath,
-    checker: FileChecker(
-      minSize: expectSize > 0 ? expectSize : 1,
-      actualSize: expectSize,
-      hash: hash,
-    ),
-    health: health,
-  );
-  await file.download(
-    onProgress: (p) => onBytes?.call(p.done, p.total),
-    cancel: cancel,
-    gate: gate,
-    throttle: throttle,
-  );
+  Future<void> run() async {
+    final file = NetFile(
+      _sourceUrls(source, url),
+      outPath,
+      checker: FileChecker(
+        minSize: expectSize > 0 ? expectSize : 1,
+        actualSize: expectSize,
+        hash: hash,
+      ),
+      health: health,
+    );
+    await file.download(
+      onProgress: (p) => onBytes?.call(p.done, p.total),
+      cancel: cancel,
+      gate: gate,
+      throttle: throttle,
+    );
+  }
+
+  if (coordinator != null) {
+    await coordinator.runExclusive(outPath, run);
+    return;
+  }
+  await run();
 }
 
 /// 资源索引后台检查的结果。
@@ -398,6 +413,8 @@ Future<void> installVanilla(
   bool Function()? cancel,
   /// 协作式暂停门：暂停时停在分块/下一个请求前，恢复或取消后继续。
   Future<void> Function()? gate,
+  /// 同路径下载协调器：与 Forge 支持库预取并行时共用，避免并发写同一 `.part`。
+  DownloadCoordinator? coordinator,
   bool includeAssets = true,
 }) async {
   final sep = Platform.pathSeparator;
@@ -443,6 +460,7 @@ Future<void> installVanilla(
       hash: clientHash,
       cancel: cancel,
       gate: gate,
+      coordinator: coordinator,
       onBytes: (d, t) => report('客户端', d, t, '下载 ${version.id}.jar'),
     );
     report('客户端', 1, 1, '客户端就绪');
@@ -475,6 +493,7 @@ Future<void> installVanilla(
         hash: lib.artifact?['sha1'] as String?,
         cancel: cancel,
         gate: gate,
+        coordinator: coordinator,
       );
       libDone++;
       report('依赖库', libDone, libs.length, '已下载 $libDone/${libs.length}');
@@ -507,6 +526,7 @@ Future<void> installVanilla(
     hash: ai['sha1'] as String?,
     cancel: cancel,
     gate: gate,
+    coordinator: coordinator,
   );
   report('资源索引', 1, 1, '资源索引就绪');
 
@@ -559,6 +579,7 @@ Future<void> installVanilla(
       gate: gate,
       health: health,
       throttle: DownloadLimiter.instance.take,
+      coordinator: coordinator,
     );
     done++;
     if (done % 20 == 0) {
@@ -629,6 +650,8 @@ Future<String> installFabricLike(
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
   Future<void> Function()? gate,
+  /// 同路径下载协调器：与其它并行安装链路共用时避免并发写冲突。
+  DownloadCoordinator? coordinator,
 }) async {
   final sep = Platform.pathSeparator;
   final metaBase = quilt
@@ -691,7 +714,8 @@ Future<String> installFabricLike(
       final base = quilt
           ? 'https://maven.quiltmc.org/repository/release'
           : 'https://maven.fabricmc.net';
-      await fetchFile(source, '$base/$rel', out, cancel: cancel, gate: gate);
+      await fetchFile(source, '$base/$rel', out,
+          cancel: cancel, gate: gate, coordinator: coordinator);
       done++;
       onProgress?.call(
         DownloadTaskProgress('加载器库', done, libs.length, '$done/${libs.length}'),
@@ -882,11 +906,15 @@ Future<InstallerProcessResult> runInstallerProcess(
   var cancelled = false;
   Timer? idleTimer;
   Timer? cancelTimer;
+  Timer? killTimer;
 
   void killAndGuard() {
     proc.kill();
     // 个别情况下进程卡在内核态杀不掉：exitCode 永不完成会又把主流程挂住。
-    Timer(const Duration(seconds: 5), () {
+    // 兜底定时器要留句柄，进程正常退出后必须撤销，否则它会一直等到 5 秒
+    // 才释放，或者在 done 已完成后重复 complete。
+    killTimer?.cancel();
+    killTimer = Timer(const Duration(seconds: 5), () {
       if (!done.isCompleted) done.complete(-1);
     });
   }
@@ -902,18 +930,24 @@ Future<InstallerProcessResult> runInstallerProcess(
 
   final outDone = Completer<void>();
   final errDone = Completer<void>();
+  // 流可能「先 onError 再 onDone」，直接 complete 会二次完成抛
+  // StateError（且发生在 stream 回调里，没人接得住）。统一走幂等收尾。
+  void finish(Completer<void> c) {
+    if (!c.isCompleted) c.complete();
+  }
+
   proc.stdout
       .transform(const Utf8Decoder(allowMalformed: true))
       .listen((s) {
     buf.write(s);
     armIdle();
-  }, onDone: outDone.complete, onError: (_) => outDone.complete());
+  }, onDone: () => finish(outDone), onError: (_) => finish(outDone));
   proc.stderr
       .transform(const Utf8Decoder(allowMalformed: true))
       .listen((s) {
     buf.write(s);
     armIdle();
-  }, onDone: errDone.complete, onError: (_) => errDone.complete());
+  }, onDone: () => finish(errDone), onError: (_) => finish(errDone));
 
   proc.exitCode.then((code) {
     if (!done.isCompleted) done.complete(code);
@@ -932,6 +966,7 @@ Future<InstallerProcessResult> runInstallerProcess(
   var code = await done.future;
   idleTimer?.cancel();
   cancelTimer?.cancel();
+  killTimer?.cancel();
   // 等输出流收尾，避免日志截断；被杀进程的管道可能迟迟不关，限时等待。
   try {
     await Future.wait([outDone.future, errDone.future])
@@ -1091,6 +1126,7 @@ Future<bool> prepareInstallerMojmaps(
   void Function(int done, int total)? onBytes,
   bool Function()? cancel,
   Future<void> Function()? gate,
+  DownloadCoordinator? coordinator,
 }) async {
   final sep = Platform.pathSeparator;
   final Archive archive;
@@ -1174,6 +1210,7 @@ Future<bool> prepareInstallerMojmaps(
         onBytes: onBytes,
         cancel: cancel,
         gate: gate,
+        coordinator: coordinator,
       );
     } catch (_) {
       return false;
@@ -1268,6 +1305,8 @@ Future<PreparedForgeInstaller> prepareForgeInstaller(
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
   Future<void> Function()? gate,
+  /// 同路径下载协调器：整合包并行安装时与 installVanilla 共用一个实例。
+  DownloadCoordinator? coordinator,
 }) async {
   final sep = Platform.pathSeparator;
   final cacheDir = '$mcDir${sep}launcher_cache';
@@ -1315,6 +1354,7 @@ Future<PreparedForgeInstaller> prepareForgeInstaller(
     jarPath,
     cancel: cancel,
     gate: gate,
+    coordinator: coordinator,
     onBytes: (done, total) {
       onProgress?.call(
         DownloadTaskProgress(
@@ -1342,6 +1382,7 @@ Future<PreparedForgeInstaller> prepareForgeInstaller(
     cacheDir: cacheDir,
     cancel: cancel,
     gate: gate,
+    coordinator: coordinator,
     onBytes: (done, total) {
       onProgress?.call(
         DownloadTaskProgress(
@@ -1365,6 +1406,7 @@ Future<PreparedForgeInstaller> prepareForgeInstaller(
     onProgress: onProgress,
     cancel: cancel,
     gate: gate,
+    coordinator: coordinator,
   );
 
   return PreparedForgeInstaller(
@@ -1458,6 +1500,8 @@ Future<void> prefetchForgeProfileLibraries(
   void Function(DownloadTaskProgress)? onProgress,
   bool Function()? cancel,
   Future<void> Function()? gate,
+  /// 同路径下载协调器：与 installVanilla 并行时共用，库文件大面积重叠。
+  DownloadCoordinator? coordinator,
 }) async {
   final sep = Platform.pathSeparator;
   final entries = <({String rel, String url, String sha1, int size})>[];
@@ -1499,7 +1543,15 @@ Future<void> prefetchForgeProfileLibraries(
             var crel = '${cls['path'] ?? ''}'.trim();
             var curl = '${cls['url'] ?? ''}'.trim();
             if (crel.isEmpty || !isSafeRelativeZipPath(crel)) continue;
-            if (curl.isEmpty) curl = url.replaceFirst(rel, crel);
+            // 清单没给 classifier 地址时，只能从主 artifact 地址里替换
+            // `-<rel 文件名>` 段推出。推不出来就直接跳过：宁可让 installer
+            // 自己按坐标去拉（它认坐标，我们不认），也不能把主 artifact
+            // 的内容写进 classifier 路径——那是必然的校验失败 + 覆盖安装。
+            if (curl.isEmpty) {
+              if (url.isEmpty || !url.contains(rel)) continue;
+              curl = url.replaceFirst(rel, crel);
+            }
+            if (curl.isEmpty) continue;
             if (!seen.add(crel.toLowerCase())) continue;
             entries.add((
               rel: crel,
@@ -1543,6 +1595,7 @@ Future<void> prefetchForgeProfileLibraries(
         hash: e.sha1.isEmpty ? null : e.sha1,
         cancel: cancel,
         gate: gate,
+        coordinator: coordinator,
       );
       done++;
       onProgress?.call(DownloadTaskProgress(
@@ -1578,10 +1631,16 @@ Future<void> prefetchForgeProfileLibraries(
     if (cancel?.call() == true) throw const NetCancelled();
   }
   if (failed.isNotEmpty) {
-    throw Exception(
-      'Forge 支持库缺失 ${failed.length}/${entries.length} 个（重试后仍失败，'
-      '如 ${failed.first.rel.split('/').last}），请检查网络后重试',
-    );
+    // 预取失败**不阻断**安装：installer 自己会认坐标去 maven 补拉（只是慢、
+    // 没有进度输出）。以前这里直接 throw，把「几个库没抢下来」升级成
+    // 「整个整合包装不上」——预取本来就只是提速优化，不该有否决权。
+    onProgress?.call(DownloadTaskProgress(
+      'Forge 支持库',
+      done,
+      entries.length,
+      '${failed.length} 个支持库未预取成功，交由安装器自行补齐',
+    ));
+    return;
   }
   if (done >= entries.length) {
     onProgress?.call(DownloadTaskProgress(

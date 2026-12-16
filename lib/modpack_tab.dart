@@ -25,7 +25,8 @@ import 'core/safe_fs.dart';
 import 'core/stats/stats.dart';
 import 'launcher/channel_health.dart' show ChannelHealth;
 import 'launcher/download_manager.dart' show DownloadManager;
-import 'launcher/download_registry.dart' show DownloadItemStatus;
+import 'launcher/download_registry.dart'
+    show DownloadItemStatus, DownloadSession;
 import 'launcher/downloader.dart';
 import 'launcher/instance.dart'
     show defaultWorkDirFor, isVersionsDirPath;
@@ -299,6 +300,14 @@ class _ModpackTabState extends State<ModpackTab> {
   // 放入即一键汉化流水线状态（解包 → 补下 → 汉化 → 重打包，全自动）
   bool _pipelineRunning = false;
   double? _pipelineProgress; // 0~1 流水线总进度
+
+  /// 本次流水线自己创建的下载会话（依赖阶段会话 + Mod 批量会话）。
+  ///
+  /// 取消按钮只能取消这些：早先直接用 `cancelAllActive()` 会把「资源下载中心」
+  /// 等其它页面正在跑的无关会话一起掐掉——用户在整合包页点取消，结果游戏
+  /// 本体或 Java 下载也停了。会话自己结束后留在集合里也无害（取消已完成的
+  /// 会话是空操作），每轮流水线开始时清空。
+  final Set<DownloadSession> _pipelineSessions = <DownloadSession>{};
 
   // 分享 / 增量更新状态
   ShareManifest? _localManifest;
@@ -684,6 +693,7 @@ class _ModpackTabState extends State<ModpackTab> {
       '整合包依赖 · Minecraft ${info.mcVersion}',
       stages: const ['版本清单'],
     );
+    _pipelineSessions.add(tracker.session);
     final source = const DownloadSource();
     bool cancel() => _cancelRequested || tracker.cancelled;
     try {
@@ -1135,6 +1145,7 @@ class _ModpackTabState extends State<ModpackTab> {
           });
         },
         cancel: () => _cancelRequested,
+        onSessionReady: (s) => _pipelineSessions.add(s),
       );
       if (!mounted) return;
       _refreshResources();
@@ -1469,6 +1480,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _phaseProgress.clear();
       _repackedPackPath = null;
       _cancelRequested = false;
+      _pipelineSessions.clear();
       _fetchDoneAwaitingLocalize = false;
       _bundleMode = buildCompleteOnly;
       _status = buildCompleteOnly
@@ -2682,7 +2694,12 @@ class _ModpackTabState extends State<ModpackTab> {
                       )
                     : TextButton(
                         onPressed: () {
-                          DownloadManager.instance.cancelAllActive();
+                          // 只取消本流水线自己登记的会话；置 _cancelRequested
+                          // 让 installVanilla / installForgeLike / runNetTask
+                          // 的 cancel 回调在下一个检查点退出。
+                          for (final s in List.of(_pipelineSessions)) {
+                            DownloadManager.instance.cancelAll(s);
+                          }
                           setState(() => _cancelRequested = true);
                         },
                         child: const Text('取消'),

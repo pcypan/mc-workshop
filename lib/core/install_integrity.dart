@@ -90,7 +90,13 @@ String? checkInstallIntegrity({
 
   String recorded = '';
   try {
-    final raw = jsonDecode(marker.readAsStringSync());
+    // 打包/部署脚本可能用 PowerShell 的 `Set-Content -Encoding UTF8` 写出带 BOM
+    // 的文件（实测 D 盘那份就是 `\uFEFF{`）。jsonDecode 遇 BOM 直接
+    // FormatException，会被下面当成「标记损坏 → 按没有处理」静默跳过比对，
+    // 于是真正该拦的跨大版本混用反而放行了。这里先剥掉 BOM。
+    var text = marker.readAsStringSync();
+    if (text.startsWith('\uFEFF')) text = text.substring(1);
+    final raw = jsonDecode(text.trim());
     recorded = raw is Map ? '${raw['app'] ?? ''}'.trim() : '';
   } catch (_) {
     // 标记文件损坏按「没有」处理，不因此拦住启动。

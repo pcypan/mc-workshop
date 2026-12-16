@@ -233,4 +233,39 @@ void main() {
     expect(pieces.length, greaterThan(1), reason: '大文件应切成多块');
     expect(pieces.fold<int>(0, (a, b) => a + b), big.length);
   });
+
+  test('暂停门在发请求之前生效：暂停期间不应发出任何 GET', () async {
+    final reg = DownloadRegistry.testing();
+    final manager = DownloadManager(registry: reg);
+    final requests = <String>[];
+    final server = await HttpServer.bind('127.0.0.1', 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((req) {
+      requests.add(req.uri.path);
+      final data = utf8.encode('paused-gate');
+      req.response.headers.set('content-length', '${data.length}');
+      req.response.add(data);
+      req.response.close();
+    });
+    final out = '${_tmp.path}${Platform.pathSeparator}gate.txt';
+    final nf = NetFile(
+      ['http://127.0.0.1:${server.port}/gate'],
+      out,
+      checker: const FileChecker(minSize: 1),
+    );
+    // 先挂起暂停门，再启动下载：请求必须被拦在门后。
+    final gate = <String, DownloadGate>{nf.localPath: DownloadGate()};
+    gate[nf.localPath]!.pause();
+    final run = manager.runNetTask(
+      '暂停门测试',
+      [nf],
+      gate: gate[nf.localPath]!.gate,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(requests, isEmpty, reason: '暂停期间不应发出 GET/HEAD');
+    gate[nf.localPath]!.resume();
+    await run;
+    expect(requests, isNotEmpty);
+    expect(File(out).readAsStringSync(), 'paused-gate');
+  });
 }
