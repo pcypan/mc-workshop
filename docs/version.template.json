@@ -2,8 +2,8 @@
   "version": "1.10.1",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.9.2：手绘编辑器升级为「可照着画、可在 3D 上画、可分层画」——新增参考图叠加描摹（底图半透明叠在像素层下、不进导出与草稿，支持透明度/缩放/翻转/方向键微调/对齐当前面、从参考图按可见区取最多 8 色主色）；3D 拾取桥与部件拖放（preview.html 射线拾取反解 UV 格，部件长按拖到模型表面松手贴入、锚点夹在命中面内，外层显隐开关与自检）；3D 直接涂画（左键落笔、右键拖动旋转、悬停笔刷圆环与幽灵格，复用现有笔触与撤销栈，只读对比时拦截，WebView2 不可用降级不影响 2D）；跨面续笔（按立方体几何把越出聚焦面的笔迹折叠到相邻面，72 面全量性质测试）；笔刷高级（形状方形/圆形/十字、不透明度 source-over 单次混合、棋盘格/有序抖动与密度、线性/径向渐变并可限定主色板）；整图换色系、姿势渲染图导出（站立/待机/行走/挥手/奔跑，透明/页面底/纯色底，1×/2×，可取消且不改皮肤数据）；绘制图层（最多 8 层，新建/切换/排序/合并/删除/显隐/锁定/不透明度，整栈撤销，按层草稿兼容老草稿，导出内层不透明归一化）；收尾改进：草稿横幅显示层数·披风·保存时间与超 7 天陈旧提醒、手绘页「保存并去换色」、参考图模式「全量软先验」默认关与「最多出 2 张」默认开；新增测试 7 个文件与 3 个无头探针，全量测试 2995 项通过（较 v1.9.1 +86）。",
-  "sha256": "925eb4e88372a0ff4896edf30692763cb68178e3772046d1e7848528b883cfef",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.9.2/MCWorkshop_Setup_v1.9.2.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.9.2/MCWorkshop_Setup_v1.9.2.exe"
+  "notes": "v1.10.1：下载体系的稳定性与可控性集中修复。1）暂停/继续全面生效：暂停门前置到每个请求发出之前（含 HEAD 探测、单文件下载、分块下载与源回退切换），暂停后不再有「偷偷又发一次请求」，恢复时从上次断点续传。2）并行安装不再互相踩踏：新增按目标路径的下载协调器（DownloadCoordinator），同路径下载合并为一次执行，整合包并行安装原版/Fabric/Forge 时不再重复下载同一文件、不再互相覆盖。3）Fabric 分支补齐阶段闸门，与其它分支行为一致。4）Forge 支持库预取不再「一处失败全盘阻断」：单条地址推不出时跳过该条，失败后仅提示「N 个支持库未预取成功，交由安装器自行补齐」并继续安装；同时修正 piston-data/piston-meta 等元数据与资源的源分类，避免走错源导致大量 404。5）安装器看门狗修复双重收尾与定时器泄漏：安装进程意外退出时不再重复完成、不再残留 kill 定时器卡住后续安装。6）整合包一键流水线的「取消」现在覆盖整条流水线（依赖下载、缺失模组补全、主安装阶段），点一次即全部停下。7）启动完整性自检兼容带 BOM 的 build_info.json，避免误判为「安装损坏」。",
+  "sha256": "033d812fd2953cff18c1cc948c686c5c5f36de502d05f35eba7efaae54660972",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.1/MCWorkshop_Setup_v1.10.1.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.1/MCWorkshop_Setup_v1.10.1.exe"
 }
