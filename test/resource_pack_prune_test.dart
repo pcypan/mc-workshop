@@ -77,6 +77,29 @@ void main() {
     ]);
   });
 
+  test('模组内置资源包（显示名 / 命名空间 id）不因目录里没文件被误删', () {
+    final packs = [
+      'vanilla',
+      'mod_resources',
+      'fabric',
+      'Moonlight Mods Dynamic Assets',
+      'somemod:builtin_pack',
+      'file/gone.zip',
+    ];
+    putFile('options.txt', 'resourcePacks:${jsonEncode(packs)}');
+
+    final removed = pruneMissingResourcePacks(tmp.path);
+
+    expect(removed, <String>['file/gone.zip']);
+    expect(readPacks(), <String>[
+      'vanilla',
+      'mod_resources',
+      'fabric',
+      'Moonlight Mods Dynamic Assets',
+      'somemod:builtin_pack',
+    ]);
+  });
+
   test('resources/ 作为包内子目录前缀时，也认 resourcepacks/resources/', () {
     putFile('resourcepacks/resources/子目录包.zip');
     putFile(

@@ -8,6 +8,37 @@
 
 （无）
 
+## v1.10.3（2026-12-17）
+
+**主题：整合包安装三处体验修复——界面不再假死、禁用 Mod 不再丢失、无效资源包引用自动清理。**
+
+### 修复：安装中界面假死（鼠标转圈、窗口无响应数十秒）
+
+- `copySharedVanillaRoot` / `copyGameRoot` 原本在主 isolate 上同步复制数百 MB，实测造成 8 分钟级的连续界面冻结；现全部搬进 `Isolate.run`，主线程只等结果。
+- `scanModpackManuals` 的 jar 遍历、shader 扫描、服务端 plugin 扫描此前无任何让步，连续 35 秒不让出事件循环，导致进度条与取消键点不动；现按批 `await Future.delayed(Duration.zero)` 让出。
+
+### 修复：禁用状态的 Mod 在重打包后丢失
+
+- `isPackPublishExcludedFile` 原无条件剔除所有 `*.disabled`，把用户手动禁用的 Mod 当临时文件清掉。现按目录区分：`mods/` 下的 `.disabled` 予以保留，其它目录的仍剔除（避免把 `.jar.disabled` 之外的临时禁用文件带进包）。
+
+### 修复：options.txt 指向不存在的资源包
+
+- 新增 `pruneMissingResourcePacks`：整合包作者写错的、指向不存在文件的资源包条目在安装收尾时剔除，`vanilla` / `mod_resources` 恒保留，写盘前留 `.mcworkshop.bak`。
+- 仅对 `pathLike` 条目（`file/` 前缀、含 `/`、或以 `.zip` 结尾）做存在性校验，模组内置资源包（显示名如 `fabric`、命名空间 `modid:pack`）一律保留，避免误删。
+
+### 修复：MCBBS addons 平台前缀条目被误判为加载器
+
+- `isMcbbsLoaderOrGameAddon` 原用 `contains` 匹配，导致 `curseforge:238222:4576555` 因含 `forge` 被误判成加载器整条跳过。现先剥平台前缀（`curseforge`/`cf`/`modrinth`/`mr`），识别纯数字 `projectID:fileID`，并改用整词集合匹配。
+
+### 改进：平铺包不再把启动器元数据铺进实例根
+
+- `_copyPackContent` 平铺分支剔除 `instance.cfg`/`mmc-pack.json`/`modpack.json`/`mcbbs.packmeta`/`manifest.json`/`modlist.html`，保留 `options.txt`/`optionsof.txt`/`optionsshaders.txt`/`servers.dat`。
+- `_slimPackBytes` 的根级文件识别补上 `.cfg`/`.dat`。
+
+### 改进：安装进行中拦截弹框关闭
+
+- 安装弹框包 `PopScope(canPop: !busy)` 并禁用 ✕ 按钮，避免安装中途误关导致状态不一致。
+
 ## v1.10.2（2026-12-17）
 
 **主题：整合包「认得出、装得下」——补齐新版 MCBBS 清单解析，安装执行层统一支持五种清单格式。**

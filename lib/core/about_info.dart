@@ -81,6 +81,22 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.3',
+    date: '2026-12-17',
+    notes:
+        '整合包安装三处体验修复：'
+        '① 安装中界面不再假死——共享原版根、游戏根等大目录复制搬进后台线程，'
+        '数十秒的界面冻结（鼠标转圈、窗口无响应）彻底消除；汉化扫描在遍历大量 '
+        'jar 时定时让出事件循环，进度条与取消键保持可点。'
+        '② 禁用状态的 Mod 不再丢失——重打包时对 mods/ 目录下的 .disabled 文件'
+        '予以保留（此前被当临时文件无差别剔除，导致用户手动禁用的 Mod 打完包就没了）。'
+        '③ 无效资源包引用自动清理——整合包作者写错、指向不存在文件的资源包条目'
+        '在安装收尾时剔除（模组内置资源包与 vanilla/mod_resources 一律保留），'
+        '不再让 options.txt 里悬空的资源包引用污染界面。'
+        '另修复 MCBBS addons 里 curseforge:/modrinth: 前缀条目被误判为加载器而'
+        '整条跳过的解析缺陷。',
+  ),
+  ChangeEntry(
     version: '1.10.2',
     date: '2026-12-17',
     notes:

@@ -1526,92 +1526,118 @@ class _HomePageState extends State<HomePage>
   Future<void> _openModpackInstallDialog({String packPath = ''}) async {
     final store = LauncherStore.load(_cfg.dataDir);
     final javas = _launcherKey.currentState?.availableJavas;
-    // 允许点背景 / ESC 关闭：安装本身是在卡片内部自己管理进度的（有「取消」
-    // 按钮），弹框只是承载界面。此前 barrierDismissible:false 让用户在前台
-    // 卡顿时连弹框都关不掉，只能杀进程 —— 关不掉比装不上更伤体验。
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      builder: (ctx) {
-        final c = McColors.of(ctx);
-        return Dialog(
-          backgroundColor: c.card,
-          insetPadding: const EdgeInsets.symmetric(
-            horizontal: 32,
-            vertical: 28,
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-            side: BorderSide(color: c.line),
-          ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 860, maxHeight: 780),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 10, 8, 6),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.inventory_2_outlined,
-                        size: 18,
-                        color: c.grass,
-                      ),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          '安装整合包',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
+    // 允许点背景 / ESC 关闭：安装本身在卡片内部管理进度（有「取消」按钮）。
+    // 但安装 / 补下进行中由 onBusyChanged 通知，PopScope 会拦截关闭并禁用
+    // 关闭按钮 —— 否则弹框关掉后安装仍在后台继续写目录，重开再点安装可能
+    // 对同一目录并发安装。要中止请点卡片里的「取消」，结束或取消后可关闭。
+    final installing = ValueNotifier<bool>(false);
+    var dialogClosed = false;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        builder: (ctx) {
+          return ValueListenableBuilder<bool>(
+            valueListenable: installing,
+            builder: (ctx, busy, _) {
+              final c = McColors.of(ctx);
+              return PopScope(
+                canPop: !busy,
+                child: Dialog(
+                  backgroundColor: c.card,
+                  insetPadding: const EdgeInsets.symmetric(
+                    horizontal: 32,
+                    vertical: 28,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(color: c.line),
+                  ),
+                  child: ConstrainedBox(
+                    constraints:
+                        const BoxConstraints(maxWidth: 860, maxHeight: 780),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 10, 8, 6),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.inventory_2_outlined,
+                                size: 18,
+                                color: c.grass,
+                              ),
+                              const SizedBox(width: 8),
+                              const Expanded(
+                                child: Text(
+                                  '安装整合包',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: busy
+                                    ? '安装进行中，请先取消或等待完成'
+                                    : '关闭',
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: busy
+                                    ? null
+                                    : () => Navigator.of(ctx).pop(),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
-                      IconButton(
-                        tooltip: '关闭',
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => Navigator.of(ctx).pop(),
-                      ),
-                    ],
-                  ),
-                ),
-                Divider(height: 1, color: c.line),
-                Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
-                    child: ModpackInstallCard(
-                      c: c,
-                      store: store,
-                      cfg: _cfg,
-                      dataDir: _cfg.dataDir,
-                      javas: javas ?? const [],
-                      onLog: _logMsg,
-                      onWarn: _warnMsg,
-                      onInstalled: _logInstalled,
-                      onModpackInstalled: (dir, name) =>
-                          _launcherKey.currentState?.registerInstalledModpack(
-                            dir,
-                            name,
-                            _launcherKey.currentState
-                                    ?.currentInstance
-                                    ?.mcVersion ??
-                                '',
+                        Divider(height: 1, color: c.line),
+                        Flexible(
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+                            child: ModpackInstallCard(
+                              c: c,
+                              store: store,
+                              cfg: _cfg,
+                              dataDir: _cfg.dataDir,
+                              javas: javas ?? const [],
+                              onLog: _logMsg,
+                              onWarn: _warnMsg,
+                              onInstalled: _logInstalled,
+                              onModpackInstalled: (dir, name) =>
+                                  _launcherKey.currentState
+                                      ?.registerInstalledModpack(
+                                dir,
+                                name,
+                                _launcherKey.currentState
+                                        ?.currentInstance
+                                        ?.mcVersion ??
+                                    '',
+                              ),
+                              pendingModpackPath:
+                                  packPath.isEmpty ? null : packPath,
+                              onOpenModpackCenter: () {
+                                Navigator.of(ctx).pop();
+                                _goTab(15);
+                              },
+                              onBusyChanged: (v) {
+                                if (!dialogClosed) installing.value = v;
+                              },
+                            ),
                           ),
-                      pendingModpackPath: packPath.isEmpty ? null : packPath,
-                      onOpenModpackCenter: () {
-                        Navigator.of(ctx).pop();
-                        _goTab(15);
-                      },
+                        ),
+                      ],
                     ),
                   ),
                 ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
+              );
+            },
+          );
+        },
+      );
+    } finally {
+      dialogClosed = true;
+      installing.dispose();
+    }
   }
 
   /// 资源获取栏各独立入口：统一复用下载中心面板，只是初始分类不同。

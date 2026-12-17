@@ -84,6 +84,10 @@ void main() {
       expect(isMcbbsLoaderOrGameAddon('forge'), isTrue);
       expect(isMcbbsLoaderOrGameAddon('fabric-loader'), isTrue);
       expect(isMcbbsLoaderOrGameAddon('238222:4576555'), isFalse);
+      // 带平台前缀的 Mod 引用含有 "forge" 子串，但不能被当成加载器跳过。
+      expect(isMcbbsLoaderOrGameAddon('curseforge:238222:4576555'), isFalse);
+      expect(isMcbbsLoaderOrGameAddon('modrinth:abc123:def456'), isFalse);
+      expect(isMcbbsLoaderOrGameAddon('forge:47.3.12'), isTrue);
     });
   });
 
@@ -166,6 +170,7 @@ void main() {
         'mcbbs.packmeta': meta,
         'mods/demo.jar': 'jar',
         'config/x.txt': 'cfg',
+        'options.txt': 'renderDistance:8\n',
         // 杂物不该被铺进实例根
         '说明.txt': 'readme',
         'screenshots/a.png': 'img',
@@ -181,6 +186,11 @@ void main() {
         File('$mc${Platform.pathSeparator}config${Platform.pathSeparator}x.txt')
             .existsSync(),
         isTrue,
+      );
+      expect(
+        File('$mc${Platform.pathSeparator}options.txt').existsSync(),
+        isTrue,
+        reason: '平铺包根级 options.txt 应被复制',
       );
       expect(
         File('$mc${Platform.pathSeparator}screenshots').existsSync(),
@@ -221,6 +231,59 @@ void main() {
       await expectLater(
         installModpack(p, mc, requireVersion: false),
         throwsA(predicate((e) => '$e'.contains('没有可安装的内容'))),
+      );
+    });
+
+    test('平铺 MultiMC/HMCL 包不把启动器元数据铺进实例根', () async {
+      final mmc = pack('mmc_flat.zip', {
+        'mmc-pack.json': jsonEncode({
+          'components': [
+            {'uid': 'net.minecraft', 'version': '1.20.1'},
+          ],
+        }),
+        'instance.cfg': 'name=平铺MMC\n',
+        'mods/a.jar': 'jar',
+        'options.txt': 'fov:0.5\n',
+      });
+      final mc = targetDir('inst_mmc_flat');
+      final (count, name) =
+          await installModpack(mmc, mc, requireVersion: false);
+      expect(name, '平铺MMC');
+      expect(count, 2);
+      expect(
+        File('$mc${Platform.pathSeparator}mods${Platform.pathSeparator}a.jar')
+            .existsSync(),
+        isTrue,
+      );
+      expect(
+        File('$mc${Platform.pathSeparator}options.txt').existsSync(),
+        isTrue,
+      );
+      expect(
+        File('$mc${Platform.pathSeparator}instance.cfg').existsSync(),
+        isFalse,
+        reason: '启动器元数据不该进实例根',
+      );
+      expect(
+        File('$mc${Platform.pathSeparator}mmc-pack.json').existsSync(),
+        isFalse,
+      );
+
+      final hmcl = pack('hmcl_flat.zip', {
+        'modpack.json': jsonEncode({'name': '平铺HMCL'}),
+        'mods/b.jar': 'jar',
+      });
+      final mc2 = targetDir('inst_hmcl_flat');
+      await installModpack(hmcl, mc2, requireVersion: false);
+      expect(
+        File('$mc2${Platform.pathSeparator}mods${Platform.pathSeparator}b.jar')
+            .existsSync(),
+        isTrue,
+      );
+      expect(
+        File('$mc2${Platform.pathSeparator}modpack.json').existsSync(),
+        isFalse,
+        reason: 'HMCL 清单不该进实例根',
       );
     });
 

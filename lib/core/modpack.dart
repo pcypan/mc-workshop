@@ -159,20 +159,48 @@ PackManifestHit? resolvePackManifest(Iterable<String> entryNames) {
 /// `addons` 里描述游戏本体/加载器的条目（`game`、`forge`、`fabric-loader`…），
 /// 不是要下载的 Mod，解析下载清单时必须排除。
 bool isMcbbsLoaderOrGameAddon(Object? id) {
-  final s = '${id ?? ''}'.toLowerCase().trim();
+  var s = '${id ?? ''}'.toLowerCase().trim();
   if (s.isEmpty) return true;
-  const keys = [
+  // 先剥掉平台前缀：`curseforge:123:456` 里的 "curseforge" 也包含 "forge"，
+  // 直接用 contains 会把带平台前缀的 Mod 引用全部误判成加载器条目。
+  while (true) {
+    final i = s.indexOf(':');
+    if (i <= 0) break;
+    final head = s.substring(0, i);
+    if (head == 'curseforge' || head == 'cf' || head == 'modrinth' || head == 'mr') {
+      s = s.substring(i + 1);
+    } else {
+      break;
+    }
+  }
+  // 纯 `projectID:fileID`（或 `projectID:fileID:...`）是 CurseForge 文件引用。
+  if (RegExp(r'^\d+(?::\d+)+$').hasMatch(s)) return false;
+  const exact = {
     'game',
     'minecraft',
+    'net.minecraft',
+    'java',
+    'forge',
+    'neoforge',
+    'fabric',
+    'quilt',
+    'fabric-loader',
+    'quilt-loader',
+    'optifine',
+    'liteloader',
+  };
+  if (exact.contains(s) || exact.contains(s.split(':').first)) return true;
+  // 兼容 `forge-47.3.12`、`fabric-loader-0.16` 这类带版本后缀的写法；
+  // 按首段整词判断，不做宽泛子串匹配。
+  final head = s.split(RegExp(r'[-_@\s]')).first;
+  return const {
     'forge',
     'neoforge',
     'fabric',
     'quilt',
     'optifine',
     'liteloader',
-    'java',
-  ];
-  return keys.any((k) => s.contains(k));
+  }.contains(head);
 }
 
 /// 从 MCBBS 清单里取 Minecraft 版本。

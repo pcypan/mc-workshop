@@ -380,8 +380,22 @@ List<String> pruneMissingResourcePacks(String instanceDir) {
       }
       var name = p;
       if (lower.startsWith('file/')) name = p.substring(5);
+      final slashName = name.replaceAll('\\', '/');
+      final lowerName = slashName.toLowerCase();
+      // 只有看起来像磁盘文件的条目才做存在性校验：
+      // - `file/xxx.zip` / 带路径的 `resources/xxx.zip` / 以 .zip 结尾；
+      // - 模组注入的内置资源包在 options.txt 里常是显示名（如 `fabric`、
+      //   `Moonlight Mods Dynamic Assets`）或命名空间 id（`modid:pack`），
+      //   实例目录里当然找不到文件，不能当缺失条目删掉。
+      final pathLike = lower.startsWith('file/') ||
+          slashName.contains('/') ||
+          lowerName.endsWith('.zip');
+      if (!pathLike) {
+        kept.add(p);
+        continue;
+      }
       // 统一成正斜杠后按 basename 查；`resources/x.zip` 与 `x.zip` 都能命中。
-      final base = name.replaceAll('\\', '/').split('/').last;
+      final base = slashName.split('/').last;
       if (base.isEmpty) {
         removed.add(p);
         continue;

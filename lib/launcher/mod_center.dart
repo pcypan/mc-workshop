@@ -914,7 +914,11 @@ List<int> _slimPackBytes(String archivePath) {
       final isRootFile = rel.split('/').length == 1 &&
           (rel.endsWith('.txt') ||
               rel.endsWith('.json') ||
-              rel.endsWith('.properties'));
+              rel.endsWith('.properties') ||
+              // MultiMC 实例名/配置在根级 instance.cfg；根级 servers.dat
+              // 也属于实例配置。两者都很小，保留后由复制阶段决定取舍。
+              rel.endsWith('.cfg') ||
+              rel.endsWith('.dat'));
       if (!isManifest && !isOverride && !isFlattenedContent && !isRootFile) {
         continue;
       }
@@ -1957,6 +1961,24 @@ int _copyPackContent(
     'datapacks',
   };
   const skipDirs = {'versions', 'libraries', 'assets'};
+  // 平铺包根目录里的启动器元数据/清单不搬进实例根（MultiMC 的
+  // instance.cfg、HMCL modpack.json、MCBBS packmeta 等）。
+  const skipRootFiles = {
+    'instance.cfg',
+    'mmc-pack.json',
+    'modpack.json',
+    'mcbbs.packmeta',
+    'manifest.json',
+    'modlist.html',
+  };
+  // 平铺包根目录下的关键配置文件（options.txt 等）也要保留；只认这几个
+  // 明确属于游戏实例的文件，避免把说明文档/截图铺进实例根。
+  const rootContentFiles = {
+    'options.txt',
+    'optionsof.txt',
+    'optionsshaders.txt',
+    'servers.dat',
+  };
   final skipLow = skipEntries.map((s) => s.toLowerCase()).toSet();
   var copied = 0;
   for (final f in zip.files) {
@@ -1972,7 +1994,11 @@ int _copyPackContent(
       } else {
         rel = n;
       }
-      if (rel.isEmpty || !contentDirs.contains(rel.toLowerCase().split('/').first)) {
+      final relLow = rel.toLowerCase();
+      final isRootFile = !relLow.contains('/') && rootContentFiles.contains(relLow);
+      if (!relLow.contains('/') && skipRootFiles.contains(relLow)) continue;
+      if (rel.isEmpty ||
+          (!isRootFile && !contentDirs.contains(relLow.split('/').first))) {
         continue;
       }
     } else {

@@ -51,6 +51,10 @@ class ModpackInstallCard extends StatefulWidget {
   /// 打开「汉化工具 → 整合包汉化」的入口，可为空。
   final VoidCallback? onOpenModpackCenter;
 
+  /// 安装/补下开始与结束时通知宿主（弹窗用它在忙时拦截关闭，避免后台
+  /// 孤儿安装和重复点安装并发写同一目录）。
+  final ValueChanged<bool>? onBusyChanged;
+
   const ModpackInstallCard({
     super.key,
     required this.c,
@@ -64,6 +68,7 @@ class ModpackInstallCard extends StatefulWidget {
     this.onModpackInstalled,
     this.pendingModpackPath,
     this.onOpenModpackCenter,
+    this.onBusyChanged,
   });
 
   @override
@@ -448,6 +453,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
       _lastMissing = const [];
       _lastPackPath = path;
     });
+    widget.onBusyChanged?.call(true);
     // PCL 式阶段会话：把「游戏本体 / 加载器 / 整合包文件 / 完成」各阶段
     // 登记成一条独立进度条，下载管理页与卡片内都能实时查看。
     final packName = path.split(Platform.pathSeparator).last;
@@ -605,6 +611,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
       widget.onWarn('整合包安装失败：$e');
     } finally {
       _modpackSession = null;
+      widget.onBusyChanged?.call(false);
       if (mounted) setState(() => _modpackBusy = false);
     }
   }
