@@ -81,6 +81,18 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.2',
+    date: '2026-12-17',
+    notes:
+        '整合包「认得出、装得下」：补齐新版 MCBBS 清单（manifestVersion 2）解析'
+        '——版本与加载器写在 addons 数组里，旧解析读不到会导致安装直接报'
+        '「未声明 Minecraft 版本」而失败；安装执行层从只认两种清单扩展为统一'
+        '支持五种，MCBBS / MultiMC / HMCL 包不再出现「预览页认得、点安装报'
+        '未识别」；MCBBS 整合包终于能真正安装 addons 里的远端 Mod（之前只装'
+        '包内 config、Mod 一个不下），汉化页也能列出这些待补 Mod；MultiMC 与'
+        'HMCL 这类只声明版本的包可直接整包安装。',
+  ),
+  ChangeEntry(
     version: '1.10.1',
     date: '2026-12-17',
     notes:

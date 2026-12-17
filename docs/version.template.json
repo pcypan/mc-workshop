@@ -1,9 +1,9 @@
 {
-  "version": "1.10.1",
+  "version": "1.10.2",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.1：下载体系的稳定性与可控性集中修复。1）暂停/继续全面生效：暂停门前置到每个请求发出之前（含 HEAD 探测、单文件下载、分块下载与源回退切换），暂停后不再有「偷偷又发一次请求」，恢复时从上次断点续传。2）并行安装不再互相踩踏：新增按目标路径的下载协调器（DownloadCoordinator），同路径下载合并为一次执行，整合包并行安装原版/Fabric/Forge 时不再重复下载同一文件、不再互相覆盖。3）Fabric 分支补齐阶段闸门，与其它分支行为一致。4）Forge 支持库预取不再「一处失败全盘阻断」：单条地址推不出时跳过该条，失败后仅提示「N 个支持库未预取成功，交由安装器自行补齐」并继续安装；同时修正 piston-data/piston-meta 等元数据与资源的源分类，避免走错源导致大量 404。5）安装器看门狗修复双重收尾与定时器泄漏：安装进程意外退出时不再重复完成、不再残留 kill 定时器卡住后续安装。6）整合包一键流水线的「取消」现在覆盖整条流水线（依赖下载、缺失模组补全、主安装阶段），点一次即全部停下。7）启动完整性自检兼容带 BOM 的 build_info.json，避免误判为「安装损坏」。",
-  "sha256": "033d812fd2953cff18c1cc948c686c5c5f36de502d05f35eba7efaae54660972",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.1/MCWorkshop_Setup_v1.10.1.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.1/MCWorkshop_Setup_v1.10.1.exe"
+  "notes": "v1.10.2：整合包「认得出、装得下」。1）修复新版 MCBBS 整合包装不上：新版 mcbbs.packmeta（manifestVersion 2）把 Minecraft 版本与加载器写在 addons 数组里（如 {\"id\":\"game\",\"version\":\"1.20.1\"}、{\"id\":\"forge\",\"version\":\"47.3.12\"}），旧解析只读顶层字段，读不到版本后安装直接报「整合包未声明 Minecraft 版本」而失败；现已兼容两种结构，识别页 / 安装页 / 下载校验三处口径统一。2）安装执行层统一支持五种清单：原先只认 Modrinth 与 CurseForge 两种，MCBBS / MultiMC / HMCL 包一律「预览页认得、点安装报未识别」；现按统一清单表分发，并支持清单放在一级目录（MyPack/mcbbs.packmeta），内容按同级前缀剥除。3）MCBBS 整合包终于能真正安装远端 Mod：addons[] 里的条目（形如 238222:4576555，即 CurseForge projectID:fileID）此前从未被解析，装完只有包内 config、Mod 一个不下；现复用 CurseForge 直链解析并发下载，game/forge 等声明条目正确跳过；汉化页也能列出这些待补 Mod。4）MultiMC / HMCL 这两类只声明版本与加载器的包可直接整包安装，不再要求包内另带一份 CurseForge / Modrinth 清单。5）修正清单前缀大小写判断（Overrides/manifest.json 不再被误判为嵌套包）。6）整合包 Mod 数量改用 addons 的远端条目数（files[] 是包内校验清单，不是 Mod 数）。",
+  "sha256": "4a3af13f51d8f49557e905ef0d7e53fbd067da4c1f1b2167f2afb4496128662c",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.2/MCWorkshop_Setup_v1.10.2.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.2/MCWorkshop_Setup_v1.10.2.exe"
 }

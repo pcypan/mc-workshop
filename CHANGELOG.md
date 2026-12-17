@@ -8,6 +8,37 @@
 
 （无）
 
+## v1.10.2（2026-12-17）
+
+**主题：整合包「认得出、装得下」——补齐新版 MCBBS 清单解析，安装执行层统一支持五种清单格式。**
+
+### 修复：新版 MCBBS 整合包装不上（安装直接失败）
+
+- 新版 `mcbbs.packmeta`（`manifestVersion: 2`）把 Minecraft 版本与加载器写在 `addons` 数组里（如 `{"id":"game","version":"1.20.1"}`、`{"id":"forge","version":"47.3.12"}`），旧解析只读顶层 `mcVersion` / `minecraft` 等字段，解析出空版本后安装直接抛「整合包未声明 Minecraft 版本」。
+- 新增 `mcbbsMcVersion` / `mcbbsLoader` 统一提取，兼顾旧字段与 `addons` 两种结构；识别页、安装需求页与下载校验三处口径一致。
+- 修复 `resolvePackManifest` 的前缀大小写：原 `seg.first` 未转小写，`Overrides/manifest.json` 这类会被误判成嵌套包；比较用小写、剥路径仍保留原大小写。
+
+### 修复：安装执行层认不全清单（预览认得、点安装报未识别）
+
+- 原 `installModpack` 只认 `modrinth.index.json` 与 `manifest.json` 两种，识别层却认五种，MCBBS / MultiMC / HMCL 包一律「预览页正常、点安装报未识别」。
+- 改为按 `resolvePackManifest` 统一分发到四条路径：Modrinth / CurseForge / **MCBBS** / 内容复制（MultiMC + HMCL），并支持清单放在一级目录（`MyPack/mcbbs.packmeta`），内容按同级前缀剥除。
+
+### 新增：MCBBS 整合包可真正安装远端 Mod
+
+- `addons[]` 里的远端条目（形如 `238222:4576555`，即 CurseForge projectID:fileID）此前从未被解析，MCBBS 包装完只有包内 config、没有 Mod；现复用 CurseForge 的直链解析并发下载，`game` / `forge` 等声明加载器与版本的条目正确跳过。
+- 汉化页补齐 MCBBS 分支：之前对 MCBBS 包永远显示 0 个待补 Mod，现在能列出 `addons` 里的远端 Mod。
+- 整合包 Mod 数量改用 `addons` 的远端条目数（`files[]` 是包内校验清单，不是 Mod 数）。
+
+### 新增：MultiMC / HMCL 整合包可直接安装
+
+- 这两类清单只描述版本与加载器、没有远端文件列表，包内 `mods` / `config` 可能在 `overrides/`、`.minecraft/` 或清单同级；新增内容复制分支整包复制，不再额外要求包内带一份 CurseForge / Modrinth 清单。零内容时给出明确报错。
+
+### 内部整理
+
+- 抽出 `_resolveCfLinks` / `_copyPackContent` / `_downloadPackTasks` 三个共用函数，CurseForge 与 MCBBS 两条分支共用直链解析与内容复制，避免两套逻辑逐渐分叉。
+- 复制内容时跳过 `versions/` `libraries/` `assets/`（由上 GB 的游戏本体准备流程负责），`mods/` 下已存在的 jar 不覆盖以免重装抹掉上一轮汉化产物。
+- 新增 `test/modpack_install_dispatch_test.dart`（16 项）；全量测试 3043 项通过。
+
 ## v1.10.1（2026-12-17）
 
 **主题：下载与安装链路集中加固——所有下载场景可暂停/继续，整合包安装并行化，断流续传、安装器看门狗与下载源规则统一。**
