@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 汉化启动器 · 启动、下载、汉化、皮肤，一个窗口</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.10.1 起支持应用内检查更新与自动下载安装。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.10.2 起支持应用内检查更新与自动下载安装。">
 <meta name="theme-color" content="#F7F4EC">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 汉化启动器</span>
-      <span class="ver">v1.10.1</span>
+      <span class="ver">v1.10.2</span>
     </a>
     <nav aria-label="主导航">
       <a href="#chain">链路</a>
@@ -41,7 +41,7 @@
           翻译走你自己配的接口，文件改写只在本机完成。
         </p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.10.1</a>
+          <a class="btn btn-solid" href="#download">下载 v1.10.2</a>
           <a class="btn btn-line" href="#caps">看看能翻什么</a>
         </div>
         <dl class="facts">
@@ -55,7 +55,7 @@
       <figure class="shot">
         <img src="assets/screenshot-workbench-v1727.png"
              alt="MC 汉化启动器工作台界面：左侧分组导航，顶部内置词条 100,410、我的词条 144,093、后台任务 0、Java 环境四张统计卡，下方快速开始入口">
-        <span class="window-tag">v1.10.1</span>
+        <span class="window-tag">v1.10.2</span>
         <span class="pin" style="--x:11.4%;--y:13.8%">1</span>
         <span class="pin" style="--x:33.4%;--y:13.8%">2</span>
         <span class="pin" style="--x:2.5%;--y:48%">3</span>
@@ -175,29 +175,29 @@
     <div class="wrap">
       <div class="dl-card">
         <div class="dl-main">
-          <h2>下载 v1.10.1</h2>
+          <h2>下载 v1.10.2</h2>
           <p class="dl-sub">两个文件都在同一个夸克分享页里，按需选一个。</p>
           <ul class="file-list">
             <li>
               <span class="file-kind">安装版</span>
-              <code>MCWorkshop_Setup_v1.10.1.exe</code>
+              <code>MCWorkshop_Setup_v1.10.2.exe</code>
               <small>约 22.8 MB · 装到用户目录，带卸载项</small>
             </li>
             <li>
               <span class="file-kind">便携版</span>
-              <code>MC汉化启动器_便携版_v1.10.1.zip</code>
+              <code>MC汉化启动器_便携版_v1.10.2.zip</code>
               <small>解压即用，配置跟着文件夹走</small>
             </li>
           </ul>
           <div class="hash">
             <span>安装包 SHA256</span>
-            <code id="sha">033d812fd2953cff18c1cc948c686c5c5f36de502d05f35eba7efaae54660972</code>
+            <code id="sha">4a3af13f51d8f49557e905ef0d7e53fbd067da4c1f1b2167f2afb4496128662c</code>
             <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
           </div>
         </div>
         <div class="dl-side">
           <a class="btn btn-solid wide" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘</a>
-          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.1" target="_blank" rel="noopener">GitHub Release 与校验值</a>
+          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.2" target="_blank" rel="noopener">GitHub Release 与校验值</a>
           <p class="dl-tip">装好后打开软件会自己检查更新，有新版本直接在应用里下载安装。</p>
         </div>
       </div>
@@ -223,16 +223,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.10.2 <span>2026-12-17</span></div>
+          <p>v1.10.2：整合包「认得出、装得下」。1）修复新版 MCBBS 整合包装不上：新版 mcbbs.packmeta（manifestVersion 2）把 Minecraft 版本与加载器写在 addons 数组里（如 {"id":"game","version":"1.20.1"}、{"id":"forge","version":"47.3.12"}），旧解析只读顶层字段，读不到版本后安装直接报「整合包未声明 Minecraft 版本」而失败；现已兼容两种结构，识别页 / 安装页 / 下载校验三处口径统一。2）安装执行层统一支持五种清单：原先只认 Modrinth 与 CurseForge 两种，MCBBS / MultiMC / HMCL 包一律「预览页认得、点安装报未识别」；现按统一清单表分发，并支持清单放在一级目录（MyPack/mcbbs.packmeta），内容按同级前缀剥除。3）MCBBS 整合包终于能真正安装远端 Mod：addons[] 里的条目（形如 238222:4576555，即 CurseForge projectID:fileID）此前从未被解析，装完只有包内 config、Mod 一个不下；现复用 CurseForge 直链解析并发下载，game/forge 等声明条目正确跳过；汉化页也能列出这些待补 Mod。4）MultiMC / HMCL 这两类……</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.10.1 <span>2026-12-17</span></div>
           <p>v1.10.1：下载体系的稳定性与可控性集中修复。1）暂停/继续全面生效：暂停门前置到每个请求发出之前（含 HEAD 探测、单文件下载、分块下载与源回退切换），暂停后不再有「偷偷又发一次请求」，恢复时从上次断点续传。2）并行安装不再互相踩踏：新增按目标路径的下载协调器（DownloadCoordinator），同路径下载合并为一次执行，整合包并行安装原版/Fabric/Forge 时不再重复下载同一文件、不再互相覆盖。3）Fabric 分支补齐阶段闸门，与其它分支行为一致。4）Forge 支持库预取不再「一处失败全盘阻断」：单条地址推不出时跳过该条，失败后仅提示「N 个支持库未预取成功，交由安装器自行补齐」并继续安装；同时修正 piston-data/piston-meta 等元数据与资源的源分类，避免走错源导致大量 404。5）安装器看门狗修复双重收尾与定时器泄漏：安装进程意外退出时不再重复完成、不再残留 kill 定时器卡住后续安装。6）整合包一键流水线的「取消」现在覆盖整条流水线（依赖下载、缺失模组补全、主安装阶段），点一次即全部停下。7）启动完整性自检兼容带 BOM 的 build_info.json，避免误判为「安装损坏」。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.9.2 <span>2026-12-16</span></div>
           <p>v1.9.2：手绘编辑器升级为「可照着画、可在 3D 上画、可分层画」——新增参考图叠加描摹（底图半透明叠在像素层下、不进导出与草稿，支持透明度/缩放/翻转/方向键微调/对齐当前面、从参考图按可见区取最多 8 色主色）；3D 拾取桥与部件拖放（preview.html 射线拾取反解 UV 格，部件长按拖到模型表面松手贴入、锚点夹在命中面内，外层显隐开关与自检）；3D 直接涂画（左键落笔、右键拖动旋转、悬停笔刷圆环与幽灵格，复用现有笔触与撤销栈，只读对比时拦截，WebView2 不可用降级不影响 2D）；跨面续笔（按立方体几何把越出聚焦面的笔迹折叠到相邻面，72 面全量性质测试）；笔刷高级（形状方形/圆形/十字、不透明度 source-over 单次混合、棋盘格/有序抖动与密度、线性/径向渐变并可限定主色板）；整图换色系、姿势渲染图导出（站立/待机/行走/挥手/奔跑，透明/页面底/纯色底，1×/2×，可取消且不改皮肤数据）；绘制图层（最多 8 层，新建/切换/排序/合并/删除/显隐/锁定/不透明度，整栈撤销，按层草稿兼容老草稿，导出内层不透明归一化）；收尾改进：草稿横幅显示层数·披风·保存时间与超 7 天陈旧提醒、手绘页「保存并去换色」、参考图模式「全量软先验」默认关与「最多出 2 张」默认开；新增测试 7 个文件与 3 个无头探针，全量测试 2995 项通过（较 v1.9.1 +8……</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.9.1 <span>2026-12-15</span></div>
-          <p>v1.9.1：内置皮肤按 248 张自研 vs 588 张真人再校准——外层降为只留领口/下摆/袖口的装饰层（躯干覆盖 33%→13%）、面内加纵向明暗坡、限色名额×2 + 色距闸门 260→110（躯干色数 12.3→16.3、臂 8.5→10.8）、脸部代表色 10→16、头顶加发流斑块（3.6→7.2）；扁平档（flat）保持旧外观不变，新绘制只在色阶档生效；设置页 API 供应商预设全面更新（智谱默认 glm-4.7-flash、新增魔搭 ModelScope 每日免费、DeepSeek 移除已停用的 chat/reasoner、Kimi/通义/OpenAI 补最新型号），免费标注从「仅硅基流动」扩展为按供应商映射；手绘双模式全面优化：皮肤编辑实时换色预览与「将替换 N 格」统计、目标色自动色阶、全局精确替换色彩、披风同色系联动换色、可「去手绘微调」双模式互通；手动绘制器支持滚轮缩放/Space 平移/Alt 临时吸色与 B/E/G/L/R/F/P/S、1-4、X 快捷键，矩形/套索选区及移动/复制粘贴/翻转/镜像/跨面复制/填充/清除，油漆桶 0-48 容差与只填当前 UV 面，部件长按拖拽落点贴入与 1 格微调，内层/外层视图、UV 接缝、草稿自动保存恢复与未保存退出提醒、原图对比、撤销历史缩略图条；全量测试 2909 项通过。</p>
         </article>
       </div>
     </div>
@@ -265,7 +265,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 汉化启动器</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.10.1</p>
+    <p>免费非商业工具 · Windows x64 · v1.10.2</p>
     <p class="note">第三方开源项目，与 Mojang Studios、Microsoft 无关。Minecraft 是 Mojang AB 的商标。</p>
   </div>
 </footer>
