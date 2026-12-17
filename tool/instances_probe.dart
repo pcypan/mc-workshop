@@ -4,7 +4,6 @@
 // 用法：dart run tool/instances_probe.dart <根1> [根2 ...]
 import 'dart:io';
 
-import 'package:mc_localizer_flutter/launcher/game_scanner.dart';
 import 'package:mc_localizer_flutter/launcher/instance.dart';
 import 'package:mc_localizer_flutter/launcher/java_runtime.dart';
 import 'package:mc_localizer_flutter/launcher/launch_plan.dart';
