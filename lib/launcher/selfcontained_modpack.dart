@@ -24,9 +24,13 @@ import '../core/modpack.dart'
     show
         decodeZipTolerant,
         manifestIsMcbbs,
+        mcbbsLoader,
+        mcbbsMcVersion,
         modpackWorkDir,
         parseFullPackVersionText,
+        resolvePackManifest,
         safeModpackTarget;
+import '../core/modpack.dart' show ModpackKind;
 import '../core/modpack_resources.dart' show CfLinkCache, extractLoaderVersion;
 import '../core/retry_unpack.dart' show retryUnpack;
 import 'downloader.dart';
@@ -187,6 +191,15 @@ String? installRootProblem(String installRoot) {
   return null;
 }
 
+/// [ModpackKind] → 本文件 switch 使用的内部类型键。
+String _packKindKey(ModpackKind kind) => switch (kind) {
+      ModpackKind.mrpack => 'modrinth',
+      ModpackKind.mcbbs => 'mcbbs',
+      ModpackKind.mmc => 'mmc',
+      ModpackKind.hmcl => 'hmcl',
+      _ => 'curseforge',
+    };
+
 /// 读压缩包，解析整合包依赖需求。纯文件操作，不发网络请求。
 ///
 /// 支持 Modrinth(.mrpack)、CurseForge(manifest.json)、MCBBS(mcbbs.packmeta)、
@@ -212,31 +225,20 @@ PackRequirement readPackRequirement(String archivePath) {
   var loaderVersion = '';
   var fullPack = false;
 
-  // 根目录和一级目录都查（PCL ModModpack.vb:27 同款），并按优先级选一种，
-  // 避免 manifest.json 与 modrinth.index.json 共存时选错。
-  // PCL ModModpack.vb 同款顺序：mcbbs / mmc 在 manifest.json 之前，
-  // 避免 MCBBS 双清单包被误判成 CurseForge。
-  const List<({String file, String kind})> manifestKinds = [
-    (file: 'modrinth.index.json', kind: 'modrinth'),
-    (file: 'mcbbs.packmeta', kind: 'mcbbs'),
-    (file: 'mmc-pack.json', kind: 'mmc'),
-    (file: 'manifest.json', kind: 'curseforge'),
-    (file: 'modpack.json', kind: 'hmcl'),
-  ];
+  // 清单定位与识别层共用 core/modpack.dart 的 resolvePackManifest：
+  // 同一张表、同一优先级（mcbbs / mmc 在 manifest.json 之前，双清单包不会
+  // 被当成 CurseForge），且子目录里的 overrides/manifest.json 不算清单。
+  final hit = resolvePackManifest(zip.files.map((e) => e.name));
   ArchiveFile? rec;
   String? kind;
-  for (final entry in manifestKinds) {
+  if (hit != null) {
     for (final e in zip.files) {
-      final n = e.name.replaceAll('\\', '/').toLowerCase();
-      final seg = n.split('/');
-      if (seg.length > 2) continue;
-      if (seg.last == entry.file) {
+      if (e.name == hit.entryName) {
         rec = e;
-        kind = entry.kind;
         break;
       }
     }
-    if (rec != null) break;
+    if (rec != null) kind = _packKindKey(hit.kind);
   }
   if (rec == null || kind == null) {
     // PCL/HMCL 完整包没有清单：从 .minecraft/versions 的版本 json 里
@@ -370,16 +372,21 @@ PackRequirement readPackRequirement(String archivePath) {
           : decoded;
       final n = str(manifest, ['name']);
       if (n.isNotEmpty) name = n;
-      mcVersion = str(manifest, [
-        'mcVersion',
-        'minecraftVersion',
-        'minecraft',
-        'gameVersion',
-      ]);
+      // 新版 mcbbs.packmeta（manifestVersion 2）把 MC 版本与加载器写在
+      // addons 数组里，旧字段读不到。统一交给 mcbbsMcVersion / mcbbsLoader，
+      // 兼顾旧字段与 addons 两种结构。
+      mcVersion = mcbbsMcVersion(decoded);
+      final fromAddons = mcbbsLoader(decoded);
+      if (fromAddons.$1.isNotEmpty) {
+        loader = fromAddons.$1;
+        loaderVersion = fromAddons.$2;
+      }
       final launch = decoded['launchInfo'] is Map
           ? decoded['launchInfo'] as Map
           : const <dynamic, dynamic>{};
-      loaderFrom(str(launch, ['loader', 'loaderVersion']));
+      if (loader.isEmpty) {
+        loaderFrom(str(launch, ['loader', 'loaderVersion']));
+      }
       if (loader.isEmpty) {
         loaderFrom(str(manifest, ['loader', 'loaderVersion']));
       }

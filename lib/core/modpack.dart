@@ -79,6 +79,163 @@ const List<({String file, ModpackKind kind})> kPackManifests = [
 bool manifestIsMcbbs(Map json) =>
     json['addons'] is List && (json['addons'] as List).isNotEmpty;
 
+/// 清单可能出现在这些内容目录里（例如某个 Mod 自带 manifest.json），
+/// 它们不代表整合包格式，扫描时要排除。
+const Set<String> _kPackContentDirs = {
+  'overrides',
+  'client-overrides',
+  'server-overrides',
+  '.minecraft',
+  'mods',
+  'config',
+};
+
+/// 一次清单命中的结果：类型、zip 内真实条目名、所在目录前缀（'' 或 'MyPack/'）。
+class PackManifestHit {
+  const PackManifestHit(this.kind, this.entryName, this.prefix);
+
+  final ModpackKind kind;
+
+  /// 条目在 zip 里的原始名字，供 [_zipReadJson] 等按名取用。
+  final String entryName;
+
+  /// 清单所在目录（带结尾 /）；根目录时为空串。内容文件（overrides 等）
+  /// 通常与清单同级，复制时要带上这个前缀。
+  final String prefix;
+
+  @override
+  String toString() => '$kind@$entryName';
+}
+
+/// 统一的清单定位：识别层（detectModpack）、安装需求层（readPackRequirement）
+/// 与安装执行层（installModpack）共用这一张表，避免三处各写一套顺序。
+///
+/// 优先级按 [kPackManifests]；同一类型先看根目录、再看一级目录，子目录扫描
+/// 排除 [内容目录]，避免把 overrides 里的同名 json 当成清单。
+PackManifestHit? resolvePackManifest(Iterable<String> entryNames) {
+  final root = <String, String>{};
+  final nested = <String, ({String raw, String prefix})>{};
+  for (final raw in entryNames) {
+    final norm = raw.replaceAll(r'\', '/');
+    if (norm.isEmpty || norm.endsWith('/')) continue;
+    final seg = norm.toLowerCase().split('/');
+    if (seg.isEmpty || seg.last.isEmpty) continue;
+    if (seg.length == 1) {
+      root.putIfAbsent(seg.last, () => raw);
+    } else if (seg.length == 2 && !_kPackContentDirs.contains(seg.first)) {
+      nested.putIfAbsent(seg.last, () => (raw: raw, prefix: '${seg.first}/'));
+    }
+  }
+  for (final e in kPackManifests) {
+    final r = root[e.file];
+    if (r != null) return PackManifestHit(e.kind, r, '');
+    final n = nested[e.file];
+    if (n != null) return PackManifestHit(e.kind, n.raw, n.prefix);
+  }
+  return null;
+}
+
+/// 解析 MCBBS `addons[].id`：形如 `238222:4576555`、`curseforge:238222:4576555`。
+///
+/// 取串里最后两段数字当 (projectID, fileID)：前面可能带平台名前缀，后面可能有
+/// 其它数字，倒着取最稳。不是 CurseForge 文件引用（`forge`、`game` 这类
+/// 声明加载器/版本的条目）返回 null，由调用方跳过。
+(int, int)? parseMcbbsAddonId(Object? raw) {
+  final s = '${raw ?? ''}'.trim();
+  if (s.isEmpty) return null;
+  final nums = RegExp(r'\d+')
+      .allMatches(s)
+      .map((m) => m.group(0)!)
+      .toList(growable: false);
+  if (nums.length < 2) return null;
+  final pid = int.tryParse(nums[nums.length - 2]);
+  final fid = int.tryParse(nums[nums.length - 1]);
+  if (pid == null || fid == null || pid <= 0 || fid <= 0) return null;
+  return (pid, fid);
+}
+
+/// `addons` 里描述游戏本体/加载器的条目（`game`、`forge`、`fabric-loader`…），
+/// 不是要下载的 Mod，解析下载清单时必须排除。
+bool isMcbbsLoaderOrGameAddon(Object? id) {
+  final s = '${id ?? ''}'.toLowerCase().trim();
+  if (s.isEmpty) return true;
+  const keys = [
+    'game',
+    'minecraft',
+    'forge',
+    'neoforge',
+    'fabric',
+    'quilt',
+    'optifine',
+    'liteloader',
+    'java',
+  ];
+  return keys.any((k) => s.contains(k));
+}
+
+/// 从 MCBBS 清单里取 Minecraft 版本。
+///
+/// 两代结构都要认：
+/// - manifestVersion 1（旧）：`manifest.mcVersion` / `minecraftVersion` /
+///   `gameVersion`，或顶层同名键；
+/// - manifestVersion 2（新，mcbbs.packmeta 常见）：版本写在 `addons` 数组里，
+///   形如 `{"id":"game","version":"1.20.1"}`。旧代码只读顶层字段，新版包就会
+///   解析出空版本，安装时误报「整合包未声明 Minecraft 版本」。
+String mcbbsMcVersion(Map json) {
+  for (final container in [json['manifest'], json]) {
+    if (container is! Map) continue;
+    for (final k in ['mcVersion', 'minecraftVersion', 'gameVersion']) {
+      final v = container[k];
+      if (v != null && v is! Map && '$v'.trim().isNotEmpty) return '$v'.trim();
+    }
+    // 兼容 `minecraft: "1.20.1"` 这种直接写成字符串的旧包
+    final mc = container['minecraft'];
+    if (mc is String && mc.trim().isNotEmpty) return mc.trim();
+  }
+  // 新版 addons：id 为 game / minecraft 的条目携带版本号
+  final addons = json['addons'];
+  if (addons is List) {
+    for (final e in addons) {
+      if (e is! Map) continue;
+      final id = '${e['id'] ?? ''}'.toLowerCase().trim();
+      final v = '${e['version'] ?? ''}'.trim();
+      if (v.isEmpty) continue;
+      if (id == 'game' || id == 'minecraft' || id.contains('minecraft')) {
+        return v;
+      }
+    }
+  }
+  return '';
+}
+
+/// 从 MCBBS 清单里取加载器（forge / neoforge / fabric / quilt）与版本号。
+///
+/// 新版 `addons` 形如 `{"id":"forge","version":"47.3.12"}`；
+/// 旧版写在 `launchInfo.loader` / `manifest.loader` 文本里。
+/// 返回归一化后的 (loader, loaderVersion)，识别不出时返回 ('', '')。
+(String, String) mcbbsLoader(Map json) {
+  final addons = json['addons'];
+  if (addons is List) {
+    for (final e in addons) {
+      if (e is! Map) continue;
+      final id = '${e['id'] ?? ''}'.toLowerCase().trim();
+      final v = '${e['version'] ?? ''}'.trim();
+      if (v.isEmpty) continue;
+      final loader = _mcbbsLoaderKey(id);
+      if (loader.isNotEmpty) return (loader, v);
+    }
+  }
+  return ('', '');
+}
+
+String _mcbbsLoaderKey(String id) {
+  if (id.contains('neoforge')) return 'neoforge';
+  if (id.contains('forge')) return 'forge';
+  if (id.contains('fabric')) return 'fabric';
+  if (id.contains('quilt')) return 'quilt';
+  return '';
+}
+
 /// Modrinth files[] 条目的客户端环境标记：required / optional / unsupported。
 /// PCL 同款语义：unsupported 静默跳过、optional 不默认安装、其余视为 required。
 /// 兼容直接写成字符串的 `env: 'optional'` 与标准 `env: {client: 'optional'}`。
@@ -305,12 +462,30 @@ Map<String, dynamic> _metaFromIndex(
     final m = index['manifest'] is Map ? index['manifest'] as Map : index;
     out['name'] = m['name'] as String? ?? '';
     out['version'] = m['version'] as String? ?? '';
-    final mc = m['mcVersion'] ?? m['minecraftVersion'] ?? m['minecraft'] ?? m['gameVersion'];
-    out['mc_version'] = mc is String ? mc : '';
+    // 兼容 manifestVersion 2 的 addons 结构（新 mcbbs.packmeta 常见）。
+    out['mc_version'] = mcbbsMcVersion(index);
     final loader = m['loader'] ?? m['loaderVersion'];
-    if (loader != null && '$loader'.isNotEmpty) out['loader'] = '$loader';
-    final files = m['files'] ?? index['files'];
-    out['mod_count'] = files is List ? files.length : 0;
+    if (loader != null && '$loader'.isNotEmpty) {
+      out['loader'] = '$loader';
+    } else {
+      final fromAddons = mcbbsLoader(index);
+      if (fromAddons.$1.isNotEmpty) {
+        out['loader'] = '${fromAddons.$1}-${fromAddons.$2}';
+      }
+    }
+    // Mod 数量以 addons 为准：新版 packmeta 的 files[] 是包内文件（config 等）
+    // 校验清单，把它的条数当 Mod 数会显示成 0 或明显偏小的数字。
+    final addons = index['addons'];
+    if (addons is List && addons.isNotEmpty) {
+      final remote = addons
+          .whereType<Map>()
+          .where((e) => !isMcbbsLoaderOrGameAddon(e['id']))
+          .length;
+      out['mod_count'] = remote;
+    } else {
+      final files = m['files'] ?? index['files'];
+      out['mod_count'] = files is List ? files.length : 0;
+    }
   } else if (kind == ModpackKind.mmc) {
     // MultiMC/mmc-pack.json：components 里含 minecraft 与加载器版本。
     final comps = index['components'];
@@ -451,21 +626,12 @@ ModpackInfo detectModpack(String path) {
 
   kind = ModpackKind.zip;
   // 清单可能在 zip 根目录或一级目录下（PCL 同款查法），按优先级选一种。
-  // 之前用 low.containsKey('modrinth.index.json') 精确匹配完整路径名，
-  // 子目录清单（如 MyPack/modrinth.index.json）一律漏判 → 退化成普通 zip
-  // → 清单型包（mods 靠下载、包内无实体 jar）显示 0 Mods，即用户所见 bug。
-  final manifestEntries = <String, String>{};
-  for (final n in names) {
-    final norm = n.replaceAll('\\', '/').toLowerCase();
-    final seg = norm.split('/');
-    if (seg.length > 2) continue;
-    manifestEntries.putIfAbsent(seg.last, () => n);
-  }
-  for (final entry in kPackManifests) {
-    final found = manifestEntries[entry.file];
-    if (found == null) continue;
-    kind = entry.kind;
-    index = _zipReadJson(path, found);
+  // 定位统一走 resolvePackManifest，与安装执行层共用同一张表、同一套顺序，
+  // 避免「这里认得、那里报未识别」。
+  final hit = resolvePackManifest(names);
+  if (hit != null) {
+    kind = hit.kind;
+    index = _zipReadJson(path, hit.entryName);
     // manifest.json 带 addons 的实为 MCBBS 包（PCL 同款），改判类型，
     // 让版本/加载器走 MCBBS 解析而不是 CF 的 minecraft.version。
     if (kind == ModpackKind.curseforge &&
@@ -473,7 +639,6 @@ ModpackInfo detectModpack(String path) {
         manifestIsMcbbs(index)) {
       kind = ModpackKind.mcbbs;
     }
-    break;
   }
 
   if (index == null && kind != ModpackKind.zip) {

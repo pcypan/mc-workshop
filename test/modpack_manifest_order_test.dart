@@ -146,4 +146,75 @@ void main() {
       expect(packManifestMcVersion(m), '1.18.2');
     });
   });
+
+  // 回归：真实遇到的新版 mcbbs.packmeta（manifestVersion 2）。
+  // 版本与加载器只写在 addons 数组里，顶层没有 mcVersion 等字段，
+  // 旧解析会得到空版本 → 安装报「整合包未声明 Minecraft 版本」。
+  final v2Meta = jsonEncode({
+    'manifestType': 'minecraftModpack',
+    'manifestVersion': 2,
+    'name': 'TheFool',
+    'version': '0.1.1',
+    'author': '流霜雾影',
+    'addons': [
+      {'id': 'game', 'version': '1.20.1'},
+      {'id': 'forge', 'version': '47.3.12'},
+    ],
+    'libraries': [],
+    'files': [
+      {'path': 'config/a.txt', 'type': 'addon'},
+    ],
+    'settings': {'install_mods': true},
+    'launchInfo': {'minMemory': 10715},
+  });
+
+  group('新版 mcbbs.packmeta（addons 结构）', () {
+    test('mcbbsMcVersion 从 addons 的 game 条目取版本', () {
+      final m = jsonDecode(v2Meta) as Map;
+      expect(mcbbsMcVersion(m), '1.20.1');
+    });
+
+    test('mcbbsLoader 从 addons 的 forge 条目取加载器与版本', () {
+      final m = jsonDecode(v2Meta) as Map;
+      expect(mcbbsLoader(m), ('forge', '47.3.12'));
+    });
+
+    test('mcbbsMcVersion 兼容旧字段优先级高于 addons', () {
+      final m = jsonDecode(jsonEncode({
+        'manifest': {'mcVersion': '1.19.2'},
+        'addons': [
+          {'id': 'game', 'version': '1.20.1'},
+        ],
+      })) as Map;
+      expect(mcbbsMcVersion(m), '1.19.2');
+    });
+
+    test('mcbbsMcVersion 对无版本信息的清单返回空串', () {
+      final m = jsonDecode(jsonEncode({'name': 'x', 'files': []})) as Map;
+      expect(mcbbsMcVersion(m), '');
+    });
+
+    test('汉化 detectModpack：新版 packmeta 能读出 1.20.1 / forge', () {
+      final info = detectModpack(pack('thefool.zip', {
+        'mcbbs.packmeta': v2Meta,
+      }));
+      expect(info.kind, ModpackKind.mcbbs);
+      expect(info.mcVersion, '1.20.1', reason: '旧解析会得到空版本');
+      expect(info.loader, contains('forge'));
+    });
+
+    test('安装 readPackRequirement：新版 packmeta 取到 1.20.1 + forge 47.3.12', () {
+      final req = readPackRequirement(pack('thefool_install.zip', {
+        'mcbbs.packmeta': v2Meta,
+      }));
+      expect(req.mcVersion, '1.20.1', reason: '修复前此处为空，导致安装直接失败');
+      expect(req.loader, 'forge');
+      expect(req.loaderVersion, '47.3.12');
+    });
+
+    test('下载阶段 packManifestMcVersion：新版 addons 结构取 game 版本', () {
+      final m = jsonDecode(v2Meta) as Map;
+      expect(packManifestMcVersion(m), '1.20.1');
+    });
+  });
 }

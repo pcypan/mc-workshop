@@ -19,10 +19,15 @@ import '../core/download.dart' show assertWithinDir, loaderModrinth;
 import '../core/http_client.dart' show newHttpClient;
 import '../core/modpack.dart'
     show
+        ModpackKind,
         decodeZipTolerant,
+        isMcbbsLoaderOrGameAddon,
         manifestIsMcbbs,
+        mcbbsMcVersion,
         mrpackEnvClient,
         mrpackIndex,
+        parseMcbbsAddonId,
+        resolvePackManifest,
         safeModpackTarget;
 import '../core/modpack_resources.dart'
     show
@@ -1250,15 +1255,13 @@ Future<(int, String)> installCurseforgePack(
 }
 
 /// 从 manifest.json 取 MC 版本：CurseForge 在 `minecraft.version`，
-/// MCBBS（带 addons）在 `manifest.mcVersion` / `manifest.minecraftVersion`。
+/// MCBBS（带 addons）在 `manifest.mcVersion` / `manifest.minecraftVersion`
+/// 或新版 addons 数组的 `{"id":"game","version":"1.20.1"}` 里。
 /// 供下载阶段校验版本用，避免双清单包取错 CF 字段。
 String packManifestMcVersion(Map m) {
   if (manifestIsMcbbs(m)) {
-    final manifest = m['manifest'] is Map ? m['manifest'] as Map : m;
-    for (final k in ['mcVersion', 'minecraftVersion', 'gameVersion']) {
-      final v = manifest[k];
-      if (v != null && v is! Map && '$v'.trim().isNotEmpty) return '$v'.trim();
-    }
+    final v = mcbbsMcVersion(m);
+    if (v.isNotEmpty) return v;
   }
   final minecraft = m['minecraft'];
   return minecraft is Map ? '${minecraft['version'] ?? ''}' : '';
