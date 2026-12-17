@@ -33,6 +33,7 @@ import '../core/modpack.dart'
 import '../core/modpack.dart' show ModpackKind;
 import '../core/modpack_resources.dart' show CfLinkCache, extractLoaderVersion;
 import '../core/retry_unpack.dart' show retryUnpack;
+import '../core/workshop_apply.dart' show pruneMissingResourcePacks;
 import 'downloader.dart';
 import 'download_coordinator.dart' show DownloadCoordinator;
 import 'download_manager.dart' show DownloadManager;
@@ -478,6 +479,29 @@ Future<int> installFullPackClientFilesInIsolate(
   String dst,
 ) =>
     Isolate.run(() => installFullPackClientFiles(archivePath, dst));
+
+/// 在后台 isolate 复制「MC 版本 + 加载器完全相同」的整个实例。
+///
+/// `versions/` + `libraries/` + `assets/` 动辄 3600+ 个文件、400~600 MB，
+/// 同步 readAsBytesSync + writeAsBytesSync 会把主线程占满好几分钟
+/// （实测「必要依赖」阶段 8 分钟无日志、界面完全无响应）。
+Future<int> copyGameRootInIsolate(
+  String src,
+  String dst,
+  String instanceId,
+) =>
+    Isolate.run(() => copyGameRoot(src, dst, instanceId));
+
+/// 在后台 isolate 复制原版共享资源（libraries / assets / `versions/<mc>`）。
+///
+/// 同 [copyGameRootInIsolate]：几千个文件同步复制必须离开 UI 线程，
+/// 否则「整合包安装」与「一键汉化」在复用本地版本时都会假死。
+Future<int> copySharedVanillaRootInIsolate(
+  String src,
+  String dst,
+  String mcVersion,
+) =>
+    Isolate.run(() => copySharedVanillaRoot(src, dst, mcVersion));
 
 /// 带 PCL 同款 5 次重试的游戏根解压：文件被占用时递增等待后重试。
 /// 写出的文件数 > 0 视为成功（空包也允许，由调用方后续校验 launchable）。
@@ -1002,7 +1026,8 @@ Future<SelfContainedResult> installSelfContainedModpack(
     final exact = findExactInstance(searchRoots, req);
     if (exact != null) {
       report('游戏本体', 0, 1, '复制已安装的版本 ${exact.id}');
-      copyGameRoot(
+      // 整棵复制在 isolate 里跑：几千个文件同步读写会冻住界面。
+      await copyGameRootInIsolate(
         exact.dir.substring(0, exact.dir.lastIndexOf('$sep' 'versions$sep')),
         target,
         exact.id,
@@ -1121,7 +1146,9 @@ Future<SelfContainedResult> installSelfContainedModpack(
     final gameAgg = StageAggregator(report, '游戏本体');
     if (sharedRoot != null) {
       gameAgg.feed('复用原版资源', 0, 1, '复用 $sharedLabel 的库与资源文件');
-      final copied = copySharedVanillaRoot(sharedRoot, target, req.mcVersion);
+      // 400~600 MB 的 libraries/assets 复制放 isolate，避免安装页假死。
+      final copied =
+          await copySharedVanillaRootInIsolate(sharedRoot, target, req.mcVersion);
       if (copied > 0) {
         gameAgg.feed(
           '复用原版资源',
@@ -1293,6 +1320,18 @@ Future<SelfContainedResult> installSelfContainedModpack(
   // 把清单里的版本要求留在包根：启动时若加载器仍缺（例如这次是「仅补下」），
   // 一键补装按清单装 forge-47.4.0，而不是去取该 MC 版本的最新 Forge。
   writePackRequirement(target, req);
+  // 作者常在 options.txt 里启用包内没带的资源包（TheFool 有 7 条指向不存在的
+  // `resources/xxx.zip`）。装完静默剔除这些空条目，避免游戏内报错刷屏。
+  // 只删确认不存在的，判定失败一律保留。
+  final pruned = pruneMissingResourcePacks(target);
+  if (pruned.isNotEmpty) {
+    report(
+      '整合包文件',
+      1,
+      1,
+      '已清理 ${pruned.length} 个不存在的资源包引用',
+    );
+  }
   report('完成', 1, 1, '已安装 $name → ${_baseName(target)}');
   return SelfContainedResult(
     fileCount: count,

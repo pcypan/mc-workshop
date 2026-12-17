@@ -368,6 +368,71 @@ void main() {
       expect(df.readAsBytesSync(), [9, 8, 7]);
       expect(sf.existsSync(), isTrue);
     });
+
+    // 回归：这两个复制动辄几千个文件、几百 MB，同步跑会把主线程占满好几分钟
+    // （实测「必要依赖」阶段 8 分钟无日志、界面无响应）。安装链路改用
+    // isolate 包装后，结果必须与同步版本完全一致。
+    test('isolate 包装结果与同步版一致（copyGameRoot）', () async {
+      final src = '${tmp.path}${sep}iso-src';
+      final dst = '${tmp.path}${sep}iso-dst';
+      for (final rel in [
+        'versions/1.20.1/1.20.1.json',
+        'versions/1.20.1/1.20.1.jar',
+        'libraries/org/foo/bar.jar',
+        'assets/indexes/1.20.json',
+      ]) {
+        final f = File('$src$sep' '${rel.replaceAll('/', sep)}');
+        f.parent.createSync(recursive: true);
+        f.writeAsBytesSync([1, 2, 3, 4]);
+      }
+      final n = await copyGameRootInIsolate(src, dst, '1.20.1');
+      expect(n, 4);
+      for (final rel in [
+        'versions/1.20.1/1.20.1.json',
+        'libraries/org/foo/bar.jar',
+        'assets/indexes/1.20.json',
+      ]) {
+        expect(
+          File('$dst$sep' '${rel.replaceAll('/', sep)}').existsSync(),
+          isTrue,
+        );
+      }
+    });
+
+    test('isolate 包装结果与同步版一致（copySharedVanillaRoot）', () async {
+      final src = '${tmp.path}${sep}iso2-src';
+      final dst = '${tmp.path}${sep}iso2-dst';
+      for (final rel in [
+        'libraries/org/foo/bar.jar',
+        'assets/indexes/1.20.json',
+        'assets/objects/ab/abcdef',
+        'versions/1.20.1/1.20.1.jar',
+        // 加载器自己的版本目录不该被搬。
+        'versions/1.20.1-forge-47.4.6/1.20.1-forge-47.4.6.json',
+      ]) {
+        final f = File('$src$sep' '${rel.replaceAll('/', sep)}');
+        f.parent.createSync(recursive: true);
+        f.writeAsBytesSync([5, 6, 7]);
+      }
+      final n = await copySharedVanillaRootInIsolate(src, dst, '1.20.1');
+      expect(n, 4);
+      expect(
+        File('$dst$sep' 'libraries${sep}org${sep}foo${sep}bar.jar').existsSync(),
+        isTrue,
+      );
+      expect(
+        File('$dst$sep' 'assets${sep}objects${sep}ab${sep}abcdef').existsSync(),
+        isTrue,
+      );
+      expect(
+        File('$dst$sep' 'versions${sep}1.20.1${sep}1.20.1.jar').existsSync(),
+        isTrue,
+      );
+      expect(
+        Directory('$dst$sep' 'versions${sep}1.20.1-forge-47.4.6').existsSync(),
+        isFalse,
+      );
+    });
   });
 
   // 回归：同一页「一键汉化」刚把原版补下到安装根，安装整合包时又整套重下。

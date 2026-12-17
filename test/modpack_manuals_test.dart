@@ -487,4 +487,39 @@ PlayerEvents.loggedIn(event => {
     expect(again.files['plugin.yml'], contains('中文'));
     expect(File('$jarPath.disabled').existsSync(), isTrue);
   });
+
+  // 回归：scanPatchouliBooks 是同步解压 + 解析，循环内不让出事件循环时
+  // 几百个 Mod 会把主线程占满（实测 123 个 jar 冻结 UI 35 秒、进度条不动）。
+  // 这里用「扫描期间是否还能跑到别的微任务」来验证循环确实让出了控制权。
+  test('扫描大量 jar 时会让出事件循环（界面不被冻住）', () async {
+    final sep = Platform.pathSeparator;
+    for (var i = 0; i < 20; i++) {
+      _writeJar('${tmp.path}${sep}mods${sep}book$i.jar', {
+        'assets/m$i/patchouli_books/b$i/en_us/book.json': _jsonBytes({
+          'name': 'Book $i',
+          'landingText': 'Hello $i',
+        }),
+      });
+    }
+    // 用一个「每帧自增」的心跳模拟 UI：若扫描期间完全不让出，
+    // 心跳只能在扫描开始前与结束后各跑一次。
+    var beats = 0;
+    var stop = false;
+    Future<void> heartbeat() async {
+      while (!stop) {
+        beats++;
+        await Future<void>.delayed(Duration.zero);
+      }
+    }
+
+    final hb = heartbeat();
+    final scan = await scanModpackManuals(tmp.path);
+    stop = true;
+    await hb;
+
+    expect(scan.bookCount, 20);
+    // 让出的次数应远多于 jar 数（每 4 个让一次，加上各阶段间的让步），
+    // 20 个 jar 时明显大于「只让出 2 次」的同步情形。
+    expect(beats, greaterThan(5));
+  });
 }

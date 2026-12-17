@@ -1526,9 +1526,12 @@ class _HomePageState extends State<HomePage>
   Future<void> _openModpackInstallDialog({String packPath = ''}) async {
     final store = LauncherStore.load(_cfg.dataDir);
     final javas = _launcherKey.currentState?.availableJavas;
+    // 允许点背景 / ESC 关闭：安装本身是在卡片内部自己管理进度的（有「取消」
+    // 按钮），弹框只是承载界面。此前 barrierDismissible:false 让用户在前台
+    // 卡顿时连弹框都关不掉，只能杀进程 —— 关不掉比装不上更伤体验。
     await showDialog<void>(
       context: context,
-      barrierDismissible: false,
+      barrierDismissible: true,
       builder: (ctx) {
         final c = McColors.of(ctx);
         return Dialog(

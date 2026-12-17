@@ -91,11 +91,16 @@ class ModpackShaderPack {
 /// 扫 `shaderpacks/`，只收带 en_us 语言文件、且有缺口的包（zip + 目录）。
 ///
 /// 没有 `shaders/lang/en_us.lang` 的光影包直接跳过——绝不能去翻 GLSL。
-List<ModpackShaderPack> scanShaderPacks(String unpackDir) {
+Future<List<ModpackShaderPack>> scanShaderPacks(String unpackDir) async {
   final dir = Directory('$unpackDir${Platform.pathSeparator}shaderpacks');
   if (!dir.existsSync()) return const [];
   final out = <ModpackShaderPack>[];
+  var index = 0;
   for (final e in dir.listSync(followLinks: false)) {
+    index++;
+    // 光影包 zip 常在几十 MB，readAsBytesSync 会长时间占住主线程；
+    // 逐包之间让出一帧，界面才画得动进度。
+    if (index % 2 == 0) await Future<void>.delayed(Duration.zero);
     try {
       if (e is File) {
         if (!e.path.toLowerCase().endsWith('.zip')) continue;
@@ -157,10 +162,14 @@ Future<List<ModpackPluginJar>> scanServerPluginJars(String root) async {
   }
   final out = <ModpackPluginJar>[];
   final seen = <String>{};
+  var index = 0;
   for (final pd in pluginDirs) {
     final collect = await collectJarsFromDir(pd);
     for (final jar in collect.jars) {
       if (!seen.add(jar)) continue;
+      index++;
+      // 与 Patchouli 扫描同理：扫描插件 jar 也是同步解压，别占满事件循环。
+      if (index % 4 == 0) await Future<void>.delayed(Duration.zero);
       try {
         final scan = scanServerPluginJar(jar);
         if (!scan.looksLikePlugin) continue;
@@ -377,19 +386,35 @@ Future<ModpackManualScanResult> scanModpackManuals(String unpackDir) async {
   final collect = await collectJarsFromDir(unpackDir);
   final files = <PatchouliBookFile>[];
   final bookIds = <String>{};
+  var index = 0;
   for (final jar in collect.jars) {
+    index++;
+    // scanPatchouliBooks 是同步解压 + JSON 解析：单个 jar 几百毫秒，
+    // 几百个连续跑会把事件循环占满（实测 123 个 jar 冻结 UI 35 秒）。
+    // 每 4 个让出一帧，保证进度条与窗口消息能处理。
+    if (index % 4 == 0) await Future<void>.delayed(Duration.zero);
     final one = scanPatchouliBooks(jar);
     files.addAll(one.files);
     bookIds.addAll(one.bookIds);
   }
   files.sort((a, b) => a.entryName.compareTo(b.entryName));
+  // FTB / BQ / 脚本三段仍是同步目录遍历，但体量远小于 jar 扫描；
+  // 每段之间让出一帧，避免几段连起来又凑成一次长冻结。
+  await Future<void>.delayed(Duration.zero);
+  final ftb = scanFtbQuests(unpackDir);
+  await Future<void>.delayed(Duration.zero);
+  final bq = scanBqQuestsDir(unpackDir);
+  final shaders = await scanShaderPacks(unpackDir);
+  await Future<void>.delayed(Duration.zero);
+  final scripts = scanScriptDir(unpackDir);
+  final plugins = await scanServerPluginJars(unpackDir);
   return ModpackManualScanResult(
     patchouli: PatchouliScanResult(files: files, bookIds: bookIds),
-    ftb: scanFtbQuests(unpackDir),
-    bq: scanBqQuestsDir(unpackDir),
-    shaders: scanShaderPacks(unpackDir),
-    scripts: scanScriptDir(unpackDir),
-    plugins: await scanServerPluginJars(unpackDir),
+    ftb: ftb,
+    bq: bq,
+    shaders: shaders,
+    scripts: scripts,
+    plugins: plugins,
   );
 }
 

@@ -324,3 +324,89 @@ bool isWorkshopPackApplied(String instanceDir, String packFileName) {
     return false;
   }
 }
+
+/// 剔除 options.txt 里指向「实例内不存在文件」的资源包条目。
+///
+/// 场景：整合包作者在 `overrides/options.txt` 里写了 `resourcePacks` 列表，
+/// 但漏带了列表里引用的 zip（实测 TheFool 写了 7 条 `resources/xxx.zip`，
+/// 包内 `resourcepacks/` 下根本没有 `resources/` 子目录）。装完启动时
+/// 游戏会对每个不存在的包报错刷屏，玩家还要手动去「资源包」页逐个关掉。
+///
+/// 判定规则（与 MC 的资源包 ID 规则一致）：
+/// - `vanilla` / `mod_resources` 是内置条目，恒保留；
+/// - `file/<名>` → `<instance>/resourcepacks/<名>`；
+/// - `resources/<名>`、纯 `<名>` → 先按 `<instance>/resourcepacks/<名>`
+///   找，再按 `<instance>/resourcepacks/resources/<名>` 找（作者常把
+///   `resources/` 当成资源包内的子目录前缀写，两种都可能）；
+/// - 目录形式的资源包（同名目录存在）同样视为有效。
+///
+/// 只删「确认不存在」的条目；路径解析异常 / 文件系统出错时一律保留原样，
+/// 宁可留一条无效条目，也不要误删玩家真正启用的包。
+///
+/// 返回值：被剔除的条目列表（空表示没改动）。
+List<String> pruneMissingResourcePacks(String instanceDir) {
+  final removed = <String>[];
+  try {
+    final sep = Platform.pathSeparator;
+    final f = File('$instanceDir${sep}options.txt');
+    if (!f.existsSync()) return removed;
+    final text = f.readAsStringSync();
+    final eol = _eolOf(text);
+    final lines = _readLines(text);
+    final (parsed, index) = _parsePacks(lines);
+    if (index < 0 || parsed == null || parsed.isEmpty) return removed;
+
+    final rpRoot = Directory('$instanceDir${sep}resourcepacks');
+    bool exists(String name) {
+      if (name.isEmpty) return false;
+      final candidates = <String>[
+        '${rpRoot.path}$sep$name',
+        // 作者常把 `resources/` 写成包内子目录前缀，两处都认。
+        '${rpRoot.path}${sep}resources$sep$name',
+      ];
+      for (final c in candidates) {
+        final norm = c.replaceAll('/', sep);
+        if (File(norm).existsSync() || Directory(norm).existsSync()) return true;
+      }
+      return false;
+    }
+
+    final kept = <String>[];
+    for (final p in parsed) {
+      final lower = p.toLowerCase();
+      if (lower == 'vanilla' || lower == 'mod_resources') {
+        kept.add(p);
+        continue;
+      }
+      var name = p;
+      if (lower.startsWith('file/')) name = p.substring(5);
+      // 统一成正斜杠后按 basename 查；`resources/x.zip` 与 `x.zip` 都能命中。
+      final base = name.replaceAll('\\', '/').split('/').last;
+      if (base.isEmpty) {
+        removed.add(p);
+        continue;
+      }
+      if (exists(name) || exists(base)) {
+        kept.add(p);
+      } else {
+        removed.add(p);
+      }
+    }
+    if (removed.isEmpty) return removed;
+    // vanilla 必须在列表里，否则游戏会丢掉原版资源。
+    if (!kept.contains('vanilla')) kept.insert(0, 'vanilla');
+    lines[index] = 'resourcePacks:${jsonEncode(kept)}';
+    try {
+      // 与其它 options.txt 改写一致：先留一次备份，出问题可手动恢复。
+      final bak = File('${f.path}$_optionsBackupSuffix');
+      if (!bak.existsSync()) bak.writeAsBytesSync(f.readAsBytesSync());
+      f.writeAsStringSync(lines.join(eol));
+    } catch (_) {
+      // 写盘失败时不改磁盘状态，但已剔除的条目回传出去意义不大，清空。
+      return <String>[];
+    }
+    return removed;
+  } catch (_) {
+    return removed;
+  }
+}

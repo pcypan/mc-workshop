@@ -1438,16 +1438,35 @@ bool isPackPublishExcludedDir(String name) {
 /// 与 [isExcludedFullPackFile] 同口径（账号凭据、服务器列表、玩家缓存、
 /// `matches.log` 等），再加汉化流水线自己的中间产物：
 /// - `*.bak`：手册 / 任务书 / 脚本汉化前的原文件备份；
-/// - `*.disabled`：光影语言文件改写前的禁用备份；
+/// - `*.disabled`：光影语言文件 / 任务书改写前的禁用备份（**仅 mods 之外**，见下）；
 /// - `*.tmp_ds`：jar 原地改写的临时件（正常流程会 rename 掉，失败才残留）。
 ///
 /// 这些后缀加载器一律不读，留在包里不影响运行，只是让接收方多出成百上千
 /// 个无用文件、体积虚高。
-bool isPackPublishExcludedFile(String name) {
+///
+/// **例外：`mods/` 下的 `*.jar.disabled` 不跳过。** 那不是流水线产物，而是
+/// 整合包作者 / 玩家**刻意禁用**某个 Mod 的状态（PCL、HMCL 都认这个后缀）。
+/// 汉化流水线的备份是 `xxx.snbt.disabled`（config）、`xxx.zip.disabled`
+/// （shaderpacks），都不在 mods 下；而 jar 汉化的原版备份虽然也叫
+/// `xxx.jar.disabled`，但它与「刻意禁用」同名、同目录，无法区分。
+///
+/// 权衡：宁可多带一个备份文件，也不能把「作者禁用的 Mod」静默丢掉——
+/// 实测 TheFool 的 `mods/I18nUpdateMod-3.6.2-all.jar.disabled` 就是这样
+/// 在重打包时消失，装出来的包比原包少一个文件。
+///
+/// [packRelPath] 传该文件在包内的相对路径（`/` 分隔）用于判断所在目录；
+/// 只传文件名时按「不在 mods 下」处理，保持旧行为，兼容既有调用。
+bool isPackPublishExcludedFile(String name, {String packRelPath = ''}) {
   final n = name.toLowerCase();
   if (isExcludedFullPackFile(n)) return true;
   if (n.endsWith('.bak')) return true;
-  if (n.endsWith('.disabled')) return true;
+  if (n.endsWith('.disabled')) {
+    // mods 目录里的禁用 Mod 原样保留；其它目录的 .disabled 仍是流水线备份。
+    final rel = packRelPath.toLowerCase().replaceAll('\\', '/');
+    final dir = rel.contains('/') ? rel.substring(0, rel.lastIndexOf('/')) : '';
+    if (dir == 'mods' || dir.endsWith('/mods')) return false;
+    return true;
+  }
   if (n.endsWith('.tmp_ds')) return true;
   return false;
 }
@@ -1557,7 +1576,7 @@ Future<(String?, String)> packModpack(
         skipped++;
         continue;
       }
-      if (isPackPublishExcludedFile(segs.last)) {
+      if (isPackPublishExcludedFile(segs.last, packRelPath: rel)) {
         skipped++;
         continue;
       }
