@@ -849,28 +849,55 @@ List<int> _slimPackBytes(String archivePath) {
   try {
     zip = decodeZipTolerant(input);
     final slim = Archive();
+    // 清单可能在一级目录下（MyPack/mcbbs.packmeta），内容与清单同级。
+    // 先定位清单拿到前缀，后面的「是否 overrides」「是否顶层内容」都按
+    // 剥掉前缀后的相对路径判断，否则带目录的包会被整包裁空。
+    final hit = resolvePackManifest(zip.files.map((f) => f.name));
+    final pk = (hit?.prefix ?? '').toLowerCase();
+    String relOf(String low) =>
+        (pk.isNotEmpty && low.startsWith(pk)) ? low.substring(pk.length) : low;
     // 是否存在 overrides/ 条目决定要不要保留顶层游戏目录：标准 mrpack /
     // CF 包有 overrides，顶层 mods/ 是无关内容；一键汉化的展平包没有
     // overrides，config/mods 直接躺在顶层，必须留下。
-    final hasOverridePrefix = zip.files.any(
-      (f) => f.name.replaceAll('\\', '/').toLowerCase().startsWith('overrides/'),
-    );
+    final hasOverridePrefix = zip.files.any((f) {
+      final low = f.name.replaceAll(r'\', '/').toLowerCase();
+      final rel = relOf(low);
+      return rel.startsWith('overrides/') || rel.startsWith('client-overrides/');
+    });
     for (final f in zip.files) {
-      final n = f.name.replaceAll('\\', '/');
+      final n = f.name.replaceAll(r'\', '/');
       final low = n.toLowerCase();
       if (n.endsWith('/')) continue;
-      final isManifest = low == mrpackIndex ||
-          low == 'manifest.json' ||
-          (low.split('/').length == 2 &&
-              (low.endsWith('/$mrpackIndex') || low.endsWith('/manifest.json')));
-      final isOverride = low.startsWith('overrides/') ||
-          low.startsWith('client-overrides/');
+      final rel = relOf(low);
+      // 五种清单都要留下，且都在一等目录时也留（与 resolvePackManifest 的
+      // 可识别范围保持一致）；overrides/ 里的同名 json 是内容，不算清单。
+      const manifestNames = {
+        'modrinth.index.json',
+        'manifest.json',
+        'mcbbs.packmeta',
+        'mmc-pack.json',
+        'modpack.json',
+      };
+      final segs = low.split('/');
+      final isManifest = manifestNames.contains(segs.last) &&
+          (segs.length == 1 ||
+              (segs.length == 2 &&
+                  !const {
+                    'overrides',
+                    'client-overrides',
+                    'server-overrides',
+                    '.minecraft',
+                    'mods',
+                    'config',
+                  }.contains(segs.first)));
+      final isOverride = rel.startsWith('overrides/') ||
+          rel.startsWith('client-overrides/');
       // 一键汉化重打包产物是「展平」的 CF 包：config/mods/kubejs 直接在
       // 顶层，没有 overrides/ 前缀。若在这里丢掉，下游根本判断不出它是
       // 展平包（看不到任何可复制内容），装出来只剩从 CF 下载的 Mod。
       // 只保留游戏目录里已知会用到的顶层目录与根级配置文件，避免把
       // 整个大包（可能有几百 MB 素材）重新读进内存。
-      final top = low.split('/').first;
+      final top = rel.split('/').first;
       final isFlattenedContent = !hasOverridePrefix && const <String>{
         'mods',
         'config',
@@ -882,9 +909,12 @@ List<int> _slimPackBytes(String archivePath) {
         'customnpcs',
         'tacz',
         'local',
+        '.minecraft',
       }.contains(top);
-      final isRootFile = low.split('/').length == 1 &&
-          (low.endsWith('.txt') || low.endsWith('.json') || low.endsWith('.properties'));
+      final isRootFile = rel.split('/').length == 1 &&
+          (rel.endsWith('.txt') ||
+              rel.endsWith('.json') ||
+              rel.endsWith('.properties'));
       if (!isManifest && !isOverride && !isFlattenedContent && !isRootFile) {
         continue;
       }
@@ -954,43 +984,114 @@ Future<(int, String)> installModpack(
   // 流式 + isolate：只提取清单与 overrides，避免主线程整包读 1~2 GB。
   final bytes = await slimPackBytesInIsolate(archivePath);
   final zip = ZipDecoder().decodeBytes(bytes);
-  final names = {for (final e in zip.files) e.name.toLowerCase(): e.name};
-  if (names.containsKey('modrinth.index.json')) {
-    return _installMrpackBytes(
-      bytes,
-      mcDir,
-      manager: manager,
-      onProgress: onProgress,
-      cancel: cancel,
-      onFailures: onFailures,
-      onMissing: onMissing,
-      onOptionalMods: onOptionalMods,
-      includeOptionalMods: includeOptionalMods,
-      requireVersion: requireVersion,
-      versionRoots: versionRoots,
-      reuseModRoots: reuseModRoots,
-      gate: gate,
+  // 与识别层、安装需求层共用 resolvePackManifest：同一张清单表、同一套
+  // 优先级，五种格式都能落到各自的分支，不再出现「预览认得、安装报未识别」。
+  final hit = resolvePackManifest(zip.files.map((e) => e.name));
+  if (hit == null) {
+    throw Exception(
+      '未识别的整合包：需要 modrinth.index.json / manifest.json / '
+      'mcbbs.packmeta / mmc-pack.json / modpack.json 之一',
     );
   }
-  if (names.containsKey('manifest.json')) {
-    return _installCurseforgeBytes(
-      bytes,
-      mcDir,
-      manager: manager,
-      onProgress: onProgress,
-      cancel: cancel,
-      onFailures: onFailures,
-      onMissing: onMissing,
-      onOptionalMods: onOptionalMods,
-      linkCache: linkCache,
-      includeOptionalMods: includeOptionalMods,
-      requireVersion: requireVersion,
-      versionRoots: versionRoots,
-      reuseModRoots: reuseModRoots,
-      gate: gate,
-    );
+  final manifestJson = _packJsonFromEntry(zip, hit.entryName);
+  // manifest.json 带 addons 的是 MCBBS 包（PCL 同款判别），改判后按 addons 下载。
+  var kind = hit.kind;
+  if (kind == ModpackKind.curseforge && manifestIsMcbbs(manifestJson)) {
+    kind = ModpackKind.mcbbs;
   }
-  throw Exception('未识别的整合包：需要 modrinth.index.json 或 manifest.json');
+  switch (kind) {
+    case ModpackKind.mrpack:
+      return _installMrpackBytes(
+        bytes,
+        mcDir,
+        indexEntry: hit.entryName,
+        packPrefix: hit.prefix,
+        manager: manager,
+        onProgress: onProgress,
+        cancel: cancel,
+        onFailures: onFailures,
+        onMissing: onMissing,
+        onOptionalMods: onOptionalMods,
+        includeOptionalMods: includeOptionalMods,
+        requireVersion: requireVersion,
+        versionRoots: versionRoots,
+        reuseModRoots: reuseModRoots,
+        gate: gate,
+      );
+    case ModpackKind.curseforge:
+      return _installCurseforgeBytes(
+        bytes,
+        mcDir,
+        manifestEntry: hit.entryName,
+        packPrefix: hit.prefix,
+        manager: manager,
+        onProgress: onProgress,
+        cancel: cancel,
+        onFailures: onFailures,
+        onMissing: onMissing,
+        onOptionalMods: onOptionalMods,
+        linkCache: linkCache,
+        includeOptionalMods: includeOptionalMods,
+        requireVersion: requireVersion,
+        versionRoots: versionRoots,
+        reuseModRoots: reuseModRoots,
+        gate: gate,
+      );
+    case ModpackKind.mcbbs:
+      return _installMcbbsBytes(
+        bytes,
+        mcDir,
+        manifestEntry: hit.entryName,
+        packPrefix: hit.prefix,
+        manager: manager,
+        onProgress: onProgress,
+        cancel: cancel,
+        onFailures: onFailures,
+        onMissing: onMissing,
+        onOptionalMods: onOptionalMods,
+        linkCache: linkCache,
+        includeOptionalMods: includeOptionalMods,
+        requireVersion: requireVersion,
+        versionRoots: versionRoots,
+        reuseModRoots: reuseModRoots,
+        gate: gate,
+      );
+    case ModpackKind.mmc:
+    case ModpackKind.hmcl:
+      // 这两种清单只描述版本/加载器，没有远端文件列表：把包内 mods/config
+      // 原样复制进目标实例即可（内容可能在 overrides/、.minecraft/ 或包根）。
+      return _installContentOnlyBytes(
+        bytes,
+        mcDir,
+        kind: kind,
+        manifestEntry: hit.entryName,
+        packPrefix: hit.prefix,
+        requireVersion: requireVersion,
+        versionRoots: versionRoots,
+      );
+    default:
+      throw Exception('不支持的整合包类型：${kind.name}');
+  }
+}
+
+/// 从 zip 里读出清单 JSON（按条目名精确匹配），失败抛明确异常。
+Map<String, dynamic> _packJsonFromEntry(Archive zip, String entry) {
+  ArchiveFile? rec;
+  for (final f in zip.files) {
+    if (f.name == entry) {
+      rec = f;
+      break;
+    }
+  }
+  if (rec == null) throw Exception('整合包清单 $entry 在包内不存在');
+  Object? decoded;
+  try {
+    decoded = jsonDecode(utf8.decode(rec.content, allowMalformed: true));
+  } catch (e) {
+    throw Exception('整合包清单 $entry 解析失败：$e');
+  }
+  if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  throw Exception('整合包清单 $entry 格式异常（不是 JSON 对象）');
 }
 
 /// 检查某个 Minecraft 版本是否已安装。
@@ -1052,6 +1153,12 @@ Future<(int, String)> _installMrpackBytes(
   List<int> bytes,
   String mcDir, {
 
+  /// 索引在 zip 内的条目名（清单允许放在一级目录下）。
+  String indexEntry = mrpackIndex,
+
+  /// 清单所在目录前缀（'' 或 'MyPack/'），内容目录跟它同级。
+  String packPrefix = '',
+
   /// 传入后把文件批量下载登记到统一下载管理页。
   DownloadManager? manager,
   void Function(NetProgress)? onProgress,
@@ -1068,12 +1175,15 @@ Future<(int, String)> _installMrpackBytes(
   final zip = ZipDecoder().decodeBytes(bytes);
   ArchiveFile? indexRec;
   for (final f in zip.files) {
-    if (f.name.toLowerCase() == 'modrinth.index.json') {
+    if (f.name == indexEntry ||
+        f.name.toLowerCase() == indexEntry.toLowerCase()) {
       indexRec = f;
       break;
     }
   }
-  if (indexRec == null) throw Exception('不是有效的 .mrpack（缺 modrinth.index.json）');
+  if (indexRec == null) {
+    throw Exception('不是有效的 .mrpack（缺 $indexEntry）');
+  }
   final idx = jsonDecode(utf8.decode(indexRec.content));
   if (idx is! Map) throw Exception('mrpack 索引格式异常');
   final name = '${idx['name'] ?? 'modpack'}';
@@ -1192,7 +1302,17 @@ Future<(int, String)> _installMrpackBytes(
 
   var copied = 0;
   // 客户端侧同时接受 overrides/ 与 client-overrides/，忽略 server-overrides/。
-  const prefixes = ['overrides/', 'client-overrides/'];
+  // 清单在一级目录下时（MyPack/modrinth.index.json），内容目录与之同级，
+  // 两个前缀都要带上清单前缀；同时保留裸前缀兜底，兼容清单前缀与内容
+  // 目录不同级的包。
+  final prefixes = <String>[
+    if (packPrefix.isNotEmpty) ...[
+      '${packPrefix}overrides/',
+      '${packPrefix}client-overrides/',
+    ],
+    'overrides/',
+    'client-overrides/',
+  ];
   for (final f in zip.files) {
     final n = f.name.replaceAll('\\', '/');
     if (n.endsWith('/')) continue;
@@ -1267,9 +1387,115 @@ String packManifestMcVersion(Map m) {
   return minecraft is Map ? '${minecraft['version'] ?? ''}' : '';
 }
 
+/// 并发解析一批 (projectID, fileID) 的 CurseForge 直链。
+///
+/// 失败先整批重试一轮；仍未拿到的补一次项目 slug，把可点的手动下载页
+/// 拼进缺失原因，绝不静默吞条目。解析不出来的计入 [parseMissing]，
+/// 返回值只含成功的条目。
+Future<List<CfModLink>> _resolveCfLinks(
+  List<(int, int)> pending, {
+  bool Function()? cancel,
+  CfLinkCache? linkCache,
+  void Function(NetProgress)? onProgress,
+  required List<ModpackMissingFile> parseMissing,
+}) async {
+  if (pending.isEmpty) return const [];
+  final links = List<CfModLink?>.filled(pending.length, null);
+  final linkErrors = List<String?>.filled(pending.length, null);
+  final poolErrors = <String>[];
+  final totalSteps = pending.length;
+  var done = 0;
+  Future<void> resolveAt(int i) async {
+    final (pid, fid) = pending[i];
+    try {
+      links[i] = await resolveCfModLink(
+        pid,
+        fid,
+        cancel: cancel,
+        cache: linkCache,
+      );
+    } catch (e) {
+      // 异常不再抛给并发池被静默吞掉：按条目下标记下，重试与缺失清单
+      // 都能带上具体原因与可点的手动下载页。
+      linkErrors[i] = '$e';
+    }
+    done++;
+    final shown = done > totalSteps ? totalSteps : done;
+    onProgress?.call(NetProgress(
+      '解析直链',
+      shown,
+      totalSteps,
+      'CurseForge 直链 $shown/$totalSteps',
+    ));
+  }
+
+  poolErrors.addAll(await runPool<int>(
+    List<int>.generate(pending.length, (i) => i),
+    resolveAt,
+    concurrency: _kCfResolveConcurrency,
+    cancel: cancel,
+  ));
+  // 第二轮重试：网络抖动/限流导致的失败通常在这一轮恢复。
+  final retry = <int>[
+    for (var i = 0; i < pending.length; i++)
+      if (links[i] == null) i,
+  ];
+  if (retry.isNotEmpty) {
+    poolErrors.addAll(await runPool<int>(
+      retry,
+      resolveAt,
+      concurrency: _kCfResolveConcurrency,
+      cancel: cancel,
+    ));
+  }
+  // 仍未解析出来的：并发补 slug，拼上可直接点开的手动下载页链接。
+  final stillFailed = <int>[
+    for (var i = 0; i < pending.length; i++)
+      if (links[i] == null) i,
+  ];
+  final missingNotes = List<String?>.filled(pending.length, null);
+  poolErrors.addAll(await runPool<int>(
+    stillFailed,
+    (i) async {
+      final (pid, fid) = pending[i];
+      try {
+        final slug = await resolveCfSlug(pid, cache: linkCache);
+        missingNotes[i] =
+            '解析下载地址失败（已重试）→ ${cfFilePageUrl(pid, fid, slug: slug)}';
+      } catch (e) {
+        missingNotes[i] = '解析下载地址失败（已重试）｜补项目名异常：$e';
+      }
+    },
+    concurrency: _kCfResolveConcurrency,
+    cancel: cancel,
+  ));
+  // 并发池兜底：worker 内已捕获常规异常；若进度回调等更外层仍抛出错误，
+  // 也并入原因，避免条目被无声漏掉。
+  final poolErrorNote =
+      poolErrors.isEmpty ? null : '解析异常（已重试）：${poolErrors.first}';
+  for (final i in stillFailed) {
+    final (pid, fid) = pending[i];
+    parseMissing.add(ModpackMissingFile(
+      'CurseForge #$pid/$fid',
+      missingNotes[i] ??
+          (linkErrors[i] != null
+              ? '解析异常（已重试）：${linkErrors[i]}'
+              : poolErrorNote ?? '解析下载地址失败（已重试）'),
+    ));
+  }
+  return [for (final l in links) ?l];
+}
+
 Future<(int, String)> _installCurseforgeBytes(
   List<int> bytes,
   String mcDir, {
+
+  /// 清单在 zip 内的条目名（允许一级目录，如 MyPack/manifest.json）。
+  String manifestEntry = 'manifest.json',
+
+  /// 清单所在目录前缀（'' 或 'MyPack/'），overrides 与之同级。
+  String packPrefix = '',
+
   DownloadManager? manager,
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
@@ -1286,13 +1512,14 @@ Future<(int, String)> _installCurseforgeBytes(
   final zip = ZipDecoder().decodeBytes(bytes);
   ArchiveFile? manifestRec;
   for (final f in zip.files) {
-    if (f.name.toLowerCase() == 'manifest.json') {
+    if (f.name == manifestEntry ||
+        f.name.toLowerCase() == manifestEntry.toLowerCase()) {
       manifestRec = f;
       break;
     }
   }
   if (manifestRec == null) {
-    throw Exception('不是有效的 CurseForge 整合包（缺 manifest.json）');
+    throw Exception('不是有效的 CurseForge 整合包（缺 $manifestEntry）');
   }
   final m = jsonDecode(utf8.decode(manifestRec.content));
   if (m is! Map) throw Exception('整合包清单格式异常');
@@ -1330,94 +1557,15 @@ Future<(int, String)> _installCurseforgeBytes(
       pending.add((pid, fid));
     }
     // 并发解析直链：镜像没有批量端点，只能逐个查，但不必串行 await。
-    // 失败的条目统一重试一轮；仍失败或拿不到下载地址的，明确记入缺失清单，
-    // 绝不静默吞掉。
-    final links = List<CfModLink?>.filled(pending.length, null);
-    final linkErrors = List<String?>.filled(pending.length, null);
-    final poolErrors = <String>[];
-    final totalSteps = pending.length;
-    var done = 0;
-    Future<void> resolveAt(int i) async {
-      final (pid, fid) = pending[i];
-      try {
-        links[i] = await resolveCfModLink(
-          pid,
-          fid,
-          cancel: cancel,
-          cache: linkCache,
-        );
-      } catch (e) {
-        // 异常不再抛给并发池被静默吞掉：按条目下标记下，重试与缺失清单
-        // 都能带上具体原因与可点的手动下载页。
-        linkErrors[i] = '$e';
-      }
-      done++;
-      final shown = done > totalSteps ? totalSteps : done;
-      onProgress?.call(NetProgress(
-        '解析直链',
-        shown,
-        totalSteps,
-        'CurseForge 直链 $shown/$totalSteps',
-      ));
-    }
-
-    poolErrors.addAll(await runPool<int>(
-      List<int>.generate(pending.length, (i) => i),
-      resolveAt,
-      concurrency: _kCfResolveConcurrency,
+    // 失败重试与缺失清单在 _resolveCfLinks 里统一处理（CurseForge 与 MCBBS
+    // 两个分支共用，避免两套直链解析各写一份、行为逐渐分叉）。
+    files.addAll(await _resolveCfLinks(
+      pending,
       cancel: cancel,
+      linkCache: linkCache,
+      onProgress: onProgress,
+      parseMissing: parseMissing,
     ));
-    // 第二轮重试：网络抖动/限流导致的失败通常在这一轮恢复。
-    final retry = <int>[
-      for (var i = 0; i < pending.length; i++)
-        if (links[i] == null) i,
-    ];
-    if (retry.isNotEmpty) {
-      poolErrors.addAll(await runPool<int>(
-        retry,
-        resolveAt,
-        concurrency: _kCfResolveConcurrency,
-        cancel: cancel,
-      ));
-    }
-    // 仍未解析出来的：并发补 slug，拼上可直接点开的手动下载页链接。
-    final stillFailed = <int>[
-      for (var i = 0; i < pending.length; i++)
-        if (links[i] == null) i,
-    ];
-    final missingNotes = List<String?>.filled(pending.length, null);
-    poolErrors.addAll(await runPool<int>(
-      stillFailed,
-      (i) async {
-        final (pid, fid) = pending[i];
-        try {
-          final slug = await resolveCfSlug(pid, cache: linkCache);
-          missingNotes[i] =
-              '解析下载地址失败（已重试）→ ${cfFilePageUrl(pid, fid, slug: slug)}';
-        } catch (e) {
-          missingNotes[i] = '解析下载地址失败（已重试）｜补项目名异常：$e';
-        }
-      },
-      concurrency: _kCfResolveConcurrency,
-      cancel: cancel,
-    ));
-    // 并发池兜底：worker 内已捕获常规异常；若进度回调等更外层仍抛出错误，
-    // 也并入原因，避免条目被无声漏掉。
-    final poolErrorNote =
-        poolErrors.isEmpty ? null : '解析异常（已重试）：${poolErrors.first}';
-    for (final i in stillFailed) {
-      final (pid, fid) = pending[i];
-      parseMissing.add(ModpackMissingFile(
-        'CurseForge #$pid/$fid',
-        missingNotes[i] ??
-            (linkErrors[i] != null
-                ? '解析异常（已重试）：${linkErrors[i]}'
-                : poolErrorNote ?? '解析下载地址失败（已重试）'),
-      ));
-    }
-    for (final l in links) {
-      if (l != null) files.add(l);
-    }
   }
   final tasks = <NetFile>[];
   // 与汉化页共用同一索引：同一 Mod 换个文件名、或已被汉化改写，都按
@@ -1493,36 +1641,48 @@ Future<(int, String)> _installCurseforgeBytes(
       .split('/')
       .where((s) => s.isNotEmpty && s != '.' && s != '..')
       .toList();
-  var prefix = '${ovParts.isEmpty ? 'overrides' : ovParts.join('/')}/';
+  // 清单可能在一级目录下（MyPack/manifest.json），overrides 与之同级。
+  var prefix = '$packPrefix${ovParts.isEmpty ? 'overrides' : ovParts.join('/')}/';
 
   // 兼容「展平的 CurseForge 包」：一键汉化的重打包产物把 overrides 内容
   // 提到了 zip 根（mods/、config/、kubejs/ 直接位于顶层），但 manifest 的
   // overrides 字段还写着 "overrides"。严格按前缀匹配会一个文件都取不到，
   // 装出来的实例只有从 CF 下的 Mod，没有配置/资源包，游戏起来就是一堆
-  // 默认配置。若包内没有任何该前缀条目，就按「已展平」处理——把整包当
-  // overrides 读，同时排除 manifest / modlist 这些根级清单文件。
+  // 默认配置。若包内没有任何该前缀条目，就按「已展平」处理——把清单同级
+  // 的内容当 overrides 读，同时排除 manifest / modlist 这些清单文件。
   final prefixLow = prefix.toLowerCase();
   final hasPrefixed = zip.files.any(
-    (f) => f.name.replaceAll('\\', '/').toLowerCase().startsWith(prefixLow),
+    (f) => f.name.replaceAll(r'\', '/').toLowerCase().startsWith(prefixLow),
   );
   final flattened = !hasPrefixed;
   if (flattened) prefix = '';
-  final rootMeta = <String>{
+  const rootMeta = <String>{
     'manifest.json',
     'modlist.html',
     'modrinth.index.json',
+    'mcbbs.packmeta',
+    'mmc-pack.json',
+    'modpack.json',
   };
   var copied = 0;
   for (final f in zip.files) {
-    final n = f.name.replaceAll('\\', '/');
+    final n = f.name.replaceAll(r'\', '/');
     if (n.endsWith('/')) continue;
+    String rel;
     if (flattened) {
-      if (rootMeta.contains(n.toLowerCase())) continue;
-    } else if (!n.toLowerCase().startsWith(prefixLow)) {
-      continue;
+      // 展平包：内容与清单同级。清单带目录前缀时先剥掉前缀，
+      // 否则会把 MyPack/mods/xx.jar 原样铺进实例根目录。
+      rel = n;
+      if (packPrefix.isNotEmpty) {
+        if (!n.toLowerCase().startsWith(packPrefix.toLowerCase())) continue;
+        rel = n.substring(packPrefix.length);
+      }
+      if (rel.isEmpty || rootMeta.contains(rel.toLowerCase())) continue;
+    } else {
+      if (!n.toLowerCase().startsWith(prefixLow)) continue;
+      rel = n.substring(prefix.length);
+      if (rel.isEmpty) continue;
     }
-    final rel = flattened ? n : n.substring(prefix.length);
-    if (rel.isEmpty) continue;
     final out = safeModpackTarget(mcDir, rel);
     if (out == null) throw Exception('整合包 overrides 含非法路径：$rel');
     // mods 下已存在的 jar（通常是上一轮汉化产物）不被 overrides 覆盖。
@@ -1535,6 +1695,349 @@ Future<(int, String)> _installCurseforgeBytes(
     copied++;
   }
   return (tasks.length - failedCount + copied + reused, name);
+}
+
+/// 安装 MCBBS 整合包（`mcbbs.packmeta`，或带 `addons` 的 `manifest.json`）。
+///
+/// `addons[]` 是远端文件清单：条目形如 `238222:4576555`（CurseForge
+/// projectID:fileID），需要联网解析直链，与 CurseForge 分支共用
+/// [_resolveCfLinks]；`forge` / `game` 这类声明加载器与版本的条目不下载。
+/// 包内内容（config、资源包等）在 overrides/ 或清单同级目录，直接复制。
+Future<(int, String)> _installMcbbsBytes(
+  List<int> bytes,
+  String mcDir, {
+  required String manifestEntry,
+  String packPrefix = '',
+  DownloadManager? manager,
+  void Function(NetProgress)? onProgress,
+  bool Function()? cancel,
+  void Function(int failed)? onFailures,
+  void Function(List<ModpackMissingFile> missing)? onMissing,
+  void Function(List<String> paths)? onOptionalMods,
+  CfLinkCache? linkCache,
+  bool includeOptionalMods = false,
+  bool requireVersion = true,
+  List<String> versionRoots = const [],
+  List<String> reuseModRoots = const [],
+  Future<void> Function()? gate,
+}) async {
+  final zip = ZipDecoder().decodeBytes(bytes);
+  final m = _packJsonFromEntry(zip, manifestEntry);
+  final manifest =
+      m['manifest'] is Map ? Map<String, dynamic>.from(m['manifest'] as Map) : m;
+  final name = '${manifest['name'] ?? m['name'] ?? 'modpack'}';
+  final mcVersion = packManifestMcVersion(m);
+  if (requireVersion &&
+      mcVersion.isNotEmpty &&
+      !_hasInstalledVersion(mcVersion, mcDir, versionRoots)) {
+    throw Exception('整合包需要 Minecraft $mcVersion，请先在游戏中心安装该版本');
+  }
+
+  final addons = m['addons'];
+  final pending = <(int, int)>[];
+  final parseMissing = <ModpackMissingFile>[];
+  final optionalMods = <String>[];
+  if (addons is List) {
+    for (final e in addons.whereType<Map>()) {
+      final id = e['id'];
+      // forge / game / fabric-loader 这些是版本与加载器声明，不是 Mod。
+      if (isMcbbsLoaderOrGameAddon(id)) continue;
+      final pair = parseMcbbsAddonId(id);
+      if (pair == null) {
+        parseMissing.add(ModpackMissingFile(
+          '$id',
+          '无法识别的 addons 条目（非 CurseForge 文件引用），需手动安装',
+        ));
+        continue;
+      }
+      if (e['required'] == false && !includeOptionalMods) {
+        optionalMods.add('${pair.$1}:${pair.$2}');
+        continue;
+      }
+      pending.add(pair);
+    }
+  }
+  final files = await _resolveCfLinks(
+    pending,
+    cancel: cancel,
+    linkCache: linkCache,
+    onProgress: onProgress,
+    parseMissing: parseMissing,
+  );
+
+  final sep = Platform.pathSeparator;
+  final modsDir = '$mcDir${sep}mods';
+  if (files.isNotEmpty && !Directory(modsDir).existsSync()) {
+    Directory(modsDir).createSync(recursive: true);
+  }
+  final tasks = <NetFile>[];
+  final localIndex = LocalModIndex.scan([mcDir, ...reuseModRoots]);
+  var reused = 0;
+  for (final f in files) {
+    final fileName = f.fileName.split(RegExp(r'[\\/]')).last;
+    final out = safeModpackTarget(modsDir, fileName);
+    if (out == null) {
+      parseMissing.add(ModpackMissingFile(fileName, '非法文件名'));
+      continue;
+    }
+    if (_reuseLocalMod(localIndex, out, 'mods/$fileName', size: f.size)) {
+      reused++;
+      continue;
+    }
+    tasks.add(
+      NetFile(
+        DlSources.forFile(f.url),
+        out,
+        checker: FileChecker(actualSize: f.size),
+      ),
+    );
+  }
+
+  var failedCount = 0;
+  var failedPaths = const <String>[];
+  if (tasks.isNotEmpty) {
+    final r = await _downloadPackTasks(
+      tasks,
+      name,
+      manager: manager,
+      onProgress: onProgress,
+      cancel: cancel,
+      gate: gate,
+    );
+    failedCount = r.$1;
+    failedPaths = r.$2;
+  }
+  if (failedCount > 0) onFailures?.call(failedCount);
+  final missing = <ModpackMissingFile>[
+    ...parseMissing,
+    for (final p in failedPaths)
+      ModpackMissingFile(
+        p.split(RegExp(r'[\\/]')).last,
+        '所有下载源均失败或校验不通过',
+      ),
+  ];
+  if (missing.isNotEmpty) onMissing?.call(missing);
+  if (optionalMods.isNotEmpty) onOptionalMods?.call(optionalMods);
+
+  final copied = _copyPackContent(
+    zip,
+    mcDir,
+    packPrefix,
+    skipEntries: {manifestEntry},
+  );
+  return (tasks.length - failedCount + reused + copied, name);
+}
+
+/// 安装 MultiMC/Prism（mmc-pack.json）与 HMCL（modpack.json）整合包。
+///
+/// 这两种清单只描述版本与加载器，没有远端文件列表，包内 mods/config 要么
+/// 在 overrides/、要么在 .minecraft/、要么直接铺在清单同级目录。整包复制
+/// 即可，不再要求包里额外带一份 CurseForge / Modrinth 清单。
+Future<(int, String)> _installContentOnlyBytes(
+  List<int> bytes,
+  String mcDir, {
+  required ModpackKind kind,
+  required String manifestEntry,
+  String packPrefix = '',
+  bool requireVersion = true,
+  List<String> versionRoots = const [],
+}) async {
+  final zip = ZipDecoder().decodeBytes(bytes);
+  final m = _packJsonFromEntry(zip, manifestEntry);
+  var name = '${m['name'] ?? ''}'.trim();
+  var mcVersion = '';
+  if (kind == ModpackKind.mmc) {
+    final comps = m['components'];
+    if (comps is List) {
+      for (final c in comps.whereType<Map>()) {
+        if ('${c['uid'] ?? ''}'.toLowerCase() == 'net.minecraft') {
+          mcVersion = '${c['version'] ?? ''}'.trim();
+        }
+      }
+    }
+  } else {
+    mcVersion =
+        '${m['minecraft'] ?? m['mcVersion'] ?? m['gameVersion'] ?? ''}'.trim();
+    if (mcVersion.isEmpty) {
+      final ver = m['version'];
+      final id = ver is Map ? '${ver['id'] ?? ''}' : '';
+      final match = RegExp(r'\d+\.\d+(?:\.\d+)?').firstMatch(id);
+      if (match != null) mcVersion = match.group(0)!;
+    }
+  }
+  if (name.isEmpty) {
+    // MultiMC 的实例名写在同级 instance.cfg 的 name= 里。
+    name = _instanceCfgName(zip, packPrefix) ?? 'modpack';
+  }
+  if (requireVersion &&
+      mcVersion.isNotEmpty &&
+      !_hasInstalledVersion(mcVersion, mcDir, versionRoots)) {
+    throw Exception('整合包需要 Minecraft $mcVersion，请先在游戏中心安装该版本');
+  }
+  final copied = _copyPackContent(
+    zip,
+    mcDir,
+    packPrefix,
+    skipEntries: {manifestEntry},
+  );
+  if (copied == 0) {
+    throw Exception('整合包内没有可安装的内容（mods / config / overrides 全空）');
+  }
+  return (copied, name);
+}
+
+/// 从 MultiMC 的 instance.cfg 里取实例名（`name=xxx` 一行）。
+String? _instanceCfgName(Archive zip, String packPrefix) {
+  final target = '${packPrefix}instance.cfg'.toLowerCase();
+  for (final f in zip.files) {
+    if (f.name.replaceAll(r'\', '/').toLowerCase() != target) continue;
+    try {
+      final text = utf8.decode(f.content, allowMalformed: true);
+      final match =
+          RegExp(r'^\s*name\s*=\s*(.+)$', multiLine: true).firstMatch(text);
+      final name = match?.group(1)?.trim() ?? '';
+      if (name.isNotEmpty) return name;
+    } catch (_) {}
+  }
+  return null;
+}
+
+/// 把包内游戏内容复制进 [mcDir]。
+///
+/// 来源按 `overrides/` → `client-overrides/` → `.minecraft/` → 清单同级目录
+/// 的顺序取第一个非空的，剥掉前缀后落盘；都不匹配时按「平铺包」处理，只
+/// 认顶层已知内容目录（mods / config / kubejs…），避免把说明文档、截图之类的
+/// 杂物也铺进游戏根。`versions/` `libraries/` `assets/` 由游戏本体准备流程
+/// 负责，这里跳过，避免把上 GB 的文件再写一遍。
+int _copyPackContent(
+  Archive zip,
+  String mcDir,
+  String packPrefix, {
+  Set<String> skipEntries = const {},
+}) {
+  final p = packPrefix.toLowerCase();
+  final candidates = <String>[
+    '${p}overrides/',
+    '${p}client-overrides/',
+    '$p.minecraft/',
+    p,
+  ];
+  var chosen = '';
+  for (final c in candidates) {
+    if (c.isEmpty) continue;
+    final has = zip.files.any((f) {
+      final n = f.name.replaceAll(r'\', '/').toLowerCase();
+      return !n.endsWith('/') &&
+          n.startsWith(c) &&
+          n.length > c.length &&
+          !skipEntries.any((s) => s.toLowerCase() == n);
+    });
+    if (has) {
+      chosen = c;
+      break;
+    }
+  }
+  // 平铺包：内容直接放在清单同级，没有任何 overrides/.minecraft 外壳。
+  final loose = chosen.isEmpty;
+  const contentDirs = {
+    'mods',
+    'config',
+    'defaultconfigs',
+    'kubejs',
+    'resourcepacks',
+    'shaderpacks',
+    'saves',
+    'customnpcs',
+    'tacz',
+    'local',
+    'scripts',
+    'openloader',
+    'patchouli',
+    'structures',
+    'datapacks',
+  };
+  const skipDirs = {'versions', 'libraries', 'assets'};
+  final skipLow = skipEntries.map((s) => s.toLowerCase()).toSet();
+  var copied = 0;
+  for (final f in zip.files) {
+    final n = f.name.replaceAll(r'\', '/');
+    if (n.endsWith('/')) continue;
+    final low = n.toLowerCase();
+    if (skipLow.contains(low)) continue;
+    String rel;
+    if (loose) {
+      if (p.isNotEmpty) {
+        if (!low.startsWith(p)) continue;
+        rel = n.substring(p.length);
+      } else {
+        rel = n;
+      }
+      if (rel.isEmpty || !contentDirs.contains(rel.toLowerCase().split('/').first)) {
+        continue;
+      }
+    } else {
+      if (!low.startsWith(chosen)) continue;
+      rel = n.substring(chosen.length);
+    }
+    if (rel.isEmpty) continue;
+    if (skipDirs.contains(rel.toLowerCase().split('/').first)) continue;
+    final out = safeModpackTarget(mcDir, rel);
+    if (out == null) throw Exception('整合包内容含非法路径：$rel');
+    // mods 下已存在的 jar（通常是上一轮汉化产物）不覆盖，避免重装抹掉汉化。
+    if (rel.toLowerCase().startsWith('mods/') && File(out).existsSync()) {
+      continue;
+    }
+    final parent = Directory(File(out).parent.path);
+    if (!parent.existsSync()) parent.createSync(recursive: true);
+    File(out).writeAsBytesSync(f.content);
+    copied++;
+  }
+  return copied;
+}
+
+/// 统一下载整合包文件清单，返回 (失败数, 失败路径)。取消时抛 [NetCancelled]。
+Future<(int, List<String>)> _downloadPackTasks(
+  List<NetFile> tasks,
+  String name, {
+  DownloadManager? manager,
+  void Function(NetProgress)? onProgress,
+  bool Function()? cancel,
+  Future<void> Function()? gate,
+}) async {
+  final int failedCount;
+  final List<String> failedPaths;
+  final bool wasCancelled;
+  if (manager != null) {
+    final session = await manager.runNetTask(
+      '下载整合包文件（$name）',
+      tasks,
+      concurrency: _kPackDownloadConcurrency,
+      onProgress: onProgress,
+      cancel: cancel,
+      gate: gate,
+    );
+    wasCancelled = session.cancelled;
+    final failed = session.items
+        .where((e) => e.status == DownloadItemStatus.failed)
+        .toList();
+    failedCount = failed.length;
+    failedPaths = failed.map((e) => e.path ?? e.id).toList();
+  } else {
+    final task = NetTask(tasks);
+    await task.run(
+      concurrency: _kPackDownloadConcurrency,
+      onProgress: onProgress,
+      cancel: cancel,
+      gate: (j) async {
+        if (gate != null) await gate();
+      },
+    );
+    wasCancelled = task.isCancelled;
+    failedCount = task.failed;
+    failedPaths = task.failedFiles;
+  }
+  if (wasCancelled) throw const NetCancelled();
+  return (failedCount, failedPaths);
 }
 
 String _mrType(CenterKind k) => switch (k) {

@@ -29,8 +29,10 @@ import 'modpack.dart'
         ModpackInfo,
         ModpackKind,
         decodeZipTolerant,
+        isMcbbsLoaderOrGameAddon,
         mrpackEnvClient,
-        parseFullPackVersionText;
+        parseFullPackVersionText,
+        parseMcbbsAddonId;
 
 /// 一条必要依赖（游戏运行环境）。
 class MissingDependency {
@@ -778,8 +780,47 @@ ModpackResourceReport analyzeModpackResources({
         optionalMods.add(res);
       }
     }
+  } else if (info.kind == ModpackKind.mcbbs) {
+    // MCBBS 的远端 Mod 在 addons[] 里：id 形如 "238222:4576555"，同样是
+    // CurseForge 文件引用，安装时按 projectID/fileID 解析直链。旧实现只认
+    // mrpack / CurseForge，MCBBS 包在汉化页永远显示 0 个待补 Mod。
+    final addons = index == null ? null : index['addons'];
+    if (addons is List) {
+      for (final e in addons.whereType<Map>()) {
+        final id = e['id'];
+        // game / forge / fabric-loader 是版本与加载器声明，不是 Mod。
+        if (isMcbbsLoaderOrGameAddon(id)) continue;
+        final pair = parseMcbbsAddonId(id);
+        if (pair == null) continue;
+        final pid = pair.$1;
+        final fid = pair.$2;
+        final known = cfFileNames['$pid:$fid']?.trim() ?? '';
+        if (known.isNotEmpty && alreadyLocal('mods/$known')) continue;
+        final slug = info.cfFileSlugs[fid];
+        if (slug != null &&
+            (local.find('mods/$slug.jar', slug: slug) != null ||
+                _localHasSlug(allJarNames, slug))) {
+          continue;
+        }
+        final required = e['required'] != false;
+        final res = MissingModResource(
+          key: 'cf:$pid:$fid',
+          label: 'CurseForge #$pid / $fid',
+          urls: const [],
+          needsResolve: true,
+          projectId: pid,
+          fileId: fid,
+          relativePath: 'mods/$pid-$fid.jar',
+          isRequired: required,
+        );
+        if (required) {
+          mods.add(res);
+        } else {
+          optionalMods.add(res);
+        }
+      }
+    }
   }
-
   return ModpackResourceReport(
     dependencies: deps,
     mods: mods,

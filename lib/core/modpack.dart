@@ -118,12 +118,14 @@ PackManifestHit? resolvePackManifest(Iterable<String> entryNames) {
   for (final raw in entryNames) {
     final norm = raw.replaceAll(r'\', '/');
     if (norm.isEmpty || norm.endsWith('/')) continue;
-    final seg = norm.toLowerCase().split('/');
-    if (seg.isEmpty || seg.last.isEmpty) continue;
+    final seg = norm.split('/');
+    final low = seg.map((s) => s.toLowerCase()).toList();
+    if (low.isEmpty || low.last.isEmpty) continue;
     if (seg.length == 1) {
-      root.putIfAbsent(seg.last, () => raw);
-    } else if (seg.length == 2 && !_kPackContentDirs.contains(seg.first)) {
-      nested.putIfAbsent(seg.last, () => (raw: raw, prefix: '${seg.first}/'));
+      root.putIfAbsent(low.last, () => raw);
+    } else if (seg.length == 2 && !_kPackContentDirs.contains(low.first)) {
+      // 前缀保留原大小写：解压/复制时按它剥路径。
+      nested.putIfAbsent(low.last, () => (raw: raw, prefix: '${seg.first}/'));
     }
   }
   for (final e in kPackManifests) {
