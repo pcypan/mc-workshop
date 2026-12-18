@@ -337,10 +337,52 @@ extension _LauncherUi on LauncherTabState {
     );
   }
 
+  /// 版本管理条目在「悬停 / 按下」时的背景色：由 [on]（选中）与
+  /// [hovered]/[pressed] 决定。按下比悬停更深一档，点击的反馈才有层次。
+  ///
+  /// 选中项不再用偏灰的 grassSoft——它叠在 card2 上几乎看不出差别；
+  /// 改成把强调色按透明度叠在列表底色上，浅深主题都成立。
+  static Color _libraryTileBg(
+    McColors c, {
+    required bool on,
+    required bool hovered,
+    required bool pressed,
+  }) {
+    if (on) {
+      // 选中态：按住时再压深一点，松开回到基础选中色。
+      final a = pressed ? 0.42 : (hovered ? 0.36 : 0.30);
+      return Color.alphaBlend(c.grassDeep.withValues(alpha: a), c.card2);
+    }
+    if (pressed) {
+      return Color.alphaBlend(c.grassDeep.withValues(alpha: 0.26), c.card2);
+    }
+    if (hovered) {
+      return Color.alphaBlend(c.grassDeep.withValues(alpha: 0.14), c.card2);
+    }
+    return Colors.transparent;
+  }
+
   Widget _gameLibraryTile(
     McColors c,
     GameScanEntry e,
     bool on, {
+    bool dup = false,
+  }) {
+    return _LibraryTileShell(
+      c: c,
+      selected: on,
+      onTap: () => _selectGame(e),
+      onSecondaryTapDown: (d) => _showVersionMenu(e, d.globalPosition),
+      builder: (bg) => _gameLibraryTileBody(c, e, on, bg, dup: dup),
+    );
+  }
+
+  /// 选中条目内部的展示（背景/边框由 [_LibraryTileShell] 负责）。
+  Widget _gameLibraryTileBody(
+    McColors c,
+    GameScanEntry e,
+    bool on,
+    Color bg, {
     bool dup = false,
   }) {
     final title = versionFolderName(e);
@@ -350,109 +392,102 @@ extension _LauncherUi on LauncherTabState {
     final deadLabel = health == EntryHealth.missing
         ? '目录已不存在'
         : (health == EntryHealth.orphan ? '版本文件缺失' : '');
-    return InkWell(
-      hoverColor: c.grassSoft.withValues(alpha: 0.5),
-      // 死记录仍可点：点进去走 _selectGame 的「移除/重新定位」兜底，不静默进启动流程。
-      onTap: () => _selectGame(e),
-      onSecondaryTapDown: (d) => _showVersionMenu(e, d.globalPosition),
-      child: Opacity(
-        opacity: dead ? 0.45 : 1.0,
-        child: Container(
-          margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-          padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
-          decoration: BoxDecoration(
-            color: on ? c.grassSoft : Colors.transparent,
-            // 四边同色，避免异色边框 + borderRadius 触发 Flutter 断言；
-            // 选中靠左边框加宽 + 背景色表达。
-            border: on
-                ? Border(
-                    left: BorderSide(color: c.grassDeep, width: 3),
-                    top: BorderSide(color: c.grassDeep, width: 1),
-                    right: BorderSide(color: c.grassDeep, width: 1),
-                    bottom: BorderSide(color: c.grassDeep, width: 1),
-                  )
-                : Border.all(color: Colors.transparent),
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    final body = Container(
+      margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      padding: const EdgeInsets.fromLTRB(10, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: bg,
+        // 四边同色——Border + borderRadius 要求边框颜色一致（否则 Flutter
+        // 在 paint 时断言失败）；强调整体交给左侧 3.5px 竖条 + 背景色。
+        border: on
+            ? Border.all(color: c.grassDeep.withValues(alpha: 0.55), width: 1)
+            : Border.all(color: Colors.transparent),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      // 左侧强调竖条：单独画，避免异色边框 + borderRadius 断言。
+      foregroundDecoration: on
+          ? BoxDecoration(
+              border: Border(left: BorderSide(color: c.grassDeep, width: 3.5)),
+              borderRadius: BorderRadius.circular(6),
+            )
+          : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Icon(
-                    e.hidden
-                        ? Icons.visibility_off_outlined
-                        : (e.isStar
-                              ? Icons.star_rounded
-                              : (e.launchable
-                                    ? Icons.sports_esports_outlined
-                                    : Icons.build_outlined)),
-                    size: 14,
-                    color: e.hidden
-                        ? c.muted
-                        : (on
-                              ? c.grass
-                              : (e.isStar
-                                    ? c.gold
-                                    : (e.launchable ? c.muted : c.red))),
-                  ),
-                  const SizedBox(width: 7),
-                  Expanded(
-                    child: Text.rich(
-                      TextSpan(
-                        text: title,
-                        children: [
-                          if (rootTag.isNotEmpty)
-                            TextSpan(
-                              text: ' · $rootTag',
-                              style: TextStyle(fontSize: 10, color: c.muted),
-                            ),
-                        ],
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: on ? c.text : c.text2,
-                        fontWeight: on ? FontWeight.w600 : FontWeight.w400,
-                      ),
-                    ),
-                  ),
-                ],
+              Icon(
+                e.hidden
+                    ? Icons.visibility_off_outlined
+                    : (e.isStar
+                          ? Icons.star_rounded
+                          : (e.launchable
+                                ? Icons.sports_esports_outlined
+                                : Icons.build_outlined)),
+                size: 14,
+                color: e.hidden
+                    ? c.muted
+                    : (on
+                          ? c.grass
+                          : (e.isStar
+                                ? c.gold
+                                : (e.launchable ? c.muted : c.red))),
               ),
-              const SizedBox(height: 5),
-              Wrap(
-                spacing: 5,
-                runSpacing: 3,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  // 整合包标题已是包名，不再重复显示 packLabel；下面的
-                  // loader / MC 版本标签说明这一行实际用哪个内部版本启动。
-                  if (e.loader.isNotEmpty && e.loader != 'vanilla')
-                    _miniTag(c, zhLoader(e.loader), c.gold),
-                  if (e.mcVersion.isNotEmpty)
-                    _miniTag(c, '${e.mcVersion} 版', c.diamond),
-                  if (!e.launchable) _miniTag(c, '待补全', c.red),
-                  if (e.isolated) _miniTag(c, '隔离', c.grass),
-                  // 体检死标记：整行标灰之外，尾部再明确写出原因。
-                  if (dead) _miniTag(c, deadLabel, c.red),
-                  if (e.modsCount > 0)
-                    Text(
-                      // 非隔离就是读根上的 mods，整套游戏共用；标出来才不会
-                      // 误以为是「这个版本自己的」——PCL 的版本隔离正是这层含义。
-                      // 自包含整合包根共享包根 mods 时同样成立。
-                      !e.isolated
-                          ? '共享 ${e.modsCount} 个模组'
-                          : '${e.modsCount} 个模组',
-                      style: TextStyle(fontSize: 9.5, color: c.muted),
-                    ),
-                ],
+              const SizedBox(width: 7),
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    text: title,
+                    children: [
+                      if (rootTag.isNotEmpty)
+                        TextSpan(
+                          text: ' · $rootTag',
+                          style: TextStyle(fontSize: 10, color: c.muted),
+                        ),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: on ? c.text : c.text2,
+                    fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                  ),
+                ),
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 5,
+            runSpacing: 3,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              // 整合包标题已是包名，不再重复显示 packLabel；下面的
+              // loader / MC 版本标签说明这一行实际用哪个内部版本启动。
+              if (e.loader.isNotEmpty && e.loader != 'vanilla')
+                _miniTag(c, zhLoader(e.loader), c.gold),
+              if (e.mcVersion.isNotEmpty)
+                _miniTag(c, '${e.mcVersion} 版', c.diamond),
+              if (!e.launchable) _miniTag(c, '待补全', c.red),
+              if (e.isolated) _miniTag(c, '隔离', c.grass),
+              // 体检死标记：整行标灰之外，尾部再明确写出原因。
+              if (dead) _miniTag(c, deadLabel, c.red),
+              if (e.modsCount > 0)
+                Text(
+                  // 非隔离就是读根上的 mods，整套游戏共用；标出来才不会
+                  // 误以为是「这个版本自己的」——PCL 的版本隔离正是这层含义。
+                  // 自包含整合包根共享包根 mods 时同样成立。
+                  !e.isolated ? '共享 ${e.modsCount} 个模组' : '${e.modsCount} 个模组',
+                  style: TextStyle(fontSize: 9.5, color: c.muted),
+                ),
+            ],
+          ),
+        ],
       ),
     );
+    // 整条放进外壳的透明度与点击层里：死记录半透明但仍可点（走移除/重定位兜底）。
+    return Opacity(opacity: dead ? 0.45 : 1.0, child: body);
   }
 
   /// 整合包分组标题：同包的多行实例收在它下面，说明这些行来自同一个包，
@@ -1336,6 +1371,62 @@ extension _LauncherUi on LauncherTabState {
           if (mounted) setState(() => _prepMsg = '');
         }
       },
+    );
+  }
+}
+
+/// 版本管理条目的点击外壳：管悬停/按下/选中的背景色，并把背景色传给
+/// body 去铺在装饰上（所以 body 不自己画背景）。
+class _LibraryTileShell extends StatefulWidget {
+  const _LibraryTileShell({
+    required this.c,
+    required this.selected,
+    required this.onTap,
+    required this.onSecondaryTapDown,
+    required this.builder,
+  });
+
+  final McColors c;
+  final bool selected;
+  final VoidCallback onTap;
+  final GestureTapDownCallback onSecondaryTapDown;
+  final Widget Function(Color bg) builder;
+
+  @override
+  State<_LibraryTileShell> createState() => _LibraryTileShellState();
+}
+
+class _LibraryTileShellState extends State<_LibraryTileShell> {
+  bool _hover = false;
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.c;
+    final bg = _LauncherUi._libraryTileBg(
+      c,
+      on: widget.selected,
+      hovered: _hover,
+      pressed: _down,
+    );
+    final child = widget.builder(bg);
+    // 左键自己处理（支持按下态），右键透传（右键菜单）。
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() {
+        _hover = false;
+        _down = false;
+      }),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        onTap: widget.onTap,
+        onSecondaryTapDown: widget.onSecondaryTapDown,
+        child: child,
+      ),
     );
   }
 }

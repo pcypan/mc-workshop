@@ -23,6 +23,11 @@
 
 - 老整合包 / PCL 生成的扁平 json 常把同一坐标拆成「主 jar」与「只有 `downloads.classifiers.natives-*`」两条。新增 `needsNativeExtraction`（无 `natives` 字段但有 `natives-*` classifier 也算原生库）与 `nativeClassifier` 兜底（按 `natives-<os>` / `natives-<os>-<bits>` 取），避免 natives 目录缺 dll / so 导致 `UnsatisfiedLinkError`。
 
+### 改进：版本管理侧栏实例条目的点击 / 选中强调
+
+- 点选 / 悬停 / 按下都有明确反馈：未选中项悬停时背景铺一层浅深绿（`grassDeep` 14% 叠在 `card2`），按住时加深到 26%；当前选中项改成 30% 的深绿底（按住 42%）、左侧 3.5px `grassDeep` 竖条加粗到整条高度、标题加粗并提亮到主文字色——一眼能看出当前点的是哪一条。
+- 选中态不再用旧的 `grassSoft`（它在深色主题下和列表底色几乎一样，看不出选中）。背景改由新加的 `_LibraryTileShell` 统一管理悬停/按下/选中三态，避免 `InkWell.hoverColor` 盖住自绘底色。
+
 ## v1.10.4（2026-12-18）
 
 **主题：整合包「装完就认得、装完就显示」——汉化后安装不再重复下载、安装完成即登记、游戏目录不再被指到单个实例、重装后列表数字刷新。**

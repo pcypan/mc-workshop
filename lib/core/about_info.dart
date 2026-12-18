@@ -92,7 +92,9 @@ const List<ChangeEntry> kChangelog = [
         'org/lwjgl/opengl/OpenGLException）；现按「先平台规则过滤、再按变体键'
         '去重保留子版本」解析，兼顾 1.12.2 规则互斥与子版本覆盖。'
         '② 老整合包扁平 json 里只有 classifiers、没有 natives 字段的原生库条目，'
-        '现在也认作原生库并解压，避免 natives 目录缺 dll/so 报 UnsatisfiedLinkError。',
+        '现在也认作原生库并解压，避免 natives 目录缺 dll/so 报 UnsatisfiedLinkError。'
+        '③ 版本管理侧栏条目点击/悬停/按下有更明显的深绿背景反馈，当前选中项'
+        '带左侧深绿竖条、标题加粗提亮。',
   ),
   ChangeEntry(
     version: '1.10.4',

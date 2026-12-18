@@ -2,8 +2,8 @@
   "version": "1.10.5",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.5：修复 1.12.2 Forge 等继承版本 json 的实例启动 6 秒即崩、却提示「模组与游戏/加载器版本不匹配」——真实原因是 LWJGL 被父子合并丢掉。1）1.12.2 原版 json 里 lwjgl 2.9.4（非 osx）与 2.9.2（仅 osx）group:artifact 相同，旧合并逻辑按不含版本的键去重，2.9.2 覆盖 2.9.4，Windows 上整个 lwjgl 被滤出 classpath（NoClassDefFoundError: org/lwjgl/opengl/OpenGLException）；现按「先平台规则过滤、再按变体键去重保留子版本」解析，兼顾 1.12.2 规则互斥与子版本覆盖。2）老整合包扁平 json 里只有 classifiers、没有 natives 字段的原生库条目，现在也认作原生库并解压，避免 natives 目录缺 dll/so 报 UnsatisfiedLinkError。",
-  "sha256": "a0b7f942f9aad15a2ad29eb399bdc905e8a63bc2578999c28ef2b94f64dbc401",
+  "notes": "v1.10.5：修复 1.12.2 Forge 等继承版本 json 的实例启动 6 秒即崩、却提示「模组与游戏/加载器版本不匹配」——真实原因是 LWJGL 被父子合并丢掉。1）1.12.2 原版 json 里 lwjgl 2.9.4（非 osx）与 2.9.2（仅 osx）group:artifact 相同，旧合并逻辑按不含版本的键去重，2.9.2 覆盖 2.9.4，Windows 上整个 lwjgl 被滤出 classpath（NoClassDefFoundError: org/lwjgl/opengl/OpenGLException）；现按「先平台规则过滤、再按变体键去重保留子版本」解析，兼顾 1.12.2 规则互斥与子版本覆盖。2）老整合包扁平 json 里只有 classifiers、没有 natives 字段的原生库条目，现在也认作原生库并解压，避免 natives 目录缺 dll/so 报 UnsatisfiedLinkError。3）版本管理侧栏条目点击/悬停/按下时背景明显变深（深绿叠层，按下比悬停更深一档），当前选中项带左侧深绿竖条、标题加粗提亮。",
+  "sha256": "a14fe50816cbba3c54d2674d67170a1cf5613ac3256a187f749550738e1c138d",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.5/MCWorkshop_Setup_v1.10.5.exe",
   "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.5/MCWorkshop_Setup_v1.10.5.exe"
 }
