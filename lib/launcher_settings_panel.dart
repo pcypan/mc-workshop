@@ -260,7 +260,8 @@ class _ComponentManagerDialogState extends State<ComponentManagerDialog> {
                     denied
                         ? '将删除 ${e.name} 的屏蔽规则，父版本中的库会重新生效。'
                         : '将从当前版本 json 中移除 ${e.name}。若该库来自父版本，'
-                              '会写入屏蔽规则而不改动父版本。操作前自动备份。',
+                              '会写入屏蔽规则而不改动父版本（屏蔽对同坐标的所有版本生效，'
+                              '包括平台规则互斥的版本）。操作前自动备份。',
                     style: const TextStyle(fontSize: 12, height: 1.5),
                   ),
                   actions: [

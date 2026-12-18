@@ -23,6 +23,11 @@
 
 - 老整合包 / PCL 生成的扁平 json 常把同一坐标拆成「主 jar」与「只有 `downloads.classifiers.natives-*`」两条。新增 `needsNativeExtraction`（无 `natives` 字段但有 `natives-*` classifier 也算原生库）与 `nativeClassifier` 兜底（按 `natives-<os>` / `natives-<os>-<bits>` 取），避免 natives 目录缺 dll / so 导致 `UnsatisfiedLinkError`。
 
+### 修复：版本组件管理面板与新的库解析口径对齐
+
+- 「版本组件」列表不再按不含版本的变体键把同 artifact 的多版本压成一条：改为按 `identityKey` 收集后，同变体分组展示一条，优先当前平台可用的实体项（1.12.2 的 lwjgl 展示 2.9.4 而不是被排在后面的仅 osx 的 2.9.2）。
+- 移除组件时只删除 Windows 上无条件生效的实体项，不再连带删掉「仅其他平台」的规则条目；添加/覆盖组件时也不再误删同变体的其他版本，只替换同坐标项与同变体的 deny 屏蔽项。
+
 ### 改进：版本管理侧栏实例条目的点击 / 选中强调
 
 - 点选 / 悬停 / 按下都有明确反馈：未选中项悬停时背景铺一层浅深绿（`grassDeep` 14% 叠在 `card2`），按住时加深到 26%；当前选中项改成 30% 的深绿底（按住 42%）、左侧 3.5px `grassDeep` 竖条加粗到整条高度、标题加粗并提亮到主文字色——一眼能看出当前点的是哪一条。

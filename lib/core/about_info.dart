@@ -94,7 +94,10 @@ const List<ChangeEntry> kChangelog = [
         '② 老整合包扁平 json 里只有 classifiers、没有 natives 字段的原生库条目，'
         '现在也认作原生库并解压，避免 natives 目录缺 dll/so 报 UnsatisfiedLinkError。'
         '③ 版本管理侧栏条目点击/悬停/按下有更明显的深绿背景反馈，当前选中项'
-        '带左侧深绿竖条、标题加粗提亮。',
+        '带左侧深绿竖条、标题加粗提亮。'
+        '④ 版本组件管理面板同步新口径：1.12.2 的 lwjgl 显示 Windows 实际生效的'
+        ' 2.9.4（不再误标「仅其他平台」），移除/添加组件不再连带删掉同变体其他'
+        '版本或仅其他平台的规则条目。',
   ),
   ChangeEntry(
     version: '1.10.4',

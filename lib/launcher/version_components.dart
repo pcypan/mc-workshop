@@ -15,7 +15,7 @@ import 'dart:io';
 
 import '../core/safe_fs.dart';
 
-import 'version_meta.dart' show Library, OsContext;
+import 'version_meta.dart' show Library, OsContext, rulesAllow;
 
 /// 组件在合并视图中的状态。
 enum ComponentStatus {
@@ -171,7 +171,12 @@ List<ComponentEntry> listComponents(
       ? readVersionJson(resolved)
       : null;
 
-  final slots = <String, _Slot>{};
+  // 与启动侧 VersionMeta 的合并口径保持一致：
+  // 1) 按 identityKey（变体键 + 版本）收集，父子不同版本的同一变体都保留；
+  // 2) 「移除继承库」写入的无条件 deny 只表示屏蔽，不应顶掉同变体的实体库；
+  // 3) 同变体（key）归为一组展示一条：优先当前平台可用的实体项（与启动侧
+  //    规则过滤后的实际生效条目一致），否则最后一条（可能是 deny / 其他平台）。
+  final byIdentity = <String, _Slot>{};
   void collect(Map<String, dynamic> doc, bool inherited) {
     final libs = doc['libraries'];
     if (libs is! List) return;
@@ -180,24 +185,48 @@ List<ComponentEntry> listComponents(
       final raw = Map<String, dynamic>.from(l);
       final lib = Library.fromJson(raw);
       if (lib.key.isEmpty) continue;
-      // 父在前、子同键覆盖，与 VersionMeta.mergeWithParent 一致。
-      slots[lib.key] = _Slot(lib: lib, inherited: inherited, raw: raw);
+      byIdentity[lib.identityKey] =
+          _Slot(lib: lib, inherited: inherited, raw: raw);
     }
   }
 
   if (parent != null) collect(parent, true);
   collect(self, false);
 
+  // 按变体键归组，组内保持收集顺序（父在前、子在后）。
+  final groups = <String, List<_Slot>>{};
+  for (final s in byIdentity.values) {
+    groups.putIfAbsent(s.lib.key, () => []).add(s);
+  }
+
+  // 先排组（组内第一条的名称 + 版本），再按组展开；同组内按收集顺序。
+  final sortedKeys = groups.keys.toList()
+    ..sort((a, b) {
+      final ga = groups[a]!.first.lib;
+      final gb = groups[b]!.first.lib;
+      final byName = ga.name.toLowerCase().compareTo(gb.name.toLowerCase());
+      if (byName != 0) return byName;
+      return ga.version.compareTo(gb.version);
+    });
+
   final out = <ComponentEntry>[];
-  for (final e in slots.entries) {
-    final s = e.value;
+  for (final key in sortedKeys) {
+    final candidates = groups[key]!;
+    final entities = candidates.where((s) => !_isHardDeny(s.raw)).toList();
+    // 同组里选当前平台可用的那条展示（与启动侧过滤后的实际生效条目一致）；
+    // 都不可用时退回最后一条（标为 otherPlatform）。
+    final winOk =
+        entities.where((s) => s.lib.allows(OsContext.windows, const {})).toList();
+    final s = winOk.isNotEmpty
+        ? winOk.last
+        : (entities.isNotEmpty ? entities.last : candidates.last);
     final status = _isHardDeny(s.raw)
         ? ComponentStatus.denied
         : (s.lib.allows(OsContext.windows, const {})
             ? ComponentStatus.enabled
             : ComponentStatus.otherPlatform);
     out.add(ComponentEntry(
-      key: e.key,
+      key: key,
       name: s.lib.name,
       version: s.lib.version,
       classifier: s.lib.classifier,
@@ -207,10 +236,6 @@ List<ComponentEntry> listComponents(
       raw: s.raw,
     ));
   }
-  out.sort((a, b) {
-    final byName = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-    return byName != 0 ? byName : a.version.compareTo(b.version);
-  });
   return out;
 }
 
@@ -235,12 +260,14 @@ ComponentEditResult addLibraryComponent(
     final doc = readVersionJson(jsonPath);
     final libs = (doc['libraries'] as List?) ?? <dynamic>[];
     final newLib = Map<String, dynamic>.from(lib);
-    final key = Library.fromJson(newLib).key;
+    final newObj = Library.fromJson(newLib);
+    final key = newObj.key;
     if (key.isEmpty) {
       return ComponentEditResult.failure(
         '组件坐标格式错误，应为 group:artifact:version',
       );
     }
+    final idKey = newObj.identityKey;
 
     final updated = <dynamic>[];
     var replaced = false;
@@ -250,12 +277,15 @@ ComponentEditResult addLibraryComponent(
         continue;
       }
       final m = Map<String, dynamic>.from(item);
-      if (Library.fromJson(m).key == key) {
+      final cur = Library.fromJson(m);
+      // 只替换同一坐标（identityKey）的旧项，以及同变体的 deny 屏蔽项，
+      // 使被屏蔽的组件重新生效；同变体其他版本的实体库要保留
+      // （例如 1.12.2 的 lwjgl 2.9.4 与仅 osx 的 2.9.2），否则会误删。
+      if (cur.identityKey == idKey || (cur.key == key && _isHardDeny(m))) {
         if (!replaced) {
           updated.add(newLib);
           replaced = true;
         }
-        // 同 key 的旧项（含 deny 项 / 重复项）一律丢弃。
         continue;
       }
       updated.add(m);
@@ -311,7 +341,8 @@ ComponentEditResult removeLibraryComponent(
         continue;
       }
       final m = Map<String, dynamic>.from(item);
-      if (Library.fromJson(m).key != key) {
+      final cur = Library.fromJson(m);
+      if (cur.key != key) {
         updated.add(m);
         continue;
       }
@@ -325,8 +356,9 @@ ComponentEditResult removeLibraryComponent(
         }
         continue;
       }
-      // 移除：删实体项；已有的 deny 项保留，避免重复。
-      if (!deny) {
+      // 移除：删无条件生效的实体项；带平台规则的条目（仅在别的平台生效）
+      // 不算被移除，否则会把规则互斥的同变体条目连带删掉。
+      if (!deny && rulesAllow(cur.rules)) {
         removed = true;
       } else {
         updated.add(m);

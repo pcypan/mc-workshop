@@ -228,6 +228,65 @@ void main() {
     expect(resolveParentJsonPath(_childJson), isNull);
   });
 
+  test('规则互斥的同变体多版本（1.12.2 lwjgl）：组件列表保留 Windows 可用版本', () {
+    // 1.12.2 原版 json 的典型写法：2.9.4 仅非 osx，2.9.2 仅 osx（后出现）。
+    // 组件列表不能按「同变体后出现者胜」把 2.9.4 挤成 otherPlatform。
+    write(_childJson, {
+      'id': 'child',
+      'libraries': [
+        lib('org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209', rules: [
+          {'action': 'allow'},
+          {'action': 'disallow', 'os': {'name': 'osx'}},
+        ]),
+        lib('org.lwjgl.lwjgl:lwjgl:2.9.2-nightly-20140822', rules: [
+          {'action': 'allow', 'os': {'name': 'osx'}},
+        ]),
+      ],
+    });
+    final entries = listComponents(_childJson)
+        .where((e) => e.name.startsWith('org.lwjgl.lwjgl:lwjgl:'))
+        .toList();
+    final e = entries.single;
+    // 同一变体只展示一条；展示的是 Windows 实际生效的 2.9.4，
+    // 而不是被排在后面的仅 osx 的 2.9.2。
+    expect(e.version, '2.9.4-nightly-20150209');
+    expect(e.status, ComponentStatus.enabled);
+  });
+
+  test('同变体父子不同版本：移除只删实体项，不误删其他平台的规则条目', () {
+    write(_childJson, {
+      'id': 'child',
+      'libraries': [
+        lib('org.lwjgl.lwjgl:lwjgl:2.9.4', rules: [
+          {'action': 'allow'},
+          {'action': 'disallow', 'os': {'name': 'osx'}},
+        ]),
+        lib('org.lwjgl.lwjgl:lwjgl:2.9.2', rules: [
+          {'action': 'allow', 'os': {'name': 'osx'}},
+        ]),
+      ],
+    });
+    // 列表展示 Windows 可用的那条（2.9.4），不因仅 osx 的 2.9.2 排在后面而误报
+    final e = listComponents(_childJson)
+        .firstWhere((e) => e.name.startsWith('org.lwjgl.lwjgl:lwjgl:'));
+    expect(e.version, '2.9.4');
+    expect(e.status, ComponentStatus.enabled);
+
+    final r = removeLibraryComponent(_childJson, 'org.lwjgl.lwjgl:lwjgl:');
+    expect(r.ok, isTrue);
+    // 2.9.4 被删；仅 osx 的 2.9.2 规则条目不能被连带删掉
+    expect(
+      libs(_childJson).any((l) =>
+          l is Map && (l['name'] as String?) == 'org.lwjgl.lwjgl:lwjgl:2.9.4'),
+      isFalse,
+    );
+    expect(
+      libs(_childJson).any((l) =>
+          l is Map && (l['name'] as String?) == 'org.lwjgl.lwjgl:lwjgl:2.9.2'),
+      isTrue,
+    );
+  });
+
   test('其他平台的库标记为 otherPlatform，不误报为被屏蔽', () {
     write(_childJson, {
       'id': 'child',
