@@ -2,8 +2,8 @@
   "version": "1.10.4",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.3：整合包安装三处体验修复。1）安装中界面不再假死：共享原版根、游戏根等大目录复制（动辄数百 MB）此前在主线程同步执行，实测造成连续数分钟界面冻结（鼠标转圈、窗口无响应）；现搬进后台线程，汉化扫描遍历大量 jar 时也定时让出事件循环，进度条与取消键全程可点。2）禁用状态的 Mod 不再丢失：重打包时对 mods/ 目录下的 .disabled 文件予以保留（此前被当临时文件无差别剔除，用户手动禁用的 Mod 打完包就没了）。3）无效资源包引用自动清理：整合包作者写错、指向不存在文件的资源包条目在安装收尾时剔除（模组内置资源包与 vanilla/mod_resources 一律保留），不再让 options.txt 里悬空的引用污染界面。另修复 MCBBS addons 里 curseforge:/modrinth: 前缀条目因含 forge 被误判为加载器而整条跳过的解析缺陷，并让平铺包不再把启动器元数据（instance.cfg 等）铺进实例根。",
-  "sha256": "5b34b81b35c36bc6930c2b124907e66e74b7693ceb6dc945a2f4cbbe0af3e399",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.3/MCWorkshop_Setup_v1.10.3.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.3/MCWorkshop_Setup_v1.10.3.exe"
+  "notes": "v1.10.4：整合包「装完就认得、装完就显示」。1）汉化后安装不再重复下载：汉化阶段下好的原版与加载器依赖此前落在当前选中实例目录、与整合包最终安装位置不是一处，安装时判不中就整套重下（实测白下约 200MB assets + libraries）；现统一按最终安装位置存放，安装阶段直接复用已下好的依赖。2）安装完成版本管理里不显示：安装器刚写完版本 json 时句柄可能尚未释放，登记会扫空、静默失败；现做短暂重试消化写入竞态，仍失败时给出可操作提示。3）游戏目录被指到单个实例内部：在版本管理里点选自包含整合包时，写入的目录曾是包内实例目录（…/versions/<包名>），导致此后只扫到该包里的版本；现统一还原为真正的 .minecraft 根，旧配置首次启动自动纠正。4）重装或升级整合包后列表数字不刷新：重复登记时不再整条跳过，改为刷新已有条目的模组数、加载器等元数据（星标与隐藏标记保留）。",
+  "sha256": "a0b7f942f9aad15a2ad29eb399bdc905e8a63bc2578999c28ef2b94f64dbc401",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.4/MCWorkshop_Setup_v1.10.4.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.4/MCWorkshop_Setup_v1.10.4.exe"
 }
