@@ -372,7 +372,7 @@ String _baseName(String p) {
 
 /// 从合并后的库列表里取 BootstrapLauncher 版本，没有则返回 null。
 String? bootstrapLauncherVersion(VersionMeta meta) {
-  for (final lib in meta.libraries) {
+  for (final lib in meta.librariesFor(OsContext.windows, const {})) {
     final parts = lib.name.split(':');
     if (parts.length >= 3 &&
         parts[0].toLowerCase() == 'cpw.mods' &&
@@ -441,9 +441,10 @@ LaunchPlan buildLaunchPlan(
   }
 
   final natives = <NativeExtraction>[];
-  for (final lib in meta.libraries) {
-    if (!lib.allows(s.os, features)) continue;
-    if (lib.isNativeArchive) {
+  // 先平台规则过滤，再按变体键去重保留子版本（见 VersionMeta.librariesFor）：
+  // 既保住 1.12.2 规则互斥的 lwjgl 2.9.4，又让父子版本覆盖真正生效。
+  for (final lib in meta.librariesFor(s.os, features)) {
+    if (lib.needsNativeExtraction) {
       final cls = lib.nativeClassifier(s.os);
       if (cls == null) continue;
       final entry = lib.classifiers?[cls];
@@ -458,6 +459,9 @@ LaunchPlan buildLaunchPlan(
       final ex = lib.extractRules?['exclude'];
       if (ex is List) excludes.addAll(ex.map((e) => '$e'));
       natives.add(NativeExtraction(abs, nativesDir, excludes));
+      // 这里只检查压缩包是否存在：natives 目录尚未解压是正常的（首次启动），
+      // 真正解压由启动前 extractNatives 完成并把错误收集进 nativeErrors。
+      // 不能把「目录里还没有文件」当成缺 jar，否则首次启动会误弹缺文件框。
       if (checkFiles && !File(abs).existsSync()) addMissing(abs);
       continue;
     }

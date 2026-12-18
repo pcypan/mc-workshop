@@ -81,6 +81,20 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.5',
+    date: '2026-12-18',
+    notes:
+        '修复 1.12.2 Forge 等继承版本 json 的实例启动 6 秒即崩、'
+        '却提示「模组与游戏/加载器版本不匹配」：真实原因是 LWJGL 被父子合并丢掉。'
+        '① 1.12.2 原版 json 里 lwjgl 2.9.4（非 osx）与 2.9.2（仅 osx）'
+        'group:artifact 相同，旧合并逻辑按不含版本的键去重，2.9.2 覆盖 2.9.4，'
+        'Windows 上整个 lwjgl 被滤出 classpath（NoClassDefFoundError: '
+        'org/lwjgl/opengl/OpenGLException）；现按「先平台规则过滤、再按变体键'
+        '去重保留子版本」解析，兼顾 1.12.2 规则互斥与子版本覆盖。'
+        '② 老整合包扁平 json 里只有 classifiers、没有 natives 字段的原生库条目，'
+        '现在也认作原生库并解压，避免 natives 目录缺 dll/so 报 UnsatisfiedLinkError。',
+  ),
+  ChangeEntry(
     version: '1.10.4',
     date: '2026-12-18',
     notes:

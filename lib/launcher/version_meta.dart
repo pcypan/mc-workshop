@@ -103,6 +103,20 @@ class Library {
   static Map<String, dynamic>? _mapOf(Object? v) =>
       v is Map ? Map<String, dynamic>.from(v) : null;
 
+  /// 原生库条目是否需要解压到 natives 目录。
+  ///
+  /// 标准写法是 `natives: {windows: "natives-windows"}`；但老整合包 / PCL
+  /// 生成的扁平 json 里，同一个坐标常拆成两条：一条主 jar（带 artifact），
+  /// 一条只有 `downloads.classifiers.natives-windows`（没有 natives 字段）。
+  /// 后者同样要解压，否则 natives 目录缺 dll / so，启动即 UnsatisfiedLinkError。
+  bool get needsNativeExtraction {
+    if (isNativeArchive) return true;
+    final c = classifiers;
+    if (c == null || c.isEmpty) return false;
+    if (artifact != null) return false;
+    return c.keys.any((k) => k.startsWith('natives-'));
+  }
+
   /// ≤1.12 的 Mojang 官方 json 把 natives 定义在 downloads.classifiers；
   /// 部分 PCL 扁平 json 则直接平铺在 library 上。两处都要读。
   static Map<String, dynamic>? _classifiersOf(Map<String, dynamic> raw) {
@@ -141,24 +155,34 @@ class Library {
   String get version => _parts.length > 2 ? _parts[2] : '';
   String? get classifier => _parts.length > 3 ? _parts[3] : null;
 
-  /// 去重键：group + artifact + classifier（不同 classifier 是不同文件）。
-  /// 不含 version —— 子版本会用它覆盖父版本的同名库。
+  /// 变体键：group + artifact + classifier（不含 version），用于平台规则
+  /// 过滤后合并「同一坐标的不同版本」。
+  /// 1.12.2 原版 json 里 lwjgl 有两组条目：`2.9.4-nightly-20150209`（规则
+  /// allow 非 osx）与 `2.9.2-nightly-20140822`（规则仅 allow osx），两者
+  /// group:artifact 相同、版本不同。不能预先按它去重，否则后者会把前者
+  /// 覆盖掉，Windows 上 2.9.4 整个从 classpath 消失；先由 [allows] 过滤，
+  /// 再按本键去重（保留后出现的子版本），见 [VersionMeta.librariesFor]。
   ///
   /// 扁平 version json（整合包 / PCL 生成）里，同一个 name 常拆成两条：
-  /// 一条主 jar（无 natives 字段）+ 一条原生库（带 natives 字段），两者
-  /// classifier 都为 null。若不加区分，后出现的 natives 条目会覆盖主 jar
-  /// 条目，导致主 jar 不进 classpath（lwjgl 丢失 → MemoryUtil 找不到）。
-  /// 因此 natives 变体在 key 上追加 '@natives' 与主 jar 分开去重；
-  /// 父子版本同一变体仍是同键，覆盖语义不变。
+  /// 一条主 jar（无 natives 字段）+ 一条原生库（带 natives 字段或只有
+  /// classifiers.natives-*），两者 classifier 都为 null。若不区分，后出现的
+  /// natives 条目会覆盖主 jar 条目，导致主 jar 不进 classpath（lwjgl 丢失 →
+  /// MemoryUtil 找不到）。因此原生库变体在变体键上追加 '@natives' 与主 jar
+  /// 分开去重。
   String get key {
     final base = '$group:$artifactName:${classifier ?? ''}';
     // name 已带 classifier（标准 Mojang 1.13+ 格式）时天然与主 jar 区分，
-    // 只有 natives 从 `natives` 字段声明、name 无 classifier 时才需要后缀。
-    if (isNativeArchive && (classifier == null || classifier!.isEmpty)) {
+    // 只有原生库 name 无 classifier 时才需要后缀。
+    if (needsNativeExtraction && (classifier == null || classifier!.isEmpty)) {
       return '$base@natives';
     }
     return base;
   }
+
+  /// 身份键：变体键 + version。同一 json 内完全相同的重复条目仍会去重；
+  /// 父子合并时不同版本的库各自保留，平台规则过滤后再由
+  /// [VersionMeta.librariesFor] 按变体键解析覆盖关系。
+  String get identityKey => '$key:$version';
 
   bool allows(OsContext os, Map<String, bool> features) =>
       rulesAllow(rules, os: os, features: features);
@@ -169,12 +193,20 @@ class Library {
   /// 旧式 natives 库在当前平台对应的 classifier（如 natives-windows-x86_64）。
   /// `${arch}` 会被替换成 64 / 32（Mojang 历史约定）。
   String? nativeClassifier(OsContext os) {
-    final n = natives;
-    if (n == null) return null;
-    final v = n[os.name];
-    if (v is! String || v.isEmpty) return null;
     final bits = os.arch == 'x86' ? '32' : '64';
-    return v.replaceAll(r'${arch}', bits);
+    final n = natives;
+    if (n != null) {
+      final v = n[os.name];
+      if (v is String && v.isNotEmpty) return v.replaceAll(r'${arch}', bits);
+    }
+    // 无 natives 字段、只有 classifiers 的条目：按 os 取 natives-<os>[-<arch>]。
+    final c = classifiers;
+    if (c == null) return null;
+    final archKey = 'natives-${os.name}-$bits';
+    if (c.containsKey(archKey)) return archKey;
+    final osKey = 'natives-${os.name}';
+    if (c.containsKey(osKey)) return osKey;
+    return null;
   }
 
   /// 库文件相对于 libraries/ 的路径。
@@ -296,16 +328,18 @@ class VersionMeta {
     }
 
     // 同一个 json 里可能有重复库（PCL/整合包安装器生成的扁平 json 常见，
-    // 本机 1.21.1-NeoForge 实例就有 11 个重复项）。按 key 去重保留最后一条，
-    // 否则 NeoForge 的 BootstrapLauncher 会因为 union 文件系统里同一个 jar
-    // 出现两次而抛 "Duplicate key"，游戏根本起不来。
+    // 本机 1.21.1-NeoForge 实例就有 11 个重复项）。按 identityKey 去重保留
+    // 最后一条，否则 NeoForge 的 BootstrapLauncher 会因为 union 文件系统里
+    // 同一个 jar 出现两次而抛 "Duplicate key"，游戏根本起不来。
+    // 注意不能只按 key 去重：1.12.2 同一 json 里 lwjgl 2.9.4 与 2.9.2 规则
+    // 互斥，必须都留下，交给 librariesFor 按平台规则解析。
     final libs = <String, Library>{};
     final rawLibs = json['libraries'];
     if (rawLibs is List) {
       for (final l in rawLibs) {
         if (l is Map) {
           final lib = Library.fromJson(Map<String, dynamic>.from(l));
-          libs[lib.key] = lib;
+          libs[lib.identityKey] = lib;
         }
       }
     }
@@ -347,15 +381,17 @@ class VersionMeta {
   }
 
   /// 子版本（this）覆盖父版本的字段。顺序语义：
-  /// libraries 父在前、子同键覆盖（保持父的位置），新增的追加在后；
+  /// libraries 父在前、子在后；同 identityKey 覆盖（保持原位置），其余按
+  /// 身份键追加。不同版本的同一变体先都保留，由 [librariesFor] 在平台
+  /// 规则过滤后决定实际生效的那一条，避免提前去重误删规则互斥的条目。
   /// 参数列表父在前、子在后（现代加载器都这么拼）。
   VersionMeta mergeWithParent(VersionMeta parent) {
     final libMap = <String, Library>{};
     for (final l in parent.libraries) {
-      libMap[l.key] = l;
+      libMap[l.identityKey] = l;
     }
     for (final l in libraries) {
-      libMap[l.key] = l;
+      libMap[l.identityKey] = l;
     }
     return VersionMeta._(
       id: id,
@@ -375,6 +411,20 @@ class VersionMeta {
       loggingClient: loggingClient ?? parent.loggingClient,
       raw: {...parent.raw, ...raw},
     );
+  }
+
+  /// 按当前平台 / 特性解析出实际生效的库列表：
+  /// 1. 先按 rules 过滤（1.12.2 的 lwjgl 2.9.4 / 2.9.2 在这一步只剩当前平台
+  ///    需要的那一版）；
+  /// 2. 再按变体键 [Library.key] 去重并保留后出现的一条，使子版本覆盖父版本
+  ///    的同名库，同时避免同一个 jar 以不同版本重复进入 classpath。
+  List<Library> librariesFor(OsContext os, Map<String, bool> features) {
+    final resolved = <String, Library>{};
+    for (final lib in libraries) {
+      if (!lib.allows(os, features)) continue;
+      resolved[lib.key] = lib;
+    }
+    return resolved.values.toList(growable: false);
   }
 
   /// 读取 `versions/<id>/<id>.json` 并向上解析 inheritsFrom。

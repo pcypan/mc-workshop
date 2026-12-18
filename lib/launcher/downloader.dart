@@ -467,9 +467,9 @@ Future<void> installVanilla(
   }
 
   // ---- libraries（只下当前平台规则通过的）----
-  final libs = meta.libraries
-      .where((l) => l.allows(OsContext.windows, const {}))
-      .where((l) => !l.isNativeArchive)
+  final libs = meta
+      .librariesFor(OsContext.windows, const {})
+      .where((l) => !l.needsNativeExtraction)
       .toList();
   var libDone = 0;
   final libErrors = await runPool(
@@ -697,9 +697,7 @@ Future<String> installFabricLike(
   // profile 里的库没有 downloads 字段，这里按 maven 坐标补下载。
   final meta = VersionMeta.fromJson(profile, fallbackId: id);
   final libsDir = '$mcDir${sep}libraries';
-  final libs = meta.libraries
-      .where((l) => l.allows(OsContext.windows, const {}))
-      .toList();
+  final libs = meta.librariesFor(OsContext.windows, const {});
   var done = 0;
   await runPool(
     libs,
@@ -1752,9 +1750,8 @@ List<MissingLaunchFile> collectMissingLaunchFiles(
     if (seen.add(f.path.toLowerCase())) out.add(f);
   }
 
-  for (final lib in meta.libraries) {
-    if (!lib.allows(OsContext.windows, features)) continue;
-    if (lib.isNativeArchive) {
+  for (final lib in meta.librariesFor(OsContext.windows, features)) {
+    if (lib.needsNativeExtraction) {
       final cls = lib.nativeClassifier(OsContext.windows);
       if (cls == null) continue;
       final entry = lib.classifiers?[cls];

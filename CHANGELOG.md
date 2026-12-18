@@ -8,6 +8,21 @@
 
 （无）
 
+## v1.10.5（2026-12-18）
+
+**主题：修复 1.12.2 Forge 等继承版本 json 的实例启动即崩——实际是 LWJGL 被父子合并丢掉，却被误报成「模组与加载器版本不匹配」。**
+
+### 修复：启动 6 秒崩溃「模组与游戏/加载器版本不匹配」（实为 LWJGL 丢失）
+
+- 1.12.2 原版 json 里 lwjgl 有两组条目：`2.9.4-nightly-20150209`（规则 allow 非 osx）与 `2.9.2-nightly-20140822`（规则仅 allow osx），两者 `group:artifact` 相同、版本不同。`VersionMeta` 合并 `inheritsFrom` 父子版本时旧实现按不含版本的 `Library.key` 去重，后出现的 2.9.2 把 2.9.4 覆盖掉；规则过滤后 Windows 上整个 lwjgl 被滤出 classpath，游戏在 `net.minecraft.client.main.Main.main` 抛 `NoClassDefFoundError: org/lwjgl/opengl/OpenGLException`，崩溃分析器按 `NoClassDefFoundError` 正则误判成「模组与游戏/加载器版本不匹配」。
+- `Library.key` 改为「变体键」（group:artifact:classifier[含 @natives]），新增 `identityKey = key:version`：同 json 重复条目仍去重，父子版本不同版本各自保留。
+- 新增 `VersionMeta.librariesFor(os, features)`：**先**按平台规则过滤，**再**按变体键去重并保留后出现的子版本——既保住 1.12.2 规则互斥的 lwjgl 2.9.4，又让子版本覆盖父版本的同名库且旧版不会以第二个 jar 混进 classpath。
+- `launch_plan.dart`、`download.dart`（`installVanilla` / `installFabricLike` / `collectMissingLaunchFiles`）、`bootstrapLauncherVersion` 全部改走 `librariesFor`，口径统一。
+
+### 修复：扁平 json 里仅 `classifiers` 的原生库条目不被解压
+
+- 老整合包 / PCL 生成的扁平 json 常把同一坐标拆成「主 jar」与「只有 `downloads.classifiers.natives-*`」两条。新增 `needsNativeExtraction`（无 `natives` 字段但有 `natives-*` classifier 也算原生库）与 `nativeClassifier` 兜底（按 `natives-<os>` / `natives-<os>-<bits>` 取），避免 natives 目录缺 dll / so 导致 `UnsatisfiedLinkError`。
+
 ## v1.10.4（2026-12-18）
 
 **主题：整合包「装完就认得、装完就显示」——汉化后安装不再重复下载、安装完成即登记、游戏目录不再被指到单个实例、重装后列表数字刷新。**

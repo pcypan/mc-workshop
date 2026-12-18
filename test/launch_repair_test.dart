@@ -213,6 +213,31 @@ void main() {
       expect(collectMissingLaunchFiles(mc.path, _id), isEmpty);
     });
 
+    test('natives jar 已存在但尚未解压时不误报缺失（首次启动自动解压）', () {
+      final mc = _mcDir();
+      addTearDown(() => mc.deleteSync(recursive: true));
+      _writeVersion(mc);
+      for (final rel in [
+        'libraries/com/example/lib/1.0/lib-1.0.jar',
+        'libraries/net/fabricmc/fabric-loader/0.15.0/fabric-loader-0.15.0.jar',
+        'libraries/org/lwjgl/lwjgl/2.9.3/lwjgl-2.9.3-natives-windows.jar',
+        'versions/$_id/$_id.jar',
+        'assets/indexes/1.20.json',
+      ]) {
+        _touch(mc, rel);
+      }
+      // 模拟首次启动：jar 都已下载，但 versions/<id>/natives 还没生成。
+      final plan = buildLaunchPlan(LaunchSettings(
+        minecraftDir: mc.path,
+        versionId: _id,
+        javaPath: 'java.exe',
+      ));
+      expect(plan.missingFiles, isEmpty,
+          reason: 'natives 目录未解压不算缺 jar，启动前 extractNatives 会生成');
+      expect(plan.nativeExtractions, isNotEmpty);
+      expect(collectMissingLaunchFiles(mc.path, _id), isEmpty);
+    });
+
     test('残缺 Forge 子版本复用父 jar、按 MC 版本推断资源索引（不再误报缺失）', () {
       final mc = _mcDir();
       addTearDown(() => mc.deleteSync(recursive: true));

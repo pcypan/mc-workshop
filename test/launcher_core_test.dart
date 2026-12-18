@@ -167,13 +167,13 @@ void main() {
       final merged = c.mergeWithParent(p);
       expect(merged.mainClass, 'cpw.mods.bootstraplauncher.BootstrapLauncher');
       expect(merged.javaMajorVersion, 17);
-      // c:d 被 2.0 覆盖，a:b 保留，e:f 追加 → 3 条
-      expect(merged.libraries.length, 3);
+      // c:d 2.0 追加保留，a:b 保留，e:f 追加 → 4 条；c:d:1.0 不能被 2.0 覆盖，
+      // 否则 1.12.2 继承时 Windows 的 lwjgl 2.9.4 会被仅 osx 的 2.9.2 顶掉。
+      expect(merged.libraries.length, 4);
       expect(
         merged.libraries.map((l) => l.name),
-        containsAll(['a:b:1.0', 'c:d:2.0', 'e:f:1.0']),
+        containsAll(['a:b:1.0', 'c:d:1.0', 'c:d:2.0', 'e:f:1.0']),
       );
-      expect(merged.libraries.map((l) => l.name), isNot(contains('c:d:1.0')));
       expect(merged.jvmArgs.map((a) => a.value).toList(), [
         '-Dparent=true',
         '-Dchild=true',
@@ -205,7 +205,7 @@ void main() {
         warnings: warnings,
       );
       expect(meta.mainClass, 'cpw.mods.bootstraplauncher.BootstrapLauncher');
-      expect(meta.libraries.length, 3);
+      expect(meta.libraries.length, 4);
       expect(warnings, isEmpty);
     });
 
