@@ -362,24 +362,60 @@ class LauncherTabState extends State<LauncherTab> {
 
   /// 整合包安装成功后由各安装入口调用：把目标目录登记进版本管理，
   /// 并立即刷新左侧列表，用户无需再手动点「扫描」。
+  ///
+  /// 安装函数返回时，目标目录里内层的 `versions/<id>/<id>.json` 可能还没
+  /// 落盘（Forge 安装器刚写完、Windows 文件句柄尚未释放），此时
+  /// [registerInstalledModpackInLibrary] 会扫空并静默返回 0 —— 表现就是
+  /// 「安装显示完成，版本管理里却没有」。这里做短暂重试消化这个写入竞态；
+  /// 重试用尽仍未登记成功时明确提示，不再让用户对着「完成」摸不着头脑。
   Future<void> registerInstalledModpack(
     String dir,
     String name,
     String mcVersion,
   ) async {
-    final added = registerInstalledModpackInLibrary(
-      dataDir: widget.cfg.dataDir,
-      targetDir: dir,
-      packName: name,
-      mcVersion: mcVersion,
-    );
+    var added = 0;
+    var alreadyRegistered = false;
+    for (var attempt = 0; attempt < 5; attempt++) {
+      added = registerInstalledModpackInLibrary(
+        dataDir: widget.cfg.dataDir,
+        targetDir: dir,
+        packName: name,
+        mcVersion: mcVersion,
+      );
+      if (added > 0) break;
+      // register 返回的是新增条数：重复安装/升级时 key 已存在也会返回 0，
+      // 但列表里本来就有这条，不能当失败继续重试并误报。
+      final latest = LauncherStore.load(widget.cfg.dataDir);
+      if (latest.gameLibrary.any((e) => sameGameRoot(e.root, dir))) {
+        alreadyRegistered = true;
+        break;
+      }
+      // 目标目录本身都不在：交给下面的「未登记」分支提示，不必白等。
+      if (!Directory(dir).existsSync()) break;
+      await Future<void>.delayed(Duration(milliseconds: 300 * (attempt + 1)));
+    }
     if (added > 0) {
       widget.onLog('整合包 $name 已加入版本管理（新增 $added 项）');
       if (mounted) {
         _store = _store.reload();
         setState(() {});
       }
+      return;
     }
+    if (alreadyRegistered) {
+      widget.onLog('整合包 $name 已在版本管理列表中');
+      if (mounted) {
+        _store = _store.reload();
+        setState(() {});
+      }
+      return;
+    }
+    // 登记失败：磁盘上装好了、版本 json 也应在，只是这次没写进列表 ——
+    // 给一条可操作的提示，用户重开软件或手动扫描即可看到。
+    widget.onWarn(
+      '整合包 $name 已安装，但暂未登记进版本管理列表；'
+      '若列表中看不到，请重开软件或在「游戏启动」页点一次「扫描」即可。',
+    );
   }
 
   /// 原版 / 加载器安装成功后调用：把新版本登记进版本管理并选中。

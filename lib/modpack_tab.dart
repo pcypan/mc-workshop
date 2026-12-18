@@ -31,6 +31,7 @@ import 'launcher/downloader.dart';
 import 'launcher/instance.dart'
     show defaultWorkDirFor, isVersionsDirPath;
 import 'launcher/launcher_store.dart';
+import 'launcher/selfcontained_modpack.dart' show safePackFolderName;
 import 'launcher/net_engine.dart' show DlSources, FileChecker, NetFile;
 import 'main.dart';
 import 'ui/download_session_cards.dart' show DownloadSessionCards;
@@ -496,8 +497,9 @@ class _ModpackTabState extends State<ModpackTab> {
     widget.onLog('已清除汉化完成状态的界面显示');
   }
 
-  /// 刷新缺失资源分类。游戏目录用玩家在上方设置的整合包安装目录 [_mcDir]，
-  /// 这样"必要依赖是否已装"的判断与实际安装目标一致。
+  /// 刷新缺失资源分类。必要依赖检查用最终安装位置 [_depInstallTarget]，
+  /// 这样"必要依赖是否已装"的判断与下载/安装阶段的实际目标一致；目标算
+  /// 不出来（还没选包/安装根为空）时才退回当前实例目录 [_mcDir]。
   void _refreshResources() {
     final info = _info;
     if (info == null || !info.ok) {
@@ -515,13 +517,14 @@ class _ModpackTabState extends State<ModpackTab> {
         ).knownFileNames();
       } catch (_) {}
     }
+    final depTarget = _depInstallTarget;
     _resources = analyzeModpackResources(
       info: info,
       // 选的是「整合包目录」时，它本身就是解包后的内容，直接当本地扫描根；
       // 但不登记成工作目录——汉化会原地改写文件，不能动用户的源目录。
       unpackDir: _unpackDir ??
           (info.kind == ModpackKind.directory ? info.path : ''),
-      gameRoot: _mcDir,
+      gameRoot: depTarget.isNotEmpty ? depTarget : _mcDir,
       archivePath: (_unpackDir == null && _packPath != null) ? _packPath! : '',
       cfFileNames: cfNames,
     );
@@ -614,7 +617,23 @@ class _ModpackTabState extends State<ModpackTab> {
     _refreshResources();
   }
 
-  /// 下载必要依赖类：把整合包声明的 Minecraft 版本 + 加载器装进目标游戏目录。
+  /// 整合包「最终安装位置」——与安装链路 `installSelfContainedModpack` 的口径
+  /// **完全一致**：`<整合包安装根>/<清洗后的包名>`。
+  ///
+  /// 「必要依赖」必须装到这里而不是「当前实例目录」[_mcDir]：否则汉化阶段把
+  /// 原版 + 加载器下到当前实例，真正安装时又按新实例目录重下一遍（实测白下
+  /// assets ~127MB + libraries ~75MB）。两边口径统一后，安装阶段命中
+  /// [findExactInstance] / [findSharedVanillaRoot] 直接复用，不再重下。
+  String get _depInstallTarget {
+    final info = _info;
+    if (info == null || !info.ok) return '';
+    final root = widget.cfg.modpackInstallRoot();
+    if (root.trim().isEmpty) return '';
+    return safeModpackTarget(root, safePackFolderName(info.name)) ?? '';
+  }
+
+  /// 下载必要依赖类：把整合包声明的 Minecraft 版本 + 加载器装进
+  /// **整合包最终安装位置**（见 [_depInstallTarget]）。
   /// 本机已有完全一致的可启动实例时不会重复下载。
   ///
   /// [onPhaseProgress] 供一键汉化流水线把下载进度并入「补下资源」阶段。
@@ -630,8 +649,11 @@ class _ModpackTabState extends State<ModpackTab> {
       widget.onWarn('整合包未声明 Minecraft 版本，无法自动下载必要依赖');
       return;
     }
-    if (_mcDir.trim().isEmpty) {
-      widget.onWarn('请先设置实例目录');
+    // 依赖装到整合包最终安装位置，而不是当前实例目录：安装阶段的目标就是
+    // 这里，装对了位置安装时才能直接复用、不重下（见 [_depInstallTarget]）。
+    final depRoot = _depInstallTarget;
+    if (depRoot.isEmpty) {
+      widget.onWarn('请先在「游戏启动 → 设置」里设置整合包安装目录');
       return;
     }
     final workProblem = _workDirProblem();
@@ -646,9 +668,9 @@ class _ModpackTabState extends State<ModpackTab> {
     // 依赖已齐时给出提示，不重复下载。
     // PCL/HMCL 完整包自带 .minecraft/versions 时，一键汉化只处理包内文件，
     // 不需要为了「将来能安装」把原版资源文件（约 3600 个）再下一遍。
-    final gameRootReady = gameRootHasMcVersion(_mcDir, info.mcVersion) &&
+    final gameRootReady = gameRootHasMcVersion(depRoot, info.mcVersion) &&
         (loaderKind == 'vanilla' ||
-            gameRootHasEnvironment(_mcDir, info.mcVersion, loaderKind, loaderVer));
+            gameRootHasEnvironment(depRoot, info.mcVersion, loaderKind, loaderVer));
     final packRootReady = packRootHasEnvironment(
       _unpackDir ?? '',
       info.mcVersion,
@@ -697,7 +719,7 @@ class _ModpackTabState extends State<ModpackTab> {
     final source = const DownloadSource();
     bool cancel() => _cancelRequested || tracker.cancelled;
     try {
-      Directory(_mcDir).createSync(recursive: true);
+      Directory(depRoot).createSync(recursive: true);
       // ① 原版：从版本清单找到目标版本。
       tracker.report(const DownloadTaskProgress('版本清单', 0, 1, '获取版本清单…'));
       final versions = await fetchVersionManifest(source, cancel: cancel);
@@ -710,7 +732,7 @@ class _ModpackTabState extends State<ModpackTab> {
       }
       final target = rv.firstWhere((v) => v.isRelease, orElse: () => rv.first);
       await installVanilla(
-        _mcDir,
+        depRoot,
         target,
         source,
         onProgress: (p) {
@@ -735,7 +757,7 @@ class _ModpackTabState extends State<ModpackTab> {
         // 与安装链路共用同一套 Java 解析：用户没在设置里手动指定时按版本
         // 自动探测本机运行时，不能因为「没选过」就把补下卡死在第一步。
         final installerJava =
-            await resolveInstallerJava(_mcDir, info.mcVersion, store.javaPath);
+            await resolveInstallerJava(depRoot, info.mcVersion, store.javaPath);
         if (!installerJava.ok) {
           widget.onWarn(
             '安装 ${loaderKind.toUpperCase()} 需要 Java ${installerJava.need}，'
@@ -745,7 +767,7 @@ class _ModpackTabState extends State<ModpackTab> {
           return;
         }
         await installForgeLike(
-          _mcDir,
+          depRoot,
           mcVersion: info.mcVersion,
           loaderVersion: loaderVer,
           javaPath: installerJava.path,
@@ -768,7 +790,7 @@ class _ModpackTabState extends State<ModpackTab> {
         );
       } else if (loaderKind == 'fabric' || loaderKind == 'quilt') {
         await installFabricLike(
-          _mcDir,
+          depRoot,
           mcVersion: info.mcVersion,
           quilt: loaderKind == 'quilt',
           loaderVersion: loaderVer,
@@ -797,9 +819,9 @@ class _ModpackTabState extends State<ModpackTab> {
         _depProgress = 1;
         _depStage = '完成：Minecraft ${info.mcVersion}'
             '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}';
-        _status = '必要依赖已下载到 $_mcDir';
+        _status = '必要依赖已下载到 $depRoot';
       });
-      widget.onLog('必要依赖下载完成：Minecraft ${info.mcVersion} · ${info.loader} → $_mcDir');
+      widget.onLog('必要依赖下载完成：Minecraft ${info.mcVersion} · ${info.loader} → $depRoot');
     } catch (e) {
       tracker.fail(e);
       if (!mounted) return;

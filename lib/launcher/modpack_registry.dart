@@ -36,6 +36,7 @@ int registerInstalledModpackInLibrary({
     final store = LauncherStore.load(dataDir);
     final keys = store.gameLibrary.map((e) => e.key).toSet();
     var added = 0;
+    var changed = false;
 
     final instances = scanInstances(dir, isolation: store.versionIsolation);
     // 与 PCL 同口径：一个 `versions/<id>` 一个实例，包根里的原版底包和
@@ -44,7 +45,39 @@ int registerInstalledModpackInLibrary({
     final folder = displayFolderForRoot(dir);
     for (final inst in instances) {
       final k = gameKey(dir, inst.id);
-      if (!keys.add(k)) continue;
+      if (!keys.add(k)) {
+        // 重复安装/升级：不新增行，但把上次的模组数、加载器等刷新掉，
+        // 避免版本管理里一直显示旧信息。
+        final idx = store.gameLibrary.indexWhere((e) => e.key == k);
+        if (idx >= 0) {
+          final old = store.gameLibrary[idx];
+          if (old.root != dir ||
+              old.displayName != inst.displayName ||
+              old.displayFolder != folder ||
+              old.mcVersion != inst.mcVersion ||
+              old.loader != inst.loader ||
+              old.modsCount != inst.modsEnabled ||
+              old.isolated != inst.isolatedMods ||
+              old.launchable != inst.launchable) {
+            store.gameLibrary[idx] = GameScanEntry(
+              key: k,
+              root: dir,
+              id: inst.id,
+              displayName: inst.displayName,
+              displayFolder: folder,
+              mcVersion: inst.mcVersion,
+              loader: inst.loader,
+              modsCount: inst.modsEnabled,
+              isolated: inst.isolatedMods,
+              launchable: inst.launchable,
+              isStar: old.isStar,
+              hidden: old.hidden,
+            );
+            changed = true;
+          }
+        }
+        continue;
+      }
       store.gameLibrary.add(
         GameScanEntry(
           key: k,
@@ -60,6 +93,7 @@ int registerInstalledModpackInLibrary({
         ),
       );
       added++;
+      changed = true;
     }
 
     if (instances.isEmpty) {
@@ -80,10 +114,11 @@ int registerInstalledModpackInLibrary({
           ),
         );
         added++;
+        changed = true;
       }
     }
 
-    if (added > 0) store.save();
+    if (changed) store.save();
     return added;
   } catch (_) {
     return 0;

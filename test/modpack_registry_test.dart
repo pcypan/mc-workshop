@@ -46,6 +46,19 @@ void main() {
     );
     expect(n2, 0);
     expect(LauncherStore.load(base.path).gameLibrary, hasLength(1));
+
+    // 重复登记时也应刷新旧条目的模组数等元数据，而不是只跳过。
+    // 版本 id 带 forge，自动隔离下实际读 versions/<id>/mods。
+    final modsDir = Directory(_join(vdir.path, 'mods'))
+      ..createSync(recursive: true);
+    File(_join(modsDir.path, 'a.jar')).writeAsStringSync('jar');
+    final n3 = registerInstalledModpackInLibrary(
+      dataDir: base.path,
+      targetDir: root,
+      packName: '某整合包',
+    );
+    expect(n3, 0);
+    expect(LauncherStore.load(base.path).gameLibrary.single.modsCount, 1);
   });
 
   test('自包含整合包子目录：登记时写入文件夹名为显示名，id 仍是 MC 版本号', () {

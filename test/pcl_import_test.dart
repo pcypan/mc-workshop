@@ -162,4 +162,39 @@ void main() {
     expect(found.first.path, root, reason: '3 个版本应排在 1 个版本前');
     expect(found.last.path, root2);
   });
+
+  test('LaunchFolderSelect 指到「<.minecraft>/versions/<包名>」真实包根时归一化回外层游戏根', () {
+    // 真实自包含包根既有嵌套的 versions/<版本>/<版本>.json，也有 mods/。
+    final base = _tmp('packroot');
+    addTearDown(() => base.deleteSync(recursive: true));
+    final pclDir = '${base.path}${Platform.pathSeparator}PCL';
+    Directory(pclDir).createSync(recursive: true);
+    final mc = '${base.path}${Platform.pathSeparator}.minecraft';
+    _makeRoot(mc, ['1.20.1']);
+    final packRoot = '$mc${Platform.pathSeparator}versions${Platform.pathSeparator}MyPack';
+    final vdir = Directory(
+      '$packRoot${Platform.pathSeparator}versions${Platform.pathSeparator}1.20.1-forge',
+    )..createSync(recursive: true);
+    File('${vdir.path}${Platform.pathSeparator}1.20.1-forge.json')
+        .writeAsStringSync('{}');
+    Directory('$packRoot${Platform.pathSeparator}mods').createSync(recursive: true);
+    File('$pclDir${Platform.pathSeparator}Setup.ini').writeAsStringSync(
+      'LaunchFolderSelect:\$.minecraft${Platform.pathSeparator}versions${Platform.pathSeparator}MyPack\n',
+    );
+
+    final found = readPclSelectedGameRoot(
+      env: {},
+      drives: const [],
+      pclBases: [base.path],
+    );
+    expect(found.any((r) => r.path == packRoot), isFalse);
+    expect(found.any((r) => r.path == mc), isTrue);
+
+    final all = discoverPclGameRoots(
+      env: {},
+      drives: const [],
+      pclBases: [base.path],
+    );
+    expect(all.any((r) => r.path == packRoot), isFalse);
+  });
 }

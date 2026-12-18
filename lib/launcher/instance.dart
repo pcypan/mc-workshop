@@ -300,6 +300,86 @@ bool isVersionsDirPath(String path) {
   return parts.last.toLowerCase() == 'versions';
 }
 
+/// 把「被指到实例目录上」的游戏根还原成它真正的 `.minecraft` 根。
+///
+/// 版本管理里自包含整合包条目的 `root` 是包内实例目录
+/// （`<.minecraft>/versions/<包名>`），它里面又有一层 `versions/<版本>`。
+/// 旧版本点选这类条目时把 `e.root` 直接写回 `minecraftDir`，整体游戏目录
+/// 就被指到单个实例上：之后「资源下载到游戏目录 / 补依赖 / 启动」全从这个
+/// 实例里找 `versions`，别家整合包在启动页「凭空消失」。
+///
+/// 按磁盘事实还原：从路径上**最外层**的 `versions` 段开始看，只要这个目录
+/// 里至少有一个有效实例 —— 直接版本 `<id>/<id>.json`，或自包含包根
+/// `<包名>/versions/<版本>/<版本>.json` —— 就说明这个 `versions/` 属于某个
+/// 游戏根，游戏根就是它上一级。常规 `.minecraft` 根（路径里没有 `versions`
+/// 段）原样返回；不存在的路径原样返回；不在这里造目录。
+String gameRootForDir(String dir) {
+  final t = dir.trim();
+  if (t.isEmpty) return t;
+  final sep = Platform.pathSeparator;
+  final slashNorm = t.replaceAll('\\', '/');
+  final isUnc = slashNorm.startsWith('//');
+  final isPosixAbs = slashNorm.startsWith('/') && !isUnc;
+  final drive =
+      RegExp(r'^([A-Za-z]:)(?:/|$)').firstMatch(slashNorm)?.group(1);
+  final parts = slashNorm
+      .replaceAll(RegExp(r'/+$'), '')
+      .split('/')
+      .where((p) => p.isNotEmpty)
+      .toList();
+  if (parts.isEmpty) return t;
+
+  String assemble(int count) {
+    if (count <= 0) return t;
+    final segs = parts.sublist(0, count);
+    if (drive != null) {
+      // 盘符根（D:）必须保留成 D:\，不能拼成相对当前目录的 D:。
+      if (segs.length <= 1) return '$drive$sep';
+      return segs.join(sep);
+    }
+    if (isUnc) return '$sep$sep${segs.join(sep)}';
+    if (isPosixAbs) return '$sep${segs.join(sep)}';
+    return segs.join(sep);
+  }
+
+  bool hasValidEntryInVersions(String versionsPath) {
+    final versions = Directory(versionsPath);
+    if (!versions.existsSync()) return false;
+    try {
+      for (final e in versions.listSync()) {
+        if (e is! Directory) continue;
+        final name = e.path.split(sep).last;
+        if (File('${e.path}$sep$name.json').existsSync()) return true;
+        // 自包含包根：<包名>/versions/<版本>/<版本>.json
+        final nested = Directory('${e.path}${sep}versions');
+        if (!nested.existsSync()) continue;
+        try {
+          for (final ne in nested.listSync()) {
+            if (ne is! Directory) continue;
+            final nid = ne.path.split(sep).last;
+            if (File('${ne.path}$sep$nid.json').existsSync()) return true;
+          }
+        } catch (_) {
+          // 单个包根读不到就跳过
+        }
+      }
+    } catch (_) {
+      // 读不到就当这里不是有效 versions 目录
+    }
+    return false;
+  }
+
+  // 从最外层 versions 段开始，避免自包含包根的内层 versions 把目录停在包根。
+  for (var i = 1; i < parts.length; i++) {
+    if (parts[i].toLowerCase() != 'versions') continue;
+    final versionsPath = assemble(i + 1);
+    if (hasValidEntryInVersions(versionsPath)) {
+      return assemble(i);
+    }
+  }
+  return t;
+}
+
 /// 「补依赖 / 导出」默认用的工作目录：当前实例 → 游戏根 → [fallback]。
 ///
 /// 绝不会返回某个游戏根的 `versions` 父目录（见 [isVersionsDirPath]）：那里
@@ -311,7 +391,7 @@ String defaultWorkDirFor(
   String fallback = '',
 }) {
   final sep = Platform.pathSeparator;
-  final root = minecraftDir.trim();
+  final root = gameRootForDir(minecraftDir);
   if (root.isNotEmpty) {
     final sel = selectedVersion.trim();
     if (sel.isNotEmpty) {

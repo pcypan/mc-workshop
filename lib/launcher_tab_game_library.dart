@@ -63,6 +63,22 @@ extension _LauncherGameLibrary on LauncherTabState {
       _store.save();
       widget.onStoreChanged?.call();
     }
+    // 自愈：旧版本点选版本条目时把 `versions/<id>` 或 `versions/<包名>`
+    // 写进了 minecraftDir，导致「游戏目录」指向单个实例、别的整合包从启动页
+    // 消失。检测到这种形态就还原成它所属的 `.minecraft` 根（只改这一处
+    // 字段，不动别的；selectedVersion 仍指向同一个版本 id，刷新后照常选中）。
+    final currentDir = _store.minecraftDir.trim();
+    if (currentDir.isNotEmpty) {
+      final fixed = gameRootForDir(currentDir);
+      if (_samePath(fixed, currentDir) == false) {
+        _store.minecraftDir = fixed;
+        _store.save();
+        widget.onLog(
+          '已把游戏目录纠正回 .minecraft 根：$fixed（原为 $currentDir）',
+        );
+        widget.onStoreChanged?.call();
+      }
+    }
     // 只有安装路径整个取不到时才退回自动探测。
     if (_store.minecraftDir.isEmpty) {
       final found = discoverMinecraftDirs(preferred: _store.minecraftDir);
@@ -705,10 +721,13 @@ extension _LauncherGameLibrary on LauncherTabState {
       );
       if (dir == null) return;
       if (!Directory(dir).existsSync()) return;
-      _store.minecraftDir = dir;
+      // 玩家可能点到 `<.minecraft>/versions/<包名>` 这种实例目录：
+      // 还原成真正的 .minecraft 根，避免把整体游戏目录指到单个实例上。
+      final root = gameRootForDir(dir);
+      _store.minecraftDir = root;
       _store.save();
       _store.selectedVersion = '';
-      widget.onLog('游戏目录切换到：$dir');
+      widget.onLog('游戏目录切换到：$root');
       await _refreshAll();
     } catch (e) {
       _safeWarn('选择游戏目录失败：$e');
@@ -949,7 +968,10 @@ extension _LauncherGameLibrary on LauncherTabState {
       widget.onWarn('游戏目录已不存在：${e.root}');
       return;
     }
-    _store.minecraftDir = e.root;
+    // 版本管理里的条目 root 可能是「包内实例目录」（自包含整合包），
+    // 直接当游戏根写回会把整体游戏目录指到单个实例上，别的整合包
+    // 就从启动页消失了。一律还原成真正的 .minecraft 根。
+    _store.minecraftDir = gameRootForDir(e.root);
     _store.selectedVersion = e.id;
     _store.save();
     widget.onStoreChanged?.call();
@@ -2363,11 +2385,14 @@ extension _LauncherGameLibrary on LauncherTabState {
   }
 
   Future<void> _applyPclRoot(PclGameRoot root) async {
-    _store.minecraftDir = root.path;
+    // 同上：PCL 的 LaunchFolderSelect 也可能被指到某个实例目录，先归一化
+    // 回真正的游戏根，再写进配置。
+    final gameRoot = gameRootForDir(root.path);
+    _store.minecraftDir = gameRoot;
     _store.save();
     _store.selectedVersion = '';
     widget.onLog(
-      '已从 ${root.label} 迁移游戏目录：${root.path}'
+      '已从 ${root.label} 迁移游戏目录：$gameRoot'
       '（${root.instanceCount} 个版本）',
     );
     await _refreshAll();

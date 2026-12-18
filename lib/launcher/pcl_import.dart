@@ -10,6 +10,8 @@ library;
 
 import 'dart:io';
 
+import 'instance.dart' show gameRootForDir;
+
 /// 一个探测到的游戏根候选。
 class PclGameRoot {
   final String path; // .minecraft 根绝对路径
@@ -113,20 +115,27 @@ List<PclGameRoot> readPclSelectedGameRoot({
         final absolute = val.startsWith(r'$')
             ? join(base, rel)
             : val.replaceAll('\\', sep).replaceAll('/', sep);
-        final norm = absolute.replaceAll('\\', '/').toLowerCase();
+        // PCL 的 LaunchFolderSelect 偶尔会指到 `<.minecraft>/versions/<包名>`
+        // 这种自包含整合包根：真实包根里既有 versions/<id>/<id>.json 也有
+        // mods/，不能被「看起来像游戏根」的判据直接放进来；统一归一化回它
+        // 所属的外层游戏根（有 versions 段且装着有效实例）。
+        final root = gameRootForDir(absolute);
+        final norm = root.replaceAll('\\', '/').toLowerCase();
         if (!seen.add(norm)) continue;
-        final dir = Directory(absolute);
+        final dir = Directory(root);
         if (!dir.existsSync()) continue;
-        // 确认是游戏根：含 versions/ 或 mods/ 或 PCL.ini。
-        final looksLikeRoot = Directory(join(absolute, 'versions')).existsSync() ||
-            Directory(join(absolute, 'mods')).existsSync() ||
-            File(join(absolute, 'PCL.ini')).existsSync();
+        // 确认是游戏根：下面要有 versions/ 或 mods/ 或 PCL.ini。
+        final count = _countVersions(root, sep);
+        final looksLikeRoot =
+            count > 0 ||
+            Directory(join(root, 'mods')).existsSync() ||
+            File(join(root, 'PCL.ini')).existsSync();
         if (!looksLikeRoot) continue;
         out.add(PclGameRoot(
-          path: absolute,
+          path: root,
           label: 'PCL 当前使用',
-          instanceCount: _countVersions(absolute, sep),
-          hasMods: _hasMods(absolute, sep),
+          instanceCount: count,
+          hasMods: _hasMods(root, sep),
         ));
       }
     }
@@ -152,8 +161,10 @@ List<PclGameRoot> discoverPclGameRoots({
   final roots = <String, String>{}; // normalized key -> 真实路径
   final labels = <String, String>{}; // normalized key -> label
   void put(String p, String label) {
-    final t = p.trim();
-    if (t.isEmpty) return;
+    final raw = p.trim();
+    if (raw.isEmpty) return;
+    // 统一把误指到实例目录的路径（如自包含包根）还原成外层游戏根。
+    final t = gameRootForDir(raw);
     final key = t.replaceAll('\\', '/').toLowerCase();
     final existing = labels[key];
     if (existing == null || (label.startsWith('PCL2') && !existing.startsWith('PCL2'))) {

@@ -1602,7 +1602,12 @@ class _HomePageState extends State<HomePage>
                               javas: javas ?? const [],
                               onLog: _logMsg,
                               onWarn: _warnMsg,
-                              onInstalled: _logInstalled,
+                              onInstalled: () {
+                                _logInstalled();
+                                // 安装完成后再刷一次实例缓存：登记走 gameLibrary、
+                                // 与当前游戏根缓存是两条链路，补刷一次避免列表滞后。
+                                _launcherKey.currentState?.refreshInstances();
+                              },
                               onModpackInstalled: (dir, name) =>
                                   _launcherKey.currentState
                                       ?.registerInstalledModpack(

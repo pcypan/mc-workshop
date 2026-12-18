@@ -8,6 +8,34 @@
 
 （无）
 
+## v1.10.4（2026-12-18）
+
+**主题：整合包「装完就认得、装完就显示」——汉化后安装不再重复下载、安装完成即登记、游戏目录不再被指到单个实例、重装后列表数字刷新。**
+
+### 修复：汉化后安装重复下载约 200MB
+
+- `lib/modpack_tab.dart` 的 `_downloadDependencies` 此前把原版与加载器装进 `_mcDir`（默认是当前选中实例目录 `defaultWorkDirFor(minecraftDir, selectedVersion)`），而安装链路 `installSelfContainedModpack` 装到 `<整合包安装根>/<safePackFolderName(包名)>`。两根不是一处，安装阶段 `hasManifestLoader(target)` 判不中，于是整套依赖（实测 assets 127MB + libraries 75MB）被重新下载一遍。
+- 现新增 getter `_depInstallTarget` = `safeModpackTarget(cfg.modpackInstallRoot(), safePackFolderName(info.name))`，`_downloadDependencies` 全程改用它（`gameRootHasMcVersion` / `gameRootHasEnvironment`、`installVanilla`、`resolveInstallerJava`、`installForgeLike`、`installFabricLike`）。依赖目标与安装目标口径完全一致，安装时命中「复用」分支，不再重下。
+
+### 修复：安装显示完成，版本管理里却不显示
+
+- 安装函数返回时，目标目录内层 `versions/<id>/<id>.json` 可能还没落盘（Forge 安装器刚写完、Windows 文件句柄尚未释放），`registerInstalledModpackInLibrary` 会扫空并静默返回 0，表现就是「安装完成但列表里没有」。
+- `lib/launcher_tab.dart` 的 `registerInstalledModpack` 现做最多 5 次、递增 300ms 退避的重试；重试用尽仍未登记成功时给出可操作提示（重开软件或在「游戏启动」页点一次「扫描」），成功后立即 `setState` 刷新列表。
+- 重复安装/升级时 `gameKey` 已存在、返回 0 属正常，不再误判为失败：重试循环里先查 `gameLibrary` 是否已有同目录条目（`sameGameRoot`），命中即视为已登记并结束。
+- `lib/main.dart` 安装弹框的 `onInstalled` 回调补刷 `refreshInstances()`，安装后列表即时更新。
+
+### 修复：游戏目录被指到单个实例内部
+
+- 在版本管理里点选「自包含整合包」时，此前把该条目的 `root`（包内实例目录 `…/versions/<包名>`）直接写回 `minecraftDir`，导致此后启动页只扫到该包里的版本（用户实测从 12 个实例变成 2 个）。
+- `lib/launcher/instance.dart` 新增 `gameRootForDir(dir)`：从路径末段向前找 `versions` 段，若其下存在 `<id>/<id>.json` 则返回 `versions` 的上一级，否则原样返回。
+- 四个写入点统一过一遍：`launcher_tab_game_library.dart` 的 `_selectGame` / `_pickMinecraftDir` / `_applyPclRoot`，以及 `defaultWorkDirFor` 入口；`_bootstrap` 对旧配置做一次性自愈（发现已是实例目录时纠正并打日志）。
+- `lib/launcher/pcl_import.dart` 的 `looksLikeRoot` 收紧为「`versions` 下确有版本 json 或存在 `mods/`、`PCL.ini`」，避免把「指向单个整合包实例的目录」当成 PCL 游戏根候选。
+
+### 修复：重装/升级整合包后列表数字不刷新
+
+- `lib/launcher/modpack_registry.dart` 的 `registerInstalledModpackInLibrary` 此前遇到已存在的 `gameKey` 直接 `continue`，整条跳过，版本管理里那一行永远停留在首次安装时的模组数与加载器信息。
+- 现改为：命中重复 `gameKey` 时用当次扫描结果刷新该条目的 `root` / `displayName` / `displayFolder` / `mcVersion` / `loader` / `modsCount` / `isolated` / `launchable`，仅在有实质变化时写盘（`changed` 标志），并保留用户手动设置的星标与隐藏标记。
+
 ## v1.10.3（2026-12-17）
 
 **主题：整合包安装三处体验修复——界面不再假死、禁用 Mod 不再丢失、无效资源包引用自动清理。**
