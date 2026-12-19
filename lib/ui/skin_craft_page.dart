@@ -30,6 +30,7 @@ import '../core/image_api.dart' show ImageApiConfig;
 import '../core/skin_image_channel.dart';
 import '../core/skin_reference.dart';
 import '../core/skin_batch.dart';
+import '../core/skin_aesthetics.dart';
 import '../core/skin_recipe.dart';
 import '../core/skin_prompt.dart';
 import '../core/vision_chat.dart';
@@ -1066,6 +1067,17 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   }) async {
     final firstIndex = _history.length;
     var okCount = 0;
+    // 同批去撞脸：核心层在返回前已经把撞脸的候选在本地推开过，这里只播报。
+    final nudgedIdx = [
+      for (final o in outcomes)
+        if (o.nudged) o.index + 1,
+    ];
+    if (nudgedIdx.isNotEmpty) {
+      widget.onLog(
+        '同批去撞脸：第 ${nudgedIdx.join('、')} 张与其它候选太像，'
+        '已在本地换剪影 + 转色相拉开（不额外调用模型）。',
+      );
+    }
     for (final o in outcomes) {
       final suffix = '_b${o.index}';
       if (!o.ok) {
@@ -1117,10 +1129,32 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       setState(() => _status = '本批全部失败，已保留上一次结果');
       return 0;
     }
-    // 选中本批第一张：缩略图里它高亮，用户点其它张即切换。
-    final first = _history[firstIndex];
+    // 选本批美学分最高的一张先露脸：批量里第 1 张往往是模型最保守的那张，
+    // 而用户只看第一张，于是「三张都不好看」的印象常来自一个可以本地纠正的
+    // 排序问题。缩略图里它高亮，用户点其它张即切换。
+    final batchResults = _history.sublist(firstIndex);
+    var pickIdx = 0;
+    if (batchResults.length > 1) {
+      final scores = <double>[];
+      var bestScore = -1.0;
+      for (var i = 0; i < batchResults.length; i++) {
+        final decoded = await decodePngToRgba(batchResults[i].png);
+        final score = scoreSkinAesthetics(decoded.rgba).total;
+        scores.add(score);
+        if (score > bestScore) {
+          bestScore = score;
+          pickIdx = i;
+        }
+      }
+      widget.onLog(
+        '本地美学分 ${scores.map((s) => s.toStringAsFixed(2)).join(' / ')}'
+        '（色相/明度/边缘/对称），先展示第 ${pickIdx + 1} 张。',
+      );
+    }
+    final first = batchResults[pickIdx];
+    final firstShown = firstIndex + pickIdx;
     setState(() {
-      _historyIndex = firstIndex;
+      _historyIndex = firstShown;
       _skinPng = first.png;
       _capePng = first.capePng;
       _skinCacheKey = 'skin_craft_${DateTime.now().microsecondsSinceEpoch}';
@@ -1166,6 +1200,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         VisionChatConfig(baseUrl: base, apiKey: key, model: model),
         sheet,
         slim: slim,
+        skinRgba: decoded.rgba,
       );
     } catch (e) {
       return SkinLookOutcome.skipped('四视图渲染失败：$e');

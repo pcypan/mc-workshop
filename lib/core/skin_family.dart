@@ -37,18 +37,20 @@ List<SkinRecipe> familyVariants(
     for (var i = 0; i < n; i++)
       _withPalette(
         base,
-        _shiftPalette(base.palette, kFamilyHueSteps[i] + spread, i),
+        shiftPaletteHue(base.palette, kFamilyHueSteps[i] + spread, i),
         '${base.name}·${String.fromCharCode(65 + i)}',
       ),
   ];
 }
 
 /// 把整份配色按同一套规则整体偏移：色相平移 + 轻微明度错位。
-Map<String, String> _shiftPalette(
+///
+/// 同族变体和「同批去撞脸」共用同一套保护键规则，所以这里是公开的。
+Map<String, String> shiftPaletteHue(
   Map<String, String> palette,
-  double hueShift,
-  int index,
-) {
+  double hueShift, [
+  int index = 0,
+]) {
   final out = <String, String>{};
   for (final e in palette.entries) {
     final c = _parseHex(e.value);

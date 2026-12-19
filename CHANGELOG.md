@@ -4,6 +4,34 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.10.9（2026-12-20）
+
+**主题：拿「好看」和「不一样」当可测指标——同批去撞脸、美学分排序、逐部位单色预检、程序化笔触。**
+
+### 同批候选去撞脸（`lib/core/skin_diversity.dart`）
+- `SkinPairDistance` 三段加权：调色板 0.45 / 头部 0.35 / 剪影 0.20；阈值 `kSkinBatchMinDistance = 0.22`。
+- 调色板距离分两层：调色板本身 65% + 「按部位解析槽位后的实际颜色」35%——同一套色板只换衣服槽位，字面颜色没变，但上身后的观感变了，必须按实际颜色算。
+- `diversifyBatch` 按序保留第一张，撞脸的用 `nudgeForContrast` 推（换异族发型 + 色相 ±27/54/81 + 拨发长/发量/眼距/嘴宽）最多 6 次，全推不开取差距最大版。
+- `generateSkinBatch` 返回前自动调用，`SkinBatchOutcome.nudged` 标记，生成页日志播报「第 N 张已本地差异化」。
+- 标定实测：只转 54° 色相 ≈0.06、只换衣服色号 ≈0.02、同族换发型 ≈0.08、异族换发型 ≈0.20、异族+27° ≈0.24。
+
+### 本地美学分排序（`lib/core/skin_aesthetics.dart`）
+- 四项：色相分桶熵（15° 一格，6 色封顶）0.30、明度 p10–p90 跨度（0.45 满分）0.25、边缘密度（舒适带 0.10–0.26）0.25、正脸镜像对称 0.20。
+- 一次生成多张时不再只看第一张：解码每张 PNG 打分，展示最高分那张（`bestAestheticIndex`），日志打出各张分数。
+
+### 逐部位单色预检（`lib/core/skin_part_flat.dart`）
+- 查 body 正/背、双前臂、双前腿、head 背共 8 个面；`opaque>=12 && distinct<=2 && topShare>=0.90` 判为「整块平涂」。
+- 接进 `reviewSkinLook` 的 `skinRgba` 分支：整张糊图兜底之后、调视觉模型之前，命中直接返回 `flatPart`，省一次接口调用。
+
+### 程序化笔触（`lib/launcher/pixel_skin_pattern.dart`）
+- `applyMaterialStrokes`：布料画一道 1px 对角折痕（`0.86` 压暗，下侧 `1.06` 提亮），金属沿每列顶边提亮 `1.18`、底边压暗 `0.82`。
+- 只落在六个正面矩形（躯干正/背、双臂正、双腿正），逐像素按材质判定，侧面 4px 宽不画。
+- 位置很关键：晚于 `_strokeSeams`（否则亮边被当成材质交界涂成 trim 黑块）、早于 `_bakeDirectionalLight`（否则被逐行梯度再乘一遍）；与 `noise` 解耦——`noise: 0` 的配方照样有笔触。
+
+### 验证
+- 新增 `skin_diversity_test`(8)、`skin_aesthetics_test`(5)、`skin_part_flat_test`(5)、`skin_material_strokes_test`(4)。
+- 对照图：`cmp_diversity.png`（去撞脸前/后）、`cmp_strokes.png`（笔触开/关放大）。
+
 ## v1.10.8（2026-12-20）
 
 **主题：五官从「一个 style 一张脸」变成带形状档——嘴宽 / 眼距把同一张脸拉开。**

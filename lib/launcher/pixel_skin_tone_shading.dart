@@ -694,6 +694,10 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
     int bakeMinFaceWidth = kSkinBakeMinFaceWidth,
     bool lockOuter = false}) {
   final amount = r.noise;
+  // 材质角色：噪点与笔触共用同一份判定（必须在 if (amount > 0) 之外算）。
+  final roles = _noiseMaterialAware
+      ? _materialRoles(_toneRecipe(r))
+      : const <({int argb, String material})>[];
 
   // —— 噪声 ——
   // 分区加噪声而不是整图一次：salt 用不同值避免相邻区域抖动图案对齐。
@@ -726,12 +730,13 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
       [48, 48, 4, 4], [52, 48, 4, 4],
       [48, 52, 4, 12], [52, 52, 4, 12], [56, 52, 4, 12], [60, 52, 4, 12],
     ];
-    final roles = _noiseMaterialAware ? _materialRoles(_toneRecipe(r)) : const <({int argb, String material})>[];
     for (final rect in rects) {
       _applyNoiseByMaterial(b, rect[0], rect[1], rect[2], rect[3],
           amount: amount, salt: rect[0] * 7 + rect[1] * 3, roles: roles);
     }
   }
+
+  // —— 材质笔触（挪到描边之后，见下方）——
 
   // —— 材质交界描边 ——
   // 走 ramp 配方时阈值抬到 0.34（详见 _strokeSeams 的说明），flat 配方
@@ -796,6 +801,23 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
   // 所以在这里按最终色重画一次，覆盖掉描边留下的黑格。
   _repaintDetailedEyesAfterStroke(b, r);
 
+  // —— 材质笔触：布褶 + 金属亮边 ——
+  //
+  // 三个「必须排在这里」的理由，都是踩过的：
+  // 1. 不能写在 `if (amount > 0)` 里 —— 噪点强度是配方字段，`noise: 0` 的
+  //    配方一条笔触都拿不到（第一版就这么白跑了）；
+  // 2. 不能排在 `_strokeSeams` 之前 —— 亮边/暗边本身就是「相邻明度差 > 0.34」，
+  //    描边会把我刚做的金属顶亮、底暗当成两块不同材质的交界，直接涂成 trim
+  //    深色，胸徽左上一格变成纯黑方块；
+  // 3. 不能在 `_bakeDirectionalLight` 之后 —— 烘焙是逐行乘性梯度，排在后面
+  //    会把笔触再乘一遍，同一道褶在暗侧消失、亮侧过曝。
+  if (_noiseMaterialAware) {
+    final strokeRoles = _materialRoles(_toneRecipe(r));
+    if (strokeRoles.isNotEmpty) {
+      applyMaterialStrokes(b, roles: strokeRoles, salt: 0x5F3A);
+    }
+  }
+
   // —— 方向光烘焙 ——
   // 必须排在限色之前：限色会把一个面收敛到少量代表色，先烘焙出来的
   // 过渡阶梯会被当成「多余的颜色」压掉，等于白烘。排在眼睛重画之后，
@@ -847,4 +869,4 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
   // 位置（顺序反了等于把缩放产生的新色再吸回去，白做）。
   _applyGlobalShade(b, factor: _globalShade);
 }
-
+

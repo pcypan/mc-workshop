@@ -19,6 +19,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../core/skin_part_flat.dart' show flatSkinParts;
 import '../core/vision_chat.dart'
     show VisionChatConfig, VisionChatException, chatWithImage;
 import 'skin_review.dart' show SkinIssue, SkinReviewReport;
@@ -191,6 +192,9 @@ Future<SkinLookOutcome> reviewSkinLook(
   VisionChatConfig cfg,
   SkinTurnaround sheet, {
   bool slim = false,
+  /// 原始 64×64 皮肤贴图。给了就做「逐部件单色」预检：整张四视图的兜底拦不住
+  /// 「头画得细、躯干一整块纯色」这种最常见的失败。
+  Uint8List? skinRgba,
   Duration timeout = const Duration(seconds: 60),
 }) async {
   if (cfg.baseUrl.trim().isEmpty) {
@@ -228,6 +232,35 @@ Future<SkinLookOutcome> reviewSkinLook(
       },
       pixelChecked: true,
     ));
+  }
+  // —— 逐部件预检：整张兜底之上再挑「某一大块没画」 ——
+  if (skinRgba != null) {
+    final flats = flatSkinParts(skinRgba);
+    if (flats.isNotEmpty) {
+      final worst = flats.first;
+      final parts = flats.map((f) => f.label).join('、');
+      return SkinLookOutcome.reviewed(SkinReviewReport(
+        issues: [
+          SkinIssue(
+            path: 'texture',
+            kind: 'flatPart',
+            message: '${flats.length} 个部位是一整块平色（$parts；'
+                '${worst.label} 只有 ${worst.distinct} 种颜色、'
+                '一种占 ${(worst.topShare * 100).round()}%）',
+            hint: 'These areas are one flat color with no shading: $parts. '
+                'Paint a 3-step shading ramp (base / shade / highlight) plus a '
+                'seam or panel line on each of them before rendering again.',
+          ),
+        ],
+        metrics: {
+          'source': 'precheck',
+          'flatParts': flats.map((f) => f.label).toList(),
+          'flatCount': flats.length,
+          'issueCount': 1,
+        },
+        pixelChecked: true,
+      ));
+    }
   }
   Uint8List png;
   try {

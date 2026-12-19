@@ -16,6 +16,8 @@ import 'package:http/http.dart' as http;
 
 import 'engines.dart' show EngineConfig;
 import 'recipe_generator.dart' show canonicalRecipeFor, generateRecipeFromEngine;
+import 'skin_diversity.dart'
+    show diversifyBatch, kSkinBatchMinDistance, measurePair;
 import 'skin_recipe.dart' show SkinRecipe;
 
 /// 批量里单张配方的结果。失败时 [recipe] 为空、[error] 为原因。
@@ -28,6 +30,7 @@ class SkinBatchOutcome {
     required this.elapsedMs,
     required this.fromPreset,
     this.repaired = false,
+    this.nudged = false,
   });
 
   /// 在本批中的序号（从 0 开始），与历史顺序一致。
@@ -42,6 +45,10 @@ class SkinBatchOutcome {
 
   /// 这一张是审查回炉后的产物（不是模型第一次给出的设计）。
   final bool repaired;
+
+  /// 这一张为了和同批兄弟拉开，在本地被「推」过一次（换剪影 / 转色相 /
+  /// 拨形状档），不再是模型的原始设计。UI 可以据此提示「已自动差异化」。
+  final bool nudged;
 
   bool get ok => recipe != null && error == null;
 }
@@ -116,5 +123,52 @@ Future<List<SkinBatchOutcome>> generateSkinBatch(
     }
   });
 
-  return Future.wait(futures);
+  final results = await Future.wait(futures);
+  return diversifyOutcomes(results);
+}
+
+/// 收尾：把同批里「长得一样」的候选推到彼此拉开。
+///
+/// 三张并发是三次独立调用，模型常给出同一套设计只换个色号；这里在本地做
+/// 一次差异化，**不重新请求模型**（用户对额外额度敏感）。
+///
+/// 规则：
+/// - 第一张永远原样保留，它是模型的首选设计；
+/// - 只推动「与已保留的某张距离 < [minDistance]」的那几张；
+/// - 推动后仍拉不开就取差距最大的一版，宁可稍怪也不交付三胞胎。
+List<SkinBatchOutcome> diversifyOutcomes(
+  List<SkinBatchOutcome> outcomes, {
+  double minDistance = kSkinBatchMinDistance,
+}) {
+  final okIdx = [
+    for (var i = 0; i < outcomes.length; i++)
+      if (outcomes[i].ok) i,
+  ];
+  if (okIdx.length < 2) return outcomes;
+
+  final originals = [for (final i in okIdx) outcomes[i].recipe!];
+  final adjusted = diversifyBatch(
+    originals,
+    minDistance: minDistance,
+    fixed: {0},
+  );
+
+  final out = <SkinBatchOutcome>[...outcomes];
+  for (var k = 1; k < okIdx.length; k++) {
+    final before = originals[k];
+    final after = adjusted[k];
+    // 距离为 0 说明这一次「推」没生效，不标 nudged。
+    if (measurePair(before, after).total < 1e-6) continue;
+    final src = outcomes[okIdx[k]];
+    out[okIdx[k]] = SkinBatchOutcome(
+      index: src.index,
+      recipe: after,
+      raw: src.raw,
+      elapsedMs: src.elapsedMs,
+      fromPreset: src.fromPreset,
+      repaired: src.repaired,
+      nudged: true,
+    );
+  }
+  return out;
 }

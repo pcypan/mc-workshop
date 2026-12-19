@@ -225,26 +225,7 @@ void _applyNoiseByMaterial(
     applyNoise(b, x, y, w, h, amount: amount, salt: salt);
     return;
   }
-  const farAway = 2400; // 三个通道各差 ~28 以上就算「不是这个材质」
-  String matAt(int px, int py) {
-    final c = b.get(px, py);
-    if (c == null) return kNoiseFabric;
-    final v = c.toARGB32();
-    final pr = (v >> 16) & 0xFF, pg = (v >> 8) & 0xFF, pb = v & 0xFF;
-    var best = 1 << 30;
-    var mat = kNoiseFabric;
-    for (final role in roles) {
-      final rr = (role.argb >> 16) & 0xFF;
-      final rg = (role.argb >> 8) & 0xFF;
-      final rb = role.argb & 0xFF;
-      final d = (pr - rr) * (pr - rr) + (pg - rg) * (pg - rg) + (pb - rb) * (pb - rb);
-      if (d < best) {
-        best = d;
-        mat = role.material;
-      }
-    }
-    return best > farAway ? kNoiseFabric : mat;
-  }
+  String matAt(int px, int py) => _materialAt(b, px, py, roles);
 
   // 分材质各扫一遍：同一材质连续取样，噪声块不会在分区边界被切断。
   // salt 各不相同，避免不同材质碰巧落到同一张抖动图上（会读成整片在抖）。
@@ -262,6 +243,153 @@ void _applyNoiseByMaterial(
         material: material,
         only: (px, py) => matAt(px, py) == material);
   });
+}
+
+/// 按「像素离哪个材质色最近」判材质。离所有角色都远时按布料算 —— 色阶
+/// 中间档、花纹色都是布，误判成金属会画出一条横贯的亮线。
+///
+/// 抽成顶层函数是因为「笔触」那一层也要用同一套判定：噪点和褶皱必须对同一
+/// 块像素得出一致的材质，否则会出现「布料区域里冒出一道金属高光」。
+String _materialAt(
+  PixelBuffer b,
+  int px,
+  int py,
+  List<({int argb, String material})> roles,
+) {
+  if (roles.isEmpty) return kNoiseFabric;
+  final c = b.get(px, py);
+  if (c == null) return kNoiseFabric;
+  const farAway = 2400; // 三个通道各差 ~28 以上就算「不是这个材质」
+  final v = c.toARGB32();
+  final pr = (v >> 16) & 0xFF, pg = (v >> 8) & 0xFF, pb = v & 0xFF;
+  var best = 1 << 30;
+  var mat = kNoiseFabric;
+  for (final role in roles) {
+    final rr = (role.argb >> 16) & 0xFF;
+    final rg = (role.argb >> 8) & 0xFF;
+    final rb = role.argb & 0xFF;
+    final d = (pr - rr) * (pr - rr) +
+        (pg - rg) * (pg - rg) +
+        (pb - rb) * (pb - rb);
+    if (d < best) {
+      best = d;
+      mat = role.material;
+    }
+  }
+  return best > farAway ? kNoiseFabric : mat;
+}
+
+/// 褶皱压暗的强度（乘性）。
+const double kSkinFoldDarken = 0.86;
+
+/// 褶皱下侧的提亮强度（乘性，>1 提亮）。
+const double kSkinFoldLift = 1.06;
+
+/// 金属顶边高光强度（乘性）。
+const double kSkinMetalSheen = 1.18;
+
+/// 金属底边压暗强度（乘性）。
+const double kSkinMetalShade = 0.82;
+
+/// 程序化笔触：布料褶皱 + 金属高光。
+///
+/// 噪点只解决「这块不是纯色」，解决不了「这块是软的还是硬的」。两种材质在
+/// 像素画里靠**笔触方向**区分，而不是靠颗粒：
+/// - 布料：一道 1px 宽的对角折线，线下侧提亮一点。人眼读作「布被撑起又塌下」；
+/// - 金属：沿金属区域的**顶边**提亮一行、底边压暗一行，读作「轧制过的亮边」。
+///
+/// 每个面的折线起点由 salt 决定，同一配方每次都一样，不会出现「重画一次换个
+/// 皱纹位置」的漂移。落笔前逐像素判材质：布料区不会被画出金属亮线。
+void applyMaterialStrokes(
+  PixelBuffer b, {
+  required List<({int argb, String material})> roles,
+  required int salt,
+}) {
+  // 只在这些面上下笔：正面/背面才是玩家看得最久的地方；侧面只有 4px 宽，
+  // 一条折线就占掉四分之一，画了反而更乱。坐标由 UV 表推出来。
+  const rects = <List<int>>[
+    [20, 20, 8, 12], // 躯干正面
+    [32, 20, 8, 12], // 躯干背面
+    [44, 20, 4, 12], // 右臂正面
+    [36, 52, 4, 12], // 左臂正面
+    [4, 20, 4, 12], // 右腿正面
+    [20, 52, 4, 12], // 左腿正面
+  ];
+  for (var i = 0; i < rects.length; i++) {
+    final r = rects[i];
+    _clothFold(b, r[0], r[1], r[2], r[3], roles, salt + i * 31);
+    _metalBevel(b, r[0], r[1], r[2], r[3], roles);
+  }
+}
+
+/// 一道对角折痕：从矩形上沿三分之一处起斜向下，每两行右移一格。
+void _clothFold(
+  PixelBuffer b,
+  int x,
+  int y,
+  int w,
+  int h,
+  List<({int argb, String material})> roles,
+  int salt,
+) {
+  if (w < 3 || h < 8) return;
+  final phase = (_coordHash(x, y, salt) * (w - 1)).floor();
+  final startX = x + phase.clamp(1, w - 2);
+  final startY = y + 2 + (_coordHash(x, y, salt + 7) * 2).floor();
+  final steps = h - 4;
+  for (var s = 0; s < steps; s++) {
+    final px = startX + (s ~/ 2) - ((s ~/ 6) * 1);
+    final py = startY + s;
+    if (px < x + 1 || px > x + w - 2) break;
+    if (py >= y + h - 1) break;
+    final mat = _materialAt(b, px, py, roles);
+    if (mat != kNoiseFabric && mat != kNoiseLeather) continue;
+    final cur = b.get(px, py);
+    if (cur == null || ((cur.toARGB32() >> 24) & 0xFF) < 200) continue;
+    b.set(px, py, PixelBuffer.darken(cur, kSkinFoldDarken));
+    // 折痕下侧提亮一格：只提亮一档，太亮会被读成高光而不是布面的转折。
+    final below = b.get(px, py + 1);
+    if (below != null && ((below.toARGB32() >> 24) & 0xFF) >= 200) {
+      if (_materialAt(b, px, py + 1, roles) == mat) {
+        b.set(px, py + 1, PixelBuffer.lighten(below, kSkinFoldLift - 1));
+      }
+    }
+  }
+}
+
+/// 金属亮边：每列金属像素的最上一格提亮、最下一格压暗。
+///
+/// 逐列而不是逐块，是因为金属件（扣具、胸徽、帽檐）形状零碎，按矩形描绘边
+/// 会画到布料上去；逐列找「这一列哪里开始是金属」反而稳。
+void _metalBevel(
+  PixelBuffer b,
+  int x,
+  int y,
+  int w,
+  int h,
+  List<({int argb, String material})> roles,
+) {
+  if (roles.isEmpty) return;
+  for (var px = x; px < x + w; px++) {
+    int? top;
+    int? bottom;
+    for (var py = y; py < y + h; py++) {
+      if (_materialAt(b, px, py, roles) != kNoiseMetal) continue;
+      top ??= py;
+      bottom = py;
+    }
+    if (top == null || bottom == null) continue;
+    final ct = b.get(px, top);
+    if (ct != null) {
+      b.set(px, top, PixelBuffer.scale(ct, kSkinMetalSheen));
+    }
+    if (bottom != top) {
+      final cb = b.get(px, bottom);
+      if (cb != null) {
+        b.set(px, bottom, PixelBuffer.scale(cb, kSkinMetalShade));
+      }
+    }
+  }
 }
 
 /// 确定性坐标哈希，返回 0..1 的小数。
