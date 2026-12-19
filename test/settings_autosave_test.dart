@@ -272,4 +272,79 @@ void main() {
     expect(find.textContaining('皮肤图像模型已清空'), findsOneWidget,
         reason: '有生图能力的家要明确提示用户重新下拉选择');
   });
+
+  testWidgets('手改地址：打字中途不清皮肤模型，换家失焦后才清', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('settings_base_typing');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final c = cfg(tmp.path);
+    c.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+    c.imageApiProvider = 'siliconflow';
+    c.imageApiT2iModel = 'Kwai-Kolors/Kolors';
+    c.imageApiExpandModel = 'Qwen/Qwen2.5-72B-Instruct';
+    c.saveConfig();
+
+    await tester.pumpWidget(wrap(c));
+    await tester.pumpAndSettle();
+
+    await scrollTo(tester, find.text('API 地址'));
+    final base = find.ancestor(
+      of: find.text('API 地址'),
+      matching: find.byType(TextField),
+    );
+    expect(base, findsOneWidget);
+
+    // 用户全选删除准备重打：中间态是空串，会被回落成 openai 默认地址。
+    // 这不该算「换了供应商」，否则只是改地址就把皮肤模型清了。
+    await tester.enterText(base, '');
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(c.imageApiExpandModel, 'Qwen/Qwen2.5-72B-Instruct',
+        reason: '打字中间态不是最终选择，不能据此清空皮肤模型');
+    expect(c.imageApiT2iModel, 'Kwai-Kolors/Kolors');
+
+    // 真的改成别家并失焦：这时才判定换家。
+    await tester.enterText(base, 'https://api.deepseek.com/v1');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(c.imageApiExpandModel, '', reason: '换到 deepseek 后失焦应当清空');
+    expect(c.imageApiT2iModel, '');
+  });
+
+  testWidgets('切回配过的供应商时恢复上次的皮肤模型', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('settings_preset_restore');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final c = cfg(tmp.path);
+    c.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+    c.imageApiProvider = 'siliconflow';
+    c.imageApiT2iModel = 'Kwai-Kolors/Kolors';
+    c.imageApiExpandModel = 'zai-org/GLM-5.3';
+    c.saveConfig(); // 记下硅基这套
+
+    await tester.pumpWidget(wrap(c));
+    await tester.pumpAndSettle();
+
+    final presetField = find.byKey(const Key('settings_api_preset'));
+    await scrollTo(tester, presetField);
+    await tester.pumpAndSettle();
+
+    // 切到智谱（没配过）→ 清空。
+    await tester.tap(presetField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('智谱').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(c.imageApiExpandModel, '');
+
+    // 切回硅基 → 恢复上次那套，并明说不用重选。
+    await tester.tap(presetField);
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('硅基流动').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(c.imageApiExpandModel, 'zai-org/GLM-5.3');
+    expect(c.imageApiT2iModel, 'Kwai-Kolors/Kolors');
+    expect(find.textContaining('已恢复'), findsOneWidget);
+  });
 }

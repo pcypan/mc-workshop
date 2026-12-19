@@ -111,13 +111,21 @@ class SkinModelReset {
     required this.t2i,
     required this.i2i,
     required this.expand,
+    this.restored = false,
   });
 
   const SkinModelReset.none()
       : provider = '',
         t2i = '',
         i2i = '',
-        expand = '';
+        expand = '',
+        restored = false;
+
+  /// `true` = 这次不是清空，而是把这家上次用的模型恢复了。
+  ///
+  /// 复用同一个记录类型是因为两者都是「供应商变更导致的槽位变化」，消息却
+  /// 相反（一个说「已清空，请重选」，一个说「已恢复，不用重选」），必须能分开。
+  final bool restored;
 
   /// 清空后对齐到的供应商（'' = 翻译接口还没填地址）。
   final String provider;
@@ -167,6 +175,15 @@ class SkinModelReset {
       if (expand.isNotEmpty) '皮肤生成模型',
     ];
     final which = parts.isEmpty ? '' : parts.join('与');
+    // 恢复：不用重选，只要告诉用户「回来的还是你上次那套」。
+    if (restored) {
+      final names = <String>[
+        if (expand.isNotEmpty) '生成模型 $expand',
+        if (t2i.isNotEmpty) '图像模型 $t2i',
+      ];
+      return '检测到供应商变更：已恢复 $_providerLabel 上次用的皮肤模型'
+          '（${names.join('、')}），不需要重新选择。';
+    }
     if (provider.isEmpty) {
       return '检测到供应商变更：$which 已清空（当前翻译接口还没填地址），'
           '填好地址后到「设置 → 翻译接口」的皮肤相关下拉里重新选择。';
@@ -178,6 +195,36 @@ class SkinModelReset {
     }
     return '检测到供应商变更：$which 已清空（当前翻译供应商为 $_providerLabel），'
         '请到「设置 → 翻译接口」的皮肤相关下拉里重新选择。';
+  }
+}
+
+/// 某一家供应商上次用过的皮肤模型（三个槽原样存，空串 = 那槽没配）。
+///
+/// 只做「记住/恢复」，不参与请求；字段与 `AppConfig` 的同名配置一一对应，
+/// 避免再引入第三套命名。
+class SkinModelRec {
+  const SkinModelRec({this.t2i = '', this.i2i = '', this.expand = ''});
+
+  final String t2i;
+  final String i2i;
+  final String expand;
+
+  bool get isEmpty => t2i.isEmpty && i2i.isEmpty && expand.isEmpty;
+
+  Map<String, String> toJson() => {
+        't2i': t2i,
+        'i2i': i2i,
+        'expand': expand,
+      };
+
+  static SkinModelRec fromJson(Object? raw) {
+    if (raw is! Map) return const SkinModelRec();
+    String read(String k) {
+      final v = raw[k];
+      return v is String ? v.trim() : '';
+    }
+
+    return SkinModelRec(t2i: read('t2i'), i2i: read('i2i'), expand: read('expand'));
   }
 }
 
@@ -361,6 +408,17 @@ class AppConfig {
   /// 同一角色多次生成配色乱跳）时，才需要在这里单独换一个强模型。
   String imageApiExpandModel = '';
 
+  /// 每家供应商上次用过的皮肤模型（provider id → 记录）。
+  ///
+  /// 为什么要有这份记忆：切供应商时把模型清空是必须的（拿 A 家的模型名请求
+  /// B 家必然 404），但「切回去」不该忘事 —— 用户上一次给硅基挑好的
+  /// Kolors + 强模型，来回切一次就要重选一遍，纯属折腾。所以清空的规则改成
+  /// 「这家有记录 → 恢复记录；没记录 → 留空让用户选」。
+  ///
+  /// 写入时机：每次落盘前按当前供应商记一次；用户把某家的模型清空（全空）
+  /// 就把那条记录删掉 —— 显式清空是「这家我不配」，不该被下次切换复活。
+  final Map<String, SkinModelRec> skinModelMemory = {};
+
   /// 「看图」用的多模态模型；留空时按接口地址推一个该服务商的视觉模型。
   ///
   /// 为什么单独一个槽而不是跟配方模型共用一个：实测把 4.3 万字符的配方
@@ -529,6 +587,29 @@ class AppConfig {
     // 同一家且旧供应商已知：三个槽都有效，不动。旧供应商为空（很早的配置）
     // 时按「旧名是否恰好在新家清单里」判，避免把刚挑好的模型误清。
     final sameFamily = oldProvider == provider;
+    // 换到「配过的一家」：有旧记录就直接恢复，不清空。清空的本意只是「别拿
+    // A 家的模型名请求 B 家」，而这家自己用过的名字天然不会 404，没必要让人
+    // 每次来回切都重选一遍。
+    final memo = skinModelMemory[provider];
+    if (!sameFamily && memo != null && !memo.isEmpty) {
+      // 恢复出来的和现值一模一样就别报「已恢复」——否则每次启动都弹一句
+      // 什么都没变的话。
+      if (memo.t2i == oldT2i &&
+          memo.i2i == oldI2i &&
+          memo.expand == oldExpand) {
+        return const SkinModelReset.none();
+      }
+      imageApiT2iModel = memo.t2i;
+      imageApiI2iModel = memo.i2i;
+      imageApiExpandModel = memo.expand;
+      return SkinModelReset(
+        provider: provider,
+        t2i: memo.t2i,
+        i2i: memo.i2i,
+        expand: memo.expand,
+        restored: true,
+      );
+    }
     // 图像模型：旧名恰好就是新家的型号（只是供应商字段没跟上）→ 留着。
     final t2iKnownHere = t2iOptions.any((o) => o.model == oldT2i);
     final clearT2i = oldT2i.isNotEmpty && !sameFamily && !t2iKnownHere;
@@ -561,6 +642,30 @@ class AppConfig {
   /// 只在 `loadFrom` 里被写入（设置页里的切换有自己的 SnackBar 提示），
   /// 由启动流程交给主界面写日志并弹警告 —— 不落盘、不参与请求。
   SkinModelReset pendingSkinModelReset = const SkinModelReset.none();
+
+  /// 记下某家这次用的皮肤模型；三个槽全空 = 用户显式清空这家，删记录。
+  ///
+  /// 两处调用：落盘前按当前供应商记一次（[saveConfig]），以及离开某一家时
+  /// 先记一次（设置页切供应商，防止刚选完、防抖还没落盘就被清掉）。
+  void rememberSkinModels(
+    String provider, {
+    String t2i = '',
+    String i2i = '',
+    String expand = '',
+  }) {
+    final key = provider.trim();
+    if (key.isEmpty) return;
+    final rec = SkinModelRec(
+      t2i: t2i.trim(),
+      i2i: i2i.trim(),
+      expand: expand.trim(),
+    );
+    if (rec.isEmpty) {
+      skinModelMemory.remove(key);
+    } else {
+      skinModelMemory[key] = rec;
+    }
+  }
 
   /// 取走并清空一次性记录。
   SkinModelReset takePendingSkinModelReset() {
@@ -1295,6 +1400,15 @@ class AppConfig {
         cfg.imageApiT2iModel = _str(data, 'imageApiT2iModel');
         cfg.imageApiI2iModel = _str(data, 'imageApiI2iModel');
         cfg.imageApiExpandModel = _str(data, 'imageApiExpandModel');
+        final memo = data['skinModelMemory'];
+        if (memo is Map) {
+          for (final entry in memo.entries) {
+            final key = entry.key is String ? (entry.key as String).trim() : '';
+            if (key.isEmpty) continue;
+            final rec = SkinModelRec.fromJson(entry.value);
+            if (!rec.isEmpty) cfg.skinModelMemory[key] = rec;
+          }
+        }
         cfg.skinVisionModel = _str(data, 'skinVisionModel');
         cfg.skinLookReview = _bool(data, 'skinLookReview', true);
         cfg.skinRepairRound = _bool(data, 'skinRepairRound', true);
@@ -1376,6 +1490,14 @@ class AppConfig {
       if (!reset.isEmpty) {
         pendingSkinModelReset = pendingSkinModelReset.merge(reset);
       }
+      // 记一笔「这家现在用的是什么」：下次切回来直接恢复，不用重选。
+      // 三个槽全空 = 用户显式清空了这家，删记录，避免切换时把它复活。
+      rememberSkinModels(
+        effectiveImageProvider,
+        t2i: imageApiT2iModel,
+        i2i: imageApiI2iModel,
+        expand: imageApiExpandModel,
+      );
       final data = {
         'useFuzzy': useFuzzy,
         'useCache': useCache,
@@ -1437,6 +1559,10 @@ class AppConfig {
         'imageApiT2iModel': imageApiT2iModel,
         'imageApiI2iModel': imageApiI2iModel,
         'imageApiExpandModel': imageApiExpandModel,
+        'skinModelMemory': {
+          for (final e in skinModelMemory.entries)
+            if (!e.value.isEmpty) e.key: e.value.toJson(),
+        },
         'skinVisionModel': skinVisionModel,
         'skinLookReview': skinLookReview,
         'skinRepairRound': skinRepairRound,

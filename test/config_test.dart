@@ -733,6 +733,49 @@ void main() {
           reason: '这家没有生图下拉可选，叫用户重选是空指路：$msg');
       expect(msg, contains('留空'));
     });
+
+    test('切换供应商：有旧记录的家恢复，没记录的家清空', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+      cfg.imageApiProvider = 'siliconflow';
+      cfg.imageApiT2iModel = 'Kwai-Kolors/Kolors';
+      cfg.imageApiExpandModel = 'zai-org/GLM-5.3';
+      cfg.saveConfig(); // 记下硅基这套
+      expect(cfg.skinModelMemory['siliconflow']?.t2i, 'Kwai-Kolors/Kolors');
+
+      // 换到智谱：没配过，清空。
+      cfg.engine.baseUrl = 'https://open.bigmodel.cn/api/paas/v4';
+      final first = cfg.normalizeImageProvider();
+      expect(first.restored, isFalse);
+      expect(cfg.imageApiT2iModel, '');
+      expect(cfg.imageApiExpandModel, '');
+      cfg.saveConfig();
+
+      // 切回硅基：有记录，恢复，不再叫人重选。
+      cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+      final back = cfg.normalizeImageProvider();
+      expect(back.restored, isTrue);
+      expect(cfg.imageApiT2iModel, 'Kwai-Kolors/Kolors');
+      expect(cfg.imageApiExpandModel, 'zai-org/GLM-5.3');
+      expect(back.message, contains('已恢复'));
+      expect(back.message, contains('不需要重新选择'), reason: '恢复不等于叫人重选');
+    });
+
+    test('skinModelMemory 落盘后可读回，且显式清空会删掉该家记录', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+      cfg.imageApiProvider = 'siliconflow';
+      cfg.imageApiExpandModel = 'zai-org/GLM-5.3';
+      cfg.saveConfig();
+
+      final reloaded = AppConfig.loadFrom(tmp.path);
+      expect(reloaded.skinModelMemory['siliconflow']?.expand, 'zai-org/GLM-5.3');
+
+      // 用户显式清掉这家的模型 → 记录删除，下次切回来不会「复活」。
+      reloaded.imageApiExpandModel = '';
+      reloaded.saveConfig();
+      expect(reloaded.skinModelMemory.containsKey('siliconflow'), isFalse);
+    });
   });
 
   group('视觉模型解析', () {

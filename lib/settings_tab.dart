@@ -185,6 +185,11 @@ class _SettingsTabState extends State<SettingsTab> {
   /// 进页面时生效的图像供应商；任何让它变化的操作都要清空皮肤模型槽。
   late String _providerShownAtOpen;
 
+  /// API 地址输入框的焦点。手改地址只有在**编辑结束**（失焦）后才判定成
+  /// 「换供应商」：打字过程中的空串/半截 URL 会被推导成别家（空串甚至回落
+  /// 成 openai 默认地址），拿它去清模型等于「只是改个地址，皮肤模型没了」。
+  final FocusNode _baseFocus = FocusNode();
+
   /// 模型下拉里选中「自定义（手填）」时为 true，此时额外渲染手填文本框。
   bool _customModel = false;
 
@@ -256,6 +261,12 @@ class _SettingsTabState extends State<SettingsTab> {
     // （下拉切预设 / 手改地址）都要把皮肤相关模型槽清空并提示重新下拉，
     // 否则会出现「模型名还是 A 家的、请求已经打到 B 家」的 404。
     _providerShownAtOpen = widget.cfg.effectiveImageProvider;
+
+    // 地址框失焦 = 这次改地址定稿了，补一次落盘，让「换家清空」在那时判定
+    // （打字过程中不判，见 `_syncFields` 里的说明）。
+    _baseFocus.addListener(() {
+      if (!_baseFocus.hasFocus) _schedulePersist();
+    });
 
     // 皮肤生成模型：老配置没填过就不预设具体值（留空 = 跟随汉化接口的强模型兜底），
     // 但界面要能显示当前 provider 的推荐项作为占位提示。填过则原样恢复。
@@ -409,6 +420,9 @@ class _SettingsTabState extends State<SettingsTab> {
   void dispose() {
     // 离开设置页时把最后的输入落盘，避免防抖未触发就丢失。
     _saveDebounce?.cancel();
+    // 先收焦点再同步：`_syncFields` 只在地址框失焦时判定是否换了供应商，
+    // 带着焦点走会漏掉这次判定，留下一份「模型是 A 家、地址是 B 家」的配置。
+    _baseFocus.unfocus();
     if (mounted) _syncFields(strictNumbers: true);
     widget.cfg.saveConfig();
     for (final c in [
@@ -440,6 +454,7 @@ class _SettingsTabState extends State<SettingsTab> {
     ]) {
       c.dispose();
     }
+    _baseFocus.dispose();
     super.dispose();
   }
 
@@ -788,9 +803,16 @@ class _SettingsTabState extends State<SettingsTab> {
         : _modelCtl.text.trim();
     // 手改地址也算换供应商：地址指向别家就先把两个皮肤模型槽清掉再写 cfg，
     // 否则写下去的是一份「模型名还是 A 家的、地址已经是 B 家」的自相矛盾配置。
-    _blankSkinModelsOnProviderSwitch(
-      AppConfig.imageProviderForBaseUrl(e.baseUrl),
-    );
+    //
+    // 但**只在地址编辑定下来之后才判**（失焦、选预设、离开页面），不按 300ms
+    // 防抖判：用户全选删除重打时中间态是空串，空串会被回落成 openai 默认
+    // 地址，供应商随推导成 openai —— 于是「只是改个地址」也会清掉皮肤模型，
+    // 还弹一句错误的「已切换到 OpenAI」。输入框里正在敲的东西不代表最终选择。
+    if (_baseCtl.text.trim().isNotEmpty && !_baseFocus.hasFocus) {
+      _blankSkinModelsOnProviderSwitch(
+        AppConfig.imageProviderForBaseUrl(e.baseUrl),
+      );
+    }
     // 皮肤生成模型：留空 = 直接用翻译模型（「尽量保持一致」的默认行为），
     // 只有翻译模型撑不住时才在这里单独换强模型。
     widget.cfg.imageApiExpandModel = _expandModelCtl.text.trim();
@@ -927,7 +949,57 @@ class _SettingsTabState extends State<SettingsTab> {
   /// 几个字符就把模型清掉。
   void _blankSkinModelsOnProviderSwitch(String newProvider) {
     if (newProvider == _providerShownAtOpen) return;
+    // 先把「走之前这家用的是什么」记下来：刚选完的模型可能还在 300ms 防抖里
+    // 没落盘，直接清控制器就把它丢了，下次切回来就找不回来。
+    widget.cfg.rememberSkinModels(
+      _providerShownAtOpen,
+      t2i: _imgModelCtl.text.trim(),
+      i2i: widget.cfg.imageApiI2iModel,
+      expand: _expandModelCtl.text.trim(),
+    );
     _providerShownAtOpen = newProvider;
+    final label = newProvider.isEmpty
+        ? '（接口地址还没填）'
+        : (imagePresetById(newProvider)?.label ?? '自定义网关');
+
+    // 这家配过：直接把上次那套填回去。清空的本意只是「别拿 A 家的模型名请求
+    // B 家」，而这家自己用过的名字不会 404，让人每次来回切都重选一遍是白折腾。
+    final memo = widget.cfg.skinModelMemory[newProvider];
+    if (memo != null && !memo.isEmpty) {
+      final expandOpts = expandModelOptionsForUi(
+        expandProviderForPreset(newProvider),
+      );
+      final t2iOpts = _imageOptionsFor(newProvider);
+      setState(() {
+        _expandModelCtl.text = memo.expand;
+        _customExpandModel = memo.expand.isNotEmpty &&
+            !expandOpts.any((o) => o.model == memo.expand);
+        _imgModelCtl.text = memo.t2i;
+        _customImgModel = memo.t2i.isNotEmpty &&
+            !t2iOpts.any((o) => o.model == memo.t2i);
+        _imgEnabled = memo.t2i.isNotEmpty;
+      });
+      if (mounted) {
+        final names = <String>[
+          if (memo.expand.isNotEmpty) '生成模型 ${memo.expand}',
+          if (memo.t2i.isNotEmpty) '图像模型 ${memo.t2i}',
+        ];
+        final messenger = ScaffoldMessenger.of(context);
+        // 连着切两家时，后一句才是用户该看的；默认会排队等前一条播完（最长
+        // 6 秒），那时状态早就又变了，等于看一句过期的提示。
+        messenger.clearSnackBars();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text('已切换到$label：已恢复上次用的皮肤模型'
+                '（${names.join('、')}），要改再下拉。'),
+            duration: const Duration(seconds: 5),
+          ),
+        );
+      }
+      _schedulePersist();
+      return;
+    }
+
     final hadExpand = _expandModelCtl.text.trim().isNotEmpty;
     final hadImg = _imgModelCtl.text.trim().isNotEmpty;
     setState(() {
@@ -939,9 +1011,6 @@ class _SettingsTabState extends State<SettingsTab> {
     });
     if (!mounted) return;
     if (!hadExpand && !hadImg) return;
-    final label = newProvider.isEmpty
-        ? '（接口地址还没填）'
-        : (imagePresetById(newProvider)?.label ?? '自定义网关');
     // 这家人根本不卖生图（如 DeepSeek 官方）：图像模型槽留空就是终态，不该再
     // 叫人「去下拉里重新选」，那两项里本来就没有可选项。皮肤照常能出 ——
     // 配方由文本模型出 JSON，本地渲染成像素，图像取色只是额外的取色一步。
@@ -952,7 +1021,9 @@ class _SettingsTabState extends State<SettingsTab> {
             '皮肤仍由配方模型出配方、本地渲染，照常能生成。'
         : '已切换到$label：皮肤生成模型与皮肤图像模型已清空，'
             '请重新在下面两个下拉里选择。';
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.clearSnackBars();
+    messenger.showSnackBar(
       SnackBar(
         content: Text(message),
         duration: const Duration(seconds: 6),
@@ -3123,6 +3194,7 @@ class _SettingsTabState extends State<SettingsTab> {
           const SizedBox(height: 12),
           TextField(
             controller: _baseCtl,
+            focusNode: _baseFocus,
             onChanged: (_) => _schedulePersist(),
             decoration: const InputDecoration(
               labelText: 'API 地址',

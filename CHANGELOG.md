@@ -28,11 +28,15 @@
 - 只落在六个正面矩形（躯干正/背、双臂正、双腿正），逐像素按材质判定，侧面 4px 宽不画。
 - 位置很关键：晚于 `_strokeSeams`（否则亮边被当成材质交界涂成 trim 黑块）、早于 `_bakeDirectionalLight`（否则被逐行梯度再乘一遍）；与 `noise` 解耦——`noise: 0` 的配方照样有笔触。
 
-### 换供应商清空模型（`lib/core/app_config.dart` + `lib/settings_tab.dart`）
-- 策略统一：换供应商后**不再**替用户填新家的默认模型，而是把 `imageApiT2iModel` / `imageApiI2iModel` 两槽清空，让用户重新下拉选择——静默换名和"拿 A 家的模型名请求 B 家"的 404 一样让人困惑。
-- `normalizeImageProvider`：同家不动；旧名恰好在新家清单里则保留（老配置 `imageApiProvider` 常年停在历史默认值 `siliconflow`，光看它对不上就清空会误伤刚给智谱挑好的 cogview）；否则清空并返回旧名供提示。
-- 设置页 `_blankSkinModelsOnProviderSwitch`：切预设或手改 API 地址导致供应商变化时，立即清空皮肤生成模型与皮肤图像模型两个下拉，并弹提示"已切换到 XX：两个模型已清空，请重新选择"。同一家内改地址（补 `/v1` 等）不触发。
-- 测试：`config_test` 三条断言改写（跨供应商清空 / 同家保留 / 自定义网关也清空、旧名在新家清单里保留），`settings_autosave_test` 的"切预设不覆盖皮肤模型"反转为"清空并提示"。
+### 换供应商按家记忆皮肤模型（`lib/core/app_config.dart` + `lib/settings_tab.dart`）
+- 策略：换供应商后**不再**替用户填新家的默认模型；**这家配过就恢复上次那套，没配过才清空**并提示重选。清空的本意只是「别拿 A 家的模型名请求 B 家」，而这家自己用过的名字不会 404，来回切一次就重选一遍是白折腾。
+- 记忆表 `skinModelMemory`（provider → `SkinModelRec{t2i,i2i,expand}`）随 `config.json` 落盘；每次保存按当前供应商记一次；用户把某家的模型清空（三槽全空）即删除该条记录，显式清空不会被下次切换复活。
+- `normalizeImageProvider`：切到家有记录 → 恢复（`SkinModelReset.restored=true`，值是恢复后的模型名），恢复值与现值相同时不产生提示；无记录 → 清空；同家不动；旧名恰好在新家清单里仍保留。
+- 设置页 `_blankSkinModelsOnProviderSwitch`：切走前先把当前这套记到老家名下（防止刚选完、300ms 防抖未落盘就被清掉），到家有记录则回填下拉并提示「已恢复上次用的皮肤模型（…），要改再下拉」；无记录则清空并提示重选（无生图能力的家另有一套说法）。
+- 手改地址只在**失焦后**判定换家：打字中途的空串会回落成 openai 默认地址，按 300ms 防抖判会把「只是改地址」当成换供应商，清掉模型还弹一句错误的「已切换到 OpenAI」。
+- 提示条改为 `clearSnackBars()` 后立即显示：连着切两家时后一句才该被看到，默认排队会让用户看到一条过期状态。
+- 启动侧：`saveConfig` 与 `loadFrom` 的清空/恢复都记进 `pendingSkinModelReset`，启动后作为警告弹出并进日志——「模型怎么没了/怎么回来了」必须问得出答案。
+- 测试：`config_test` 44 项（含恢复/持久化/显式清空删记录/saveConfig 留痕/i2i 独立清空/文案分支），`settings_autosave_test` 8 项（含打字中途不清、失焦才清、切回恢复）。
 
 ### 验证
 - 新增 `skin_diversity_test`(8)、`skin_aesthetics_test`(5)、`skin_part_flat_test`(5)、`skin_material_strokes_test`(4)。
