@@ -8,6 +8,30 @@
 
 （无）
 
+## v1.10.6（2026-12-20）
+
+**主题：皮肤绘制器拆模块 + 色阶带色相、六面光照分左右——同一份配方出来的皮肤不再「灰扑扑、左右一样亮」。**
+
+### 重构：5.7k 行单文件绘制器拆成 10 个 pass 模块
+
+- `pixel_skin_painter.dart` 只留库头（doc、3 个 import、`export skin_uv_layout`、10 条 `part` 指令），代码按渲染阶段切到 `pixel_skin_buffer` / `tone_shading` / `bake` / `detail` / `outer_wear` / `outer_draw` / `pattern` / `head` / `face` / `body`。
+- 拆分严格按原书写顺序切段，未改任何一行逻辑；`part` 共享同一私有作用域，对外 API 不变。
+- 验收：`flutter analyze lib` 无告警；12 张基线图（6 配方 × 2 组烘焙参数）拆分前后 `Get-FileHash` 逐字节一致；全量 `flutter test` 通过。
+
+### 新增：色阶带色相偏移（阴影偏冷、高光偏暖）
+
+- 新增 `kSkinShadowHueShift`(26°)、`kSkinHighlightHueShift`(14°)、`kSkinShadowSatGain`(0.10)、`kSkinHighlightSatDrop`(0.05) 与 `_shiftShadeHue`：按 HSL 最短弧朝 250°（冷）/55°（暖）转，无色像素原样返回。
+- 只动色相与饱和、不动明度，避免打乱按 586 张 NameMC 皮肤校准的色阶间距阈值（`kMinLadderStep` / `kMinLadderSpread`）。实测同一配方新旧贴图平均 RGB 距离 7.6～12.4，43%～57% 像素有可见变化。
+
+### 新增：六面光照分左右（右前上主光）
+
+- `FaceLight` 新增 `left`=0.60（受光侧）、`right`=0.45（背光侧），`side`=0.52 保留为左右判不清时的退路；约定「UV 镜像对里 x 较小的一侧是角色右侧」，光源在角色右前上。
+- 头、躯干、双臂、双腿全部按镜像对接线：手臂/躯干有了明确受光面与背光面，不再左右对称。
+
+### 测试
+
+- 新增 `test/skin_shade_hue_test.dart`（6 项）：色相方向、明度不变、无色不染、色阶单调、光照系数排序、贴图左右明暗。
+
 ## v1.10.5（2026-12-18）
 
 **主题：修复 1.12.2 Forge 等继承版本 json 的实例启动即崩——实际是 LWJGL 被父子合并丢掉，却被误报成「模组与加载器版本不匹配」。**

@@ -59,10 +59,8 @@ class WorkshopTabState extends State<WorkshopTab> {
   final TextEditingController _modelCtl = TextEditingController();
   final TextEditingController _instanceCtl = TextEditingController();
 
-  // 高级：多 Key 轮询 + 双模型交叉验证 + 质量增强开关
-  final TextEditingController _extraKeysCtl = TextEditingController();
+  // 高级：双模型交叉验证 + 质量增强开关（Key 只有一把，见 AppConfig.apiKeys）
   final TextEditingController _verifyModelCtl = TextEditingController();
-  final TextEditingController _verifyKeyCtl = TextEditingController();
   final TextEditingController _verifyBaseCtl = TextEditingController();
 
   final List<WorkshopEntry> _entries = [];
@@ -132,9 +130,7 @@ class WorkshopTabState extends State<WorkshopTab> {
     _baseCtl.text = cfg.engine.baseUrl;
     _keyCtl.text = cfg.engine.apiKey;
     _modelCtl.text = cfg.engine.model;
-    _extraKeysCtl.text = cfg.extraApiKeys;
     _verifyModelCtl.text = cfg.verifyModel;
-    _verifyKeyCtl.text = cfg.verifyApiKey;
     _verifyBaseCtl.text = cfg.verifyBaseUrl;
     if (const [
       'all',
@@ -181,9 +177,7 @@ class WorkshopTabState extends State<WorkshopTab> {
     _keyCtl.dispose();
     _modelCtl.dispose();
     _instanceCtl.dispose();
-    _extraKeysCtl.dispose();
     _verifyModelCtl.dispose();
-    _verifyKeyCtl.dispose();
     _verifyBaseCtl.dispose();
     super.dispose();
   }
@@ -319,10 +313,8 @@ class WorkshopTabState extends State<WorkshopTab> {
           ? 'deepseek-chat'
           : _modelCtl.text.trim();
     }
-    // 高级：多 Key 池 / 双模型 / 质量增强开关。
-    cfg.extraApiKeys = _extraKeysCtl.text.trim();
+    // 高级：双模型 / 质量增强开关。Key 只有一把，老的 extra/verify/image 槽位不再写值。
     cfg.verifyModel = _verifyModelCtl.text.trim();
-    cfg.verifyApiKey = _verifyKeyCtl.text.trim();
     cfg.verifyBaseUrl = _verifyBaseCtl.text.trim();
     cfg.useDualVerification = _useDualVerify;
     cfg.useTranslationMemory = _useTm;
@@ -853,7 +845,7 @@ class WorkshopTabState extends State<WorkshopTab> {
         progressCb: _reportProgress,
         apiKeys: cfg.apiKeys,
         verifyModel: cfg.verifyModel,
-        verifyApiKey: cfg.verifyApiKey,
+        verifyApiKey: cfg.effectiveVerifyApiKey,
         verifyBaseUrl: cfg.verifyBaseUrl,
         promptBuilder: promptBuilder,
       );
@@ -863,9 +855,7 @@ class WorkshopTabState extends State<WorkshopTab> {
           cfg.verifyModel.trim().isNotEmpty &&
           _backend == BackendKind.openai) {
         final verifyCfg = EngineConfig()
-          ..apiKey = cfg.verifyApiKey.trim().isEmpty
-              ? cfg.engine.apiKey
-              : cfg.verifyApiKey.trim()
+          ..apiKey = cfg.effectiveVerifyApiKey
           ..baseUrl = cfg.verifyBaseUrl.trim().isEmpty
               ? cfg.engine.baseUrl
               : cfg.verifyBaseUrl.trim()
@@ -961,11 +951,8 @@ class WorkshopTabState extends State<WorkshopTab> {
       useTm: _useTm,
       useContextPrompt: _useContextPrompt,
       useDualVerify: _useDualVerify,
-      obscureKey: _obscureKey,
       verifyModelCtl: _verifyModelCtl,
       verifyBaseCtl: _verifyBaseCtl,
-      verifyKeyCtl: _verifyKeyCtl,
-      extraKeysCtl: _extraKeysCtl,
       onUseTmChanged: (v) => setState(() => _useTm = v),
       onUseContextPromptChanged: (v) => setState(() => _useContextPrompt = v),
       onUseDualVerifyChanged: (v) => setState(() => _useDualVerify = v),

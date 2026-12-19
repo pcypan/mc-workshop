@@ -842,6 +842,15 @@ class RecipeCape {
 /// 内置皮肤、测试用例都带名字，只有最小配方与单元测试会落到这个默认值。
 const String kDefaultSkinName = '角色皮肤';
 
+/// 去掉「同族变体」后缀后的名字，用于一切**该由造型决定、不该由变体序号决定**
+/// 的哈希选择（外层覆盖率配额等）。
+///
+/// 同族变体（`红骑士·A` / `·B` / `·C`）是同一套造型的换色，必须共享同一份
+/// 外层策略；否则会出现 A 有外套、B 光着膀子——那就不是同族了。所以凡是用
+/// 名字做种子的地方都要先过这个函数。
+String skinNameSeed(String name) =>
+    name.replaceFirst(RegExp(r'·[A-Z]+$'), '');
+
 /// 一份完整皮肤配方。
 class SkinRecipe {
   const SkinRecipe({

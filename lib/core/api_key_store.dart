@@ -61,23 +61,17 @@ abstract class ApiKeyStore {
   Future<bool> migrateLegacy(AppConfig cfg);
 }
 
-/// 把 cfg 内存里的三个 Key 一次性持久化，逐个回读确认。
+/// 把 cfg 里的 API Key 持久化，回读确认。
 ///
-/// 返回是否全部成功。调用方必须**先拿到 true 再**把 config.json 写成占位符；
+/// 现在只有**一个**槽位（[kPrefPrimary]）：翻译、皮肤设计、视觉审查、图像取色、
+/// 双模型复核全都用这一把 Key。曾经还有 extra / verify / image 三个槽，已经下线，
+/// 但读路径仍然保留（见 [ApiKeyStore.load]），老用户的凭据不会被无声删掉。
+///
+/// 返回是否成功。调用方必须**先拿到 true 再**把 config.json 写成占位符；
 /// 失败时保留原配置，并明确告警用户，绝不能静默丢 Key。
 Future<bool> saveApiKeys(AppConfig cfg) async {
   final store = ApiKeyStore.instance;
-  final slots = <(String, String)>[
-    (kPrefPrimary, cfg.engine.apiKey.trim()),
-    (kPrefExtra, cfg.extraApiKeys.trim()),
-    (kPrefVerify, cfg.verifyApiKey.trim()),
-    (kPrefImageApi, cfg.imageApiKey.trim()),
-  ];
-  for (final (slot, value) in slots) {
-    final ok = await store.writeStrict(slot, value);
-    if (!ok) return false;
-  }
-  return true;
+  return store.writeStrict(kPrefPrimary, cfg.engine.apiKey.trim());
 }
 
 /// 迁移老配置明文 Key 的共享逻辑，读写通过回调注入，便于测试凭据库失败分支。
@@ -137,6 +131,13 @@ Future<bool> _migrateWith(
   final v = cfg.verifyApiKey.trim();
   if (v.isNotEmpty && v != kKeyPlaceholder) {
     slots.add((slot: kPrefVerify, value: v));
+  }
+  // 图像槽曾经漏在这里：只迁移了前三个槽，随后 saveConfig() 把 imageApiKey 写成
+  // 占位符，而凭据库里从来没有过它 —— 本次会话还能用（内存里是明文），下次启动
+  // 就永久空了。现在四个槽一起迁移，任何槽失败都整体返回 false、明文原样保留。
+  final i = cfg.imageApiKey.trim();
+  if (i.isNotEmpty && i != kKeyPlaceholder) {
+    slots.add((slot: kPrefImageApi, value: i));
   }
   return migrateKeysVerified(cfg, slots, write: write, read: read);
 }

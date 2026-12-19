@@ -14,13 +14,15 @@ import 'dashboard_layout.dart'
 import 'engines.dart';
 import 'glossary.dart';
 import 'glossary_audit.dart';
+import 'image_api.dart' show imagePresetById, kT2iModelOptions, T2iModelOption;
+import 'image_api.dart' show defaultT2iModelFor;
 import 'jar_utils.dart' show JarBackupMode;
 import 'safe_fs.dart';
 import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.10.5';
+const String kAppVersionShort = '1.10.6';
 
 /// 启动时路径归一化的结果（两步各自的改动条数）。
 class PathNormalizeResult {
@@ -220,16 +222,17 @@ class AppConfig {
   String get translationMemoryPath =>
       '$dataDir${Platform.pathSeparator}translation_memory.json';
 
-  /// 返回所有可用的 API Key（主 Key 在前，去重去空）。
+  /// 返回可用的 API Key —— **只有一把**。
+  ///
+  /// 曾经这里是「主 Key + extraApiKeys 轮询池」，用来绕限流。实测下来代价大于收益：
+  /// 多把 Key 得分别测、分别失效、分别泄露风险，而用户真正想要的是「填一次，所有
+  /// 模型（翻译 / 皮肤设计 / 视觉审查 / 图像取色 / 双模型复核）都能用」。所以轮询池
+  /// 已下线，[extraApiKeys] 只作为老配置的读取兼容而保留，不再参与任何请求。
+  ///
+  /// 返回 List 是为了不破坏 `engineToBackend(apiKeys:)` 的签名，长度恒为 0 或 1。
   List<String> get apiKeys {
-    final keys = <String>[];
     final primary = engine.apiKey.trim();
-    if (primary.isNotEmpty) keys.add(primary);
-    for (final k in extraApiKeys.split(RegExp(r'[,\n]'))) {
-      final t = k.trim();
-      if (t.isNotEmpty && !keys.contains(t)) keys.add(t);
-    }
-    return keys;
+    return primary.isEmpty ? const <String>[] : <String>[primary];
   }
 
   // ===== UI 视图偏好：只影响展示，重启后保持用户上次选择 =====
@@ -253,17 +256,26 @@ class AppConfig {
   /// 与 PCL 一致，整合包和原版共用同一个游戏根，按 versions/<包名> 隔离。
   String modpackInstallDir = '';
 
-  // ===== 皮肤生成器：图像生成 API 配置 =====
-  /// 供应商 id（siliconflow / zhipu / dashscope / openai / custom）。
+  // ===== 皮肤生成器：图像模型配置 =====
+  //
+  // 只有「模型名」是可调的；供应商与接口地址一律跟随翻译接口
+  // （见 effectiveImageProvider / effectiveImageBaseUrl）。下面三个字段里
+  // provider / baseUrl / imageApiKey 都只为读老配置保留，不参与任何请求。
+  /// 图像供应商 id（老配置遗留，运行时以 [effectiveImageProvider] 为准）。
   String imageApiProvider = 'siliconflow';
 
-  /// 接口地址 / 模型名；留空时回退到供应商预设默认值。
+  /// 接口地址（老配置遗留，运行时恒等于翻译地址）。
   String imageApiBaseUrl = '';
+
+  /// 文生图 / 图生图模型名；留空 = 不启用图像取色（不会凭空产生按张计费调用）。
   String imageApiT2iModel = '';
   String imageApiI2iModel = '';
 
-  /// 角色名扩写用的文本模型；留空时按服务商用推荐强模型。
-  /// 强模型知识量大，能认出「迪迦奥特曼」这类中文 IP 名并保留标志性配色。
+  /// 角色名扩写 + 出配方用的文本模型；留空 = 直接用翻译模型。
+  ///
+  /// 「尽量保持一致」是默认行为：皮肤链路的文本调用默认就是翻译那个模型，
+  /// 不额外要求用户再配一次。只有在翻译模型明显撑不住（认不出中文 IP 名、
+  /// 同一角色多次生成配色乱跳）时，才需要在这里单独换一个强模型。
   String imageApiExpandModel = '';
 
   /// 「看图」用的多模态模型；留空时按接口地址推一个该服务商的视觉模型。
@@ -274,14 +286,67 @@ class AppConfig {
   /// 视觉模型只「看图说话」，配方模型只「按描述出 JSON」。
   String skinVisionModel = '';
 
+  /// 生成后是否把四视图交给视觉模型做一次观感审查。
+  ///
+  /// 默认开启：一次生成只多一张图 + 一次多模态调用，换来「明显塌方在交付前
+  /// 被拦下」。用户可以在皮肤页关掉（比如视觉接口按次计费、或不想把皮肤
+  /// 发到外部接口）。
+  bool skinLookReview = true;
+
+  /// 规格审查不过时是否自动回炉一轮。
+  ///
+  /// 回炉要再花一次配方调用，所以做成开关；默认开，因为接缝/明度这类缺陷
+  /// 靠回炉修好的概率远高于重抽。
+  bool skinRepairRound = true;
+
   /// 视觉模型实际生效的模型名。
   ///
-  /// 留空时按接口地址推一个「这个服务商一定有的」视觉模型，让用户不填也能
-  /// 用；认不出的服务商返回空串，调用方据此跳过看图并提示去设置里选。
+  /// 三档回落，越往后越「兜底」：
+  /// 1. 用户手填的 [skinVisionModel]；
+  /// 2. 该供应商一定有的默认多模态模型（[defaultVisionModelFor]）；
+  /// 3. 翻译模型本身 —— 只在名字看起来是多模态时才用（见
+  ///    [looksMultimodalModel]），保证「同一套配置尽量走通」而不是硬塞一个
+  ///    文本模型进去。
+  ///
+  /// 三档都空 = 没有视觉通道。调用方**必须**把原因展示出来
+  /// （[skinVisionModelGapHint]），不许静默跳过 —— 否则用户只会看到
+  /// 「参考图没反应」「观感审查没生效」，却不知道该改哪里。
   String get effectiveSkinVisionModel {
     final own = skinVisionModel.trim();
     if (own.isNotEmpty) return own;
-    return defaultVisionModelFor(engine.baseUrl);
+    final byProvider = defaultVisionModelFor(engine.baseUrl);
+    if (byProvider.isNotEmpty) return byProvider;
+    final m = engine.model.trim();
+    return looksMultimodalModel(m) ? m : '';
+  }
+
+  /// 没有可用视觉模型时的原因说明；有可用模型时返回空串。
+  ///
+  /// 文案要求是「说清改哪里」，不是「失败了」。
+  String get skinVisionModelGapHint {
+    if (effectiveSkinVisionModel.isNotEmpty) return '';
+    if (engine.baseUrl.trim().isEmpty) return '翻译接口还没填地址';
+    if (engine.apiKey.trim().isEmpty) return '翻译接口还没填 Key';
+    final model = engine.model.trim();
+    return '这家接口认不出默认视觉模型'
+        '${model.isEmpty ? '' : '，翻译模型 $model 也不是多模态'}：'
+        '请到「皮肤生成 → 视觉模型」手填一个该供应商的多模态模型';
+  }
+
+  /// 名字看起来像多模态模型。纯字符串判断，只用于兜底，不断言真实能力。
+  static bool looksMultimodalModel(String id) {
+    final s = id.toLowerCase();
+    if (s.isEmpty) return false;
+    if (s.contains('vl-') || s.contains('-vl') || s.contains('vision')) return true;
+    return s.contains('omni') ||
+        s.contains('gpt-4o') ||
+        s.contains('gpt-4.1') ||
+        s.contains('gpt-5') ||
+        s.contains('glm-4.5v') ||
+        s.contains('glm-4v') ||
+        s.contains('gemini') ||
+        s.contains('claude-3') ||
+        s.contains('claude-4');
   }
 
   /// 按服务商推默认视觉模型。纯函数，便于单测。
@@ -302,37 +367,81 @@ class AppConfig {
   /// config.json 永久只写占位符，不落明文。
   String imageApiKey = '';
 
-  // ===== 皮肤生成 API 与翻译 API 共用连接配置 =====
-  // 皮肤页的 Key / 接口地址留空 = 继承翻译（engine）那套，用户只需填一次；
-  // 皮肤页单独填过的值优先，老配置行为完全不变（自动兼容）。
-  // 模型名各自的字段独立：翻译模型 engine.model、皮肤设计模型
-  // imageApiExpandModel、备用生图模型 imageApiT2iModel 互不干扰。
-  bool get imageUsesSharedKey => imageApiKey.trim().isEmpty;
-  bool get imageUsesSharedBaseUrl => imageApiBaseUrl.trim().isEmpty;
+  // ===== 皮肤生成完全跟随翻译接口那一套连接 =====
+  //
+  // 历史上有三套并存（翻译 / 图像 / 复核），实测后果是「Key 是 A 家的、地址是
+  // B 家的、模型是 C 家的」三重错配，日志里 401 反复出现。现在只有一个真源：
+  // 地址、Key、供应商全部来自 engine，皮肤这边只剩「用哪个模型」可选。
+  //
+  // [imageApiProvider] / [imageApiBaseUrl] / [imageApiKey] 三个字段只为读老配置
+  // 保留，不参与任何请求；启动时由 [normalizeImageProvider] 把它们对齐到 engine。
 
-  /// 皮肤生成实际生效的 API Key（自己留空则继承翻译 Key）。
-  String get effectiveImageApiKey =>
-      imageUsesSharedKey ? engine.apiKey.trim() : imageApiKey.trim();
+  /// 皮肤生成实际生效的 API Key —— 恒等于翻译接口那一把。
+  ///
+  /// 一个 Key 打通翻译、皮肤设计、视觉审查、图像取色、双模型复核。同一把 Key
+  /// 跨供应商必然 401，所以地址也不再允许分叉（见 [effectiveImageBaseUrl]）。
+  String get effectiveImageApiKey => engine.apiKey.trim();
 
-  /// 皮肤生成实际生效的接口地址（自己留空则继承翻译地址）。
-  String get effectiveImageBaseUrl =>
-      imageUsesSharedBaseUrl ? engine.baseUrl.trim() : imageApiBaseUrl.trim();
+  /// 双模型交叉验证实际生效的 API Key —— 同样恒等于翻译接口那一把。
+  String get effectiveVerifyApiKey => engine.apiKey.trim();
 
-  /// 纯函数：连接配置回退。皮肤页用「未保存的临时输入」计算实际生效值时调用，
-  /// own 留空则回退 shared。独立于 AppConfig 便于单测。
-  static ({String baseUrl, String apiKey}) resolveApiConnection({
-    required String ownBaseUrl,
-    required String ownApiKey,
-    required String sharedBaseUrl,
-    required String sharedApiKey,
-  }) =>
-      (
-        baseUrl: ownBaseUrl.trim().isNotEmpty
-            ? ownBaseUrl.trim()
-            : sharedBaseUrl.trim(),
-        apiKey:
-            ownApiKey.trim().isNotEmpty ? ownApiKey.trim() : sharedApiKey.trim(),
-      );
+  /// 图像接口地址 —— 恒等于翻译接口地址。
+  ///
+  /// 不再有「图像接口单独填地址」：地址一分叉，就变成拿 A 家的 Key 请求 B 家，
+  /// 而图像取色是旁路，失败只会被跳过 —— 用户只会觉得「取色怎么没生效」。
+  String get effectiveImageBaseUrl => engine.baseUrl.trim();
+
+  /// 图像接口供应商 —— 由翻译接口地址推导。
+  ///
+  /// 供应商不是「身份标签」，而是**请求体风格**：通义万相是异步任务制、智谱
+  /// CogView 字段不同、其余走 OpenAI 兼容的 images/generations。所以它必须跟着
+  /// 地址走，否则地址和风格会打架（拿万相的地址发 OpenAI 风格请求 = 400）。
+  String get effectiveImageProvider => imageProviderForBaseUrl(engine.baseUrl);
+
+  /// 按接口地址推图像供应商。纯函数，便于单测。
+  ///
+  /// 返回 '' 表示还没配地址；'custom' 表示认不出家门的 OpenAI 兼容网关
+  /// （按 images/generations 通用风格请求，模型名由用户手填）。
+  static String imageProviderForBaseUrl(String baseUrl) {
+    final b = baseUrl.trim().toLowerCase();
+    if (b.isEmpty) return '';
+    if (b.contains('siliconflow')) return 'siliconflow';
+    if (b.contains('bigmodel') || b.contains('zhipu')) return 'zhipu';
+    if (b.contains('dashscope') || b.contains('aliyuncs')) return 'dashscope';
+    if (b.contains('openai.com')) return 'openai';
+    if (b.contains('deepseek')) return 'deepseek';
+    if (b.contains('volces') || b.contains('ark.cn')) return 'volces';
+    return 'custom';
+  }
+
+  /// 把老配置里的图像供应商 / 地址 / 模型对齐到当前翻译接口。
+  ///
+  /// 只做三件事，全部是「减法」：
+  /// 1. 供应商与地址一律改写为从 engine 推导出的值（地址直接留空 = 跟随）；
+  /// 2. 模型名换供应商后大概率不属于这一家（拿 Qwen 的模型名去请求智谱必然
+  ///    404），所以在曾配置过图像模型、且旧供应商与新供应商不同时，重置成新
+  ///    供应商的默认推荐模型 —— 宁可让用户改一次模型，也不要静默 404；
+  /// 3. 没配置过（模型为空）就保持空 = 不启用，不凭空多出按张计费的调用。
+  ///
+  /// 返回被重置的旧模型名（空表示没动过），供 UI / 日志提示。
+  String normalizeImageProvider() {
+    final provider = effectiveImageProvider;
+    final oldProvider = imageApiProvider.trim();
+    final oldT2i = imageApiT2iModel.trim();
+    imageApiBaseUrl = '';
+    imageApiProvider = provider;
+    if (oldT2i.isEmpty) return '';
+    // 同一家：模型名继续有效，不动。
+    if (oldProvider.isEmpty || oldProvider == provider) return '';
+    final valid = (kT2iModelOptions[provider] ?? const <T2iModelOption>[])
+        .map((o) => o.model)
+        .contains(oldT2i);
+    if (valid) return '';
+    final next = defaultT2iModelFor(provider);
+    imageApiT2iModel = next;
+    imageApiI2iModel = imagePresetById(provider)?.i2iModel ?? '';
+    return oldT2i;
+  }
 
   // 词库页：排序与类型筛选
   String glossarySort = 'enAsc';
@@ -1061,6 +1170,8 @@ class AppConfig {
         cfg.imageApiI2iModel = _str(data, 'imageApiI2iModel');
         cfg.imageApiExpandModel = _str(data, 'imageApiExpandModel');
         cfg.skinVisionModel = _str(data, 'skinVisionModel');
+        cfg.skinLookReview = _bool(data, 'skinLookReview', true);
+        cfg.skinRepairRound = _bool(data, 'skinRepairRound', true);
         final rawImageKey = _str(data, 'imageApiKey');
         cfg.imageApiKey = rawImageKey == kKeyPlaceholder ? '' : rawImageKey;
         cfg.workshopFilter = _str(data, 'workshopFilter', 'all');
@@ -1108,6 +1219,10 @@ class AppConfig {
         e.useGoogle = _bool(data, 'useGoogle');
 
         cfg.glossaryIgnore = _strSet(data, 'glossaryIgnore');
+
+        // 读完 engine 才能推供应商：把老配置里独立的图像供应商 / 地址 / 模型
+        // 对齐到翻译接口（一个真源）。放在最后，保证 engine 已经是最终值。
+        cfg.normalizeImageProvider();
       }
     } catch (_) {
       // JSON 完全损坏仍回退全部默认值，保证程序可启动。
@@ -1121,6 +1236,9 @@ class AppConfig {
   /// 损坏的概率。
   bool saveConfig() {
     try {
+      // 先对齐：interface 只有一份真源，落盘前把「模型属于哪一家」和当前
+      // 翻译地址对齐，避免写下一份自相矛盾的配置（跨家的模型名 = 必然 404）。
+      normalizeImageProvider();
       final data = {
         'useFuzzy': useFuzzy,
         'useCache': useCache,
@@ -1175,12 +1293,16 @@ class AppConfig {
         'modpackInstallDir': modpackInstallDir,
         'glossarySort': glossarySort,
         'glossaryTypeFilter': glossaryTypeFilter,
+        // 图像接口没有自己的地址（恒跟随翻译接口）；供应商这一格记录的是
+        // 「图像模型属于哪一家」，用来在换接口后判断模型名是否还有效。
         'imageApiProvider': imageApiProvider,
-        'imageApiBaseUrl': imageApiBaseUrl,
+        'imageApiBaseUrl': '',
         'imageApiT2iModel': imageApiT2iModel,
         'imageApiI2iModel': imageApiI2iModel,
         'imageApiExpandModel': imageApiExpandModel,
         'skinVisionModel': skinVisionModel,
+        'skinLookReview': skinLookReview,
+        'skinRepairRound': skinRepairRound,
         // 图像 Key 真实值在凭据库，config.json 只写占位符。
         'imageApiKey': imageApiKey.isEmpty ? '' : kKeyPlaceholder,
         'workshopFilter': workshopFilter,

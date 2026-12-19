@@ -5,14 +5,12 @@
 /// 面 → 矩形的表。`kBaseRegions`（手绘页）只覆盖内层，外层帽子/外套那套
 /// 在 `kOuterBlocks` 里，所以这里按同一套布局规则统一推一遍，两层都能查。
 ///
-/// 布局规则（标准 1.8 皮肤，块起点 (x,y)、宽 w、深 d、高 h）：
-///   顶 (x+d, y, w, d)      底 (x+d+w, y, w, d)
-///   右 (x, y+d, d, h)      前 (x+d, y+d, w, h)
-///   左 (x+d+w, y+d, d, h)  后 (x+2d+w, y+d, w, h)
-/// 与 `pixel_skin_painter.dart` 的 `_OuterFaces` 完全同构，改一处要同步另一处。
+/// 布局规则与「块 → 面」推导都在 `core/skin_uv_layout.dart`（唯一一份）：
+/// 顶 (x+d,y) / 底 (x+d+w,y) / 右 (x,y+d) / 前 (x+d,y+d) / 左 (x+d+w,y+d) /
+/// 后 (x+2d+w,y+d)。这里只做「矩形 → 带中文标签的 UvFace」的包装。
 library;
 
-import '../launcher/pixel_skin_painter.dart' show kBaseBlocks, kOuterBlocks;
+import '../core/skin_uv_layout.dart';
 import 'uv_paint_ops.dart' show UvRect;
 
 /// 一个 UV 面。
@@ -68,19 +66,23 @@ const Map<String, String> _faceLabels = {
 String partLabel(String part) => _partLabels[part] ?? part;
 String faceLabel(String face) => _faceLabels[face] ?? face;
 
-/// 把一个块的六个面展开成 [UvFace]。
+/// 把一个块的六个面展开成 [UvFace]（矩形全部来自 [skinFaceRect]）。
 List<UvFace> _facesOf(MapEntry<String, List<int>> e, {required bool outer}) {
   final part = e.key;
-  final v = e.value;
-  final x = v[0], y = v[1], w = v[2], d = v[3], h = v[4];
-  return [
-    UvFace(part: part, face: 'top', x: x + d, y: y, w: w, h: d, outer: outer),
-    UvFace(part: part, face: 'bottom', x: x + d + w, y: y, w: w, h: d, outer: outer),
-    UvFace(part: part, face: 'right', x: x, y: y + d, w: d, h: h, outer: outer),
-    UvFace(part: part, face: 'front', x: x + d, y: y + d, w: w, h: h, outer: outer),
-    UvFace(part: part, face: 'left', x: x + d + w, y: y + d, w: d, h: h, outer: outer),
-    UvFace(part: part, face: 'back', x: x + 2 * d + w, y: y + d, w: w, h: h, outer: outer),
-  ];
+  final out = <UvFace>[];
+  for (final f in SkinFace.values) {
+    final r = skinFaceRect(part, f, outer: outer);
+    out.add(UvFace(
+      part: part,
+      face: f.wire,
+      x: r.x,
+      y: r.y,
+      w: r.w,
+      h: r.h,
+      outer: outer,
+    ));
+  }
+  return out;
 }
 
 /// 内层 + 外层全部 72 个面。

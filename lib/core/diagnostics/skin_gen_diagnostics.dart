@@ -132,6 +132,18 @@ class SkinGenRecord {
   final String? failPhase;
   final String? failReason;
 
+  /// 成图审查结论：null = 没审（老记录 / 关掉了审查）。
+  final bool? reviewPass;
+
+  /// 阻塞项数量。
+  final int? reviewBlocking;
+
+  /// 缺陷类型（`seamMissing` / `faceFlat` / `lookBackBlank` …），只留类型不留文案。
+  final List<String> reviewKinds;
+
+  /// 这一张是否走过定向回炉。
+  final bool repaired;
+
   const SkinGenRecord({
     required this.id,
     required this.time,
@@ -153,6 +165,10 @@ class SkinGenRecord {
     this.recipeChars,
     this.failPhase,
     this.failReason,
+    this.reviewPass,
+    this.reviewBlocking,
+    this.reviewKinds = const [],
+    this.repaired = false,
   });
 
   /// 输入日志前截断，避免一条记录几十 KB。
@@ -181,6 +197,10 @@ class SkinGenRecord {
         'recipeChars': ?recipeChars,
         'failPhase': ?failPhase,
         'failReason': ?failReason,
+        'reviewPass': ?reviewPass,
+        'reviewBlocking': ?reviewBlocking,
+        if (reviewKinds.isNotEmpty) 'reviewKinds': reviewKinds,
+        'repaired': repaired,
       };
 
   factory SkinGenRecord.fromJson(Map<String, dynamic> json) => SkinGenRecord(
@@ -211,6 +231,13 @@ class SkinGenRecord {
         recipeChars: json['recipeChars'] is int ? json['recipeChars'] as int : null,
         failPhase: json['failPhase'] == null ? null : '${json['failPhase']}',
         failReason: json['failReason'] == null ? null : '${json['failReason']}',
+        reviewPass: json['reviewPass'] is bool ? json['reviewPass'] as bool : null,
+        reviewBlocking:
+            json['reviewBlocking'] is int ? json['reviewBlocking'] as int : null,
+        reviewKinds: (json['reviewKinds'] is List)
+            ? (json['reviewKinds'] as List).map((e) => '$e').toList()
+            : const [],
+        repaired: json['repaired'] == true,
       );
 
   static String _clip(String s, int max) =>

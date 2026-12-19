@@ -15,11 +15,8 @@ class WorkshopAdvancedOptions extends StatelessWidget {
     required this.useTm,
     required this.useContextPrompt,
     required this.useDualVerify,
-    required this.obscureKey,
     required this.verifyModelCtl,
     required this.verifyBaseCtl,
-    required this.verifyKeyCtl,
-    required this.extraKeysCtl,
     required this.onUseTmChanged,
     required this.onUseContextPromptChanged,
     required this.onUseDualVerifyChanged,
@@ -30,11 +27,8 @@ class WorkshopAdvancedOptions extends StatelessWidget {
   final bool useTm;
   final bool useContextPrompt;
   final bool useDualVerify;
-  final bool obscureKey;
   final TextEditingController verifyModelCtl;
   final TextEditingController verifyBaseCtl;
-  final TextEditingController verifyKeyCtl;
-  final TextEditingController extraKeysCtl;
   final void Function(bool value) onUseTmChanged;
   final void Function(bool value) onUseContextPromptChanged;
   final void Function(bool value) onUseDualVerifyChanged;
@@ -114,32 +108,16 @@ class WorkshopAdvancedOptions extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 6),
-            TextField(
-              controller: verifyKeyCtl,
-              enabled: !running,
-              obscureText: obscureKey,
-              decoration: const InputDecoration(
-                isDense: true,
-                labelText: '复核 API Key（留空用主 Key）',
-                border: OutlineInputBorder(),
-              ),
+            Text(
+              '复核接口留空 = 用主接口。Key 只有一把，'
+              '翻译、皮肤生成、视觉审查、复核全都用它。',
+              style: TextStyle(fontSize: 11, color: c.muted),
             ),
           ],
-          const SizedBox(height: 6),
-          TextField(
-            controller: extraKeysCtl,
-            enabled: !running,
-            maxLines: 2,
-            decoration: const InputDecoration(
-              isDense: true,
-              labelText: '额外 API Key（逗号/换行分隔，轮询绕限流）',
-              border: OutlineInputBorder(),
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              '密钥只存在本机 config.json，不会上传。多 Key 会轮流发请求；'
+              '密钥只存在本机系统凭据库（config.json 里只有占位符），不会上传。'
               '双模型复核会额外消耗一次额度。',
               style: TextStyle(fontSize: 11, color: c.muted),
             ),

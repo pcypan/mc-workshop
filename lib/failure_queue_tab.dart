@@ -95,7 +95,7 @@ class _FailureQueueTabState extends State<FailureQueueTab> {
             useCache: widget.cfg.useCache,
             apiKeys: widget.cfg.apiKeys,
             verifyModel: widget.cfg.verifyModel,
-            verifyApiKey: widget.cfg.verifyApiKey,
+            verifyApiKey: widget.cfg.effectiveVerifyApiKey,
             verifyBaseUrl: widget.cfg.verifyBaseUrl,
             promptBuilder: promptBuilder,
           );

@@ -34,6 +34,11 @@ import '../core/skin_recipe.dart';
 import '../core/skin_prompt.dart';
 import '../core/vision_chat.dart';
 import '../launcher/pixel_skin_painter.dart';
+import '../launcher/skin_look_review.dart';
+import '../launcher/skin_review.dart';
+import '../core/skin_family.dart';
+import '../launcher/skin_import.dart';
+import '../launcher/skin_turnaround.dart';
 import 'draggable_app_bar.dart';
 import 'manual_skin_painter_page.dart';
 import 'skin_editor_page.dart';
@@ -60,6 +65,8 @@ class _CraftResult {
     required this.gender,
     this.label = '生成',
     this.lockTone = false,
+    this.review,
+    this.repaired = false,
   });
 
   final SkinRecipe recipe;
@@ -68,6 +75,12 @@ class _CraftResult {
   final String prompt; // 实际送给配方模型的文本（扩写后或原输入）
   final CharacterGender gender;
   final String label; // '生成' / '重试' / '微调'
+
+  /// 成图审查结论（null = 没审）。
+  final SkinReviewReport? review;
+
+  /// 这一张是否走过定向回炉。
+  final bool repaired;
   /// 这张图是否关掉了明暗哈希配额（参考图出的图 = true）。微调重绘要沿用它，
   /// 否则改一个颜色会把整张图的明暗重新洗一遍。
   final bool lockTone;
@@ -254,9 +267,13 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     widget.cfg.saveConfig();
     setState(() {});
     final effective = widget.cfg.effectiveSkinVisionModel;
-    widget.onLog(widget.cfg.skinVisionModel.isEmpty
-        ? '视觉模型留空，按接口地址自动使用：${effective.isEmpty ? '无可用默认值' : effective}'
-        : '视觉模型已设为 $effective');
+    if (effective.isEmpty) {
+      widget.onWarn('视觉模型留空且这家接口推不出默认值：${widget.cfg.skinVisionModelGapHint}。');
+    } else {
+      widget.onLog(widget.cfg.skinVisionModel.isEmpty
+          ? '视觉模型留空，按接口地址自动使用：$effective'
+          : '视觉模型已设为 $effective');
+    }
   }
 
   /// 从模型列表里点选视觉模型 → 立即生效；已有参考图时顺手重认一遍。
@@ -272,17 +289,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     if (_refImage != null) await _analyzeReference();
   }
 
-  /// 名字看起来像多模态模型（给「挑一个」列表用，只是提示不是硬判断）。
-  static bool _looksLikeVisionModel(String id) {
-    final s = id.toLowerCase();
-    if (s.contains('vl-') || s.contains('-vl') || s.contains('/qwen3-vl')) return true;
-    return s.contains('vision') ||
-        s.contains('omni') ||
-        s.contains('glm-4.5v') ||
-        s.contains('glm-5') ||
-        s.contains('gpt-4o') ||
-        s.contains('gemini');
-  }
+  /// 名字看起来像多模态模型（给「挑一个」列表用）。
+  ///
+  /// 判断逻辑放在 AppConfig 里，和视觉模型的第三档兜底（翻译模型本身就是
+  /// 多模态时直接用）共用同一份规则，免得两处各写一套、越走越偏。
+  static bool _looksLikeVisionModel(String id) =>
+      AppConfig.looksMultimodalModel(id);
 
   // ===== 参考图：选图 → 视觉模型看懂 =====
 
@@ -340,7 +352,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       return null;
     }
     if (cfg.model.isEmpty) {
-      widget.onWarn('没有可用的多模态模型：请在下方「视觉模型」里手动填一个（如 Qwen/Qwen3-VL-32B-Instruct）。');
+      widget.onWarn('没有可用的多模态模型：${widget.cfg.skinVisionModelGapHint}。');
       return null;
     }
 
@@ -502,6 +514,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     required SkinRecipe recipe,
     required bool ok,
     String idSuffix = '',
+    SkinReviewReport? review,
+    bool repaired = false,
   }) {
     try {
       _genLog.append(
@@ -523,6 +537,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           capeOverride: _capeOverrideHint(input, recipe),
           paletteCount: recipe.palette.length,
           ok: ok,
+          reviewPass: review?.pass,
+          reviewBlocking: review?.blocking.length,
+          reviewKinds: review == null
+              ? const <String>[]
+              : <String>{for (final i in review.issues) i.kind}.toList(),
+          repaired: repaired,
         ),
       );
     } catch (_) {
@@ -745,8 +765,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       // 直接当皮肤会全身错位。它能稳妥贡献的是「这个角色到底是什么颜色」。
       // 没配、报错、取色为空 —— 一律跳过，配方照常生成，不改主流程成败。
       final imgCfg = ImageApiConfig(
-        provider: widget.cfg.imageApiProvider,
-        baseUrl: widget.cfg.imageApiBaseUrl,
+        // 供应商与地址都跟随翻译接口（同一个真源）：一分家就必然 401，
+        // 而这条链路是旁路，失败会被跳过，用户只会觉得「取色怎么没生效」。
+        provider: widget.cfg.effectiveImageProvider,
+        baseUrl: widget.cfg.effectiveImageBaseUrl,
         t2iModel: widget.cfg.imageApiT2iModel,
         i2iModel: widget.cfg.imageApiI2iModel,
         apiKey: widget.cfg.effectiveImageApiKey,
@@ -788,9 +810,70 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       );
       if (!mounted) return;
       _lastWasReference = refActive;
+
+      // —— 规格审查 + 一次定向回炉 ——
+      //
+      // 只审第一张成功的配方：批量是「一次抽多张」，逐张回炉会把成本放大 N 倍。
+      // 回炉预算全局只有一次，规格审查用掉了，成图观感审查就不再回炉 ——
+      // 两次 LLM 调用叠在一起，遇到限流会把一次生成拖成三分钟。
+      var outcomes = batch;
+      var repairedOnce = false;
+      if (widget.cfg.skinRepairRound) {
+        SkinBatchOutcome? firstOk;
+        for (final o in outcomes) {
+          if (o.ok) {
+            firstOk = o;
+            break;
+          }
+        }
+        if (firstOk != null && !firstOk.fromPreset) {
+          final v0 = reviewRecipe(firstOk.recipe!);
+          if (!v0.pass) {
+            widget.onLog('规格审查：${v0.summary}，正在定向回炉一次…');
+            try {
+              final fix = await generateSkinBatch(
+                engine,
+                sourceText,
+                count: 1,
+                modelOverride: designModel,
+                slim: slim,
+                allowPreset: false,
+                repairHints: v0.toRepairPrompt(),
+              );
+              final fixed = fix.isEmpty ? null : fix.first;
+              if (fixed != null && fixed.ok) {
+                final v1 = reviewRecipe(fixed.recipe!);
+                if (v1.blocking.length < v0.blocking.length) {
+                  outcomes = [
+                    SkinBatchOutcome(
+                      index: 0,
+                      recipe: fixed.recipe,
+                      raw: fixed.raw,
+                      elapsedMs: fixed.elapsedMs,
+                      fromPreset: false,
+                      repaired: true,
+                    ),
+                    ...outcomes,
+                  ];
+                  repairedOnce = true;
+                  widget.onLog('回炉有效：阻塞项 ${v0.blocking.length} → '
+                      '${v1.blocking.length}，已把回炉版排到第一张。');
+                } else {
+                  widget.onWarn('回炉没有改善（仍有 ${v1.blocking.length} 项），'
+                      '保留原始候选。');
+                }
+              }
+            } catch (e) {
+              widget.onWarn('回炉失败，保留原始候选：$e');
+            }
+          }
+        }
+      }
+
       // 批量里每张的 raw / 耗时 / 成败独立埋点，见 _finishBatch。
+      final historyBefore = _history.length;
       final okCount = await _finishBatch(
-        batch,
+        outcomes,
         slim,
         label: '生成',
         input: input,
@@ -801,6 +884,40 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         expandError: expandError,
         lockTone: lockTone,
       );
+
+      // —— 成图观感审查（可选，一次生成只跑一次）——
+      //
+      // 放在绘制之后：只有像素才能回答「背面是不是一块平色」。
+      // 只看选中的第一张；失败/未配置一律跳过，绝不阻断交付。
+      if (okCount > 0 &&
+          !repairedOnce &&
+          widget.cfg.skinLookReview &&
+          !outcomes.any((o) => o.fromPreset)) {
+        final look = await _reviewLook(
+          _history[historyBefore].png,
+          slim: slim,
+        );
+        if (look.skipped) {
+          // 不能静默：开关开着却没跑，必须让用户知道「为什么没跑」。
+          if (look.configIssue) {
+            widget.onWarn('观感审查没跑成：${look.skipReason}');
+          } else {
+            widget.onLog('观感审查已跳过：${look.skipReason}');
+          }
+        } else if (!look.report!.pass) {
+          final report = look.report!;
+          widget.onWarn('观感审查：${report.summary} —— '
+              '${report.blocking.map((i) => i.message).take(2).join('；')}');
+          if (widget.cfg.skinRepairRound) {
+            await _repairFromLook(report, sourceText, slim: slim,
+                model: designModel, input: input, refActive: refActive,
+                didExpand: didExpand, expandMs: expandMs,
+                expandError: expandError, lockTone: lockTone);
+          }
+        } else {
+          widget.onLog('观感审查：${look.report!.summary}');
+        }
+      }
       // 全失败且刚才扩写过：扩写文本可能丢了否定词或过于冗长，用原输入再试一批。
       // 部分成功不重试——已有候选可挑，重试只会重复扣费。
       if (okCount == 0 &&
@@ -869,6 +986,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     required String label,
     bool select = true,
     bool lockTone = false,
+    bool repaired = false,
   }) async {
     if (select) {
       _advanceProgress(0.55, '配方已生成，${SkinGenSkill.phases[2].label}…');
@@ -879,6 +997,18 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       lockTone: lockTone,
       lockOuter: lockTone,
     );
+    // 规格 + 像素两层审查都在本地完成（毫秒级），不联网。
+    // 失败一律降级成「不审」，绝不能因为审查本身把图弄没。
+    var review = reviewRecipe(recipe);
+    try {
+      review = review.merge(await reviewSkinPng(png, slim: slim, recipe: recipe));
+    } catch (_) {}
+    if (!review.pass) {
+      widget.onWarn('成图审查：${review.summary} —— '
+          '${review.blocking.map((i) => i.message).take(2).join('；')}');
+    } else if (review.warnings.isNotEmpty) {
+      widget.onLog('成图审查：${review.summary}');
+    }
     Uint8List? capePng;
     if (recipe.cape.enabled) {
       if (select) {
@@ -895,6 +1025,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       gender: _gender,
       label: label,
       lockTone: lockTone,
+      review: review,
+      repaired: repaired,
     );
     if (!mounted) return result;
     setState(() {
@@ -952,6 +1084,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         continue;
       }
       final recipe = o.recipe!;
+      final res = await _finishRecipe(recipe, slim,
+          label: label, select: false, lockTone: lockTone, repaired: o.repaired);
       _recordGen(
         input: input,
         recipePrompt: prompt,
@@ -966,9 +1100,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         recipe: recipe,
         ok: true,
         idSuffix: suffix,
+        review: res.review,
+        repaired: res.repaired,
       );
-      await _finishRecipe(recipe, slim,
-          label: label, select: false, lockTone: lockTone);
       okCount++;
       if (mounted) {
         _advanceProgress(
@@ -999,6 +1133,102 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     _advanceProgress(1, '生成完成 · $okCount 张候选可挑');
     widget.onLog('本批 $okCount 张已按 UV 绘制完成，硬边色块可直接进游戏。');
     return okCount;
+  }
+
+  /// 把成图渲染成四视图，交给视觉模型做三个二元判定。
+  ///
+  /// 返回 [SkinLookOutcome]：审成了带 [SkinReviewReport]，没审成带**原因**。
+  /// 早期版本这里返回 null 当作「跳过」，结果配置不对时开关开着却一声不响，
+  /// 用户无法得知审查根本没跑 —— 所以现在原因必须回传，由调用方展示。
+  Future<SkinLookOutcome> _reviewLook(
+    Uint8List png, {
+    required bool slim,
+  }) async {
+    final base = widget.cfg.effectiveImageBaseUrl;
+    final key = widget.cfg.effectiveImageApiKey;
+    final model = widget.cfg.effectiveSkinVisionModel;
+    if (model.isEmpty) {
+      return SkinLookOutcome.skipped(
+        widget.cfg.skinVisionModelGapHint,
+        configIssue: true,
+      );
+    }
+    if (base.isEmpty || key.isEmpty) {
+      return const SkinLookOutcome.skipped(
+        '翻译接口还没填地址或 Key',
+        configIssue: true,
+      );
+    }
+    try {
+      final decoded = await decodePngToRgba(png);
+      final sheet = renderTurnaroundRgba(decoded.rgba);
+      return await reviewSkinLook(
+        VisionChatConfig(baseUrl: base, apiKey: key, model: model),
+        sheet,
+        slim: slim,
+      );
+    } catch (e) {
+      return SkinLookOutcome.skipped('四视图渲染失败：$e');
+    }
+  }
+
+  /// 按观感缺陷回炉一张，并把结果排到历史最前（用户直接看到改进版）。
+  ///
+  /// 回炉后不再跑第二次观感审查：那会把一次生成变成两次视觉调用，
+  /// 而视觉模型对同一张图的判定本身就不稳定 —— 复查得到的差异未必是改进。
+  Future<void> _repairFromLook(
+    SkinReviewReport look,
+    String sourceText, {
+    required bool slim,
+    required String model,
+    required String input,
+    required bool refActive,
+    required bool didExpand,
+    required int expandMs,
+    required String? expandError,
+    required bool lockTone,
+  }) async {
+    _advanceProgress(0.6, '按观感审查的意见重画一张…');
+    try {
+      final batch = await generateSkinBatch(
+        widget.cfg.engine,
+        sourceText,
+        count: 1,
+        modelOverride: model,
+        slim: slim,
+        // 回炉必须真改，不能再命中 canonical 预设。
+        allowPreset: false,
+        repairHints: look.toRepairPrompt(),
+      );
+      if (!mounted) return;
+      final marked = [
+        for (final o in batch)
+          SkinBatchOutcome(
+            index: o.index,
+            recipe: o.recipe,
+            raw: o.raw,
+            error: o.error,
+            elapsedMs: o.elapsedMs,
+            fromPreset: o.fromPreset,
+            repaired: true,
+          ),
+      ];
+      await _finishBatch(
+        marked,
+        slim,
+        label: '回炉',
+        input: input,
+        prompt: sourceText,
+        model: model,
+        expanded: didExpand,
+        expandMs: didExpand ? expandMs : null,
+        expandError: expandError,
+        trigger: SkinGenTrigger.retry,
+        lockTone: lockTone,
+      );
+    } catch (e) {
+      widget.onWarn('观感回炉失败，保留现有候选：$e');
+    }
   }
 
   /// 换一批：复用已扩写的提示词重新出配方，不再重复扩写扣费。
@@ -1107,6 +1337,85 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         ),
       ),
     );
+  }
+
+  /// 同族配色变体：拿当前选中的配方换一套色板重画 3 张，不调模型、不花钱。
+  ///
+  /// 只换色不换造型 —— 队伍 / 阵营 / 同一批怪物要的正是「一眼看出是一家」，
+  /// 不是三个新角色。造型相关的哈希（外层覆盖率、发型、免帽子）按
+  /// `skinNameSeed` 去掉变体后缀，保证同族的衣服件数完全一致。
+  Future<void> _spawnFamily() async {
+    if (_busy || _historyIndex < 0 || _historyIndex >= _history.length) return;
+    final current = _history[_historyIndex];
+    setState(() => _busy = true);
+    _advanceProgress(0.3, '按同一套造型换色…');
+    try {
+      final variants = familyVariants(current.recipe, count: 3);
+      final firstIndex = _history.length;
+      for (final v in variants) {
+        await _finishRecipe(
+          v,
+          current.gender == CharacterGender.female,
+          label: '同族',
+          select: false,
+          lockTone: current.lockTone,
+        );
+      }
+      if (!mounted) return;
+      final first = _history[firstIndex];
+      setState(() {
+        _historyIndex = firstIndex;
+        _skinPng = first.png;
+        _capePng = first.capePng;
+        _skinCacheKey = 'skin_craft_${DateTime.now().microsecondsSinceEpoch}';
+        _aiImage = null;
+        _status = '同族变体 ×${variants.length} 已入历史，点缩略图切换';
+      });
+      widget.onLog('已生成 ${variants.length} 个同族变体：'
+          '${variants.map((e) => e.name).join('、')}');
+    } catch (e) {
+      widget.onWarn('同族变体失败：$e');
+    } finally {
+      _clearProgress();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 反推配方：把当前这张 64×64 皮肤还原成可编辑的配方。
+  ///
+  /// 用途是「接手别人的皮肤」：以前只能进编辑器改像素，现在反推完就能调色板、
+  /// 出同族、跟新角色对齐风格。还原度会明确报给用户——低于阈值时只当配色参考。
+  Future<void> _importCurrentSkin() async {
+    final png = _skinPng;
+    if (_busy || png == null) return;
+    setState(() => _busy = true);
+    _advanceProgress(0.3, '正在按分区采样这张皮肤…');
+    try {
+      final decoded = await decodePngToRgba(png);
+      final r = await importSkinRecipe(decoded.rgba, name: '导入皮肤');
+      if (r == null) {
+        widget.onWarn('这张图不是 64×64 皮肤（可能是 64×32 旧版），无法反推配方。');
+        return;
+      }
+      await _finishRecipe(
+        r.recipe,
+        _gender == CharacterGender.female,
+        label: '反推',
+        lockTone: true,
+      );
+      final pct = (r.similarity * 100).round();
+      widget.onLog('反推完成：还原度 $pct%，采到 ${r.sampledColors} 个色；'
+          '${r.notes.join('；')}');
+      if (!r.good) {
+        widget.onWarn('还原度只有 $pct%：这张的图案/徽记没被还原，'
+            '建议只当配色参考，细节请进编辑器手改。');
+      }
+    } catch (e) {
+      widget.onWarn('反推配方失败：$e');
+    } finally {
+      _clearProgress();
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   /// 配方微调：修改调色板色键后本地重绘，不调用模型、不产生费用。
@@ -2030,6 +2339,88 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               ],
             ),
           ],
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '出图后用视觉模型复查一遍',
+                  style: TextStyle(fontSize: 11.5, color: c.text2),
+                ),
+              ),
+              Switch(
+                key: const Key('skin_ai_look_review'),
+                value: widget.cfg.skinLookReview,
+                onChanged: _busy
+                    ? null
+                    : (v) {
+                        widget.cfg.skinLookReview = v;
+                        widget.cfg.saveConfig();
+                        setState(() {});
+                      },
+              ),
+            ],
+          ),
+          Text(
+            '生成完成后再让视觉模型看四视图，只判三件本地测不出的事：'
+            '脸型是否扁、背面有没有专门设计、整体是不是一张纸片。'
+            '会多一次视觉调用；关掉就只做本地像素审查（免费、离线）。',
+            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '不合格自动回炉一次',
+                  style: TextStyle(fontSize: 11.5, color: c.text2),
+                ),
+              ),
+              Switch(
+                key: const Key('skin_ai_repair_round'),
+                value: widget.cfg.skinRepairRound,
+                onChanged: _busy
+                    ? null
+                    : (v) {
+                        widget.cfg.skinRepairRound = v;
+                        widget.cfg.saveConfig();
+                        setState(() {});
+                      },
+              ),
+            ],
+          ),
+          Text(
+            '配方审查没过、或上面那步复查判不合格时，带着问题清单重生成一次；'
+            '只有结果真的变好才替换原候选。关掉后只提示问题、不重画。',
+            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              OutlinedButton.icon(
+                key: const Key('skin_ai_family'),
+                onPressed: (_busy || _history.isEmpty) ? null : _spawnFamily,
+                icon: const Icon(Icons.groups_outlined, size: 16),
+                label: const Text('同族变体 ×3'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                key: const Key('skin_ai_import'),
+                onPressed: (_busy || _skinPng == null) ? null : _importCurrentSkin,
+                icon: const Icon(Icons.settings_backup_restore, size: 16),
+                label: const Text('反推配方'),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  _history.isEmpty
+                      ? '先出一张，再按它的造型换色'
+                      : '换色不花钱；反推会把当前图还原成可编辑配方',
+                  style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
+                ),
+              ),
+            ],
+          ),
         ],
       );
 
@@ -2153,7 +2544,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                 '只有上传参考图时才会调用这一步。地址与 Key 仍复用上面的翻译接口，'
                 '这里只单独挑「看图」的模型——看图要的是多模态，出配方要的是长文本，'
                 '两类模型各干各的才不会互相打折（实测让多模态模型直接出配方：93.9 秒、'
-                '两万输入 token，配色还退化成纯红纯蓝）。留空会按接口地址自动选一个。',
+                '两万输入 token，配色还退化成纯红纯蓝）。留空时按三档回落：这家供应商的'
+                '默认视觉模型 → 翻译模型本身（若它是多模态）→ 都没有则跳过并在日志里说明原因，'
+                '不会一声不响。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
               ),
               const SizedBox(height: 6),
@@ -2168,7 +2561,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                         hintText: widget.cfg.effectiveSkinVisionModel.isEmpty
                             ? '例如 Qwen/Qwen3-VL-32B-Instruct'
                             : '留空 = ${widget.cfg.effectiveSkinVisionModel}',
-                        helperText: '当前生效：${widget.cfg.effectiveSkinVisionModel.isEmpty ? '未确定（请手填）' : widget.cfg.effectiveSkinVisionModel}',
+                        helperText: widget.cfg.effectiveSkinVisionModel.isEmpty
+                            ? '当前没有可用视觉模型：${widget.cfg.skinVisionModelGapHint}'
+                            : '当前生效：${widget.cfg.effectiveSkinVisionModel}',
                         border: const OutlineInputBorder(),
                       ),
                       style: const TextStyle(fontSize: 12),

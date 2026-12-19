@@ -18,7 +18,6 @@ import '../core/engines.dart';
 import '../core/prompt_expander.dart'
     show
         ExpandStrength,
-        defaultExpandModelFor,
         expandProviderForPreset,
         expandStrengthHint,
         expandModelOptionsForUi,
@@ -26,11 +25,7 @@ import '../core/prompt_expander.dart'
 import '../core/glossary.dart';
 import '../core/help_entries.dart' show HelpCategory, kHelpEntries;
 import '../core/image_api.dart'
-    show
-        T2iModelOption,
-        imagePresetById,
-        kImageApiPresets,
-        kT2iModelOptions;
+    show T2iModelOption, imagePresetById, kT2iModelOptions;
 import '../core/modpack_resources.dart'
     show
         cfApiKeyPool,
@@ -200,18 +195,19 @@ class _SettingsTabState extends State<SettingsTab> {
   /// 配方模型（LLM / 多模态）只读文字，认不出中文 IP 的配色 —— 钢铁侠被写成
   /// 棕色、初音被写成灰绿都是实测。配上一个 image / 多模态模型后，可以先让它
   /// 画一张角色立绘，再从图里采主色回填给配方模型当硬约束。
-  /// [_imgProvider] 为空串 = 不使用（回到纯文字配方链路）。
+  ///
+  /// 供应商与接口地址不在这里选：一律跟随翻译接口（只共用一把 Key、一个地址，
+  /// 地址一分叉就必然 401，且失败会被旁路静默跳过）。所以这里只剩两件事：
+  /// 要不要启用（[_imgEnabled]）、用哪个模型（[_imgModelCtl]）。
   late final TextEditingController _imgModelCtl;
-  late final TextEditingController _imgKeyCtl;
-  late String _imgProvider;
+  bool _imgEnabled = false;
   bool _customImgModel = false;
-
-  /// 是否给图像接口单独填 Key。默认 false = 直接用翻译接口那一把，
-  /// 这是绝大多数人的情形（同一家供应商、同一个账号），不该逼人多填一遍。
-  bool _imgKeyCustom = false;
 
   /// 模型下拉里代表「自定义」的哨兵值。用不可能与真实模型重名的字符串。
   static const String _kCustomModel = '__custom__';
+
+  /// 模型下拉里代表「跟随翻译模型」的哨兵值（真实值是空串）。
+  static const String _kFollowModel = '__follow__';
 
   /// 从接口拉到的真实模型列表（空 = 没拉过）。
   List<RemoteModel> _remoteModels = const [];
@@ -261,31 +257,20 @@ class _SettingsTabState extends State<SettingsTab> {
     final expandIds = expandOpts.map((o) => o.model).toList();
     _customExpandModel = savedExpand.isNotEmpty && !expandIds.contains(savedExpand);
 
-    // 皮肤图像模型（可选第二槽）：没配过就是「不使用」，保持老行为不变。
+    // 图像取色（可选第二槽）：供应商与地址一律跟随翻译接口，这里只剩
+    // 「要不要用」「用哪个模型」。
     //
-    // 注意不能只看 imageApiProvider：AppConfig 里它的默认值是 'siliconflow'
-    // （历史遗留），据此判断会变成「所有人都默认开了图像模型」，升级后平白
-    // 多出按张计费的调用。必须以「模型名也非空」作为真的配过。
-    final cfgForImage = widget.cfg;
-    final savedImgProvider = cfgForImage.imageApiProvider.trim();
-    final savedImgModel = cfgForImage.imageApiT2iModel.trim();
-    final imgPreset =
-        savedImgModel.isEmpty ? null : imagePresetById(savedImgProvider);
-    _imgProvider = imgPreset == null ? '' : savedImgProvider;
-    _imgModelCtl = TextEditingController(
-      text: savedImgModel.isNotEmpty
-          ? savedImgModel
-          : (imgPreset?.t2iModel ?? ''),
-    );
-    // Key 留空 = 复用翻译接口的 Key（imageUsesSharedKey），不强制用户再填一遍。
-    _imgKeyCtl = TextEditingController(text: cfgForImage.imageApiKey.trim());
-    // 以前单独填过 Key 的，保持「单独一把」；从没填过就默认共用翻译接口的。
-    _imgKeyCustom = cfgForImage.imageApiKey.trim().isNotEmpty;
-    final imgIds = (kT2iModelOptions[_imgProvider] ?? const <T2iModelOption>[])
-        .map((o) => o.model)
-        .toList();
-    _customImgModel =
-        savedImgModel.isNotEmpty && !imgIds.contains(savedImgModel);
+    // 判断「配过没有」只看模型名：AppConfig 里 imageApiProvider 的历史默认值是
+    // 'siliconflow'，拿它判断会变成「所有人都默认开了图像模型」，升级后平白
+    // 多出按张计费的调用。模型名为空才是真的没配过。
+    final savedImgModel = widget.cfg.imageApiT2iModel.trim();
+    final imgIds =
+        _imageOptionsFor(widget.cfg.effectiveImageProvider).map((o) => o.model).toList();
+    _imgEnabled = savedImgModel.isNotEmpty;
+    _imgModelCtl = TextEditingController(text: savedImgModel);
+    // 不在当前供应商清单里 = 用户手填的自定义模型（老配置跨供应商的已在
+    // AppConfig.load 里对齐过，不会走到这里）。
+    _customImgModel = _imgEnabled && !imgIds.contains(savedImgModel);
 
     _tempCtl = TextEditingController(text: e.temperature.toString());
     _workersCtl = TextEditingController(text: e.maxWorkers.toString());
@@ -425,7 +410,6 @@ class _SettingsTabState extends State<SettingsTab> {
       _modelCtl,
       _expandModelCtl,
       _imgModelCtl,
-      _imgKeyCtl,
       _tempCtl,
       _workersCtl,
       _timeoutCtl,
@@ -794,20 +778,21 @@ class _SettingsTabState extends State<SettingsTab> {
     e.model = _modelCtl.text.trim().isEmpty
         ? 'gpt-4o-mini'
         : _modelCtl.text.trim();
-    // 皮肤生成模型独立存储；留空表示跟随 provider 的强模型兜底（兼容老配置）。
+    // 皮肤生成模型：留空 = 直接用翻译模型（「尽量保持一致」的默认行为），
+    // 只有翻译模型撑不住时才在这里单独换强模型。
     widget.cfg.imageApiExpandModel = _expandModelCtl.text.trim();
-    // 皮肤图像模型（可选第二槽）：provider 为空 = 不使用，此时把模型/地址清空，
-    // 让链路退回纯文字配方，而不是留着一份半配的残留把人误导成「配过了」。
-    final imgPreset = imagePresetById(_imgProvider);
-    widget.cfg.imageApiProvider = imgPreset == null ? '' : _imgProvider;
-    widget.cfg.imageApiBaseUrl = imgPreset?.baseUrl ?? '';
-    widget.cfg.imageApiT2iModel =
-        imgPreset == null ? '' : _imgModelCtl.text.trim();
-    widget.cfg.imageApiI2iModel = imgPreset?.i2iModel ?? '';
-    // 共用态必须写成空串：留着上一把 Key 会让 effectiveImageApiKey 误判成
-    // 「自己有一把」，切供应商后不会跟着翻译接口走。
-    widget.cfg.imageApiKey =
-        _imgKeyCustom ? _imgKeyCtl.text.trim() : '';
+    // 图像取色：供应商与地址一律跟随翻译接口，只留模型名。
+    // 关掉时把模型/图生图一并清空，让链路退回纯文字配方，而不是留一份半配的
+    // 残留把人误导成「配过了」。
+    final imgProvider = widget.cfg.effectiveImageProvider;
+    widget.cfg.imageApiProvider = imgProvider;
+    widget.cfg.imageApiBaseUrl = '';
+    widget.cfg.imageApiT2iModel = _imgEnabled ? _imgModelCtl.text.trim() : '';
+    widget.cfg.imageApiI2iModel =
+        _imgEnabled ? (imagePresetById(imgProvider)?.i2iModel ?? '') : '';
+    // 全系统只有一把 Key：老配置里残留的独立图像 Key 一律清空，避免它以后
+    // 被当成「自己有一把」而绕开统一入口。真实值若在凭据库里，下次启动会重新注入。
+    widget.cfg.imageApiKey = '';
     final temp = double.tryParse(_tempCtl.text.trim());
     if (temp != null || !strictNumbers) e.temperature = temp ?? 0.3;
     final workers = int.tryParse(_workersCtl.text.trim());
@@ -1107,101 +1092,131 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
+  /// 某供应商的文生图模型清单（未知供应商返回空表）。
+  static List<T2iModelOption> _imageOptionsFor(String provider) =>
+      kT2iModelOptions[provider] ?? const <T2iModelOption>[];
+
   /// 皮肤图像模型（可选）：第二个模型槽，image / 多模态。
   ///
   /// 与上面那个配方模型是两件事：配方模型读文字、出 JSON 配方；图像模型看
   /// 画面、提供配色事实。两个都配了才是「双模型」；只配配方模型就是原来的
   /// 纯文字链路，行为完全不变。
+  ///
+  /// 供应商不再由这里选：它由翻译接口地址推导（见
+  /// `AppConfig.effectiveImageProvider`）。UI 只摊开「跟随的是哪一家」，让人
+  /// 一眼知道模型名该填哪一家的货。
   Widget _buildImageModelPicker(McColors c) {
-    final preset = imagePresetById(_imgProvider);
-    final opts = _imgProvider.isEmpty
-        ? const <T2iModelOption>[]
-        : (kT2iModelOptions[_imgProvider] ?? const <T2iModelOption>[]);
+    final provider = widget.cfg.effectiveImageProvider;
+    final opts = _imageOptionsFor(provider);
     final ids = opts.map((o) => o.model).toList();
     final cur = _imgModelCtl.text.trim();
-    final effective = cur.isEmpty ? (preset?.t2iModel ?? '') : cur;
-    final selected = _customImgModel
+    // 认不出的网关没有内置清单，不能凭空填一个别家的模型名（必然 404），
+    // 只给空着让用户自己填。
+    final fallback = opts.isEmpty ? '' : opts.first.model;
+    final effective = cur.isEmpty ? fallback : cur;
+    final selected = (_customImgModel || !ids.contains(cur))
         ? _kCustomModel
-        : (ids.contains(effective) ? effective : (ids.isEmpty ? _kCustomModel : effective));
+        : cur;
+    final providerLabel = imagePresetById(provider)?.label.split('（').first ??
+        (provider.isEmpty ? '未配置' : '自定义兼容接口');
+    // 翻译接口那家根本不提供生图（如 DeepSeek 官方）：开关直接禁用，
+    // 而不是让人打开后每次静默跳过。
+    final noImageHere = provider.isNotEmpty && opts.isEmpty;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        DropdownButtonFormField<String>(
+        SwitchListTile(
           key: const Key('settings_image_model_provider'),
-          isExpanded: true,
-          initialValue: _imgProvider,
-          decoration: const InputDecoration(
-            labelText: '皮肤图像模型（image / 多模态，可选）',
-            border: OutlineInputBorder(),
+          contentPadding: EdgeInsets.zero,
+          value: _imgEnabled && !noImageHere,
+          title: const Text('启用图像取色（跟随翻译供应商）'),
+          subtitle: Text(
+            '供应商：$providerLabel · 地址与 Key 与翻译接口同一份，不能分家',
+            style: TextStyle(fontSize: 11.5, color: c.muted),
           ),
-          items: [
-            const DropdownMenuItem(
-              value: '',
-              child: Text('不使用（纯文字配方）'),
-            ),
-            for (final p in kImageApiPresets)
-              DropdownMenuItem(value: p.id, child: Text(p.label)),
-          ],
-          onChanged: (v) {
-            if (v == null) return;
-            setState(() {
-              _imgProvider = v;
-              _customImgModel = false;
-              _imgModelCtl.text = imagePresetById(v)?.t2iModel ?? '';
-            });
-            _schedulePersist();
-          },
+          onChanged: noImageHere
+              ? null
+              : (v) {
+                  setState(() {
+                    _imgEnabled = v;
+                    _customImgModel = false;
+                    _imgModelCtl.text = v ? fallback : '';
+                  });
+                  _schedulePersist();
+                },
         ),
-        if (preset != null) ...[
-          const SizedBox(height: 8),
-          DropdownButtonFormField<String>(
-            key: const Key('settings_image_model_choice'),
-            isExpanded: true,
-            initialValue: selected,
-            decoration: const InputDecoration(
-              labelText: '图像模型',
-              border: OutlineInputBorder(),
+        if (noImageHere)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(
+              '$providerLabel 不提供生图接口，图像取色在这家不可用。'
+              '想用它请把翻译接口换到硅基流动 / 通义万相 / 智谱 / OpenAI 中的任意一家。',
+              style: TextStyle(fontSize: 11, color: c.gold),
             ),
-            items: [
-              const DropdownMenuItem(
-                value: _kCustomModel,
-                child: Text('自定义（手填）'),
-              ),
-              for (final o in opts)
-                DropdownMenuItem(
-                  value: o.model,
-                  child: Text(o.label),
-                ),
-            ],
-            onChanged: (v) {
-              if (v == null) return;
-              setState(() {
-                if (v == _kCustomModel) {
-                  _customImgModel = true;
-                } else {
-                  _customImgModel = false;
-                  _imgModelCtl.text = v;
-                }
-              });
-              _schedulePersist();
-            },
           ),
-          if (_customImgModel) ...[
+        if (_imgEnabled && !noImageHere) ...[
+          const SizedBox(height: 4),
+          if (opts.isNotEmpty)
+            DropdownButtonFormField<String>(
+              key: const Key('settings_image_model_choice'),
+              isExpanded: true,
+              initialValue: selected,
+              decoration: const InputDecoration(
+                labelText: '图像模型',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                const DropdownMenuItem(
+                  value: _kCustomModel,
+                  child: Text('自定义（手填）'),
+                ),
+                for (final o in opts)
+                  DropdownMenuItem(
+                    value: o.model,
+                    child: Text(o.label),
+                  ),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() {
+                  if (v == _kCustomModel) {
+                    _customImgModel = true;
+                  } else {
+                    _customImgModel = false;
+                    _imgModelCtl.text = v;
+                  }
+                });
+                _schedulePersist();
+              },
+            ),
+          if (_customImgModel || opts.isEmpty) ...[
             const SizedBox(height: 8),
             TextField(
               key: const Key('settings_image_model_custom'),
               controller: _imgModelCtl,
-              onChanged: (_) => _schedulePersist(),
-              decoration: const InputDecoration(
+              onChanged: (_) {
+                setState(() {});
+                _schedulePersist();
+              },
+              decoration: InputDecoration(
                 labelText: '图像模型名称',
                 hintText: '兼容 images 接口的模型 id',
-                border: OutlineInputBorder(),
+                helperText: '必须是 $providerLabel 这家提供的模型',
+                border: const OutlineInputBorder(),
               ),
             ),
           ],
           const SizedBox(height: 8),
           _buildImageKeyRow(c),
+          if (cur.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '还没填图像模型名 —— 现在不会调用图像接口（链路照常按纯文字配方跑）。',
+                style: TextStyle(fontSize: 11, color: c.gold),
+              ),
+            ),
           const SizedBox(height: 6),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1221,7 +1236,9 @@ class _SettingsTabState extends State<SettingsTab> {
           if (opts.any((o) => o.note.isNotEmpty)) ...[
             const SizedBox(height: 4),
             Text(
-              opts.firstWhere((o) => o.model == effective, orElse: () => opts.first).note,
+              opts
+                  .firstWhere((o) => o.model == effective, orElse: () => opts.first)
+                  .note,
               style: TextStyle(fontSize: 10.5, color: c.muted),
             ),
           ],
@@ -1232,117 +1249,68 @@ class _SettingsTabState extends State<SettingsTab> {
 
   /// 图像接口的密钥行。
   ///
-  /// 默认就是「和翻译接口同一把 Key」——同一家供应商、同一个账号是最常见的情形，
-  /// 默认摊一个空输入框只会让人以为还得再填一遍。想用另一把 Key（换账号/换家）
-  /// 才点开输入框。
+  /// 全系统只有一把 Key（翻译 / 皮肤设计 / 视觉审查 / 图像取色 / 复核），
+  /// 这里不再给输入框，只把「当前这把是谁」摊开给用户看。地址也已经跟着翻译
+  /// 接口走，所以不存在「跨供应商发错 Key」这条坑了。
   Widget _buildImageKeyRow(McColors c) {
     final shared = _keyCtl.text.trim();
-    if (!_imgKeyCustom) {
-      final masked = shared.length >= 4
-          ? '****${shared.substring(shared.length - 4)}'
-          : (shared.isEmpty ? '未填写' : '****');
-      final sameFamily = _imageProviderForChatPreset(_apiPreset) == _imgProvider;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            key: const Key('settings_image_model_key_shared'),
-            padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
-            decoration: BoxDecoration(
-              border: Border.all(color: c.muted.withValues(alpha: 0.5)),
-              borderRadius: BorderRadius.circular(4),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.key, size: 15, color: c.muted),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '图像接口密钥：复用翻译接口的 Key（$masked）',
-                    style: TextStyle(fontSize: 13, color: c.muted),
-                  ),
-                ),
-                TextButton(
-                  key: const Key('settings_image_model_key_switch'),
-                  onPressed: () => setState(() => _imgKeyCustom = true),
-                  child: const Text('改用其他 Key'),
-                ),
-              ],
-            ),
-          ),
-          if (shared.isEmpty || !sameFamily)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                shared.isEmpty
-                    ? '翻译接口还没填 Key，图像接口调不起来 —— 先在「OpenAI 兼容接口」里把 Key 填上。'
-                    : '图像供应商和翻译接口不是同一家，共用一把 Key 大概率鉴权失败，建议点「改用其他 Key」。',
-                style: TextStyle(fontSize: 11, color: c.gold),
-              ),
-            ),
-        ],
-      );
-    }
+    final masked = shared.length >= 4
+        ? '****${shared.substring(shared.length - 4)}'
+        : (shared.isEmpty ? '未填写' : '****');
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          key: const Key('settings_image_model_key'),
-          controller: _imgKeyCtl,
-          onChanged: (_) => _schedulePersist(),
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: '图像接口密钥',
-            hintText: 'sk-...',
-            border: OutlineInputBorder(),
+        Container(
+          key: const Key('settings_image_model_key_shared'),
+          padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
+          decoration: BoxDecoration(
+            border: Border.all(color: c.muted.withValues(alpha: 0.5)),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.key, size: 15, color: c.muted),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '图像接口密钥：复用翻译接口的 Key（$masked），全系统共用这一把',
+                  style: TextStyle(fontSize: 13, color: c.muted),
+                ),
+              ),
+            ],
           ),
         ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton(
-            key: const Key('settings_image_model_key_share'),
-            onPressed: () {
-              setState(() {
-                _imgKeyCustom = false;
-                _imgKeyCtl.text = '';
-              });
-              _schedulePersist();
-            },
-            child: const Text('改回共用翻译接口的 Key'),
+        if (shared.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              '翻译接口还没填 Key，图像接口调不起来 —— 先在「OpenAI 兼容接口」里把 Key 填上。',
+              style: TextStyle(fontSize: 11, color: c.gold),
+            ),
           ),
-        ),
       ],
     );
   }
 
-  /// 聊天接口预设 id → 图像接口预设 id。两家命名不统一（glm/zhipu、qwen/dashscope），
-  /// 只用于判断「是不是同一家、能不能共用一把 Key」。
-  String _imageProviderForChatPreset(String chatPreset) => switch (chatPreset) {
-        'glm' => 'zhipu',
-        'qwen' => 'dashscope',
-        _ => chatPreset,
-      };
-
-  /// 皮肤生成模型选择：与汉化模型分开。
+  /// 皮肤生成模型选择。
   ///
-  /// 汉化追求省钱用小模型没问题，但皮肤扩写要认中文 IP、锁配色，
-  /// 小模型（如 Qwen2.5-7B）实测同一角色多次扩写配色会飘。这里单独选强模型，
-  /// 并对弱模型给出明确提醒。
+  /// 默认就是**跟随翻译模型**（同一个模型、同一家、同一把 Key），这是「尽量
+  /// 保持一致」的落地：不额外配就能跑，出问题时也只有一处可查。
+  ///
+  /// 为什么还留一个独立槽：汉化追求省钱会用小模型，而小模型（如 Qwen2.5-7B）
+  /// 认不出中文 IP 名、同一角色多次生成配色会飘，扩写出配方质量明显更差。
+  /// 所以允许单独换一个强模型，并在弱模型上给出明确提醒 —— 但不强制。
   Widget _buildExpandModelPicker(McColors c) {
     final provider = expandProviderForPreset(_apiPreset);
     final opts = expandModelOptionsForUi(provider);
     final ids = opts.map((o) => o.model).toList();
     final cur = _expandModelCtl.text.trim();
-    // 没填过 → 显示推荐强模型作为占位（真正落地由皮肤页兜底逻辑负责）。
-    // 不能用 ids.first：那是按价格排的最便宜项，可能是弱模型，会误导用户。
-    final recommended = defaultExpandModelFor(provider);
-    final effective = cur.isEmpty ? (ids.isEmpty ? '' : recommended) : cur;
-    final selected = _customExpandModel ? _kCustomModel : effective;
-    final safeSelected = selected.isNotEmpty &&
-            selected != _kCustomModel &&
-            ids.contains(selected)
-        ? selected
-        : (ids.isEmpty ? _kCustomModel : (_customExpandModel ? _kCustomModel : recommended));
+    final translationModel = widget.cfg.engine.model.trim();
+    // 真正生效的值：留空 = 翻译模型（见 skinDesignModel）。
+    final effective = cur.isEmpty ? translationModel : cur;
+    final selected = cur.isEmpty
+        ? _kFollowModel
+        : (_customExpandModel || !ids.contains(cur) ? _kCustomModel : cur);
     final strength = strengthOfExpandModel(effective);
 
     return Column(
@@ -1351,24 +1319,35 @@ class _SettingsTabState extends State<SettingsTab> {
         DropdownButtonFormField<String>(
           key: const Key('settings_expand_model_choice'),
           isExpanded: true,
-          initialValue: safeSelected,
+          initialValue: selected,
           decoration: const InputDecoration(
             labelText: '皮肤配方模型（LLM / 多模态）',
             border: OutlineInputBorder(),
           ),
           items: [
-            const DropdownMenuItem(
-                value: _kCustomModel, child: Text('自定义（手填）')),
+            DropdownMenuItem(
+              value: _kFollowModel,
+              child: Text(
+                translationModel.isEmpty
+                    ? '跟随翻译模型'
+                    : '跟随翻译模型（$translationModel）',
+              ),
+            ),
             for (final o in opts)
               DropdownMenuItem(
                 value: o.model,
                 child: Text('${o.valuePick ? '⭐ ' : ''}${o.label}'),
               ),
+            const DropdownMenuItem(
+                value: _kCustomModel, child: Text('自定义（手填）')),
           ],
           onChanged: (v) {
             if (v == null) return;
             setState(() {
-              if (v == _kCustomModel) {
+              if (v == _kFollowModel) {
+                _customExpandModel = false;
+                _expandModelCtl.text = '';
+              } else if (v == _kCustomModel) {
                 _customExpandModel = true;
               } else {
                 _customExpandModel = false;
@@ -1405,7 +1384,10 @@ class _SettingsTabState extends State<SettingsTab> {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                '${expandStrengthHint(strength)}${cur.isEmpty ? '（当前为推荐默认值）' : ''}',
+                cur.isEmpty
+                    ? '${expandStrengthHint(strength)}（当前跟随翻译模型，'
+                        '同一把 Key、同一处配置；要更稳的配色可在上面单挑⭐强模型）'
+                    : expandStrengthHint(strength),
                 style: TextStyle(
                   fontSize: 11,
                   color: strength == ExpandStrength.weak ? c.gold : c.muted,

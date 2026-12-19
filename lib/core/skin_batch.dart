@@ -27,6 +27,7 @@ class SkinBatchOutcome {
     this.error,
     required this.elapsedMs,
     required this.fromPreset,
+    this.repaired = false,
   });
 
   /// 在本批中的序号（从 0 开始），与历史顺序一致。
@@ -38,6 +39,9 @@ class SkinBatchOutcome {
   final Object? error;
   final int elapsedMs;
   final bool fromPreset;
+
+  /// 这一张是审查回炉后的产物（不是模型第一次给出的设计）。
+  final bool repaired;
 
   bool get ok => recipe != null && error == null;
 }
@@ -61,6 +65,8 @@ Future<List<SkinBatchOutcome>> generateSkinBatch(
   /// 长什么样」。用户传了一张钢铁侠照片却拿到内置那份，看起来在跑，其实
   /// 图被静默忽略了 —— 这类失败最难排查。
   bool allowPreset = true,
+  /// 定向回炉的整改清单；非空时跳过 canonical 并拼进用户消息。
+  String repairHints = '',
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
   void Function(int done, int total)? onProgress,
@@ -69,7 +75,8 @@ Future<List<SkinBatchOutcome>> generateSkinBatch(
   if (text.isEmpty) throw ArgumentError.value(character, 'character', '不能为空');
 
   final total = count.clamp(1, 3);
-  final fromPreset = allowPreset && canonicalRecipeFor(text) != null;
+  final fromPreset =
+      allowPreset && repairHints.trim().isEmpty && canonicalRecipeFor(text) != null;
   // canonical 角色每次拿到的都是同一份本地配方，并发只会灌满历史。
   final actual = fromPreset ? 1 : total;
   var done = 0;
@@ -84,6 +91,7 @@ Future<List<SkinBatchOutcome>> generateSkinBatch(
         modelOverride: modelOverride,
         slim: slim,
         allowPreset: allowPreset,
+        repairHints: repairHints,
         client: client,
         timeout: timeout,
         onRawRecipe: (value) => raw = value,

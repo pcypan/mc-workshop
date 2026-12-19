@@ -2609,6 +2609,13 @@ Future<SkinRecipe> generateRecipeFromEngine(
   /// 什么样」。两者同时存在时如果仍走 canonical，用户会看到一张与参考图
   /// 无关的皮肤，而且没有任何报错 —— 静默走错路最难排查。
   bool allowPreset = true,
+
+  /// 定向回炉的整改清单（见 `skin_review.dart` 的 `toRepairPrompt`）。
+  ///
+  /// 只在「上一轮审查没过」时传：拼在用户消息末尾，点名要修哪几项，其余
+  /// 字段保持模型自己的设计。传了它就必须跳过 canonical —— 预设是固定写法，
+  /// 改不了接缝和明度，走预设等于把整改请求丢掉。
+  String repairHints = '',
 }) {
   final chatCfg =
       recipeChatConfigFromEngine(engine, modelOverride: modelOverride);
@@ -2621,7 +2628,8 @@ Future<SkinRecipe> generateRecipeFromEngine(
     chatCfg,
     character,
     slim: slim,
-    allowPreset: allowPreset,
+    allowPreset: allowPreset && repairHints.trim().isEmpty,
+    repairHints: repairHints,
     client: client,
     timeout: timeout,
     onRawRecipe: onRawRecipe,
@@ -2635,6 +2643,7 @@ Future<SkinRecipe> _generateRecipeWithChat(
   String character, {
   required bool slim,
   bool allowPreset = true,
+  String repairHints = '',
   http.Client? client,
   Duration timeout = const Duration(seconds: 90),
   RawRecipeObserver? onRawRecipe,
@@ -2665,9 +2674,11 @@ Future<SkinRecipe> _generateRecipeWithChat(
     {'role': 'system', 'content': systemPrompt},
     {
       'role': 'user',
-      'content':
-          'Character to design as a Minecraft pixel skin: $t'
-          '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}',
+      'content': 'Character to design as a Minecraft pixel skin: $t'
+          '${slim ? '\nBody type: female, slim (Alex) model.' : '\nBody type: male, classic (Steve) model.'}'
+          // 回炉清单放在最后：模型对消息末尾的指令服从度最高，而这里
+          // 恰恰是需要它「只改这几项、别动其它」的地方。
+          '${repairHints.trim().isEmpty ? '' : '\n\n${repairHints.trim()}'}',
     },
   ];
   final ownsClient = client == null;

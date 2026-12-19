@@ -51,7 +51,9 @@ void main() {
     expect(data['openaiKey'], isNot(contains('sk-test')));
     // 图像 API Key 同样不落明文。
     expect(data['imageApiKey'], isNot(contains('sk-image')));
-    expect(data['imageApiProvider'], 'siliconflow');
+    // 图像供应商由翻译地址推导（默认接口是 OpenAI），不再单独存一家。
+    expect(data['imageApiProvider'], 'openai');
+    expect(data['imageApiBaseUrl'], '');
     expect(data['openaiModel'], 'gpt-4o-mini');
     expect(data['themeMode'], 'dark');
     expect(data['wallpaperPath'], 'C:/wallpaper.png');
@@ -88,10 +90,9 @@ void main() {
     expect(reloaded.lastHardcodedJarPath, 'D:/mods/x.jar');
   });
 
-  test('图像 API 配置往返一致，Key 占位符还原为空', () {
+  test('图像模型往返一致；供应商与地址由翻译接口决定', () {
     final cfg = AppConfig(dataDir: tmp.path);
-    cfg.imageApiProvider = 'zhipu';
-    cfg.imageApiBaseUrl = 'https://open.bigmodel.cn/api/paas/v4';
+    cfg.engine.baseUrl = 'https://open.bigmodel.cn/api/paas/v4';
     cfg.imageApiT2iModel = 'cogview-3-flash';
     cfg.imageApiI2iModel = '';
     cfg.imageApiKey = 'sk-image-secret';
@@ -99,24 +100,30 @@ void main() {
 
     final reloaded = AppConfig.loadFrom(tmp.path);
     expect(reloaded.imageApiProvider, 'zhipu');
-    expect(reloaded.imageApiBaseUrl, 'https://open.bigmodel.cn/api/paas/v4');
+    expect(reloaded.imageApiBaseUrl, '', reason: '地址恒跟随翻译接口');
     expect(reloaded.imageApiT2iModel, 'cogview-3-flash');
     // 明文 Key 不落盘，load 后为空（真实值由凭据库注入）。
     expect(reloaded.imageApiKey, isEmpty);
+    expect(reloaded.effectiveImageProvider, 'zhipu');
+    expect(reloaded.effectiveImageBaseUrl, 'https://open.bigmodel.cn/api/paas/v4');
   });
 
-  test('旧配置缺少图像 API 字段时回退到 siliconflow', () {
+  test('旧配置缺少图像 API 字段时按翻译接口推导，且不启用图像取色', () {
     final cfg = AppConfig(dataDir: tmp.path);
+    cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
     cfg.saveConfig();
     final data = jsonDecode(
       File(cfg.configPath).readAsStringSync(),
     ) as Map<String, dynamic>;
     data.remove('imageApiProvider');
     data.remove('imageApiBaseUrl');
+    data.remove('imageApiT2iModel');
     File(cfg.configPath).writeAsStringSync(jsonEncode(data));
     final reloaded = AppConfig.loadFrom(tmp.path);
     expect(reloaded.imageApiProvider, 'siliconflow');
     expect(reloaded.imageApiBaseUrl, '');
+    expect(reloaded.imageApiT2iModel, '');
+    expect(reloaded.effectiveImageProvider, 'siliconflow');
   });
 
   test('旧配置缺少新字段时回退为空', () {
@@ -501,56 +508,109 @@ void main() {
     expect(AppConfig.loadFrom(tmp.path).hasSeenWelcome, isFalse);
   });
 
-  group('皮肤 API 继承翻译配置', () {
-    test('resolveApiConnection：own 留空回退 shared，own 非空优先', () {
-      final inherited = AppConfig.resolveApiConnection(
-        ownBaseUrl: '',
-        ownApiKey: '',
-        sharedBaseUrl: 'https://api.deepseek.com/v1',
-        sharedApiKey: 'sk-shared',
-      );
-      expect(inherited.baseUrl, 'https://api.deepseek.com/v1');
-      expect(inherited.apiKey, 'sk-shared');
-
-      final overridden = AppConfig.resolveApiConnection(
-        ownBaseUrl: 'https://api.siliconflow.cn/v1',
-        ownApiKey: 'sk-own',
-        sharedBaseUrl: 'https://api.deepseek.com/v1',
-        sharedApiKey: 'sk-shared',
-      );
-      expect(overridden.baseUrl, 'https://api.siliconflow.cn/v1');
-      expect(overridden.apiKey, 'sk-own');
-
-      // 只覆盖 Key、地址仍继承：两者独立回退。
-      final mixed = AppConfig.resolveApiConnection(
-        ownBaseUrl: '  ',
-        ownApiKey: 'sk-own',
-        sharedBaseUrl: 'https://api.deepseek.com/v1',
-        sharedApiKey: 'sk-shared',
-      );
-      expect(mixed.baseUrl, 'https://api.deepseek.com/v1');
-      expect(mixed.apiKey, 'sk-own');
-    });
-
-    test('effectiveImage*：皮肤字段空时继承 engine，非空时独立', () {
+  group('皮肤 API 完全跟随翻译配置', () {
+    test('effectiveImage*：地址 / Key / 供应商全部来自 engine，老字段不再生效', () {
       final cfg = AppConfig(dataDir: tmp.path);
       cfg.engine
-        ..baseUrl = 'https://api.deepseek.com/v1'
+        ..baseUrl = 'https://api.siliconflow.cn/v1'
         ..apiKey = 'sk-translate';
 
-      // 新用户：皮肤字段空 → 继承翻译。
-      expect(cfg.imageUsesSharedKey, isTrue);
-      expect(cfg.imageUsesSharedBaseUrl, isTrue);
+      // 一个真源：Key、地址、供应商都从翻译接口这一份推出来。
       expect(cfg.effectiveImageApiKey, 'sk-translate');
-      expect(cfg.effectiveImageBaseUrl, 'https://api.deepseek.com/v1');
-
-      // 老用户：皮肤单独填过 → 独立优先。
-      cfg.imageApiKey = 'sk-skin';
-      cfg.imageApiBaseUrl = 'https://api.siliconflow.cn/v1';
-      expect(cfg.imageUsesSharedKey, isFalse);
-      expect(cfg.imageUsesSharedBaseUrl, isFalse);
-      expect(cfg.effectiveImageApiKey, 'sk-skin');
       expect(cfg.effectiveImageBaseUrl, 'https://api.siliconflow.cn/v1');
+      expect(cfg.effectiveImageProvider, 'siliconflow');
+      expect(cfg.effectiveVerifyApiKey, 'sk-translate');
+
+      // 老配置里残留的独立图像地址 / Key：字段还在（不删用户配置），
+      // 但请求用的仍是翻译那一份 —— 地址分叉就必然 401。
+      cfg.imageApiKey = 'sk-skin';
+      cfg.imageApiBaseUrl = 'https://api.bigmodel.cn/api/paas/v4';
+      expect(cfg.effectiveImageApiKey, 'sk-translate');
+      expect(cfg.effectiveImageBaseUrl, 'https://api.siliconflow.cn/v1');
+      expect(cfg.effectiveImageProvider, 'siliconflow');
+    });
+
+    test('imageProviderForBaseUrl：按地址认家门，认不出算 custom', () {
+      expect(AppConfig.imageProviderForBaseUrl(''), '');
+      expect(
+        AppConfig.imageProviderForBaseUrl('https://api.siliconflow.cn/v1'),
+        'siliconflow',
+      );
+      expect(
+        AppConfig.imageProviderForBaseUrl('https://open.bigmodel.cn/api/paas/v4'),
+        'zhipu',
+      );
+      expect(
+        AppConfig.imageProviderForBaseUrl('https://dashscope.aliyuncs.com/api/v1'),
+        'dashscope',
+      );
+      expect(
+        AppConfig.imageProviderForBaseUrl('https://api.openai.com/v1'),
+        'openai',
+      );
+      expect(
+        AppConfig.imageProviderForBaseUrl('https://my-gateway.example.com/v1'),
+        'custom',
+      );
+    });
+
+    test('normalizeImageProvider：跨供应商的老图像模型换成新家默认值', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+      cfg.imageApiProvider = 'zhipu';
+      cfg.imageApiBaseUrl = 'https://open.bigmodel.cn/api/paas/v4';
+      cfg.imageApiT2iModel = 'cogview-3-flash';
+      cfg.imageApiI2iModel = '';
+
+      final replaced = cfg.normalizeImageProvider();
+      expect(replaced, 'cogview-3-flash', reason: '返回被替换的旧模型，供 UI 提示');
+      expect(cfg.imageApiProvider, 'siliconflow');
+      expect(cfg.imageApiBaseUrl, '', reason: '地址恒为空 = 跟随翻译接口');
+      expect(cfg.imageApiT2iModel, 'Kwai-Kolors/Kolors');
+      expect(cfg.imageApiI2iModel, 'Qwen/Qwen-Image-Edit-2509');
+    });
+
+    test('normalizeImageProvider：同家不动，没配过保持不启用', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+
+      // 没配过图像模型：保持空，不凭空多出按张计费的调用。
+      expect(cfg.normalizeImageProvider(), '');
+      expect(cfg.imageApiT2iModel, '');
+
+      // 同家 + 自定义模型名：原样保留。
+      cfg.imageApiProvider = 'siliconflow';
+      cfg.imageApiT2iModel = 'my-own-image-model';
+      expect(cfg.normalizeImageProvider(), '');
+      expect(cfg.imageApiT2iModel, 'my-own-image-model');
+    });
+  });
+
+  group('视觉模型解析', () {
+    test('三档回落：手填 → 供应商默认 → 翻译模型（仅当像多模态）', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine
+        ..baseUrl = 'https://api.siliconflow.cn/v1'
+        ..model = 'Qwen/Qwen2.5-7B-Instruct';
+      expect(cfg.effectiveSkinVisionModel, 'Qwen/Qwen3-VL-32B-Instruct');
+
+      cfg.skinVisionModel = 'my-vl';
+      expect(cfg.effectiveSkinVisionModel, 'my-vl');
+
+      // 认不出的网关 + 翻译模型本来就是多模态 → 直接用翻译那个，配置只需一份。
+      cfg.skinVisionModel = '';
+      cfg.engine
+        ..baseUrl = 'https://my-gateway.example.com/v1'
+        ..model = 'gpt-4o';
+      expect(cfg.effectiveSkinVisionModel, 'gpt-4o');
+      expect(cfg.skinVisionModelGapHint, '');
+
+      // 认不出的网关 + 纯文本模型 → 空，且必须给出「改哪里」的说明。
+      cfg.engine
+        ..apiKey = 'sk-test'
+        ..model = 'Qwen/Qwen2.5-7B-Instruct';
+      expect(cfg.effectiveSkinVisionModel, '');
+      expect(cfg.skinVisionModelGapHint, contains('手填'));
     });
   });
 }
