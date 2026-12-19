@@ -1488,7 +1488,13 @@ class AppConfig {
       // 流程会补一句 —— 「模型怎么没了」必须能问出答案。
       final reset = normalizeImageProvider();
       if (!reset.isEmpty) {
-        pendingSkinModelReset = pendingSkinModelReset.merge(reset);
+        // 先取走旧的再合并，不把「上一次已经说过的」续进这一次：设置页弹完
+        // 提示就取走了它；但如果旧记录没被取走（比如没有设置页的路径），
+        // 下一次 saveConfig 会把它原样续回来，设置页就会把一句旧话再弹一遍。
+        // 一次调用只对它自己清掉（或恢复）的模型负责。
+        final earlier = pendingSkinModelReset;
+        pendingSkinModelReset = const SkinModelReset.none();
+        pendingSkinModelReset = earlier.merge(reset);
       }
       // 记一笔「这家现在用的是什么」：下次切回来直接恢复，不用重选。
       // 三个槽全空 = 用户显式清空了这家，删记录，避免切换时把它复活。

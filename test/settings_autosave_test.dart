@@ -309,6 +309,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(c.imageApiExpandModel, '', reason: '换到 deepseek 后失焦应当清空');
     expect(c.imageApiT2iModel, '');
+    // 失焦清掉模型必须当场说一声，不能等下次启动的告警才告诉用户。
+    // deepseek 官方不卖生图，提示走的是「图像模型已留空」那条，不叫人去下拉里
+    // 重选（那两项里没有可选项）。
+    expect(find.textContaining('已切换到'), findsOneWidget,
+        reason: '手改地址失焦后也要弹出清空提示，不留静默路径');
+    expect(find.textContaining('图像模型已留空'), findsOneWidget);
+    // 提示要立刻被取走：否则下一次 saveConfig 会把它续进去，设置页再弹一遍旧话。
+    expect(c.pendingSkinModelReset.isEmpty, isTrue,
+        reason: '弹过的提示必须取走，不能留到下次落盘再弹一次');
   });
 
   testWidgets('切回配过的供应商时恢复上次的皮肤模型', (tester) async {

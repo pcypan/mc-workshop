@@ -419,10 +419,16 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   void dispose() {
     // 离开设置页时把最后的输入落盘，避免防抖未触发就丢失。
-    _saveDebounce?.cancel();
+    _cancelPendingPersist();
     // 先收焦点再同步：`_syncFields` 只在地址框失焦时判定是否换了供应商，
     // 带着焦点走会漏掉这次判定，留下一份「模型是 A 家、地址是 B 家」的配置。
+    //
+    // 注意 `unfocus()` 会让地址框的焦点监听同步补一次 `_schedulePersist`，
+    // 页面即将销毁，这个定时器不能再跑（否则 300ms 后回调里 `mounted` 为
+    // false，`_persist` 什么也不做，还会拿着已释放的控制器去读）。所以
+    // unfocus 之后要再取消一次。
     _baseFocus.unfocus();
+    _cancelPendingPersist();
     if (mounted) _syncFields(strictNumbers: true);
     widget.cfg.saveConfig();
     for (final c in [
@@ -895,6 +901,10 @@ class _SettingsTabState extends State<SettingsTab> {
 
   Timer? _saveDebounce;
 
+  /// 清掉挂起的防抖落盘（页面销毁前必须调用，否则定时器会在 dispose 之后
+  /// 触发，去读已释放的控制器）。
+  void _cancelPendingPersist() => _saveDebounce?.cancel();
+
   /// 落盘：先严格写凭据库（回读确认），成功才把 config.json 写成占位符。
   /// 凭据失败时**不写 config**，保留原配置（可能是明文），并明确告警，
   /// 杜绝「占位符已落盘、凭据库没写进去」导致 Key 两头丢。
@@ -923,9 +933,28 @@ class _SettingsTabState extends State<SettingsTab> {
       return; // 不写 config.json：避免 Key 被占位符覆盖后两头丢
     }
     final ok = widget.cfg.saveConfig();
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('设置保存失败，请检查数据目录是否可写')));
+    if (!ok) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('设置保存失败，请检查数据目录是否可写')));
+      }
+      return;
+    }
+    // 落盘时也可能改掉皮肤模型：手改地址（失焦判定换家）走的是 `_persist`
+    // 这条路，不经过 `_blankSkinModelsOnProviderSwitch` 的 SnackBar。saveConfig
+    // 里的 normalizeImageProvider 会把清空/恢复记进 pendingSkinModelReset，
+    // 这里立刻取走并提示，别让它留到下次启动才被看见（那期间用户只会觉得
+    // 「设置页怎么变了」）。设置页内的切换已经自己弹过提示，没有残留。
+    final skinReset = widget.cfg.takePendingSkinModelReset();
+    if (!skinReset.isEmpty && mounted) {
+      final messenger = ScaffoldMessenger.of(context);
+      messenger.clearSnackBars();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(skinReset.message),
+          duration: const Duration(seconds: 6),
+        ),
+      );
     }
   }
 
