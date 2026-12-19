@@ -554,21 +554,28 @@ void main() {
       );
     });
 
-    test('normalizeImageProvider：跨供应商一律清空两个模型槽，交回用户重选', () {
+    test('normalizeImageProvider：跨供应商一律清空三个模型槽，交回用户重选', () {
       final cfg = AppConfig(dataDir: tmp.path);
       cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
       cfg.imageApiProvider = 'zhipu';
       cfg.imageApiBaseUrl = 'https://open.bigmodel.cn/api/paas/v4';
       cfg.imageApiT2iModel = 'cogview-3-flash';
-      cfg.imageApiI2iModel = '';
+      cfg.imageApiI2iModel = 'cogview-4';
+      // 皮肤生成模型填着智谱的（旧供应商 zhipu），换到硅基后同样不匹配。
+      cfg.imageApiExpandModel = 'glm-5.3-flash';
 
-      final replaced = cfg.normalizeImageProvider();
-      expect(replaced, 'cogview-3-flash', reason: '返回被清掉的旧模型，供 UI 提示');
+      final reset = cfg.normalizeImageProvider();
+      expect(reset.t2i, 'cogview-3-flash', reason: '返回被清掉的旧模型，供 UI 提示');
+      expect(reset.i2i, 'cogview-4');
+      expect(reset.expand, 'glm-5.3-flash');
+      expect(reset.provider, 'siliconflow');
+      expect(reset.isEmpty, isFalse);
       expect(cfg.imageApiProvider, 'siliconflow');
       expect(cfg.imageApiBaseUrl, '', reason: '地址恒为空 = 跟随翻译接口');
       // 不再替用户填新家的默认值：静默换模型名同样会让人困惑，统一清空 + 提示。
       expect(cfg.imageApiT2iModel, '');
       expect(cfg.imageApiI2iModel, '');
+      expect(cfg.imageApiExpandModel, '', reason: '皮肤生成模型跟着一起清，与设置页口径一致');
     });
 
     test('normalizeImageProvider：同家不动，没配过保持不启用', () {
@@ -576,13 +583,13 @@ void main() {
       cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
 
       // 没配过图像模型：保持空，不凭空多出按张计费的调用。
-      expect(cfg.normalizeImageProvider(), '');
+      expect(cfg.normalizeImageProvider().isEmpty, isTrue);
       expect(cfg.imageApiT2iModel, '');
 
       // 同家 + 自定义模型名：原样保留。
       cfg.imageApiProvider = 'siliconflow';
       cfg.imageApiT2iModel = 'my-own-image-model';
-      expect(cfg.normalizeImageProvider(), '');
+      expect(cfg.normalizeImageProvider().isEmpty, isTrue);
       expect(cfg.imageApiT2iModel, 'my-own-image-model');
     });
 
@@ -596,13 +603,90 @@ void main() {
       cfg.imageApiBaseUrl = 'https://api.siliconflow.cn/v1';
       cfg.imageApiT2iModel = 'my-gateway/image-model-x';
       cfg.imageApiI2iModel = 'my-gateway/edit-model';
+      cfg.imageApiExpandModel = 'Qwen/Qwen2.5-72B-Instruct';
 
-      expect(cfg.normalizeImageProvider(), 'my-gateway/image-model-x');
+      final reset = cfg.normalizeImageProvider();
+      expect(reset.t2i, 'my-gateway/image-model-x');
+      expect(reset.i2i, 'my-gateway/edit-model');
+      expect(reset.expand, 'Qwen/Qwen2.5-72B-Instruct');
       expect(cfg.effectiveImageProvider, 'custom');
       expect(cfg.imageApiProvider, 'custom');
       expect(cfg.imageApiBaseUrl, '', reason: '地址恒为空 = 跟随翻译接口');
       expect(cfg.imageApiT2iModel, '');
       expect(cfg.imageApiI2iModel, '');
+      expect(cfg.imageApiExpandModel, '');
+    });
+
+    test('normalizeImageProvider：皮肤生成模型旧名恰在新家清单里则保留', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+      // 老配置 imageApiProvider 停在历史默认值 siliconflow，但用户其实已经
+      // 换到硅基、皮肤生成模型挑的也是硅基清单里的强模型 → 不该被清。
+      cfg.imageApiProvider = 'siliconflow';
+      cfg.imageApiExpandModel = 'zai-org/GLM-5.3';
+
+      final reset = cfg.normalizeImageProvider();
+      expect(reset.isEmpty, isTrue);
+      expect(cfg.imageApiExpandModel, 'zai-org/GLM-5.3');
+    });
+
+    test('normalizeImageProvider：只清图像模型、皮肤生成模型不匹配时返回部分记录', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine.baseUrl = 'https://open.bigmodel.cn/api/paas/v4';
+      cfg.imageApiProvider = 'siliconflow';
+      cfg.imageApiT2iModel = 'Kwai-Kolors/Kolors';
+      cfg.imageApiExpandModel = 'zai-org/GLM-5.3'; // 硅基清单里的，智谱里没有 → 清
+
+      final reset = cfg.normalizeImageProvider();
+      expect(reset.t2i, 'Kwai-Kolors/Kolors');
+      expect(reset.expand, 'zai-org/GLM-5.3');
+      expect(cfg.imageApiT2iModel, '');
+      expect(cfg.imageApiExpandModel, '');
+      expect(reset.message, contains('皮肤图像模型'));
+      expect(reset.message, contains('皮肤生成模型'));
+    });
+
+    test('loadFrom：跨供应商模型被清空时记入 pendingSkinModelReset，可被取走', () {
+      final p = '${tmp.path}${Platform.pathSeparator}config.json';
+      File(p).writeAsStringSync(jsonEncode({
+        'openaiBase': 'https://open.bigmodel.cn/api/paas/v4',
+        'openaiModel': 'glm-4-flash',
+        'openaiKey': '@secure-store',
+        'imageApiProvider': 'siliconflow',
+        'imageApiT2iModel': 'Kwai-Kolors/Kolors',
+        'imageApiExpandModel': 'Qwen/Qwen2.5-72B-Instruct',
+      }));
+
+      final cfg = AppConfig.loadFrom(tmp.path);
+      expect(cfg.imageApiT2iModel, '');
+      expect(cfg.imageApiExpandModel, '');
+      expect(cfg.pendingSkinModelReset.isEmpty, isFalse,
+          reason: '启动清空绝不允许静默：必须留下提示记录');
+      expect(cfg.pendingSkinModelReset.t2i, 'Kwai-Kolors/Kolors');
+      expect(cfg.pendingSkinModelReset.expand, 'Qwen/Qwen2.5-72B-Instruct');
+      expect(cfg.pendingSkinModelReset.message, contains('重新选择'));
+
+      // 取走即清空：只提示一次，不重复骚扰。
+      final taken = cfg.takePendingSkinModelReset();
+      expect(taken.isEmpty, isFalse);
+      expect(cfg.pendingSkinModelReset.isEmpty, isTrue);
+    });
+
+    test('loadFrom：同家供应商不产生提示记录', () {
+      final p = '${tmp.path}${Platform.pathSeparator}config.json';
+      File(p).writeAsStringSync(jsonEncode({
+        'openaiBase': 'https://api.siliconflow.cn/v1',
+        'openaiModel': 'Qwen/Qwen2.5-7B-Instruct',
+        'openaiKey': '@secure-store',
+        'imageApiProvider': 'siliconflow',
+        'imageApiT2iModel': 'Kwai-Kolors/Kolors',
+        'imageApiExpandModel': 'zai-org/GLM-5.3',
+      }));
+
+      final cfg = AppConfig.loadFrom(tmp.path);
+      expect(cfg.imageApiT2iModel, 'Kwai-Kolors/Kolors');
+      expect(cfg.imageApiExpandModel, 'zai-org/GLM-5.3');
+      expect(cfg.pendingSkinModelReset.isEmpty, isTrue);
     });
   });
 

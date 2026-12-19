@@ -14,8 +14,10 @@ import 'dashboard_layout.dart'
 import 'engines.dart';
 import 'glossary.dart';
 import 'glossary_audit.dart';
-import 'image_api.dart' show kT2iModelOptions, T2iModelOption;
+import 'image_api.dart'
+    show imagePresetById, kT2iModelOptions, T2iModelOption;
 import 'jar_utils.dart' show JarBackupMode;
+import 'prompt_expander.dart' show ExpandModelOption, kExpandModelOptions;
 import 'safe_fs.dart';
 import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
@@ -95,6 +97,52 @@ EmptyDirCleanupResult cleanEmptyLegacyDirs(
     }
   }
   return EmptyDirCleanupResult(removed: removed, logs: logs);
+}
+
+/// 「换供应商后皮肤相关模型被清空」的一次性记录。
+///
+/// 启动加载时 `normalizeImageProvider` 也会做同样的减法（老配置 / 手工改
+/// config.json / 上次切供应商时程序没来得及落盘），但它没有设置页那套
+/// SnackBar。为了让「模型怎么被清空了」可感知，把清掉的字段原样记下来，
+/// 由启动流程写日志并弹一条警告，而不是静默重置用户的配置。
+class SkinModelReset {
+  const SkinModelReset({
+    required this.provider,
+    required this.t2i,
+    required this.i2i,
+    required this.expand,
+  });
+
+  const SkinModelReset.none()
+      : provider = '',
+        t2i = '',
+        i2i = '',
+        expand = '';
+
+  /// 清空后对齐到的供应商（'' = 翻译接口还没填地址）。
+  final String provider;
+  final String t2i;
+  final String i2i;
+
+  /// 皮肤生成模型（`imageApiExpandModel`）被清掉的旧值，空串 = 没动。
+  final String expand;
+
+  bool get isEmpty =>
+      t2i.isEmpty && i2i.isEmpty && expand.isEmpty;
+
+  /// 给用户看的一句话：说清改了哪些槽、现在归哪家、去哪里重选。
+  String get message {
+    final parts = <String>[
+      if (t2i.isNotEmpty || i2i.isNotEmpty) '皮肤图像模型',
+      if (expand.isNotEmpty) '皮肤生成模型',
+    ];
+    final which = parts.isEmpty ? '' : parts.join('与');
+    final where = provider.isEmpty
+        ? '当前翻译接口还没填地址'
+        : '当前翻译供应商为 ${imagePresetById(provider)?.label ?? provider}';
+    return '检测到供应商变更：$which 已清空（$where），'
+        '请到「设置 → 翻译接口」的皮肤相关下拉里重新选择。';
+  }
 }
 
 class AppConfig {
@@ -417,38 +465,69 @@ class AppConfig {
   ///
   /// 三条规则，全是「减法」：
   /// 1. 供应商与地址一律改写为从 engine 推导出的值（地址直接留空 = 跟随）；
-  /// 2. **换了供应商就清空模型名**（t2i / i2i 两槽都清），交给用户重新下拉选：
-  ///    拿 A 家的模型名去请求 B 家必然 404；替用户填 B 家的默认值又等于静默
-  ///    改了他的配置（早先「换成新家默认推荐模型」就是这么干的，用户回头只
-  ///    看到 404 或「我的模型名怎么变了」）。自定义网关（`custom`）同样清空
-  ///    —— 它的模型名只能手填，清空后输入框空着，比留一个别家的名字诚实。
-  /// 3. 没配置过（两槽都空）就保持空 = 不启用，不凭空多出按张计费的调用。
+  /// 2. **换了供应商就清空模型名**（t2i / i2i / 皮肤生成模型三槽都清），交给
+  ///    用户重新下拉选：拿 A 家的模型名去请求 B 家必然 404；替用户填 B 家的
+  ///    默认值又等于静默改了他的配置（早先「换成新家默认推荐模型」就是这么
+  ///    干的，用户回头只看到 404 或「我的模型名怎么变了」）。自定义网关
+  ///    （`custom`）同样清空 —— 它的模型名只能手填，清空后输入框空着，比留
+  ///    一个别家的名字诚实。
+  /// 3. 没配置过（三槽都空）就保持空 = 不启用，不凭空多出按张计费的调用。
   ///
   /// 一处例外：老配置里 `imageApiProvider` 常年停在历史默认值 'siliconflow'，
   /// 光看它对不上就清空，会把用户刚给「智谱」手挑的 cogview 也一起抹掉。
   /// 所以判定顺序是「同家 → 保留；旧名在新家清单里 → 保留；否则 → 清空」。
-  /// 真正由用户操作触发的切换在设置页即时清空并提示（见 settings_tab 的
-  /// `_blankSkinModelsOnProviderSwitch`），这条只是启动/落盘时的兜底。
-  ///
-  /// 返回被清空的旧模型名（空表示没动过），供 UI / 日志提示「请重新选择」。
-  String normalizeImageProvider() {
+  /// 皮肤生成模型（`imageApiExpandModel`）同理按供应商清单判，与设置页
+  /// `_blankSkinModelsOnProviderSwitch` 的清空范围保持一致（两边都清三槽）。
+  /// 真正由用户操作触发的切换在设置页即时清空并提示，这条只是启动/落盘时
+  /// 的兜底 —— 返回值由调用方（尤其 `loadFrom`）拿去写日志 / 提示，**不许
+  /// 静默**：老用户升级后打开软件若模型被清，必须能知道为什么。
+  SkinModelReset normalizeImageProvider() {
     final provider = effectiveImageProvider;
     final oldProvider = imageApiProvider.trim();
     final oldT2i = imageApiT2iModel.trim();
     final oldI2i = imageApiI2iModel.trim();
+    final oldExpand = imageApiExpandModel.trim();
     imageApiBaseUrl = '';
     imageApiProvider = provider;
-    if (oldT2i.isEmpty && oldI2i.isEmpty) return '';
-    // 同一家：模型名继续有效，不动。
-    if (oldProvider == provider) return '';
-    // 旧名恰好就是新家的型号（只是供应商字段没跟上）：留着，别误伤。
-    final knownHere =
-        (kT2iModelOptions[provider] ?? const <T2iModelOption>[])
-            .any((o) => o.model == oldT2i);
-    if (knownHere) return '';
-    imageApiT2iModel = '';
-    imageApiI2iModel = '';
-    return oldT2i.isNotEmpty ? oldT2i : oldI2i;
+    final t2iOptions = kT2iModelOptions[provider] ?? const <T2iModelOption>[];
+    // 同一家且旧供应商已知：三个槽都有效，不动。旧供应商为空（很早的配置）
+    // 时按「旧名是否恰好在新家清单里」判，避免把刚挑好的模型误清。
+    final sameFamily = oldProvider == provider;
+    // 图像模型：旧名恰好就是新家的型号（只是供应商字段没跟上）→ 留着。
+    final t2iKnownHere = t2iOptions.any((o) => o.model == oldT2i);
+    final clearT2i = oldT2i.isNotEmpty && !sameFamily && !t2iKnownHere;
+    // 生图图生图模型：跟着 t2i 一起清（它是同一家的配套模型，单独留会半配）。
+    final clearI2i = clearT2i && oldI2i.isNotEmpty;
+    // 皮肤生成模型：按扩写模型表的供应商归属判；`custom` 不在表里，视作
+    // 「认不出家门」，除同家外一律清（与设置页口径一致）。
+    final expandOptions = kExpandModelOptions[provider] ?? const <ExpandModelOption>[];
+    final expandKnownHere = expandOptions.any((o) => o.model == oldExpand);
+    final clearExpand =
+        oldExpand.isNotEmpty && !sameFamily && !expandKnownHere;
+    if (clearT2i) imageApiT2iModel = '';
+    if (clearI2i) imageApiI2iModel = '';
+    if (clearExpand) imageApiExpandModel = '';
+    return (clearT2i || clearI2i || clearExpand)
+        ? SkinModelReset(
+            provider: provider,
+            t2i: clearT2i ? oldT2i : '',
+            i2i: clearI2i ? oldI2i : '',
+            expand: clearExpand ? oldExpand : '',
+          )
+        : const SkinModelReset.none();
+  }
+
+  /// 启动加载时被清空、等待 UI 提示的一次性记录；消费后清空。
+  ///
+  /// 只在 `loadFrom` 里被写入（设置页里的切换有自己的 SnackBar 提示），
+  /// 由启动流程交给主界面写日志并弹警告 —— 不落盘、不参与请求。
+  SkinModelReset pendingSkinModelReset = const SkinModelReset.none();
+
+  /// 取走并清空一次性记录。
+  SkinModelReset takePendingSkinModelReset() {
+    final r = pendingSkinModelReset;
+    pendingSkinModelReset = const SkinModelReset.none();
+    return r;
   }
 
   // 词库页：排序与类型筛选
@@ -1230,7 +1309,11 @@ class AppConfig {
 
         // 读完 engine 才能推供应商：把老配置里独立的图像供应商 / 地址 / 模型
         // 对齐到翻译接口（一个真源）。放在最后，保证 engine 已经是最终值。
-        cfg.normalizeImageProvider();
+        //
+        // 返回值绝不丢弃：老用户升级后若这里清掉了他的皮肤模型，必须在启动时
+        // 提示一句（见 main.dart 的 pendingSkinModelReset 处理），否则就是
+        // 「设置怎么被重置了」的静默丢配置。
+        cfg.pendingSkinModelReset = cfg.normalizeImageProvider();
       }
     } catch (_) {
       // JSON 完全损坏仍回退全部默认值，保证程序可启动。

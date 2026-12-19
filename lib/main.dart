@@ -333,6 +333,11 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
         pendingWarnings.add('API Key 迁移异常（$e），已保留配置中的明文。');
       }
     }
+    // 启动时若换供应商把皮肤模型清空过，不能静默：写进启动告警列表（主界面
+    // 首帧后会把它作为警告弹一次并进日志/问题列表）。设置页里的切换另有
+    // SnackBar，这里补的是「打开软件设置就不见了」的那条路。
+    final skinReset = cfg.takePendingSkinModelReset();
+    if (!skinReset.isEmpty) pendingWarnings.add(skinReset.message);
     _startupWarnings.addAll(pendingWarnings);
     // CF Key 独立于翻译凭据库，配置后即可在镜像未同步时回退官方 API。
     configureCurseForgeApiKey(cfg.curseforgeApiKey);
