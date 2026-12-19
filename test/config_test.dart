@@ -688,6 +688,51 @@ void main() {
       expect(cfg.imageApiExpandModel, 'zai-org/GLM-5.3');
       expect(cfg.pendingSkinModelReset.isEmpty, isTrue);
     });
+
+    test('saveConfig：落盘时的清空同样留痕，不留第二条静默路径', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      // 手改接口地址（没走设置页那个下拉）→ 设置页的 SnackBar 不会触发。
+      cfg.engine.baseUrl = 'https://open.bigmodel.cn/api/paas/v4';
+      cfg.imageApiProvider = 'siliconflow';
+      cfg.imageApiExpandModel = 'zai-org/GLM-5.3';
+
+      expect(cfg.saveConfig(), isTrue);
+      expect(cfg.imageApiExpandModel, '', reason: '跨家模型名必须清掉');
+      expect(cfg.pendingSkinModelReset.isEmpty, isFalse,
+          reason: 'saveConfig 清掉模型也必须留痕，否则仍是静默丢配置');
+      expect(cfg.pendingSkinModelReset.expand, 'zai-org/GLM-5.3');
+    });
+
+    test('normalizeImageProvider：t2i 为空时 i2i 跨家也要清', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
+      cfg.imageApiProvider = 'zhipu';
+      cfg.imageApiT2iModel = '';
+      cfg.imageApiI2iModel = 'cogview-4';
+
+      final reset = cfg.normalizeImageProvider();
+      expect(cfg.imageApiI2iModel, '',
+          reason: 'i2i 是别家的模型，留着必然 404');
+      expect(reset.i2i, 'cogview-4');
+    });
+
+    test('提示文案：自定义网关不露内部 id，无生图这家不叫人重选', () {
+      final custom = AppConfig(dataDir: tmp.path);
+      custom.engine.baseUrl = 'https://my-gateway.example.com/v1';
+      custom.imageApiProvider = 'siliconflow';
+      custom.imageApiT2iModel = 'gw/model-x';
+      expect(custom.normalizeImageProvider().message.contains('custom'), isFalse);
+      expect(custom.normalizeImageProvider().message, isNotEmpty);
+
+      final deepseek = AppConfig(dataDir: tmp.path);
+      deepseek.engine.baseUrl = 'https://api.deepseek.com/v1';
+      deepseek.imageApiProvider = 'siliconflow';
+      deepseek.imageApiT2iModel = 'Kwai-Kolors/Kolors';
+      final msg = deepseek.normalizeImageProvider().message;
+      expect(msg.contains('重新选择'), isFalse,
+          reason: '这家没有生图下拉可选，叫用户重选是空指路：$msg');
+      expect(msg, contains('留空'));
+    });
   });
 
   group('视觉模型解析', () {

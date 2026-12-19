@@ -130,17 +130,53 @@ class SkinModelReset {
   bool get isEmpty =>
       t2i.isEmpty && i2i.isEmpty && expand.isEmpty;
 
+  /// 多次清空合并成一条：字段取「先记下的非空值」，供应商取最新的。
+  ///
+  /// `loadFrom` 与 `saveConfig` 都会做减法，一次启动里可能连着清两次；合并
+  /// 是为了不覆盖掉先清掉的那个名字（用户看到的是「到底丢了哪些」）。
+  SkinModelReset merge(SkinModelReset other) => SkinModelReset(
+        provider: other.provider.isNotEmpty ? other.provider : provider,
+        t2i: t2i.isNotEmpty ? t2i : other.t2i,
+        i2i: i2i.isNotEmpty ? i2i : other.i2i,
+        expand: expand.isNotEmpty ? expand : other.expand,
+      );
+
+  /// 这家供应商到底卖不卖生图（不在清单里 / 清单为空 = 不支持）。
+  bool get _providerSellsImages =>
+      imagePresetById(provider) != null &&
+      (kT2iModelOptions[provider] ?? const <T2iModelOption>[]).isNotEmpty;
+
+  /// 用户能看懂的家名：内部 id `custom` 不能直接怼到脸上。
+  String get _providerLabel {
+    if (provider.isEmpty) return '';
+    final preset = imagePresetById(provider);
+    if (preset != null) return preset.label;
+    return provider == 'custom' ? '自定义网关' : provider;
+  }
+
   /// 给用户看的一句话：说清改了哪些槽、现在归哪家、去哪里重选。
+  ///
+  /// 分三种收尾，因为「去哪儿重选」的答案不一样：
+  /// - 接口地址还没填：先补地址；
+  /// - 这家不卖生图（如 DeepSeek 官方）：图像模型留空就是终态，别叫用户去
+  ///   找不存在的东西，说清「皮肤仍能出」；
+  /// - 其余：去设置页两个下拉里重选。
   String get message {
     final parts = <String>[
       if (t2i.isNotEmpty || i2i.isNotEmpty) '皮肤图像模型',
       if (expand.isNotEmpty) '皮肤生成模型',
     ];
     final which = parts.isEmpty ? '' : parts.join('与');
-    final where = provider.isEmpty
-        ? '当前翻译接口还没填地址'
-        : '当前翻译供应商为 ${imagePresetById(provider)?.label ?? provider}';
-    return '检测到供应商变更：$which 已清空（$where），'
+    if (provider.isEmpty) {
+      return '检测到供应商变更：$which 已清空（当前翻译接口还没填地址），'
+          '填好地址后到「设置 → 翻译接口」的皮肤相关下拉里重新选择。';
+    }
+    if (!_providerSellsImages) {
+      return '检测到供应商变更：$which 已清空（当前翻译供应商为 $_providerLabel，'
+          '这家不提供生图接口）。图像模型留空即可，皮肤仍由配方模型出配方、'
+          '本地渲染，照常能生成；要开图像取色请把翻译接口换一家。';
+    }
+    return '检测到供应商变更：$which 已清空（当前翻译供应商为 $_providerLabel），'
         '请到「设置 → 翻译接口」的皮肤相关下拉里重新选择。';
   }
 }
@@ -496,8 +532,11 @@ class AppConfig {
     // 图像模型：旧名恰好就是新家的型号（只是供应商字段没跟上）→ 留着。
     final t2iKnownHere = t2iOptions.any((o) => o.model == oldT2i);
     final clearT2i = oldT2i.isNotEmpty && !sameFamily && !t2iKnownHere;
-    // 生图图生图模型：跟着 t2i 一起清（它是同一家的配套模型，单独留会半配）。
-    final clearI2i = clearT2i && oldI2i.isNotEmpty;
+    // 生图图生图模型：单独判它自己那家。早先「跟着 t2i 一起清」有个洞 ——
+    // t2i 空着、i2i 填着别家的模型时永远清不掉，请求照样 404。
+    final presetI2i = imagePresetById(provider)?.i2iModel.trim() ?? '';
+    final i2iKnownHere = presetI2i.isNotEmpty && oldI2i == presetI2i;
+    final clearI2i = oldI2i.isNotEmpty && !sameFamily && !i2iKnownHere;
     // 皮肤生成模型：按扩写模型表的供应商归属判；`custom` 不在表里，视作
     // 「认不出家门」，除同家外一律清（与设置页口径一致）。
     final expandOptions = kExpandModelOptions[provider] ?? const <ExpandModelOption>[];
@@ -1329,7 +1368,14 @@ class AppConfig {
     try {
       // 先对齐：interface 只有一份真源，落盘前把「模型属于哪一家」和当前
       // 翻译地址对齐，避免写下一份自相矛盾的配置（跨家的模型名 = 必然 404）。
-      normalizeImageProvider();
+      //
+      // 返回值同样不能丢：手改接口地址（没走设置页那个下拉）时这里也会清
+      // 模型，而设置页那条 SnackBar 根本不会触发。留痕到待提示记录里，启动
+      // 流程会补一句 —— 「模型怎么没了」必须能问出答案。
+      final reset = normalizeImageProvider();
+      if (!reset.isEmpty) {
+        pendingSkinModelReset = pendingSkinModelReset.merge(reset);
+      }
       final data = {
         'useFuzzy': useFuzzy,
         'useCache': useCache,
