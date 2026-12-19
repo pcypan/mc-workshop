@@ -64,11 +64,20 @@ jobs:
           & $iscc build_installer.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed: $LASTEXITCODE" }
 
-      - name: Rename installer to versioned ASCII name
+      - name: Verify versioned installer exists
         shell: pwsh
         run: |
           $version = '${{ steps.ver.outputs.version }}'
-          Move-Item -Force 'Output/McWorkshop_Setup.exe' "Output/MCWorkshop_Setup_v$version.exe"
+          # 安装包由 build_installer.iss 直接按版本号命名，这里只校验并列出；
+          # 兼容旧行为：若产物仍是 McWorkshop_Setup.exe 就改名。
+          $named = "Output/MCWorkshop_Setup_v$version.exe"
+          if (-not (Test-Path $named)) {
+            if (Test-Path 'Output/McWorkshop_Setup.exe') {
+              Move-Item -Force 'Output/McWorkshop_Setup.exe' $named
+            } else {
+              throw "installer not found: expected $named"
+            }
+          }
           Get-ChildItem Output/*.exe | Select-Object Name,Length
 
       - name: Build portable zip
