@@ -213,7 +213,7 @@ void main() {
     );
   });
 
-  testWidgets('切换供应商预设会清空皮肤模型并提示重新选择', (tester) async {
+  testWidgets('切到无生图的供应商会清空皮肤模型并说明留空即可', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('settings_preset_clear');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final c = cfg(tmp.path);
@@ -239,7 +239,37 @@ void main() {
     expect(c.imageApiExpandModel, '',
         reason: '换供应商后皮肤生成模型不该留着别家的名字');
     expect(c.imageApiT2iModel, '', reason: '皮肤图像模型同样要清空');
+    // 这家不卖生图：提示语要说明「留空即可、仍有 LLM 兜底」，
+    // 而不是让人去两个下拉里找根本不存在的可选项。
+    expect(find.textContaining('图像模型已留空'), findsOneWidget);
+    expect(find.textContaining('请重新在下面两个下拉里选择'), findsNothing);
+  });
+
+  testWidgets('切到有生图的供应商仍提示重新下拉选择', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('settings_preset_clear2');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final c = cfg(tmp.path);
+    c.imageApiExpandModel = 'my-custom-strong-model';
+    c.imageApiT2iModel = 'Kwai-Kolors/Kolors';
+    c.saveConfig();
+
+    await tester.pumpWidget(wrap(c));
+    await tester.pumpAndSettle();
+
+    final presetField = find.byKey(const Key('settings_api_preset'));
+    await scrollTo(tester, presetField);
+    await tester.pumpAndSettle();
+
+    await tester.tap(presetField);
+    await tester.pumpAndSettle();
+    // 智谱这家有 t2i 清单（cogview），属于「可选」的一类。
+    await tester.tap(find.textContaining('智谱').last);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(c.imageApiExpandModel, '');
+    expect(c.imageApiT2iModel, '');
     expect(find.textContaining('皮肤图像模型已清空'), findsOneWidget,
-        reason: '要明确提示用户重新下拉选择');
+        reason: '有生图能力的家要明确提示用户重新下拉选择');
   });
 }

@@ -942,10 +942,19 @@ class _SettingsTabState extends State<SettingsTab> {
     final label = newProvider.isEmpty
         ? '（接口地址还没填）'
         : (imagePresetById(newProvider)?.label ?? '自定义网关');
+    // 这家人根本不卖生图（如 DeepSeek 官方）：图像模型槽留空就是终态，不该再
+    // 叫人「去下拉里重新选」，那两项里本来就没有可选项。皮肤照常能出 ——
+    // 配方由文本模型出 JSON，本地渲染成像素，图像取色只是额外的取色一步。
+    final noImageHere =
+        imagePresetById(newProvider) != null && _imageOptionsFor(newProvider).isEmpty;
+    final message = noImageHere
+        ? '已切换到$label：这家不提供生图接口，图像模型已留空；'
+            '皮肤仍由配方模型出配方、本地渲染，照常能生成。'
+        : '已切换到$label：皮肤生成模型与皮肤图像模型已清空，'
+            '请重新在下面两个下拉里选择。';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('已切换到$label：皮肤生成模型与皮肤图像模型已清空，'
-            '请重新在下面两个下拉里选择。'),
+        content: Text(message),
         duration: const Duration(seconds: 6),
       ),
     );
@@ -1198,9 +1207,11 @@ class _SettingsTabState extends State<SettingsTab> {
           Padding(
             padding: const EdgeInsets.only(bottom: 6),
             child: Text(
-              '$providerLabel 不提供生图接口，图像取色在这家不可用。'
-              '想用它请把翻译接口换到硅基流动 / 通义万相 / 智谱 / OpenAI 中的任意一家。',
-              style: TextStyle(fontSize: 11, color: c.gold),
+              '$providerLabel 不提供生图接口 —— 「图像模型」这一项就留空，'
+              '不影响出皮肤：配方由上面的皮肤配方模型（LLM）出 JSON、本地渲染成像素，'
+              '图像取色只是额外多一步。真要开它再把翻译接口换到'
+              '硅基流动 / 通义万相 / 智谱 / OpenAI 中的任意一家。',
+              style: TextStyle(fontSize: 11, color: c.muted),
             ),
           ),
         if (_imgEnabled && !noImageHere) ...[
