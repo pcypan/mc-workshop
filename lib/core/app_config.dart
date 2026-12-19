@@ -14,8 +14,7 @@ import 'dashboard_layout.dart'
 import 'engines.dart';
 import 'glossary.dart';
 import 'glossary_audit.dart';
-import 'image_api.dart' show imagePresetById, kT2iModelOptions, T2iModelOption;
-import 'image_api.dart' show defaultT2iModelFor;
+import 'image_api.dart' show kT2iModelOptions, T2iModelOption;
 import 'jar_utils.dart' show JarBackupMode;
 import 'safe_fs.dart';
 import 'target_language.dart';
@@ -416,36 +415,40 @@ class AppConfig {
 
   /// 把老配置里的图像供应商 / 地址 / 模型对齐到当前翻译接口。
   ///
-  /// 只做三件事，全部是「减法」：
+  /// 三条规则，全是「减法」：
   /// 1. 供应商与地址一律改写为从 engine 推导出的值（地址直接留空 = 跟随）；
-  /// 2. 模型名换供应商后大概率不属于这一家（拿 Qwen 的模型名去请求智谱必然
-  ///    404），所以在曾配置过图像模型、且旧供应商与新供应商不同时，重置成新
-  ///    供应商的默认推荐模型 —— 宁可让用户改一次模型，也不要静默 404；
-  /// 3. 没配置过（模型为空）就保持空 = 不启用，不凭空多出按张计费的调用。
+  /// 2. **换了供应商就清空模型名**（t2i / i2i 两槽都清），交给用户重新下拉选：
+  ///    拿 A 家的模型名去请求 B 家必然 404；替用户填 B 家的默认值又等于静默
+  ///    改了他的配置（早先「换成新家默认推荐模型」就是这么干的，用户回头只
+  ///    看到 404 或「我的模型名怎么变了」）。自定义网关（`custom`）同样清空
+  ///    —— 它的模型名只能手填，清空后输入框空着，比留一个别家的名字诚实。
+  /// 3. 没配置过（两槽都空）就保持空 = 不启用，不凭空多出按张计费的调用。
   ///
-  /// 返回被重置的旧模型名（空表示没动过），供 UI / 日志提示。
+  /// 一处例外：老配置里 `imageApiProvider` 常年停在历史默认值 'siliconflow'，
+  /// 光看它对不上就清空，会把用户刚给「智谱」手挑的 cogview 也一起抹掉。
+  /// 所以判定顺序是「同家 → 保留；旧名在新家清单里 → 保留；否则 → 清空」。
+  /// 真正由用户操作触发的切换在设置页即时清空并提示（见 settings_tab 的
+  /// `_blankSkinModelsOnProviderSwitch`），这条只是启动/落盘时的兜底。
+  ///
+  /// 返回被清空的旧模型名（空表示没动过），供 UI / 日志提示「请重新选择」。
   String normalizeImageProvider() {
     final provider = effectiveImageProvider;
     final oldProvider = imageApiProvider.trim();
     final oldT2i = imageApiT2iModel.trim();
+    final oldI2i = imageApiI2iModel.trim();
     imageApiBaseUrl = '';
     imageApiProvider = provider;
-    if (oldT2i.isEmpty) return '';
-    // 翻译接口是自定义网关（`custom`）：认不出家门，模型名只能是用户手填的
-    // 那一个。这里不能按「换供应商」重置——默认值会落到硅基的 Kolors，
-    // 等于把用户自己的模型名换成别家的货，必然 404。保留原样，只把地址清空
-    // 跟随 engine。没有模型名（空）的情况已在上面的 oldT2i.isEmpty 返回。
-    if (provider == 'custom') return '';
+    if (oldT2i.isEmpty && oldI2i.isEmpty) return '';
     // 同一家：模型名继续有效，不动。
-    if (oldProvider.isEmpty || oldProvider == provider) return '';
-    final valid = (kT2iModelOptions[provider] ?? const <T2iModelOption>[])
-        .map((o) => o.model)
-        .contains(oldT2i);
-    if (valid) return '';
-    final next = defaultT2iModelFor(provider);
-    imageApiT2iModel = next;
-    imageApiI2iModel = imagePresetById(provider)?.i2iModel ?? '';
-    return oldT2i;
+    if (oldProvider == provider) return '';
+    // 旧名恰好就是新家的型号（只是供应商字段没跟上）：留着，别误伤。
+    final knownHere =
+        (kT2iModelOptions[provider] ?? const <T2iModelOption>[])
+            .any((o) => o.model == oldT2i);
+    if (knownHere) return '';
+    imageApiT2iModel = '';
+    imageApiI2iModel = '';
+    return oldT2i.isNotEmpty ? oldT2i : oldI2i;
   }
 
   // 词库页：排序与类型筛选

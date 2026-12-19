@@ -28,6 +28,12 @@
 - 只落在六个正面矩形（躯干正/背、双臂正、双腿正），逐像素按材质判定，侧面 4px 宽不画。
 - 位置很关键：晚于 `_strokeSeams`（否则亮边被当成材质交界涂成 trim 黑块）、早于 `_bakeDirectionalLight`（否则被逐行梯度再乘一遍）；与 `noise` 解耦——`noise: 0` 的配方照样有笔触。
 
+### 换供应商清空模型（`lib/core/app_config.dart` + `lib/settings_tab.dart`）
+- 策略统一：换供应商后**不再**替用户填新家的默认模型，而是把 `imageApiT2iModel` / `imageApiI2iModel` 两槽清空，让用户重新下拉选择——静默换名和"拿 A 家的模型名请求 B 家"的 404 一样让人困惑。
+- `normalizeImageProvider`：同家不动；旧名恰好在新家清单里则保留（老配置 `imageApiProvider` 常年停在历史默认值 `siliconflow`，光看它对不上就清空会误伤刚给智谱挑好的 cogview）；否则清空并返回旧名供提示。
+- 设置页 `_blankSkinModelsOnProviderSwitch`：切预设或手改 API 地址导致供应商变化时，立即清空皮肤生成模型与皮肤图像模型两个下拉，并弹提示"已切换到 XX：两个模型已清空，请重新选择"。同一家内改地址（补 `/v1` 等）不触发。
+- 测试：`config_test` 三条断言改写（跨供应商清空 / 同家保留 / 自定义网关也清空、旧名在新家清单里保留），`settings_autosave_test` 的"切预设不覆盖皮肤模型"反转为"清空并提示"。
+
 ### 验证
 - 新增 `skin_diversity_test`(8)、`skin_aesthetics_test`(5)、`skin_part_flat_test`(5)、`skin_material_strokes_test`(4)。
 - 对照图：`cmp_diversity.png`（去撞脸前/后）、`cmp_strokes.png`（笔触开/关放大）。

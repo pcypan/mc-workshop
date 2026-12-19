@@ -554,7 +554,7 @@ void main() {
       );
     });
 
-    test('normalizeImageProvider：跨供应商的老图像模型换成新家默认值', () {
+    test('normalizeImageProvider：跨供应商一律清空两个模型槽，交回用户重选', () {
       final cfg = AppConfig(dataDir: tmp.path);
       cfg.engine.baseUrl = 'https://api.siliconflow.cn/v1';
       cfg.imageApiProvider = 'zhipu';
@@ -563,11 +563,12 @@ void main() {
       cfg.imageApiI2iModel = '';
 
       final replaced = cfg.normalizeImageProvider();
-      expect(replaced, 'cogview-3-flash', reason: '返回被替换的旧模型，供 UI 提示');
+      expect(replaced, 'cogview-3-flash', reason: '返回被清掉的旧模型，供 UI 提示');
       expect(cfg.imageApiProvider, 'siliconflow');
       expect(cfg.imageApiBaseUrl, '', reason: '地址恒为空 = 跟随翻译接口');
-      expect(cfg.imageApiT2iModel, 'Kwai-Kolors/Kolors');
-      expect(cfg.imageApiI2iModel, 'Qwen/Qwen-Image-Edit-2509');
+      // 不再替用户填新家的默认值：静默换模型名同样会让人困惑，统一清空 + 提示。
+      expect(cfg.imageApiT2iModel, '');
+      expect(cfg.imageApiI2iModel, '');
     });
 
     test('normalizeImageProvider：同家不动，没配过保持不启用', () {
@@ -585,22 +586,23 @@ void main() {
       expect(cfg.imageApiT2iModel, 'my-own-image-model');
     });
 
-    test('normalizeImageProvider：自定义网关不重置用户手填的模型名', () {
+    test('normalizeImageProvider：自定义网关同样清空，交给用户重填', () {
       final cfg = AppConfig(dataDir: tmp.path);
       cfg.engine.baseUrl = 'https://my-gateway.example.com/v1';
       // 老配置里 imageApiProvider 的默认值是 siliconflow，但真正请求走的是
-      // 自定义网关；手填的模型名属于这家网关，不能被换成别家的默认值。
+      // 自定义网关。旧模型名是否属于这家网关无从判断，所以一并清空 —— 留着
+      // 别家的名字比空着更糟（空着至少会提示用户填）。
       cfg.imageApiProvider = 'siliconflow';
       cfg.imageApiBaseUrl = 'https://api.siliconflow.cn/v1';
       cfg.imageApiT2iModel = 'my-gateway/image-model-x';
       cfg.imageApiI2iModel = 'my-gateway/edit-model';
 
-      expect(cfg.normalizeImageProvider(), '');
+      expect(cfg.normalizeImageProvider(), 'my-gateway/image-model-x');
       expect(cfg.effectiveImageProvider, 'custom');
       expect(cfg.imageApiProvider, 'custom');
       expect(cfg.imageApiBaseUrl, '', reason: '地址恒为空 = 跟随翻译接口');
-      expect(cfg.imageApiT2iModel, 'my-gateway/image-model-x');
-      expect(cfg.imageApiI2iModel, 'my-gateway/edit-model');
+      expect(cfg.imageApiT2iModel, '');
+      expect(cfg.imageApiI2iModel, '');
     });
   });
 

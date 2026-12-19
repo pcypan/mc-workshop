@@ -213,12 +213,13 @@ void main() {
     );
   });
 
-  testWidgets('切换供应商预设不会联动覆盖皮肤生成模型', (tester) async {
-    final tmp = Directory.systemTemp.createTempSync('settings_preset_no_link');
+  testWidgets('切换供应商预设会清空皮肤模型并提示重新选择', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('settings_preset_clear');
     addTearDown(() => tmp.deleteSync(recursive: true));
     final c = cfg(tmp.path);
-    // 用户自己选的皮肤模型（别家 ID），切供应商也不应被覆盖。
+    // 初始供应商是硅基（cfg 默认地址），皮肤两个模型槽都填了别家的名字。
     c.imageApiExpandModel = 'my-custom-strong-model';
+    c.imageApiT2iModel = 'Kwai-Kolors/Kolors';
     c.saveConfig();
 
     await tester.pumpWidget(wrap(c));
@@ -230,12 +231,15 @@ void main() {
 
     await tester.tap(presetField);
     await tester.pumpAndSettle();
-    // 切到 deepseek 预设。
+    // 切到 deepseek 预设：换了一家，两个槽必须清空。
     await tester.tap(find.textContaining('DeepSeek').last);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(c.imageApiExpandModel, 'my-custom-strong-model',
-        reason: '供应商 API 不变，切预设不应覆盖用户自选的皮肤模型');
+    expect(c.imageApiExpandModel, '',
+        reason: '换供应商后皮肤生成模型不该留着别家的名字');
+    expect(c.imageApiT2iModel, '', reason: '皮肤图像模型同样要清空');
+    expect(find.textContaining('皮肤图像模型已清空'), findsOneWidget,
+        reason: '要明确提示用户重新下拉选择');
   });
 }

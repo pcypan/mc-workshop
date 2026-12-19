@@ -182,6 +182,9 @@ class _SettingsTabState extends State<SettingsTab> {
   /// 当前 OpenAI 兼容接口预设（由已保存的地址/模型反推）。
   late String _apiPreset;
 
+  /// 进页面时生效的图像供应商；任何让它变化的操作都要清空皮肤模型槽。
+  late String _providerShownAtOpen;
+
   /// 模型下拉里选中「自定义（手填）」时为 true，此时额外渲染手填文本框。
   bool _customModel = false;
 
@@ -248,6 +251,11 @@ class _SettingsTabState extends State<SettingsTab> {
     _customModel = initPreset != null &&
         initPreset.models.isNotEmpty &&
         !initPreset.models.contains(initModel);
+
+    // 供应商切换清空模型：记下进页面时的供应商，任何让地址指向别家的操作
+    // （下拉切预设 / 手改地址）都要把皮肤相关模型槽清空并提示重新下拉，
+    // 否则会出现「模型名还是 A 家的、请求已经打到 B 家」的 404。
+    _providerShownAtOpen = widget.cfg.effectiveImageProvider;
 
     // 皮肤生成模型：老配置没填过就不预设具体值（留空 = 跟随汉化接口的强模型兜底），
     // 但界面要能显示当前 provider 的推荐项作为占位提示。填过则原样恢复。
@@ -778,6 +786,11 @@ class _SettingsTabState extends State<SettingsTab> {
     e.model = _modelCtl.text.trim().isEmpty
         ? 'gpt-4o-mini'
         : _modelCtl.text.trim();
+    // 手改地址也算换供应商：地址指向别家就先把两个皮肤模型槽清掉再写 cfg，
+    // 否则写下去的是一份「模型名还是 A 家的、地址已经是 B 家」的自相矛盾配置。
+    _blankSkinModelsOnProviderSwitch(
+      AppConfig.imageProviderForBaseUrl(e.baseUrl),
+    );
     // 皮肤生成模型：留空 = 直接用翻译模型（「尽量保持一致」的默认行为），
     // 只有翻译模型撑不住时才在这里单独换强模型。
     widget.cfg.imageApiExpandModel = _expandModelCtl.text.trim();
@@ -901,6 +914,41 @@ class _SettingsTabState extends State<SettingsTab> {
       if (!mounted) return;
       _persist();
     });
+  }
+
+  /// 供应商变了就清空皮肤的两个模型槽，并提示用户重新下拉选择。
+  ///
+  /// 为什么不是「替用户选新家的默认模型」（早先的做法）：那等于静默改配置，
+  /// 用户下次只会看到 404，或者惊讶「我的模型名怎么变了」。而保留旧名更糟 ——
+  /// 拿 A 家的模型名请求 B 家是必然 404。所以统一清空 + 明说一句，让选择回到
+  /// 用户手里。自定义网关没有下拉清单，清空后就是空着手填框，同样合理。
+  ///
+  /// 只在真的换家时动手（同一家改地址、补 `/v1` 之类不触发），避免用户连改
+  /// 几个字符就把模型清掉。
+  void _blankSkinModelsOnProviderSwitch(String newProvider) {
+    if (newProvider == _providerShownAtOpen) return;
+    _providerShownAtOpen = newProvider;
+    final hadExpand = _expandModelCtl.text.trim().isNotEmpty;
+    final hadImg = _imgModelCtl.text.trim().isNotEmpty;
+    setState(() {
+      _expandModelCtl.text = '';
+      _customExpandModel = false;
+      _imgModelCtl.text = '';
+      _imgEnabled = false;
+      _customImgModel = false;
+    });
+    if (!mounted) return;
+    if (!hadExpand && !hadImg) return;
+    final label = newProvider.isEmpty
+        ? '（接口地址还没填）'
+        : (imagePresetById(newProvider)?.label ?? '自定义网关');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('已切换到$label：皮肤生成模型与皮肤图像模型已清空，'
+            '请重新在下面两个下拉里选择。'),
+        duration: const Duration(seconds: 6),
+      ),
+    );
   }
 
   /// 模型选择：预设供应商给下拉清单，选「自定义」才出文本框手填。
@@ -3046,10 +3094,15 @@ class _SettingsTabState extends State<SettingsTab> {
                 if (preset != null) {
                   _baseCtl.text = preset.baseUrl;
                   _modelCtl.text = preset.model;
-                  // 皮肤生成模型是用户独立选择，不随供应商切换而联动覆盖。
-                  // 供应商 API（baseUrl/key）本就是同一套，两个模型各选各的。
                 }
               });
+              // 换了家：皮肤那两个模型槽跟着清空并提示重新选（见函数注释）。
+              // 自定义预设没有地址，按「认不出家门」记为 custom。
+              _blankSkinModelsOnProviderSwitch(
+                preset != null
+                    ? AppConfig.imageProviderForBaseUrl(preset.baseUrl)
+                    : 'custom',
+              );
               if (preset != null && preset.note.isNotEmpty) {
                 widget.onLog('${preset.label}：${preset.note}');
               }
