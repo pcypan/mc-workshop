@@ -584,6 +584,24 @@ void main() {
       expect(cfg.normalizeImageProvider(), '');
       expect(cfg.imageApiT2iModel, 'my-own-image-model');
     });
+
+    test('normalizeImageProvider：自定义网关不重置用户手填的模型名', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      cfg.engine.baseUrl = 'https://my-gateway.example.com/v1';
+      // 老配置里 imageApiProvider 的默认值是 siliconflow，但真正请求走的是
+      // 自定义网关；手填的模型名属于这家网关，不能被换成别家的默认值。
+      cfg.imageApiProvider = 'siliconflow';
+      cfg.imageApiBaseUrl = 'https://api.siliconflow.cn/v1';
+      cfg.imageApiT2iModel = 'my-gateway/image-model-x';
+      cfg.imageApiI2iModel = 'my-gateway/edit-model';
+
+      expect(cfg.normalizeImageProvider(), '');
+      expect(cfg.effectiveImageProvider, 'custom');
+      expect(cfg.imageApiProvider, 'custom');
+      expect(cfg.imageApiBaseUrl, '', reason: '地址恒为空 = 跟随翻译接口');
+      expect(cfg.imageApiT2iModel, 'my-gateway/image-model-x');
+      expect(cfg.imageApiI2iModel, 'my-gateway/edit-model');
+    });
   });
 
   group('视觉模型解析', () {

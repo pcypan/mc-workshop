@@ -431,6 +431,11 @@ class AppConfig {
     imageApiBaseUrl = '';
     imageApiProvider = provider;
     if (oldT2i.isEmpty) return '';
+    // 翻译接口是自定义网关（`custom`）：认不出家门，模型名只能是用户手填的
+    // 那一个。这里不能按「换供应商」重置——默认值会落到硅基的 Kolors，
+    // 等于把用户自己的模型名换成别家的货，必然 404。保留原样，只把地址清空
+    // 跟随 engine。没有模型名（空）的情况已在上面的 oldT2i.isEmpty 返回。
+    if (provider == 'custom') return '';
     // 同一家：模型名继续有效，不动。
     if (oldProvider.isEmpty || oldProvider == provider) return '';
     final valid = (kT2iModelOptions[provider] ?? const <T2iModelOption>[])
