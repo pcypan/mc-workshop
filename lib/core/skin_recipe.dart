@@ -144,6 +144,8 @@ class RecipeHead {
     this.hairHex = '',
     this.hairLength = 0,
     this.hairVolume = 0,
+    this.mouthWidth = 0,
+    this.eyeGap = 0,
     this.maskStyle = 'none',
     this.maskColor = 'none',
     this.maskHex = '',
@@ -261,6 +263,18 @@ class RecipeHead {
   /// 发型但发量不同」的主要读法，比再堆一个发型名更能拉开区分度。
   final double hairVolume;
 
+  /// 嘴宽档：-1 = 最窄（2px）/ 0 = 按角色名抽真人分布 / 1 = 最宽（6px）。
+  ///
+  /// 嘴宽本来就是按名字抽的（6px 57%、2px 13%、4px 9%…），但那是「运气」，
+  /// 配方层没法按人物设定主动调。这个档位只做「在已抽到的宽度上加减」，
+  /// 所以既保留分布，又让「抿嘴的刺客」和「大嘴的商人」能显式区分。
+  final double mouthWidth;
+
+  /// 眼距档：-1 = 内收（眼宽同时收到 1px）/ 0 = 标准 / 1 = 外扩。
+  ///
+  /// 8×8 的脸只放得下三档；默认 0 与原写死的 x9–10 / x13–14 完全一致。
+  final double eyeGap;
+
   /// 面罩：none（默认）/ half（遮下半张脸）/ eyes（遮眼部一条）。
   final String maskStyle;
 
@@ -324,6 +338,8 @@ class RecipeHead {
       hairHex: s('hairHex', ''),
       hairLength: n('hairLength', 0).clamp(0.0, 1.0),
       hairVolume: n('hairVolume', 0).clamp(-1.0, 1.0),
+      mouthWidth: n('mouthWidth', 0).clamp(-1.0, 1.0),
+      eyeGap: n('eyeGap', 0).clamp(-1.0, 1.0),
       maskStyle: maskStyle0,
       maskColor: s('maskColor', 'none'),
       maskHex: maskStyle0 == 'none' ? '' : s('maskHex', ''),
@@ -359,6 +375,8 @@ class RecipeHead {
         'hairHex': hairHex,
         'hairLength': hairLength,
         'hairVolume': hairVolume,
+      'mouthWidth': mouthWidth,
+      'eyeGap': eyeGap,
         'maskStyle': maskStyle,
         'maskColor': maskColor,
         'maskHex': maskHex,

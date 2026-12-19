@@ -507,7 +507,7 @@ void _repaintDetailedEyesAfterStroke(PixelBuffer b, SkinRecipe r) {
     }
   }
   _drawEyes(b, r.head.eyeStyle, eye, trim,
-      pupilStyle: r.head.pupilStyle, eyeL: hetL, eyeR: hetR, seed: _eyeSeed(r));
+      pupilStyle: r.head.pupilStyle, eyeL: hetL, eyeR: hetR, seed: _eyeSeed(r), eyeGap: r.head.eyeGap);
 
   // 眼型轮廓同理：它在 `_drawHead` 里画在眉毛之后，这里重画眼睛之后必须
   // 再补一次，否则半个字段都不生效（实测 eyeShape 全部变体最终像素与 auto
@@ -587,4 +587,4 @@ void _strokeSeams(
     b.set(idx % b.size, idx ~/ b.size, edge);
   }
 }
-
+

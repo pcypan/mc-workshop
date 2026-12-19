@@ -45,6 +45,7 @@ const String kRecipeGenSystem =
     'mohawk|bun|twintail|slick|swept|part|partR|curtain|wispy|messy|'
     'longpart|longpartR|ponytail","hairHex":"#RRGGBB",'
     '"hairLength":0.0,"hairVolume":0.0,'
+    '"mouthWidth":0.0,"eyeGap":0.0,'
     '"browStyle":"straight|wide|thick|thin|angry|sad|arched",'
     '"noseStyle":"line|dot|bridge",'
     '"scarStyle":"cheekL|cheekR|brow|cross",'
@@ -334,6 +335,14 @@ const String kRecipeGenSystem =
     'pressing on the brows, -1.0 = flat and forehead showing). Combine a high '
     'volume with "bang"/"curtain" for heavy hair, a negative volume with '
     '"slick"/"swept" for a high forehead.\n'
+    '  * Two numeric dials refine the centre of the face the same way, so two '
+    'characters with identical mouthStyle/eyeStyle still differ:\n'
+    '    mouthWidth -1.0..1.0  narrows or widens the mouth by about 1px from '
+    'whatever the style gives (narrow grim/pout assassin, wide grin '
+    'merchant). Keep 0 for ordinary faces.\n'
+    '    eyeGap -1.0..1.0  moves the eyes apart or closer. Positive = wide set '
+    '(broad, calm, non-human), negative = close set (the eyes also narrow to '
+    '1px: tense, small features). Keep 0 for ordinary faces.\n'
     '  * A level fringe (bang / bowl) covers the whole 8-pixel hairline at the '
     'same height and reads as a child or a cartoon; real adult skins mostly '
     'use a diagonal or split fringe. Prefer part / partR / curtain unless the '
@@ -1383,6 +1392,29 @@ String dilateHairBudget(String style, String name) {
   );
 }
 
+/// 五官形状档：嘴宽 / 眼距。
+///
+/// 嘴宽本身已按角色名抽真人分布（6px 57%、2px 13%…），但「抽」出来的是运气，
+/// 配方层没法按设定主动调；眼距则完全没散过——所有角色都是 x9–10 / x13–14，
+/// 把 30 张自研皮肤的头部正面叠起来就是一个清晰的黑框。
+///
+/// 这里按名字散两档，全部是 ±1px 级别的微调：嘴宽 ±0.5（约 ±1px），
+/// 眼距 20% 外扩 / 20% 内收（内收时眼宽同时收到 1px，避免粘连）。
+({double mouthWidth, double eyeGap}) dilateFaceShape(String name) {
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  final t = ((h2 ~/ 13) ^ (h2 ~/ 397)) & 0x7fffffff;
+  const mouthLadder = [-0.5, 0.0, 0.5, 0.5];
+  const gapLadder = [0.0, 0.0, 1.0, -1.0];
+  return (
+    mouthWidth: mouthLadder[t % mouthLadder.length],
+    eyeGap: gapLadder[(t ~/ 7) % gapLadder.length],
+  );
+}
+
 /// 发色明度下限：把「纯黑」抬成「有明度的深色」。
 ///
 /// 依据（`Output/hair_color_profile.py`，取「露额那一行正上方的像素」当发色，
@@ -1842,6 +1874,22 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
   } else {
     head.remove('hairLength');
     head.remove('hairVolume');
+  }
+  // 嘴宽 / 眼距：同一套逻辑——「0 或缺失」当成没给信息，按名字散档；
+  // 模型真给了非 0 值就尊重。
+  {
+    final shape = dilateFaceShape(r.name);
+    double? dial(Object? raw) =>
+        raw is num ? raw.toDouble() : double.tryParse('${raw ?? ''}');
+    final wRaw = dial(head['mouthWidth']);
+    final gRaw = dial(head['eyeGap']);
+    head['mouthWidth'] =
+        (wRaw == null || wRaw == 0 ? shape.mouthWidth : wRaw)
+            .clamp(-1.0, 1.0)
+            .toDouble();
+    head['eyeGap'] = (gRaw == null || gRaw == 0 ? shape.eyeGap : gRaw)
+        .clamp(-1.0, 1.0)
+        .toDouble();
   }
   // 发色：先抬底（纯黑→有明度的深色），再把深色区的一部分上移到中明度。
   // 理由与阈值见 liftHairTone / dilateHairToneBudget。

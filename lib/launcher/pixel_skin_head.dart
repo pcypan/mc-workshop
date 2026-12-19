@@ -126,7 +126,7 @@ void _drawHead(
   final pupilStyle = r.shading == 'ramp' ? r.head.pupilStyle : 'auto';
 
   _drawEyes(b, r.head.eyeStyle, eyeColor, trim,
-      pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR, seed: _eyeSeed(r));
+      pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR, seed: _eyeSeed(r), eyeGap: r.head.eyeGap);
   _snap('01c_eyes', b);
 
   // 眼睛必须后画、盖回发冠：horns 发冠是 x9 / x14 竖条（第 8–12 行），
@@ -147,7 +147,7 @@ void _drawHead(
       // oval 也一起收进来：它的位置/宽度现在由 seed 决定，硬编码坐标
       // 会和主实现差一格。
       _drawEyes(b, style, eyeColor, trim,
-          pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR, seed: _eyeSeed(r));
+          pupilStyle: pupilStyle, eyeL: hetL, eyeR: hetR, seed: _eyeSeed(r), eyeGap: r.head.eyeGap);
     }
     // 眉毛同理：它在第 10 行，也会被发冠盖掉外侧一列。
     // 这里必须用 _browColorFor 而不是 r.color(h.brow)——后者是原始色，
@@ -768,4 +768,4 @@ void _drawMask(PixelBuffer b, String style, ui.Color mask,
     }
   }
 }
-
+
