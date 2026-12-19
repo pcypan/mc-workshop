@@ -36,6 +36,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
+
+def _force_utf8_stdout() -> None:
+    """CI 的 Python 在 Windows 上默认 stdout 是 cp1252（或 gbk），打印中文会直接
+    UnicodeEncodeError 崩掉。把 stdout/stderr 重配成 UTF-8（errors=replace），
+    本地与 CI 行为一致。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+_force_utf8_stdout()
+
 PUBSPEC = ROOT / "pubspec.yaml"
 APP_CONFIG = ROOT / "lib" / "core" / "app_config.dart"
 INSTALLER = ROOT / "build_installer.iss"
