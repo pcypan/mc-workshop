@@ -726,9 +726,10 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
       [48, 48, 4, 4], [52, 48, 4, 4],
       [48, 52, 4, 12], [52, 52, 4, 12], [56, 52, 4, 12], [60, 52, 4, 12],
     ];
+    final roles = _noiseMaterialAware ? _materialRoles(_toneRecipe(r)) : const <({int argb, String material})>[];
     for (final rect in rects) {
-      applyNoise(b, rect[0], rect[1], rect[2], rect[3],
-          amount: amount, salt: rect[0] * 7 + rect[1] * 3);
+      _applyNoiseByMaterial(b, rect[0], rect[1], rect[2], rect[3],
+          amount: amount, salt: rect[0] * 7 + rect[1] * 3, roles: roles);
     }
   }
 

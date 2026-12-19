@@ -36,6 +36,16 @@ void setNoiseCoverage(double? v) {
   _noiseCoverage = (v ?? kSkinNoiseCoverage).clamp(0.0, 1.0);
 }
 
+/// 是否按材质分级加噪声（默认开）。
+///
+/// 关掉就退回「全图一种 2×2 织纹」的旧行为——留给 A/B 对照与扫参用，
+/// 也让「材质分级到底有没有变好看」这件事可以被截图验证而不是靠感觉。
+bool _noiseMaterialAware = true;
+
+void setNoiseMaterialAware(bool? v) {
+  _noiseMaterialAware = v ?? true;
+}
+
 /// 全局限色的最小色距（`_colorDistanceSq` 量纲），默认见 `_limitGlobal`。
 ///
 /// 这个值才是「色数上不去」的真正天花板：实测把配方 colorLimit 从 22 提到 32，

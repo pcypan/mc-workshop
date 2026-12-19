@@ -71,6 +71,23 @@ void applyPattern(
 ///
 /// 幅度刻意很小（默认 ±7% 明度）：够打破平涂，又不至于看成噪点或脏色。
 /// 只作用于 [x,y,w,h] 内已不透明的像素，不会把透明区染上颜色。
+/// 噪声的材质模式：不同材质在像素画里的「颗粒」形状不一样。
+///
+/// 以前全图只有一种 2×2 抖动，等于给丝绸、皮革、黄铜都糊了同一层砂纸；
+/// 而这些面的大小、稀疏度、方向感本是区分材质的主要线索。
+/// - [kNoiseFabric] 布：2×2 织纹块（原行为，默认值）
+/// - [kNoiseLeather] 皮革：1px 稀疏散点，幅度略大、覆盖率低
+/// - [kNoiseMetal] 金属：3×1 横向刷痕，读起来有轧制方向
+/// - [kNoiseSkin] 皮肤：1px 极轻抖动，几乎看不出颗粒
+/// - [kNoiseHair] 头发：1×2 竖向纹理，顺着头发生长方向
+/// - [kNoiseEmissive] 发光件：完全不抖（一点砂纸都会被读成脏）
+const String kNoiseFabric = 'fabric';
+const String kNoiseLeather = 'leather';
+const String kNoiseMetal = 'metal';
+const String kNoiseSkin = 'skin';
+const String kNoiseHair = 'hair';
+const String kNoiseEmissive = 'emissive';
+
 void applyNoise(
   PixelBuffer b,
   int x,
@@ -79,11 +96,45 @@ void applyNoise(
   int h, {
   double amount = 0.07,
   int salt = 0,
+  String material = kNoiseFabric,
+  /// 只抖满足条件的像素（按材质分区时用）；null 表示整片都抖。
+  bool Function(int px, int py)? only,
 }) {
   if (amount <= 0) return;
+  if (material == kNoiseEmissive) return;
+
+  // 每种材质的采样形状与强度：块越大越像织纹，1px 越像散点，
+  // 3×1 横向块读作金属刷痕。
+  var blockW = 2, blockH = 2;
+  var covMul = 1.0, ampMul = 1.0;
+  if (material == kNoiseLeather) {
+    blockW = 1;
+    blockH = 1;
+    covMul = 0.55;
+    ampMul = 1.25;
+  } else if (material == kNoiseMetal) {
+    blockW = 3;
+    blockH = 1;
+    covMul = 0.85;
+    ampMul = 0.80;
+  } else if (material == kNoiseSkin) {
+    blockW = 1;
+    blockH = 1;
+    covMul = 1.05;
+    ampMul = 0.60;
+  } else if (material == kNoiseHair) {
+    blockW = 1;
+    blockH = 2;
+    covMul = 0.90;
+    ampMul = 0.85;
+  }
+  final coverage = (_noiseCoverage * covMul).clamp(0.0, 1.0);
+  final amp = amount * ampMul;
+
   for (var row = 0; row < h; row++) {
     for (var col = 0; col < w; col++) {
       final px = x + col, py = y + row;
+      if (only != null && !only(px, py)) continue;
       final cur = b.get(px, py);
       if (cur == null) continue;
       // 只抖动不透明像素；半透明（外层衣物边角）保持原样，避免出现脏边。
@@ -95,17 +146,122 @@ void applyNoise(
       // 0.55/0.56/0.57/0.58… 十几个近似色，人眼分不出，只读成「糊」和
       // 「磨砂塑料」。按 2×2 成块后同样的抖动读作「材质颗粒」（像素画里
       // 常见的 checker 纹理），既保留质感又不打乱色阶。
-      final n = _coordHash(px ~/ 2, py ~/ 2, salt);
+      final n = _coordHash(px ~/ blockW, py ~/ blockH, salt);
       // 覆盖率：块级抽稀（见 kSkinNoiseCoverage）。用另一套 salt 单独掷骰，
       // 保证「抖哪些块」与「抖多少」互不相关，否则会退化成有规律的图案。
-      // 抽样用与 2×2 分块相同的坐标，四像素共命运，不会出现半块抖半块不抖。
-      if (_coordHash(px ~/ 2, py ~/ 2, salt + 977) > _noiseCoverage) continue;
+      // 抽样用与分块相同的坐标，同一块内像素共命运，不会出现半块抖半块不抖。
+      if (_coordHash(px ~/ blockW, py ~/ blockH, salt + 977) > coverage) {
+        continue;
+      }
       // 映射到 [-1, 1]，多数坐标落在 0 附近，形成自然抖动而非均匀噪点。
-      final delta = (n - 0.5) * 2 * amount;
+      final delta = (n - 0.5) * 2 * amp;
       b.set(px, py,
           delta >= 0 ? PixelBuffer.lighten(cur, delta) : PixelBuffer.darken(cur, 1 + delta));
     }
   }
+}
+
+/// 配方里各材质角色的色值表：(颜色, 噪声模式)。
+///
+/// 传进来的必须是**着色后**的配方（`_toneRecipe` 的结果），此时 `'auto'` /
+/// `'none'` / 调色板键都已解析成具体色值，`color()` 才能给出真正的颜色。
+///
+/// 只收「材质特征明确」的角色：扣具/胸徽/腕环是金属，靴/腰带/袖口是皮革，
+/// 脸是皮肤，头发有自己的方向感，发光件干脆不抖。其余（大面积底布、条纹）
+/// 不登记，落到默认的布料织纹上。
+List<({int argb, String material})> _materialRoles(SkinRecipe t) {
+  final out = <({int argb, String material})>[];
+  void add(String key, String material) {
+    if (key.isEmpty || key == 'none') return;
+    final c = t.color(key);
+    if (c == null) return;
+    if (((c.toARGB32() >> 24) & 0xFF) < 200) return;
+    out.add((argb: c.toARGB32(), material: material));
+  }
+
+  // 发光件：抖动会被读成脏点，一律不碰。
+  add(t.head.crest, kNoiseEmissive);
+  add(t.head.foreheadGem, kNoiseEmissive);
+  // 金属：轧制刷痕。
+  add(t.body.emblem, kNoiseMetal);
+  add(t.outer.buckle, kNoiseMetal);
+  add(t.outer.chestEmblem, kNoiseMetal);
+  add(t.outer.hatTrim, kNoiseMetal);
+  add(t.arms.wrist, kNoiseMetal);
+  add(t.cape.trim, kNoiseMetal);
+  add(t.cape.emblem, kNoiseMetal);
+  // 皮革：稀疏散点。
+  add(t.legs.boot, kNoiseLeather);
+  add(t.legs.belt, kNoiseLeather);
+  add(t.outer.belt, kNoiseLeather);
+  add(t.outer.cuffs, kNoiseLeather);
+  add(t.outer.sash, kNoiseLeather);
+  // 皮肤与头发。
+  add(t.head.base, kNoiseSkin);
+  add(t.head.jaw, kNoiseSkin);
+  add(t.head.hairHex, kNoiseHair);
+  return out;
+}
+
+/// 按「像素离哪个材质色最近」分区加噪声。
+///
+/// 为什么不按 UV 矩形指定材质：一个面里同时有底布、金属扣、发光件，
+/// 按面一刀切只能取最粗的那个。按颜色归角色，等于让「配方里写成什么
+/// 材质的颜色」自己决定颗粒形状——同一块胸口，底布是织纹、胸徽是刷痕。
+///
+/// 离所有角色都远（色阶中间档、花纹色）的像素按布料处理，避免把渐变
+/// 过渡档误判成金属。
+void _applyNoiseByMaterial(
+  PixelBuffer b,
+  int x,
+  int y,
+  int w,
+  int h, {
+  required double amount,
+  required int salt,
+  required List<({int argb, String material})> roles,
+}) {
+  if (roles.isEmpty) {
+    applyNoise(b, x, y, w, h, amount: amount, salt: salt);
+    return;
+  }
+  const farAway = 2400; // 三个通道各差 ~28 以上就算「不是这个材质」
+  String matAt(int px, int py) {
+    final c = b.get(px, py);
+    if (c == null) return kNoiseFabric;
+    final v = c.toARGB32();
+    final pr = (v >> 16) & 0xFF, pg = (v >> 8) & 0xFF, pb = v & 0xFF;
+    var best = 1 << 30;
+    var mat = kNoiseFabric;
+    for (final role in roles) {
+      final rr = (role.argb >> 16) & 0xFF;
+      final rg = (role.argb >> 8) & 0xFF;
+      final rb = role.argb & 0xFF;
+      final d = (pr - rr) * (pr - rr) + (pg - rg) * (pg - rg) + (pb - rb) * (pb - rb);
+      if (d < best) {
+        best = d;
+        mat = role.material;
+      }
+    }
+    return best > farAway ? kNoiseFabric : mat;
+  }
+
+  // 分材质各扫一遍：同一材质连续取样，噪声块不会在分区边界被切断。
+  // salt 各不相同，避免不同材质碰巧落到同一张抖动图上（会读成整片在抖）。
+  const salts = <String, int>{
+    kNoiseLeather: 11,
+    kNoiseMetal: 23,
+    kNoiseSkin: 37,
+    kNoiseHair: 53,
+    kNoiseFabric: 0,
+  };
+  salts.forEach((material, extra) {
+    applyNoise(b, x, y, w, h,
+        amount: amount,
+        salt: salt + extra,
+        material: material,
+        only: (px, py) => matAt(px, py) == material);
+  });
 }
 
 /// 确定性坐标哈希，返回 0..1 的小数。

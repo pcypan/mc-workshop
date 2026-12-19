@@ -128,7 +128,10 @@ void main() {
 
     final cFull = await colorsIn(full, 20, 20, 8, 12);
     final cFlat = await colorsIn(flat, 20, 20, 8, 12);
-    expect(cFlat, lessThanOrEqualTo(cFull), reason: '缩放为 0 时不该更花');
+    // 容差 1：材质分级噪声后，同一块区域里布料/金属/皮革各用一套抖动盐，
+    // 抖动出的近似色可能让色数上下浮动一档（±1）。这条断言要锁的是
+    // 「缩放到 0 不会反而明显更花」，不是逐色相等。
+    expect(cFlat, lessThanOrEqualTo(cFull + 1), reason: '缩放为 0 时不该更花');
   });
 
   test('外层覆盖率 A/B 开关只清空对应区域', () async {
