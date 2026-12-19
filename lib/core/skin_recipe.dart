@@ -142,6 +142,8 @@ class RecipeHead {
     this.eyeColorR = 'none',
     this.hairStyle = 'none',
     this.hairHex = '',
+    this.hairLength = 0,
+    this.hairVolume = 0,
     this.maskStyle = 'none',
     this.maskColor = 'none',
     this.maskHex = '',
@@ -246,6 +248,19 @@ class RecipeHead {
   /// 是 `accent`/`dark` 这类撞色，不如让模型直接给色值。
   final String hairHex;
 
+  /// 发长：0 = 发型表原样，1 = 两鬓与后脑都垂到下颌一线。
+  ///
+  /// 为什么要它：`hairStyle` 是「一种剪影」，同一发型画出来永远是同一个长度，
+  /// 于是「短发/齐肩/披肩」这种最直观的个体差在词表里根本没有表达。
+  /// 这里只拉长两鬓和后脑（正面发际线不动），默认 0 保证旧配方逐像素不变。
+  final double hairLength;
+
+  /// 发量：-1 = 贴头（额头露得多）/ 0 = 发型表原样 / 1 = 厚到压住眉毛。
+  ///
+  /// 改的是正面发际线高度（含逐列剪影），顶面与后脑不动——这是「同一种
+  /// 发型但发量不同」的主要读法，比再堆一个发型名更能拉开区分度。
+  final double hairVolume;
+
   /// 面罩：none（默认）/ half（遮下半张脸）/ eyes（遮眼部一条）。
   final String maskStyle;
 
@@ -273,6 +288,13 @@ class RecipeHead {
     String s(String k, String def) => d![k] is String && (d[k] as String).isNotEmpty
         ? d[k] as String
         : def;
+    // 数值字段：模型偶尔给字符串（"0.4"），也接受；解析不出来就回默认。
+    double n(String k, double def) {
+      final v = d![k];
+      if (v is num) return v.toDouble();
+      final parsed = double.tryParse('${v ?? ''}');
+      return parsed ?? def;
+    }
     // 面罩色只在真有面罩时才有意义。实测模型会在 maskStyle="none" 时照样
     // 写一个 maskHex（老是顺手把脸色填进去），下游没有任何一处会读它，
     // 但它会一路写进配方 JSON 和诊断包。这里直接清空，像素完全不变。
@@ -300,6 +322,8 @@ class RecipeHead {
       eyeColorR: s('eyeColorR', 'none'),
       hairStyle: s('hairStyle', 'none'),
       hairHex: s('hairHex', ''),
+      hairLength: n('hairLength', 0).clamp(0.0, 1.0),
+      hairVolume: n('hairVolume', 0).clamp(-1.0, 1.0),
       maskStyle: maskStyle0,
       maskColor: s('maskColor', 'none'),
       maskHex: maskStyle0 == 'none' ? '' : s('maskHex', ''),
@@ -333,6 +357,8 @@ class RecipeHead {
         'eyeColorR': eyeColorR,
         'hairStyle': hairStyle,
         'hairHex': hairHex,
+        'hairLength': hairLength,
+        'hairVolume': hairVolume,
         'maskStyle': maskStyle,
         'maskColor': maskColor,
         'maskHex': maskHex,

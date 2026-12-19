@@ -44,6 +44,7 @@ const String kRecipeGenSystem =
     '           "hairStyle":"none|hair|short|crop|side|bob|long|bang|'
     'mohawk|bun|twintail|slick|swept|part|partR|curtain|wispy|messy|'
     'longpart|longpartR|ponytail","hairHex":"#RRGGBB",'
+    '"hairLength":0.0,"hairVolume":0.0,'
     '"browStyle":"straight|wide|thick|thin|angry|sad|arched",'
     '"noseStyle":"line|dot|bridge",'
     '"scarStyle":"cheekL|cheekR|brow|cross",'
@@ -324,6 +325,15 @@ const String kRecipeGenSystem =
     '    longpartR same, mirrored\n'
     '    ponytail hair pulled back, one gathered tail behind the head\n'
     '    none    bald or fully covered by a helmet\n'
+    '  * Two numeric dials refine the cut WITHOUT changing the style name — use '
+    'them to keep two characters of the same archetype apart:\n'
+    '    hairLength 0.0..1.0  extends the sideburn/back-of-head hair downward '
+    '(0 = what the style table says, 0.5 = jaw length, 1.0 = past the '
+    'shoulders). It never moves the front hairline.\n'
+    '    hairVolume -1.0..1.0 raises or lowers the front hairline (1.0 = fringe '
+    'pressing on the brows, -1.0 = flat and forehead showing). Combine a high '
+    'volume with "bang"/"curtain" for heavy hair, a negative volume with '
+    '"slick"/"swept" for a high forehead.\n'
     '  * A level fringe (bang / bowl) covers the whole 8-pixel hairline at the '
     'same height and reads as a child or a cartoon; real adult skins mostly '
     'use a diagonal or split fringe. Prefer part / partR / curtain unless the '
@@ -1332,6 +1342,47 @@ String dilateHairBudget(String style, String name) {
   return 'short';
 }
 
+/// 发型形状档：把「发长 / 发量」从固定 0 散成一小组离散档位。
+///
+/// 之前每个 hairStyle 只有一套几何（表里写死的正面/两鬓/后脑行数），模型又
+/// 从不写这两个字段，于是同一种发型的所有角色轮廓像素级一样——这是「特征
+/// 多样性」缺失的主因之一。这里按角色名做 FNV 散列取档：同一角色每次生成
+/// 稳定，不同角色能拉开。短发系几乎不动发长，硬拉成过肩会直接毁掉设定。
+({double length, double volume}) dilateHairShape(String style, String name) {
+  if (style == 'none' || style.isEmpty) {
+    return (length: 0.0, volume: 0.0);
+  }
+  var h = 2166136261;
+  for (var i = 0; i < name.length; i++) {
+    h = ((h ^ name.codeUnitAt(i)) * 16777619) & 0x7fffffff;
+  }
+  final h2 = (h * 1103515245 + 12345) & 0x7fffffff;
+  final t = ((h2 ~/ 7) ^ (h2 ~/ 233)) & 0x7fffffff;
+
+  const longSide = {
+    'bob', 'long', 'longpart', 'longpartR', 'curtain', 'ponytail',
+    'twintail', 'messy', 'wispy',
+  };
+  const midSide = {'part', 'partR', 'side', 'bang', 'hair', 'bun'};
+
+  final List<double> lenLadder;
+  if (longSide.contains(style)) {
+    lenLadder = const [0.0, 0.2, 0.35, 0.5];
+  } else if (midSide.contains(style)) {
+    lenLadder = const [0.0, 0.0, 0.15, 0.3];
+  } else {
+    lenLadder = const [0.0, 0.0, 0.0, 0.15];
+  }
+  // 发量上限压在 +0.35（正面发际线最多再压一行），下限 -0.5（露一行额头）：
+  // 再往上会把眼睛盖住，再往下就是「剃了鬓角」。
+  const volLadder = [-0.5, -0.25, 0.0, 0.25, 0.35];
+
+  return (
+    length: lenLadder[t % lenLadder.length],
+    volume: volLadder[(t ~/ 5) % volLadder.length],
+  );
+}
+
 /// 发色明度下限：把「纯黑」抬成「有明度的深色」。
 ///
 /// 依据（`Output/hair_color_profile.py`，取「露额那一行正上方的像素」当发色，
@@ -1769,6 +1820,29 @@ SkinRecipe normalizeEnumFields(SkinRecipe r) {
         'ponytail',
       ], 'short'),
       r.name);
+  if (head['hairStyle'] != 'none') {
+    // 发长/发量：模型几乎总是照抄示例里的 0，所以「0 或缺失」一律当成
+    // 没给信息，用按名字散开的档位补上；真给了非 0 值就尊重模型。
+    final shape = dilateHairShape(head['hairStyle'] as String, r.name);
+    double? dial(Object? raw) {
+      final v = raw is num ? raw.toDouble() : double.tryParse('${raw ?? ''}');
+      return v;
+    }
+
+    final lenRaw = dial(head['hairLength']);
+    final volRaw = dial(head['hairVolume']);
+    head['hairLength'] =
+        (lenRaw == null || lenRaw == 0 ? shape.length : lenRaw)
+            .clamp(0.0, 1.0)
+            .toDouble();
+    head['hairVolume'] =
+        (volRaw == null || volRaw == 0 ? shape.volume : volRaw)
+            .clamp(-1.0, 1.0)
+            .toDouble();
+  } else {
+    head.remove('hairLength');
+    head.remove('hairVolume');
+  }
   // 发色：先抬底（纯黑→有明度的深色），再把深色区的一部分上移到中明度。
   // 理由与阈值见 liftHairTone / dilateHairToneBudget。
   if (head['hairStyle'] != 'none') {

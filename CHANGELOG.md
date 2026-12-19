@@ -4,6 +4,33 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.10.7（2026-12-20）
+
+**主题：发型从「一个 style 一套轮廓」变成带形状档——发长 / 发量把同一种发型拉开。**
+
+### 配方：头部新增 `hairLength` / `hairVolume`
+
+- `RecipeHead` 两个双精度字段，默认 0：`hairLength` 0..1 控制两鬓与后脑往下延长多少（0 保持风格表原样，1 约到过肩），`hairVolume` -1..1 控制正面发际线上下移动（正 = 更厚压到眉，负 = 贴头露额）。
+- `fromJson` 容忍字符串与越界值（clamp），`toJson` 回写；缺省 0 时成品像素与升级前逐字节一致。
+
+### 绘制：`_drawHairRatio` 按档位算行数
+
+- 正面：`frontRows = spec.front + round(volume*1.6)`，上限压到 3 行（眉毛行），不会盖住眼睛；逐列发际线 `colSpec` 同步加同样的偏移。
+- 两侧 / 后脑：`sideRows`、`backRows` 各加 `round(length*5)`，并夹在本面 8 行内；长度生效时最底一行压一阶暗色读作发梢，否则只是「色块变高」。
+
+### 生成：按角色名散档
+
+- `dilateHairShape(style, name)` 用与其它配额稀释一致的 FNV 散列取档：同一角色每次生成稳定，不同角色自动拉开。
+- 短发系（crop / mohawk / slick / swept / spiky / bowl）发长上限 0.15；中长发系（part / side / bang / bob / long / ponytail …）分别给 0.3 / 0.5 档。
+- 模型照抄示例里的 0（或干脆不写）时按名字补档；写了非 0 合法值则尊重模型；`hairStyle=none` 直接清掉两个字段。
+- 提示词同步加两行说明与示例字段 `"hairLength":0.0,"hairVolume":0.0`。
+
+### 测试
+
+- 新增 `test/skin_hair_shape_test.dart`（7 项）：默认值逐字节不变、发长只动两鬓/后脑下端、发量只动正面发际线、解析与往返、确定性、极值下头部 UV 无空洞。
+- 新增 `test/skin_hair_dial_test.dart`（8 项）：同角色稳定、12 个同发型角色至少散成 4 组、短发系不被拉长、长发系能取到中长档、尊重模型显式值、`none` 不带档、两角色成品确有差异。
+- 全量 3139 项通过。
+
 ## v1.10.6（2026-12-20）
 
 **主题：皮肤绘制器拆模块 + 色阶带色相、六面光照分左右——同一份配方出来的皮肤不再「灰扑扑、左右一样亮」。**

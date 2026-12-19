@@ -284,7 +284,8 @@ void _drawHead(
     // 一整块暗面，远看没有五官（A/B 里第 2、7 行就是这样）。
     final faceLum = _regionLum(b, 8, 8, 8, 8);
     final hc = _hairVsFace(hairColor0, faceLum);
-    _drawHair(b, r.head.hairStyle, hc, ramp: rampMode);
+    _drawHair(b, r.head.hairStyle, hc,
+      ramp: rampMode, length: r.head.hairLength, volume: r.head.hairVolume);
     // 顶面发流必须排在 _drawHair 之后：发型会把整个顶面整块盖掉，画在前面
     // 等于白画（实测色数 5.7 → 5.8，就是这个原因）。
     //
@@ -364,7 +365,8 @@ ui.Color _markVsFace(ui.Color c, double faceLum, double gap) {
 ///   twintail (1,4,8)  双马尾
 ///
 /// front 超过 2 会把眉毛那一行吃掉——这是真人常态（刘海压眉），不是 bug。
-void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
+void _drawHairRatio(PixelBuffer b, String style, ui.Color hair,
+    {double length = 0, double volume = 0}) {
   const spec = <String, List<int>>{
     'crop': [1, 2, 3],
     'short': [1, 4, 8],
@@ -415,9 +417,14 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
     'ponytail': [1, 1, 2, 2, 2, 2, 1, 1],
   };
   final s = spec[style] ?? const [1, 4, 8];
-  final frontRows = s[0];
-  final sideRows = s[1];
-  final backRows = s[2];
+  // 发量：正面发际线整体上下移动（正 = 更厚，可以压到眉毛；负 = 贴头露额）。
+  // 只动正面与逐列剪影，顶面/后脑不动——同一种发型靠发量也能区分开。
+  final volRows = volume >= 0 ? (volume * 1.6).round() : -((-volume) * 2.0).round();
+  final frontRows = (s[0] + volRows).clamp(0, 3);
+  // 发长：两鬓与后脑往下延长，正面发际线不动；最多铺到本面最后一行。
+  final extraRows = (length.clamp(0.0, 1.0) * 5).round();
+  final sideRows = (s[1] + extraRows).clamp(0, 8);
+  final backRows = (s[2] + extraRows).clamp(0, 8);
   final deep = PixelBuffer.darken(hair, 0.72);
 
   // —— 正面 (8,8) ——
@@ -425,7 +432,7 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
   if (cols != null) {
     // 非齐刘海：每一列自己的发际线高度，斜度/开缝/参差全在这一行里。
     for (var i = 0; i < 8; i++) {
-      b.fill(8 + i, 8, 1, cols[i], hair);
+      b.fill(8 + i, 8, 1, (cols[i] + volRows).clamp(0, 3), hair);
     }
   } else if (style == 'mohawk') {
     // 中脊：中轴 2 列立到第 2 行，两侧发际线只留一格。
@@ -466,6 +473,8 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
 
   // —— 后脑 (24,8) ——
   if (backRows > 0) b.fill(24, 8, 8, backRows, hair);
+  // 发长生效时在最底一行压一阶暗色：读作发梢，否则后脑只是「色块变高」。
+  if (extraRows > 0 && backRows > 1) b.fill(24, 7 + backRows, 8, 1, deep);
   if (style == 'bun') {
     b.fill(26, 11, 4, 4, deep);
     b.fill(27, 12, 2, 2, hair);
@@ -487,6 +496,11 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
   if (sideRows > 0) {
     for (final sx in [0, 16]) {
       b.fill(sx, 8, 8, sideRows, hair);
+    }
+  }
+  if (extraRows > 0 && sideRows > 1) {
+    for (final sx in [0, 16]) {
+      b.fill(sx, 7 + sideRows, 8, 1, deep);
     }
   }
   if (style == 'twintail') {
@@ -521,10 +535,10 @@ void _drawHairRatio(PixelBuffer b, String style, ui.Color hair) {
 /// [ramp] 为真时改走 [_drawHairRatio]：ramp 路径（内置皮肤全部走这条）按
 /// 真人皮肤的实测覆盖率画，flat 路径保持历史像素不变。
 void _drawHair(PixelBuffer b, String style, ui.Color hair,
-    {bool ramp = false}) {
+    {bool ramp = false, double length = 0, double volume = 0}) {
   if (style == 'none') return;
   if (ramp) {
-    _drawHairRatio(b, style, hair);
+    _drawHairRatio(b, style, hair, length: length, volume: volume);
     return;
   }
 
