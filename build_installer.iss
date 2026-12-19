@@ -59,7 +59,9 @@ CloseApplicationsFilter=*.exe,*.dll,*.so
 ; 单实例由应用自身 lib/core/instance_guard.dart 的互斥量保证，不依赖安装器。
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+; 中文语言文件随仓库分发（windows/ChineseSimplified.isl）：新版 Inno Setup（6.7+）
+; 不再自带该文件，CI 用新版安装器会直接编译失败。相对路径按本 .iss 所在目录解析。
+Name: "chinesesimplified"; MessagesFile: "windows\ChineseSimplified.isl"
 
 ; 安装完成即建好默认目录，不必等首次启动。玩家在设置页改路径后，
 ; 程序会自动创建新的目录（便携版无安装过程，同样由启动时代码创建）。
