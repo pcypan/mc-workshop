@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 汉化启动器 · 启动、下载、汉化、皮肤，一个窗口</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.10.9 起支持应用内检查更新与自动下载安装。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.10.15 起支持应用内检查更新与自动下载安装。">
 <meta name="theme-color" content="#F7F4EC">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 汉化启动器</span>
-      <span class="ver">v1.10.9</span>
+      <span class="ver">v1.10.15</span>
     </a>
     <nav aria-label="主导航">
       <a href="#chain">链路</a>
@@ -41,7 +41,7 @@
           翻译走你自己配的接口，文件改写只在本机完成。
         </p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.10.9</a>
+          <a class="btn btn-solid" href="#download">下载 v1.10.15</a>
           <a class="btn btn-line" href="#caps">看看能翻什么</a>
         </div>
         <dl class="facts">
@@ -55,7 +55,7 @@
       <figure class="shot">
         <img src="assets/screenshot-workbench-v1727.png"
              alt="MC 汉化启动器工作台界面：左侧分组导航，顶部内置词条 100,410、我的词条 144,093、后台任务 0、Java 环境四张统计卡，下方快速开始入口">
-        <span class="window-tag">v1.10.9</span>
+        <span class="window-tag">v1.10.15</span>
         <span class="pin" style="--x:11.4%;--y:13.8%">1</span>
         <span class="pin" style="--x:33.4%;--y:13.8%">2</span>
         <span class="pin" style="--x:2.5%;--y:48%">3</span>
@@ -175,29 +175,29 @@
     <div class="wrap">
       <div class="dl-card">
         <div class="dl-main">
-          <h2>下载 v1.10.9</h2>
+          <h2>下载 v1.10.15</h2>
           <p class="dl-sub">两个文件都在同一个夸克分享页里，按需选一个。</p>
           <ul class="file-list">
             <li>
               <span class="file-kind">安装版</span>
-              <code>MCWorkshop_Setup_v1.10.9.exe</code>
+              <code>MCWorkshop_Setup_v1.10.15.exe</code>
               <small>约 22.8 MB · 装到用户目录，带卸载项</small>
             </li>
             <li>
               <span class="file-kind">便携版</span>
-              <code>MC汉化启动器_便携版_v1.10.9.zip</code>
+              <code>MC汉化启动器_便携版_v1.10.15.zip</code>
               <small>解压即用，配置跟着文件夹走</small>
             </li>
           </ul>
           <div class="hash">
             <span>安装包 SHA256</span>
-            <code id="sha">65b54a97036af031554d053a9588aa17677aba264a10830811c515e57263c32d</code>
+            <code id="sha">35a3018abf29bf6eaaf6754d1517b44dcd7315df8e154ff2a623c55017028276</code>
             <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
           </div>
         </div>
         <div class="dl-side">
           <a class="btn btn-solid wide" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘</a>
-          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.9" target="_blank" rel="noopener">GitHub Release 与校验值</a>
+          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.15" target="_blank" rel="noopener">GitHub Release 与校验值</a>
           <p class="dl-tip">装好后打开软件会自己检查更新，有新版本直接在应用里下载安装。</p>
         </div>
       </div>
@@ -223,16 +223,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.10.15 <span>2026-12-20</span></div>
+          <p>v1.10.15：1）内置 250 张皮肤按新管线全量重绘（帽子轮/腿/手臂/躯干四项一起生效），帽子、袖子、裤腿与躯干外层的形态首次与真人皮肤分布对齐；2）「25% 不画外层头」的抽签收窄到只对自动头发生效，硬质头饰（厨师帽、兜帽、头盔）不再被统计手段删掉，内置库外层头为空的张数从 81 张降到 26 张；3）四款奥特曼皮肤改由独立脚本逐像素直出：头盔留脸窗、中央鳍通到后脑、胸口 2×2 彩色计时器、红色分档压在指定行列；4）皮肤生成器界面文案对齐：顶部横幅与教程不再误写「全程不生成参考图」，接口配置区去掉裸露的 Markdown 星号，教程里已不存在的「只做头像」入口改为指向皮肤编辑/手动绘制。以上改动全部在本地完成，不额外调用接口、不增加费用。</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.10.9 <span>2026-12-20</span></div>
           <p>v1.10.9：这一版主要打磨「按配方生成的皮肤好不好看、够不够不一样」。1）同一批候选生成完会先做本地差异检查，剪影和配色撞在一起的自动换发型、转色相重画，不再出现三张几乎一样的图；2）多张候选改用本地美学分排序，展示色相层次、明暗跨度、边缘密度和对称性综合最好的一张；3）成图审查新增逐部位单色预检，整块纯色的衣服/腿会被拦下回炉，省掉一次视觉模型调用；4）绘制器多了一层程序化笔触，布料带对角折痕、金属件带亮边，不再整片平涂。5）修复：翻译接口用自定义网关时，重置会把手填的图像模型名换成硅基默认值导致 404，现在地址仍跟随翻译接口，且切换供应商时皮肤模型按家记忆——切到配过的供应商自动恢复上次那套，没配过的才清空并提示重选；启动时若模型被清空或恢复也会弹一句说明。以上皮肤相关优化全部在本地完成，不额外调用接口、不增加费用。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.10.5 <span>2026-12-18</span></div>
           <p>v1.10.5：修复 1.12.2 Forge 等继承版本 json 的实例启动 6 秒即崩、却提示「模组与游戏/加载器版本不匹配」——真实原因是 LWJGL 被父子合并丢掉。1）1.12.2 原版 json 里 lwjgl 2.9.4（非 osx）与 2.9.2（仅 osx）group:artifact 相同，旧合并逻辑按不含版本的键去重，2.9.2 覆盖 2.9.4，Windows 上整个 lwjgl 被滤出 classpath（NoClassDefFoundError: org/lwjgl/opengl/OpenGLException）；现按「先平台规则过滤、再按变体键去重保留子版本」解析，兼顾 1.12.2 规则互斥与子版本覆盖。2）老整合包扁平 json 里只有 classifiers、没有 natives 字段的原生库条目，现在也认作原生库并解压，避免 natives 目录缺 dll/so 报 UnsatisfiedLinkError。3）版本管理侧栏条目点击/悬停/按下时背景明显变深（深绿叠层，按下比悬停更深一档），当前选中项带左侧深绿竖条、标题加粗提亮。4）版本组件管理面板同步新口径：1.12.2 的 lwjgl 显示 Windows 实际生效的 2.9.4（不再误标「仅其他平台」），移除/添加组件不再连带删掉同变体其他版本或仅其他平台的规则条目。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.10.4 <span>2026-12-18</span></div>
-          <p>v1.10.4：整合包「装完就认得、装完就显示」。1）汉化后安装不再重复下载：汉化阶段下好的原版与加载器依赖此前落在当前选中实例目录、与整合包最终安装位置不是一处，安装时判不中就整套重下（实测白下约 200MB assets + libraries）；现统一按最终安装位置存放，安装阶段直接复用已下好的依赖。2）安装完成版本管理里不显示：安装器刚写完版本 json 时句柄可能尚未释放，登记会扫空、静默失败；现做短暂重试消化写入竞态，仍失败时给出可操作提示。3）游戏目录被指到单个实例内部：在版本管理里点选自包含整合包时，写入的目录曾是包内实例目录（…/versions/<包名>），导致此后只扫到该包里的版本；现统一还原为真正的 .minecraft 根，旧配置首次启动自动纠正。4）重装或升级整合包后列表数字不刷新：重复登记时不再整条跳过，改为刷新已有条目的模组数、加载器等元数据（星标与隐藏标记保留）。</p>
         </article>
       </div>
     </div>
@@ -265,7 +265,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 汉化启动器</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.10.9</p>
+    <p>免费非商业工具 · Windows x64 · v1.10.15</p>
     <p class="note">第三方开源项目，与 Mojang Studios、Microsoft 无关。Minecraft 是 Mojang AB 的商标。</p>
   </div>
 </footer>
