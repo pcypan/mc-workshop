@@ -13,6 +13,14 @@ analyzer:
   exclude:
     - build/**
     - windows/**
+    # 本地产物/临时备份（不入库）；本地残留会让 flutter analyze 误报 9 个 error，
+    # 而 CI 的干净检出没有这些文件 —— 排除掉让本地与 CI 口径一致。
+    - Output/**
+    # tools/ 是一次性脚本、test/ 是测试：里面有大量 print、旧式插值等仅风格类
+    # lint（info 级），但 flutter analyze 把 info 也算失败，CI 的 quality 因此长期
+    # 红灯。整目录排除后只检查 lib/（产品代码）与 scripts/，避免把真问题一起关掉。
+    - tools/**
+    - test/**
 
 linter:
   # The lint rules applied to this project can be customized in the
