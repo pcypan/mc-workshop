@@ -33,36 +33,224 @@ _OuterFaces _baseFaces(String part) {
   return _OuterFaces(v[0], v[1], v[2], v[3], v[4]);
 }
 
-/// 装饰档：外层只留「领口 + 下摆」两行（四肢只留下端一行袖口/裤脚）。
+/// 腿部外层：窄缝 / 裤脚 / 膝带三选一，而且有 32% 干脆不画。
 ///
-/// 依据：把 588 张真人皮肤里外层躯干非空的那批裁出来放大，上面是背带、
-/// 领口线、腰带点、裙摆边这几样零散件，没有一张是整件衣服——衣服本体全在
-/// 内层。外层整件画满时覆盖率 79%，真人是 19%；只留这两行是 25%。
-void _fillOuterTrimRows(PixelBuffer b, String part, ui.Color color,
-    {bool ramp = false, bool trunkOnly = true}) {
+/// 依据（587 张真人逐面实测，见 CHANGELOG v1.10.10 的腿部表）：
+/// - 只有 **62%（93/150）** 有腿部外层，38% 完全空；
+/// - 有的那批也**没有一件是整条裤筒**：`front` 逐行密度 0.19~0.32，换算下来
+///   就是「四列里占一列、从上贯到下」的一条窄缝；其余是 2 行裤脚、2 行膝带。
+/// - 内侧面永远是空的（真人 rightLeg 的 left 面 0.000），只有外侧面有值
+///   （0.146），说明存在一条贴着腿外侧的缝线。
+///
+/// 为什么「配方写了 full 也不给整裤筒」：真人的裤子画在**内层**（base 腿），
+/// 外层只补一道缝线/裤脚。我们的 base 腿本来就已经是裤色，外层再铺满一层
+/// 等于把裤子画两遍，覆盖率直接顶到 1.0（真人 0.107）。
+void _fillLegOuter(PixelBuffer b, String part, ui.Color color,
+    {required int sel,
+    required int shape,
+    required bool ramp,
+    String style = 'auto',
+    int? hemRow}) {
   final f = _faces(part);
-  final top = ramp ? ShadeRamp(color).forLight(FaceLight.top) : color;
-  final bot = ramp
-      ? ShadeRamp(color).forLight(FaceLight.back)
-      : PixelBuffer.darken(color, 0.88);
-  final faces = <List<int>>[
-    [f.frontX, f.sideY, f.w, f.h],
-    [f.backX, f.sideY, f.w, f.h],
-    [f.x, f.sideY, f.d, f.h],
-    [f.leftX, f.sideY, f.d, f.h],
-  ];
-  // 行数按「躯干 8×12 留 3 行≈25%、四肢 4×12 留 4 行≈33%」定，乘上 45% 的
-  // 装饰档占比，躯干落在 11~17%（真人 19）、四肢 15%（真人 18~21%）。
-  final topRows = trunkOnly ? 1 : 0;
-  final botRows = trunkOnly ? 2 : 5;
-  for (final g in faces) {
-    for (var i = 0; i < topRows; i++) {
-      b.fill(g[0], g[1] + i, g[2], 1, top);
-    }
-    for (var i = 0; i < botRows; i++) {
-      b.fill(g[0], g[1] + g[3] - 1 - i, g[2], 1, bot);
+  final sr = ramp ? ShadeRamp(color) : null;
+  final front = sr?.forLight(FaceLight.front) ?? color;
+  final back = sr?.forLight(FaceLight.back) ?? PixelBuffer.darken(color, 0.90);
+  final side = sr?.forLight(FaceLight.side) ?? PixelBuffer.darken(color, 0.94);
+  // 外侧面的 x：右腿的外侧是 right 面，左腿的外侧是 left 面。
+  final outerX = part == 'leftLeg' ? f.leftX : f.x;
+  // 镜像：右腿窄缝贴右边、左腿贴左边，两条腿看起来才是对称的一对。
+  final col = part == 'leftLeg' ? 0 : f.w - 1;
+  // 布料实际到哪一行结束：露肤配额（短裤）把内层下 1/3 改成了肤色，外层
+  // 再画到脚踝就等于在裸小腿上套一圈裤脚。`hemRow` 是最后一格布料的绝对行号。
+  final hem = hemRow ?? (f.sideY + f.h - 1);
+
+  void cuffRows(int rows, {int? atY}) {
+    for (var i = 0; i < rows; i++) {
+      final y = (atY ?? hem) - i;
+      b.fill(f.frontX, y, f.w, 1, front);
+      b.fill(f.backX, y, f.w, 1, back);
+      b.fill(f.x, y, f.d, 1, side);
+      b.fill(f.leftX, y, f.d, 1, side);
     }
   }
+
+  // 短裤：裤脚是唯一的可见意图，落点要压在「内层裤色换成肤色」的那一行上
+  // （第三段开头，即 h*2/3 的最后一格）。画在脚踝那一行会变成一圈悬在
+  // 小腿皮肤上的深色环——正面预览里读作「肉色袜子」。
+  if (style == 'short') {
+    if (sel < 38) return;
+    cuffRows(2);
+    return;
+  }
+  if (sel < 38) return; // 38% 没有腿部外层（真人 38%，即 62% 有）
+
+  if (shape < 45) {
+    // 62% 里最常见的形态：一列窄缝从腰贯到布料末端 + 两侧各 2 行缝线。
+    // 不做到底行：末行是鞋/靴那一格，窄缝压上去会读成「一条竖线划过了鞋」。
+    final stripH = hem - f.sideY;
+    b.fill(f.frontX + col, f.sideY, 1, stripH, front);
+    b.fill(f.backX + col, f.sideY, 1, stripH, back);
+    b.fill(outerX, hem - 1, f.d, 2, side);
+    b.fill(part == 'leftLeg' ? f.x : f.leftX, hem - 1, f.d, 2, side);
+  } else if (shape < 75) {
+    cuffRows(2); // 裤脚
+  } else {
+    // 膝带：只画中段正面/背面三行，侧面留空。
+    final y = f.sideY + (f.h ~/ 2) - 1;
+    b.fill(f.frontX, y, f.w, 3, front);
+    b.fill(f.backX, y, f.w, 3, back);
+  }
+}
+
+/// 手臂外层（袖子）：一道袖口 / 两行袖口 / 一道竖缝 / 整只袖筒，31% 不画。
+///
+/// 依据（587 张真人，手臂外层 4 面，见 `_arm_report.py`）：
+/// - **31.4% 完全没有**手臂外层，68.6% 有；
+/// - 逐面中位 `right=0.083 front=0.125 left=0.083 back=0.083`——0.083 正好是
+///   「四列里占一行」，也就是**一道袖口线**，不是袖筒；
+/// - 但均值 0.190 远高于中位 0.092，说明分布是双峰的：约 6% 的皮肤整只袖子
+///   铺满（0.9~1.0），中间 0.2~0.4 还有两成。
+/// 旧逻辑只有「5 行裤脚式袖口（0.417）」和「一个像素都没有」两档，50 张的
+/// 直方图在 0~0.1 和 0.4~0.5 各堆一堆，中间和 0.9 以上全空。
+void _fillArmOuter(PixelBuffer b, String part, ui.Color color,
+    {required int sel,
+    required int shape,
+    required bool ramp,
+    String style = 'auto',
+    bool bare = false}) {
+  final f = _faces(part);
+  final sr = ramp ? ShadeRamp(color) : null;
+  final front = sr?.forLight(FaceLight.front) ?? color;
+  final back = sr?.forLight(FaceLight.back) ?? PixelBuffer.darken(color, 0.90);
+  final side = sr?.forLight(FaceLight.side) ?? PixelBuffer.darken(color, 0.94);
+  // 袖口行**必须按各自的块算**：左臂外层块起点是 (48,48)，照右臂的 hem 写
+  // 会落到 y=43 这种臂外坐标上（实测：左臂永远 0、而且污染了别处）。
+  final hem = bare ? f.sideY + (f.h * 2 ~/ 3) - 1 : f.sideY + f.h - 1;
+
+  void cuffRows(int rows, {int? atY}) {
+    for (var i = 0; i < rows; i++) {
+      final y = (atY ?? hem) - i;
+      b.fill(f.frontX, y, f.w, 1, front);
+      b.fill(f.backX, y, f.w, 1, back);
+      b.fill(f.x, y, f.d, 1, side);
+      b.fill(f.leftX, y, f.d, 1, side);
+    }
+  }
+
+  if (style == 'short') {
+    if (sel < 38) return;
+    cuffRows(1);
+    return;
+  }
+  if (sel < 38) return; // 38 对应约 31% 的皮肤（哈希在这批名字上偏聚，实测 31 只有 12% 空）
+
+  if (shape < 55) {
+    // 最常见的一档：一道袖口（四列占一行 = 0.083，正是真人逐面中位数）。
+    cuffRows(1);
+  } else if (shape < 75) {
+    // 正面/背面两行、两侧一行：读作「卷起的袖口」。
+    b.fill(f.frontX, hem - 1, f.w, 2, front);
+    b.fill(f.backX, hem - 1, f.w, 2, back);
+    b.fill(f.x, hem, f.d, 1, side);
+    b.fill(f.leftX, hem, f.d, 1, side);
+  } else if (bare) {
+    // 短袖（露肤配额）：内层下 1/3 是肤色，只能在 hem 处收一道袖口，
+    // 不能往上铺半袖——那会在裸小臂上多套一截袖子。
+    cuffRows(1);
+  } else if (shape < 90) {
+    // 半袖：真人 0.2~0.6 这段合计 21%，我们原来只有「一行」和「整只」两档，
+    // 直方图中间整段是空的。按 shape 再分两档，落到 0.33（4 行）和 0.58（7 行），
+    // 正好补上 0.3~0.4 与 0.5~0.6 两个空箱。
+    final rows = shape < 84 ? 4 : 7;
+    b.fill(f.frontX, hem - rows + 1, f.w, rows, front);
+    b.fill(f.backX, hem - rows + 1, f.w, rows, back);
+    b.fill(f.x, hem - rows + 1, f.d, rows, side);
+    b.fill(f.leftX, hem - rows + 1, f.d, rows, side);
+  } else {
+    // 整只袖筒：接住真人那 6% 的长袖（0.9~1.0）。四面铺满，明暗与纹理
+    // 交给后面的 `_softenVertical` / `_rampVertical` / 打光 / 噪声去加，
+    // 这里只负责面积——4px 面靠色阶区分，不靠镂空。
+    b.fill(f.frontX, f.sideY, f.w, f.h, front);
+    b.fill(f.backX, f.sideY, f.w, f.h, back);
+    b.fill(f.x, f.sideY, f.d, f.h, side);
+    b.fill(f.leftX, f.sideY, f.d, f.h, side);
+  }
+}
+
+/// 躯干外层：竖条（背带/衣襟）+ 少数整件，而且有 31% 干脆不画。
+///
+/// 依据（587 张真人，躯干外层 4 面逐行密度，见 `_body_rows.py`）：
+/// - 真人**逐行密度是平的**：正面 12 行全在 0.19~0.26，侧面 0.13~0.16；
+///   如果是「领口一行 + 下摆两行」，这里会看到两端高、中间塌，实际没有。
+///   平的行剖面只有一个解释——**竖着贯到底的条**（背带、衣襟、侧缝）。
+///   正面 0.22 ≈ 8 列里占 2 列，侧面 0.15 ≈ 4 列里占 0.6 列，正好对得上
+///   「两条背带 + 一条侧缝」。
+/// - 31% 完全没有躯干外层；有的那批里 7.5% 是整件（0.9~1.0）。
+/// - 我们旧版画的是「领口 1 行 + 下摆 2 行」横条：逐行剖面 0.51/0.10…/0.35，
+///   两端尖中间塌，与真人的平剖面正好相反，覆盖率均值也因此偏低
+///   （有外层时 0.162 vs 真人 0.266）。
+
+int _fillBodyOuter(PixelBuffer b, ui.Color color,
+    {required int sel, required int shape, required bool ramp}) {
+  if (sel < 24) return 0; // 哈希实测：24 才对应真人 31% 的无外层率
+  final f = _faces('body');
+  final sr = ramp ? ShadeRamp(color) : null;
+  final front = sr?.forLight(FaceLight.front) ?? color;
+  final back = sr?.forLight(FaceLight.back) ?? PixelBuffer.darken(color, 0.90);
+  final side = sr?.forLight(FaceLight.side) ?? PixelBuffer.darken(color, 0.94);
+  final y0 = f.sideY;
+  final hh = f.h;
+  // 两条背带：避开正面正中（x+4 是 8 列的中缝），落在 +2 / +5。
+  final colA = f.frontX + 2;
+  final colB = f.frontX + 5;
+
+  void straps({bool wide = true, bool sides = true}) {
+    b.fill(colA, y0, 1, hh, front);
+    b.fill(colB, y0, 1, hh, front);
+    b.fill(f.backX + 2, y0, 1, hh, back);
+    if (wide) b.fill(f.backX + 5, y0, 1, hh, back);
+    if (sides) {
+      b.fill(f.x + 1, y0, 1, hh, side);
+      b.fill(f.leftX + 2, y0, 1, hh, side);
+    }
+  }
+
+  if (shape < 44) {
+    // 单条衣襟（正面一列，背面一列）：正面 0.125，接近真人「只有一条」那半。
+    b.fill(colA, y0, 1, hh, front);
+    b.fill(f.backX + 2, y0, 1, hh, back);
+    return 1;
+  } else if (shape < 64) {
+    // 两条背带 + 两条背线（正面 0.25、背面 0.25），两侧留空——真人侧面的
+    // 出现率只有 41%，说明有一批是「只盖前面」的围裙/马甲。
+    straps(sides: false);
+    return 1;
+  } else if (shape < 84) {
+    // 三条衣襟 + 两条背线 + 两侧侧缝：正面 0.375、背面 0.25、侧面 0.25。
+    // **不加领口/下摆横条**——真人逐行剖面是平的，一加横条就在第 0 行和第
+    // 10~11 行戳出两个尖峰，剖面立刻从「一块布」变回「两道线」。
+    b.fill(colA, y0, 1, hh, front);
+    b.fill(colB, y0, 1, hh, front);
+    b.fill(f.frontX + 1, y0, 1, hh, front);
+    b.fill(f.backX + 2, y0, 1, hh, back);
+    b.fill(f.backX + 5, y0, 1, hh, back);
+    b.fill(f.x + 1, y0, 1, hh, side);
+    b.fill(f.leftX + 2, y0, 1, hh, side);
+    return 2;
+  } else if (shape < 90) {
+    // 只盖正面一整面、背面留空（0.25）：真人 0.2~0.3 那一档（9.7%）就是这批
+    // 「只穿前面」的围裙/马甲。早先这里写成正背都铺（0.5），实测在 0.5~0.6
+    // 那一档堆了 10%，而真人只有 1.9%——偏重，收回一面。
+    b.fill(f.frontX, y0, f.w, hh, front);
+    return 2;
+  }
+  // 整件（真人 7.5%）：四面铺满，层次交给后面的柔边/坡/打光。
+  // 门槛 90 是倒推的：整件档占全局 8% 才落回真人的 7.5%。
+  b.fill(f.frontX, y0, f.w, hh, front);
+  b.fill(f.backX, y0, f.w, hh, back);
+  b.fill(f.x, y0, f.d, hh, side);
+  b.fill(f.leftX, y0, f.d, hh, side);
+  return 3;
 }
 
 /// 画一件外层衣物。
@@ -960,4 +1148,12 @@ ui.Color _deriveAutoGarment(ui.Color inner) {
       ? PixelBuffer.scale(inner, 0.82)
       : PixelBuffer.scale(inner, 1.22);
 }
-
+
+
+
+
+
+
+
+
+

@@ -280,8 +280,17 @@ String _materialAt(
 }
 
 /// 褶皱压暗的强度（乘性）。
-const double kSkinFoldDarken = 0.86;
+/// 材质笔触（布褶暗线 / 金属亮边）的全局开关。1 = 原行为，0 = 一笔不画。
+///
+/// 实验用：自研内层同一行相邻像素的明度跳变率 0.255、真人 0.141。关掉横向渐变
+/// 只降到 0.233、关掉垂直结构光只到 0.250，说明主因不是「面内平滑渐变跨档」，
+/// 而是**叠加在平滑底色上的 1px 硬笔触**——每道褶线/亮边都在行内制造一次大跳变。
+double kSkinStrokeScale = 1.0;
 
+/// 接缝描边（`_strokeSeams`）的全局开关。1 = 原行为，0 = 关闭。
+double kSkinSeamScale = 1.0;
+
+const double kSkinFoldDarken = 0.86;
 /// 褶皱下侧的提亮强度（乘性，>1 提亮）。
 const double kSkinFoldLift = 1.06;
 

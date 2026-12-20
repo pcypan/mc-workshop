@@ -137,21 +137,31 @@ void main() {
           reason: '外层不应显著亮于内层（应压暗一档）');
     });
 
-    test('手臂/腿部外层把 4px 窄面铺满，不做护栏式镂空', () async {
+    test('手臂外层铺满 4px 窄面，腿部外层是窄条而不是整裤筒', () async {
       final px = await _paintPixels(_baseOnlyRecipe);
       bool solid(int x, int y) => px[(y * 64 + x) * 4 + 3] >= 200;
-      // 右臂外层正面：x 44..48，y 36..48。
+      // 右臂外层正面：x 44..48，y 36..48。手臂仍是实心袖子（不挖洞）。
       for (var y = 36; y < 48; y++) {
         for (var x = 44; x < 48; x++) {
           expect(solid(x, y), isTrue, reason: '袖面 $x,$y 应铺满');
         }
       }
       // 右腿外层正面：x 4..8，y 36..48。
+      //
+      // 腿从「整面铺满」改成了「窄条 / 裤脚 / 膝带，且有 38% 不画」——
+      // 依据是 587 张真人皮肤逐面实测：腿部外层中位覆盖率 0.107（我们旧版
+      // 实心是 1.0），且 151 张里 62% 有、38% 完全没有，有的那批也没有一件
+      // 是整条裤筒（front 逐行密度 0.19~0.32 = 四列占一列的窄缝）。
+      // 所以这里钉住的是「不许再铺满」这条上界。
+      var legOpaque = 0;
       for (var y = 36; y < 48; y++) {
         for (var x = 4; x < 8; x++) {
-          expect(solid(x, y), isTrue, reason: '裤面 $x,$y 应铺满');
+          if (solid(x, y)) legOpaque++;
         }
       }
+      expect(legOpaque, lessThan(24),
+          reason: '裤面最大只允许半脸（窄条 ~12 + 缝线 8），'
+              '铺满 48 会把腿部外层覆盖率顶到 1.0（真人 0.107）');
     });
 
     test('显式 none 时外层保持全透明', () async {

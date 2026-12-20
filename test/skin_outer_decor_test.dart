@@ -1,12 +1,12 @@
-/// 外层「装饰档」行为：躯干只留领口 1 行 + 下摆 2 行，四肢只留底部 5 行。
+/// 外层「躯干」行为：按名字哈希抽签画**竖条**（衣襟/背带/成片），不再画
+/// 「领口 1 行 + 下摆 2 行」的横条。
 ///
-/// 背景：外层覆盖率改成分档之后（55% 无外层 / 45% 装饰档），原来那批
-/// 「躯干外层是实心衣面」的断言全部失效，而且被改成用 `角色皮肤` 名字
-/// 绕过分档来保住旧断言 —— 结果是**装饰档本身没有任何测试守着**。
-/// 这个文件专门钉死装饰档的形状，防止以后调覆盖率时把它悄悄改回实心。
+/// 依据（587 张 NameMC 真人皮肤实测）：躯干外层逐行密度是平的——正面 12 行
+/// 全在 0.19~0.26、背面 0.20~0.25。横条会在第 0 行和最后两行戳出两个尖峰，
+/// 剖面必然两端高中间塌；平的剖面只能是「竖着贯到底的条」。
 ///
-/// 分档由配方名字的哈希决定（`_coverHash(name + '#outer')`），所以这里
-/// 扫一批名字，分别找到「装饰档」和「完整档」的代表，再各自断言。
+/// 所以这里钉死的是「每一行都相同」：只要有一行跟别的行不一样，就说明又有人
+/// 往剖面里塞横条了。
 library;
 
 import 'dart:ui' as ui;
@@ -68,46 +68,44 @@ int _totalCover(List<int> rows) => rows.fold(0, (a, b) => a + b);
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  // 名字 → 分档由哈希决定，扫一批取代表。'角色皮肤'（kDefaultSkinName）
-  // 走的是「不分档」的特判，不能用来测装饰档。
+  // 名字 → 档位由哈希决定，扫一批取代表。'角色皮肤'（kDefaultSkinName）
+  // 走的是「不分档」的特判，不能用来测抽签档。
   final samples = <String, List<int>>{};
 
   setUpAll(() async {
-    for (var i = 0; i < 40; i++) {
-      final name = '装饰档样本$i';
+    for (var i = 0; i < 60; i++) {
+      final name = '躯干档样本$i';
       samples[name] = _rowAlphaCover(await _paint(name));
     }
   });
 
-  test('两档都真实出现（分档没有退化成单一行为）', () {
-    final counts = samples.values.map(_totalCover).toList();
-    // 注意：新版只有两档——「无外层」和「装饰档」，没有「实心整件」。
-    // 躯干 8×12=96 像素，装饰档只留 1+2 行 = 24，所以档位差非常干脆。
-    final decor = counts.where((c) => c == 24).length;
-    final none = counts.where((c) => c == 0).length;
-    expect(none, greaterThan(0), reason: '40 个名字里应该有「无外层」档');
-    expect(decor, greaterThan(0), reason: '40 个名字里应该有装饰档');
-    expect(none + decor, 40,
-        reason: '不该出现第三档（实心整件）：实际分布 ${counts.toSet()}');
-  });
-
-  test('装饰档：躯干外层只留领口 1 行 + 下摆 2 行，中间为空', () {
-    final entry = samples.entries.firstWhere(
-      (e) => _totalCover(e.value) == 24,
-      orElse: () => throw StateError('没找到装饰档样本'),
-    );
-    final rows = entry.value;
-    expect(rows[0], 8, reason: '领口：最上 1 行应铺满（${entry.key}）');
-    expect(rows[_kBodyH - 1], 8, reason: '下摆：最下 1 行应铺满');
-    expect(rows[_kBodyH - 2], 8, reason: '下摆：倒数第 2 行应铺满');
-    // 中间 9 行必须是空的——这正是「外层降为装饰层」的核心，也是旧断言
-    // 「躯干外层是实心衣面」被废掉的那部分。
-    for (var y = 1; y < _kBodyH - 2; y++) {
-      expect(rows[y], 0, reason: '装饰档第 $y 行不该有外层（${entry.key}）');
+  test('每档都是竖条：12 行的像素数完全一致', () {
+    // 这是整条改造的核心断言。横条（领口/下摆）会让 rows[0] 和 rows[10..11]
+    // 明显高于中间，剖面立刻变成两端尖。竖条则 12 行等宽。
+    for (final e in samples.entries) {
+      final rows = e.value;
+      final first = rows.first;
+      for (var y = 1; y < _kBodyH; y++) {
+        expect(rows[y], first,
+            reason: '第 $y 行(${rows[y]}) 与第 0 行($first) 不同，'
+                '说明混进了横条（${e.key}）：$rows');
+      }
     }
   });
 
-  test('无外层档：躯干外层整块为空', () {
+  test('档位分布：无外层 / 一条 / 两条 / 三条 / 整面 都真实出现', () {
+    // 正面可见宽度对应的档位：0（不穿）、1（单条衣襟）、2（双条背带）、
+    // 3（三条衣襟）、8（正面整面）。
+    final kinds = samples.values.map((r) => r.first).toSet();
+    expect(kinds.contains(0), isTrue, reason: '应该有「无外层」档：$kinds');
+    expect(kinds.contains(1), isTrue, reason: '应该有「一条衣襟」档：$kinds');
+    expect(kinds.contains(2), isTrue, reason: '应该有「两条背带」档：$kinds');
+    expect(kinds.contains(8), isTrue, reason: '应该有「正背成片/整件」档：$kinds');
+    expect(kinds.difference({0, 1, 2, 3, 8}), isEmpty,
+        reason: '出现了计划外的覆盖率：$kinds');
+  });
+
+  test('「无外层」档：躯干正面整块为空', () {
     final entry = samples.entries.firstWhere(
       (e) => _totalCover(e.value) == 0,
       orElse: () => throw StateError('没找到无外层样本'),

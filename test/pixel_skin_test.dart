@@ -270,8 +270,15 @@ Here is the skin recipe:
       expect(hex(24, 40), '#C4182C');
       // 右臂外层正面 (44,36) 深色袖子。
       expect(hex(46, 40), '#969CA6');
-      // 左腿外层正面 (4,52) 红色裤腿。
-      expect(hex(6, 56), '#C4182C');
+      // 左腿外层正面 (4,52,4,12) 红色裤腿：新版腿部只有窄条/裤脚/膝带，
+      // 且按名字哈希有 38% 不画，所以断「颜色落到了外层腿上」而不是某个固定格。
+      var legHit = 0;
+      for (var y = 52; y < 64; y++) {
+        for (var x = 4; x < 8; x++) {
+          if (hex(x, y) == '#C4182C') legHit++;
+        }
+      }
+      expect(legHit, greaterThan(0), reason: '腿外层应出现裤色像素');
       // 内层身体 (24,25) 不受夹克影响。
       expect(hex(24, 25), '#C8CCD4');
     });

@@ -540,6 +540,25 @@ class FaceLight {
 ///
 /// [gradient] 为 true 时才做横向渐变；4 像素宽的手臂/腿面做渐变容易花，
 /// 所以默认只在宽度 ≥ 6 的面开启。
+/// 面内横向渐变（左暗右亮）的全局权重。1.0 = 原行为，0 = 整个面共用一档。
+///
+/// 实验用：实测同一行内相邻色的明度跳变率（h_step）自研 0.255、真人 0.141，
+/// 高出近一倍。怀疑来源就是这个渐变——它让一张 8 列的脸横跨 1~2 个色阶档，
+/// 档位交界处每列一步硬跳，于是每个面每行都长出「肉眼可见的竖条纹边」。
+double kSkinGradScale = 1.0;
+
+/// 垂直结构光照（顶亮底暗）的全局权重。1.0 = 原行为。
+double kSkinSculptScale = 1.0;
+
+/// 窄面（w ≤ 4，即四肢与所有侧/背面）行内压平强度。0 = 原行为，1 = 整行一色。
+///
+/// 依据：实测真人手臂正面的行内明度跳变率只有 0.03 —— 手绘皮肤在 4px 宽的面里
+/// 一行就是**一个颜色**，横向不做渐变、不做抖动，体积感全靠行与行之间的明暗。
+/// 我们同一位置是 0.11（3.7 倍），腿 0.08→0.11，躯干 0.23→0.34，全图因此多出
+/// 一大截「行内碎边」。窄面本来也没有空间做横向渐变：4 列里摊 0.28 的光照差，
+/// 每列都要跨档，等于每行都在制造 3 条硬边。
+double kSkinNarrowFlat = 0.0;
+
 void fillShaded(
   PixelBuffer b,
   int x,
@@ -563,10 +582,26 @@ void fillShaded(
 }) {
   // 矮面不做结构光照：h<=2 的条带（下摆、腰带）上下两行的差值会被放大成
   // 明显条纹，看起来像贴了两条不同色的胶带。按高度线性衰减到 0。
-  final sculptGain = h <= 2 ? 0.0 : ((h - 2) / 6).clamp(0.0, 1.0) * sculpt;
+  final sculptGain = h <= 2 ? 0.0 : ((h - 2) / 6).clamp(0.0, 1.0) * sculpt * kSkinSculptScale;
 
   for (var row = 0; row < h; row++) {
     final ty = h > 1 ? row / (h - 1) : 0.5;
+    // 窄面：先按「该行中列」算出一个代表色，整行刷同一个颜色。
+    // 只在 w ≤ 4 的面生效（四肢 + 所有侧面），躯干/脸的 8px 面不受影响。
+    final narrow = w <= 4 && kSkinNarrowFlat > 0;
+    if (narrow) {
+      var light = facingLight;
+      if (sculptGain > 0) light += (0.5 - ty) * sculptGain;
+      if (gradient && w > 1) {
+        final t = ((w - 1) / 2.0) / (w - 1); // 中列
+        light += (t - 0.5) * gradientAmount * kSkinGradScale;
+      }
+      final flat = ramp.atLight(light);
+      for (var col = 0; col < w; col++) {
+        b.set(x + col, y + row, flat);
+      }
+      continue;
+    }
     for (var col = 0; col < w; col++) {
       // 基础明度：整个面共用。
       var light = facingLight;
@@ -579,7 +614,7 @@ void fillShaded(
         // t: 0（最左）→ 1（最右）。偏移幅度由 gradientAmount 控制。
         final t = col / (w - 1);
         // -0.5 (左) → +0.5 (右)，乘以幅度后叠加到基础明度上。
-        light = light + (t - 0.5) * gradientAmount;
+        light = light + (t - 0.5) * gradientAmount * kSkinGradScale;
       }
       b.set(x + col, y + row, ramp.atLight(light));
     }
@@ -783,12 +818,14 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
   // 皮肤永远只有左列被压暗、右列保留，最终在脸正中留下一道 1px 的浅色竖带。
   // 逐层快照（MC_DEBUG_PASSES=1）里这条带正好在 01g_mask → 06_detail 之间
   // 出现，即本函数所为。脸的特征自带轮廓，不需要再补。
-  _strokeSeams(b, spans,
-      trim: r.color('trim'),
-      threshold: 0.34,
-      exclude: const [
-        [8, 8, 8, 8], // 头部正面
-      ]);
+  if (kSkinSeamScale > 0) {
+    _strokeSeams(b, spans,
+        trim: r.color('trim'),
+        threshold: 0.34,
+        exclude: const [
+          [8, 8, 8, 8], // 头部正面
+        ]);
+  }
 
   // detailed 眼睛必须在描边之后重画。
   //
@@ -811,7 +848,7 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
   //    深色，胸徽左上一格变成纯黑方块；
   // 3. 不能在 `_bakeDirectionalLight` 之后 —— 烘焙是逐行乘性梯度，排在后面
   //    会把笔触再乘一遍，同一道褶在暗侧消失、亮侧过曝。
-  if (_noiseMaterialAware) {
+  if (_noiseMaterialAware && kSkinStrokeScale > 0) {
     final strokeRoles = _materialRoles(_toneRecipe(r));
     if (strokeRoles.isNotEmpty) {
       applyMaterialStrokes(b, roles: strokeRoles, salt: 0x5F3A);
@@ -869,4 +906,3 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
   // 位置（顺序反了等于把缩放产生的新色再吸回去，白做）。
   _applyGlobalShade(b, factor: _globalShade);
 }
-

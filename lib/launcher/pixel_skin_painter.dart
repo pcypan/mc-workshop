@@ -19,7 +19,7 @@ import '../core/skin_uv_layout.dart';
 // 一律照旧可用，但真源只有一份。
 export '../core/skin_uv_layout.dart'
     show SkinFace, kBaseBlocks, kOuterBlocks, kSkinParts, skinFaceRect, skinFaceRectOf;
-
+
 
 // 绘制器按 pass 拆成多个 part：所有文件同属这一个库（同一份私有作用域），
 // 拆文件只为可维护，不改变任何绘制行为。各 part 的边界按原有书写顺序切，

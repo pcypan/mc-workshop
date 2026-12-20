@@ -1557,7 +1557,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                     const SizedBox(height: 5),
                     Text(
                       '用一句话描述角色，AI 负责设计配色与零件，本机按 UV 逐格绘制成 64×64 贴图。'
-                      '全程不生成参考图，没有「等出图」这一步；皮肤编辑则可加载库里现成的皮肤直接换色。',
+                      '全程不调用生图模型，没有「等出图」这一步（也可附一张参考图，交给视觉模型看懂后再画）；'
+                      '皮肤编辑则可加载库里现成的皮肤直接换色。',
                       style: TextStyle(fontSize: 12, color: c.muted, height: 1.5),
                     ),
                   ],
@@ -2560,7 +2561,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               const SizedBox(height: 4),
               Text(
                 '文本模型输出配色/零件配方 → 本地按 UV 精确绘制硬边像素皮肤。'
-                '**不调用生图模型**：图生图那条路出来的图是「概念图硬拆到 64×64」，'
+                '不调用生图模型：图生图那条路出来的图是「概念图硬拆到 64×64」，'
                 '质感差一个档次，已经整条移除。配方失败会直接报错，不再静默兜底。'
                 '传了参考图时，只会多一次「看图」调用（视觉模型），配方与绘制完全不变。',
                 style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),

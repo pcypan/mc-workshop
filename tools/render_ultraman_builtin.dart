@@ -1,3 +1,9 @@
+// ⚠️ 已停用：四款奥特曼改成 `tools/ultraman_gen.py` 逐像素直出（不走内置绘制器）。
+//
+// 旧脚本会用 canonical 模板把 assets/builtin_skins/ 下的四款覆盖回「光头 +
+// 头冠」的老造型，所以这里加了闸门：只有显式设 MC_LEGACY_ULTRAMAN=1 才会真的
+// 写盘，否则直接跳过。要重出四款请跑 python tools\ultraman_gen.py。
+//
 // 用 canonical 模板重绘 assets/builtin_skins/ 下的四款奥特曼皮肤。
 //
 // 用法（在项目根目录执行）：
@@ -17,6 +23,12 @@ import 'package:mc_localizer_flutter/launcher/pixel_skin_painter.dart';
 
 void main() {
   test('用 canonical 模板重绘内置四款奥特曼', () async {
+    if (Platform.environment['MC_LEGACY_ULTRAMAN'] != '1') {
+      // ignore: avoid_print
+      print('已跳过：四款奥特曼改由 tools/ultraman_gen.py 直出。'
+          '确实要用旧模板覆盖，设 MC_LEGACY_ULTRAMAN=1 再跑。');
+      return;
+    }
     // 输入关键字 -> assets 里的文件名（与 manifest.json 的 file 字段一致）
     const cases = <String, String>{
       '迪迦奥特曼': 'ultraman-tiga.png',

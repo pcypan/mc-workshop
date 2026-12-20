@@ -139,55 +139,92 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
 
   // —— 帽子 / 头发 ——
   final hat = autoHat ? _autoHairColor(r) : r.color(o.hat);
-  // 25% 角色不外画帽子/头发，直接露出内层那块短发（真人有相当一部分是这样：
+  // 帽子造型先定下来：下面「抽签不出外层」只看头发档，见 noHatOuter 的注释。
+  // auto 帽子的本体是头发；写死了颜色但没写造型时保持旧的 helmet 行为。
+  final hatStyleResolved =
+      o.hatStyle == 'auto' ? (autoHat ? 'hair' : 'helmet') : o.hatStyle;
+  // 25% 角色不外画头发，直接露出内层那块短发（真人有相当一部分是这样：
   // 外层头覆盖只有 31%，而「顶+背」两面就占 33%，说明不少角色的头外层是空的）。
   // 这条同时把 headO 从 55% 往 31% 压，是 3D 里最显眼的「脑袋大一圈」。
   // lockOuter 时不参与：参考图里看到的头发/头盔得照画。
+  //
+  // **只对「自动长出来的头发」（style = hair）抽空**：这条的原始理由是「露出
+  // 内层那块短发」，前提是内层确实画了头发。抽到 cap / helmet / hood 时内层
+  // 没有对应的发面承接，一抽就是一个光头——250 张内置库里 `baker-hat` 真的
+  // 没了帽子、三款奥特曼没了头盔，就是这条抽签抽出来的。硬质头饰是有设计
+  // 意图的角色锚点，不能用统计手段删。
   final noHatOuter = !lockOuter &&
+      hatStyleResolved == 'hair' &&
       r.name.isNotEmpty &&
       r.name != kDefaultSkinName &&
       _coverHash('${skinNameSeed(r.name)}#noHat') % 100 < 25;
   if (hat != null && o.hat != 'none' && !noHatOuter) {
     final f = _faces('head');
     final trim = r.color(o.hatTrim);
-    // auto 帽子的本体是头发；写死了颜色但没写造型时保持旧的 helmet 行为。
-    final style = o.hatStyle == 'auto' ? (autoHat ? 'hair' : 'helmet') : o.hatStyle;
+    final style = hatStyleResolved;
+    // 内层没头发时不走「发环」形状：薄发环之所以能读成头发，是因为它下面接着
+    // 内层画好的发面（脸侧、后脑、头顶都是发色）。内层是光头时，这一圈薄片
+    // 没有承接对象，3D 下读作「光头戴了个发箍」——比旧版的实心壳更怪。
+    // 所以退回到 cap 的实心铺法：那本来就是「一顶帽子」该有的样子。
+    final innerBald =
+        r.head.hairStyle.isEmpty || r.head.hairStyle == 'none';
 
-    if (style == 'hair') {
-      // 头发：顶/底/背全铺，两侧各 2 列，正面只留 1 行发际线。
+    if (style == 'hair' && !innerBald) {
+      // 形状按 587 张真人皮肤**逐面**实测的覆盖率定（旧版是「顶/底/背全铺」）：
       //
-      // 刘海行数是被眉毛位置倒逼出来的：外层贴图在预览与游戏里都比内层大一圈
-      // （预览按 6:5 放大，实际模型约 3%），所以外层 2 行会吃掉内层 2.4 行——
-      // 正好把第 10 行的眉毛削掉一半，脸又变成两个眼点。1 行只盖到内层 1.2 行，
-      // 眉毛完整露出，脸才立得住。
-      // 顶面留最前一排不铺：3D 下头顶前缘会露出 1 像素内层发色，
-      // 读作「头发与自己发际的分层」，而不是一整个扣死在头上的帽壳。
-      // 抓取的主流皮肤里，头发顶面前缘普遍不是整块齐平（正面第一行覆盖
-      // 只有 30~62%），这条留白让剪影更像头发而不是头盔。
-      b.fill(f.topX, f.y + 1, f.w, f.d - 1, hat);
-      b.fill(f.topX + f.w, f.y, f.w, f.d, hat);
-      b.fill(f.backX, f.sideY, f.w, f.h, hat);
-      // 两侧：60% 整面，40% 只留前 2 列 + 后 2 列。减下来的部分靠内层侧面
-      // 自带的那块发面接住，不会露皮肤。
-      final hairSideFull = _coverHash('${skinNameSeed(r.name)}#hairSide') % 100 < 60;
-      if (hairSideFull) {
-        b.fill(f.x, f.sideY, f.d, f.h, hat);
-        b.fill(f.leftX, f.sideY, f.d, f.h, hat);
-      } else {
-        b.fill(f.x, f.sideY, 2, f.h, hat);
-        b.fill(f.x + f.d - 2, f.sideY, 2, f.h, hat);
-        b.fill(f.leftX, f.sideY, 2, f.h, hat);
-        b.fill(f.leftX + f.d - 2, f.sideY, 2, f.h, hat);
-      }
+      //   面        真人    旧版    现在
+      //   top      0.188   0.875   0.188  ← 只铺前缘 6×2
+      //   bottom   0.000   1.000   0.000  ← 整面留空
+      //   side     0.297   0.500   0.313  ← 顶 2 行 + 第 3 行中间 4 格
+      //   front    0.430   0.156   0.375  ← 刘海 2 行 + 两道鬓角
+      //   back     0.375   1.000   0.375  ← 顶 3 行
+      //   ——整层    0.279   0.672   0.281
+      //
+      // 旧版是「一个把整颗头包死的壳」：顶面 8 行、底面 8 行、后脑 8 行全铺，
+      // 只剩正面抠出 1 行。真人反过来——外层头是「沿头顶一圈的环 + 正面刘海 +
+      // 两道鬓角」，底面 0%（那 64 格在 3D 里永远朝下，铺满等于白占一层，
+      // 还让半径大一圈），顶面只在前缘留一道发际（后半个顶盖是空的），
+      // 而正面反而比我们厚 2.7 倍：真人的头发是**压在脸上**的，不是顶在头上。
+      //
+      // 顶面留 1 列边（x+1..x+6）：3D 下头顶左右前角各露 1 像素内层发色，
+      // 读作「头发与自己发际的分层」，而不是一整块齐平的帽壳。
+      b.fill(f.topX + 1, f.y, f.w - 2, 2, hat);
+      // 底面整面不铺（见上表 bottom 0.000）。
+      // 后脑：只铺顶 3 行，下半个后脑露内层短发——真人后脑本来就有一大片
+      // 是内层画的，外层只补「后脑勺上方那一块」，铺满会让后脑变成一顶扣死的头盔。
+      b.fill(f.backX, f.sideY, f.w, 3, hat);
+      // 两侧：顶 2 行整行 + 第 3 行中间 4 格。第 3 行两头各空 2 格，
+      // 让侧脸的发际线不是一条笔直横线（真人的侧面覆盖在 0.25~0.45 之间浮动）。
+      final hairSideTall =
+          _coverHash('${skinNameSeed(r.name)}#hairSide') % 100 < 40;
+      final sideRows = hairSideTall ? 3 : 2;
+      b.fill(f.x, f.sideY, f.d, sideRows, hat);
+      b.fill(f.leftX, f.sideY, f.d, sideRows, hat);
+      // 第 3 行固定补中间 4 格：把 2 行档从 0.25 抬到 0.313，3 行档补到 0.375，
+      // 两档合起来的中位落在 0.313（真人 0.297），而且发际线不是一条笔直横线。
+      b.fill(f.x + 2, f.sideY + 2, 4, 1, hat);
+      b.fill(f.leftX + 2, f.sideY + 2, 4, 1, hat);
+      // 正面：刘海 2 行（第 2 行收窄到中间 6 列，露出两侧鬓角的转折）
+      // + 两道鬓角沿脸侧垂到第 6 行。
+      //
+      // 只沿最外 1 列画鬓角：内层紧凑五官占 x9–14（即脸的 1..6 列），
+      // 外层比内层大约 3%，占 2 列就会啃掉外眼角的眼白，脸立刻变窄。
       b.fill(f.frontX, f.sideY, f.w, 1, hat);
-      // 刘海下缘补两缕垂到第二行，破掉「一条笔直横线」的机械感。
-      // 只取 2 列：整排 2 行会把内层眉毛削掉一半（旧版本踩过这个坑）。
-      for (final c in const [2, 5]) {
-        b.set(f.frontX + c, f.sideY + 1, hat);
-      }
-    } else if (style == 'cap') {
+      b.fill(f.frontX + 1, f.sideY + 1, f.w - 2, 1, hat);
+      b.fill(f.frontX, f.sideY + 2, 1, 6, hat);
+      b.fill(f.frontX + f.w - 1, f.sideY + 2, 1, 6, hat);
+    } else if (style == 'cap' || style == 'hair') {
       // 鸭舌帽：顶面 + 两侧/背面各上 4 行 + 正面上 2 行 + 帽檐。
-      b.fill(f.topX, f.y, f.w, f.d, hat);
+      // 内层没头发（hairStyle=none）的「hair」也走这里，理由见上面的 innerBald。
+      //
+      // 但「自动长出来的头发」这一档要留最前一排空（8×7）：光头没有内层发面
+      // 承接，顶盖整块扣死会读成帽壳而不是头发，留一条空排才有发际的分层。
+      // 显式写 hatStyle=cap 的真帽子仍然整面铺满（内置 11 条皮肤全是这一档）。
+      if (style == 'hair') {
+        b.fill(f.topX, f.y + 1, f.w, f.d - 1, hat);
+      } else {
+        b.fill(f.topX, f.y, f.w, f.d, hat);
+      }
       // 同上：两侧要铺满整条侧脸（d 列），原来的 2 列只盖住前半张侧脸。
       b.fill(f.x, f.sideY, f.d, 4, hat);
       b.fill(f.leftX, f.sideY, f.d, 4, hat);
@@ -302,10 +339,26 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
   final jacket = o.jacket == 'auto'
       ? (jacketInner == null ? null : _deriveAutoGarment(jacketInner))
       : r.color(o.jacket);
-  if (jacket != null && o.jacket != 'none' && !dropBody) {
-    if (decorOuter) {
-      _fillOuterTrimRows(b, 'body', jacket, ramp: rampMode, trunkOnly: true);
+  // 躯干外层与四肢一样**不再跟着配额走**：配额（55% 无外层）原本把整块外衣
+  // 删掉，只剩部件层（腰带/胸徽），逐行剖面于是变成「上端一道领、中间塌、
+  // 下端一道带」。真人剖面是平的（竖条），所以这里也改成按名字哈希抽签，
+  // 配额组与装饰组统一走 [_fillBodyOuter]。
+  var bodyGrade = 0;
+  if (jacket != null && o.jacket != 'none') {
+    if (outerDrop.isNotEmpty && dropBody) {
+      // 显式 `outerDrop: 'limbsBody'` 是「连躯干外套一起丢掉」的硬开关（A/B 对照、
+      // 参考图路线都会用到），不能被哈希抽签救回来，否则这个开关就不成立了。
+      bodyGrade = 0;
+    } else if (decorOuter || dropBody) {
+      // 装饰档不再是「领口 + 下摆两行」的横条，改成与腿/手臂同样思路的独立
+      // 抽签（31% 不画 / 一条衣襟 / 两条背带 + 侧缝 / 背带+领口+下摆 / 整件）。
+      // 依据见 [_fillBodyOuter]：真人躯干外层逐行密度是平的，说明是竖条不是横条。
+      bodyGrade = _fillBodyOuter(b, jacket,
+          sel: _coverHash('${skinNameSeed(r.name)}#bodyouter') % 100,
+          shape: _coverHash('${skinNameSeed(r.name)}#bodyshape') % 100,
+          ramp: rampMode);
     } else if (garmentStyle == 'panel') {
+      bodyGrade = 3;
       // panel 走「继承内层分区的实心衣面」，见 [_fillPanelFromInner]。
       // 不能再先调 _fillGarment：那会先铺一层单色再被继承整面覆写，
       // 肩线/下摆/描边/反光全部作废（上一版就是这个缺陷，实测 overlay/base
@@ -321,8 +374,10 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
     } else if (lockOuter && garmentStyle == 'full') {
       // full 是整面平涂，参考图路线里等于把胸口结构全部抹掉。锁外层时
       // 换成「外层色 + 内层结构」，一件红外套才有领口、下摆、口袋的位置感。
+      bodyGrade = 3;
       _fillOuterTintFromInner(b, 'body', jacket, o, ramp: rampMode);
     } else {
+      bodyGrade = 3;
       _fillGarment(b, 'body', jacket,
           ramp: rampMode,
           noise: r.noise,
@@ -393,61 +448,105 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
       : r.color(o.sleeves);
   // 四肢只有 4 列宽，色阶要封顶（见 kSkinLimbRampCap 的注释）。
   final limbSteps = o.rampSteps > limbRampCap ? limbRampCap : o.rampSteps;
-  if (decorOuter) {
-    // 装饰档：四肢只留袖口/裤脚一行，衣长不再盖满整条手臂。
-    if (sleeves != null && o.sleeves != 'none' && !dropLimbs) {
-      for (final key in ['rightArm', 'leftArm']) {
-        _fillOuterTrimRows(b, key, sleeves, ramp: rampMode, trunkOnly: false);
+  // —— 袖子（双臂外层）——
+  //
+  // 与腿部同样改法：不再跟着躯干的「装饰档 / 无外层」二元配额走，按名字哈希
+  // 独立抽签（31% 不画 / 一道袖口 / 两行袖口 / 竖缝 + 袖口 / 整只袖筒）。
+  // 依据见 [_fillArmOuter]：真人 68.6% 有手臂外层，逐面中位只有一行，
+  // 但有 6% 是整只袖子——旧逻辑的 5 行袖口恰好卡在两者中间。
+  // 只有「调用方显式传 outerDrop」时四肢外层才整体让位；自动配额（55% 无外层）
+  // 只管躯干，手臂和腿一样独立抽签（腿部已是这个语义，手臂跟上，否则真人的
+  // 68.6% 手臂外层永远补不上——实测跟着配额走只有 46%）。
+  final explicitDrop = outerDrop.isNotEmpty;
+  if (sleeves != null &&
+      o.sleeves != 'none' &&
+      !(explicitDrop && dropLimbs)) {
+    // 没有真实角色名（测试、最小配方、内置 11 条）、或调用方显式指定了
+    // outerDrop（A/B 对照开关）时都不走抽签，保持旧实心袖外观——显式参数
+    // 是「用户/测试给的事实」，不能又被哈希覆盖一遍。
+    if (lockOuter ||
+        explicitDrop ||
+        r.name.isEmpty ||
+        r.name == kDefaultSkinName) {
+      // 参考图模式 / 默认皮肤：保持「实心长袖继承内层配色」的旧外观。
+      final armStyleFinal = limbStyle(armWanted);
+      for (final key in const ['rightArm', 'leftArm']) {
+        if (lockOuter && armStyleFinal == 'full') {
+          _fillOuterTintFromInner(b, key, sleeves, o, ramp: rampMode);
+        } else {
+          _fillGarment(b, key, sleeves,
+              ramp: rampMode,
+              noise: r.noise,
+              style: armStyleFinal,
+              hemCut: o.hemCut,
+              trimOutline: o.trimOutline,
+              rampSteps: limbSteps,
+              recess: o.recess,
+              edgeLight: o.edgeLight,
+              hollowNarrow: armHollow);
+        }
       }
-    }
-  } else if (sleeves != null && o.sleeves != 'none' && !dropLimbs) {
-    final armStyleFinal = limbStyle(armWanted);
-    for (final key in ['rightArm', 'leftArm']) {
-      // 参考图模式 + 实心长袖：4px 宽的整面平涂会把手臂糊成一根同色柱子，
-      // 连肘部的明暗都没了。这里同样换成「外层色 + 内层结构」。
-      if (lockOuter && armStyleFinal == 'full') {
-        _fillOuterTintFromInner(b, key, sleeves, o, ramp: rampMode);
-        continue;
+    } else {
+      final armSel = _coverHash('${skinNameSeed(r.name)}#armouter') % 100;
+      final armShape = _coverHash('${skinNameSeed(r.name)}#armshape') % 100;
+      for (final key in const ['rightArm', 'leftArm']) {
+        _fillArmOuter(b, key, sleeves,
+            sel: armSel,
+            shape: armShape,
+            ramp: rampMode,
+            style: explicitArm ? o.armStyle : 'auto',
+            bare: bareLimbs);
       }
-      _fillGarment(b, key, sleeves,
-          ramp: rampMode,
-          noise: r.noise,
-          style: armStyleFinal,
-          hemCut: o.hemCut,
-          trimOutline: o.trimOutline,
-          rampSteps: limbSteps,
-          recess: o.recess,
-          edgeLight: o.edgeLight,
-          hollowNarrow: armHollow);
     }
   }
   final pantsInner = r.color(r.legs.base);
   final pants = o.pants == 'auto'
       ? (pantsInner == null ? null : _deriveAutoGarment(pantsInner))
       : r.color(o.pants);
-  if (decorOuter) {
-    if (pants != null && o.pants != 'none' && !dropLimbs) {
-      for (final key in ['rightLeg', 'leftLeg']) {
-        _fillOuterTrimRows(b, key, pants, ramp: rampMode, trunkOnly: false);
+  // —— 裤腿（双腿外层）——
+  //
+  // 腿部与手臂**解耦**：手臂仍走「装饰档只留 5 行袖口」的旧配额，腿部改由
+  // [_fillLegOuter] 按真人实测形态抽签（38% 空 / 窄缝 / 裤脚 / 膝带）。
+  // 解耦的原因：真人 62% 有腿部外层，但从来没有一条整裤筒，而旧逻辑只有
+  // 两档——装饰档 5 行裤脚（覆盖率 0.417，真人 0.107 的四倍）、配额档全空。
+  // 两档一起把 50 张的中位数压成 0.000。
+  if (pants != null && o.pants != 'none') {
+    if (lockOuter) {
+      // 参考图模式 / 默认皮肤：保持「实心裤筒继承内层配色」的旧外观，
+      // 内置 11 条皮肤的输出因此逐字节不变。
+      final legStyleFinal = limbStyle(legWanted);
+      for (final key in const ['rightLeg', 'leftLeg']) {
+        if (legStyleFinal == 'full') {
+          _fillOuterTintFromInner(b, key, pants, o, ramp: rampMode);
+        } else {
+          _fillGarment(b, key, pants,
+              ramp: rampMode,
+              noise: r.noise,
+              style: legStyleFinal,
+              hemCut: o.hemCut,
+              trimOutline: o.trimOutline,
+              rampSteps: limbSteps,
+              recess: o.recess,
+              edgeLight: o.edgeLight,
+              hollowNarrow: legHollow);
+        }
       }
-    }
-  } else if (pants != null && o.pants != 'none' && !dropLimbs) {
-    final legStyleFinal = limbStyle(legWanted);
-    for (final key in ['rightLeg', 'leftLeg']) {
-      if (lockOuter && legStyleFinal == 'full') {
-        _fillOuterTintFromInner(b, key, pants, o, ramp: rampMode);
-        continue;
+    } else {
+      final legSel = _coverHash('${skinNameSeed(r.name)}#legouter') % 100;
+      final legShape = _coverHash('${skinNameSeed(r.name)}#legshape') % 100;
+      // 露肤配额（短裤）把内层下 1/3 改成了肤色，外层布料只能画到那之前。
+      final legFaces = _faces('rightLeg');
+      final hemRow = bareLimbs
+          ? legFaces.sideY + (legFaces.h * 2 ~/ 3) - 1
+          : null;
+      for (final key in const ['rightLeg', 'leftLeg']) {
+        _fillLegOuter(b, key, pants,
+            sel: legSel,
+            shape: legShape,
+            ramp: rampMode,
+            style: explicitLeg ? o.legStyle : 'auto',
+            hemRow: hemRow);
       }
-      _fillGarment(b, key, pants,
-          ramp: rampMode,
-          noise: r.noise,
-          style: legStyleFinal,
-          hemCut: o.hemCut,
-          trimOutline: o.trimOutline,
-          rampSteps: limbSteps,
-          recess: o.recess,
-          edgeLight: o.edgeLight,
-          hollowNarrow: legHollow);
     }
   }
 
@@ -565,7 +664,9 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
 
   // —— 局部部件层（肩甲/斜挎带/腰带/腰扣/翻领/胸徽）——
   // 画在所有衣物之后，因此无论 garmentStyle 怎么镂空，部件都完整可见。
-  _drawOuterParts(b, r, rampMode);
+  // 腰带/翻领/胸徽只在躯干真有「成片衣面」（≥中档）时才画：竖条背带上悬空
+  // 挂一条腰带既不合语义，也会在逐行剖面的第 8~9 行戳出整行 1.0 的尖峰。
+  _drawOuterParts(b, r, rampMode, bodySolid: bodyGrade >= 2);
 }
 
 /// 画外层的局部辨识部件：肩甲、斜挎带、腰带、腰扣、翻领、胸徽。
@@ -575,7 +676,8 @@ void _drawOuter(PixelBuffer b, SkinRecipe r,
 /// 被外层一盖就没了。这里把它们提到外层之上，全部默认 'none'（老配方
 /// 外观不变），由配方按角色描述自由开启、自由配色——没有任何硬编码的
 /// 角色锚点，"孙悟空必有金箍"这类映射一概不存在。
-void _drawOuterParts(PixelBuffer b, SkinRecipe r, bool rampMode) {
+void _drawOuterParts(PixelBuffer b, SkinRecipe r, bool rampMode,
+    {bool bodySolid = true}) {
   final o = r.outer;
 
   // —— 肩甲：左右臂顶端一块覆盖。用内层手臂色派生明度，可显式配色。——
@@ -617,7 +719,7 @@ void _drawOuterParts(PixelBuffer b, SkinRecipe r, bool rampMode) {
 
   // —— 腰带：躯干腰部一圈（正面/背面整条 + 两侧）——
   final belt = r.color(o.belt);
-  if (belt != null && o.belt != 'none') {
+  if (belt != null && o.belt != 'none' && bodySolid) {
     final by = bodyF.sideY + bodyF.h - 4;
     final lo = rampMode ? PixelBuffer.darken(belt, 0.70) : belt;
     b.fill(bodyF.frontX, by, bodyF.w, 2, belt);
@@ -636,7 +738,7 @@ void _drawOuterParts(PixelBuffer b, SkinRecipe r, bool rampMode) {
 
   // —— 翻领：领口两侧各一片 V 形，比 body.chest 更上层。——
   final collar = r.color(o.collar);
-  if (collar != null && o.collar != 'none') {
+  if (collar != null && o.collar != 'none' && bodySolid) {
     final lo = rampMode ? PixelBuffer.darken(collar, 0.78) : collar;
     // 正面：左片从 (0,0) 斜向中心，右片镜像，形成 V 领。
     for (var i = 0; i < 3; i++) {
@@ -651,7 +753,7 @@ void _drawOuterParts(PixelBuffer b, SkinRecipe r, bool rampMode) {
 
   // —— 胸徽：胸口正中 2×2 的小徽记。——
   final emblem = r.color(o.chestEmblem);
-  if (emblem != null && o.chestEmblem != 'none') {
+  if (emblem != null && o.chestEmblem != 'none' && bodySolid) {
     final ex = bodyF.frontX + (bodyF.w - 2) ~/ 2;
     final ey = bodyF.sideY + 3;
     final edge = PixelBuffer.darken(emblem, 0.55);
@@ -758,4 +860,16 @@ Future<Uint8List> paintCape(SkinRecipe r) async {
 
   return b.toPng();
 }
-
+
+
+
+
+
+
+
+
+
+
+
+
+

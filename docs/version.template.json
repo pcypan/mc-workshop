@@ -1,9 +1,9 @@
 {
-  "version": "1.10.9",
+  "version": "1.10.15",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.9：这一版主要打磨「按配方生成的皮肤好不好看、够不够不一样」。1）同一批候选生成完会先做本地差异检查，剪影和配色撞在一起的自动换发型、转色相重画，不再出现三张几乎一样的图；2）多张候选改用本地美学分排序，展示色相层次、明暗跨度、边缘密度和对称性综合最好的一张；3）成图审查新增逐部位单色预检，整块纯色的衣服/腿会被拦下回炉，省掉一次视觉模型调用；4）绘制器多了一层程序化笔触，布料带对角折痕、金属件带亮边，不再整片平涂。5）修复：翻译接口用自定义网关时，重置会把手填的图像模型名换成硅基默认值导致 404，现在地址仍跟随翻译接口，且切换供应商时皮肤模型按家记忆——切到配过的供应商自动恢复上次那套，没配过的才清空并提示重选；启动时若模型被清空或恢复也会弹一句说明。以上皮肤相关优化全部在本地完成，不额外调用接口、不增加费用。",
-  "sha256": "65b54a97036af031554d053a9588aa17677aba264a10830811c515e57263c32d",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.9/MCWorkshop_Setup_v1.10.9.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.9/MCWorkshop_Setup_v1.10.9.exe"
+  "notes": "v1.10.15：1）内置 250 张皮肤按新管线全量重绘（帽子轮/腿/手臂/躯干四项一起生效），帽子、袖子、裤腿与躯干外层的形态首次与真人皮肤分布对齐；2）「25% 不画外层头」的抽签收窄到只对自动头发生效，硬质头饰（厨师帽、兜帽、头盔）不再被统计手段删掉，内置库外层头为空的张数从 81 张降到 26 张；3）四款奥特曼皮肤改由独立脚本逐像素直出：头盔留脸窗、中央鳍通到后脑、胸口 2×2 彩色计时器、红色分档压在指定行列；4）皮肤生成器界面文案对齐：顶部横幅与教程不再误写「全程不生成参考图」，接口配置区去掉裸露的 Markdown 星号，教程里已不存在的「只做头像」入口改为指向皮肤编辑/手动绘制。以上改动全部在本地完成，不额外调用接口、不增加费用。",
+  "sha256": "35a3018abf29bf6eaaf6754d1517b44dcd7315df8e154ff2a623c55017028276",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.15/MCWorkshop_Setup_v1.10.15.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.15/MCWorkshop_Setup_v1.10.15.exe"
 }
