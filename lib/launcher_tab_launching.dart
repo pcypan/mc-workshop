@@ -320,6 +320,23 @@ extension _LauncherLaunching on LauncherTabState {
         }
       }
       final useMsaAuth = msaSession != null && msaSession.isValid;
+      // 玩家身份自检：同名但 UUID 不同，存档与服务器都会把你当成另一个人
+      // （物品/进度留在旧 ID 名下，OP 与白名单也对不上）。只提示，不挡启动。
+      final effectiveName = useMsaAuth
+          ? msaSession.name
+          : sanitizeOfflineUsername(_store.username);
+      final effectiveUuid =
+          useMsaAuth ? msaSession.uuid : offlineUuid(effectiveName);
+      try {
+        final conflict = findStoredPlayerIdConflict(
+          roots: [gameDir, inst.gameRoot],
+          username: effectiveName,
+          currentUuid: effectiveUuid,
+        );
+        if (conflict != null) widget.onWarn(conflict.message);
+      } catch (e) {
+        widget.onWarn('玩家 ID 自检失败（不影响启动）：$e');
+      }
       final skinLib = SkinLibrary.shared(widget.cfg.dataDir);
       await skinLib.load();
       final gender = CharacterGenderX.fromWire(_store.characterGender);

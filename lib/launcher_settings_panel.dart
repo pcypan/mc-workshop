@@ -21,9 +21,11 @@ import 'launcher/instance.dart';
 import 'launcher/java_installer.dart';
 import 'launcher/java_runtime.dart';
 import 'launcher/launcher_store.dart';
-import 'launcher/launch_plan.dart' show kAccountMicrosoft, kAccountOffline;
+import 'launcher/launch_plan.dart'
+    show kAccountMicrosoft, kAccountOffline, offlineUuid;
 import 'launcher/memory_recommend.dart';
 import 'launcher/msa_auth.dart';
+import 'launcher/player_identity.dart' show formatPlayerUuid;
 import 'launcher/msa_token_store.dart';
 import 'launcher/version_components.dart';
 import 'ui/launcher_common.dart';
@@ -1700,6 +1702,40 @@ class _AccountSectionState extends State<AccountSection> {
         ),
       ),
       const SizedBox(height: 4),
+      kvLine(
+        c,
+        '玩家 ID',
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                store.username.trim().isEmpty
+                    ? '（先填玩家名）'
+                    : offlineUuid(store.username),
+                style: TextStyle(fontSize: 11.5, color: c.text),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (store.username.trim().isNotEmpty)
+              IconButton(
+                tooltip: '复制玩家 ID',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.copy_all_outlined, size: 15, color: c.muted),
+                onPressed: () {
+                  final id = offlineUuid(store.username);
+                  Clipboard.setData(ClipboardData(text: id));
+                  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                    SnackBar(
+                      content: Text('已复制玩家 ID：$id'),
+                      duration: const Duration(seconds: 2),
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 4),
       Text(
         '离线 UUID 由用户名 MD5 生成，和 PCL 一致；换名字等于换玩家身份，'
         '旧存档里的物品会留在原玩家名下。',
@@ -2094,6 +2130,12 @@ class _AccountSectionState extends State<AccountSection> {
                   style: TextStyle(fontSize: 10.5, color: c.muted),
                   overflow: TextOverflow.ellipsis,
                 ),
+                if (session.uuid.isNotEmpty)
+                  Text(
+                    '玩家 ID：${formatPlayerUuid(session.uuid)}',
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
+                    overflow: TextOverflow.ellipsis,
+                  ),
               ],
             ),
           ),

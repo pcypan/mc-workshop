@@ -75,6 +75,7 @@ import 'launcher/launch_plan.dart';
 import 'launcher/launcher_store.dart';
 import 'launcher/skin_service.dart';
 import 'launcher/msa_auth.dart';
+import 'launcher/player_identity.dart';
 import 'launcher/msa_token_store.dart';
 import 'launcher/loader_missing_check.dart';
 import 'launcher/loader_version_resolver.dart';
