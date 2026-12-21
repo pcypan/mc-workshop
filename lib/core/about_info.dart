@@ -81,6 +81,15 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.24',
+    date: '2026-12-22',
+    notes:
+        '修复设置页「校验安装包」在 SHA256 不符时仍提示「GitHub 包哈希不一致属正常、可放心安装」的'
+        '旧口径——现在只要哈希与官方不一致，一律按不可信处理并提示重新获取官方安装包。'
+        '同时补齐发布链路：发版时同步门面站并自动提交、CI 写入版本清单时校验更新说明版本号，'
+        '清单写入遇到并发会自动重试。',
+  ),
+  ChangeEntry(
     version: '1.10.23',
     date: '2026-12-22',
     notes:
