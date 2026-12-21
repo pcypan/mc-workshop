@@ -1,0 +1,9 @@
+{
+  "version": "1.10.23",
+  "url": "https://pan.quark.cn/s/4fd6c99d415d",
+  "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
+  "notes": "v1.10.23：1）修复单文件页「纯手册 jar」（无 assets/*/lang/）在「导出资源包」模式下不产出任何文件的问题——现在真的会写出只含 Patchouli 手册 zh_cn 条目的资源包，导不出时明确报错；2）资源包模式下插件文案仍须就地改写原 JAR，日志会如实提示并说明 .disabled 备份；3）长尾翻译完成后待译条数改为重扫得出，不再直接抹零；4）发布流程新增安装包 SHA256 交叉校验，避免声明值与线上安装包不一致导致自动更新删包失败。",
+  "sha256": "f94834b18351517a8253c6912b2d6c18805796502256c8262e65435f591c60ce",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.23/MCWorkshop_Setup_v1.10.23.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.23/MCWorkshop_Setup_v1.10.23.exe"
+}
