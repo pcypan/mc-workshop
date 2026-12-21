@@ -57,6 +57,23 @@ curl -sS "https://raw.githubusercontent.com/<用户>/<仓库>/main/version.json"
 - **GitHub Releases 的 `latest` API**：可用但要按 API 返回的 JSON 结构适配（本项目 `UpdateInfo.fromJson` 已兼容 `tag` / `body` / `download` 等别名，可作为备选）。
 - **第三方匿名 JSON 托管**（jsonbin 等）：免费额度与长期稳定性无保障，不适合作为软件默认地址。
 
+## 客户端下载策略（源竞速 + 单连接）
+
+`version.json` 里 `directUrl` 只需写**一条** GitHub 加速镜像链接，客户端会自己展开成多源：
+
+1. 剥掉镜像前缀还原出 `https://github.com/...` 原始资产地址；
+2. 用 `kInstallerMirrorPrefixes` 里每个前缀各套一次（顺序即实测速度优先序）；
+3. 官方直链永远排在最后兜底。
+
+下载前会并发探测各源首字节耗时（`Range: bytes=0-1` 取到第一包即断开），按实测速度排序；
+探测本身失败时退回清单顺序，不影响下载。两个坑已固化在代码里：
+
+- **更新包禁用分块并发**（`NetFile(allowPieces: false)`）：实测 gh-proxy 上 4 路 Range 并发会全部超时，单连接反而稳定。
+- **跨源续传仅在清单有 `sha256` 时开启**（`allowCrossSourceResume`）：不同镜像内容未必一致，有哈希兜底才敢接着下。
+
+2026-12 本机实测（1.10.24 安装包 29,307,439 B）：gh-proxy 单连接 7.2–8.1 s（3.4–3.9 MB/s），
+ghfast.top ≈1.1 MB/s，ghproxy.net ≈0.21 MB/s，`github.com` 直连 ≈0.01 MB/s。
+
 ## 相关代码
 
 - `lib/core/update_checker.dart`：`kDefaultUpdateUrl` 常量、`UpdateInfo` 解析（含 `sha256`）、版本比较、联网 GET、流式 `sha256File` / `verifyInstallerSha256`。
