@@ -247,6 +247,29 @@ List<({int argb, String material})> _materialRoles(SkinRecipe t) {
 ///   * 色数不变（不新增颜色，色距不会塌）；
 ///   * 色相不变（只在同色相的明暗两档之间换）；
 ///   * 读作刻意的织纹/颗粒，而不是脏斑。
+/// 锁盘颗粒「候选色对」的放行闸门，默认值即线上值；仅扫参工具会改它。
+/// 放宽这几项 = 允许更多「同材质相邻明暗档」进候选，颗粒才铺得开。
+double _lgHueTol = 8.0; // 色相 ≤ 8°
+double _lgLightLo = 0.82; // 明度比下限
+double _lgLightHi = 1.22; // 明度比上限
+double _lgChromaTol = 16.0; // 彩度差
+int _lgMinCount = 6; // 该色在图里至少出现次数
+
+/// 扫参入口：传 null 的项恢复默认。
+void setLockGrainCandidates({
+  double? hueTol,
+  double? lightLo,
+  double? lightHi,
+  double? chromaTol,
+  int? minCount,
+}) {
+  _lgHueTol = hueTol ?? 8.0;
+  _lgLightLo = lightLo ?? 0.82;
+  _lgLightHi = lightHi ?? 1.22;
+  _lgChromaTol = chromaTol ?? 16.0;
+  _lgMinCount = minCount ?? 6;
+}
+
 void applyPaletteLockedNoise(
   PixelBuffer b, {
   double coverage = 0.45,
@@ -316,17 +339,17 @@ void applyPaletteLockedNoise(
       for (final lv in levels) {
         if (lum == 0) continue;
         final ratio = lv / lum;
-        if (ratio < 0.82 || ratio > 1.22) continue;
-        if (byValue[lv]!.length < 6) continue;
+        if (ratio < _lgLightLo || ratio > _lgLightHi) continue;
+        if (byValue[lv]!.length < _lgMinCount) continue;
         for (final cv in byValue[lv]!) {
           if (cv == v) continue;
-          if (hueDist(hue, hueOf(cv)) > 8) continue;
+          if (hueDist(hue, hueOf(cv)) > _lgHueTol) continue;
           final cr = (cv >> 16) & 0xFF, cg = (cv >> 8) & 0xFF, cb2 = cv & 0xFF;
           final cmx = cr > cg ? (cr > cb2 ? cr : cb2) : (cg > cb2 ? cg : cb2);
           final cmn = cr < cg ? (cr < cb2 ? cr : cb2) : (cg < cb2 ? cg : cb2);
           final mxC = r > g ? (r > bl ? r : bl) : (g > bl ? g : bl);
           final mnC = r < g ? (r < bl ? r : bl) : (g < bl ? g : bl);
-          if (((cmx - cmn) - (mxC - mnC)).abs() > 16) continue;
+          if (((cmx - cmn) - (mxC - mnC)).abs() > _lgChromaTol) continue;
           cands.add(cv);
           if (cands.length > 12) break;
         }
