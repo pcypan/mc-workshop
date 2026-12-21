@@ -137,10 +137,11 @@ void main() {
       expect(mismatch, contains('不要安装'));
       expect(mismatch, contains('abc123'));
       expect(mismatch, contains('打开下载页'));
-      // GitHub Releases 包与夸克官方包构建环境不同，哈希不符属预期，需明确告知用户
-      expect(mismatch, contains('GitHub Releases'));
-      expect(mismatch, contains('属正常现象'));
-      expect(mismatch, contains('夸克网盘'));
+      // 声明哈希与 Release 资产同源（CI 产出的真值），不符就是真不符，
+      // 不能再出现「GitHub 包哈希不一致属正常」这类放行文案。
+      expect(mismatch, isNot(contains('属正常现象')));
+      expect(mismatch, isNot(contains('放心安装')));
+      expect(mismatch, isNot(contains('夸克网盘')));
       final noBaseline = formatSha256CheckMessage(
         Sha256CheckResult.noBaseline,
         fileName: 'setup.exe',

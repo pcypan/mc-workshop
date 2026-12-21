@@ -85,46 +85,6 @@ jobs:
         run: |
           python scripts/build_portable.py --skip-build --no-patch --version '${{ steps.ver.outputs.version }}'
 
-      - name: Cross-check declared sha256 (docs/version.template.json + site)
-        shell: pwsh
-        run: |
-          # 安装包由 CI 重新编译，字节与本地打包不会一致；
-          # 自动更新会按 version.json 的 sha256 校验下载件，声明值必须等于这里产出的真值。
-          # 这里只负责把真值亮出来（warning + summary），不阻断发布。
-          $version = '${{ steps.ver.outputs.version }}'
-          $exe = "Output/MCWorkshop_Setup_v" + $version + ".exe"
-          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
-          $tmpl = Get-Content docs/version.template.json -Raw | ConvertFrom-Json
-          $declared = ''
-          if ($tmpl.sha256) { $declared = $tmpl.sha256.ToLower() }
-          $siteHas = ''
-          $hit = Select-String -Path site/index.html -Pattern 'id="sha">([0-9a-f]{64})<'
-          if ($hit) { $siteHas = $hit.Matches[0].Groups[1].Value }
-          $bad = New-Object System.Collections.ArrayList
-          if ($declared -ne $actual) { [void]$bad.Add('docs/version.template.json') }
-          if ($siteHas -ne $actual) { [void]$bad.Add('site/index.html') }
-          Write-Output ('actual=' + $actual)
-          Write-Output ('template=' + $declared)
-          Write-Output ('site=' + $siteHas)
-          $sum = $env:GITHUB_STEP_SUMMARY
-          Add-Content -LiteralPath $sum -Value ('### SHA256 cross-check v' + $version)
-          Add-Content -LiteralPath $sum -Value ('actual: ' + $actual)
-          if ($bad.Count -eq 0) {
-            Add-Content -LiteralPath $sum -Value 'declared matches actual, auto-update check will pass.'
-          }
-          if ($bad.Count -gt 0) {
-            $names = $bad -join ', '
-            Write-Output ('::warning::declared sha256 mismatch in ' + $names)
-            Add-Content -LiteralPath $sum -Value ('MISMATCH: ' + $names)
-            $tmpl.sha256 = $actual
-            $body = $tmpl | ConvertTo-Json -Depth 5
-            Add-Content -LiteralPath $sum -Value 'paste into mc-workshop-update/main/version.json:'
-            Add-Content -LiteralPath $sum -Value '```json'
-            Add-Content -LiteralPath $sum -Value $body
-            Add-Content -LiteralPath $sum -Value '```'
-          }
-          exit 0
-
       - name: Upload to GitHub Release (keep latest only)
         shell: pwsh
         env:
@@ -143,11 +103,23 @@ jobs:
           # 把本次构建产物的真实 SHA256 写进 docs/version.json 并提交回 main。
           # 客户端默认更新源就读这个文件（见 lib/core/update_checker.dart），
           # 所以版本号与哈希同源于同一次构建，发版不再需要任何人工回填。
+          #
+          # 注意：notes 必须来自 docs/version.template.json（release.ps1 -Notes 写入）。
+          # 这里只覆盖本次由 CI 决定、不可能在本地算准的字段：version / sha256 / 两条直链。
+          # 如果 notes 还带着旧版本号前缀，直接报错——宁可不发版，也不让用户看到
+          # 「发现新版本 v1.10.24」却写着「v1.10.23：…」的更新说明。
           $version = '${{ steps.ver.outputs.version }}'
           $repo = '${{ github.repository }}'
           $exe = 'Output/MCWorkshop_Setup_v' + $version + '.exe'
           $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
-          $tmpl = Get-Content docs/version.template.json -Raw | ConvertFrom-Json
+          $tmpl = Get-Content docs/version.template.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $notes = [string]$tmpl.notes
+          if (-not $notes.Trim()) {
+            throw 'docs/version.template.json 的 notes 为空：发版时必须写本版本的更新说明（release.ps1 -Notes）'
+          }
+          if ($notes -match '^v[0-9]+\.[0-9]+\.[0-9]+' -and $notes -notmatch ('^v' + [regex]::Escape($version) + '\b')) {
+            throw ('docs/version.template.json 的 notes 仍是旧版本说明（开头像 ' + $Matches[0] + '），请更新为 v' + $version + ' 的说明后再发版')
+          }
           $tmpl.version = $version
           $tmpl.sha256 = $sha
           $tmpl.directUrl = 'https://gh-proxy.com/https://github.com/' + $repo + '/releases/download/v' + $version + '/MCWorkshop_Setup_v' + $version + '.exe'
@@ -160,22 +132,34 @@ jobs:
             'User-Agent' = 'mcw-release'
           }
           $api = 'https://api.github.com/repos/' + $repo + '/contents/docs/version.json'
-          $oldSha = ''
-          try {
-            $cur = Invoke-RestMethod -Uri $api -Headers $headers -TimeoutSec 40
-            $oldSha = $cur.sha
-          } catch {
-            Write-Output 'docs/version.json 尚不存在，本次创建'
+          # 并发保护：如果有人同时推了 main，contents API 会 409；
+          # 重新读取最新 sha 再试几次，避免「Release 已上传、清单却没写进去」。
+          $committed = $false
+          for ($try = 1; $try -le 4 -and -not $committed; $try++) {
+            $oldSha = ''
+            try {
+              $cur = Invoke-RestMethod -Uri $api -Headers $headers -TimeoutSec 40
+              $oldSha = $cur.sha
+            } catch {
+              Write-Output 'docs/version.json 尚不存在，本次创建'
+            }
+            $payload = @{
+              message = 'chore(release): publish version.json for v' + $version + ' [skip ci]'
+              content = $b64
+              branch = 'main'
+            }
+            if ($oldSha) { $payload.sha = $oldSha }
+            try {
+              $resp = Invoke-RestMethod -Uri $api -Method Put -Headers $headers `
+                -Body ($payload | ConvertTo-Json -Depth 5) -ContentType 'application/json' -TimeoutSec 60
+              Write-Output ('committed docs/version.json -> ' + $resp.commit.sha.Substring(0, 7))
+              $committed = $true
+            } catch {
+              if ($try -ge 4) { throw }
+              Write-Output ('contents API 写入失败（第 ' + $try + ' 次，可能是并发 409），重读 sha 后重试：' + $_.Exception.Message)
+              Start-Sleep -Seconds 5
+            }
           }
-          $payload = @{
-            message = 'chore(release): publish version.json for v' + $version + ' [skip ci]'
-            content = $b64
-            branch = 'main'
-          }
-          if ($oldSha) { $payload.sha = $oldSha }
-          $resp = Invoke-RestMethod -Uri $api -Method Put -Headers $headers `
-            -Body ($payload | ConvertTo-Json -Depth 5) -ContentType 'application/json' -TimeoutSec 60
-          Write-Output ('committed docs/version.json -> ' + $resp.commit.sha.Substring(0, 7))
           Write-Output ('sha256=' + $sha)
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ('docs/version.json: v' + $version + ' / sha256 ' + $sha)
 

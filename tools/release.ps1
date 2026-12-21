@@ -1,4 +1,4 @@
-#!/usr/bin/env pwsh
+﻿#!/usr/bin/env pwsh
 <#
 .SYNOPSIS
     MC模组工坊 一键发版（方案 B：GitHub CI 构建为唯一真源）。
@@ -154,11 +154,27 @@ if ($Notes) {
   if ($DryRun) { Info '(DryRun) 将把 notes 写入 docs/version.template.json' }
   else {
     $tplPath = Join-Path $RepoRoot 'docs/version.template.json'
-    $tpl = Get-Content $tplPath -Raw | ConvertFrom-Json
+    $tpl = Get-Content $tplPath -Raw -Encoding UTF8 | ConvertFrom-Json
     $tpl.notes = $Notes
     [System.IO.File]::WriteAllText($tplPath, ($tpl | ConvertTo-Json -Depth 5) + "`n", [Text.UTF8Encoding]::new($false))
     Ok 'notes 已写入模板'
   }
+} else {
+  # CI 的 Publish update manifest 会把模板里的 notes 原样写进 docs/version.json，
+  # 不传 -Notes 就会把上一个版本的更新说明带进新版本清单（用户看到的「新版本」写着旧说明）。
+  # 只要模板 notes 还带着别的版本号前缀，就拒绝发版。
+  $tplPath = Join-Path $RepoRoot 'docs/version.template.json'
+  $tplNotes = ''
+  if (Test-Path $tplPath) {
+    try { $tplNotes = [string](Get-Content $tplPath -Raw -Encoding UTF8 | ConvertFrom-Json).notes } catch {}
+  }
+  if (-not $tplNotes.Trim()) {
+    Die 'docs/version.template.json 的 notes 为空：发版必须用 -Notes 写本版本更新说明'
+  }
+  if ($tplNotes -match '^v([0-9]+\.[0-9]+\.[0-9]+)' -and $Matches[1] -ne $targetVersion) {
+    Die ("模板 notes 仍是 v" + $Matches[1] + " 的旧说明，目标是 v$targetVersion：请用 -Notes 更新本版本说明")
+  }
+  Info '未传 -Notes，沿用模板里已是本版本的更新说明'
 }
 
 Step '版本号一致性校验'
@@ -247,6 +263,12 @@ if ($run.conclusion -ne 'success') {
     foreach ($s in $j.steps) { if ($s.conclusion -eq 'failure') { $bad += ($j.name + ' / ' + $s.name) } }
   }
   Warn ("失败步骤：" + ($bad -join '；'))
+  # 此时 main 与 tag 都已推上去，下次同版本重跑会被「tag 已存在」挡住。
+  # 把清理命令直接打出来，别让人自己翻 git 命令。
+  Info 'CI 失败后要重发同一版本，先清理远端 tag（本地 tag 可留可不留）：'
+  Info "  git push origin :refs/tags/$tagName"
+  Info "  git tag -d $tagName   # 若本地也想要干净"
+  Info "然后处理失败原因，重新执行本脚本"
   Die "CI 失败（run $runId）"
 }
 Ok "CI 成功（run $runId）"
@@ -317,11 +339,50 @@ if (-not $SkipQuark) {
   Step '跳过夸克上传（-SkipQuark）'
 }
 
-# ---------------------------------------------------------------- 8 过渡：旧更新仓库
+# ---------------------------------------------------------------- 8 门面站（site/index.html）
+
+Step '同步门面站（site/index.html）并发布 GitHub Pages'
+$siteNotesFile = Join-Path $env:TEMP ('mcw_site_notes_' + $targetVersion + '.txt')
+[System.IO.File]::WriteAllText($siteNotesFile, [string]$manifest.notes, [Text.UTF8Encoding]::new($false))
+$siteArgs = @('scripts/sync_site.py', '--version', $targetVersion, '--sha', $exeSha, '--notes-file', $siteNotesFile, '--publish', $Owner)
+$mirrorOk = $true
+if ($DryRun) {
+  Info "(DryRun) 将执行：python $($siteArgs -join ' ')"
+} else {
+  $siteTok = Get-RepoToken
+  if (-not $siteTok) {
+    Die '拿不到 GitHub token：门面站发布需要它（origin URL 里应有 x-access-token，或设 GITHUB_TOKEN）'
+  }
+  & python @siteArgs 2>&1 | ForEach-Object { Info $_ }
+  if ($LASTEXITCODE -ne 0) { Die '门面站同步/发布失败：site/index.html 与线上页面可能还是旧版，修好后重跑 python scripts/sync_site.py --version ... --publish 即可' }
+  Ok '门面站已同步并发布'
+}
+Remove-Item $siteNotesFile -Force -ErrorAction SilentlyContinue
+
+# ---------------------------------------------------------------- 9 门面站回写 main
+
+Step '把门面站改动提交回 main'
+if ($DryRun) {
+  Info "(DryRun) 将 git commit/push site/index.html"
+} else {
+  & git add site/index.html
+  $siteDirty = (& git status --porcelain -- site/index.html)
+  if ($siteDirty) {
+    & git -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m "chore(release): 门面站同步 v$targetVersion" 2>&1 | Select-Object -Last 1
+    & git push origin main 2>&1 | Select-Object -Last 1
+    if ($LASTEXITCODE -ne 0) { Warn '门面站改动推 main 失败（Pages 已发布，下次提交会带上；也可手动 push）' } else { Ok '门面站改动已提交回 main' }
+  } else { Info '门面站无改动' }
+}
+
+# ---------------------------------------------------------------- 10 过渡：旧更新仓库
 
 Step '同步旧更新仓库（≤1.10.23 客户端仍只认它）'
 $mirrorDir = 'D:\mc-workshop-update'
-try {
+if ($DryRun) {
+  Info "(DryRun) 将更新 $mirrorDir/version.json 并 push"
+} else {
+  $mirrorOk = $false
+  $mirrorErr = ''
   $originUrl = (& git remote get-url origin) -join ''
   $mirrorUrl = $originUrl -replace 'mc-workshop\.git', 'mc-workshop-update.git'
   if (-not (Test-Path (Join-Path $mirrorDir '.git'))) {
@@ -342,9 +403,16 @@ try {
   & git -C $mirrorDir add -A
   & git -C $mirrorDir -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m "release: version.json -> $targetVersion (sha256 $($exeSha.Substring(0,8)))" 2>&1 | Select-Object -Last 1
   & git -C $mirrorDir push origin main 2>&1 | Select-Object -Last 1
-  if ($LASTEXITCODE -eq 0) { Ok '旧仓库已同步' } else { Warn '旧仓库推送失败（不影响主源，可稍后重试）' }
-} catch {
-  Warn "旧仓库同步失败：$($_.Exception.Message)"
+  if ($LASTEXITCODE -eq 0) { $mirrorOk = $true } else { $mirrorErr = "git push 退出码 $LASTEXITCODE" }
+  if ($mirrorOk) {
+    Ok '旧仓库已同步'
+  } else {
+    # 老客户端（≤1.10.23）只认这个仓库，同步失败等于它们收不到新版。
+    # 不能只 Warn：必须让这次发版在汇总里醒目标红，并给出修复后的补跑命令。
+    Warn "旧仓库同步失败：$mirrorErr"
+    Warn '≤1.10.23 的老客户端还只认 D:\mc-workshop-update/main/version.json，请修好后补跑：'
+    Warn "  git -C $mirrorDir push origin main"
+  }
 }
 
 # ---------------------------------------------------------------- 9 汇总
@@ -359,6 +427,12 @@ Write-Host '================ 发版完成 ================' -ForegroundColor Gre
   @{ k = '安装包 sha'; v = $exeSha },
   @{ k = '便携版';     v = ("{0}  {1:N0} B" -f $zipAsset.name, $zipAsset.size) },
   @{ k = '更新源';     v = $rawUrl },
+  @{ k = '门面站';     v = "https://$Owner.github.io/mc-workshop-site/" },
   @{ k = 'Release';    v = $rel.html_url }
 ) | ForEach-Object { Write-Host ("  {0,-10} {1}" -f $_.k, $_.v) }
+if ($mirrorOk -eq $false) {
+  Write-Host ''
+  Write-Host '  !! 旧更新仓库未同步：≤1.10.23 客户端收不到本次更新。修好后补跑：' -ForegroundColor Red
+  Write-Host "     git -C $mirrorDir push origin main" -ForegroundColor Red
+}
 Write-Host '==========================================' -ForegroundColor Green
