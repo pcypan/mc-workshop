@@ -90,34 +90,40 @@ jobs:
         run: |
           # 安装包由 CI 重新编译，字节与本地打包不会一致；
           # 自动更新会按 version.json 的 sha256 校验下载件，声明值必须等于这里产出的真值。
+          # 这里只负责把真值亮出来（warning + summary），不阻断发布。
           $version = '${{ steps.ver.outputs.version }}'
-          $exe = "Output/MCWorkshop_Setup_v$version.exe"
-          $actual = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-          $declared = (Get-Content docs/version.template.json -Raw | ConvertFrom-Json).sha256.ToLower()
-          $siteHas = (Select-String -Path site/index.html -Pattern 'id="sha">([0-9a-f]{64})<' -AllMatches).Matches.Groups[1].Value
-          echo "actual   = $actual"
-          echo "template = $declared"
-          echo "site     = $siteHas"
-          $bad = @()
-          if ($declared -ne $actual) { $bad += 'docs/version.template.json' }
-          if ($siteHas -ne $actual) { $bad += 'site/index.html' }
-          echo "### SHA256 交叉校验 v$version" >> $env:GITHUB_STEP_SUMMARY
-          echo "" >> $env:GITHUB_STEP_SUMMARY
-          echo "actual: \`$actual\`" >> $env:GITHUB_STEP_SUMMARY
-          if ($bad.Count -gt 0) {
-            # 不阻断发布：CI 产物与本地打包字节必然不同，这里只负责把真值亮出来，
-            # 避免 version.json 带着旧哈希上线（自动更新会因此删包并失败）。
-            echo "::warning::声明值与安装包不符（$($bad -join ', ')）。请把 docs/version.template.json / site/index.html / mc-workshop-update 的 sha256 改成 $actual"
-            echo "MISMATCH: $($bad -join ', ') → 应为 \`$actual\`" >> $env:GITHUB_STEP_SUMMARY
-            $json = Get-Content docs/version.template.json -Raw | ConvertFrom-Json
-            $json.sha256 = $actual
-            echo '同步到 mc-workshop-update/main/version.json 的内容：' >> $env:GITHUB_STEP_SUMMARY
-            echo '```json' >> $env:GITHUB_STEP_SUMMARY
-            echo ($json | ConvertTo-Json -Depth 5) >> $env:GITHUB_STEP_SUMMARY
-            echo '```' >> $env:GITHUB_STEP_SUMMARY
-          } else {
-            echo "一致，自动更新校验可通过。" >> $env:GITHUB_STEP_SUMMARY
+          $exe = "Output/MCWorkshop_Setup_v" + $version + ".exe"
+          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
+          $tmpl = Get-Content docs/version.template.json -Raw | ConvertFrom-Json
+          $declared = ''
+          if ($tmpl.sha256) { $declared = $tmpl.sha256.ToLower() }
+          $siteHas = ''
+          $hit = Select-String -Path site/index.html -Pattern 'id="sha">([0-9a-f]{64})<'
+          if ($hit) { $siteHas = $hit.Matches[0].Groups[1].Value }
+          $bad = New-Object System.Collections.ArrayList
+          if ($declared -ne $actual) { [void]$bad.Add('docs/version.template.json') }
+          if ($siteHas -ne $actual) { [void]$bad.Add('site/index.html') }
+          Write-Output ('actual=' + $actual)
+          Write-Output ('template=' + $declared)
+          Write-Output ('site=' + $siteHas)
+          $sum = $env:GITHUB_STEP_SUMMARY
+          Add-Content -LiteralPath $sum -Value ('### SHA256 cross-check v' + $version)
+          Add-Content -LiteralPath $sum -Value ('actual: ' + $actual)
+          if ($bad.Count -eq 0) {
+            Add-Content -LiteralPath $sum -Value 'declared matches actual, auto-update check will pass.'
           }
+          if ($bad.Count -gt 0) {
+            $names = $bad -join ', '
+            Write-Output ('::warning::declared sha256 mismatch in ' + $names)
+            Add-Content -LiteralPath $sum -Value ('MISMATCH: ' + $names)
+            $tmpl.sha256 = $actual
+            $body = $tmpl | ConvertTo-Json -Depth 5
+            Add-Content -LiteralPath $sum -Value 'paste into mc-workshop-update/main/version.json:'
+            Add-Content -LiteralPath $sum -Value '```json'
+            Add-Content -LiteralPath $sum -Value $body
+            Add-Content -LiteralPath $sum -Value '```'
+          }
+          exit 0
 
       - name: Upload to GitHub Release (keep latest only)
         shell: pwsh
