@@ -124,7 +124,11 @@ bool isServerPluginMessageFile(String relPath) {
 /// 覆盖的误判来源：`material: DIAMOND_SWORD`、`path: plugins/Foo`、
 /// `url: https://…`、`cmd: /home`、`{0}` 占位符、纯数字、纯 token。
 bool looksLikeServerPluginText(String value) {
-  final v = value.trim();
+  var v = value.trim();
+  // 服务器插件的提示语绝大多数以颜色码开头（`&cYou do not have permission`）。
+  // 以前这里见到 `&` 就整条丢弃，等于把最该翻的那批文案全挡在门外；
+  // 现在先剥掉颜色码，再对「剩下的自然语言」做全部判断。
+  v = v.replaceAll(RegExp(r'[&§][0-9a-fk-orA-FLKMNO-R]'), '').trim();
   if (v.length < 4 || v.length > 400) return false;
   if (!_letterRe.hasMatch(v)) return false;
   if (_cjkRe.hasMatch(v)) return false;
@@ -135,8 +139,7 @@ bool looksLikeServerPluginText(String value) {
     return false;
   }
   // 纯颜色码（`&8[&aShop&8]`）剥掉后没剩下字母，就不算文案。
-  final stripped = v.replaceAll(RegExp(r'[&§][0-9a-fk-orA-FLKMNO-R]'), '').trim();
-  if (!_letterRe.hasMatch(stripped)) return false;
+  if (!_letterRe.hasMatch(v)) return false;
   // 至少两个词，或者以句末标点收尾，才算自然语言。
   final words = v.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
   final endsSentence = RegExp(r'[.!?:]$').hasMatch(v);
@@ -211,10 +214,27 @@ void _scanFile(
   required bool pluginYml,
 }) {
   final stack = <(int, String)>[];
+  // 序列项（`- "..."`）没有键名，用 `父路径[n]` 当定位串，写回按行替换。
+  final listCounters = <String, int>{};
   final lines = content.split('\n');
   for (var i = 0; i < lines.length; i++) {
     final raw = lines[i];
-    if (raw.trim().isEmpty || raw.trimLeft().startsWith('#') || raw.trimLeft().startsWith('-')) {
+    final trimmedLeft = raw.trimLeft();
+    if (trimmedLeft.isEmpty || trimmedLeft.startsWith('#')) continue;
+    if (trimmedLeft.startsWith('-')) {
+      // messages.yml / kits.yml 里常用列表逐条写提示语，以前整行跳过。
+      final item = _parseListItem(trimmedLeft);
+      if (item == null) continue;
+      if (!looksLikeServerPluginText(item)) continue;
+      if (pluginYml) continue; // plugin.yml 的列表是依赖/作者，不是文案
+      final parent = stack.map((e) => e.$2).join('.');
+      final idx = listCounters[parent] = (listCounters[parent] ?? -1) + 1;
+      out.add(ServerPluginText(
+        file: rel,
+        path: '$parent[$idx]',
+        line: i + 1,
+        source: item,
+      ));
       continue;
     }
     final m = _lineRe.firstMatch(raw);
@@ -252,6 +272,14 @@ bool _pluginYmlInteresting(List<String> keys) {
   }
   // permissions.<node> 的节点名可以带点，最后一段是 description 就算。
   return parent.isNotEmpty && keys.contains('permissions');
+}
+
+/// 解析 `- value`（YAML 序列项）。返回去掉短横与引号后的值。
+String? _parseListItem(String trimmedLeft) {
+  var rest = trimmedLeft.substring(1).trimLeft();
+  if (rest.isEmpty) return null;
+  final parsed = _parseValue(rest);
+  return parsed?.$1;
 }
 
 /// 解析冒号后的值：返回 (值, 引号) —— 引号为 `"` / `'` / 空。
@@ -346,7 +374,10 @@ Map<String, String> applyServerPluginTranslations(
     for (final t in items) {
       final idx = t.line - 1;
       if (idx < 0 || idx >= lines.length) continue;
-      final replaced = _replaceValueOnLine(lines[idx], t);
+      // 序列项与键值行分开重建，避免把 `- "文案"` 改写成 `文案:`。
+      final replaced = lines[idx].trimLeft().startsWith('-')
+          ? _replaceListItemOnLine(lines[idx], t)
+          : _replaceValueOnLine(lines[idx], t);
       if (replaced != null) lines[idx] = replaced;
     }
     out[rel] = lines.join('\n');
@@ -395,6 +426,23 @@ String? _replaceValueOnLine(String line, ServerPluginText t) {
     ..write(spacer)
     ..write(encoded);
   // comment 自带前置空格，直接拼回去就能还原原来的对齐。
+  if (comment != null) buffer.write(comment);
+  return buffer.toString();
+}
+
+/// 把 `- "文案"` 里的值换掉，保留缩进、短横、引号风格与行内注释。
+String? _replaceListItemOnLine(String line, ServerPluginText t) {
+  final m = RegExp(r'^(\s*-\s*)(.*)$').firstMatch(line);
+  if (m == null) return null;
+  final tail = m.group(2)!;
+  final parsed = _parseValue(tail);
+  if (parsed == null) return null;
+  final quote = parsed.$2;
+  final comment = _commentWithGap(tail);
+  final encoded = _encodeValue(t.translation.trim(), quote);
+  final buffer = StringBuffer()
+    ..write(m.group(1))
+    ..write(encoded);
   if (comment != null) buffer.write(comment);
   return buffer.toString();
 }

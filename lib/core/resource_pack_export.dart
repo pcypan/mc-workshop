@@ -72,6 +72,9 @@ Future<ResourcePackExportOutcome> exportTranslationResourcePack(
   bool mergeBackToGlossary = true,
   String packName = 'MC 汉化启动器汉化包',
   String description = '由 MC 汉化启动器生成 · 标准资源包，原 JAR 未改动',
+  /// 附加条目（条目路径 → 字节），例如 Patchouli 手册的 zh_cn JSON。
+  /// 与语言文件同处一个 zip，原 JAR 依旧不动。
+  Map<String, List<int>> extraEntries = const {},
 }) async {
   final entries = <WorkshopEntry>[];
   var totalKeys = 0;
@@ -117,6 +120,7 @@ Future<ResourcePackExportOutcome> exportTranslationResourcePack(
     packFormat: packFormat,
     packName: packName,
     description: description,
+    extraEntries: extraEntries,
   );
 
   return ResourcePackExportOutcome(

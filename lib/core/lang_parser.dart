@@ -135,7 +135,18 @@ String _gbkDecode(List<int> data) {
       data[2] == 0xBF;
   final (text, enc) = decodeLangBytes(data);
   if (isJson) {
-    final obj = jsonDecode(text);
+    dynamic obj;
+    try {
+      obj = jsonDecode(text);
+    } on FormatException {
+      // 模组作者手写的 lang JSON 常带 `//` 注释（甚至整行注释）与尾随逗号。
+      // Minecraft 侧的 Gson 容忍这些，严格 jsonDecode 不容忍 —— 结果是整个 jar
+      // 被判「语言文件解析失败」直接跳过（真实样本：dimdungeons）。
+      // 这里做一次宽容解析：只有严格解析失败才走，且只删注释/尾随逗号，
+      // 不碰字符串内容（`http://…` 里的 `//` 必须原样保留）。
+      final lenient = _stripJsonComments(text);
+      obj = jsonDecode(lenient);
+    }
     final flat = flattenJson(obj);
     final nested = obj is Map && obj.values.any((v) => v is Map);
     return ParsedLang(
@@ -162,6 +173,66 @@ String _gbkDecode(List<int> data) {
       LangMeta(type: 'lang', order: order, encoding: enc, bom: hasBom),
     );
   }
+}
+
+/// 宽容化处理 JSON 文本：删掉字符串外的 `//` `/* */` 注释与多余尾随逗号。
+///
+/// 只用于「严格解析已经失败」的兜底路径，保证不会把合法 JSON 改坏。
+/// 逐字符扫描而不是正则，是因为必须区分「字符串内的 //」与「注释」：
+/// `"url": "https://example.com"` 一定不能被削掉半截。
+String stripJsonCommentsForTest(String text) => _stripJsonComments(text);
+
+String _stripJsonComments(String text) {
+  final out = StringBuffer();
+  var inString = false;
+  var escaped = false;
+  var i = 0;
+  while (i < text.length) {
+    final ch = text[i];
+    if (inString) {
+      out.write(ch);
+      if (escaped) {
+        escaped = false;
+      } else if (ch == r'\') {
+        escaped = true;
+      } else if (ch == '"') {
+        inString = false;
+      }
+      i++;
+      continue;
+    }
+    if (ch == '"') {
+      inString = true;
+      out.write(ch);
+      i++;
+      continue;
+    }
+    // 行注释：吃到行尾（换行保留，行号不会漂移）
+    if (ch == '/' && i + 1 < text.length && text[i + 1] == '/') {
+      while (i < text.length && text[i] != '\n') {
+        i++;
+      }
+      continue;
+    }
+    // 块注释：吃到 */（换行保留）
+    if (ch == '/' && i + 1 < text.length && text[i + 1] == '*') {
+      i += 2;
+      while (i + 1 < text.length &&
+          !(text[i] == '*' && text[i + 1] == '/')) {
+        if (text[i] == '\n') out.write('\n');
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    out.write(ch);
+    i++;
+  }
+  // 尾随逗号：`, }` / `, ]`（此时注释已清掉，可以安全按正则处理）
+  return out.toString().replaceAllMapped(
+        RegExp(r',(\s*[}\]])'),
+        (m) => m.group(1)!,
+      );
 }
 
 /// 把翻译结果序列化为中文语言文件字节

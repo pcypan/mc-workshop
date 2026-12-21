@@ -81,6 +81,18 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.22',
+    date: '2026-12-22',
+    notes:
+        '单文件 / 批量入口补齐两个「能在单个 jar 里闭环」的长尾格式：Patchouli 手册'
+        '（无 lang 文件的纯手册 jar 也能直接汉化）与服务器插件文案（plugin.yml、'
+        'config.yml / messages.yml 等 YAML，颜色码开头不再整条丢弃，YAML 序列项也能'
+        '原格式写回）。资源包模式下手册条目并入同一个 zip、原 JAR 不动；服务器插件'
+        '不认资源包，两种模式都就地写回并留 .disabled 备份。'
+        '同时修复：disable 备份模式下长尾写回失败（备份原 jar 后原路径已不存在）、'
+        '已含官方中文的手册被显示成“已全译”、长尾写回未透传备份模式；'
+        '另新增：JSON 注释 / 尾随逗号宽容解析，已含官方中文的键不再计入待译。'),
+  ChangeEntry(
     version: '1.10.21',
     date: '2026-12-21',
     notes:

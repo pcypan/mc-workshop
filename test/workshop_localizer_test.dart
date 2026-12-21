@@ -231,9 +231,9 @@ void main() {
     final result = await scanWorkshopDirectory(mods.path, glossary: const {});
     final entry = result.entries.single;
     expect(entry.existingKeys, 1);
-    // remaining 是词库预填后的全部键（含已有中文）；真正的"只翻未译"
-    // 过滤在 translateWorkshopEntries 内部完成，下面用后端收到的参数验证。
-    expect(entry.remaining.keys, {'k.apple', 'k.banana'});
+    // remaining = 真正还缺中文的键：jar 里已有官方中文的 k.apple 不再计入，
+    // 所以待译只有 k.banana（工作坊列的「待翻译 N 条」也随之更准）。
+    expect(entry.remaining.keys, {'k.banana'});
 
     Map<String, String>? received;
     final r = await translateWorkshopEntries(

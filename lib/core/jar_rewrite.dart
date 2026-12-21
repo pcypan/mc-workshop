@@ -18,6 +18,11 @@ import 'jar_utils.dart'
 /// [baseArchive] 可由调用方传入已解析的 Archive，避免重复解析 zip。
 /// 未替换的条目直接复用原 ArchiveFile：ZipEncoder 会沿用其原始压缩数据
 /// （rawContent），不会把纹理/音效等二进制解压后再压缩一遍。
+///
+/// 备份**必须排在读取原包之后**：`disableOriginal` 会把原 jar 重命名走，
+/// 提前做会让后面的 `File(jarPath).readAsBytesSync()` 直接报
+/// PathNotFoundException（原地改写还多一个坑：备份前该路径已不是原版）。
+/// 顺序为：读原包 → 备份原版 → 写临时文件 → 覆盖。
 (String, String?, bool) rewriteJarEntries(
   String jarPath,
   Map<String, List<int>> newEntries, {
@@ -26,6 +31,9 @@ import 'jar_utils.dart'
   Archive? baseArchive,
 }) {
   final signed = hasSignature(jarPath);
+  // 先把原包读进内存：后面的备份可能把 jarPath 改名走（disableOriginal）。
+  final input = baseArchive ?? ZipDecoder().decodeBytes(File(jarPath).readAsBytesSync());
+
   String? backupPath;
   if (backupMode != null) {
     // 新逻辑：与原目录 `.disabled` 口径一致，PCL 可识别、可直接一键还原。
@@ -52,8 +60,6 @@ import 'jar_utils.dart'
   final tmp = '$jarPath.tmp_ds';
   final drop = {for (final n in newEntries.keys) n.toUpperCase()};
   final out = Archive();
-  final input =
-      baseArchive ?? ZipDecoder().decodeBytes(File(jarPath).readAsBytesSync());
   for (final item in input) {
     final up = item.name.toUpperCase();
     if (drop.contains(up)) continue;

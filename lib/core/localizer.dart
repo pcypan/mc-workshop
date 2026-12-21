@@ -160,12 +160,17 @@ LocalizationPrep prepareLocalization(
   });
 
   // 4. 术语表预填（精确 + 模糊）
-  final (prefilled, remaining, _) = applyGlossaryFuzzy(
+  final (prefilled, remainingRaw, _) = applyGlossaryFuzzy(
     baseFlat,
     glossary,
     useFuzzy: useFuzzy,
     termTypes: termTypes,
   );
+  // 5. 已含官方中文的条目不算「待译」。
+  // 否则对已汉化 jar 再跑一遍会把它们整批重翻一次（纯白烧 token），
+  // 而且会让「第二次执行应无待译」这个语义永远不成立。
+  final remaining = Map<String, String>.from(remainingRaw)
+    ..removeWhere((k, _) => baseTranslations.containsKey(k));
 
   return LocalizationPrep(
     jarPath: jarPath,

@@ -185,4 +185,81 @@ void main() {
     applyNoise(b, 0, 0, _n, _n, amount: 0.15, material: kNoiseLeather);
     expect(_snap(b), equals(before));
   });
+
+  // —— 锁盘颗粒（applyPaletteLockedNoise）的默认阈值回归 ——
+  //
+  // 阈值（12° / 0.78~1.26 / 24 / 4）是线上默认值，被 `grain_candidate_ab.dart`
+  // 扫档后定下来的；这里的用例专门钉住「默认档能放行、窄档放不行」，
+  // 防止下次扫参后忘记回填、或把默认值又悄悄改回更严的一档。
+  group('锁盘颗粒候选色对', () {
+    tearDown(() => setLockGrainCandidates());
+
+    PixelBuffer twoTone(ui.Color a, ui.Color b) {
+      final p = PixelBuffer(_n);
+      // 左半 a、右半 b：两个色各自 ≥ 100 像素，覆盖「至少出现 N 次」。
+      p.fill(0, 0, _n ~/ 2, _n, a);
+      p.fill(_n ~/ 2, 0, _n ~/ 2, _n, b);
+      return p;
+    }
+
+    int diffCount(PixelBuffer after, List<int> before) {
+      var n = 0;
+      for (var y = 0; y < _n; y++) {
+        for (var x = 0; x < _n; x++) {
+          if (after.get(x, y)!.toARGB32() != before[y * _n + x]) n++;
+        }
+      }
+      return n;
+    }
+
+    test('默认档：色相差 ~11°、明度比 ~1.07 的两档能够换色（颗粒铺得开）', () {
+      final a = const ui.Color(0xFF3A2E5A);
+      final b = const ui.Color(0xFF44305C);
+      final p = twoTone(a, b);
+      final before = _snap(p);
+      applyPaletteLockedNoise(p, coverage: 0.45, salt: 0x9E37);
+      expect(diffCount(p, before), greaterThan(0),
+          reason: '默认档（12°/0.78~1.26/24/4）应当放行这一对相邻色');
+    });
+
+    test('默认档：色相差超过 12° 的两种色不会被互换成颗粒', () {
+      final a = const ui.Color(0xFF3A2E5A);
+      final b = const ui.Color(0xFF2E3A5A);
+      final p = twoTone(a, b);
+      final before = _snap(p);
+      applyPaletteLockedNoise(p, coverage: 0.45, salt: 0x9E37);
+      expect(diffCount(p, before), 0,
+          reason: '色相不同不该当成同材质相邻档（否则会把布料换成金属）');
+    });
+
+    test('默认档：明度比超过 1.26 的两档不会被换色', () {
+      final a = const ui.Color(0xFF2E2E2E);
+      final b = const ui.Color(0xFF4A4A4A);
+      final p = twoTone(a, b);
+      final before = _snap(p);
+      applyPaletteLockedNoise(p, coverage: 0.45, salt: 0x9E37);
+      expect(diffCount(p, before), 0,
+          reason: '明度比 1.61 远超 1.26 上限，不该当相邻一阶');
+    });
+
+    test('阈值可被扫参覆盖，传 null 回到 12/0.78~1.26/24/4 默认值', () {
+      final a = const ui.Color(0xFF3A2E5A);
+      final b = const ui.Color(0xFF44305C);
+      // 先收紧到旧档 8°，默认档能过的那对色应被拒绝
+      setLockGrainCandidates(
+          hueTol: 8, lightLo: 0.82, lightHi: 1.22, chromaTol: 16, minCount: 6);
+      final p = twoTone(a, b);
+      final before = _snap(p);
+      applyPaletteLockedNoise(p, coverage: 0.45, salt: 0x9E37);
+      expect(diffCount(p, before), 0, reason: '收紧到 8° 后 11° 的色对应被拒');
+
+      // 传 null 应恢复默认档（12/0.78~1.26/24/4），同一对色又被放行
+      setLockGrainCandidates();
+      final p2 = twoTone(a, b);
+      final before2 = _snap(p2);
+      applyPaletteLockedNoise(p2, coverage: 0.45, salt: 0x9E37);
+      expect(diffCount(p2, before2), greaterThan(0),
+          reason: '传 null 必须回到默认档，而不是停在收紧后的扫参值');
+    });
+  });
 }

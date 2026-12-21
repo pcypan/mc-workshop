@@ -10,6 +10,7 @@ import '../core/batch_localizer.dart';
 import '../core/jar_collect.dart';
 import '../core/jar_utils.dart';
 import '../core/localizer.dart';
+import '../core/long_tail_jar.dart';
 import '../core/mod_identity_service.dart' show captureModIdentitiesBeforeTranslation;
 import '../core/mod_names.dart' show kModsNameFileName;
 import '../core/openai_translate.dart';
@@ -74,6 +75,8 @@ class BatchTab extends StatefulWidget {
 class _BatchTabState extends State<BatchTab> {
   final List<_JarItem> _items = [];
   bool _running = false;
+  /// 是否同时汉化 jar 内的手册类内容（Patchouli 手册 / 服务器插件文案）。
+  bool _withLongTail = true;
   bool _cancelled = false;
   /// 协作式暂停：挂在每个翻译批次之前，已完成结果保留，恢复后接着跑。
   final PauseGate _pauseGate = PauseGate();
@@ -154,6 +157,24 @@ class _BatchTabState extends State<BatchTab> {
               onPressed: _items.isEmpty ? null : _clear,
               icon: const Icon(Icons.clear_all),
               label: const Text('清空列表'),
+            ),
+            // 手册类（jar 内 Patchouli 手册 / 服务器插件文案）开关。
+            // 与整合包一键汉化口径一致，批量入口默认也开。
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.menu_book_outlined,
+                    size: 15, color: McColors.of(context).text2),
+                const SizedBox(width: 6),
+                Text('含手册类', style: TextStyle(
+                  fontSize: 12, color: McColors.of(context).text2)),
+                Switch(
+                  value: _withLongTail,
+                  onChanged: _running
+                      ? null
+                      : (v) => setState(() => _withLongTail = v),
+                ),
+              ],
             ),
           ],
         ),
@@ -922,6 +943,17 @@ class _BatchTabState extends State<BatchTab> {
     // —— 阶段 3：逐 mod 打包 / 汇总导出资源包 ——
     final resourceItems = <ResourcePackExportItem>[];
     final resourceWarnings = <String>[];
+    /// 手册类的附加资源包条目（Patchouli zh_cn JSON），随批量包一起导出。
+    final ltExtraEntries = <String, List<int>>{};
+    var ltTexts = 0;
+    final ltBackend = _withLongTail
+        ? engineToBackend(
+            buildEngine(widget.cfg.backend, widget.cfg.engine),
+            widget.cfg.engine,
+            cache: TranslateCache(widget.cfg.cachePath),
+            useCache: widget.cfg.useCache,
+          )
+        : null;
     if (translationReady && !_cancelled) {
       var done = 0;
       for (final p in prepared.ok) {
@@ -932,6 +964,36 @@ class _BatchTabState extends State<BatchTab> {
         final it = byPath[p.jarPath]!;
         if (mounted) setState(() => it.detail = '打包中…');
         try {
+          // 手册类（本 jar 内的 Patchouli 手册 / 服务器插件文案）：与语言文件
+          // 共用同一引擎与术语表；资源包模式下手册条目并入批量包，插件就地写回。
+          if (ltBackend != null) {
+            final ltScan = scanJarLongTail(p.jarPath);
+            if (!ltScan.isEmpty) {
+              if (ltScan.hasPending) {
+                if (mounted) setState(() => it.detail = '手册类汉化中…');
+                final lt = await translateJarLongTail(
+                  ltScan,
+                  ltBackend,
+                  glossary: effectiveGlossary,
+                  useFuzzy: widget.cfg.useFuzzy,
+                  termTypes: widget.cfg.fuzzyTermTypes,
+                );
+                final applied = applyJarLongTail(
+                  ltScan,
+                  writePatchouliIntoJar: !widget.cfg.useResourcePackOutput,
+                  backupMode: widget.cfg.jarBackupMode,
+                );
+                ltExtraEntries.addAll(applied.patchouliEntries);
+                ltTexts += lt.appliedTexts;
+                resourceWarnings.addAll(lt.warnings);
+                resourceWarnings.addAll(applied.warnings);
+                widget.onLog('手册类：${ltScan.jarName} · ${ltScan.label} · '
+                    '${lt.appliedTexts} 条');
+              } else {
+                widget.onLog('手册类：${ltScan.jarName} ${ltScan.skipReason}');
+              }
+            }
+          }
           final merged = mergedTranslationsForJar(p, batchTr[p.jarPath]);
           if (widget.cfg.useResourcePackOutput) {
             // 资源包模式：本阶段只收集条目，循环结束后一次性导出一个 ZIP。
@@ -1070,6 +1132,7 @@ class _BatchTabState extends State<BatchTab> {
             ),
             glossary: effectiveGlossary,
             mergeBackToGlossary: widget.cfg.mergeBack,
+            extraEntries: ltExtraEntries,
           );
           resourceWarnings.addAll(outcome.warnings);
           if (outcome.mergedGlossary != null) {
@@ -1107,6 +1170,12 @@ class _BatchTabState extends State<BatchTab> {
           }
         }
       }
+    }
+    if (ltTexts > 0) {
+      widget.onLog(
+        '手册类共处理 $ltTexts 条'
+        '${ltExtraEntries.isNotEmpty ? '（${ltExtraEntries.length} 个手册条目并入资源包）' : ''}',
+      );
     }
     for (final w in resourceWarnings) {
       widget.onWarn(w);

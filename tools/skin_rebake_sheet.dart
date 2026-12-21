@@ -32,7 +32,8 @@ void main() {
       ..addFont(Future<ByteData>.value(ByteData.view(font.buffer)));
     await loader.load();
 
-    final before = Directory('build/skin_before_v11020');
+    final before = Directory(
+        Platform.environment['SKIN_BEFORE_DIR'] ?? 'build/skin_before_v11020');
     final after = Directory('assets/builtin_skins');
 
     const fig = 96; // 16×6

@@ -163,6 +163,28 @@ void main() {
     expect(keys.contains('menu.start'), isTrue, reason: '未翻译键应包含 menu.start');
     expect(keys.contains('title'), isFalse, reason: '已翻译的 title 不应出现在清单');
   });
+
+  test('jar 内已有官方中文的键不再计入 remaining（避免二次执行重翻烧 token）', () async {
+    final zhJar = '${tmp.path}${Platform.pathSeparator}testmod_zh.jar';
+    final src = '${tmp.path}${Platform.pathSeparator}src_zh';
+    Directory('$src/assets/testmod/lang').createSync(recursive: true);
+    const en = {
+      'title': 'Test Mod',
+      'menu': {'start': 'Start Game', 'quit': 'Quit'},
+      'msg.died': '%s was slain by %s',
+    };
+    File('$src/assets/testmod/lang/en_us.json').writeAsStringSync(jsonEncode(en));
+    // 只有 title 带官方中文，其余仍是英文
+    File('$src/assets/testmod/lang/zh_cn.json')
+        .writeAsStringSync(jsonEncode({'title': '测试模组'}));
+    _zipDir(src, zhJar);
+
+    final prep = prepareLocalization(zhJar, useFuzzy: false);
+    expect(prep.baseTranslations['title'], '测试模组');
+    expect(prep.remaining.containsKey('title'), isFalse, reason: '已有中文不应待译');
+    expect(prep.remaining.containsKey('menu.start'), isTrue);
+    expect(prep.remaining.length, prep.baseFlat.length - 1);
+  });
 }
 
 void _zipDir(String srcDir, String outJar) {

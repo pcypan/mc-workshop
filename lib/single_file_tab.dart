@@ -9,6 +9,7 @@ import '../core/cancellable_isolate.dart';
 import '../core/jar_utils.dart';
 import '../core/lang_parser.dart';
 import '../core/localizer.dart';
+import '../core/long_tail_jar.dart';
 import '../core/offline.dart';
 import '../core/openai_translate.dart';
 import '../core/pause_gate.dart';
@@ -16,7 +17,8 @@ import '../core/resource_pack_export.dart';
 import '../core/stats/stats.dart';
 import '../core/task_registry.dart';
 import '../core/diagnostics/translate_diagnostics.dart';
-import '../core/workshop_localizer.dart' show workshopPackFormatForVersion;
+import '../core/workshop_localizer.dart'
+    show workshopPackFormatForVersion, WorkshopTranslateBackend;
 import '../main.dart';
 import 'preview_dialog.dart';
 import 'ui/theme.dart';
@@ -54,6 +56,12 @@ class _SingleFileTabState extends State<SingleFileTab> {
   // 最近一次汉化输出（就地替换后即原 jar 路径，文件名保持不变）
   String? _outputPath;
   int _totalKeys = 0;
+  /// 本 jar 内可处理的长尾资产（Patchouli 手册 / 服务器插件文案）。
+  /// 与 `assets/*/lang/` 独立：插件 jar 往往一条语言文件都没有。
+  JarLongTailScan? _longTail;
+  /// 「同时处理手册类」开关：默认开，已有内容时才有意义。
+  bool _withLongTail = true;
+  int _longTailPending = 0;
   bool _running = false;
   String _status = '';
   /// 仅机翻阶段有真实百分比；准备/预览/打包等阶段为 null（不确定态），
@@ -109,9 +117,25 @@ class _SingleFileTabState extends State<SingleFileTab> {
 
   void _loadJar(String path) {
     try {
+      // 长尾资产先扫：插件 jar / 纯手册 jar 没有 lang 文件，属于合法输入。
+      final longTail = scanJarLongTail(path);
       final langs = findLangFiles(path);
       if (langs.isEmpty) {
-        widget.onWarn('jar 中未找到语言文件（assets/*/lang/）');
+        if (longTail.isEmpty) {
+          widget.onWarn('jar 中未找到语言文件（assets/*/lang/），也没有可翻的手册/插件文案');
+          return;
+        }
+        setState(() {
+          _jarPath = path;
+          _sourceEntry = null;
+          _outputPath = null;
+          _totalKeys = 0;
+          _longTail = longTail;
+          _longTailPending = longTail.patchouliPending + longTail.pluginPending;
+          _status = '无语言文件，检测到 ${longTail.label} · 可只做手册类汉化';
+        });
+        widget.cfg.lastJarPath = path;
+        widget.cfg.saveConfig();
         return;
       }
       String? src;
@@ -124,12 +148,15 @@ class _SingleFileTabState extends State<SingleFileTab> {
       src ??= langs.first;
       final bytes = readEntry(path, src);
       final parsed = parseLangBytes(bytes, src.endsWith('.json'));
+      final extra = longTail.isEmpty ? '' : ' · 另含 ${longTail.label}';
       setState(() {
         _jarPath = path;
         _sourceEntry = src;
         _outputPath = null;
         _totalKeys = parsed.flat.length;
-        _status = '已提取：$src（${parsed.flat.length} 条）';
+        _longTail = longTail;
+        _longTailPending = longTail.patchouliPending + longTail.pluginPending;
+        _status = '已提取：$src（${parsed.flat.length} 条）$extra';
       });
       widget.cfg.lastJarPath = path;
       widget.cfg.saveConfig();
@@ -167,6 +194,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
   }
 
   Map<String, String> _currentFlat() {
+    if (_jarPath == null || _sourceEntry == null) return const {};
     final bytes = readEntry(_jarPath!, _sourceEntry!);
     final parsed = parseLangBytes(bytes, _sourceEntry!.endsWith('.json'));
     return parsed.flat;
@@ -241,7 +269,84 @@ class _SingleFileTabState extends State<SingleFileTab> {
       // 失败条目逐条写入队列，后续可在「失败与诊断」页统一查看/重试。
       onFailure: _recordFailure,
     );
+    if (_sourceEntry == null) {
+      // 插件 / 纯手册 jar：没有语言文件可翻，只走长尾链路。
+      await _runLongTailOnly(backend);
+      return;
+    }
     await _runLocalize(null, backend: backend);
+  }
+
+  /// 没有语言文件、只有手册类内容的 jar（典型是服务器插件）：只跑长尾链路。
+  Future<void> _runLongTailOnly(WorkshopTranslateBackend backend) async {
+    final scan = _longTail;
+    if (scan == null || scan.isEmpty) return;
+    final stopwatch = Stopwatch()..start();
+    final jarName = _jarPath!.split(Platform.pathSeparator).last;
+    setState(() {
+      _running = true;
+      _cancelled = false;
+      _status = '正在翻译手册类（${scan.label}）…';
+      _progress = null;
+    });
+    TaskRegistry.instance.register(
+      id: 'single_file_translate',
+      label: '单文件汉化：$jarName（手册类）',
+      cancel: () {
+        if (mounted) setState(() => _cancelled = true);
+      },
+    );
+    try {
+      final lt = await translateJarLongTail(
+        scan,
+        backend,
+        glossary: widget.cfg.effectiveGlossary,
+        useFuzzy: widget.cfg.useFuzzy,
+        termTypes: widget.cfg.fuzzyTermTypes,
+      );
+      final applied = applyJarLongTail(
+        scan,
+        writePatchouliIntoJar: !widget.cfg.useResourcePackOutput,
+        backupMode: widget.cfg.jarBackupMode,
+      );
+      setState(() {
+        _progress = 1;
+        _outputPath = _jarPath;
+        _translatedKeys = lt.appliedTexts;
+        // 翻译完成后重新扫描：界面「待译 N 条」随即归零，不再停在旧数字。
+        _longTailPending = 0;
+        _status = '完成！手册类 ${lt.appliedTexts} 条'
+            '${applied.pluginTextsWritten > 0 ? '（其中插件文案 ${applied.pluginTextsWritten} 条）' : ''}';
+      });
+      widget.onLog('手册类汉化完成：$jarName · ${scan.label}');
+      widget.onLog('已处理 ${lt.appliedTexts} 条'
+          '${lt.rejectedTexts > 0 ? '，${lt.rejectedTexts} 条因占位符不一致保留原文' : ''}');
+      for (final w in [...lt.warnings, ...applied.warnings]) {
+        widget.onWarn(w);
+      }
+      stopwatch.stop();
+      StatsStore('${widget.cfg.dataDir}${Platform.pathSeparator}stats.json')
+          .record(
+            StatsEntry(
+              time: DateTime.now(),
+              mods: 1,
+              keys: lt.appliedTexts + lt.rejectedTexts,
+              translated: lt.appliedTexts,
+              glossaryHit: lt.prefilledTexts,
+              durationMs: stopwatch.elapsedMilliseconds,
+              source: 'single',
+              detail: '$jarName（手册类）',
+            ),
+          );
+    } catch (e) {
+      widget.onWarn('手册类汉化失败：$e');
+    } finally {
+      TaskRegistry.instance.finish(
+        'single_file_translate',
+        status: TaskStatus.done,
+      );
+      if (mounted) setState(() => _running = false);
+    }
   }
 
   Future<void> _runLocalize(
@@ -293,6 +398,28 @@ class _SingleFileTabState extends State<SingleFileTab> {
         ...prep.prefilled,
         ...tr,
       };
+      // 2.5) 手册类（jar 内 Patchouli 手册 / 服务器插件文案）：
+      // 与语言文件共用同一后端、同一术语表，产物写回 jar 或并进资源包。
+      var longTailTexts = 0;
+      var longTailRejected = 0;
+      final longTailWarnings = <String>[];
+      final longTailActive =
+          _withLongTail && _longTail != null && _longTail!.hasPending;
+      if (longTailActive) {
+        if (mounted) {
+          setState(() => _status = '正在翻译手册类（${_longTail!.label}）…');
+        }
+        final lt = await translateJarLongTail(
+          _longTail!,
+          effectiveBackend,
+          glossary: widget.cfg.effectiveGlossary,
+          useFuzzy: widget.cfg.useFuzzy,
+          termTypes: widget.cfg.fuzzyTermTypes,
+        );
+        longTailTexts = lt.appliedTexts;
+        longTailRejected = lt.rejectedTexts;
+        longTailWarnings.addAll(lt.warnings);
+      }
       // 3) 预览对话框（可修改）——设置里可关闭
       if (mounted) setState(() => _status = '等待预览确认…');
       Map<String, String> confirmed;
@@ -329,6 +456,18 @@ class _SingleFileTabState extends State<SingleFileTab> {
       var signedRemoved = false;
       if (widget.cfg.useResourcePackOutput) {
         // 资源包模式：原 JAR 完全不动，也不产生 .disabled 备份。
+        // 手册译文作为附加条目并进同一个 zip（与原 JAR 不动不冲突）；
+        // 服务器插件无法走资源包，仍按 .disabled 口径就地写回。
+        var extraEntries = const <String, List<int>>{};
+        if (longTailActive) {
+          final applied = applyJarLongTail(
+            _longTail!,
+            writePatchouliIntoJar: false,
+            backupMode: widget.cfg.jarBackupMode,
+          );
+          extraEntries = applied.patchouliEntries;
+          longTailWarnings.addAll(applied.warnings);
+        }
         final outcome = await exportTranslationResourcePack(
           [
             ResourcePackExportItem(
@@ -343,6 +482,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
           ),
           glossary: widget.cfg.effectiveGlossary,
           mergeBackToGlossary: widget.cfg.mergeBack,
+          extraEntries: extraEntries,
         );
         outPath = outcome.path;
         totalKeys = outcome.totalKeys;
@@ -361,6 +501,16 @@ class _SingleFileTabState extends State<SingleFileTab> {
           inPlace: true,
         );
         outPath = result.outPath;
+        // 就地模式：语言文件已随重打包写入，手册类再补一次条目写回
+        // （备份仍复用同一个 .disabled，原版不会被二次覆盖）。
+        if (longTailActive) {
+          final applied = applyJarLongTail(
+            _longTail!,
+            writePatchouliIntoJar: true,
+            backupMode: widget.cfg.jarBackupMode,
+          );
+          longTailWarnings.addAll(applied.warnings);
+        }
         totalKeys = result.totalKeys;
         prefilledKeys = result.prefilledKeys;
         translatedKeys = result.translatedKeys;
@@ -392,6 +542,13 @@ class _SingleFileTabState extends State<SingleFileTab> {
         '$totalKeys 条（术语表命中 $prefilledKeys，翻译 $translatedKeys）',
       );
       widget.onLog('输出：$outPath');
+      if (longTailActive) {
+        widget.onLog('手册类（${_longTail!.label}）：$longTailTexts 条已处理'
+            '${longTailRejected > 0 ? '，$longTailRejected 条因占位符不一致被保留原文' : ''}');
+        for (final w in longTailWarnings) {
+          widget.onWarn(w);
+        }
+      }
       // 未翻译键报告（导出/打包时已计算）
       final untranslated = finalUntranslated;
       if (untranslated.isNotEmpty) {
@@ -621,6 +778,42 @@ class _SingleFileTabState extends State<SingleFileTab> {
                 onOpenOutput: _openOutputDir,
               ),
               const SizedBox(height: 14),
+              if (_longTail != null && !_longTail!.isEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+                  decoration: BoxDecoration(
+                    color: c.card2,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.menu_book_outlined, size: 16, color: c.text2),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '${_longTail!.label}'
+                          '${_longTailPending > 0
+                              ? ' · 待译 $_longTailPending 条'
+                              : (_longTailPending == 0 && _longTail!.patchouliWithZh > 0
+                                  ? ' · ${_longTail!.skipReason}'
+                                  : ' · 已全译')}',
+                          style: TextStyle(fontSize: 12, color: c.text2),
+                        ),
+                      ),
+                      Text('同时汉化',
+                          style: TextStyle(fontSize: 12, color: c.text2)),
+                      Switch(
+                        value: _withLongTail,
+                        onChanged: _running
+                            ? null
+                            : (v) => setState(() => _withLongTail = v),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ],
               McMetaStrip(
                 cells: [
                   ('源语言文件', _sourceEntry ?? '—'),

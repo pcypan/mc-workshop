@@ -4,6 +4,25 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.10.22（2026-12-22）
+
+**主题：单文件 / 批量入口补齐 jar 内长尾格式（Patchouli 手册 + 服务器插件文案）。**
+
+### 改动
+
+- 新增 `lib/core/long_tail_jar.dart`：把「能在单个 jar 里闭环」的两类长尾格式（Patchouli 手册、服务器插件文案）补到单文件页与批量页；FTB / BQ / 脚本 / 光影属目录级，仍只走整合包。
+- 单文件页：无 lang 文件的纯手册 / 纯插件 jar 也能进；新增 `_runLongTailOnly` 与「同时汉化」开关；资源包模式把手册条目并入同一 zip。
+- 批量页：新增「含手册类」开关（默认开），逐 jar 跑长尾并把手册条目汇总进批量资源包。
+- 服务器插件侧：颜色码开头不再整条丢弃；YAML 序列项（`- "..."`）抽取并原格式写回。
+- `lang_parser`：严格 `jsonDecode` 失败后再宽容解析（注释 + 尾随逗号）。
+- `remaining` 剔除 `baseTranslations`：已含官方中文的键不再计入待译。
+
+### 修复
+
+- `rewriteJarEntries`：备份必须排在读原包之后——`disableOriginal` 把原 jar 重命名走后，原顺序会 `PathNotFoundException` 并让长尾写回整段失败。
+- 单文件页：已含官方中文的手册不再被说成「已全译」（改走 `skipReason`）；`applyJarLongTail` 补传 `backupMode`；翻译完成后待译数归零。
+- 锁盘颗粒阈值 12° / 0.78~1.26 / 24 / 4 的代码注释与 `grain_candidate_ab.dart` 档位注释同步为新值；新增 `applyPaletteLockedNoise` 默认阈值回归测试。
+
 ## v1.10.21（2026-12-21）
 
 **主题：锁盘颗粒的候选条件放宽并全量回烘，皮肤质感回来了。**

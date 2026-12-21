@@ -47,8 +47,9 @@ void main() {
     for (var i = 0; i < _picks.length; i++) {
       final name = _picks[i];
       final x0 = pad + i * (fig * 2 + gap + gap);
-      final ib = await _figure(
-          File('build/skin_before_v11020/$name').readAsBytesSync());
+      final ib = await _figure(File(
+          '${Platform.environment['SKIN_BEFORE_DIR'] ?? 'build/skin_before_v11020'}/$name')
+          .readAsBytesSync());
       final ia =
           await _figure(File('assets/builtin_skins/$name').readAsBytesSync());
       canvas.drawImageRect(ib, ui.Rect.fromLTWH(0, 0, 16, 32),

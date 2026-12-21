@@ -249,11 +249,11 @@ List<({int argb, String material})> _materialRoles(SkinRecipe t) {
 ///   * 读作刻意的织纹/颗粒，而不是脏斑。
 /// 锁盘颗粒「候选色对」的放行闸门，默认值即线上值；仅扫参工具会改它。
 /// 放宽这几项 = 允许更多「同材质相邻明暗档」进候选，颗粒才铺得开。
-double _lgHueTol = 8.0; // 色相 ≤ 8°
-double _lgLightLo = 0.82; // 明度比下限
-double _lgLightHi = 1.22; // 明度比上限
-double _lgChromaTol = 16.0; // 彩度差
-int _lgMinCount = 6; // 该色在图里至少出现次数
+double _lgHueTol = 12.0; // 色相 ≤ 12°
+double _lgLightLo = 0.78; // 明度比下限
+double _lgLightHi = 1.26; // 明度比上限
+double _lgChromaTol = 24.0; // 彩度差
+int _lgMinCount = 4; // 该色在图里至少出现次数
 
 /// 扫参入口：传 null 的项恢复默认。
 void setLockGrainCandidates({
@@ -263,11 +263,11 @@ void setLockGrainCandidates({
   double? chromaTol,
   int? minCount,
 }) {
-  _lgHueTol = hueTol ?? 8.0;
-  _lgLightLo = lightLo ?? 0.82;
-  _lgLightHi = lightHi ?? 1.22;
-  _lgChromaTol = chromaTol ?? 16.0;
-  _lgMinCount = minCount ?? 6;
+  _lgHueTol = hueTol ?? 12.0;
+  _lgLightLo = lightLo ?? 0.78;
+  _lgLightHi = lightHi ?? 1.26;
+  _lgChromaTol = chromaTol ?? 24.0;
+  _lgMinCount = minCount ?? 4;
 }
 
 void applyPaletteLockedNoise(
@@ -331,10 +331,10 @@ void applyPaletteLockedNoise(
       final hue = hueOf(v);
 
       // 在既有色里找「同一档材质、只差一小阶明度」的候选：
-      //   * 色相 ≤ 8°（同色相，不换色系）
-      //   * 明度比值 0.82~1.22（相邻一阶，不会跳到黑或跳到高光）
-      //   * 彩度差 ≤ 16（同饱和度，避免把布料换成金属）
-      //   * 该色在图里至少出现 6 次（偶发色不当纹理）
+      //   * 色相 ≤ 12°（同色相，不换色系）
+      //   * 明度比值 0.78~1.26（相邻一阶，不会跳到黑或跳到高光）
+      //   * 彩度差 ≤ 24（同饱和度，避免把布料换成金属）
+      //   * 该色在图里至少出现 4 次（偶发色不当纹理）
       final cands = <int>[];
       for (final lv in levels) {
         if (lum == 0) continue;
