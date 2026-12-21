@@ -27,6 +27,18 @@ void main() {
         req.response.close();
         return;
       }
+      // HEAD 正常（保住已有 .part）、GET 直接 500：用来隔离「换源续传」这一条路径。
+      if (req.uri.path == '/badhead') {
+        if (req.method == 'HEAD') {
+          req.response.headers.set('Accept-Ranges', 'bytes');
+          req.response.headers.set('Content-Length', '${srcB.length}');
+          req.response.close();
+          return;
+        }
+        req.response.statusCode = 500;
+        req.response.close();
+        return;
+      }
       if (req.uri.path == '/norange') {
         // 不声明 Accept-Ranges，且 GET 永远忽略 Range 返回完整内容。
         req.response.headers.set('Content-Length', '${small.length}');
@@ -288,6 +300,45 @@ void main() {
         checker: FileChecker(hash: 'f' * 40),
       );
       await expectLater(nf.download(), throwsA(isA<Exception>()));
+    });
+
+    test('allowPieces=false 时大文件也走单连接，不发分块 Range', () async {
+      seen.clear();
+      final out = '${tmp.path}/single.bin';
+      final nf = NetFile(
+        ['$base/big'],
+        out,
+        checker: FileChecker(actualSize: big.length),
+        allowPieces: false,
+      );
+      expect(await nf.download(), isTrue);
+      expect(File(out).lengthSync(), big.length);
+      expect(seen.where((s) => s.startsWith('GET ')).length, 1,
+          reason: '单连接只需要一次 GET，不该出现 4 路分块');
+      expect(seen.where((s) => s.contains('bytes=')).length, 0);
+    });
+
+    test('allowCrossSourceResume=true 时换源仍带已有 .part 续传', () async {
+      seen.clear();
+      final out = '${tmp.path}/crossresume.bin';
+      final cut = srcB.length ~/ 2;
+      File('$out.part').writeAsBytesSync(srcB.sublist(0, cut));
+      final nf = NetFile(
+        ['$base/badhead', '$base/srcb'],
+        out,
+        checker: FileChecker(
+          actualSize: srcB.length,
+          hash: sha1.convert(srcB).toString(),
+        ),
+        allowCrossSourceResume: true,
+      );
+      expect(await nf.download(), isTrue);
+      expect(File(out).readAsBytesSync(), srcB);
+      expect(
+        seen.any((s) => s.contains('/srcb') && s.contains('bytes=$cut-')),
+        isTrue,
+        reason: '切到第二个源时应从已下载字节继续，而不是从 0 重下',
+      );
     });
   });
 

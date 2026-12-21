@@ -51,6 +51,21 @@ typedef InstallerDownloader = Future<int> Function(
   String? guardRoot,
 });
 
+/// 多源下载器：一次拿到全部候选源，由下载层自行排序、切源、跨源续传。
+///
+/// [allowCrossSourceResume] 为 true 表示切换源时允许接着上一个源的 .part 续传，
+/// 只有调用方握有强哈希（安装包 SHA256）兜底时才该打开。
+typedef MultiSourceDownloader = Future<int> Function(
+  List<String> urls,
+  String outPath, {
+  void Function(int downloaded, int total)? progressCb,
+  String? guardRoot,
+  bool allowCrossSourceResume,
+});
+
+/// 源竞速探测：返回按「预计速度」排好序的候选源（慢的排后面，不可达的排最后）。
+typedef SourceProbe = Future<List<String>> Function(List<String> urls);
+
 typedef HashVerifier = Future<Sha256CheckResult> Function(
   String path,
   String expected,
@@ -62,31 +77,48 @@ class AutoUpdater {
   /// Inno Setup 的静默参数：不弹安装向导、装完不重启、关闭正在运行的旧实例。
   static const String silentArgs = '/VERYSILENT /NORESTART /CLOSEAPPLICATIONS';
 
-  final InstallerDownloader _download;
+  /// 源竞速探测的超时：这段时间内连首字节都拿不到就判定该源不可达。
+  static const Duration probeTimeout = Duration(seconds: 3);
+
+  /// 注入的单源下载器（测试/自定义用）。为 null 时走默认多源下载。
+  final InstallerDownloader? _downloadOverride;
+  final MultiSourceDownloader _downloadAll;
+  final SourceProbe _probe;
   final HashVerifier _verify;
   final InstallerLauncher _launch;
 
   const AutoUpdater({
     InstallerDownloader? download,
+    MultiSourceDownloader? downloadAll,
+    SourceProbe? probe,
     HashVerifier? verify,
     InstallerLauncher? launch,
-  })  : _download = download ?? _defaultDownload,
+  })  : _downloadOverride = download,
+        _downloadAll = downloadAll ?? _defaultMultiDownload,
+        _probe = probe ?? probeSourceOrder,
         _verify = verify ?? verifyInstallerSha256,
         _launch = launch ?? _launchInstaller;
 
-  static Future<int> _defaultDownload(
-    String url,
+  /// 默认多源下载：关掉分块并发、打开跨源续传。
+  ///
+  /// 更新包是「单个大文件、走 GitHub 加速镜像」的场景，实测镜像上 4 路 Range
+  /// 并发比单连接更慢甚至被拒（2026-12 实测：并发 4×2 MB 全部失败，单连接
+  /// 1.5 MB/s 正常）。跨源续传之所以敢开，是因为下载完必过官方 SHA256 校验，
+  /// 拼错只会校验失败重来，不会装到坏包。
+  static Future<int> _defaultMultiDownload(
+    List<String> urls,
     String outPath, {
     void Function(int downloaded, int total)? progressCb,
     String? guardRoot,
+    bool allowCrossSourceResume = false,
   }) async {
     if (guardRoot != null) assertWithinDir(guardRoot, outPath);
-    // 单源封装：低速/停滞时 NetFile 抛错，由 run() 的 URL 轮换接管下一个源。
-    // 复用已下载内容的前提是 SHA256 校验通过，下载层只拒绝空文件。
     final netFile = NetFile(
-      [url],
+      urls,
       outPath,
       checker: const FileChecker(minSize: 1),
+      allowPieces: false,
+      allowCrossSourceResume: allowCrossSourceResume,
     );
     await netFile.download(
       onProgress: (NetProgress p) {
@@ -95,6 +127,49 @@ class AutoUpdater {
       },
     );
     return File(outPath).lengthSync();
+  }
+
+  /// 并发探一把每个源的首字节耗时，按快的在前排序。
+  ///
+  /// 只用来决定「先用谁」，不做淘汰：探测失败或超时的源仍留在列表末尾，
+  /// 真正的切换与重试交给 NetFile（停滞超时 + 低速切源）。
+  static Future<List<String>> probeSourceOrder(List<String> urls) async {
+    if (urls.length < 2) return urls;
+    final costs = await Future.wait(urls.map(_probeOne));
+    final order = List<int>.generate(urls.length, (i) => i);
+    order.sort((a, b) {
+      final ca = costs[a];
+      final cb = costs[b];
+      if (ca == null && cb == null) return a.compareTo(b);
+      if (ca == null) return 1;
+      if (cb == null) return -1;
+      return ca.compareTo(cb);
+    });
+    return [for (final i in order) urls[i]];
+  }
+
+  /// 单源探测：带 Range 取头 2 字节，读到首包即断开；返回耗时毫秒，失败返回 null。
+  static Future<int?> _probeOne(String url) async {
+    final client = HttpClient()..connectionTimeout = probeTimeout;
+    try {
+      final sw = Stopwatch()..start();
+      final req = await client.getUrl(Uri.parse(url));
+      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1');
+      final resp = await req.close().timeout(probeTimeout);
+      if (resp.statusCode >= 400) {
+        await resp.drain<void>().timeout(probeTimeout).catchError((_) {});
+        return null;
+      }
+      // 只等第一个 chunk：拿到就说明这条链路是活的，立刻断开不浪费流量。
+      await resp.first.timeout(probeTimeout);
+      sw.stop();
+      await resp.drain<void>().timeout(const Duration(seconds: 1)).catchError((_) {});
+      return sw.elapsedMilliseconds;
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   /// 通过 ShellExecute 启动安装程序，使其能弹出 UAC 提升到管理员权限。
@@ -147,21 +222,59 @@ class AutoUpdater {
     onProgress?.call(AutoUpdateStep.preparing, 0, 0);
     final errors = <String>[];
     var downloadedOk = false;
-    for (final url in urls) {
+    final override = _downloadOverride;
+    if (override != null) {
+      // 注入的下载器：逐个源尝试（测试与自定义下载器沿用这一行为）。
+      for (final url in urls) {
+        try {
+          await override(
+            url,
+            path,
+            progressCb: (n, total) =>
+                onProgress?.call(AutoUpdateStep.downloading, n, total),
+            guardRoot: saveDir,
+          );
+          downloadedOk = true;
+          break;
+        } catch (e) {
+          errors.add('$url → $e');
+          _discard(path);
+          // 回退源时把进度归零，避免 UI 显示上一段残留的百分比。
+          onProgress?.call(AutoUpdateStep.preparing, 0, 0);
+        }
+      }
+    } else {
+      // 默认路径：先竞速排序（快的源先用），再交给多源下载器一次下完。
+      // 切源时保留 .part 续传，慢网下不会每次都从 0 重来。
+      var ordered = urls;
+      if (urls.length > 1) {
+        try {
+          final probed = await _probe(urls);
+          // 只接受「同一批源的重排」，防止注入的探测器凭空塞进未知地址。
+          if (probed.length == urls.length && probed.every(urls.contains)) {
+            ordered = probed;
+          }
+        } catch (_) {
+          // 探测只是加速手段，失败就按清单顺序继续。
+        }
+      }
       try {
-        await _download(
-          url,
+        await _downloadAll(
+          ordered,
           path,
           progressCb: (n, total) =>
               onProgress?.call(AutoUpdateStep.downloading, n, total),
           guardRoot: saveDir,
+          // 有官方 SHA256 兜底才敢跨源续传：拼错会校验失败，不会装坏包。
+          allowCrossSourceResume: info.sha256.trim().isNotEmpty,
         );
         downloadedOk = true;
-        break;
       } catch (e) {
-        errors.add('$url → $e');
+        errors.add(
+          '已尝试 ${ordered.length} 个源'
+          '（${ordered.map(_shortSource).join('、')}）→ $e',
+        );
         _discard(path);
-        // 回退源时把进度归零，避免 UI 显示上一段残留的百分比。
         onProgress?.call(AutoUpdateStep.preparing, 0, 0);
       }
     }
@@ -220,5 +333,11 @@ class AutoUpdater {
     } catch (_) {
       // 清理失败不影响主流程的错误提示。
     }
+  }
+
+  /// 错误信息里只显示源的域名：完整 URL 太长，全都糊在提示里反而看不清。
+  static String _shortSource(String u) {
+    final uri = Uri.tryParse(u);
+    return uri == null || uri.host.isEmpty ? u : uri.host;
   }
 }

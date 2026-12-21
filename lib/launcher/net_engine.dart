@@ -308,6 +308,18 @@ class NetFile {
   /// 为 null 时行为与旧版完全一致（逐文件独立重试）。
   final ChannelHealth? health;
 
+  /// 是否允许分块并发下载。
+  ///
+  /// 默认 true（与历史行为一致）。安装包这类「单文件 + 加速镜像」场景应关掉：
+  /// 实测 GitHub 加速镜像上 4 路 Range 并发反而比单连接慢，甚至被拒。
+  final bool allowPieces;
+
+  /// 换源后是否允许复用上一源留下的 .part 续传。
+  ///
+  /// 默认 false：不同源内容未必一致，拼错就是坏包。调用方若有强哈希兜底
+  /// （如安装包的官方 SHA256，下完必校验）可置 true，切源不必从头再下。
+  final bool allowCrossSourceResume;
+
   NetFile(
     List<String> urls,
     this.localPath, {
@@ -315,6 +327,8 @@ class NetFile {
     List<String> extraSources = const [],
     bool Function(String path)? isLocalized,
     this.health,
+    this.allowPieces = true,
+    this.allowCrossSourceResume = false,
   })  : sources = [...urls, ...extraSources],
         checker = checker ?? const FileChecker(),
         isLocalized = isLocalized ?? looksHandled;
@@ -417,7 +431,9 @@ class NetFile {
               checker,
               // 只有第一次尝试能复用 .part：换源后内容可能不同，不能接着写。
               // 同一源续传重试（attempt > 0）可以继续用。
-              allowResume: i == 0 || attempt > 0,
+              // allowCrossSourceResume 由调用方在有强哈希兜底时开启。
+              allowResume:
+                  allowCrossSourceResume || i == 0 || attempt > 0,
               onProgress: (d, t) =>
                   report('下载', d, t, t > 0 ? '$d / $t' : '$d B'),
               onPieces: (done) {
@@ -533,7 +549,7 @@ class NetFile {
       final p = File('$outPath.part');
       final hasPartial = p.existsSync() && p.lengthSync() > 0;
       // 有 .part 续传数据时优先续传；只有全新下载才启用分块并发。
-      if (!hasPartial && expect > 0 && expect >= pieceLimit && rangeOk) {
+      if (!hasPartial && allowPieces && expect > 0 && expect >= pieceLimit && rangeOk) {
         await _pieceDownload(
           client,
           url,

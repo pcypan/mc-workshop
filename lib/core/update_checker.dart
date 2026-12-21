@@ -41,8 +41,20 @@ const String kDefaultUpdateUrl =
 const List<String> kFallbackUpdateUrls = [
   'https://gh-proxy.com/https://raw.githubusercontent.com/'
       'pcypan/mc-workshop-update/main/version.json',
+  'https://ghfast.top/https://raw.githubusercontent.com/'
+      'pcypan/mc-workshop/main/docs/version.json',
   'https://cdn.jsdelivr.net/gh/pcypan/mc-workshop@main/docs/version.json',
   'https://raw.githubusercontent.com/pcypan/mc-workshop/main/docs/version.json',
+];
+
+/// 安装包直链可用的 GitHub 加速镜像前缀（按实测速度排序，客户端依次尝试）。
+///
+/// 只对 `https://github.com/...` 原始资产地址生效：version.json 里只写一条
+/// 镜像链接，客户端也能据此展开出多个候选源（见 [UpdateInfo.installerDownloadUrls]）。
+/// 2026-12 实测：gh-proxy 1.5–3.7 MB/s、ghfast.top 1.1 MB/s，官方直连 0.01 MB/s。
+const List<String> kInstallerMirrorPrefixes = [
+  'https://gh-proxy.com/',
+  'https://ghfast.top/',
 ];
 
 /// 内置下载页（夸克分享链接）：检查到新版本时作为兜底下载入口展示。
@@ -132,16 +144,56 @@ class UpdateInfo {
     return '';
   }
 
-  /// 自动更新依次尝试的下载地址：主直链优先，备用直链次之。
+  /// 自动更新依次尝试的下载地址。
+  ///
+  /// 顺序：显式 directUrl（清单里写的那条）→ directUrlFallback →
+  /// 由 GitHub 原始资产地址展开的其余加速镜像 → 官方直链。
+  /// 这样 version.json 只需维护一条镜像链接，客户端也能拿到多个可用源，
+  /// 遇到某个镜像限速/挂掉时自动换下一个（见 [AutoUpdater] 的源竞速）。
   List<String> get installerDownloadUrls {
     final primary = installerDownloadUrl;
     if (primary.isEmpty) return const <String>[];
     final urls = <String>[primary];
-    final fallback = directUrlFallback.trim();
-    if (fallback.isNotEmpty && _isHttpUrl(fallback) && fallback != primary) {
-      urls.add(fallback);
+    void addIfUseful(String u) {
+      final s = u.trim();
+      if (s.isEmpty || !_isHttpUrl(s)) return;
+      if (urls.contains(s)) return;
+      urls.add(s);
     }
+
+    // 顺序：显式 directUrl → 其余加速镜像 → directUrlFallback → 官方原始直链。
+    // 镜像必须排在官方直链前面：2026-12 实测 github.com 直连只有 0.01 MB/s，
+    // 若它因为写在 directUrlFallback 里而排到镜像之前，竞速探测失败退回
+    // 清单顺序时就会先卡在几乎不可用的直链上。
+    final fallback = directUrlFallback.trim();
+
+    // 把镜像前缀剥掉还原出 github.com 原始地址，再套上其余镜像。
+    final raw = _stripGithubMirror(primary) ?? _stripGithubMirror(fallback);
+    if (raw != null) {
+      for (final p in kInstallerMirrorPrefixes) {
+        addIfUseful('$p$raw');
+      }
+    }
+    addIfUseful(fallback);
+    if (raw != null) addIfUseful(raw);
     return urls;
+  }
+
+  /// 剥掉镜像前缀，得到 `https://github.com/...` 原始地址；非 GitHub 资产返回 null。
+  static String? _stripGithubMirror(String u) {
+    final s = u.trim();
+    if (s.isEmpty || !_isHttpUrl(s)) return null;
+    for (final p in kInstallerMirrorPrefixes) {
+      if (s.startsWith(p)) {
+        final rest = s.substring(p.length);
+        return rest.startsWith('https://github.com/') ? rest : null;
+      }
+    }
+    if (s.startsWith('https://github.com/') ||
+        s.startsWith('http://github.com/')) {
+      return s;
+    }
+    return null;
   }
 
   static bool _isHttpUrl(String s) {
