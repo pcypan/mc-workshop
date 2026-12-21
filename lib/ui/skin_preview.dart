@@ -147,6 +147,8 @@ class SkinFigurePainter extends CustomPainter {
     this.slim = false,
     this.legacy32 = false,
     this.showOuter = false,
+    this.backdrop = true,
+    this.devicePixelRatio = 1.0,
   });
 
   final ui.Image? skin;
@@ -157,14 +159,30 @@ class SkinFigurePainter extends CustomPainter {
   /// 是否叠加外层（帽子/外套）。内置皮肤库默认关闭，AI 生成预览打开。
   final bool showOuter;
 
+  /// 是否在小人底下铺一层 4% 黑的底。放在自带底色的卡片里会变成一块灰板，
+  /// 皮肤库卡片因此传 false，让卡片自己的「舞台」背景露出来。
+  final bool backdrop;
+
+  /// 设备像素比。拼图时把每块分区的**边界**对齐到整设备像素，否则
+  /// 80×160 逻辑画布缩到卡片尺寸后（例如 68/80 = 0.85）每块分区的
+  /// 左边界都落在半个像素上，相邻分区各自被 nearest 采样成不同的
+  /// 4/5px 块宽，接缝错位 + 细节丢格，整张皮肤看上去「颜色发脏」。
+  final double devicePixelRatio;
+
+
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-      Offset.zero & size,
-      Paint()..color = const Color(0x0A000000),
-    );
+    if (backdrop) {
+      canvas.drawRect(
+        Offset.zero & size,
+        Paint()..color = const Color(0x0A000000),
+      );
+    }
     final img = skin;
     if (img == null) return;
+
+    final dpr = devicePixelRatio > 0 ? devicePixelRatio : 1.0;
+    double snap(double v) => (v * dpr).roundToDouble() / dpr;
 
     final scale = size.width / kFigureWidth;
     final paint = Paint()..filterQuality = ui.FilterQuality.none;
@@ -173,14 +191,17 @@ class SkinFigurePainter extends CustomPainter {
       for (final p in parts) {
         // 越界的 UV（例如 64×32 贴图没有左臂区域）跳过，避免整块绘制失败。
         if (p.sx + p.sw > img.width || p.sy + p.sh > img.height) continue;
+        // 边界单独取整：相邻分区共享同一个边界值，取整后仍然重合，不会漏缝。
+        final left = snap(p.dx * scale);
+        final top = snap(p.dy * scale);
         canvas.drawImageRect(
           img,
           ui.Rect.fromLTWH(p.sx, p.sy, p.sw, p.sh),
-          ui.Rect.fromLTWH(
-            p.dx * scale,
-            p.dy * scale,
-            p.sw * unit * scale,
-            p.sh * unit * scale,
+          ui.Rect.fromLTRB(
+            left,
+            top,
+            snap((p.dx + p.sw * unit) * scale),
+            snap((p.dy + p.sh * unit) * scale),
           ),
           paint,
         );
@@ -200,7 +221,9 @@ class SkinFigurePainter extends CustomPainter {
       old.back != back ||
       old.slim != slim ||
       old.legacy32 != legacy32 ||
-      old.showOuter != showOuter;
+      old.showOuter != showOuter ||
+      old.backdrop != backdrop ||
+      old.devicePixelRatio != devicePixelRatio;
 }
 
 /// 皮肤图片解码缓存。文件按修改时间区分，重新导入同名文件会重新解码。
@@ -268,6 +291,7 @@ class SkinFigure extends StatefulWidget {
     this.showOuter = false,
     this.width = 64,
     this.height = 128,
+    this.backdrop = true,
   });
 
   final String? filePath;
@@ -281,6 +305,9 @@ class SkinFigure extends StatefulWidget {
   final bool showOuter;
   final double width;
   final double height;
+
+  /// 小人底下的 4% 黑底；自带背景的容器里关掉它。
+  final bool backdrop;
 
   @override
   State<SkinFigure> createState() => _SkinFigureState();
@@ -322,6 +349,7 @@ class _SkinFigureState extends State<SkinFigure> {
   @override
   Widget build(BuildContext context) {
     final c = McColors.of(context);
+    final dpr = MediaQuery.maybeOf(context)?.devicePixelRatio ?? 1.0;
     return SizedBox(
       width: widget.width,
       height: widget.height,
@@ -334,6 +362,8 @@ class _SkinFigureState extends State<SkinFigure> {
                 slim: widget.model == SkinModel.slim,
                 legacy32: _image!.height <= 32,
                 showOuter: widget.showOuter,
+                backdrop: widget.backdrop,
+                devicePixelRatio: dpr,
               ),
             ),
     );
@@ -461,3 +491,4 @@ Widget _textureImage(
   }
   return Icon(Icons.person_outline, size: 40, color: c.muted);
 }
+

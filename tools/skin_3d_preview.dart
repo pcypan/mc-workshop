@@ -323,7 +323,8 @@ List<_Face> _facesOf(_Part p) {
 ///   135° 左前 45°（能看到正脸 + 侧脸 + 左侧身，最能判断脸好不好看）
 ///   180° 背面对视
 ///   225° 右后 45°（看背面与右臂的衔接，也方便检查披风位置）
-Uint8List renderOrthographic(Uint8List skin, int outW, int outH) {
+Uint8List renderOrthographic(Uint8List skin, int outW, int outH,
+    {Uint8List? cape}) {
   final totalW = outW * 4;
   final canvas = Uint8List(totalW * outH * 4);
   for (var i = 0; i < canvas.length; i += 4) {
@@ -335,7 +336,8 @@ Uint8List renderOrthographic(Uint8List skin, int outW, int outH) {
 
   const views = [0.0, 135.0, 180.0, 225.0];
   for (var vi = 0; vi < views.length; vi++) {
-    final img = _renderOneViewSupersampled(skin, outW, outH, views[vi]);
+    final img = _renderOneViewSupersampled(skin, outW, outH, views[vi],
+        cape: cape);
     final dx = vi * outW;
     for (var y = 0; y < outH; y++) {
       for (var x = 0; x < outW; x++) {
@@ -359,10 +361,10 @@ Uint8List renderOrthographic(Uint8List skin, int outW, int outH) {
 /// 才算不透明，颜色取出现最多的那个」——这样斜边会被切成整齐的阶梯，
 /// 正是像素画该有的样子。
 Uint8List _renderOneViewSupersampled(
-    Uint8List skin, int outW, int outH, double rotDeg) {
+    Uint8List skin, int outW, int outH, double rotDeg, {Uint8List? cape}) {
   final bigW = outW * _ss;
   final bigH = outH * _ss;
-  final big = _renderOneView(skin, bigW, bigH, rotDeg);
+  final big = _renderOneView(skin, bigW, bigH, rotDeg, cape: cape);
 
   final out = Uint8List(outW * outH * 4);
   final half = _ss * _ss ~/ 2;
@@ -413,7 +415,8 @@ Uint8List _renderOneViewSupersampled(
 /// 关键：**不插值取色**。s,t 只用来定位「落在面上的哪一点」，取色时按
 /// s,t 直接换算成 UV 整数坐标（round），所以屏幕放大多少倍，每个屏幕像素
 /// 拿到的都是 UV 图里某个确定的像素，边缘保持硬朗。
-Uint8List _renderOneView(Uint8List skin, int w, int h, double rotDeg) {
+Uint8List _renderOneView(Uint8List skin, int w, int h, double rotDeg,
+    {Uint8List? cape}) {
   final buf = Uint8List(w * h * 4); // 全透明
   final rad = rotDeg * math.pi / 180.0;
   final cosR = math.cos(rad), sinR = math.sin(rad);
@@ -466,7 +469,7 @@ Uint8List _renderOneView(Uint8List skin, int w, int h, double rotDeg) {
         // 背面剔除：观察者在 +z 方向看向 -z，法线 z 分量 > 0 才朝向观察者。
         if (n[2] <= 0.0001) continue;
         final depth = rc.map((c) => c[2]).reduce((a, b) => a + b) / 4;
-        out.add(_ProjectedFace(f, rc, n, depth));
+        out.add(_ProjectedFace(f, rc, n, depth, skin));
       }
     }
     out.sort((a, b) => a.depth.compareTo(b.depth));
@@ -481,23 +484,87 @@ Uint8List _renderOneView(Uint8List skin, int w, int h, double rotDeg) {
   // 表现为帽檐缺一块、侧面闪一下底色。分趟后这个问题从根上不存在。
   //
   // 这也正是原版渲染的顺序：先画内层模型，再画叠加层模型。
-  for (final pf in collect(_parts)) {
-    _rasterizeFace(buf, w, h, pf, skin, cx, cy, scale);
+  // 披风：挂在躯干背面的两片单面，必须和身体各面一起按深度排序再画——
+  // 背面视角它最近（盖住身体），正面视角它最远（被身体挡住），
+  // 单独分一趟画会在正面把人盖住。
+  final inner = collect(_parts);
+  if (cape != null) {
+    for (final f in _facesOfCape()) {
+      final rc = f.corners.map(rotate).toList();
+      final n = rotate(f.normal);
+      if (n[2] <= 0.0001) continue;
+      final depth = rc.map((c) => c[2]).reduce((a, b) => a + b) / 4;
+      inner.add(_ProjectedFace(f, rc, n, depth, cape));
+    }
+    inner.sort((a, b) => a.depth.compareTo(b.depth));
+  }
+  for (final pf in inner) {
+    _rasterizeFace(buf, w, h, pf, pf.tex, cx, cy, scale);
   }
   for (final pf in collect(_overlayParts)) {
-    _rasterizeFace(buf, w, h, pf, skin, cx, cy, scale);
+    _rasterizeFace(buf, w, h, pf, pf.tex, cx, cy, scale);
   }
 
   return buf;
 }
 
+/// 披风的两片单面（原版披风模型是 10×16×1 的薄片，这里按零厚度画）。
+///
+/// 几何：宽 10（比 8 宽的躯干两侧各探出 1）、高 16（肩 y=24 垂到膝下 y=8）、
+/// 贴在躯干背面后方 0.5 单位（z=-2.6 外面 / -2.5 内面）。
+///
+/// UV：外面取 (1,1) 10×16，内面取 (12,1) 10×16，与原版模板及
+/// `paintCape` 的区域一一对应。
+///
+/// 方向：这里按「贴图正着读」映射（屏幕左 = 贴图 x=1）。真机上披风的
+/// 外面是否为镜像取决于模板约定，**对称图案看不出来**；将来要画左右
+/// 不对称的图案（半个门派纹、单侧字）必须进游戏实测一次再定 dirS。
+List<_Face> _facesOfCape() {
+  const top = 24.0, bottom = 8.0, halfW = 5.0;
+  return [
+    // 外面：法线 -z（朝背后），从背后看 屏幕左 = 世界 +x
+    const _Face(
+      normal: [0, 0, -1],
+      corners: [
+        [halfW, top, -2.6],
+        [-halfW, top, -2.6],
+        [-halfW, bottom, -2.6],
+        [halfW, bottom, -2.6],
+      ],
+      uvOrigin: [1, 1],
+      dirS: [1, 0],
+      dirT: [0, 1],
+      spanS: 9,
+      spanT: 15,
+    ),
+    // 内面：法线 +z（朝身体），只在侧后方视角露一条边
+    const _Face(
+      normal: [0, 0, 1],
+      corners: [
+        [-halfW, top, -2.5],
+        [halfW, top, -2.5],
+        [halfW, bottom, -2.5],
+        [-halfW, bottom, -2.5],
+      ],
+      uvOrigin: [12, 1],
+      dirS: [1, 0],
+      dirT: [0, 1],
+      spanS: 9,
+      spanT: 15,
+    ),
+  ];
+}
+
 /// 一个已经投影到屏幕空间的面。
 class _ProjectedFace {
-  _ProjectedFace(this.face, this.corners, this.normal, this.depth);
+  _ProjectedFace(this.face, this.corners, this.normal, this.depth, this.tex);
   final _Face face;
   final List<List<double>> corners;
   final List<double> normal;
   final double depth;
+
+  /// 这张面从哪张图取色。人物用皮肤图，披风用独立的 64×32 披风图。
+  final Uint8List tex;
 }
 
 /// 把一个面光栅化到屏幕缓冲（扫描线多边形填充）。

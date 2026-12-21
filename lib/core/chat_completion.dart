@@ -268,8 +268,19 @@ String chatCompletionError(http.Response resp, {int maxLen = 160}) {
   }
   try {
     final m = jsonDecode(detail);
-    if (m is Map && m['error'] is Map && m['error']['message'] is String) {
-      detail = m['error']['message'] as String;
+    if (m is Map) {
+      final err = m['error'];
+      if (err is Map && err['message'] is String) {
+        detail = err['message'] as String;
+      } else if (err is String && err.isNotEmpty) {
+        detail = err;
+      } else if (m['message'] is String && (m['message'] as String).isNotEmpty) {
+        // 硅基流动等网关用 {code, message}，不是 OpenAI 的 {error:{message}}。
+        // 不认这个形状，界面上就只剩一句"接口失败（400）："，看不到原因。
+        final code = m['code'];
+        final msg = m['message'] as String;
+        detail = code == null ? msg : '$msg（$code）';
+      }
     }
   } catch (_) {
     // 不是 JSON（网关 HTML 错误页等）就原样返回。

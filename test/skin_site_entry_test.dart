@@ -103,20 +103,23 @@ void main() {
     );
   });
 
-  test('卡片里的 Stack 撑满宽度（否则角标全挤在皮肤图那一小块）', () {
+  test('预览舞台撑满卡片宽度，两种卡片都必须走它', () {
     // 真正的病根：Column 默认 crossAxisAlignment.center 会让子元素按内容
-    // 收缩，Stack 就只剩皮肤图那么宽（48~64px）。此时 left:0 / right:0
-    // 指的是「皮肤图左右边缘」，披风徽章和两个按钮全挤在中间互相压着。
-    // 修法是给 Stack 套 SizedBox(width: double.infinity) 撑满卡片。
-    // 光调 left 偏移量治不了这个，所以这条单独锁住。
+    // 收缩，Stack 就只剩皮肤图那么宽（68px）。此时 right:0 指的是「皮肤图右边缘」，
+    // 操作按钮和披风徽章就会压在角色身上。
+    // v1.10.18 起改由 `_previewStage` 统一撑满（SizedBox width: double.infinity），
+    // 内置卡与本地卡都走它，所以这里锁的是「舞台自己撑满 + 两处都在用」。
     final flat = src.replaceAll(RegExp(r'\s+'), ' ');
-    final filled = 'width: double.infinity, child: Stack('
-        .allMatches(flat)
-        .length;
     expect(
-      filled,
-      greaterThanOrEqualTo(2),
-      reason: '内置与本地两种卡片都要用 SizedBox 把 Stack 撑满，实测当前 $filled 处',
+      RegExp(r'width: double\.infinity, child: Container\(').hasMatch(flat),
+      isTrue,
+      reason: '预览舞台没用 SizedBox 撑满宽度，操作按钮会压到角色头上',
+    );
+    final uses = RegExp(r'_previewStage\(').allMatches(flat).length;
+    expect(
+      uses,
+      greaterThanOrEqualTo(3),
+      reason: '内置与本地两种卡片都要用 _previewStage（定义 1 处 + 调用 2 处），实测 $uses 处',
     );
   });
 }

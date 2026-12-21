@@ -17,17 +17,19 @@ const double kSkinBakeAo = 0.0;
 /// 的四肢：4 列上排 5 阶，等于每一列换一档色，横向每步都是边。
 const int kSkinLimbRampCap = 2;
 
-/// 噪声覆盖率：只有这个比例的 2×2 抖动块真的被抖动，其余保持色阶原色。
+/// 限色**之前**的自由抖动覆盖率，默认 0（v1.10.20 起关掉）。
 ///
-/// 为什么不是「把 amount 调小」：`applyNoise` 的 amount 控制的是**抖动幅度**，
-/// 调小只是把每一块抖得更轻，块仍然块块都在抖——视觉上还是「整片磨砂」，
-/// 只是更淡。而真人皮肤的问题是相反方向：**大片平涂 + 少量局部硬细节**。
-/// 所以我们保留幅度（保持材质颗粒感），改成只让一部分块抖：其余块回到
-/// 色阶的干净原色，整片就从「均匀噪声」变成「成片平涂 + 稀疏颗粒」。
+/// 关掉的实测依据（`tools/noise_hue_ab.dart` + `tools/noise_ab_stats.dart`）：
+/// 噪声排在 `_limitColorsPerFace` 之前，抖动出来的近似色随后会被色距闸门
+/// 整个吸回 40 来个代表色，抖动结果基本没保住 —— 4 张皮肤换成同色相抖法后
+/// 彩度/色相指标互有胜负、偏差都在 1~2 个单位内，观感无差别。真正留下的是
+/// 「相邻两格恰好被吸到不同代表色」的随机斑块，也就是用户说的「颜色脏」。
 ///
-/// 0.6 是首版取值（连同一并加的袖口 1px 硬边做小样验证），实测口径见
-/// `tools/edge_density_layers.py`；先用 0.6 出 5 张对照，再决定是否回调。
-const double kSkinNoiseCoverage = 0.6;
+/// 现在质感改由限色之后的 `applyPaletteLockedNoise` 提供（见
+/// `_noisePaletteLocked`）：只在既有颜色之间换，色数不变、色相不变。
+///
+/// 设回 >0 仍可恢复旧行为，供扫参与对照。
+const double kSkinNoiseCoverage = 0.0;
 
 double _noiseCoverage = kSkinNoiseCoverage;
 
@@ -45,6 +47,47 @@ bool _noiseMaterialAware = true;
 void setNoiseMaterialAware(bool? v) {
   _noiseMaterialAware = v ?? true;
 }
+
+/// 噪声是否只在**同色相**上抖明度（默认开）。
+///
+/// 旧行为：正向抖动走 `lighten()`（朝白色混），把饱和度一起洗掉 ——
+/// 一块饱和的玫红被抖出几粒发灰的粉，读起来就是「脏」。深色更明显：
+/// #3A2230 混白后变成带灰的 #6B5A63，色相还在、饱和没了，像蒙了土。
+///
+/// 新行为：正负两侧都走 `scale()`（三通道同乘一个系数），色相与饱和度
+/// 守恒，只是明度上下浮动几档；并把系数上限压到「最亮通道不撞 255」，
+/// 避免黄色/皮肤色提亮时被钳平而偏色。
+///
+/// 这个开关留给 A/B 对照与扫参：置 false 回到旧的白混行为。
+bool _noiseHueSafe = true;
+
+void setNoiseHueSafe(bool? v) {
+  _noiseHueSafe = v ?? true;
+}
+
+/// 是否在限色之后再补一次「锁盘噪声」（v1.10.20 起默认开）。
+///
+/// 关掉就是 v1.10.19 以前的行为：噪声在限色之前抖，随后被代表色重排成斑块。
+/// 开着则做一次只换既有色的 2×2 颗粒（见 `applyPaletteLockedNoise`）：
+/// 色数不变、色相不变，读作刻意的织纹，而不是蒙了土的脏斑。
+bool _noisePaletteLocked = true;
+
+void setNoisePaletteLocked(bool? v) {
+  _noisePaletteLocked = v ?? true;
+}
+
+/// 锁盘颗粒的覆盖率：多少比例的 2×2 块会被换成「同色相、相邻一档」的既有色。
+///
+/// 0.30 更素（几乎只看得到大面平涂）、0.45 是当前默认、0.60 颗粒明显。
+/// 可用 setLockGrainCoverage 注入，供扫参与人工挑档。
+const double kSkinLockGrainCoverage = 0.45;
+
+double _lockGrainCoverage = kSkinLockGrainCoverage;
+
+void setLockGrainCoverage(double? v) {
+  _lockGrainCoverage = (v ?? kSkinLockGrainCoverage).clamp(0.0, 1.0);
+}
+
 
 /// 全局限色的最小色距（`_colorDistanceSq` 量纲），默认见 `_limitGlobal`。
 ///

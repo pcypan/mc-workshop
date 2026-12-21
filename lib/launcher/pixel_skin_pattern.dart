@@ -155,10 +155,42 @@ void applyNoise(
       }
       // 映射到 [-1, 1]，多数坐标落在 0 附近，形成自然抖动而非均匀噪点。
       final delta = (n - 0.5) * 2 * amp;
-      b.set(px, py,
-          delta >= 0 ? PixelBuffer.lighten(cur, delta) : PixelBuffer.darken(cur, 1 + delta));
+      b.set(px, py, _noiseShade(cur, delta));
     }
   }
+}
+
+/// 按 [delta]（正负都在 ±amp 内）抖明度。
+///
+/// 默认（[_noiseHueSafe]）走「同色相」：三个通道同乘一个系数，色相与
+/// 饱和度不变，只有明度上浮/下沉几档；系数还会被压到「最亮通道不撞
+/// 255」，否则黄、肤色这类高亮度色一提亮就被钳平，红绿一起顶到顶，
+/// 反而偏成白/偏色。
+///
+/// 关掉开关即旧行为：正向 `lighten()` 朝白色混（饱和度被洗掉，读作脏），
+/// 负向 `darken()` 乘系数。留给 A/B 对照。
+ui.Color _noiseShade(ui.Color cur, double delta) {
+  if (!_noiseHueSafe) {
+    return delta >= 0
+        ? PixelBuffer.lighten(cur, delta)
+        : PixelBuffer.darken(cur, 1 + delta);
+  }
+  var f = 1 + delta;
+  if (f > 1) {
+    final v = cur.toARGB32();
+    final r = (v >> 16) & 0xFF;
+    final g = (v >> 8) & 0xFF;
+    final b = v & 0xFF;
+    var top = r;
+    if (g > top) top = g;
+    if (b > top) top = b;
+    if (top > 0) {
+      final headroom = 255 / top;
+      if (f > headroom) f = headroom;
+    }
+  }
+  if ((f - 1).abs() < 0.004) return cur;
+  return PixelBuffer.scale(cur, f);
 }
 
 /// 配方里各材质角色的色值表：(颜色, 噪声模式)。
@@ -203,8 +235,124 @@ List<({int argb, String material})> _materialRoles(SkinRecipe t) {
   return out;
 }
 
-/// 按「像素离哪个材质色最近」分区加噪声。
+/// 限色之后才跑的「锁盘噪声」：只把像素换成**图里已经存在的颜色**。
 ///
+/// 为什么需要第二段噪声：限色之前的自由抖动会把一档布色抖出十几个近似色，
+/// 随后 `_limitColorsPerFace` 按色距把它们吸到代表色上——抖动被压成了**随机
+/// 的色块**，两块相邻的 2×2 恰好吸到不同代表色时，肉眼看到的就是「蒙了土的
+/// 斑块」。这就是「颜色脏」的真正来源：不是抖得多，而是抖完又被重排。
+///
+/// 这段噪声反过来做：先看整张图最终有哪几种色，再只在「色相相同、明度差
+/// 8~40」的两种既有色之间做 2×2 棋盘式替换。结果：
+///   * 色数不变（不新增颜色，色距不会塌）；
+///   * 色相不变（只在同色相的明暗两档之间换）；
+///   * 读作刻意的织纹/颗粒，而不是脏斑。
+void applyPaletteLockedNoise(
+  PixelBuffer b, {
+  double coverage = 0.45,
+  int salt = 0x9E37,
+}) {
+  if (coverage <= 0) return;
+  final w = b.size, h = b.height;
+
+  // 收集图中已有的不透明色（按明度排序，方便找「相邻一档」）。
+  final byValue = <int, List<int>>{};
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final c = b.get(x, y);
+      if (c == null) continue;
+      final v = c.toARGB32();
+      if (((v >> 24) & 0xFF) < 200) continue;
+      final r = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, bl = v & 0xFF;
+      final lum = (r * 3 + g * 6 + bl) ~/ 10;
+      (byValue[lum] ??= <int>[]).add(v);
+    }
+  }
+  final levels = byValue.keys.toList()..sort();
+  if (levels.length < 2) return;
+
+  int hueOf(int v) {
+    final r = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, bl = v & 0xFF;
+    final mx = r > g ? (r > bl ? r : bl) : (g > bl ? g : bl);
+    final mn = r < g ? (r < bl ? r : bl) : (g < bl ? g : bl);
+    if (mx == mn) return -1;
+    final d = (mx - mn).toDouble();
+    double hh;
+    if (mx == r) {
+      hh = ((g - bl) / d) % 6;
+    } else if (mx == g) {
+      hh = (bl - r) / d + 2;
+    } else {
+      hh = (r - g) / d + 4;
+    }
+    hh *= 60;
+    return (hh < 0 ? hh + 360 : hh).round();
+  }
+
+  int hueDist(int a, int c) {
+    if (a < 0 || c < 0) return 999;
+    final d = (a - c).abs();
+    return d > 180 ? 360 - d : d;
+  }
+
+  // 2×2 块网格，与 applyNoise 同一套坐标哈希，纹理位置不会跳。
+  for (var by = 0; by < h; by += 2) {
+    for (var bx = 0; bx < w; bx += 2) {
+      if (_coordHash(bx ~/ 2, by ~/ 2, salt + 977) > coverage) continue;
+      final cur = b.get(bx, by);
+      if (cur == null) continue;
+      final v = cur.toARGB32();
+      if (((v >> 24) & 0xFF) < 200) continue;
+      final r = (v >> 16) & 0xFF, g = (v >> 8) & 0xFF, bl = v & 0xFF;
+      final lum = (r * 3 + g * 6 + bl) ~/ 10;
+      final hue = hueOf(v);
+
+      // 在既有色里找「同一档材质、只差一小阶明度」的候选：
+      //   * 色相 ≤ 8°（同色相，不换色系）
+      //   * 明度比值 0.82~1.22（相邻一阶，不会跳到黑或跳到高光）
+      //   * 彩度差 ≤ 16（同饱和度，避免把布料换成金属）
+      //   * 该色在图里至少出现 6 次（偶发色不当纹理）
+      final cands = <int>[];
+      for (final lv in levels) {
+        if (lum == 0) continue;
+        final ratio = lv / lum;
+        if (ratio < 0.82 || ratio > 1.22) continue;
+        if (byValue[lv]!.length < 6) continue;
+        for (final cv in byValue[lv]!) {
+          if (cv == v) continue;
+          if (hueDist(hue, hueOf(cv)) > 8) continue;
+          final cr = (cv >> 16) & 0xFF, cg = (cv >> 8) & 0xFF, cb2 = cv & 0xFF;
+          final cmx = cr > cg ? (cr > cb2 ? cr : cb2) : (cg > cb2 ? cg : cb2);
+          final cmn = cr < cg ? (cr < cb2 ? cr : cb2) : (cg < cb2 ? cg : cb2);
+          final mxC = r > g ? (r > bl ? r : bl) : (g > bl ? g : bl);
+          final mnC = r < g ? (r < bl ? r : bl) : (g < bl ? g : bl);
+          if (((cmx - cmn) - (mxC - mnC)).abs() > 16) continue;
+          cands.add(cv);
+          if (cands.length > 12) break;
+        }
+        if (cands.length > 12) break;
+      }
+      if (cands.isEmpty) continue;
+      final pick =
+          cands[(_coordHash(bx, by, salt + 1531) * cands.length).floor() %
+              cands.length];
+      // 整块换色：块内 4 个像素共命运，读作方形颗粒。
+      for (var dy = 0; dy < 2; dy++) {
+        for (var dx = 0; dx < 2; dx++) {
+          final px = bx + dx, py = by + dy;
+          if (px >= w || py >= h) continue;
+          final c = b.get(px, py);
+          if (c == null) continue;
+          if (((c.toARGB32() >> 24) & 0xFF) < 200) continue;
+          if (c.toARGB32() != v) continue; // 只换同色像素，边界不动
+          b.set(px, py, ui.Color(pick));
+        }
+      }
+    }
+  }
+}
+
+/// 按「像素离哪个材质色最近」分区加噪声。
 /// 为什么不按 UV 矩形指定材质：一个面里同时有底布、金属扣、发光件，
 /// 按面一刀切只能取最粗的那个。按颜色归角色，等于让「配方里写成什么
 /// 材质的颜色」自己决定颗粒形状——同一块胸口，底布是织纹、胸徽是刷痕。

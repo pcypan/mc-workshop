@@ -1,0 +1,44 @@
+{
+  "about": "孙悟空头部：猴脸 + 口鼻 + 耳 + 金箍。等价于 direct_skin_gen.draw_head 的 monkey+band 分支。",
+  "canvas": [64, 64],
+  "vars": {
+    "base": "#A97840",
+    "light": "#D8AC74",
+    "dark": "#6E4A22",
+    "eye": "#FFD24A",
+    "muzzle": "#F0DCBE",
+    "ears": "#C79A62",
+    "gear": "#E0B540"
+  },
+  "ops": [
+    {"op": "fill_face", "block": "head", "face": "top", "color": {"shade": ["light", 1.02]}},
+    {"op": "fill_face", "block": "head", "face": "bottom", "color": {"shade": ["dark", 0.84]}},
+    {"op": "fill_face", "block": "head", "face": "right", "color": {"shade": ["base", 0.88]}},
+    {"op": "fill_face", "block": "head", "face": "left", "color": {"shade": ["base", 0.84]}},
+    {"op": "fill_face", "block": "head", "face": "back", "color": {"shade": ["base", 0.80]}},
+    {"op": "fill_face", "block": "head", "face": "front", "color": "base"},
+
+    {"op": "face_rect", "block": "head", "face": "front", "dy": 0, "h": 3, "color": "base"},
+    {"op": "face_rect", "block": "head", "face": "front", "dy": 2, "h": 1, "color": {"shade": ["base", 0.94]}},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 2, "dy": 5, "w": 4, "h": 2, "color": "muzzle"},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 3, "dy": 4, "w": 2, "h": 1, "color": "muzzle"},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 2, "dy": 5, "w": 4, "h": 1, "color": {"shade": ["muzzle", 1.03]}},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 3, "dy": 6, "w": 2, "h": 1, "color": {"shade": ["muzzle", 0.88]}},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 0, "dy": 3, "w": 1, "h": 3, "color": "ears"},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 7, "dy": 3, "w": 1, "h": 3, "color": "ears"},
+
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 1, "dy": 3, "w": 2, "h": 1, "color": "eye"},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 5, "dy": 3, "w": 2, "h": 1, "color": "eye"},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 1, "dy": 4, "w": 2, "h": 1, "color": {"mix": ["eye", "dark", 0.18]}},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 5, "dy": 4, "w": 2, "h": 1, "color": {"mix": ["eye", "dark", 0.18]}},
+    {"op": "face_set", "block": "head", "face": "front", "dx": 2, "dy": 3, "color": {"mix": ["eye", "white", 0.70]}},
+    {"op": "face_set", "block": "head", "face": "front", "dx": 5, "dy": 3, "color": {"mix": ["eye", "white", 0.70]}},
+
+    {"op": "face_rect", "block": "o_head", "face": "front", "dy": 1, "h": 1, "color": "gear"},
+    {"op": "face_set", "block": "o_head", "face": "front", "dx": 3, "dy": 1, "color": {"mix": ["gear", "white", 0.55]}},
+    {"op": "face_set", "block": "o_head", "face": "front", "dx": 4, "dy": 1, "color": {"mix": ["gear", "white", 0.35]}},
+    {"op": "face_rect", "block": "o_head", "face": "right", "dy": 1, "h": 1, "color": {"shade": ["gear", 0.90]}},
+    {"op": "face_rect", "block": "o_head", "face": "left", "dy": 1, "h": 1, "color": {"shade": ["gear", 0.86]}},
+    {"op": "face_rect", "block": "o_head", "face": "back", "dy": 1, "h": 1, "color": {"shade": ["gear", 0.80]}}
+  ]
+}

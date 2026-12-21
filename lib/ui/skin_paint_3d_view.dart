@@ -164,9 +164,14 @@ class SkinPaint3dViewState extends State<SkinPaint3dView> {
   void didUpdateWidget(covariant SkinPaint3dView oldWidget) {
     super.didUpdateWidget(oldWidget);
     final png = widget.skinPng;
+    final capeChanged = widget.capePng?.hashCode != _pushedCapeHash &&
+        !identical(widget.capePng, oldWidget.capePng);
     if (png != null &&
         !identical(png, oldWidget.skinPng) &&
         png.hashCode != _pushedHash) {
+      _pushTexture();
+    } else if (capeChanged && _ready) {
+      // 只换了披风（改披风颜色、切到另一张带披风的候选）：皮肤不动也要推。
       _pushTexture();
     }
     if (widget.brushSize != oldWidget.brushSize && _paintMode) {
@@ -237,30 +242,46 @@ class SkinPaint3dViewState extends State<SkinPaint3dView> {
     final png = widget.skinPng;
     if (c == null || png == null || !_ready) return;
     _pushedHash = png.hashCode;
+    final capeChanged = widget.capePng?.hashCode != _pushedCapeHash;
     final url = 'data:image/png;base64,${base64Encode(png)}';
     try {
       // 首次必须走 loadSkin（要建模型）；之后只用 updateSkinTexture 换图，
       // 免得把用户转好的视角弹回去。
-      final script = _firstPush
-          ? 'window.loadSkin(${jsonEncode({
-              'dataUrl': url,
-              'capeUrl': widget.capePng == null
-                  ? ''
-                  : 'data:image/png;base64,${base64Encode(widget.capePng!)}',
-              'name': '',
-              'model': widget.slim ? 'slim' : 'classic',
-              'outer': true,
-              'spin': false,
-            })});'
-          : 'window.updateSkinTexture(${jsonEncode(url)});';
-      await c.executeScript(script);
-      _firstPush = false;
+      if (_firstPush) {
+        await c.executeScript('window.loadSkin(${jsonEncode({
+          'dataUrl': url,
+          'capeUrl': widget.capePng == null
+              ? ''
+              : 'data:image/png;base64,${base64Encode(widget.capePng!)}',
+          'name': '',
+          'model': widget.slim ? 'slim' : 'classic',
+          'outer': true,
+          'spin': false,
+        })});');
+        _firstPush = false;
+      } else {
+        await c.executeScript('window.updateSkinTexture(${jsonEncode(url)});');
+        // 披风在独立的 capeCanvas 上，换皮肤不会带走它。直绘那条「每轮重
+        // 生成」的循环里披风可能新增/删除/换色，必须单独推一次，否则预览
+        // 会一直挂着上一版的披风（没有就显旧披风，有了还是不显）。
+        if (capeChanged) {
+          final capeUrl = widget.capePng == null
+              ? ''
+              : 'data:image/png;base64,${base64Encode(widget.capePng!)}';
+          await c.executeScript(
+              'window.updateCapeTexture(${jsonEncode(capeUrl)});');
+        }
+      }
+      _pushedCapeHash = widget.capePng?.hashCode;
     } catch (_) {
       // 换图失败不影响拾取，下一次编辑会再试
     }
   }
 
   bool _firstPush = true;
+
+  /// 上一次成功推给页面的披风指纹，用来判断这次要不要单独刷新披风。
+  int? _pushedCapeHash;
 
   /// 拾取一格。返回 null 表示没命中模型或被节流跳过。
   Future<SkinTexelHit?> pickAt(Offset local, {bool force = false}) async {

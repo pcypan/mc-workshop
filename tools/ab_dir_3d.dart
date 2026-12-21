@@ -68,7 +68,13 @@ void main() {
           continue;
         }
         final skin = await _rgba(f.readAsBytesSync());
-        final patch = renderOrthographic(skin, cell, cell);
+        // 同目录下同名 _cape.png 存在就一起渲染（披风是独立 64×32 图）。
+        Uint8List? cape;
+        final capeFile = File('$dir/${n.replaceAll('.png', '_cape.png')}');
+        if (capeFile.existsSync()) {
+          cape = await _rgba(capeFile.readAsBytesSync());
+        }
+        final patch = renderOrthographic(skin, cell, cell, cape: cape);
         final prow = cell * 4;
         final ox = col * cell;
         final oy = i * cell;

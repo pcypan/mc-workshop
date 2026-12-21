@@ -1,9 +1,9 @@
 {
-  "version": "1.10.15",
+  "version": "1.10.21",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.15：1）内置 250 张皮肤按新管线全量重绘（帽子轮/腿/手臂/躯干四项一起生效），帽子、袖子、裤腿与躯干外层的形态首次与真人皮肤分布对齐；2）「25% 不画外层头」的抽签收窄到只对自动头发生效，硬质头饰（厨师帽、兜帽、头盔）不再被统计手段删掉，内置库外层头为空的张数从 81 张降到 26 张；3）四款奥特曼皮肤改由独立脚本逐像素直出：头盔留脸窗、中央鳍通到后脑、胸口 2×2 彩色计时器、红色分档压在指定行列；4）皮肤生成器界面文案对齐：顶部横幅与教程不再误写「全程不生成参考图」，接口配置区去掉裸露的 Markdown 星号，教程里已不存在的「只做头像」入口改为指向皮肤编辑/手动绘制。以上改动全部在本地完成，不额外调用接口、不增加费用。",
-  "sha256": "35a3018abf29bf6eaaf6754d1517b44dcd7315df8e154ff2a623c55017028276",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.15/MCWorkshop_Setup_v1.10.15.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.15/MCWorkshop_Setup_v1.10.15.exe"
+  "notes": "v1.10.21：1）AI 直绘：输入角色名直接用本机逐像素引擎出 3 张候选——定稿目录内（杨戬/孙悟空/初代·迪迦·赛罗·泰罗奥特曼）0 token，目录外由文本模型写规格、本机编译绘制，披风也能出；2）皮肤库展示区重做：小人放大并放进独立舞台、操作按钮悬停才出现、整张卡悬停高亮；3）皮肤质感根因修复：关掉限色前的自由抖动，改由限色后的「锁盘颗粒」在同色相相邻档间撒 2×2 颗粒，250 张内置皮肤按新流水线全量回烘；4）接口错误解析兼容 {code, message} 形状；内置更新日志补到 1.10.18~1.10.21。",
+  "sha256": "716939c6151cb83cd3b2437e679c79ec275fe972385de6c8e934231e715567b9",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.21/MCWorkshop_Setup_v1.10.21.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.21/MCWorkshop_Setup_v1.10.21.exe"
 }

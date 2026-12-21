@@ -24,6 +24,10 @@ import 'package:file_picker/file_picker.dart';
 import '../core/app_config.dart';
 import '../core/api_presets.dart';
 import '../core/diagnostics/skin_gen_diagnostics.dart';
+import '../core/direct_skin_catalog.dart';
+import '../core/direct_skin_engine.dart';
+import '../core/direct_skin_spec.dart';
+import '../core/direct_spec_writer.dart';
 import '../core/prompt_expander.dart';
 import '../core/recipe_generator.dart';
 import '../core/image_api.dart' show ImageApiConfig;
@@ -90,6 +94,24 @@ class _CraftResult {
   final DateTime _at = DateTime.now();
 }
 
+/// AI 直绘的一张候选。只存已经编码好的 PNG（预览/3D/入库都要 PNG 字节），
+/// 不存 IR —— 同一份 IR 换色板就能重算，没必要在内存里留两套表示。
+class _DirectCard {
+  _DirectCard({
+    required this.entry,
+    required this.paletteLabel,
+    required this.png,
+    required this.capePng,
+  });
+
+  final DirectSkinEntry entry;
+  final String paletteLabel;
+  final Uint8List png;
+  final Uint8List? capePng;
+
+  String get title => '${entry.display} · $paletteLabel';
+}
+
 class SkinCraftPage extends StatefulWidget {
   const SkinCraftPage({
     super.key,
@@ -131,6 +153,16 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   final TextEditingController _promptCtrl = TextEditingController();
   bool _busy = false;
   String _status = '';
+
+  // ===== AI 直绘（本机逐像素，不联网、不调模型）=====
+  //
+  // 和渲染器是两条并列路线：渲染器吃 SkinRecipe 现算像素，直绘吃 ops IR。
+  // 产物归一：都落成 _skinPng/_capePng，后面的预览、3D、入库完全共用。
+  // 直绘不进 _history —— 历史是"配方可重绘"的语义，直绘要靠 IR 重绘，
+  // 混进去会让微调按钮对一个没有配方的产物按配方重画。
+  List<_DirectCard> _directCards = const [];
+  int _directIndex = -1;
+  bool _directBusy = false;
 
   // 生成历史：每次成功生成/重试/微调都留一份，可回溯、可切换、可再次微调。
   final List<_CraftResult> _history = <_CraftResult>[];
@@ -2090,6 +2122,169 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     return v == null ? null : Color(v);
   }
 
+  /// AI 直绘：角色名 → 三张候选。
+  ///
+  /// 两条输入路径，出口是同一条：
+  ///   · 目录里有这个名字 → 直接用已定稿 IR，换三套配色，**0 token**；
+  ///   · 目录里没有 → 让文本模型写 3 份 spec（≈150 token/份），本机编译 + 绘制。
+  /// 后者是「只输角色名」的完整形态：模型只写规格，画法一行都不由它决定。
+  Future<void> _generateDirect() async {
+    if (_busy || _directBusy) return;
+    final text = _promptCtrl.text.trim();
+    if (text.isEmpty) {
+      widget.onWarn('先输一个角色名。');
+      return;
+    }
+    final entry = directSkinFor(text);
+    setState(() {
+      _directBusy = true;
+      _directCards = const [];
+      _directIndex = -1;
+    });
+    final sw = Stopwatch()..start();
+    var cards = <_DirectCard>[];
+    String? error;
+    try {
+      if (entry != null) {
+        widget.onLog('AI 直绘：${entry.display}（已定稿 IR，本机逐像素，0 token）');
+        cards = await _directFromCatalog(entry);
+      } else {
+        widget.onLog('AI 直绘：目录里没有「$text」，让模型写规格（只写 26 个字段，不写画法）…');
+        cards = await _directFromModel(text);
+      }
+    } catch (e) {
+      error = '$e';
+    }
+    sw.stop();
+    if (!mounted) return;
+    setState(() {
+      _directBusy = false;
+      _directCards = cards;
+    });
+    if (error != null) {
+      widget.onWarn('直绘失败：$error');
+      return;
+    }
+    if (cards.isNotEmpty) _selectDirect(0);
+    widget.onLog('直绘完成：${cards.length} 张候选，耗时 ${sw.elapsedMilliseconds}ms'
+        '${cards.any((c) => c.capePng != null) ? '，含披风' : ''}');
+  }
+
+  /// 已定稿角色：同一份 IR 换三套配色。
+  Future<List<_DirectCard>> _directFromCatalog(DirectSkinEntry entry) async {
+    final cards = <_DirectCard>[];
+    for (final pal in entry.palettes) {
+      final paint = await renderDirect(entry, palette: pal);
+      final bad = checkDirectPaint(paint);
+      if (bad != null) throw StateError('${pal.label} 自检未过：$bad');
+      final png = await encodeRgbaToPng(paint.rgba, paint.width, paint.height);
+      Uint8List? cape;
+      if (entry.capeIr != null) {
+        final cp = await renderDirect(entry, palette: pal, cape: true);
+        final cbad = checkDirectPaint(cp, cape: true);
+        if (cbad != null) throw StateError('${pal.label} 披风自检未过：$cbad');
+        cape = await encodeRgbaToPng(cp.rgba, cp.width, cp.height);
+      }
+      cards.add(_DirectCard(
+        entry: entry,
+        paletteLabel: pal.label,
+        png: png,
+        capePng: cape,
+      ));
+    }
+    return cards;
+  }
+
+  /// 目录外角色：模型写 spec → 本机编译 → 本机绘制。
+  Future<List<_DirectCard>> _directFromModel(String name) async {
+    final engine = widget.cfg.engine;
+    final writer = DirectSpecWriter();
+    try {
+      final specs = await writer.writeVariants(
+        PromptExpandConfig(
+          apiKey: engine.apiKey.trim(),
+          baseUrl: engine.baseUrl.trim(),
+          model: skinDesignModel(engine, widget.cfg.imageApiExpandModel),
+        ),
+        name,
+      );
+      final cards = <_DirectCard>[];
+      for (final spec in specs) {
+        final paint = DirectSkinEngine.render(spec.toIrSkin());
+        final bad = checkDirectPaint(paint);
+        if (bad != null) {
+          // 单条不合规就丢掉，别让一张废图拖垮另外两张。
+          widget.onWarn('「${spec.name}」这张自检未过，已跳过：$bad');
+          continue;
+        }
+        final png =
+            await encodeRgbaToPng(paint.rgba, paint.width, paint.height);
+        Uint8List? cape;
+        if (spec.cape != null) {
+          final cp = DirectSkinEngine.render(spec.toIrCape());
+          final cbad = checkDirectPaint(cp, cape: true);
+          if (cbad == null) {
+            cape = await encodeRgbaToPng(cp.rgba, cp.width, cp.height);
+          } else {
+            widget.onWarn('披风自检未过，这张不带披风：$cbad');
+          }
+        }
+        cards.add(_DirectCard(
+          entry: DirectSkinEntry(
+            id: 'model-${cards.length}',
+            display: spec.name,
+            ir: '',
+            keys: const [],
+            palettes: const [],
+          ),
+          paletteLabel: _describeSpec(spec),
+          png: png,
+          capePng: cape,
+        ));
+      }
+      if (cards.isEmpty) {
+        throw StateError('模型给的 ${specs.length} 条规格没一条通过自检');
+      }
+      return cards;
+    } finally {
+      writer.close();
+    }
+  }
+
+  /// 候选卡片下面那一行：说清这张长什么样（用户选的时候要能分辨）。
+  static String _describeSpec(DirectSpec s) {
+    const headgear = {
+      'none': '无头饰',
+      'band': '额带',
+      'crown': '冠',
+      'helmet': '头盔',
+    };
+    const torso = {'plate': '甲片', 'robe': '长袍', 'bare': '素身'};
+    final bits = <String>[
+      headgear[s.headgear] ?? s.headgear,
+      torso[s.torso] ?? s.torso,
+      if (s.thirdEye != null) '三眼',
+      if (s.head == 'monkey') '猴脸',
+      if (s.cape != null) '披风',
+    ];
+    return bits.join(' · ');
+  }
+
+  /// 选一张直绘候选进预览。产物和渲染器路线共用 _skinPng，所以预览/3D 不用改。
+  void _selectDirect(int i) {
+    if (i < 0 || i >= _directCards.length) return;
+    final card = _directCards[i];
+    setState(() {
+      _directIndex = i;
+      _skinPng = card.png;
+      _capePng = card.capePng;
+      _skinCacheKey = 'skin_direct_${DateTime.now().microsecondsSinceEpoch}';
+      _aiImage = null;
+      _status = '直绘 · ${card.title}';
+    });
+    widget.onLog('已选用：${card.title}');
+  }
+
   Widget _buildAiSource(McColors c) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2275,6 +2470,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             minimumSize: const Size(double.infinity, 40),
           ),
         ),
+        const SizedBox(height: 12),
+        _buildDirectCard(c),
         if (_genStage.isNotEmpty) _buildProgress(c),
         if (_aiImage != null || _skinPng != null) ...[
           const SizedBox(height: 20),
@@ -2294,6 +2491,180 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         const SizedBox(height: 20),
         _buildApiSettings(c),
       ],
+    );
+  }
+
+  /// 「AI 直绘」分支：和上面那个联网生成按钮并列的第二条路。
+  ///
+  /// 刻意做成一张有边框的卡而不是一个复选框：这两条路线产物形态一样、
+  /// 价格差两个数量级（这边 0 token），必须让人一眼看出是两回事。
+  Widget _buildDirectCard(McColors c) {
+    final entry = directSkinFor(_promptCtrl.text);
+    final hasName = _promptCtrl.text.trim().isNotEmpty;
+    final enabled = !_busy && !_directBusy && hasName;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.brush_outlined, size: 15, color: c.grass),
+              const SizedBox(width: 6),
+              Text(
+                'AI 直绘 · 本机逐像素',
+                style: TextStyle(
+                    fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: c.grass.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  '不联网 · 0 token',
+                  style: TextStyle(fontSize: 10, color: c.grass),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            entry != null
+                ? '已认出「${entry.display}」：直接用定稿 IR，出 ${entry.palettes.length} 张同造型不同配色的候选（0 token）。'
+                : '名字不在定稿目录里时，会让文本模型写 3 份规格（约 150 token/份），'
+                    '编译和绘制全在本机。已定稿可免模型：'
+                    '${kDirectSkins.map((e) => e.display).join('、')}',
+            style: TextStyle(fontSize: 11, color: c.muted, height: 1.45),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final e in kDirectSkins)
+                InkWell(
+                  key: Key('skin_direct_pick_${e.id}'),
+                  onTap: _busy || _directBusy
+                      ? null
+                      : () => setState(() => _promptCtrl.text = e.display),
+                  borderRadius: BorderRadius.circular(4),
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: entry?.id == e.id
+                          ? c.grass.withValues(alpha: 0.18)
+                          : c.card,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: entry?.id == e.id ? c.grass : c.line2,
+                      ),
+                    ),
+                    child: Text(
+                      e.display,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: entry?.id == e.id ? c.grass : c.text,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            key: const Key('skin_direct_generate'),
+            onPressed: enabled ? _generateDirect : null,
+            icon: Icon(
+              _directBusy ? Icons.hourglass_empty : Icons.auto_fix_high,
+              size: 16,
+            ),
+            label: Text(_directBusy
+                ? '正在出图…'
+                : !hasName
+                    ? '先输一个角色名'
+                    : entry != null
+                        ? '直绘出 ${entry.palettes.length} 张候选（0 token）'
+                        : '让模型写规格，直绘 3 张'),
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(double.infinity, 38),
+            ),
+          ),
+          if (_directCards.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              '点一张选用（换色不改造型，不满意可换个配色或回上面走渲染器）',
+              style: TextStyle(fontSize: 11, color: c.muted),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (var i = 0; i < _directCards.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 8),
+                  Expanded(
+                    child: InkWell(
+                      key: Key('skin_direct_card_$i'),
+                      onTap: () => _selectDirect(i),
+                      borderRadius: BorderRadius.circular(8),
+                      child: Container(
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: c.card,
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _directIndex == i ? c.grass : c.line2,
+                            width: _directIndex == i ? 1.6 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          children: [
+                            SkinFigure(
+                              bytes: _directCards[i].png,
+                              cacheKey:
+                                  'direct_${_directCards[i].title}_$i',
+                              model: _gender == CharacterGender.female
+                                  ? SkinModel.slim
+                                  : SkinModel.classic,
+                              showOuter: true,
+                              width: 64,
+                              height: 128,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              _directCards[i].paletteLabel,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: _directIndex == i ? c.grass : c.muted,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                            if (_directCards[i].capePng != null)
+                              Text(
+                                '含披风',
+                                style:
+                                    TextStyle(fontSize: 9.5, color: c.muted),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
     );
   }
 

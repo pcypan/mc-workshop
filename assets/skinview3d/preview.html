@@ -1218,6 +1218,23 @@
     return true;
   };
 
+  /// 只换披风纹理，不动相机、不重建场景；dataUrl 为空表示卸掉披风。
+  ///
+  /// 为什么必须有这个入口：`updateSkinTexture` 只叠画 `skinCanvas`，披风在
+  /// 独立的 `capeCanvas` 上，换皮肤时不会跟着变。AI 直绘那种「每轮重生成、
+  /// 披风可能新增/删除/换色」的循环里，缺了它预览就会一直挂着上一版的披风。
+  window.updateCapeTexture = function (dataUrl) {
+    var v = ensureViewer();
+    if (!v) return false;
+    try {
+      // loadCape 内部会做尺寸归一化 + needsUpdate + 设置 backEquipment，
+      // 传 null 走 resetCape（同时清掉鞘翅），正是「这版没有披风」该有的样子。
+      v.loadCape(dataUrl ? dataUrl : null);
+      window.__capeTexVersion = (window.__capeTexVersion || 0) + 1;
+    } catch (e) { /* 换不上就保持旧披风，不炸整页 */ }
+    return true;
+  };
+
   /// 自检：把各部位包围盒中心投到屏幕再拾回来，看命中的是不是同一部位；
   /// 另外专门验一次「头部正面」必须落在 (8..15, 8..15)——这一条能抓出
   /// V 轴翻转方向搞反的错（翻了会落到头顶或下巴那一面）。

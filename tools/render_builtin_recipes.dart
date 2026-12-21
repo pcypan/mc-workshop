@@ -91,6 +91,15 @@ void main() {
     final noiseCov =
         double.tryParse(Platform.environment['SKIN_NOISE_COVERAGE'] ?? '');
     if (noiseCov != null) setNoiseCoverage(noiseCov);
+    // 噪声色相策略 A/B：'0' 走旧的「朝白混」抖动，缺省/其他为同色相微调。
+    final hueSafe = Platform.environment['SKIN_NOISE_HUE_SAFE'] ?? '';
+    if (hueSafe.trim().isNotEmpty) {
+      setNoiseHueSafe(hueSafe.trim() != '0' && hueSafe.trim() != 'false');
+    }
+    // 锁盘颗粒覆盖率注入：0.30 / 0.45 / 0.60 三档人工挑。
+    final lockGrain =
+        double.tryParse(Platform.environment['SKIN_LOCK_GRAIN'] ?? '');
+    if (lockGrain != null) setLockGrainCoverage(lockGrain);
     // 全局限色最小色距注入：扫「色数上不去」这条线用，默认不动。
     final minDist = double.tryParse(
         Platform.environment['SKIN_MIN_COLOR_DIST'] ?? '');

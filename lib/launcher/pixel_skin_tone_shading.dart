@@ -879,6 +879,12 @@ void _finishRampDetail(PixelBuffer b, SkinRecipe r,
     _limitColorsPerFace(b, r.colorLimit, r);
   }
 
+  // 锁盘噪声（A/B 开关）：限色之后再在「既有颜色的同色相两档」之间撒颗粒。
+  // 放在限色之后是重点——它不会新增颜色，也就不会被下一次限色重排成斑块。
+  if (_noisePaletteLocked) {
+    applyPaletteLockedNoise(b, coverage: _lockGrainCoverage);
+  }
+
   // 小件必须排在**限色之后**：
   //   * 排在外层之前——外层夹克整片覆盖躯干，纽扣一颗都看不见；
   //   * 排在限色之前——小件只有 3~8 个像素，会被面内限色当成噪点并回代表色，

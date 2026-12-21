@@ -1,0 +1,56 @@
+{
+  "about": "杨戬头部：三山冠 + 三只眼 + 披发。等价于 direct_skin_gen.draw_head 的 general+crown+third_eye+hair 分支。",
+  "canvas": [64, 64],
+  "vars": {
+    "base": "#DCE2EC",
+    "light": "#F4F7FB",
+    "dark": "#A6AFC0",
+    "face": "#F0DCC8",
+    "eye": "#3A4A6B",
+    "third": "#E8B830",
+    "gear": "#D8B24A",
+    "hair": "#2E2E36"
+  },
+  "ops": [
+    {"op": "fill_face", "block": "head", "face": "top", "color": {"shade": ["light", 1.02]}},
+    {"op": "fill_face", "block": "head", "face": "bottom", "color": {"shade": ["dark", 0.84]}},
+    {"op": "fill_face", "block": "head", "face": "right", "color": {"shade": ["base", 0.88]}},
+    {"op": "fill_face", "block": "head", "face": "left", "color": {"shade": ["base", 0.84]}},
+    {"op": "fill_face", "block": "head", "face": "back", "color": {"shade": ["base", 0.80]}},
+    {"op": "fill_face", "block": "head", "face": "front", "color": "face"},
+
+    {"op": "face_rect", "block": "head", "face": "front", "dy": 2, "h": 1, "color": {"shade": ["face", 0.90]}},
+    {"op": "face_rect", "block": "head", "face": "front", "dy": 6, "h": 2, "color": {"shade": ["face", 0.94]}},
+    {"op": "face_rect", "block": "head", "face": "front", "dy": 7, "h": 1, "color": {"shade": ["face", 0.86]}},
+
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 1, "dy": 3, "w": 2, "h": 1, "color": "eye"},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 5, "dy": 3, "w": 2, "h": 1, "color": "eye"},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 1, "dy": 4, "w": 2, "h": 1, "color": {"mix": ["eye", "dark", 0.18]}},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 5, "dy": 4, "w": 2, "h": 1, "color": {"mix": ["eye", "dark", 0.18]}},
+    {"op": "face_set", "block": "head", "face": "front", "dx": 2, "dy": 3, "color": {"mix": ["eye", "white", 0.70]}},
+    {"op": "face_set", "block": "head", "face": "front", "dx": 5, "dy": 3, "color": {"mix": ["eye", "white", 0.70]}},
+
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 2, "dy": 1, "w": 4, "h": 3, "color": {"shade": ["face", 0.86]}},
+    {"op": "face_rect", "block": "head", "face": "front", "dx": 3, "dy": 2, "w": 2, "h": 2, "color": "third"},
+    {"op": "face_set", "block": "head", "face": "front", "dx": 3, "dy": 2, "color": {"mix": ["third", "white", 0.60]}},
+    {"op": "face_set", "block": "head", "face": "front", "dx": 4, "dy": 3, "color": {"shade": ["third", 0.70]}},
+
+    {"op": "face_rect", "block": "o_head", "face": "right", "dy": 2, "color": {"shade": ["hair", 0.92]}},
+    {"op": "face_rect", "block": "o_head", "face": "right", "dy": 2, "h": 1, "color": {"shade": ["hair", 1.0856]}},
+    {"op": "face_rect", "block": "o_head", "face": "left", "dy": 2, "color": {"shade": ["hair", 0.88]}},
+    {"op": "face_rect", "block": "o_head", "face": "left", "dy": 2, "h": 1, "color": {"shade": ["hair", 1.0384]}},
+    {"op": "face_rect", "block": "o_head", "face": "back", "dy": 1, "color": {"shade": ["hair", 0.90]}},
+    {"op": "face_rect", "block": "o_head", "face": "front", "dx": 0, "dy": 1, "w": 1, "color": {"shade": ["hair", 0.92]}},
+    {"op": "face_rect", "block": "o_head", "face": "front", "dx": 7, "dy": 1, "w": 1, "color": {"shade": ["hair", 0.88]}},
+
+    {"op": "face_rect", "block": "o_head", "face": "front", "dy": 0, "h": 1, "color": {"shade": ["gear", 0.98]}},
+    {"op": "fill_face", "block": "head", "face": "top", "color": {"shade": ["gear", 1.02]}},
+    {"op": "face_rect", "block": "o_head", "face": "top", "dx": 1, "dy": 0, "w": 2, "h": 2, "color": "gear"},
+    {"op": "face_rect", "block": "o_head", "face": "top", "dx": 3, "dy": 0, "w": 2, "h": 3, "color": {"mix": ["gear", "white", 0.18]}},
+    {"op": "face_rect", "block": "o_head", "face": "top", "dx": 5, "dy": 0, "w": 2, "h": 2, "color": "gear"},
+    {"op": "face_rect", "block": "o_head", "face": "right", "dy": 0, "h": 2, "color": {"shade": ["gear", 0.90]}},
+    {"op": "face_rect", "block": "o_head", "face": "left", "dy": 0, "h": 2, "color": {"shade": ["gear", 0.86]}},
+    {"op": "face_rect", "block": "o_head", "face": "back", "dy": 0, "h": 2, "color": {"shade": ["gear", 0.84]}},
+    {"op": "face_rect", "block": "o_head", "face": "back", "dx": 3, "dy": 0, "w": 2, "h": 4, "color": {"shade": ["gear", 0.90]}}
+  ]
+}

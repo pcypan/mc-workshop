@@ -97,6 +97,11 @@ double _meanChangedDelta(PixelBuffer before, PixelBuffer after) {
 void main() {
   const base = ui.Color(0xFF2E6B4F);
 
+  // v1.10.20 起限色前的自由抖动默认关掉（tool 里的噪声只剩「锁盘颗粒」）。
+  // 这些用例测的是 `applyNoise` 本身的取样几何与强度，所以显式打开覆盖率。
+  setUp(() => setNoiseCoverage(0.6));
+  tearDown(() => setNoiseCoverage(null));
+
   test('发光材质完全不抖（一个像素都不碰）', () {
     final before = _solid(base);
     final after = _solid(base);
