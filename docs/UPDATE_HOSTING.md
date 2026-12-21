@@ -6,6 +6,14 @@
 2. 无需登录即可匿名访问、无 Referer 校验、无短期签名过期；
 3. 你能长期更新其内容（每次发新版改一下版本号）。
 
+> **本项目当前做法（v1.10.23 起，方案 B）**
+>
+> - 更新清单放在**主仓库** `docs/version.json`，由 CI（`.github/workflows/release.yml` 的 `Publish update manifest` 步骤）在出包后取安装包**真实 SHA256** 重写并提交回 `main`，**不再人工填 sha256**。
+> - 客户端默认源：`https://gh-proxy.com/https://raw.githubusercontent.com/pcypan/mc-workshop/main/docs/version.json`。
+> - 旧的独立仓库 `pcypan/mc-workshop-update` 降为**第一备源**，只为兼容 ≤1.10.23 中只认旧源的客户端；过渡期结束后可停用。
+> - 发版只需在本地跑：`pwsh tools/release.ps1 -Version x.y.z`（会依次升版本、跑测试、打 tag、等 CI、取资产 digest、校验线上清单、下载校验后传夸克、同步旧仓库）。
+> - 下文保留最初的通用托管方案，作为换仓库或自建托管时的参考。
+
 ## 推荐方案：GitHub 公开仓库 + raw 直链
 
 免费、稳定、国内多数网络可直连，`raw.githubusercontent.com` 返回纯文本、无 Referer 校验，正好符合要求。
