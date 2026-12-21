@@ -20,21 +20,29 @@ import 'package:crypto/crypto.dart';
 ///     不要用夸克/网盘分享页或 Gitee raw——它们返回 HTML 或带 403/签名过期）；
 /// 3. 每次发新版只需更新仓库里 version.json 的 version / url / notes。
 ///
-/// 当前已配置自有托管（GitHub 公开仓库 pcypan/mc-workshop-update），开箱即用。
-/// 每次发新版只需更新仓库里的 version.json，无需重新打包软件。
+/// 当前主源：**发布仓库自身**的 `docs/version.json`，由 CI 在出包那一步用
+/// 安装包真实 SHA256 生成并提交（见 `.github/workflows/release.yml`）。
+///
+/// 这样做的好处：版本号与哈希同源于同一次构建，不存在「本地打包一份、CI 又
+/// 打一份，声明值只对得上其中一份」的历史问题（v1.10.22 就栽在这上面）。
+/// 每次发版无需人工回填任何哈希。
+///
 /// 用户在设置页可随时覆盖为自定义地址。
 const String kDefaultUpdateUrl =
     'https://gh-proxy.com/https://raw.githubusercontent.com/'
-    'pcypan/mc-workshop-update/main/version.json';
+    'pcypan/mc-workshop/main/docs/version.json';
 
-/// 备用更新地址：主源不可达时依次尝试。
+/// 备用更新地址：主源不可达或报的版本不比当前新时依次尝试。
 ///
-/// 实测国内直连 raw.githubusercontent.com 会超时，故默认主源走镜像；
-/// jsdelivr 有几分钟 CDN 缓存，但作为第二备源足够可靠；
-/// 官方 raw 留给海外网络环境。
+/// 第一项是历史独立更新仓库 `pcypan/mc-workshop-update`：≤1.10.23 的旧客户端
+/// 只认它，故过渡期内本地发版脚本仍会同步写入；确认旧版本基本升级完即可移除。
+/// 实测国内直连 raw.githubusercontent.com 会超时，故主源走镜像；
+/// jsdelivr 有几分钟 CDN 缓存，但作为备源足够可靠；官方 raw 留给海外网络。
 const List<String> kFallbackUpdateUrls = [
-  'https://cdn.jsdelivr.net/gh/pcypan/mc-workshop-update@main/version.json',
-  'https://raw.githubusercontent.com/pcypan/mc-workshop-update/main/version.json',
+  'https://gh-proxy.com/https://raw.githubusercontent.com/'
+      'pcypan/mc-workshop-update/main/version.json',
+  'https://cdn.jsdelivr.net/gh/pcypan/mc-workshop@main/docs/version.json',
+  'https://raw.githubusercontent.com/pcypan/mc-workshop/main/docs/version.json',
 ];
 
 /// 内置下载页（夸克分享链接）：检查到新版本时作为兜底下载入口展示。

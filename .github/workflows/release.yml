@@ -135,6 +135,51 @@ jobs:
             "Output/MCWorkshop_Setup_v$version.exe" `
             "Output/portable/MC汉化启动器_便携版_v$version.zip"
 
+      - name: Publish update manifest (docs/version.json)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 把本次构建产物的真实 SHA256 写进 docs/version.json 并提交回 main。
+          # 客户端默认更新源就读这个文件（见 lib/core/update_checker.dart），
+          # 所以版本号与哈希同源于同一次构建，发版不再需要任何人工回填。
+          $version = '${{ steps.ver.outputs.version }}'
+          $repo = '${{ github.repository }}'
+          $exe = 'Output/MCWorkshop_Setup_v' + $version + '.exe'
+          $sha = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLower()
+          $tmpl = Get-Content docs/version.template.json -Raw | ConvertFrom-Json
+          $tmpl.version = $version
+          $tmpl.sha256 = $sha
+          $tmpl.directUrl = 'https://gh-proxy.com/https://github.com/' + $repo + '/releases/download/v' + $version + '/MCWorkshop_Setup_v' + $version + '.exe'
+          $tmpl.directUrlFallback = 'https://github.com/' + $repo + '/releases/download/v' + $version + '/MCWorkshop_Setup_v' + $version + '.exe'
+          $body = ($tmpl | ConvertTo-Json -Depth 5) + "`n"
+          $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($body))
+          $headers = @{
+            Authorization = 'Bearer ' + $env:GH_TOKEN
+            Accept = 'application/vnd.github+json'
+            'User-Agent' = 'mcw-release'
+          }
+          $api = 'https://api.github.com/repos/' + $repo + '/contents/docs/version.json'
+          $oldSha = ''
+          try {
+            $cur = Invoke-RestMethod -Uri $api -Headers $headers -TimeoutSec 40
+            $oldSha = $cur.sha
+          } catch {
+            Write-Output 'docs/version.json 尚不存在，本次创建'
+          }
+          $payload = @{
+            message = 'chore(release): publish version.json for v' + $version + ' [skip ci]'
+            content = $b64
+            branch = 'main'
+          }
+          if ($oldSha) { $payload.sha = $oldSha }
+          $resp = Invoke-RestMethod -Uri $api -Method Put -Headers $headers `
+            -Body ($payload | ConvertTo-Json -Depth 5) -ContentType 'application/json' -TimeoutSec 60
+          Write-Output ('committed docs/version.json -> ' + $resp.commit.sha.Substring(0, 7))
+          Write-Output ('sha256=' + $sha)
+          Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ('docs/version.json: v' + $version + ' / sha256 ' + $sha)
+
+
       - name: Summary
         shell: pwsh
         run: |
