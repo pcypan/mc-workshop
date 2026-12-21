@@ -353,7 +353,15 @@ if ($DryRun) {
   if (-not $siteTok) {
     Die '拿不到 GitHub token：门面站发布需要它（origin URL 里应有 x-access-token，或设 GITHUB_TOKEN）'
   }
-  & python @siteArgs 2>&1 | ForEach-Object { Info $_ }
+  # sync_site.py 的 --publish 走 publish_site.py，它只从环境变量读 GITHUB_TOKEN。
+  # 之前这里只校验了 $siteTok 却忘了传进子进程环境，导致 Pages 根本没发出去。
+  $oldTok = $env:GITHUB_TOKEN
+  $env:GITHUB_TOKEN = $siteTok
+  try {
+    & python @siteArgs 2>&1 | ForEach-Object { Info $_ }
+  } finally {
+    if ($null -eq $oldTok) { Remove-Item Env:GITHUB_TOKEN -ErrorAction SilentlyContinue } else { $env:GITHUB_TOKEN = $oldTok }
+  }
   if ($LASTEXITCODE -ne 0) { Die '门面站同步/发布失败：site/index.html 与线上页面可能还是旧版，修好后重跑 python scripts/sync_site.py --version ... --publish 即可' }
   Ok '门面站已同步并发布'
 }
