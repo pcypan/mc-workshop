@@ -987,6 +987,14 @@ class _BatchTabState extends State<BatchTab> {
                 ltTexts += lt.appliedTexts;
                 resourceWarnings.addAll(lt.warnings);
                 resourceWarnings.addAll(applied.warnings);
+                // 插件文案装不进资源包：写了就等于改了原 jar，必须如实记一笔。
+                if (widget.cfg.useResourcePackOutput &&
+                    applied.pluginTextsWritten > 0) {
+                  resourceWarnings.add(
+                    '服务器插件文案无法走资源包，已就地写回 ${ltScan.jarName}'
+                    '（${applied.pluginTextsWritten} 条，原版见 .disabled 备份）',
+                  );
+                }
                 widget.onLog('手册类：${ltScan.jarName} · ${ltScan.label} · '
                     '${lt.appliedTexts} 条');
               } else {

@@ -126,6 +126,65 @@ void main() {
     expect(json.contains('\uE000'), isFalse);
   });
 
+  test('纯长尾 jar 的资源包必须真的产出一个 zip（旧实现静默丢结果）', () async {
+    final sep = Platform.pathSeparator;
+    final jar = '${tmp.path}${sep}onlybook.jar';
+    _writeJar(jar, {
+      'assets/guide/patchouli_books/guide/en_us/entries/intro.json':
+          _jsonBytes({
+        'name': 'Introduction',
+        'pages': [
+          {'text': 'Hello world'},
+        ],
+      }),
+    });
+    final before = File(jar).readAsBytesSync();
+    final scan = scanJarLongTail(jar);
+    expect(scan.hasPatchouli, isTrue);
+    // 没有语言文件，单文件页走 _runLongTailOnly
+    expect(jarPathLooksLikeLongTailOnly(jar), isTrue);
+
+    await translateJarLongTail(
+      scan,
+      (flat) async =>
+          (flat.map((k, v) => MapEntry(k, '中文：$v')), const <String>[]),
+      glossary: const {},
+    );
+    final out = '${tmp.path}${sep}onlybook_pack.zip';
+    final path = await exportLongTailResourcePack(scan, out, packFormat: 15);
+    expect(path, out);
+    expect(File(path!).existsSync(), isTrue, reason: '必须真的落盘一个 zip');
+    final names = [
+      for (final f in ZipDecoder().decodeBytes(File(path).readAsBytesSync()))
+        if (f.isFile) f.name,
+    ];
+    expect(names, contains('pack.mcmeta'));
+    expect(
+      names.any((n) => n.contains('patchouli_books') && n.contains('/zh_cn/')),
+      isTrue,
+    );
+    // 原 jar 仍然不动
+    expect(File(jar).readAsBytesSync(), before);
+  });
+
+  test('没有手册条目时导出返回 null（纯插件 jar，插件走就地写回）', () async {
+    final sep = Platform.pathSeparator;
+    final jar = '${tmp.path}${sep}onlyplugin.jar';
+    _writeJar(jar, {
+      'plugin.yml': utf8.encode('name: Demo\nmain: com.demo.Main'),
+      'messages.yml': utf8.encode('welcome: "&a欢迎回来"\n'),
+    });
+    final scan = scanJarLongTail(jar);
+    expect(scan.hasPatchouli, isFalse);
+    final path = await exportLongTailResourcePack(
+      scan,
+      '${tmp.path}${sep}none.zip',
+      packFormat: 15,
+    );
+    expect(path, isNull);
+    expect(File('${tmp.path}${sep}none.zip').existsSync(), isFalse);
+  });
+
   test('写回：资源包模式不碰原 jar，只产出 zh_cn 条目', () async {
     final sep = Platform.pathSeparator;
     final jar = '${tmp.path}${sep}guide.jar';

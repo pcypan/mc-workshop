@@ -1,9 +1,9 @@
 {
-  "version": "1.10.22",
+  "version": "1.10.23",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.22：1）单文件 / 批量入口补齐 jar 内长尾格式——Patchouli 手册（无 lang 文件的纯手册 jar 也能汉化）与服务器插件文案（plugin.yml / messages.yml 等 YAML，颜色码开头不再整条丢弃，YAML 序列项原格式写回）；2）资源包模式下手册条目并入同一个 zip、原 JAR 不动；服务器插件两种模式都就地写回并留 .disabled 备份；3）修复 disable 备份模式下长尾写回失败、已含官方中文的手册被显示成“已全译”、长尾写回未透传备份模式；4）锁盘颗粒阈值注释同步为实际默认值（12° / 0.78~1.26 / 24 / 4）并补阈值回归测试；5）json 注释/尾随逗号宽容解析、已含官方中文的键不再计入待译。",
-  "sha256": "665639abef08ad3e2bcf77e3e0a877eaabd14a48f5045227941f53776ef11d9e",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.22/MCWorkshop_Setup_v1.10.22.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.22/MCWorkshop_Setup_v1.10.22.exe"
+  "notes": "v1.10.23：1）修复单文件页「纯手册 jar」（无 assets/*/lang/）在「导出资源包」模式下不产出任何文件的问题——现在真的会写出只含 Patchouli 手册 zh_cn 条目的资源包，导不出时明确报错；2）资源包模式下插件文案仍须就地改写原 JAR，日志会如实提示并说明 .disabled 备份；3）长尾翻译完成后待译条数改为重扫得出，不再直接抹零；4）发布流程新增安装包 SHA256 交叉校验，避免声明值与线上安装包不一致导致自动更新删包失败。",
+  "sha256": "",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.23/MCWorkshop_Setup_v1.10.23.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.23/MCWorkshop_Setup_v1.10.23.exe"
 }

@@ -81,6 +81,16 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.23',
+    date: '2026-12-22',
+    notes:
+        '修复单文件页「纯手册 jar」（没有 assets/*/lang/ 的那种）在勾选「导出资源包」时'
+        '不产出任何文件的问题——以前界面显示完成、磁盘上却没有变化，现在会真的写出一个'
+        '只含 Patchouli 手册 zh_cn 条目的资源包 zip，导不出时明确报错而不是假装成功。'
+        '同时：资源包模式下服务器插件文案仍必须就地改写原 JAR，这条现在会在日志里如实提示；'
+        '翻译完成后待译条数改为重新扫描得出，不再直接抹零。',
+  ),
+  ChangeEntry(
     version: '1.10.22',
     date: '2026-12-22',
     notes:

@@ -309,14 +309,43 @@ class _SingleFileTabState extends State<SingleFileTab> {
         writePatchouliIntoJar: !widget.cfg.useResourcePackOutput,
         backupMode: widget.cfg.jarBackupMode,
       );
+      // 资源包模式：这个 jar 没有语言文件，zip 里就只有手册条目 —— 但仍然要产出，
+      // 否则界面显示「完成」而磁盘上什么都没变（旧实现的静默失败）。
+      String outPath = _jarPath!;
+      if (widget.cfg.useResourcePackOutput && scan.hasPatchouli) {
+        final packPath = await exportLongTailResourcePack(
+          scan,
+          defaultSinglePackPath(widget.cfg.dataDir),
+          packFormat: workshopPackFormatForVersion(
+            widget.cfg.workshopMcVersion,
+          ),
+        );
+        // 有手册却没导出成 zip：宁可报失败，也不要在界面上假装完成。
+        if (packPath == null) {
+          throw Exception(
+            '资源包模式下没有可导出的手册条目（${applied.warnings.join('；')}）',
+          );
+        }
+        outPath = packPath;
+      }
+      // 插件文案不认资源包：只要写了就说明原 jar 被就地改过，必须如实告知。
+      if (applied.pluginTextsWritten > 0) {
+        widget.onWarn(
+          '服务器插件文案无法走资源包，已就地写回 ${scan.jarName}'
+          '（${applied.pluginTextsWritten} 条，原版见 .disabled 备份）',
+        );
+      }
       setState(() {
         _progress = 1;
-        _outputPath = _jarPath;
+        _outputPath = outPath;
         _translatedKeys = lt.appliedTexts;
-        // 翻译完成后重新扫描：界面「待译 N 条」随即归零，不再停在旧数字。
-        _longTailPending = 0;
+        // 重扫而不是硬写 0：部分条目被占位符校验拒绝时，待译数要如实反映。
+        final rescanned = scanJarLongTail(_jarPath!);
+        _longTail = rescanned;
+        _longTailPending = rescanned.patchouliPending + rescanned.pluginPending;
         _status = '完成！手册类 ${lt.appliedTexts} 条'
-            '${applied.pluginTextsWritten > 0 ? '（其中插件文案 ${applied.pluginTextsWritten} 条）' : ''}';
+            '${applied.pluginTextsWritten > 0 ? '（其中插件文案 ${applied.pluginTextsWritten} 条）' : ''}'
+            '${widget.cfg.useResourcePackOutput ? '，输出：$outPath' : ''}';
       });
       widget.onLog('手册类汉化完成：$jarName · ${scan.label}');
       widget.onLog('已处理 ${lt.appliedTexts} 条'
@@ -467,6 +496,12 @@ class _SingleFileTabState extends State<SingleFileTab> {
           );
           extraEntries = applied.patchouliEntries;
           longTailWarnings.addAll(applied.warnings);
+          if (applied.pluginTextsWritten > 0) {
+            longTailWarnings.add(
+              '服务器插件文案无法走资源包，已就地写回 ${_longTail!.jarName}'
+              '（${applied.pluginTextsWritten} 条，原版见 .disabled 备份）',
+            );
+          }
         }
         final outcome = await exportTranslationResourcePack(
           [

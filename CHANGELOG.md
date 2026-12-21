@@ -4,6 +4,22 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.10.23（2026-12-22）
+
+**主题：修掉「纯手册 jar + 导出资源包」的静默失败，补齐发布链的哈希校验。**
+
+### 修复
+
+- 单文件页 `_runLongTailOnly`：没有 `assets/*/lang/` 的纯手册 jar 在「导出资源包」模式下，`applyJarLongTail` 算出的 `patchouliEntries` 被丢弃，既不并包也不写回，界面却显示「完成！手册类 N 条」，磁盘上没有任何变化。现在真正写出一个只含手册 `zh_cn` 条目的资源包 zip（`exportLongTailResourcePack`），导不出时明确报错。
+- 资源包模式下服务器插件文案仍必须就地改写原 JAR（插件不认资源包）。这条以前没有任何提示，现在单文件页与批量页都会在警告里如实说明，并指出 `.disabled` 备份。
+- 长尾翻译完成后 `_longTailPending` 改为重扫得出，不再硬写 0 —— 被占位符校验拒绝的条目会如实留在待译数里。
+- `docs/version.template.json` 与门面站的安装包 SHA256 此前写的是本地打包值（`38bfcb4f…`），而更新器实际下载的 GitHub 资产是 `665639ab…`，`auto_updater` 判 mismatch 会删包并报「安装包校验失败」，1.10.21 用户点更新必然失败。现改为以发布资产为唯一真源。
+- `release.yml` 新增「安装包哈希 ↔ 声明值」交叉校验步骤：不符时在 Action Summary 里直接给出可粘贴的 `version.json`。
+
+### 测试
+
+- 新增 `test/long_tail_jar_test.dart` 2 项：纯长尾 jar 的资源包必须真的落盘并含 `pack.mcmeta` + 手册 `zh_cn`；无手册条目时返回 null 且不产生空 zip。
+
 ## v1.10.22（2026-12-22）
 
 **主题：单文件 / 批量入口补齐 jar 内长尾格式（Patchouli 手册 + 服务器插件文案）。**

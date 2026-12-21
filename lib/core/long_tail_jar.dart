@@ -36,7 +36,8 @@ import 'server_plugin_l10n.dart'
         ServerPluginApplyResult,
         applyServerPluginTextsToJar,
         scanServerPluginJar;
-import 'workshop_localizer.dart' show WorkshopTranslateBackend;
+import 'workshop_localizer.dart'
+    show WorkshopTranslateBackend, exportWorkshopResourcePack;
 
 /// 一个 jar 里能就地处理的长尾资产。
 class JarLongTailScan {
@@ -237,4 +238,28 @@ bool jarPathLooksLikeLongTailOnly(String jarPath) {
   } catch (_) {
     return false;
   }
+}
+
+/// 纯长尾 jar 的资源包产物：zip 里只有 Patchouli 手册的 zh_cn 条目。
+///
+/// 这类 jar 没有 `assets/*/lang/`，资源包里除了手册什么都没有 —— 但**必须真的产出**
+/// 一个 zip。旧实现把 [JarLongTailApplyResult.patchouliEntries] 算出来就丢了，
+/// 界面显示「完成」而磁盘上没有任何变化。
+///
+/// 返回 null 表示这个 jar 没有手册条目可导出（纯插件 jar，或手册全带官方中文）；
+/// 插件文案由 [applyJarLongTail] 就地写回，资源包无法承载。
+Future<String?> exportLongTailResourcePack(
+  JarLongTailScan scan,
+  String outPath, {
+  required int packFormat,
+}) async {
+  final applied = applyJarLongTail(scan, writePatchouliIntoJar: false);
+  if (applied.patchouliEntries.isEmpty) return null;
+  final result = await exportWorkshopResourcePack(
+    const [],
+    outPath,
+    packFormat: packFormat,
+    extraEntries: applied.patchouliEntries,
+  );
+  return result.path;
 }
