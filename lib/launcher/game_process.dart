@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import '../core/workshop_apply.dart' show ensureLocalizePackEnabled;
 import 'launch_plan.dart';
 
 /// 判定一行日志是否说明游戏已经真正跑起来（可进「运行中」阶段）。
@@ -195,6 +196,18 @@ class GameRunner {
 
     _setPhase(GamePhase.starting);
     onPhase?.call(_phase);
+
+    // 启动前兜底：把本工具的汉化资源包补回 options.txt 的启用列表。
+    // 放在这里而不是「应用」时：游戏运行中写会被退出时覆写，只有启动前写入
+    // 才会被本次读取。失败只记日志，不阻断启动。
+    final ensure = ensureLocalizePackEnabled(plan.workingDir);
+    if (ensure.changed) {
+      _emit('[启动器] 已自动启用汉化资源包：${ensure.packName}');
+    }
+    for (final w in ensure.warnings) {
+      _emit('[启动器] 汉化资源包：$w');
+    }
+
     _emit('[启动器] Java: ${plan.javaPath}');
     _emit('[启动器] 主类: ${plan.mainClass}');
     _emit('[启动器] 游戏目录: ${plan.workingDir}');

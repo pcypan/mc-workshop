@@ -325,6 +325,64 @@ bool isWorkshopPackApplied(String instanceDir, String packFileName) {
   }
 }
 
+/// 本工具产出的汉化包文件名前缀。改名过一次，两个都认；
+/// 第三方汉化包（如「Xaero世界地图汉化」）不在其中，不会被自动启用。
+const List<String> kOwnPackPrefixes = ['MC模组工坊_', 'MC汉化启动器_'];
+
+/// 在 `<instance>/resourcepacks/` 里找本工具最近生成的那个汉化包。
+///
+/// 跳过 `xxx.before_时间戳.zip` 这类被替换下来的旧包；目录形式的包不参与
+/// （本工具只产出 zip）。找不到返回 null。
+String? findOwnLocalizePack(String instanceDir) {
+  try {
+    final dir = Directory('$instanceDir${Platform.pathSeparator}resourcepacks');
+    if (!dir.existsSync()) return null;
+    File? best;
+    DateTime? bestAt;
+    for (final e in dir.listSync(followLinks: false)) {
+      if (e is! File) continue;
+      final name = e.uri.pathSegments.last;
+      final lower = name.toLowerCase();
+      if (!lower.endsWith('.zip') || lower.contains('.before_')) continue;
+      if (!kOwnPackPrefixes.any(name.startsWith)) continue;
+      final at = e.lastModifiedSync();
+      if (bestAt == null || at.isAfter(bestAt)) {
+        best = e;
+        bestAt = at;
+      }
+    }
+    return best?.uri.pathSegments.last;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 启动前兜底：把实例里本工具的汉化包补进 options.txt 启用列表。
+///
+/// 为什么必须有这一步（实测踩到过）：
+/// 1. 汉化只导出 zip、没点「应用」时，包躺在 `resourcepacks/` 里但从未启用，
+///    玩家看到的中文全是整合包自带/模组自带，误以为信息类模组翻不动；
+/// 2. 游戏**运行中**写 options.txt，退出时会被内存里的设置整体覆写，
+///    刚启用的一行静默丢失；
+/// 3. 玩家可能在游戏「资源包」界面手动点掉了它。
+///
+/// 启动瞬间是唯一可靠的时机：此时游戏还没读 options.txt，写完立刻被读取。
+/// 永不抛异常——启动流程不能因为兜底失败而中断。
+({bool changed, String? packName, List<String> warnings})
+ensureLocalizePackEnabled(String instanceDir) {
+  final warnings = <String>[];
+  try {
+    final name = findOwnLocalizePack(instanceDir);
+    if (name == null) return (changed: false, packName: null, warnings: warnings);
+    final opt = _updateOptionsFile(instanceDir, 'file/$name', remove: false);
+    warnings.addAll(opt.warnings);
+    return (changed: opt.changed, packName: name, warnings: warnings);
+  } catch (e) {
+    warnings.add('自动启用汉化资源包失败：$e');
+    return (changed: false, packName: null, warnings: warnings);
+  }
+}
+
 /// 剔除 options.txt 里指向「实例内不存在文件」的资源包条目。
 ///
 /// 场景：整合包作者在 `overrides/options.txt` 里写了 `resourcePacks` 列表，
