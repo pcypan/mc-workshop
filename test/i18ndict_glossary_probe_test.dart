@@ -9,7 +9,7 @@ void main() {
     // 抽查 i18n-dict 新增词条（机械动力 Create 官方直译词）
     expect(eff['Action Key'], '将动物拴上车');
     expect(eff['Chariot'], '战车');
-    expect(kBuiltinEffectiveGlossaryCount, 429890);
+    expect(kBuiltinEffectiveGlossaryCount, 460035);
   });
 
   test('i18n-dict 只补 CFPA/1.7.10 缺失 key，不覆盖已有', () {

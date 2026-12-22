@@ -85,6 +85,9 @@ flutter:
     - assets/mc1710_builtin_glossary.json
     # i18n-dict 社区标准词库（265,991 条，CC BY-NC-SA 4.0，来源 VM汉化组）。
     - assets/i18ndict_builtin_glossary.json
+    # 增量补丁层（30,145 条，只含前四层没有的 key，新生态模组专用；
+    # 三源见 lib/core/delta_builtin_glossary.dart，脚本 scripts/gen_glossary_delta.py）。
+    - assets/delta_builtin_glossary.json
     # 真实皮肤部件池（588 张 NameMC 挖出的眼睛/衣领/下摆，重着色模板）。
     - assets/skin_part_pool.json
     - assets/builtin_skins/

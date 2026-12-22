@@ -2189,6 +2189,7 @@ class _SettingsTabState extends State<SettingsTab> {
                   'CFPA ${glossaryCounts.cfpaBuiltin} · '
                   '1.7.10 ${glossaryCounts.mc1710Builtin} · '
                   'i18n ${glossaryCounts.i18ndictBuiltin} · '
+                  '增量 ${glossaryCounts.deltaBuiltin} · '
                   '合并去重 ${glossaryCounts.mergedBuiltin} · '
                   '我的 ${glossaryCounts.user} · '
                   '生效 ${glossaryCounts.effective} 条',

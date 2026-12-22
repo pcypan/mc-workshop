@@ -8,7 +8,7 @@ void main() {
     final eff = getEffectiveGlossary(const {});
     expect(eff['item.thaumicKnife.name'], '神秘匕首');
     expect(eff['itemGroup.JordTab'], '奥法献祭学');
-    expect(kBuiltinEffectiveGlossaryCount, 429890);
+    expect(kBuiltinEffectiveGlossaryCount, 460035);
   });
 
   test('mc1710 只补 CFPA 缺失 key，不覆盖 CFPA', () {

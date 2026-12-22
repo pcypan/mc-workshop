@@ -49,14 +49,19 @@
 | CFPA 社区标准译名 | 99,664 条 | `assets/cfpa_builtin_glossary.json`（3.74 MB） | CC BY-NC-SA 4.0 |
 | i18n-dict 增强词库 | 265,291 条 | `assets/i18ndict_builtin_glossary.json`（11.69 MB） | CC BY-NC-SA 4.0 |
 | MC 1.7.10 老整合包补全 | 64,189 条 | `assets/mc1710_builtin_glossary.json`（4.31 MB） | CC BY-NC-SA 4.0 |
+| 增量补丁（新生态 1.21+） | 30,145 条 | `assets/delta_builtin_glossary.json`（1.90 MB） | CC BY-NC-SA 4.0 + jar 自举（灰色，见 THIRD_PARTY_DATA） |
 | 资源名称对照 | 32,609 行 | `core/resource_names_builtin.dart`（内嵌，2.8 MB） | 见文件头合规说明 |
 | Mod 中文译名 | 11,601 条 | `core/wiki_entries_builtin.dart`（内嵌，560 KB） | 见文件头合规说明 |
 | 在线词典 | 实时查询 | `dict.vmct.top`（`core/online_dict.dart`） | CC BY-NC-SA 4.0 |
 
-合并优先级（后者覆盖前者）：**基础内置 → CFPA → MC1.7.10 → i18n-dict → 用户词库**。
+合并优先级（后者覆盖前者）：**基础内置 → CFPA → MC1.7.10 → i18n-dict → 增量补丁 → 用户词库**。
 用户可在词库页「忽略」某条内置词；所有内置表只读，不写入用户 `glossary.json`。
 
-合规硬约束：CFPA / i18n-dict / 1.7.10 / MC百科 数据均为 **CC BY-NC-SA 4.0**，软件必须保持免费非商业、同协议共享并署名；转商业用途前必须移除对应 `assets/*.json` 并另行取得授权。
+内置各层合并去重后 **460,035 条**（`kBuiltinEffectiveGlossaryCount`，有测试断言兜底）。
+增量补丁只收前四层没有的 key，刷新用 `scripts/gen_glossary_delta.py`（源：i18n-dict 最新快照
++ CFPA 1.21 语言包 × jar 的 en_us + jar 自举），带 `%d/%s/%%` 的整对丢弃。
+
+合规硬约束：CFPA / i18n-dict / 1.7.10 / 增量补丁 / MC百科 数据均为 **CC BY-NC-SA 4.0**，软件必须保持免费非商业、同协议共享并署名；转商业用途前必须移除对应 `assets/*.json` 并另行取得授权（增量补丁的 jar 自举部分无明确授权，商业前必须剔除）。
 
 ## 四、翻译引擎与省钱机制
 
@@ -82,7 +87,7 @@
 3. **YAML 行级改写，不重新序列化**：服务端配置里的注释和手写缩进是运维现场笔记，序列化会连键序一起抹掉。
 4. **注释、lang key、路径、URL 一律不翻**：脚本汉化只认高置信方法（`Component.literal` / `Text.literal` / `addTooltip` 等），歧义方法（`name` / `text` / `translate`）额外要求多词或句末标点。
 5. **不覆盖已汉化产物**：`core/localized_marker.dart` 标记已汉化 jar；同名资源包内容不同时先备 `.before_时间戳.zip`，不静默覆盖。
-6. **内置词库表是脚本生成物，禁止手改**：`resource_names_builtin.dart`、`wiki_entries_builtin.dart`、`cfpa/i18ndict/mc1710` 的 json 都由 `scripts/gen_*.py` 生成；要改数据去改脚本重跑。
+6. **内置词库表是脚本生成物，禁止手改**：`resource_names_builtin.dart`、`wiki_entries_builtin.dart`、`cfpa/i18ndict/mc1710/delta` 的 json 都由 `scripts/gen_*.py` 生成；要改数据去改脚本重跑。
 
 ## 七、模块索引（按载体找文件）
 

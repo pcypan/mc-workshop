@@ -139,6 +139,48 @@ PeakXing 等社区成员。完整贡献者名单见项目
 
 ---
 
+## 增量补丁词库 `assets/delta_builtin_glossary.json`（30,145 条）
+
+内置词库的第五层，专补「四个快照都还没收」的新生态（1.21+）词条。它不是独立数据源，
+而是下列三处来源的**差集**（只保留前四层不存在的 key），生成脚本
+`scripts/gen_glossary_delta.py`，头注释见 `lib/core/delta_builtin_glossary.dart`。
+
+| 来源 | 具体版本 | 协议 | 贡献 |
+|---|---|---|---|
+| A. VM汉化组 i18n-Dict-Extender | 发布 `dict-update-2026-12-18-1605` 的 `Dict-Mini.json`（403,175 条） | CC BY-NC-SA 4.0 | 15,826 条 |
+| B. CFPA 1.21 语言包 × 本地 jar 的 `en_us` 配对 | 发布 `Snapshot-20261210130936` 的 `Minecraft-Mod-Language-Modpack-1-21.zip`（1,170 个 mod 的 `zh_cn`，包内无英文，须按 modid + key 与本机 jar 配对） | CC BY-NC-SA 4.0 | 1,144 条 |
+| C. 整合包 jar 自举（jar 内 `en_us`×`zh_cn` 按 key 配对） | 采样 COBBLEVERSE 1.8.1（137 jar）+ DeceasedCraft_Beta（306 jar） | 译文版权归各模组作者与译者，无统一协议 | 15,296 条（内部 20,680 条已存在于前四层） |
+
+### 合规声明
+
+1. A、B 两源与 CFPA 词库同协议（CC BY-NC-SA 4.0），署名、非商业、相同方式共享同样适用。
+2. **C 源是本次唯一的灰色地带**：配对出来的译文来自各模组随包发布的 `zh_cn.json`，
+   权利归原作者/译者，本软件仅在内部做术语复用、不再分发原始语言文件。
+   **转商业用途前必须移除本层，或改用 `--jar-dir` 为空 + 只跑 A/B 的方式重新生成。**
+3. 所有条目都经过同一套清洗：去格式符、去长句（英文 >80 / 中文 >60 字符）、
+   去无中文、去英中相同；**带格式指示符（`%d` / `%s` / `%%`）的整对丢弃**，
+   避免把「已加载个模组」这种数字被抠掉的译文写进语言文件（本次丢弃 2,171 对）。
+4. 刷新方式（发版前跑一次即可，只需网络下 A/B 两个包）：
+
+   ```
+   python scripts/gen_glossary_delta.py --dict-mini Dict-Mini.json \
+       --cfpa-zip Minecraft-Mod-Language-Modpack-1-21.zip \
+       --jar-dir <整合包 mods 目录> --out assets/delta_builtin_glossary.json
+   ```
+
+   生成后需同步 `lib/core/glossary.dart` 的 `kBuiltinEffectiveGlossaryCount`
+   （有 `test/glossary_case_test.dart` 断言兜底）。
+
+### 实测效果（屏蔽用户词条、不调 API）
+
+- DeceasedCraft_Beta（1.20.1，306 mod，37,572 键）：本地可覆盖 88.4% → **90.0%**。
+- COBBLEVERSE 1.8.1（1.21.1，136 mod，29,916 键）：81.6% → **82.6%**。
+- 结论：本层对老包是纯增益；对 1.21 新生态增益有限，缺口主要来自社区尚未翻译的
+  模组（cobblecuisine / rctmod / pokeblocks / cobbreeding 等，词库命中率 0–16%），
+  那部分只能靠 AI 翻译或用户词库反哺。
+
+---
+
 ## OpenCC 繁简字表
 
 - **项目**：BYVoid/OpenCC（<https://github.com/BYVoid/OpenCC>）
