@@ -81,6 +81,18 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.25',
+    date: '2026-12-23',
+    notes:
+        '整合包汉化链路三处补齐：①汉化包改成文件夹形态（resourcepacks/mcworkshop_zh），'
+        '安装整合包时自动接管包内自带的汉化 zip，重复应用幂等；'
+        '②一键汉化会把启用行写进包内 options.txt，PCL / HMCL / Prism / Modrinth App '
+        '装完即中文，不用再手动去「资源包」里勾；'
+        '③一键汉化顺带汉化模组元数据文案（模组列表描述、内置资源包简介、jar 内 snbt），'
+        '写回前强制备份原版 jar，备份不会被打进整合包。'
+        '启动前仍会兜底检查并启用汉化包。',
+  ),
+  ChangeEntry(
     version: '1.10.24',
     date: '2026-12-22',
     notes:
