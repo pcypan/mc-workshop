@@ -387,6 +387,10 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       packName: 'MC 汉化启动器汉化包 · 整合包内置',
       extraEntries: appliedManuals.resourcePackEntries,
     );
+    // 把启用行写进解包根的 options.txt：重打包会把它一起带走，第三方启动器
+    // 装完即是「已启用」。不写的话包在、列表里没有，玩家只会看到英文。
+    // 作者原有的 options.txt 只改 resourcePacks 一行，其它设置不动。
+    final optEnable = enablePackInOptions(unpackDir, packName);
 
     onStage?.call(ModpackLocalizeStage.done);
     return ModpackLocalizeResult.success(
@@ -398,6 +402,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
         ...exported.warnings,
         ...manualResult.warnings,
         ...appliedManuals.warnings,
+        ...optEnable.warnings,
       ],
       manualBooks: manuals.bookCount,
       manualFtbFiles: appliedManuals.ftbFilesWritten,

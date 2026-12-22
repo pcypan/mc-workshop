@@ -179,8 +179,14 @@ void main() {
       contains('assets/demo/lang/zh_cn.json'),
     );
 
-    // 关键：不写 options.txt，不碰游戏实例。
-    expect(File('${unpack.path}${sep}options.txt').existsSync(), isFalse);
+    // 解包根的 options.txt 被写上启用行（重打包一起带走，第三方装完即中文）。
+    final opt = File('${unpack.path}${sep}options.txt');
+    expect(opt.existsSync(), isTrue);
+    expect(
+      opt.readAsStringSync(),
+      contains('file/MC汉化启动器_整合包汉化包.zip'),
+    );
+    // 仍然只动解包副本：阶段序列上面已断言到 done，没有额外写实例的动作。
   });
 
   test('整合包一键汉化透传逐条进度：onProgress 收到 (done,total) 且最终 done==total',

@@ -168,6 +168,41 @@ void main() {
     );
   });
 
+  test('打包前启用：没有 options.txt 时创建最小文件，vanilla 在首位', () {
+    final root = _instance('packroot');
+
+    final r = enablePackInOptions(root, 'MC汉化启动器_整合包汉化包.zip');
+
+    expect(r.changed, isTrue);
+    final line = _packsLine(root);
+    expect(line, contains('"vanilla"'));
+    expect(line, contains('file/MC汉化启动器_整合包汉化包.zip'));
+    // 我们的包必须在最后 = 最高优先级。
+    expect(
+      line.endsWith('file/MC汉化启动器_整合包汉化包.zip"]'),
+      isTrue,
+      reason: line,
+    );
+  });
+
+  test('打包前启用：作者已有 options.txt 时只加一行，其它设置与包序不动', () {
+    final root = _instance('packroot2');
+    File('$root${sep}options.txt').writeAsStringSync(
+      'fullscreen:false\nlang:zh_cn\n'
+      'resourcePacks:["vanilla","file/作者自带UI.zip"]\n',
+    );
+
+    final r = enablePackInOptions(root, 'file/MC汉化启动器_整合包汉化包.zip');
+
+    expect(r.changed, isTrue);
+    final text = File('$root${sep}options.txt').readAsStringSync();
+    expect(text, contains('fullscreen:false'));
+    expect(text, contains('lang:zh_cn'));
+    final line = _packsLine(root);
+    expect(line, contains('file/作者自带UI.zip'));
+    expect(line, contains('file/MC汉化启动器_整合包汉化包.zip'));
+  });
+
   test('识别优先文件夹形态，启动兜底启用它而不是旧 zip', () {
     final inst = _instance();
     File('$inst${sep}options.txt').writeAsStringSync('resourcePacks:["vanilla"]\n');

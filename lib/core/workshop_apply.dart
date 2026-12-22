@@ -161,6 +161,24 @@ bool _sameBytes(List<int> a, List<int> b) {
   return true;
 }
 
+/// 在 [dir] 的 options.txt 里启用一个资源包（[packNameOrId] 可带可不带 `file/`）。
+///
+/// 用途是「打包前就把启用行写进包里」：整合包重打包会把解包根整个打回去，
+/// 第三方启动器装完就是启用状态；否则包在 `resourcepacks/` 里、启用列表里
+/// 没有它，玩家看到的是英文。
+///
+/// 只改 `resourcePacks` 一行，其它设置（作者写的语言、GUI 缩放等）原样保留；
+/// options.txt 不存在时创建一个只含该行的最小文件，其余键由游戏补默认值。
+({bool changed, List<String> warnings}) enablePackInOptions(
+  String dir,
+  String packNameOrId,
+) {
+  final id = packNameOrId.startsWith('file/')
+      ? packNameOrId
+      : 'file/$packNameOrId';
+  return _updateOptionsFile(dir, id, remove: false);
+}
+
 /// 把 [sourceZip] 应用到游戏实例 [instanceDir]。
 ///
 /// 会创建 `resourcepacks` 目录、复制 zip、并把 `file/<文件名>` 追加进
