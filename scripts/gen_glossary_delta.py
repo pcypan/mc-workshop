@@ -242,12 +242,13 @@ def main() -> None:
                         stats["B_CFPAxJar"]["new"] += 1
         print(f"[info] CFPA zip 可配对的键 = {cfpa}")
 
-    # 归并：同英文取票数最多，平局取最短
+    # 归并：同英文取票数最多；票数与长度都相同时按文本排序定胜负，
+    # 否则结果会随扫描顺序（jar 清单顺序）漂移，无法复现同一版资产。
     delta = {}
     for en, cnt in votes.items():
         if en in existing:
             continue
-        best = sorted(cnt.items(), key=lambda kv: (-kv[1], len(kv[0])))[0][0]
+        best = sorted(cnt.items(), key=lambda kv: (-kv[1], len(kv[0]), kv[0]))[0][0]
         delta[en] = best
 
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
