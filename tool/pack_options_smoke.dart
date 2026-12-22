@@ -28,13 +28,26 @@ void _check(String name, bool ok, [String detail = '']) {
   if (!ok) _fail++;
 }
 
-/// 造一个最小 jar：只含 assets/demo/lang/en_us.json。
+/// 造一个最小 jar：语言文件 + mods.toml 描述（模组列表里显示的那段）。
 void _writeJar(String path, Map<String, String> lang) {
   final a = Archive()
-    ..addFile(ArchiveFile.string('assets/demo/lang/en_us.json', jsonEncode(lang)));
+    ..addFile(ArchiveFile.string('assets/demo/lang/en_us.json', jsonEncode(lang)))
+    ..addFile(ArchiveFile.string(
+      'META-INF/neoforge.mods.toml',
+      'modLoader="javafml"\n[[mods]]\nmodId="demo"\n'
+          'description="Adds stone blocks to the world"\n',
+    ));
   File(path)
     ..parent.createSync(recursive: true)
     ..writeAsBytesSync(ZipEncoder().encode(a));
+}
+
+String _jarEntry(File jar, String name) {
+  final f = ZipDecoder()
+      .decodeBytes(jar.readAsBytesSync())
+      .files
+      .firstWhere((e) => e.name == name);
+  return utf8.decode(f.content as List<int>);
 }
 
 Future<Directory> _makePack(String base, String tag) async {
@@ -57,7 +70,7 @@ Future<void> _oneClick(String root) async {
     unpackDir: root,
     gameVersion: '1.20.4',
     backend: (flat) async => (
-      flat.map((k, v) => MapEntry(k, v == 'Stone' ? _zhVal : v)),
+      flat.map((k, v) => MapEntry(k, v == 'Stone' ? _zhVal : '译_$v')),
       const <String>[],
     ),
   );
@@ -93,6 +106,16 @@ Future<int> main() async {
       stdout.writeln('\n=== kind=$kind ===');
       final root = await _makePack(base.path, 'pack_$kind');
       await _oneClick(root.path);
+
+      // 模组元数据文案：改的是 jar 内的 toml，资源包盖不到这一层。
+      final modJar = File('${root.path}${Platform.pathSeparator}mods'
+          '${Platform.pathSeparator}demo.jar');
+      _check(
+          '[$kind] 模组描述已译（jar 内 mods.toml）',
+          _jarEntry(modJar, 'META-INF/neoforge.mods.toml')
+              .contains('译_Adds stone blocks'));
+      _check('[$kind] 改写前已备份原版 jar',
+          File('${modJar.path}.disabled').existsSync());
 
       // 1) 解包根 options.txt 已被写入，且作者设置仍在。
       final opt = _readOptions(root);
@@ -130,6 +153,8 @@ Future<int> main() async {
       _check('[$kind] 包内含 $expectPack', names.contains(expectPack));
       _check('[$kind] 流水线备份未进包',
           !names.any((n) => n.endsWith('.mcworkshop.bak')));
+      _check('[$kind] 汉化备份 jar 未进包',
+          !names.any((n) => n.endsWith('demo.jar.disabled')));
 
       // 3) 模拟第三方安装：只解 overrides（zip 完整包解全部）。
       final inst = Directory('${base.path}${Platform.pathSeparator}inst_$kind')
@@ -143,6 +168,12 @@ Future<int> main() async {
           File('${inst.path}${Platform.pathSeparator}resourcepacks'
                   '${Platform.pathSeparator}$_packName')
               .existsSync());
+      final instJar = File(
+          '${inst.path}${Platform.pathSeparator}mods${Platform.pathSeparator}demo.jar');
+      _check(
+          '[$kind] 装完模组描述是中文',
+          instJar.existsSync() &&
+              _jarEntry(instJar, 'META-INF/neoforge.mods.toml').contains('译_'));
       _check('[$kind] 汉化文本已进包（lang 译出）', () {
         final z = ZipDecoder().decodeBytes(
             File('${inst.path}${Platform.pathSeparator}resourcepacks'

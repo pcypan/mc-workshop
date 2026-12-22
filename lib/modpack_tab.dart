@@ -1881,8 +1881,11 @@ class _ModpackTabState extends State<ModpackTab> {
             ? '，手册 ${result.manualBooks} 本 / 任务书 $questFiles 份'
                 '$shaderNote$scriptNote'
             : '';
+        final metaNote = result.hardcodedTexts > 0
+            ? '，模组元数据 ${result.hardcodedJars} 个包 / ${result.hardcodedTexts} 处'
+            : '';
         _status = '$fetchNote一键汉化并打包完成：${result.modCount} 个 Mod'
-            '$manualNote，新译 ${result.appliedKeys} 条 · $packedPath';
+            '$manualNote$metaNote，新译 ${result.appliedKeys} 条 · $packedPath';
       });
       widget.onLog(
         '整合包一键汉化流水线完成：${result.modCount} mods，'
@@ -1891,6 +1894,7 @@ class _ModpackTabState extends State<ModpackTab> {
         '（FTB ${result.manualFtbFiles} · BQ ${result.manualBqFiles}）'
         '${result.manualShaders > 0 ? ' / 光影 ${result.manualShaders} 个' : ''}'
         '${result.manualScriptFiles > 0 ? ' / 脚本 ${result.manualScriptFiles} 个' : ''}，'
+        '模组元数据 ${result.hardcodedJars} 个包 / ${result.hardcodedTexts} 处，'
         '新译 ${result.appliedKeys}，产物 $packedPath',
       );
       // 成功只留汉化包：把之前失败时自动留存的完整包清掉（用户手动生成的不动）。

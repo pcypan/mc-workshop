@@ -1608,6 +1608,17 @@ Future<(String?, String)> packModpack(
         skipped++;
         continue;
       }
+      // 汉化流水线改写 jar 时会把原版另存为 `xxx.jar.disabled`。若同目录还有
+      // 同名的 `xxx.jar`，它就是流水线备份而不是「作者刻意禁用」（后者没有
+      // 同名的活 jar），打进包会让体积凭空翻一倍、PCL/HMCL 还会多出一条假的
+      // 禁用项。只跳过这种「有活体孪生」的备份。
+      if (segs.last.toLowerCase().endsWith('.jar.disabled')) {
+        final live = f.path.substring(0, f.path.length - '.disabled'.length);
+        if (File(live).existsSync()) {
+          skipped++;
+          continue;
+        }
+      }
       files.add(f);
     }
     final total = files.length;

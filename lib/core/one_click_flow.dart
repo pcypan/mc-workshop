@@ -10,6 +10,7 @@ import 'dart:io';
 
 import 'app_config.dart';
 import 'backend_factory.dart';
+import 'modpack_hardcoded.dart';
 import 'modpack_manuals.dart';
 import 'openai_translate.dart' show TranslateCache;
 import 'workshop_apply.dart';
@@ -232,6 +233,11 @@ class ModpackLocalizeResult {
   final int manualScriptFiles;
   final int manualTexts;
 
+  /// 模组元数据文案（mods.toml / pack.mcmeta / jar 内 snbt）：
+  /// 被改写的 jar 数与被替换处数。
+  final int hardcodedJars;
+  final int hardcodedTexts;
+
   const ModpackLocalizeResult._({
     required this.ok,
     this.modCount = 0,
@@ -247,6 +253,8 @@ class ModpackLocalizeResult {
     this.manualShaders = 0,
     this.manualScriptFiles = 0,
     this.manualTexts = 0,
+    this.hardcodedJars = 0,
+    this.hardcodedTexts = 0,
   });
 
   factory ModpackLocalizeResult.success({
@@ -261,6 +269,8 @@ class ModpackLocalizeResult {
     int manualShaders = 0,
     int manualScriptFiles = 0,
     int manualTexts = 0,
+    int hardcodedJars = 0,
+    int hardcodedTexts = 0,
   }) =>
       ModpackLocalizeResult._(
         ok: true,
@@ -276,6 +286,8 @@ class ModpackLocalizeResult {
         manualShaders: manualShaders,
         manualScriptFiles: manualScriptFiles,
         manualTexts: manualTexts,
+        hardcodedJars: hardcodedJars,
+        hardcodedTexts: hardcodedTexts,
       );
 
   factory ModpackLocalizeResult.failure(
@@ -309,6 +321,10 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
   /// 扫描到手册类时的提示：一次给出 Patchouli 本数、FTB / BQ 任务书文件数与待译条数。
   /// UI 据此显示「手册类翻译」进度条与数量，让手册翻译不再无提示。
   void Function(ModpackManualSummary summary)? onManualScan,
+
+  /// 模组元数据文案（mods.toml / pack.mcmeta / jar 内 snbt）处理进度：
+  /// (已处理 jar 数, jar 总数, 当前 jar 名)。
+  void Function(int done, int total, String name)? onHardcodedProgress,
 }) async {
   try {
     onStage?.call(ModpackLocalizeStage.scanning);
@@ -375,6 +391,23 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
     onStage?.call(ModpackLocalizeStage.exporting);
     // Patchouli 的 zh_cn 走资源包覆盖（不改 jar）；FTB SNBT 写回解包副本。
     final appliedManuals = await applyModpackManuals(manuals);
+    // 模组元数据类硬编码（模组列表描述、内置资源包简介、jar 内 snbt / 脚本）：
+    // 资源包覆盖不到，只能改 jar 内的文本文件。只动 json/toml/snbt/script，
+    // 不碰 class 常量池；每个 jar 写回前强制备份 *.jar.disabled。
+    final hardcoded = await (() async {
+      try {
+        return await applyModpackHardcodedTexts(
+          modsDir: '$unpackDir${Platform.pathSeparator}mods',
+          backend: translateBackend,
+          glossary: cfg.effectiveGlossary,
+          onJar: (d, t, name) => onHardcodedProgress?.call(d, t, name),
+        );
+      } catch (e) {
+        // 这一步只影响「模组列表 / 内置资源包简介」这类元数据文案，
+        // 失败不该让整个一键汉化报废：记一条告警继续走。
+        return ModpackHardcodedResult(warnings: ['模组元数据文案处理失败：$e']);
+      }
+    })();
     // 内置到解包根的 resourcepacks/（解包时 overrides 已提升到根，
     // 重打包会把整个目录打回去，因此这里放根下即可随包分发）。
     final rpDir = '$unpackDir${Platform.pathSeparator}resourcepacks';
@@ -403,7 +436,10 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
         ...manualResult.warnings,
         ...appliedManuals.warnings,
         ...optEnable.warnings,
+        ...hardcoded.warnings,
       ],
+      hardcodedJars: hardcoded.jars,
+      hardcodedTexts: hardcoded.translated,
       manualBooks: manuals.bookCount,
       manualFtbFiles: appliedManuals.ftbFilesWritten,
       manualBqFiles: appliedManuals.bqFilesWritten,
