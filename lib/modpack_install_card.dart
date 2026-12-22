@@ -14,6 +14,8 @@ import 'package:flutter/material.dart';
 
 import 'core/app_config.dart';
 import 'core/modpack_resources.dart' show CfLinkCache;
+import 'core/workshop_apply.dart'
+    show applyWorkshopPackAsFolder, kOwnPackPrefixes;
 import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/download_registry.dart' show DownloadSession;
 import 'launcher/downloader.dart' show DownloadSource, DownloadTaskProgress;
@@ -556,6 +558,10 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         _clearFetchPending();
         final hadSaves = _pendingSaves != null && !_pendingSaves!.isEmpty;
         _lastInstalledPackRoot = result.targetDir;
+        // 安装收口：包里自带的汉化资源包（本工具产出的 zip）换成文件夹形态
+        // 并启用。收益是幂等 + 不再依赖 options.txt 里的 zip 条目；失败只记
+        // 日志，不回滚安装，玩家仍可在汉化工坊手动应用。
+        final zhNote = _takeOverBundledLocalizePack(result.targetDir);
         // A 版：用户在确认框选了「带上存档」→ 装完自动复制（幂等：来源一致则不重复搬）。
         var autoCopyNote = '';
         if (hadSaves && _savesChoice == 'copy') {
@@ -583,6 +589,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
           _modpackMsg =
               '已安装 ${result.name}：${result.fileCount} 个文件（$srcLabel）'
               '${_lastMissing.isEmpty ? '' : '，缺 ${_lastMissing.length} 个'}'
+              '$zhNote'
               '$autoCopyNote'
               '${hadSaves && _savesChoice != 'copy' ? '\n存档在 ${_pendingSaves!.gameRoot}${Platform.pathSeparator}saves，本程序启动看不到，需要的话点下方按钮搬入' : ''}';
         });
@@ -613,6 +620,50 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
       _modpackSession = null;
       widget.onBusyChanged?.call(false);
       if (mounted) setState(() => _modpackBusy = false);
+    }
+  }
+
+  /// 安装收口：把包里自带的汉化资源包从 zip 形态换成文件夹形态并启用。
+  ///
+  /// 只认本工具产出的包（[kOwnPackPrefixes] 前缀），第三方汉化包一律不动；
+  /// 只解压 + 改 options.txt，从不碰 `mods/*.jar`，所以不会触发启动器的
+  /// 哈希校验（校验清单里没有 `resourcepacks/`）。
+  ///
+  /// 返回给状态行的一句话；没找到包或失败时返回空串/提示，都不影响安装。
+  String _takeOverBundledLocalizePack(String packRoot) {
+    try {
+      final sep = Platform.pathSeparator;
+      final rp = Directory('$packRoot${sep}resourcepacks');
+      if (!rp.existsSync()) return '';
+      File? newest;
+      DateTime? newestAt;
+      for (final e in rp.listSync(followLinks: false)) {
+        if (e is! File) continue;
+        final name = e.uri.pathSegments.last;
+        final lower = name.toLowerCase();
+        if (!lower.endsWith('.zip') || lower.contains('.before_')) continue;
+        if (!kOwnPackPrefixes.any(name.startsWith)) continue;
+        final at = e.lastModifiedSync();
+        if (newestAt == null || at.isAfter(newestAt)) {
+          newest = e;
+          newestAt = at;
+        }
+      }
+      if (newest == null) return '';
+      final r = applyWorkshopPackAsFolder(
+        sourceZip: newest.path,
+        instanceDir: packRoot,
+      );
+      widget.onLog(
+        '安装收口：汉化资源包已解压为文件夹并启用（${r.packId}）',
+      );
+      for (final w in r.warnings) {
+        widget.onWarn(w);
+      }
+      return '\n汉化资源包已解压为文件夹并启用（${r.packId}）';
+    } catch (e) {
+      widget.onWarn('安装后接管汉化资源包失败（不影响游戏，可在汉化工坊手动应用）：$e');
+      return '';
     }
   }
 

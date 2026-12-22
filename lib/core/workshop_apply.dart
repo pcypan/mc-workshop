@@ -1,10 +1,13 @@
 /// 汉化资源包「最后一公里」：把导出的 zip 装进游戏实例并自动启用。
 ///
-/// 纯 Dart（仅 dart:io / dart:convert），便于单测。
+/// 只依赖 dart:io / dart:convert 与 archive（解压 zip），便于单测。
 ///
 /// 约定：
 /// - 资源包放进 `<instance>/resourcepacks/<文件名>.zip`
 /// - MC 的资源包 ID 为 `file/<文件名>.zip`（含扩展名，见 MC百科 Resource Pack Overrides）
+/// - 文件夹形态的资源包放进 `<instance>/resourcepacks/<目录名>/`，
+///   资源包 ID 为 `file/<目录名>`（无扩展名），由
+///   [applyWorkshopPackAsFolder] 产出
 /// - 启用列表写在 `<instance>/options.txt` 的 `resourcePacks:[...]` 行
 /// - 修改 options.txt 前先留 `.mcworkshop.bak`，出问题可手动恢复
 /// - 同名 zip 内容不同时先备份成 `.before_时间戳.zip`，不静默覆盖
@@ -12,6 +15,8 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:archive/archive.dart';
 
 class WorkshopApplyResult {
   /// 实际放进实例 resourcepacks 的 zip 路径。
@@ -217,6 +222,148 @@ WorkshopApplyResult applyWorkshopPack({
   );
 }
 
+/// 文件夹形态汉化包在 `resourcepacks/` 下的固定目录名。
+///
+/// 用 ASCII 而不是中文：部分启动器/旧版本对非 ASCII 目录名处理不一致，
+/// 中文只放在包内 `pack.mcmeta` 的 description 里。
+const String kLocalizePackFolder = 'mcworkshop_zh';
+
+/// zip 条目名是否可疑（绝对路径 / 盘符 / `..` 穿越）。
+bool _unsafeEntryName(String name) {
+  if (name.isEmpty) return true;
+  if (name.startsWith('/')) return true;
+  if (RegExp(r'^[A-Za-z]:').hasMatch(name)) return true;
+  for (final seg in name.split('/')) {
+    if (seg == '..') return true;
+  }
+  return false;
+}
+
+/// 把 zip 解到 [destDir]（覆盖写）。返回写入文件数与告警。
+({int files, List<String> warnings}) _extractZipToDirectory(
+  String zipPath,
+  String destDir,
+) {
+  final warnings = <String>[];
+  final bytes = File(zipPath).readAsBytesSync();
+  final archive = ZipDecoder().decodeBytes(bytes, verify: false);
+  var files = 0;
+  for (final entry in archive) {
+    if (!entry.isFile) continue;
+    final name = entry.name.replaceAll('\\', '/');
+    if (_unsafeEntryName(name)) {
+      warnings.add('已跳过可疑 zip 路径：${entry.name}');
+      continue;
+    }
+    final out = File(
+      '$destDir${Platform.pathSeparator}'
+      '${name.replaceAll('/', Platform.pathSeparator)}',
+    );
+    out.parent.createSync(recursive: true);
+    out.writeAsBytesSync(entry.content);
+    files++;
+  }
+  return (files: files, warnings: warnings);
+}
+
+/// 把 [sourceZip] 解压成文件夹形态装进实例：`resourcepacks/<folderName>/`。
+///
+/// 与 [applyWorkshopPack] 的区别是「不复制 zip、摊开成目录」，换来三件事：
+/// 1. 幂等——再次应用即整目录重建，不会像 zip 那样越积越多份（旧包的
+///    已删键也不会残留在实例里继续生效）；
+/// 2. 增量——后续导出侧可以只覆盖变化的条目；
+/// 3. 状态唯一——资源包 ID 固定为 `file/<folderName>`，不用靠 mtime
+///    猜「哪个 zip 是最新的」。
+///
+/// 装完会顺手清掉实例里本工具产出的旧 zip（[kOwnPackPrefixes]），并把它
+/// 从 options.txt 启用列表里摘掉：两份包叠着启用时覆盖顺序不确定，表现为
+/// 「部分模组忽中忽英」。第三方汉化包不在清理范围内。
+WorkshopApplyResult applyWorkshopPackAsFolder({
+  required String sourceZip,
+  required String instanceDir,
+  String folderName = kLocalizePackFolder,
+  bool removeOwnZips = true,
+}) {
+  final src = File(sourceZip);
+  if (!src.existsSync()) {
+    throw ArgumentError('资源包文件不存在：$sourceZip');
+  }
+  final zipName = src.uri.pathSegments.last;
+  if (!zipName.toLowerCase().endsWith('.zip')) {
+    throw ArgumentError('资源包必须是 .zip 文件：$zipName');
+  }
+  if (folderName.trim().isEmpty ||
+      folderName.contains('..') ||
+      folderName.contains('/') ||
+      folderName.contains(r'\')) {
+    throw ArgumentError('文件夹名不合法：$folderName');
+  }
+  final inst = Directory(instanceDir);
+  var instExists = false;
+  try {
+    instExists = inst.existsSync();
+  } catch (_) {}
+  if (!instExists) {
+    throw ArgumentError('游戏实例目录不存在或不可访问：$instanceDir');
+  }
+
+  final rp = Directory('$instanceDir${Platform.pathSeparator}resourcepacks');
+  if (!rp.existsSync()) rp.createSync(recursive: true);
+  final target = Directory(
+    '${rp.path}${Platform.pathSeparator}$folderName',
+  );
+  // 幂等：整目录重建。只覆盖不清理的话，上一版包里已被删掉的键会留在
+  // 磁盘上继续生效，汉化看似「改了没反应」。
+  if (target.existsSync()) {
+    try {
+      target.deleteSync(recursive: true);
+    } catch (e) {
+      throw StateError('清理旧汉化资源包失败（游戏可能正在运行）：$e');
+    }
+  }
+  target.createSync(recursive: true);
+
+  final warnings = <String>[];
+  final extracted = _extractZipToDirectory(src.path, target.path);
+  warnings.addAll(extracted.warnings);
+  if (extracted.files == 0) {
+    try {
+      target.deleteSync(recursive: true);
+    } catch (_) {}
+    throw StateError('资源包解压后没有任何文件：$sourceZip');
+  }
+
+  if (removeOwnZips) {
+    for (final e in rp.listSync(followLinks: false)) {
+      if (e is! File) continue;
+      final oldName = e.uri.pathSegments.last;
+      final lower = oldName.toLowerCase();
+      if (!lower.endsWith('.zip') || lower.contains('.before_')) continue;
+      if (!kOwnPackPrefixes.any(oldName.startsWith)) continue;
+      final opt = _updateOptionsFile(instanceDir, 'file/$oldName', remove: true);
+      warnings.addAll(opt.warnings);
+      try {
+        e.deleteSync();
+        warnings.add('已移除旧的 zip 形态汉化包（改用文件夹形态）：$oldName');
+      } catch (err) {
+        warnings.add('旧 zip 形态汉化包删不掉（游戏可能正在运行）：$oldName · $err');
+      }
+    }
+  }
+
+  final packId = 'file/$folderName';
+  final opt = _updateOptionsFile(instanceDir, packId, remove: false);
+  warnings.addAll(opt.warnings);
+
+  return WorkshopApplyResult(
+    packPath: target.path,
+    packId: packId,
+    copied: true,
+    optionsUpdated: opt.changed,
+    warnings: warnings,
+  );
+}
+
 /// 从游戏实例移除汉化包：从 options.txt 取消启用，并把 zip 移到
 /// `resourcepacks/.mcworkshop_disabled/` 保留（不直接删除）。
 WorkshopApplyResult removeWorkshopPack({
@@ -357,6 +504,30 @@ String? findOwnLocalizePack(String instanceDir) {
   }
 }
 
+/// 找出实例里本工具汉化包的资源包 ID（`file/<名>`），两种形态都认：
+///
+/// 1. 文件夹形态（[applyWorkshopPackAsFolder] 产物）：目录 +
+///    `pack.mcmeta` 同时存在才算，避免把玩家自己建的空目录当成包；
+/// 2. zip 形态（[applyWorkshopPack] 产物，旧实例）：取 mtime 最新的那个。
+///
+/// 文件夹优先：它是新口径，同一实例里若两种并存，以它为准。
+String? findOwnLocalizePackId(String instanceDir) {
+  try {
+    final sep = Platform.pathSeparator;
+    final rp = Directory('$instanceDir${sep}resourcepacks');
+    if (!rp.existsSync()) return null;
+    final folder = Directory('${rp.path}$sep$kLocalizePackFolder');
+    if (folder.existsSync() &&
+        File('${folder.path}${sep}pack.mcmeta').existsSync()) {
+      return 'file/$kLocalizePackFolder';
+    }
+    final name = findOwnLocalizePack(instanceDir);
+    return name == null ? null : 'file/$name';
+  } catch (_) {
+    return null;
+  }
+}
+
 /// 启动前兜底：把实例里本工具的汉化包补进 options.txt 启用列表。
 ///
 /// 为什么必须有这一步（实测踩到过）：
@@ -372,10 +543,14 @@ String? findOwnLocalizePack(String instanceDir) {
 ensureLocalizePackEnabled(String instanceDir) {
   final warnings = <String>[];
   try {
-    final name = findOwnLocalizePack(instanceDir);
-    if (name == null) return (changed: false, packName: null, warnings: warnings);
-    final opt = _updateOptionsFile(instanceDir, 'file/$name', remove: false);
+    final packId = findOwnLocalizePackId(instanceDir);
+    if (packId == null) {
+      return (changed: false, packName: null, warnings: warnings);
+    }
+    final opt = _updateOptionsFile(instanceDir, packId, remove: false);
     warnings.addAll(opt.warnings);
+    // 对外仍回「包名」：文件夹形态去掉 file/ 前缀，日志与老口径一致。
+    final name = packId.startsWith('file/') ? packId.substring(5) : packId;
     return (changed: opt.changed, packName: name, warnings: warnings);
   } catch (e) {
     warnings.add('自动启用汉化资源包失败：$e');
