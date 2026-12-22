@@ -160,16 +160,32 @@ PeakXing 等社区成员。完整贡献者名单见项目
 3. 所有条目都经过同一套清洗：去格式符、去长句（英文 >80 / 中文 >60 字符）、
    去无中文、去英中相同；**带格式指示符（`%d` / `%s` / `%%`）的整对丢弃**，
    避免把「已加载个模组」这种数字被抠掉的译文写进语言文件（本次丢弃 2,171 对）。
-4. 刷新方式（发版前跑一次即可，只需网络下 A/B 两个包）：
+4. 刷新方式（发版前跑一次，一条命令做完「查更新 → 下载 → 自举 → 生成 → 差异对比」）：
+
+   ```
+   python scripts/refresh_glossary_delta.py            # 只体检：看官方是否有新版、新产出多少条、和现有资产差在哪
+   python scripts/refresh_glossary_delta.py --apply    # 确认后写回 assets/ 并同步计数常量与测试断言
+   ```
+
+   - A/B 两个源自动查官方 release（i18n-dict 取 `Dict-Mini.json`；CFPA **不能**用 `latest`，
+     那是陈旧的 `autobuild` 滚动版，脚本会列出 release 按发布时间取最新且带
+     `Minecraft-Mod-Language-Modpack-1-21.zip` 的 Snapshot），tag 与 `build/glossary_cache/state.json`
+     一致时直接复用缓存，不重复下载；下载走 `gh-proxy.com` → `ghfast.top` → 直连兜底。
+   - C 源自动扫 `D:\MCWorkshop\.minecraft\versions\*\mods` 与 `D:\mc_cov_test\pack\overrides\mods`，
+     同名 jar 只扫一次；`--jar-dir/--jar-root` 可加目录，`--no-jars` 跳过 C 源。
+   - **C 源会被本工具自己污染**：本工具托管过的实例，其 jar 里的 `zh_cn` 已含本工具写入的译文，
+     默认仍纳入（与历史口径一致），但脚本会逐池标注「本工具托管」；只要社区原包译料时加
+     `--skip-tool-managed`。
+   - `--offline` 完全用缓存；`--apply` 会改 `assets/delta_builtin_glossary.json`、
+     `kBuiltinEffectiveGlossaryCount` 与 `test/` 里的三处硬编码断言，跑完按提示做
+     `flutter analyze` + `flutter test test/delta_glossary_probe_test.dart`。
+   - 底层生成仍是 `scripts/gen_glossary_delta.py`，可单独调用：
 
    ```
    python scripts/gen_glossary_delta.py --dict-mini Dict-Mini.json \
        --cfpa-zip Minecraft-Mod-Language-Modpack-1-21.zip \
        --jar-dir <整合包 mods 目录> --out assets/delta_builtin_glossary.json
    ```
-
-   生成后需同步 `lib/core/glossary.dart` 的 `kBuiltinEffectiveGlossaryCount`
-   （有 `test/glossary_case_test.dart` 断言兜底）。
 
 ### 实测效果（屏蔽用户词条、不调 API）
 

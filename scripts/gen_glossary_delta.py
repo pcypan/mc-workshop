@@ -135,6 +135,10 @@ def main() -> None:
     ap.add_argument("--dict-mini")
     ap.add_argument("--cfpa-zip")
     ap.add_argument("--jar-dir", action="append", default=[])
+    # 显式 jar 清单（每行一个绝对路径），由 refresh_glossary_delta.py 生成，
+    # 用于跨实例去重后只扫唯一 jar，省一半以上 IO。
+    ap.add_argument("--jar-list")
+    ap.add_argument("--jar-file", action="append", default=[])
     ap.add_argument("--out", required=True)
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     args = ap.parse_args()
@@ -184,6 +188,19 @@ def main() -> None:
         jars = [os.path.join(d, n) for n in os.listdir(d) if n.lower().endswith(".jar")]
         print(f"[info] 扫描 jar {len(jars)} 个：{d}")
         for p in jars:
+            en_all, zh_all = scan_jar(p)
+            for modid, table in en_all.items():
+                jar_en.setdefault(modid, {}).update(table)
+            for modid, table in zh_all.items():
+                jar_zh.setdefault(modid, {}).update(table)
+    file_jars = [p for p in args.jar_file if p]
+    if args.jar_list and os.path.isfile(args.jar_list):
+        with open(args.jar_list, encoding="utf-8") as fh:
+            file_jars += [ln.strip() for ln in fh if ln.strip()]
+    file_jars = [p for p in file_jars if os.path.isfile(p)]
+    if file_jars:
+        print(f"[info] 扫描清单 jar {len(file_jars)} 个（已去重）")
+        for p in file_jars:
             en_all, zh_all = scan_jar(p)
             for modid, table in en_all.items():
                 jar_en.setdefault(modid, {}).update(table)

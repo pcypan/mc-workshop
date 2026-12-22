@@ -58,8 +58,10 @@
 用户可在词库页「忽略」某条内置词；所有内置表只读，不写入用户 `glossary.json`。
 
 内置各层合并去重后 **460,035 条**（`kBuiltinEffectiveGlossaryCount`，有测试断言兜底）。
-增量补丁只收前四层没有的 key，刷新用 `scripts/gen_glossary_delta.py`（源：i18n-dict 最新快照
-+ CFPA 1.21 语言包 × jar 的 en_us + jar 自举），带 `%d/%s/%%` 的整对丢弃。
+增量补丁只收前四层没有的 key，刷新用 `python scripts/refresh_glossary_delta.py`（一条命令：
+查 i18n-dict / CFPA 1.21 有无新版 → 复缓存或下载 → 扫本地实例 jar 自举 → 生成 → 与现有资产对比；
+加 `--apply` 才写回并同步常量与断言，`--skip-tool-managed` 排除本工具写过 zh_cn 的实例），
+底层生成器仍是 `scripts/gen_glossary_delta.py`，带 `%d/%s/%%` 的整对丢弃。
 
 合规硬约束：CFPA / i18n-dict / 1.7.10 / 增量补丁 / MC百科 数据均为 **CC BY-NC-SA 4.0**，软件必须保持免费非商业、同协议共享并署名；转商业用途前必须移除对应 `assets/*.json` 并另行取得授权（增量补丁的 jar 自举部分无明确授权，商业前必须剔除）。
 
