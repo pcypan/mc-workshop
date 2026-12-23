@@ -1,9 +1,9 @@
 {
-  "version": "1.10.25",
+  "version": "1.10.26",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.25：整合包汉化三处补齐——汉化包改文件夹形态并在安装整合包时自动接管；一键汉化把启用行写进包内 options.txt，第三方启动器装完即中文；一键汉化顺带汉化模组元数据文案（模组列表描述、内置资源包简介、jar 内 snbt），写回前强制备份原版 jar，备份不进包。",
-  "sha256": "5966a3499e7dd2edb34e34a39add4deb17f80e6bbab9b708c6e9fafa0a84aa58",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.25/MCWorkshop_Setup_v1.10.25.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.25/MCWorkshop_Setup_v1.10.25.exe"
+  "notes": "v1.10.26：修复 1.12.2 等老版本整合包汉化不生效（资源包 ID 按 MC 版本自动选择，旧配置自动纠正）；导出汉化包时并回模组自带中文，不再越汉化越英文；启动参数仅在日志配置存在时注入，修复日志缺失导致的启动误判。",
+  "sha256": "dbd387f6a43008c35b2cb7b25056bdcacb14aff32923c260846102180e629f07",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.26/MCWorkshop_Setup_v1.10.26.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.26/MCWorkshop_Setup_v1.10.26.exe"
 }
