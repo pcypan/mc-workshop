@@ -29,6 +29,11 @@
 .PARAMETER QuarkCli
     quark_cli.py 路径；默认从 $env:QUARK_CLI 或常见位置探测。
 
+.PARAMETER QuarkConfig
+    夸克 MCP 的 config.json 路径（内含 cookie 字段）；默认从 $env:QUARK_CONFIG 或
+    ~/.workbuddy/mcp-servers/quark-nd-mcp/config.json 取。找到时会用它作为
+    夸克上传后端（scripts/quark_upload.py），没有 quark_cli.py 也能传。
+
 .PARAMETER DryRun
     只打印计划，不写文件、不提交、不推送。
 
@@ -45,6 +50,7 @@ param(
   [switch]$SkipTests,
   [switch]$SkipQuark,
   [string]$QuarkCli = '',
+  [string]$QuarkConfig = '',
   [switch]$DryRun
 )
 
@@ -310,12 +316,20 @@ if (-not $SkipQuark) {
   Step '下载产物、校验并上传夸克'
   $cli = $QuarkCli
   if (-not $cli) { $cli = $env:QUARK_CLI }
+  $cfg = $QuarkConfig
+  if (-not $cfg) { $cfg = $env:QUARK_CONFIG }
+  if (-not $cfg) {
+    $cfgGuess = Join-Path $env:USERPROFILE '.workbuddy\mcp-servers\quark-nd-mcp\config.json'
+    if (Test-Path $cfgGuess) { $cfg = $cfgGuess }
+  }
   if (-not $cli) {
     $guess = Get-ChildItem "$env:APPDATA\..\Local\Doubao\User Data\Default\.doubao\agent_mode\workspace\.sessions" -Filter 'quark_cli.py' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($guess) { $cli = $guess.FullName }
   }
-  if (-not $cli -or -not (Test-Path $cli)) {
-    Warn '找不到 quark_cli.py，跳过夸克上传（需要时用 -QuarkCli 指定）'
+  $hasCli = ($cli -and (Test-Path $cli))
+  $hasCfg = ($cfg -and (Test-Path $cfg))
+  if (-not $hasCli -and -not $hasCfg) {
+    Warn '找不到夸克上传后端（quark_cli.py / quark config.json），跳过夸克上传（需要时用 -QuarkCli 或 -QuarkConfig 指定）'
   } else {
     $stage = Join-Path $env:TEMP ('mcw_' + $targetVersion)
     New-Item -ItemType Directory -Force -Path $stage | Out-Null
@@ -330,7 +344,12 @@ if (-not $SkipQuark) {
       $h = (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToLower()
       if ($h -ne $p.ssh) { Die "$($p.name) 下载后哈希不符" }
       Ok "$($p.name) 下载校验通过"
-      & python $cli upload $out '/MC模组汉化器' | Select-Object -First 2 | ForEach-Object { Info $_ }
+      if ($hasCli) {
+        & python $cli upload $out '/MC模组汉化器' | Select-Object -First 2 | ForEach-Object { Info $_ }
+      } else {
+        & python scripts/quark_upload.py --config $cfg --dest '/MC模组汉化器' $out | ForEach-Object { Info $_ }
+      }
+      if ($LASTEXITCODE -ne 0) { Die "$($p.name) 上传夸克失败" }
     }
     Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
     Ok '夸克已更新'

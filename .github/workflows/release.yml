@@ -35,6 +35,20 @@ jobs:
           echo "version=$version" >> $env:GITHUB_OUTPUT
           echo "Version: $version"
 
+      - name: Check quark secret
+        id: quark
+        shell: pwsh
+        env:
+          QUARK_SECRET_PRESENT: ${{ secrets.QUARK_COOKIE != '' }}
+        run: |
+          if ($env:QUARK_SECRET_PRESENT -eq 'true') {
+            echo "enabled=true" >> $env:GITHUB_OUTPUT
+            Write-Output "Quark upload: enabled"
+          } else {
+            echo "enabled=false" >> $env:GITHUB_OUTPUT
+            Write-Output "::warning::未配置 QUARK_COOKIE，跳过夸克网盘上传（本版只有 GitHub Release + version.json）"
+          }
+
       - name: Sync version into build_installer.iss
         shell: pwsh
         run: |
@@ -94,6 +108,15 @@ jobs:
           python scripts/upload_release.py $version "v$version" "MC模组工坊 v$version" --keep-latest `
             "Output/MCWorkshop_Setup_v$version.exe" `
             "Output/portable/MC汉化启动器_便携版_v$version.zip"
+
+      - name: Upload to Quark netdisk
+        if: steps.quark.outputs.enabled == 'true'
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          QUARK_COOKIE: ${{ secrets.QUARK_COOKIE }}
+        run: |
+          python .github/scripts/quark_upload.py "${{ steps.ver.outputs.version }}"
 
       - name: Publish update manifest (docs/version.json)
         shell: pwsh
