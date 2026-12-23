@@ -205,12 +205,11 @@ if (-not $SkipTests) {
 
   Step 'flutter test（全量）'
   if ($DryRun) { Info '(DryRun) 跳过' } else {
-    $log = 'build\test_release_' + (Get-Date -Format 'HHmmss') + '.log'
-    New-Item -ItemType Directory -Force -Path 'build' | Out-Null
-    & $Flutter test > $log 2>&1
-    $tail = Get-Content $log -Tail 1
-    if ($LASTEXITCODE -ne 0) { Die "测试未通过，日志：$log（末行：$tail）" }
-    Ok "测试通过：$tail"
+    # 崩溃文件自动重跑逻辑在 tools/test_gate.ps1（flutter test 没有 --retry）
+    & (Join-Path $PSScriptRoot 'test_gate.ps1') -Flutter $Flutter
+    if ($LASTEXITCODE -ne 0) {
+      Die '测试未通过（日志：build\test_release_*.log / build\test_retry_*.log）'
+    }
   }
 } else {
   Step '跳过质量门（-SkipTests）'

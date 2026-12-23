@@ -119,14 +119,12 @@ LegacyVersionsResult _mergeSubdirs({
       continue;
     }
     try {
-      if (e is Directory) {
-        e.renameSync(destPath);
-      } else if (e is File) {
-        e.renameSync(destPath);
+      if (e is Directory || e is File) {
+        _renameWithRetry(e, destPath);
+        moved++;
       } else {
         continue;
       }
-      moved++;
     } catch (err) {
       failed++;
       if (error.isEmpty) error = '$err';
@@ -144,6 +142,31 @@ LegacyVersionsResult _mergeSubdirs({
     }
   }
   return (moved: moved, skipped: skipped, failed: failed, error: error);
+}
+
+/// 重命名单个条目；Windows 上目标刚好被杀软、搜索索引器或资源管理器
+/// 短暂占用时 `rename` 会抛 [FileSystemException]（errno 5/32/183），
+/// 退避几十毫秒再试通常就能成功。
+///
+/// 迁移本身是「搬不动就留到下次启动再试」的语义，这里加一档短重试只是让
+/// 绝大多数瞬态占用一次搬完，避免玩家的整合包晚一次启动才出现在版本管理里。
+void _renameWithRetry(FileSystemEntity entity, String destPath) {
+  const delaysMs = [20, 60, 120];
+  for (var attempt = 0; ; attempt++) {
+    try {
+      entity.renameSync(destPath);
+      return;
+    } on FileSystemException {
+      // 上一次其实已经搬成功（目标出现、源消失）时按成功处理，避免误判。
+      if (FileSystemEntity.typeSync(destPath) != FileSystemEntityType.notFound &&
+          FileSystemEntity.typeSync(entity.path) ==
+              FileSystemEntityType.notFound) {
+        return;
+      }
+      if (attempt >= delaysMs.length) rethrow;
+      sleep(Duration(milliseconds: delaysMs[attempt]));
+    }
+  }
 }
 
 /// 启动时调用：读 launcher.json → 搬迁旧 versions / installed → 统一游戏根

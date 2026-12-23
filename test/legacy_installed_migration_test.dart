@@ -10,6 +10,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/launcher/legacy_versions_migration.dart';
 
+import 'support/temp_cleanup.dart';
+
 void main() {
   late Directory tmp;
   late String install;
@@ -23,11 +25,11 @@ void main() {
     Directory(install).createSync(recursive: true);
   });
 
-  tearDown(() {
-    try {
-      tmp.deleteSync(recursive: true);
-    } catch (_) {}
-  });
+  tearDown(() => deleteTempDirQuietly(tmp));
+
+  String detail(LegacyVersionsResult r) =>
+      'moved=${r.moved} skipped=${r.skipped} failed=${r.failed} '
+      'error=${r.error}';
 
   /// 造一个自包含整合包根：`<base>/installed/<name>/versions/<id>/<id>.json`
   /// 加上包里自带的 mods。
@@ -52,9 +54,9 @@ void main() {
     makePack(install, '整合包B', id: '1.21.1');
 
     final r = migrateLegacyInstalledDir(installDir: install, newRoot: root);
-    expect(r.moved, 2);
-    expect(r.skipped, 0);
-    expect(r.failed, 0);
+    expect(r.moved, 2, reason: detail(r));
+    expect(r.skipped, 0, reason: detail(r));
+    expect(r.failed, 0, reason: detail(r));
 
     // 包根是整体 rename 的：versions 和 mods 都还在原位（相对包根）。
     expect(
@@ -87,9 +89,9 @@ void main() {
         .writeAsStringSync('current');
 
     final r = migrateLegacyInstalledDir(installDir: install, newRoot: root);
-    expect(r.moved, 0);
-    expect(r.skipped, 1);
-    expect(r.failed, 0);
+    expect(r.moved, 0, reason: detail(r));
+    expect(r.skipped, 1, reason: detail(r));
+    expect(r.failed, 0, reason: detail(r));
 
     expect(
       File('$root${sep}versions$sep同名包${sep}mods$sep同名包.jar')
@@ -119,8 +121,8 @@ void main() {
     makePack(install, '整合包C');
 
     final r = migrateLegacyInstalledDir(installDir: install, newRoot: root);
-    expect(r.moved, 1);
-    expect(r.failed, 0);
+    expect(r.moved, 1, reason: detail(r));
+    expect(r.failed, 0, reason: detail(r));
     expect(
       File('$root${sep}versions$sep整合包C${sep}versions${sep}1.20.1'
               '${sep}1.20.1.json')
@@ -132,8 +134,8 @@ void main() {
   test('1.7.3～1.7.6 的 .minecraft/installed 并进 versions', () {
     makePack(root, '旧包', sub: 'installed');
     final r = migrateRootInstalledDir(root: root);
-    expect(r.moved, 1);
-    expect(r.failed, 0);
+    expect(r.moved, 1, reason: detail(r));
+    expect(r.failed, 0, reason: detail(r));
     expect(
       File(
         '$root${sep}versions$sep旧包${sep}versions${sep}1.20.1'
@@ -178,8 +180,8 @@ void main() {
       installDir: install,
       newRoot: root,
     );
-    expect(r.moved, 1);
-    expect(r.failed, 0);
+    expect(r.moved, 1, reason: detail(r));
+    expect(r.failed, 0, reason: detail(r));
 
     final saved = jsonDecode(
       File('$dataDir${sep}launcher.json').readAsStringSync(),
@@ -243,8 +245,8 @@ void main() {
       installDir: install,
       newRoot: root,
     );
-    expect(r.moved, 1);
-    expect(r.failed, 0);
+    expect(r.moved, 1, reason: detail(r));
+    expect(r.failed, 0, reason: detail(r));
     expect(
       File(
         '$root${sep}versions$sep旧包${sep}versions${sep}1.20.1'

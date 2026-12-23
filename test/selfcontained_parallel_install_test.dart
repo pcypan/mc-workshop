@@ -70,7 +70,10 @@ void main() {
     };
 
     const slow = Duration(milliseconds: 500);
-    // 两个下载任务各自延迟 500ms：串行至少 1000ms，并行应在一档延迟左右完成。
+    // 两个下载任务各自延迟 500ms：串行至少 1000ms；并行时两段延迟区间重叠。
+    // 用区间重叠而不是墙钟阈值断言，避免并发跑全量测试时机器慢被误判为串行。
+    final probe = Stopwatch()..start();
+    int? clientStart, clientEnd, modStart, modEnd;
     setHttpClientFactoryForTesting(() => _MockClient((req) async {
           final url = req.url.toString();
           if (req.method == 'HEAD') {
@@ -105,7 +108,9 @@ void main() {
             return http.Response.bytes(indexBytes, 200);
           }
           if (url.contains('client.jar')) {
+            clientStart = probe.elapsedMilliseconds;
             await Future<void>.delayed(slow);
+            clientEnd = probe.elapsedMilliseconds;
             return http.Response.bytes(clientBytes, 200,
                 headers: {'content-length': '${clientBytes.length}'});
           }
@@ -122,7 +127,9 @@ void main() {
             );
           }
           if (url.contains('m100.jar')) {
+            modStart = probe.elapsedMilliseconds;
             await Future<void>.delayed(slow);
+            modEnd = probe.elapsedMilliseconds;
             return http.Response.bytes(modBytes, 200,
                 headers: {'content-length': '${modBytes.length}'});
           }
@@ -150,17 +157,31 @@ void main() {
 
     final installRoot = Directory('${tmp.path}${Platform.pathSeparator}out')
       ..createSync(recursive: true);
-    final sw = Stopwatch()..start();
     final result = await installSelfContainedModpack(
       pack,
       installRoot.path,
       searchRoots: const [],
     );
-    sw.stop();
 
     expect(result.fileCount, 1);
-    expect(sw.elapsedMilliseconds, lessThan(900),
-        reason: '原版客户端与 Mod 下载应并行（串行至少 1000ms）');
+    final cs = clientStart;
+    final ce = clientEnd;
+    final ms = modStart;
+    final me = modEnd;
+    if (cs == null || ce == null || ms == null || me == null) {
+      throw StateError(
+        '两个 500ms 延迟都应实际发生：client=[$cs,$ce] mod=[$ms,$me]',
+      );
+    }
+    final overlapStart = cs > ms ? cs : ms;
+    final overlapEnd = ce < me ? ce : me;
+    expect(
+      overlapEnd - overlapStart,
+      greaterThan(100),
+      reason: '原版客户端与 Mod 下载应并行：'
+          'client=[$cs,$ce] mod=[$ms,$me] '
+          'overlap=${overlapEnd - overlapStart}ms',
+    );
     final target = result.targetDir;
     expect(File('$target${Platform.pathSeparator}mods${Platform.pathSeparator}m100.jar')
         .existsSync(), isTrue);
