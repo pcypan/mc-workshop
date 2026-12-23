@@ -82,7 +82,8 @@ class _FailureQueueTabState extends State<FailureQueueTab> {
       // 上下文提示词都必须在「重试」时同样生效。
       String Function(String, List<String>)? promptBuilder;
       if (widget.cfg.useContextPrompt) {
-        final glossary = await widget.cfg.effectiveGlossaryAsync();
+        // 重试路径紧跟用户点击，走同步缓存命中（启动已预热）避免异步切换丢失即时手感。
+        final glossary = widget.cfg.effectiveGlossary;
         if (glossary.isNotEmpty) {
           promptBuilder = (base, batchKeys) =>
               buildContextPrompt(base, glossary: glossary, batchKeys: batchKeys);
