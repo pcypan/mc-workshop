@@ -288,11 +288,21 @@ String packIdForInstance(String instanceDir, String name, {String? mcVersion}) {
       : raw;
 }
 
+bool _looksLikeMcVersion(String v) =>
+    RegExp(r'^v?\d+\.\d+').hasMatch(v) ||
+    RegExp(r'^\d{2}w\d{2}[a-z]$').hasMatch(v);
+
 bool _instanceUsesFilePackId(String instanceDir, String? mcVersion) {
   final given = (mcVersion ?? '').trim();
-  if (given.isNotEmpty) return mcVersionUsesFilePackId(given);
+  // 调用方传进来的可能是版本 id（如 `1.20.1-forge-47.4.0`），也可能是测试桩
+  // 或自定义实例名（如 `test`）。不认识的值按「未知」继续往下探测，不能当成老版本。
+  if (given.isNotEmpty && _looksLikeMcVersion(given)) {
+    return mcVersionUsesFilePackId(given);
+  }
   final detected = detectInstanceMcVersion(instanceDir);
-  if (detected.isNotEmpty) return mcVersionUsesFilePackId(detected);
+  if (detected.isNotEmpty && _looksLikeMcVersion(detected)) {
+    return mcVersionUsesFilePackId(detected);
+  }
   // 磁盘上读不到版本（如 `.minecraft` 根）：看 options.txt 现有条目写法反推。
   try {
     final (packs, _) = _readEnabledPacks(instanceDir);
