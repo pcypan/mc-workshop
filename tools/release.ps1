@@ -223,12 +223,15 @@ Step "提交并打 tag $tagName"
 if ($DryRun) {
   Info "(DryRun) git commit -m 'release: $tagName' / git tag -a $tagName / push"
 } else {
-  & git add -A
+  # PowerShell 5.1 + ErrorActionPreference=Stop 会把 git 写 stderr 的
+  # LF/CRLF warning 当成 NativeCommandError 直接终止脚本；合并到 success 流再判退出码。
+  & git add -A 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { Die 'git add -A 失败' }
   $staged = (& git status --porcelain)
   if ($staged) {
     $msg = "release: $tagName"
     if ($Notes) { $msg += "`n`n$Notes" }
-    & git -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m $msg | Select-Object -Last 1
+    & git -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m $msg 2>&1 | Select-Object -Last 1
   } else {
     Info '无改动可提交（发布既有提交）'
   }
@@ -397,7 +400,7 @@ Step '把门面站改动提交回 main'
 if ($DryRun) {
   Info "(DryRun) 将 git commit/push site/index.html"
 } else {
-  & git add site/index.html
+  & git add site/index.html 2>&1 | Out-Null
   $siteDirty = (& git status --porcelain -- site/index.html)
   if ($siteDirty) {
     & git -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m "chore(release): 门面站同步 v$targetVersion" 2>&1 | Select-Object -Last 1
@@ -432,7 +435,7 @@ if ($DryRun) {
     directUrlFallback = $manifest.directUrlFallback
   } | ConvertTo-Json -Depth 5
   [System.IO.File]::WriteAllText((Join-Path $mirrorDir 'version.json'), $mirrorJson + "`n", [Text.UTF8Encoding]::new($false))
-  & git -C $mirrorDir add -A
+  & git -C $mirrorDir add -A 2>&1 | Out-Null
   & git -C $mirrorDir -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m "release: version.json -> $targetVersion (sha256 $($exeSha.Substring(0,8)))" 2>&1 | Select-Object -Last 1
   & git -C $mirrorDir push origin main 2>&1 | Select-Object -Last 1
   if ($LASTEXITCODE -eq 0) { $mirrorOk = $true } else { $mirrorErr = "git push 退出码 $LASTEXITCODE" }
