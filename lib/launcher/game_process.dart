@@ -200,7 +200,11 @@ class GameRunner {
     // 启动前兜底：把本工具的汉化资源包补回 options.txt 的启用列表。
     // 放在这里而不是「应用」时：游戏运行中写会被退出时覆写，只有启动前写入
     // 才会被本次读取。失败只记日志，不阻断启动。
-    final ensure = ensureLocalizePackEnabled(plan.workingDir);
+    final ensure = ensureLocalizePackEnabled(
+      plan.workingDir,
+      // 实例 json 的 inheritsFrom 是纯 MC 版本（Forge/NeoForge）；原版用 id。
+      mcVersion: plan.meta.inheritsFrom ?? plan.meta.id,
+    );
     if (ensure.changed) {
       _emit('[启动器] 已自动启用汉化资源包：${ensure.packName}');
     }

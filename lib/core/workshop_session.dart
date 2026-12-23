@@ -76,6 +76,7 @@ Map<String, dynamic> _prepToJson(LocalizationPrep p) => {
       'baseTranslations': _mapToJson(p.baseTranslations),
       'prefilled': _mapToJson(p.prefilled),
       'remaining': _mapToJson(p.remaining),
+      'extraZh': _mapToJson(p.extraZh),
     };
 
 LocalizationPrep? _prepFromJson(dynamic v) {
@@ -100,6 +101,7 @@ LocalizationPrep? _prepFromJson(dynamic v) {
     baseTranslations: _strMap(v['baseTranslations']),
     prefilled: _strMap(v['prefilled']),
     remaining: _strMap(v['remaining']),
+    extraZh: _strMap(v['extraZh']),
   );
 }
 

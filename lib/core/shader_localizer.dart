@@ -153,6 +153,10 @@ List<int> buildLocalizedShaderZip(
     lang.parsed.flat,
     lang.parsed.meta,
     merged,
+    extra: {
+      for (final e in merged.entries)
+        if (!lang.parsed.flat.containsKey(e.key)) e.key: e.value,
+    },
   );
   out.addFile(ArchiveFile(zhPath, zhBytes.length, zhBytes));
   final encoded = ZipEncoder().encode(out);

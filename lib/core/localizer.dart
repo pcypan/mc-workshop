@@ -167,6 +167,16 @@ LocalizationPrep prepareLocalization(
       baseTranslations[k] = existing;
     }
   });
+  // jar 自带 zh_cn 里有、但 en_us 里没有的官方中文条目（历史/额外键）。
+  // zh_cn 文件是整文件覆盖：导出资源包或写回 jar 时不带上它们，这些原本
+  // 已中文化的条目会掉回 en_us，表现为「装了汉化包反而变英文」。
+  final extraZh = <String, String>{
+    for (final e in existingZh.entries)
+      if (!baseFlat.containsKey(e.key) &&
+          e.value.trim().isNotEmpty &&
+          hasCjk(e.value))
+        e.key: e.value,
+  };
 
   // 4. 术语表预填（精确 + 模糊）
   final (prefilled, remainingRaw, _) = applyGlossaryFuzzy(
@@ -189,6 +199,7 @@ LocalizationPrep prepareLocalization(
     baseTranslations: baseTranslations,
     prefilled: prefilled,
     remaining: remaining,
+    extraZh: extraZh,
   );
 }
 
@@ -201,6 +212,11 @@ class LocalizationPrep {
   final Map<String, String> baseTranslations;
   final Map<String, String> prefilled;
   final Map<String, String> remaining;
+
+  /// jar 自带 zh_cn 里 en_us 没有的额外中文条目，序列化时原样带上，
+  /// 避免整文件覆盖把它们冲掉（详见 [prepareLocalization] 第 3 步）。
+  final Map<String, String> extraZh;
+
   LocalizationPrep({
     required this.jarPath,
     required this.sourceEntry,
@@ -209,6 +225,7 @@ class LocalizationPrep {
     required this.baseTranslations,
     required this.prefilled,
     required this.remaining,
+    this.extraZh = const {},
   });
 
   /// 用最终译文序列化中文文件并重打包（异步，isolate 内执行避免冻结 UI）
@@ -222,7 +239,12 @@ class LocalizationPrep {
     JarBackupMode backupMode = JarBackupMode.copyDisabled,
     bool inPlace = false,
   }) async {
-    final zhBytes = serializeLangZh(baseFlat, meta, mergedTranslations);
+    final zhBytes = serializeLangZh(
+      baseFlat,
+      meta,
+      mergedTranslations,
+      extra: extraZh,
+    );
     final result = await repackJarAsync(
       jarPath,
       sourceEntry,

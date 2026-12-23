@@ -4,10 +4,16 @@
 ///
 /// 约定：
 /// - 资源包放进 `<instance>/resourcepacks/<文件名>.zip`
-/// - MC 的资源包 ID 为 `file/<文件名>.zip`（含扩展名，见 MC百科 Resource Pack Overrides）
+/// - MC 的资源包 ID 写法按版本分界（1.19.3 / 快照 22w42a 资源包系统重写）：
+///   * 1.19.3 及以上：zip 为 `file/<文件名>.zip`，文件夹为 `file/<目录名>`
+///   * 1.19.2 及以下（实测 1.12.2 / 1.18.1）：只认**裸名**，即
+///     `<文件名>.zip` / `<目录名>`；写成 `file/...` 游戏照读 options.txt
+///     但不会加载该包（实机验证：1.12.2 写 `file/mcworkshop_zh` 时资源重载
+///     列表里没有它，任务书界面一直是英文；改成 `mcworkshop_zh` 立刻加载）。
+///   统一由 [packIdForInstance] 按实例版本决定，调用方可传 `mcVersion`，
+///   不传时从实例磁盘反推。
 /// - 文件夹形态的资源包放进 `<instance>/resourcepacks/<目录名>/`，
-///   资源包 ID 为 `file/<目录名>`（无扩展名），由
-///   [applyWorkshopPackAsFolder] 产出
+///   由 [applyWorkshopPackAsFolder] 产出
 /// - 启用列表写在 `<instance>/options.txt` 的 `resourcePacks:[...]` 行
 /// - 修改 options.txt 前先留 `.mcworkshop.bak`，出问题可手动恢复
 /// - 同名 zip 内容不同时先备份成 `.before_时间戳.zip`，不静默覆盖
@@ -126,16 +132,25 @@ const String _packsKeyLower = 'resourcepacks:';
   }
 
   final packs = parsed ?? <String>['vanilla'];
-  final had = packs.contains(packId);
+  // 同一个资源包在 options.txt 里有两种写法：老版本裸名、1.19.3+ 的 `file/名`。
+  // 反过来的一种写法一并清掉：旧版本曾把 `file/mcworkshop_zh` 写进 1.12.2
+  // 的 options.txt（游戏不认），升级后重写启用列表时顺手自愈，不留坏条目。
+  final alt = packId.startsWith('file/') ? packId.substring(5) : 'file/$packId';
+  final hadAlt = packs.contains(alt);
   if (remove) {
-    if (!had) return (changed: false, warnings: warnings);
-    packs.removeWhere((p) => p == packId);
+    if (!packs.contains(packId) && !hadAlt) {
+      return (changed: false, warnings: warnings);
+    }
+    packs.removeWhere((p) => p == packId || p == alt);
   } else {
-    if (had) return (changed: false, warnings: warnings);
+    if (packs.contains(packId) && !hadAlt) {
+      return (changed: false, warnings: warnings);
+    }
     // vanilla 必须在列表里，否则游戏可能丢掉原版资源。
     if (!packs.contains('vanilla')) packs.insert(0, 'vanilla');
+    packs.removeWhere((p) => p == alt);
     // 放在最后 => 资源包优先级最高，能覆盖先加载的包。
-    packs.add(packId);
+    if (!packs.contains(packId)) packs.add(packId);
   }
 
   final newLine = 'resourcePacks:${jsonEncode(packs)}';
@@ -161,6 +176,153 @@ bool _sameBytes(List<int> a, List<int> b) {
   return true;
 }
 
+/// 资源包 ID 的 `file/` 前缀自 MC 1.19.3（首个快照 22w42a）资源包系统重写
+/// 起才被识别；更早的版本只认裸名。分界来自本机多实例实测：
+/// 1.12.2 / 1.18.1 实例的 options.txt 是 `Sonomagy TC6 v1.6.zip` 这类裸名，
+/// 1.20.1 / 1.21.1 实例是 `file/MandalasGUI...zip`、`file/mcworkshop_zh`。
+const String kFilePackPrefixMinVersion = '1.19.3';
+
+/// MC 版本号是否为 1.19.3 及以上（含 22w42a 起的快照），即资源包 ID
+/// 是否要写 `file/` 前缀。无法识别时按老格式返回 false（宁可裸名也别写
+/// 一个老版本不认的 ID）。
+bool mcVersionUsesFilePackId(String version) {
+  final v = version.trim();
+  if (v.isEmpty) return false;
+  // 快照：22w42a 是 1.19.3 的首个快照。
+  final snap = RegExp(r'^(\d{2})w(\d{2})[a-z]$').firstMatch(v);
+  if (snap != null) {
+    final year = int.parse(snap.group(1)!);
+    final week = int.parse(snap.group(2)!);
+    return year > 22 || (year == 22 && week >= 42);
+  }
+  // 正式版 / 带加载器后缀：`1.19.3`、`1.20`、`1.12.2-forge-14.23.5.2860`。
+  final m = RegExp(r'^v?(\d+)\.(\d+)(?:\.(\d+))?').firstMatch(v);
+  if (m != null) {
+    final major = int.parse(m.group(1)!);
+    final minor = int.parse(m.group(2)!);
+    final patch = m.group(3) == null ? 0 : int.parse(m.group(3)!);
+    if (major != 1) return major > 1;
+    if (minor != 19) return minor > 19;
+    return patch >= 3;
+  }
+  return false;
+}
+
+/// 从版本目录里的 `<id>.json` 取 MC 版本：优先 `inheritsFrom`（Forge/NeoForge
+/// 等加载器实例的 json 会把纯 MC 版本写在这），否则 `clientVersion` / `id`。
+String? _mcVersionFromVersionJson(String jsonPath) {
+  try {
+    final f = File(jsonPath);
+    if (!f.existsSync()) return null;
+    final j = jsonDecode(f.readAsStringSync());
+    if (j is! Map) return null;
+    for (final k in ['inheritsFrom', 'clientVersion', 'id']) {
+      final s = j[k];
+      if (s is String && s.trim().isNotEmpty) return s.trim();
+    }
+  } catch (_) {}
+  return null;
+}
+
+/// 从实例目录反推 MC 版本；读不到返回空串。
+///
+/// 认这些来源：
+/// 1. 包根 `.mcworkshop-pack.json` 的 `mcVersion`（本工具装的自包含整合包）；
+/// 2. 版本目录 `<dir>/<目录名>.json`（`versions/<id>/` 布局）；
+/// 3. 包根 `<dir>/versions/<id>/<id>.json`（自包含整合包的版本目录）。
+String detectInstanceMcVersion(String instanceDir) {
+  final sep = Platform.pathSeparator;
+  try {
+    final meta = File('$instanceDir$sep.mcworkshop-pack.json');
+    if (meta.existsSync()) {
+      final j = jsonDecode(meta.readAsStringSync());
+      if (j is Map) {
+        final v = j['mcVersion'];
+        if (v is String && v.trim().isNotEmpty) return v.trim();
+      }
+    }
+  } catch (_) {}
+  try {
+    final dir = Directory(instanceDir);
+    if (!dir.existsSync()) return '';
+    final norm = instanceDir
+        .replaceAll('\\', '/')
+        .replaceAll(RegExp(r'/+$'), '');
+    final base = norm.split('/').last;
+    final direct = _mcVersionFromVersionJson('$instanceDir$sep$base.json');
+    if (direct != null) return direct;
+    final versionsDir = Directory('$instanceDir${sep}versions');
+    if (versionsDir.existsSync()) {
+      String? fallback;
+      for (final e in versionsDir.listSync(followLinks: false)) {
+        if (e is! Directory) continue;
+        final segs = e.uri.pathSegments.where((s) => s.isNotEmpty).toList();
+        if (segs.isEmpty) continue;
+        final id = segs.last;
+        final f = File('${e.path}$sep$id.json');
+        if (!f.existsSync()) continue;
+        try {
+          final j = jsonDecode(f.readAsStringSync());
+          if (j is! Map) continue;
+          final inh = j['inheritsFrom'];
+          if (inh is String && inh.trim().isNotEmpty) return inh.trim();
+          final v = j['clientVersion'] ?? j['id'];
+          if (v is String && v.trim().isNotEmpty) {
+            fallback ??= v.trim();
+          }
+        } catch (_) {}
+      }
+      if (fallback != null) return fallback;
+    }
+  } catch (_) {}
+  return '';
+}
+
+/// 实例在 options.txt 里使用的资源包 ID：老版本（<1.19.3）为裸 [name]，
+/// 新版本为 `file/<name>`。[mcVersion] 为空时从实例磁盘 + options.txt
+/// 现有写法反推。
+String packIdForInstance(String instanceDir, String name, {String? mcVersion}) {
+  final raw = name.startsWith('file/') ? name.substring(5) : name;
+  return _instanceUsesFilePackId(instanceDir, mcVersion)
+      ? 'file/$raw'
+      : raw;
+}
+
+bool _instanceUsesFilePackId(String instanceDir, String? mcVersion) {
+  final given = (mcVersion ?? '').trim();
+  if (given.isNotEmpty) return mcVersionUsesFilePackId(given);
+  final detected = detectInstanceMcVersion(instanceDir);
+  if (detected.isNotEmpty) return mcVersionUsesFilePackId(detected);
+  // 磁盘上读不到版本（如 `.minecraft` 根）：看 options.txt 现有条目写法反推。
+  try {
+    final (packs, _) = _readEnabledPacks(instanceDir);
+    if (packs != null) {
+      var hasFile = false;
+      var hasBare = false;
+      final sep = Platform.pathSeparator;
+      final rp = '$instanceDir${sep}resourcepacks';
+      for (final p in packs) {
+        final lower = p.toLowerCase();
+        if (lower == 'vanilla' || lower == 'mod_resources') continue;
+        if (lower.startsWith('file/')) {
+          hasFile = true;
+          continue;
+        }
+        // 裸 `.zip`，或 resourcepacks 下确实存在同名文件/目录的裸条目。
+        if (lower.endsWith('.zip') ||
+            File('$rp$sep$p').existsSync() ||
+            Directory('$rp$sep$p').existsSync()) {
+          hasBare = true;
+        }
+      }
+      if (hasFile) return true;
+      if (hasBare) return false;
+    }
+  } catch (_) {}
+  // 完全无从判断时按现代格式（保持旧行为）。
+  return true;
+}
+
 /// 在 [dir] 的 options.txt 里启用一个资源包（[packNameOrId] 可带可不带 `file/`）。
 ///
 /// 用途是「打包前就把启用行写进包里」：整合包重打包会把解包根整个打回去，
@@ -169,23 +331,27 @@ bool _sameBytes(List<int> a, List<int> b) {
 ///
 /// 只改 `resourcePacks` 一行，其它设置（作者写的语言、GUI 缩放等）原样保留；
 /// options.txt 不存在时创建一个只含该行的最小文件，其余键由游戏补默认值。
+///
+/// 资源包 ID 按 [dir] 对应版本决定（[mcVersion] 为空时自动推断）：1.19.3 以下
+/// 写裸名，否则写 `file/<名>`。
 ({bool changed, List<String> warnings}) enablePackInOptions(
   String dir,
-  String packNameOrId,
-) {
-  final id = packNameOrId.startsWith('file/')
-      ? packNameOrId
-      : 'file/$packNameOrId';
+  String packNameOrId, {
+  String? mcVersion,
+}) {
+  final id = packIdForInstance(dir, packNameOrId, mcVersion: mcVersion);
   return _updateOptionsFile(dir, id, remove: false);
 }
 
 /// 把 [sourceZip] 应用到游戏实例 [instanceDir]。
 ///
-/// 会创建 `resourcepacks` 目录、复制 zip、并把 `file/<文件名>` 追加进
-/// options.txt 的启用列表。同名 zip 内容不同时先备份旧文件。
+/// 会创建 `resourcepacks` 目录、复制 zip、并把资源包 ID 追加进 options.txt
+/// 的启用列表（1.19.3+ 为 `file/<文件名>`，更早版本为裸 `<文件名>`）。
+/// 同名 zip 内容不同时先备份旧文件。
 WorkshopApplyResult applyWorkshopPack({
   required String sourceZip,
   required String instanceDir,
+  String? mcVersion,
 }) {
   final src = File(sourceZip);
   if (!src.existsSync()) {
@@ -209,7 +375,7 @@ WorkshopApplyResult applyWorkshopPack({
   final rp = Directory('$instanceDir${Platform.pathSeparator}resourcepacks');
   if (!rp.existsSync()) rp.createSync(recursive: true);
   final dest = File('${rp.path}${Platform.pathSeparator}$name');
-  final packId = 'file/$name';
+  final packId = packIdForInstance(instanceDir, name, mcVersion: mcVersion);
   final warnings = <String>[];
   var copied = false;
   String? backupPath;
@@ -290,8 +456,8 @@ bool _unsafeEntryName(String name) {
 /// 1. 幂等——再次应用即整目录重建，不会像 zip 那样越积越多份（旧包的
 ///    已删键也不会残留在实例里继续生效）；
 /// 2. 增量——后续导出侧可以只覆盖变化的条目；
-/// 3. 状态唯一——资源包 ID 固定为 `file/<folderName>`，不用靠 mtime
-///    猜「哪个 zip 是最新的」。
+/// 3. 状态唯一——资源包 ID 由目录名唯一确定（1.19.3+ 为 `file/<folderName>`，
+///    更早版本为裸 `<folderName>`），不用靠 mtime 猜「哪个 zip 是最新的」。
 ///
 /// 装完会顺手清掉实例里本工具产出的旧 zip（[kOwnPackPrefixes]），并把它
 /// 从 options.txt 启用列表里摘掉：两份包叠着启用时覆盖顺序不确定，表现为
@@ -301,6 +467,7 @@ WorkshopApplyResult applyWorkshopPackAsFolder({
   required String instanceDir,
   String folderName = kLocalizePackFolder,
   bool removeOwnZips = true,
+  String? mcVersion,
 }) {
   final src = File(sourceZip);
   if (!src.existsSync()) {
@@ -358,7 +525,11 @@ WorkshopApplyResult applyWorkshopPackAsFolder({
       final lower = oldName.toLowerCase();
       if (!lower.endsWith('.zip') || lower.contains('.before_')) continue;
       if (!kOwnPackPrefixes.any(oldName.startsWith)) continue;
-      final opt = _updateOptionsFile(instanceDir, 'file/$oldName', remove: true);
+      final opt = _updateOptionsFile(
+        instanceDir,
+        packIdForInstance(instanceDir, oldName, mcVersion: mcVersion),
+        remove: true,
+      );
       warnings.addAll(opt.warnings);
       // 不再直接删除：与 removeWorkshopPack 口径一致，移进
       // `resourcepacks/.mcworkshop_disabled/` 留底，万一整合包作者把包放在
@@ -381,7 +552,7 @@ WorkshopApplyResult applyWorkshopPackAsFolder({
     }
   }
 
-  final packId = 'file/$folderName';
+  final packId = packIdForInstance(instanceDir, folderName, mcVersion: mcVersion);
   final opt = _updateOptionsFile(instanceDir, packId, remove: false);
   warnings.addAll(opt.warnings);
 
@@ -398,11 +569,12 @@ WorkshopApplyResult applyWorkshopPackAsFolder({
 /// `resourcepacks/.mcworkshop_disabled/` 保留（不直接删除）。
 ///
 /// 两种形态都认：[packFileName] 是 zip 名（`MC模组工坊_xxx.zip`）时移 zip；
-/// 是文件夹名（`mcworkshop_zh`）时整目录移走。文件夹形态的 ID 是
-/// `file/<目录名>`，与 zip 的 ID 规则一致。
+/// 是文件夹名（`mcworkshop_zh`）时整目录移走。ID 规则与启用时一致
+/// （1.19.3+ 为 `file/<名>`，更早版本为裸名）。
 WorkshopApplyResult removeWorkshopPack({
   required String instanceDir,
   required String packFileName,
+  String? mcVersion,
 }) {
   final inst = Directory(instanceDir);
   // 非法/不可访问路径下 existsSync 可能直接抛 FileSystemException，
@@ -414,7 +586,7 @@ WorkshopApplyResult removeWorkshopPack({
   if (!instExists) {
     throw ArgumentError('游戏实例目录不存在或不可访问：$instanceDir');
   }
-  final packId = 'file/$packFileName';
+  final packId = packIdForInstance(instanceDir, packFileName, mcVersion: mcVersion);
   final warnings = <String>[];
   final opt = _updateOptionsFile(instanceDir, packId, remove: true);
   warnings.addAll(opt.warnings);
@@ -472,6 +644,7 @@ WorkshopApplyResult undoRemoveWorkshopPack({
   required String instanceDir,
   required String packFileName,
   required String? movedTo,
+  String? mcVersion,
 }) {
   final sep = Platform.pathSeparator;
   final destPath = '$instanceDir${sep}resourcepacks$sep$packFileName';
@@ -494,26 +667,28 @@ WorkshopApplyResult undoRemoveWorkshopPack({
   }
   // 定点重新启用；不要用 options.txt.mcworkshop.bak 整体覆盖，那会丢掉
   // 用户在这期间对 options.txt 的其它改动。
-  final opt = _updateOptionsFile(
-    instanceDir,
-    'file/$packFileName',
-    remove: false,
-  );
+  final packId = packIdForInstance(instanceDir, packFileName, mcVersion: mcVersion);
+  final opt = _updateOptionsFile(instanceDir, packId, remove: false);
   warnings.addAll(opt.warnings);
   return WorkshopApplyResult(
     packPath: destPath,
-    packId: 'file/$packFileName',
+    packId: packId,
     copied: false,
     optionsUpdated: opt.changed,
     warnings: warnings,
   );
 }
 
-/// 查询指定汉化包是否已在实例里启用。
-bool isWorkshopPackApplied(String instanceDir, String packFileName) {
+/// 查询指定汉化包是否已在实例里启用（按实例版本对应的 ID 写法判断）。
+bool isWorkshopPackApplied(
+  String instanceDir,
+  String packFileName, {
+  String? mcVersion,
+}) {
   try {
     final (parsed, _) = _readEnabledPacks(instanceDir);
-    return parsed?.contains('file/$packFileName') ?? false;
+    final id = packIdForInstance(instanceDir, packFileName, mcVersion: mcVersion);
+    return parsed?.contains(id) ?? false;
   } catch (_) {
     return false;
   }
@@ -558,7 +733,8 @@ String? findOwnLocalizePack(String instanceDir) {
   }
 }
 
-/// 找出实例里本工具汉化包的资源包 ID（`file/<名>`），两种形态都认：
+/// 找出实例里本工具汉化包的资源包 ID（1.19.3+ 为 `file/<名>`，更早版本
+/// 为裸名），两种形态都认：
 ///
 /// 1. 文件夹形态（[applyWorkshopPackAsFolder] 产物）：目录 +
 ///    `pack.mcmeta` 同时存在才算，避免把玩家自己建的空目录当成包；
@@ -569,7 +745,7 @@ String? findOwnLocalizePack(String instanceDir) {
 /// 手动点掉了文件夹包、却还启用着旧 zip，文件夹优先会把 zip 那个旧包重新
 /// 启用上，出现「部分模组忽中忽英」。所以并存时先看 options.txt 里
 /// 实际启用的是哪一个，都没启用才按文件夹优先。
-String? findOwnLocalizePackId(String instanceDir) {
+String? findOwnLocalizePackId(String instanceDir, {String? mcVersion}) {
   try {
     final sep = Platform.pathSeparator;
     final rp = Directory('$instanceDir${sep}resourcepacks');
@@ -578,10 +754,16 @@ String? findOwnLocalizePackId(String instanceDir) {
     final folder = Directory('${rp.path}$sep$kLocalizePackFolder');
     if (folder.existsSync() &&
         File('${folder.path}${sep}pack.mcmeta').existsSync()) {
-      folderId = 'file/$kLocalizePackFolder';
+      folderId = packIdForInstance(
+        instanceDir,
+        kLocalizePackFolder,
+        mcVersion: mcVersion,
+      );
     }
     final zipName = findOwnLocalizePack(instanceDir);
-    final zipId = zipName == null ? null : 'file/$zipName';
+    final zipId = zipName == null
+        ? null
+        : packIdForInstance(instanceDir, zipName, mcVersion: mcVersion);
     if (folderId != null && zipId != null) {
       final (packs, _) = _readEnabledPacks(instanceDir);
       if (packs != null) {
@@ -609,10 +791,10 @@ String? findOwnLocalizePackId(String instanceDir) {
 /// 启动瞬间是唯一可靠的时机：此时游戏还没读 options.txt，写完立刻被读取。
 /// 永不抛异常——启动流程不能因为兜底失败而中断。
 ({bool changed, String? packName, List<String> warnings})
-ensureLocalizePackEnabled(String instanceDir) {
+ensureLocalizePackEnabled(String instanceDir, {String? mcVersion}) {
   final warnings = <String>[];
   try {
-    final packId = findOwnLocalizePackId(instanceDir);
+    final packId = findOwnLocalizePackId(instanceDir, mcVersion: mcVersion);
     if (packId == null) {
       return (changed: false, packName: null, warnings: warnings);
     }

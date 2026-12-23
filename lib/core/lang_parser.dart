@@ -239,11 +239,19 @@ String _stripJsonComments(String text) {
 /// - json: 还原嵌套结构（若原本嵌套）
 /// - lang: 按原键顺序输出 key=中文
 /// - BOM：**只在源文件带 BOM 时输出**（修复 .lang 首键 \ufeff 污染）
+/// - [extra]：jar 自带 zh_cn 里有、但 en_us 里没有的额外键（官方中文）。
+///   zh_cn 文件是整文件覆盖，若不带上这些键，装汉化包后它们会掉回英文。
 List<int> serializeLangZh(
   Map<String, String> flat,
   LangMeta meta,
-  Map<String, String> translations,
-) {
+  Map<String, String> translations, {
+  Map<String, String> extra = const {},
+}) {
+  // 只保留 en 键集之外的额外键；已在 flat 里的键以译文/底子为准。
+  final extraOnly = <String, String>{
+    for (final e in extra.entries)
+      if (!flat.containsKey(e.key)) e.key: e.value,
+  };
   // BOM 只在源文件本身带 BOM 时写（豆包 B1）：
   // 旧版无条件写 BOM，会把 .lang 产物第一个键粘成 \ufeffxxx，游戏按英文键
   // 匹配不到、这一条永远回落英文。JSON 多数现代 mod 源不带 BOM，也一并修正。
@@ -251,6 +259,7 @@ List<int> serializeLangZh(
     'json' => () {
       final zhFlat = <String, String>{
         for (final k in flat.keys) k: translations[k] ?? flat[k] ?? '',
+        ...extraOnly,
       };
       final obj = meta.nested ? unflattenJson(zhFlat) : zhFlat;
       return const JsonEncoder.withIndent('  ').convert(obj);
@@ -267,11 +276,15 @@ List<int> serializeLangZh(
         final val = raw.replaceAll(RegExp(r'[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f]'), ' ');
         lines.add('$key=$val');
       }
+      for (final e in extraOnly.entries) {
+        final val = e.value.replaceAll(RegExp(r'[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f]'), ' ');
+        lines.add('${e.key}=$val');
+      }
       final body = '${lines.join('\n')}\n';
       // 结构自检：输出换行数必须恰好等于键数（每个键一行，末尾额外一个换行）。
       // 一旦将来有人放松上面的归一化，这里会立刻暴露。
       assert(
-        '\n'.allMatches(body).length == order.length,
+        '\n'.allMatches(body).length == order.length + extraOnly.length,
         '.lang 序列化行数与键数不一致（可能存在换行注入）',
       );
       return body;

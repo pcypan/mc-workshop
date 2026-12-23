@@ -481,6 +481,7 @@ Future<WorkshopExportResult> exportWorkshopResourcePack(
       prep.baseFlat,
       prep.meta,
       entry.translations,
+      extra: prep.extraZh,
     );
     archive.addFile(ArchiveFile(zhPath, bytes.length, bytes));
     fileCount++;

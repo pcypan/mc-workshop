@@ -4,6 +4,20 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.10.26（2026-12-23）
+
+**主题：修掉老版本整合包「汉化包装了但游戏不读」，以及导出时覆盖掉模组自带中文的两处问题。**
+
+### 修复
+
+- 1.12.2 / 1.18.1 等 1.19.3 之前的版本不认资源包 ID 的 `file/` 前缀，汉化包塞进了 `resourcepacks/` 却不在游戏的资源重载列表里，任务书整片英文。现在按实例 MC 版本决定写法（`<1.19.3` 裸名，`>=1.19.3` `file/<名>`），旧 `options.txt` 里的错误写法在重新应用或启动兜底时自动纠正；1.12.2、1.18.1、1.20.1、1.21.1 均已实测。
+- 导出汉化包只写 `en_us` 的 key 集，整文件覆盖会冲掉模组 jar 自带 `zh_cn` 里多出来的键（如 DeceasedCraft 的 `hordes` 25 条尸潮提示、基因英雄的 `benstitans` 20 个泰坦名会回退英文）。现在导出会把 jar 自带 `zh_cn` 的额外中文并入产物，JSON 与 `.lang` 都支持，不覆盖已有译文。
+- 启动计划无条件注入 `-Dlog4j.configurationFile=…/assets/log_configs/client-1.12.xml`，该文件在 1.12.2 实例里常缺失，导致 INFO 日志全丢、`logs/latest.log` 不生成、`launch-smoke` 误判未进主菜单。现在仅在文件存在时注入，缺失时交给 jar 自带配置。
+
+### 测试
+
+- 新增 `test/workshop_apply_old_version_test.dart`、`test/extra_zh_merge_test.dart`、`test/launch_plan_log4j_test.dart` 共 14 条。
+
 ## v1.10.24（2026-12-22）
 
 **主题：收紧安装包校验口径，把门面站与更新清单的发布全部自动化。**

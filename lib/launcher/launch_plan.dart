@@ -629,7 +629,16 @@ LaunchPlan buildLaunchPlan(
   final logArg = meta.loggingClient?['argument'];
   if (logArg is String && logArg.isNotEmpty) {
     final v = subst(logArg);
-    if (!jvm.join(' ').contains('-Dlog4j.configurationFile')) {
+    // 配置文件真实存在才注入：实测 1.12.2 自包含整合包的 json 声明了
+    // logging client，但实例 assets/log_configs/ 是空的（整合包没带、下载器
+    // 也没补）。把不存在的路径传给 log4j，log4j 退回默认配置后 INFO 级日志
+    // 全丢——控制台只剩 ERROR、logs/latest.log 不生成，也就看不到
+    // "Sound engine started" 这类主菜单就绪信号（launch-smoke 实测误判失败）。
+    // 缺文件时跳过该参数，让游戏 jar 自带的 log4j2.xml 接管，日志正常落盘。
+    final eq = v.indexOf('=');
+    final cfgPath = eq >= 0 ? v.substring(eq + 1).trim().replaceAll('"', '') : '';
+    final cfgExists = cfgPath.isNotEmpty && File(cfgPath).existsSync();
+    if (cfgExists && !jvm.join(' ').contains('-Dlog4j.configurationFile')) {
       jvm.add(v);
     }
   }
