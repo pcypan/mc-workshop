@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 汉化启动器 · 启动、下载、汉化、皮肤，一个窗口</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.10.25 起支持应用内检查更新与自动下载安装。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.10.26 起支持应用内检查更新与自动下载安装。">
 <meta name="theme-color" content="#F7F4EC">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 汉化启动器</span>
-      <span class="ver">v1.10.25</span>
+      <span class="ver">v1.10.26</span>
     </a>
     <nav aria-label="主导航">
       <a href="#chain">链路</a>
@@ -41,7 +41,7 @@
           翻译走你自己配的接口，文件改写只在本机完成。
         </p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.10.25</a>
+          <a class="btn btn-solid" href="#download">下载 v1.10.26</a>
           <a class="btn btn-line" href="#caps">看看能翻什么</a>
         </div>
         <dl class="facts">
@@ -55,7 +55,7 @@
       <figure class="shot">
         <img src="assets/screenshot-workbench-v1727.png"
              alt="MC 汉化启动器工作台界面：左侧分组导航，顶部内置词条 100,410、我的词条 144,093、后台任务 0、Java 环境四张统计卡，下方快速开始入口">
-        <span class="window-tag">v1.10.25</span>
+        <span class="window-tag">v1.10.26</span>
         <span class="pin" style="--x:11.4%;--y:13.8%">1</span>
         <span class="pin" style="--x:33.4%;--y:13.8%">2</span>
         <span class="pin" style="--x:2.5%;--y:48%">3</span>
@@ -175,29 +175,29 @@
     <div class="wrap">
       <div class="dl-card">
         <div class="dl-main">
-          <h2>下载 v1.10.25</h2>
+          <h2>下载 v1.10.26</h2>
           <p class="dl-sub">两个文件都在同一个夸克分享页里，按需选一个。</p>
           <ul class="file-list">
             <li>
               <span class="file-kind">安装版</span>
-              <code>MCWorkshop_Setup_v1.10.25.exe</code>
+              <code>MCWorkshop_Setup_v1.10.26.exe</code>
               <small>约 22.8 MB · 装到用户目录，带卸载项</small>
             </li>
             <li>
               <span class="file-kind">便携版</span>
-              <code>MC汉化启动器_便携版_v1.10.25.zip</code>
+              <code>MC汉化启动器_便携版_v1.10.26.zip</code>
               <small>解压即用，配置跟着文件夹走</small>
             </li>
           </ul>
           <div class="hash">
             <span>安装包 SHA256</span>
-            <code id="sha">5966a3499e7dd2edb34e34a39add4deb17f80e6bbab9b708c6e9fafa0a84aa58</code>
+            <code id="sha">dbd387f6a43008c35b2cb7b25056bdcacb14aff32923c260846102180e629f07</code>
             <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
           </div>
         </div>
         <div class="dl-side">
           <a class="btn btn-solid wide" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘</a>
-          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.25" target="_blank" rel="noopener">GitHub Release 与校验值</a>
+          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.26" target="_blank" rel="noopener">GitHub Release 与校验值</a>
           <p class="dl-tip">装好后打开软件会自己检查更新，有新版本直接在应用里下载安装。</p>
         </div>
       </div>
@@ -223,16 +223,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.10.26 <span>2026-12-23</span></div>
+          <p>v1.10.26：修复 1.12.2 等老版本整合包汉化不生效（资源包 ID 按 MC 版本自动选择，旧配置自动纠正）；导出汉化包时并回模组自带中文，不再越汉化越英文；启动参数仅在日志配置存在时注入，修复日志缺失导致的启动误判。</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.10.25 <span>2026-12-23</span></div>
           <p>v1.10.25：整合包汉化三处补齐——汉化包改文件夹形态并在安装整合包时自动接管；一键汉化把启用行写进包内 options.txt，第三方启动器装完即中文；一键汉化顺带汉化模组元数据文案（模组列表描述、内置资源包简介、jar 内 snbt），写回前强制备份原版 jar，备份不进包。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.10.24 <span>2026-12-22</span></div>
           <p>v1.10.24：修复「校验安装包」SHA256 不符提示的旧口径（不再说 GitHub 包哈希不一致属正常）；发布流程补齐门面站同步与更新清单校验。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.10.23 <span>2026-12-22</span></div>
-          <p>v1.10.23：1）修复单文件页「纯手册 jar」（没有 assets/*/lang/ 的那种）在勾选「导出资源包」后不产出任何文件的问题——以前界面显示完成、磁盘上却没变化，现在会真的写出只含 Patchouli 手册 zh_cn 条目的资源包 zip，导不出时明确报错而不是假装成功；2）资源包模式下服务器插件文案仍必须就地改写原 JAR，日志里如实提示并说明 .disabled 备份位置；3）长尾翻译完成后的待译条数改为重新扫描得出，不再直接抹零；4）发布流程新增安装包 SHA256 交叉校验，避免声明值与线上安装包不一致导致自动更新删包失败。</p>
         </article>
       </div>
     </div>
@@ -265,7 +265,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 汉化启动器</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.10.25</p>
+    <p>免费非商业工具 · Windows x64 · v1.10.26</p>
     <p class="note">第三方开源项目，与 Mojang Studios、Microsoft 无关。Minecraft 是 Mojang AB 的商标。</p>
   </div>
 </footer>
