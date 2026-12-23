@@ -294,16 +294,26 @@ class _PatchouliTabState extends State<PatchouliTab> {
         backupMode: widget.cfg.jarBackupMode,
       );
       if (!mounted) return;
+      final nothingWritten = result.filesWritten == 0;
       setState(() {
-        _status = '写回完成：${result.filesWritten} 个 zh_cn 条目 / '
-            '${result.textsWritten} 条文本'
-            '${result.backups.isEmpty ? '（未创建备份）' : '（已备份 ${result.backups.length} 个原文件）'}';
-        _selected.clear();
+        _status = nothingWritten
+            ? '未写回：jar 带签名，已跳过改写（原 jar 未改动）；请改用「资源包」模式导出'
+            : '写回完成：${result.filesWritten} 个 zh_cn 条目 / '
+                '${result.textsWritten} 条文本'
+                '${result.backups.isEmpty ? '（未创建备份）' : '（已备份 ${result.backups.length} 个原文件）'}';
+        // 一个都没写成时保留勾选，方便用户切到资源包模式后重试。
+        if (!nothingWritten) _selected.clear();
       });
-      widget.onLog('Patchouli 写回：${result.textsWritten} 条，'
-          '备份 ${result.backups.length} 个');
+      if (!nothingWritten) {
+        widget.onLog('Patchouli 写回：${result.textsWritten} 条，'
+            '备份 ${result.backups.length} 个');
+      }
       if (result.signed) {
-        widget.onWarn('该 jar 带签名，重打包后签名已移除（模组仍可正常加载）');
+        // 签名 jar 现在「一个字节都不改」：旧文案「签名已移除」会误导用户以为写成了。
+        widget.onWarn(
+          '该 jar 带签名：为避免 Forge 指纹校验触发崩溃，本次**未写回**任何内容'
+          '（原 jar 字节未动），请改用「资源包」模式导出',
+        );
       }
       for (final w in result.warnings) {
         widget.onWarn(w);

@@ -8,18 +8,26 @@ void main() {
   final tmp = Directory.systemTemp.createTempSync('jar_util_test');
   final base = tmp.path;
 
-  // 构造一个带签名 + en_us.json 的测试 jar
+  // 构造一个带 en_us.json 的测试 jar（不签名：签名 jar 现在一律拒绝改写）
   final jar = '$base${Platform.pathSeparator}test_mod.jar';
+  // 另造一个带签名的 jar，专门验证「签名就跳过」
+  final signedJar = '$base${Platform.pathSeparator}signed_mod.jar';
   final langEntry = 'assets/examplemod/lang/en_us.json';
 
   setUpAll(() {
     final dataDir = '$base${Platform.pathSeparator}src';
     Directory('$dataDir/assets/examplemod/lang').createSync(recursive: true);
-    Directory('$dataDir/META-INF').createSync(recursive: true);
     File('$dataDir/$langEntry')
         .writeAsStringSync('{"title":"Test Mod","key.one":"hello"}');
-    File('$dataDir/META-INF/MOD.SF').writeAsStringSync('dummy');
     _zipDir(dataDir, jar);
+
+    final sigDir = '$base${Platform.pathSeparator}src_sig';
+    Directory('$sigDir/assets/examplemod/lang').createSync(recursive: true);
+    Directory('$sigDir/META-INF').createSync(recursive: true);
+    File('$sigDir/$langEntry')
+        .writeAsStringSync('{"title":"Test Mod","key.one":"hello"}');
+    File('$sigDir/META-INF/MOD.SF').writeAsStringSync('dummy');
+    _zipDir(sigDir, signedJar);
   });
 
   test('findLangFiles 识别语言文件', () {
@@ -37,7 +45,8 @@ void main() {
   });
 
   test('hasSignature 检测签名', () {
-    expect(hasSignature(jar), isTrue); // 有 MOD.SF
+    expect(hasSignature(jar), isFalse);
+    expect(hasSignature(signedJar), isTrue); // 有 MOD.SF
   });
 
   test('repackJar 已压缩格式（png）用 store 不重压缩', () {
@@ -64,24 +73,38 @@ void main() {
     expect(pngOut, pngBytes, reason: 'store 条目不重压缩、字节不变');
   });
 
-  test('repackJar 写入中文 + 移除签名 + 生成 PCL 格式备份', () {
+  test('repackJar 写入中文 + 生成 PCL 格式备份', () {
     final result = repackJar(
       jar,
       langEntry,
       'utf8'.codeUnits,
       outDir: tmp.path,
     );
-    expect(result.signed, isTrue); // 原 jar 有签名
+    expect(result.signed, isFalse); // 原 jar 无签名
+    expect(result.skippedSigned, isFalse);
     expect(result.backupPath, endsWith('test_mod.jar.disabled'));
     expect(File(result.backupPath!).existsSync(), isTrue);
     expect(File(result.outPath).existsSync(), isTrue);
-    // 新 jar 里应有 zh_cn.json，且没有 META-INF 签名
+    // 新 jar 里应有 zh_cn.json
     final zh = 'assets/examplemod/lang/zh_cn.json';
     expect(readEntry(result.outPath, zh), isNotEmpty);
-    final entries = listAllEntries(result.outPath);
-    expect(entries.any((e) => e.toUpperCase().endsWith('.SF')), isFalse);
     // 原始 en_us 仍在
     expect(readEntry(result.outPath, langEntry), isNotEmpty);
+  });
+
+  test('repackJar 对签名 jar 跳过改写、不产出文件', () {
+    final before = File(signedJar).readAsBytesSync();
+    final r = repackJar(
+      signedJar,
+      langEntry,
+      'utf8'.codeUnits,
+      outDir: tmp.path,
+    );
+    expect(r.skippedSigned, isTrue);
+    expect(r.outPath, isEmpty);
+    expect(r.backupPath, isNull);
+    expect(File(signedJar).readAsBytesSync(), before, reason: '签名 jar 一个字节都不能动');
+    expect(hasSignature(signedJar), isTrue);
   });
 
   test('restoreBackup 还原原 jar', () {

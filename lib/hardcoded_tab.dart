@@ -445,8 +445,10 @@ class _HardcodedTabState extends State<HardcodedTab> {
     if (result.backupPath != null) {
       widget.onLog('原版已存为禁用文件（PCL 可切换）：${result.backupPath}');
     }
+    // 签名 jar 现在在 applyHardcodedRewrites 入口就被拦下（ok=false），
+    // 正常流程走不到这里；万一将来放开，也不能再提示「已移除签名」。
     if (result.signed) {
-      widget.onLog('⚠ 原 jar 含签名，已移除签名文件（META-INF）');
+      widget.onLog('⚠ 原 jar 含签名：已跳过改写（原 jar 字节未动）');
     }
     for (final w in result.warns) {
       widget.onWarn(w);

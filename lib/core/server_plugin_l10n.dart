@@ -557,6 +557,7 @@ class ServerPluginApplyResult {
     required this.skipped,
     required this.jarSizeBefore,
     required this.jarSizeAfter,
+    this.signedSkipped = false,
   });
 
   final int filesWritten;
@@ -568,6 +569,9 @@ class ServerPluginApplyResult {
 
   final int jarSizeBefore;
   final int jarSizeAfter;
+
+  /// jar 带签名、整包未改写（不是写失败，也不是条目校验被拒）。
+  final bool signedSkipped;
 
   bool get changed => filesWritten > 0;
 }
@@ -606,11 +610,25 @@ ServerPluginApplyResult applyServerPluginTextsToJar(
     );
   }
 
-  final (_, backupPath, _) = rewriteJarEntries(
+  final r = rewriteJarEntries(
     jarPath,
     changed,
     backupMode: backupMode,
   );
+  if (r.skipped) {
+    // 签名 jar：一个字节都不碰，按跳过返回（文案保持英文，避免指纹校验崩溃）。
+    // 这里**不**往 skipped 里塞说明：skipped 是「被拒绝写入的条目」清单，
+    // 混进一条整包状态说明会让调用方误以为只是某条译文没写进去。
+    return ServerPluginApplyResult(
+      filesWritten: 0,
+      textsWritten: 0,
+      backupPath: null,
+      skipped: skipped,
+      jarSizeBefore: sizeBefore,
+      jarSizeAfter: sizeBefore,
+      signedSkipped: true,
+    );
+  }
   final written = texts
       .where((t) =>
           changed.containsKey(t.file) &&
@@ -620,7 +638,7 @@ ServerPluginApplyResult applyServerPluginTextsToJar(
   return ServerPluginApplyResult(
     filesWritten: changed.length,
     textsWritten: written,
-    backupPath: backupPath,
+    backupPath: r.backup,
     skipped: skipped,
     jarSizeBefore: sizeBefore,
     jarSizeAfter: File(jarPath).lengthSync(),

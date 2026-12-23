@@ -24,6 +24,11 @@ v1.7.44 排查「版本不一致」报警时发现，版本号在仓库里散落
     python scripts/version_sync.py --apply
 
 `--apply` 只改版本字符串本身，不动 CHANGELOG 之类需要人写的内容。
+唯一例外是 `lib/core/about_info.dart` 里 `kChangelog.first.version`：它必须等于
+`kAppVersionShort`（`test/app_version_consistency_test.dart` 会断言），以前升版后
+要靠人记得补一条「关于页更新日志」，漏了测试直接红。现在 `--apply` 会只改写
+首条 `version:` 字段，**不**替你编 notes/date（那是人写的），并在首条还是旧版时
+明确提示「kChangelog 首条仍是 X，请补一条本版本更新说明」。
 """
 
 from __future__ import annotations
@@ -54,6 +59,14 @@ PUBSPEC = ROOT / "pubspec.yaml"
 APP_CONFIG = ROOT / "lib" / "core" / "app_config.dart"
 INSTALLER = ROOT / "build_installer.iss"
 VERSION_TEMPLATE = ROOT / "docs" / "version.template.json"
+ABOUT_INFO = ROOT / "lib" / "core" / "about_info.dart"
+
+# kChangelog 首条的 `version:` 行（4 空格缩进）。只匹配首条，后面条目不碰。
+_CHANGELOG_FIRST_VERSION_RE = re.compile(
+    r"(const\s+List<ChangeEntry>\s+kChangelog\s*=\s*\[\s*"
+    r"ChangeEntry\(\s*version:\s*')([^']+)(')",
+    re.S,
+)
 
 
 def read_pubspec_version() -> str:
@@ -94,12 +107,23 @@ def read_template_version() -> str | None:
     return v if isinstance(v, str) else None
 
 
+def read_changelog_first_version() -> str | None:
+    """kChangelog 首条的 version（`app_version_consistency_test` 要求它 ==
+    kAppVersionShort）。找不到返回 None。"""
+    if not ABOUT_INFO.is_file():
+        return None
+    text = ABOUT_INFO.read_text(encoding="utf-8")
+    m = _CHANGELOG_FIRST_VERSION_RE.search(text)
+    return m.group(2) if m else None
+
+
 def collect() -> dict[str, str | None]:
     return {
         "pubspec.yaml (源头)": read_pubspec_version(),
         "lib/core/app_config.dart": read_app_config_version(),
         "build_installer.iss": read_installer_version(),
         "docs/version.template.json": read_template_version(),
+        "lib/core/about_info.dart (kChangelog 首条)": read_changelog_first_version(),
     }
 
 
@@ -187,6 +211,33 @@ def do_apply() -> int:
                 changed += 1
     else:
         print("  ？ docs/version.template.json 不存在，跳过")
+
+    # lib/core/about_info.dart —— kChangelog 首条的 version 必须等于
+    # kAppVersionShort（app_version_consistency_test 会断言）；只改版本号，
+    # notes/date 仍由人写。首条还是旧版时只改版本不补说明会变成「新版本号 +
+    # 旧说明」，所以这里在改动后明确提醒去补一条。
+    if ABOUT_INFO.is_file():
+        text = ABOUT_INFO.read_text(encoding="utf-8")
+        m = _CHANGELOG_FIRST_VERSION_RE.search(text)
+        if not m:
+            print("  × lib/core/about_info.dart: 找不到 kChangelog 首条 version")
+        elif m.group(2) == source:
+            print("  = lib/core/about_info.dart 已是目标版本")
+        else:
+            new_text = (
+                text[: m.start(2)] + source + text[m.end(2) :]
+            )
+            ABOUT_INFO.write_text(new_text, encoding="utf-8")
+            print(
+                f"  ✓ lib/core/about_info.dart kChangelog 首条 version"
+                f" {m.group(2)} → {source}"
+            )
+            print(
+                f"    ！首条的 notes/date 仍是旧版本说明，记得手补一条 v{source} 的更新日志"
+            )
+            changed += 1
+    else:
+        print("  ？ lib/core/about_info.dart 不存在，跳过")
 
     print(f"\n共修改 {changed} 处。")
     return 0

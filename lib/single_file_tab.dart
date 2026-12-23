@@ -313,12 +313,15 @@ class _SingleFileTabState extends State<SingleFileTab> {
       // 否则界面显示「完成」而磁盘上什么都没变（旧实现的静默失败）。
       String outPath = _jarPath!;
       if (widget.cfg.useResourcePackOutput && scan.hasPatchouli) {
+        // 带上 applied.patchouliEntries：写不进 jar（签名跳过）或本来就不写
+        // jar 时，手册译文就在这份条目里，必须并进同一个资源包，不能丢掉。
         final packPath = await exportLongTailResourcePack(
           scan,
           defaultSinglePackPath(widget.cfg.dataDir),
           packFormat: workshopPackFormatForVersion(
             widget.cfg.workshopMcVersion,
           ),
+          extraEntries: applied.patchouliEntries,
         );
         // 有手册却没导出成 zip：宁可报失败，也不要在界面上假装完成。
         if (packPath == null) {
@@ -482,7 +485,8 @@ class _SingleFileTabState extends State<SingleFileTab> {
       late final List<UntranslatedEntry> finalUntranslated;
       late final Map<String, String>? finalGlossary;
       late final List<String> finalWarnings;
-      var signedRemoved = false;
+      // 签名 jar 跳过写回（不是「移除签名」）：没写回就没产物，提示改走资源包。
+      var signedSkipped = false;
       if (widget.cfg.useResourcePackOutput) {
         // 资源包模式：原 JAR 完全不动，也不产生 .disabled 备份。
         // 手册译文作为附加条目并进同一个 zip（与原 JAR 不动不冲突）；
@@ -536,15 +540,21 @@ class _SingleFileTabState extends State<SingleFileTab> {
           inPlace: true,
         );
         outPath = result.outPath;
+        final skippedSigned = result.signedSkipped;
+        signedSkipped = skippedSigned;
         // 就地模式：语言文件已随重打包写入，手册类再补一次条目写回
         // （备份仍复用同一个 .disabled，原版不会被二次覆盖）。
-        if (longTailActive) {
+        // 签名 jar 没写进 jar，手册也不再回写（否则又会破签名）。
+        if (longTailActive && !skippedSigned) {
           final applied = applyJarLongTail(
             _longTail!,
             writePatchouliIntoJar: true,
             backupMode: widget.cfg.jarBackupMode,
           );
           longTailWarnings.addAll(applied.warnings);
+        } else if (longTailActive && skippedSigned) {
+          longTailWarnings
+              .add('该 jar 带签名，语言文件已跳过写回，请改用资源包模式导出');
         }
         totalKeys = result.totalKeys;
         prefilledKeys = result.prefilledKeys;
@@ -552,7 +562,6 @@ class _SingleFileTabState extends State<SingleFileTab> {
         finalUntranslated = result.untranslated;
         finalGlossary = result.mergedGlossary;
         finalWarnings = result.warnings1;
-        signedRemoved = result.signed;
       }
       if (finalGlossary != null) {
         final added = widget.cfg.mergeBackGlossary(finalGlossary);
@@ -565,18 +574,21 @@ class _SingleFileTabState extends State<SingleFileTab> {
           _glossaryHits = prefilledKeys;
           _translatedKeys = translatedKeys;
           _untranslatedCount = finalUntranslated.length;
-          _signedRemoved = signedRemoved;
+          _signedRemoved = signedSkipped;
           final remaining = totalKeys - prefilledKeys - translatedKeys;
-          _status = remaining > 0
-              ? '完成！$remaining 条未翻译。输出：$outPath'
-              : '完成！输出：$outPath';
+          _status = signedSkipped
+              ? '未写回：该 jar 带签名（就地改写会触发 Forge 指纹校验崩溃），'
+                  '请切到「资源包」模式重新导出'
+              : (remaining > 0
+                  ? '完成！$remaining 条未翻译。输出：$outPath'
+                  : '完成！输出：$outPath');
         });
       }
       widget.onLog(
         '汉化完成：${widget.cfg.useResourcePackOutput ? '资源包模式' : '就地模式'} · '
         '$totalKeys 条（术语表命中 $prefilledKeys，翻译 $translatedKeys）',
       );
-      widget.onLog('输出：$outPath');
+      if (!signedSkipped) widget.onLog('输出：$outPath');
       if (longTailActive) {
         widget.onLog('手册类（${_longTail!.label}）：$longTailTexts 条已处理'
             '${longTailRejected > 0 ? '，$longTailRejected 条因占位符不一致被保留原文' : ''}');
@@ -613,8 +625,11 @@ class _SingleFileTabState extends State<SingleFileTab> {
               detail: jarName,
             ),
           );
-      if (signedRemoved) {
-        widget.onLog('⚠ 原 jar 含签名，已移除签名文件（META-INF）');
+      if (signedSkipped) {
+        widget.onLog(
+          '⚠ 原 jar 含签名：为避免 Forge 指纹校验触发崩溃，本次**未写回**任何文件'
+          '（原 jar 字节未动），请切到「资源包」模式重新导出',
+        );
       }
       for (final w in [...warnings1, ...finalWarnings]) {
         widget.onWarn(w);
@@ -1060,7 +1075,10 @@ class _SingleFileTabState extends State<SingleFileTab> {
                               : '$jarName.disabled（翻译时自动保留）'),
                       mono: true,
                     ),
-                    McKvRow('签名', _signedRemoved ? '已移除 META-INF' : '未检测到签名'),
+                    McKvRow(
+                      '签名',
+                      _signedRemoved ? '带签名 · 已跳过写回（原 jar 未改动）' : '未检测到签名',
+                    ),
                     McKvRow(
                       '未翻译',
                       '$_untranslatedCount 条',

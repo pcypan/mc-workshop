@@ -823,6 +823,39 @@ HardcodedApplyResult applyHardcodedRewrites(
     );
   }
 
+  // 签名判定必须排在 preview 之前：预览阶段就告诉用户「这个 jar 带签名、
+  // 真写回会被跳过」，而不是先画一张「将改写 N 处」的饼、点下去却发现
+  // 什么都没写。
+  final signed = hasSignature(jarPath);
+  if (signed) {
+    // 签名 jar 一律不改写：剥离 META-INF/*.SF 会让 Forge 抛指纹违规事件，
+    // 1.12 的 Ding 收到后必 NPE、整包崩在加载阶段（ThaumicRenaissance 实测）。
+    // 这里直接按「跳过」返回，调用方按 warning 处理即可，不当失败重试。
+    final baseMsg = preview
+        ? '预览：jar 带签名（META-INF/*.SF），真写回会被跳过'
+        : 'jar 带签名（META-INF/*.SF），改写会破坏签名并触发 Forge 指纹校验'
+            '（1.12 的 Ding 会崩溃），已跳过（这些文案保持英文）';
+    if (preview) {
+      return HardcodedApplyResult(
+        ok: true,
+        msg: baseMsg,
+        scanned: flat.length,
+        preview: true,
+        signed: true,
+        warns: warns,
+        changes: changes,
+      );
+    }
+    return HardcodedApplyResult(
+      ok: false,
+      msg: baseMsg,
+      scanned: flat.length,
+      warns: warns,
+      changes: changes,
+      signed: true,
+    );
+  }
+
   if (preview) {
     return HardcodedApplyResult(
       ok: true,
@@ -835,8 +868,6 @@ HardcodedApplyResult applyHardcodedRewrites(
       changes: changes,
     );
   }
-
-  final signed = hasSignature(jarPath);
   String? backupPath;
   // 写回是原地改写 xxx.jar，未修改的原版另存为 xxx.jar.disabled：
   // 统一走 jar_utils 的强制备份原语，与翻译/Patchouli/PCL 口径一致。
@@ -855,12 +886,23 @@ HardcodedApplyResult applyHardcodedRewrites(
     );
   }
   try {
-    rewriteJarEntries(jarPath, modified, baseArchive: archive);
+    final r = rewriteJarEntries(jarPath, modified, baseArchive: archive);
+    if (r.skipped) {
+      // 前置 hasSignature 之后这里理论上走不到（文件在两步之间被替换才可能）；
+      // 仍然照实返回「跳过」，不能把 backupPath 当成写过。
+      return HardcodedApplyResult(
+        ok: false,
+        msg: 'jar 带签名，已跳过写回（原 jar 未改动）',
+        scanned: flat.length,
+        warns: warns,
+        changes: changes,
+        signed: true,
+      );
+    }
     return HardcodedApplyResult(
       ok: true,
       msg:
-          '已改写 ${modified.length} 个文件、${changes.length} 处文本'
-          '${signed ? '（原 jar 含签名，已移除）' : ''}',
+          '已改写 ${modified.length} 个文件、${changes.length} 处文本',
       scanned: flat.length,
       translated: changes.length,
       filesModified: modified.length,

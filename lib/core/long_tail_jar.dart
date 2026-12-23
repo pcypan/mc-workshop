@@ -195,8 +195,15 @@ JarLongTailApplyResult applyJarLongTail(
         if (built.isEmpty) {
           warnings.add('手册文件里没有可回填的译文（${scan.jarName}）');
         } else if (writePatchouliIntoJar) {
-          rewriteJarEntries(scan.jarPath, built, backupMode: backupMode);
-          patchouliInJar = true;
+          final r = rewriteJarEntries(scan.jarPath, built,
+              backupMode: backupMode);
+          if (r.skipped) {
+            // 签名 jar：手册写不进 jar，退回资源包条目（调用方会合并导出）。
+            entries = built;
+            warnings.add('手册 jar 带签名，未写回 jar，手册译文已退回资源包条目（${scan.jarName}）');
+          } else {
+            patchouliInJar = true;
+          }
         } else {
           entries = built;
         }
@@ -215,6 +222,11 @@ JarLongTailApplyResult applyJarLongTail(
         backupMode: backupMode,
       );
       pluginTexts = res.textsWritten;
+      if (res.signedSkipped) {
+        warnings.add(
+          '插件 jar 带签名，已跳过写回（原 jar 未改动，文案保持英文）：${scan.jarName}',
+        );
+      }
       warnings.addAll(res.skipped.take(5));
     } catch (e) {
       warnings.add('服务器插件写回失败（${scan.jarName}）：$e');
@@ -252,14 +264,21 @@ Future<String?> exportLongTailResourcePack(
   JarLongTailScan scan,
   String outPath, {
   required int packFormat,
+  Map<String, List<int>> extraEntries = const {},
 }) async {
-  final applied = applyJarLongTail(scan, writePatchouliIntoJar: false);
-  if (applied.patchouliEntries.isEmpty) return null;
+  // [extraEntries] 由调用方传入已算好的手册条目（如 applyJarLongTail 的
+  // patchouliEntries）；不传则按「只导资源包、不写 jar」现算一份。
+  var entries = extraEntries;
+  if (entries.isEmpty) {
+    entries = applyJarLongTail(scan, writePatchouliIntoJar: false)
+        .patchouliEntries;
+  }
+  if (entries.isEmpty) return null;
   final result = await exportWorkshopResourcePack(
     const [],
     outPath,
     packFormat: packFormat,
-    extraEntries: applied.patchouliEntries,
+    extraEntries: entries,
   );
   return result.path;
 }

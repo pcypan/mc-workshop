@@ -45,15 +45,16 @@ void main() {
     }));
     final newZh = utf8.encode('{"a":"新"}');
 
-    final (outPath, backup, signed) = rewriteJarEntries(
+    final r = rewriteJarEntries(
       jar,
       {'assets/lang/zh_cn.json': newZh},
       backupMode: JarBackupMode.none,
     );
 
-    expect(outPath, jar);
-    expect(backup, isNull);
-    expect(signed, isFalse);
+    expect(r.path, jar);
+    expect(r.backup, isNull);
+    expect(r.signed, isFalse);
+    expect(r.skipped, isFalse);
     final entries = readJar(jar);
     expect(entries['assets/lang/zh_cn.json'], '{"a":"新"}');
     expect(entries['assets/lang/en_us.json'], '{"a":"A"}');
@@ -65,13 +66,13 @@ void main() {
     final original = makeJarBytes({'a.txt': 'original'});
     File(jar).writeAsBytesSync(original);
 
-    final (_, backup, _) = rewriteJarEntries(
+    final r2 = rewriteJarEntries(
       jar,
       {'a.txt': utf8.encode('translated')},
       backupMode: JarBackupMode.copyDisabled,
     );
 
-    expect(backup, '$jar.disabled');
+    expect(r2.backup, '$jar.disabled');
     expect(File('$jar.disabled').readAsBytesSync(), original);
     expect(readJar(jar)['a.txt'], 'translated');
   });
@@ -119,14 +120,14 @@ void main() {
     File(jar).writeAsBytesSync(original);
     final backupDir = p('backups');
 
-    final (_, backup, _) = rewriteJarEntries(
+    final r2 = rewriteJarEntries(
       jar,
       {'a.txt': utf8.encode('translated')},
       backupDir: backupDir,
     );
 
-    expect(backup, isNotNull);
-    expect(File(backup!).readAsBytesSync(), original);
+    expect(r2.backup, isNotNull);
+    expect(File(r2.backup!).readAsBytesSync(), original);
     expect(readJar(jar)['a.txt'], 'translated');
   });
 }

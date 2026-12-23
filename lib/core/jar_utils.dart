@@ -180,7 +180,8 @@ String? backupJarOriginalOrThrow(String jarPath, JarBackupMode mode) {
   return backupPath;
 }
 
-/// 重打包的纯计算部分：解压 → 去签名 → 写入 zh 语言文件 → 重新压缩。
+/// 重打包的纯计算部分：解压 → 写入 zh 语言文件 → 重新压缩。
+/// （**不再去签名**：签名 jar 在 [repackJar] 入口就被拦下，根本走不到这里。）
 ///
 /// 同步版与 isolate 版共用本函数，避免两份逐字重复的逻辑日后改出一处漏改。
 /// 不碰磁盘，可安全放进 Isolate.run。
@@ -198,12 +199,10 @@ String? backupJarOriginalOrThrow(String jarPath, JarBackupMode mode) {
     if (name == zhEntry) continue; // 跳过旧中文，稍后写入新内容
     // 旧标记一并丢弃，避免同一个 jar 里出现两份指纹。
     if (name == kLocalizedMarkerEntry) continue;
-    final up = name.toUpperCase();
-    if (signed &&
-        up.startsWith('META-INF/') &&
-        (up.endsWith('.SF') || up.endsWith('.RSA') || up.endsWith('.DSA'))) {
-      continue; // 有签名时移除签名文件（重打包会使签名失效）
-    }
+    // 注意：这里**不再**剥离 META-INF/*.SF / *.RSA / *.DSA。
+    // 早期实现会「重打包即去签名」，结果 1.12 Forge 加载时抛
+    // FMLFingerprintViolationEvent，iChun 的 Ding 收到该事件必 NPE，
+    // 整包直接崩在 mod 加载阶段。签名 jar 现在一律在 repackJar 入口拦掉。
     final content = List<int>.from(item.content as List<int>);
     final f = ArchiveFile.bytes(name, content)
       ..compression = !_shouldStore(name) &&
@@ -240,6 +239,11 @@ int _safeFileLength(String path) {
 ///
 /// 返回 (outPath, backupPath, signed)；[backupMode] 优先于 [noBackup]，
 /// 两者都不传时默认 [JarBackupMode.copyDisabled]（PCL 的 .disabled 格式）。
+///
+/// **带签名的 jar 一律不改写**：返回 [JarRepackResult.skippedSigned]，
+/// 不产出文件、不做备份、不写台账。调用方应把语言文件改走汉化资源包
+/// （`resourcepacks/mcworkshop_zh/assets/<modid>/lang/zh_cn.*`），
+/// 资源包优先级高于 mod 自带资源，运行期覆盖同样生效且不碰签名。
 JarRepackResult repackJar(
   String jarPath,
   String langEntry,
@@ -249,6 +253,9 @@ JarRepackResult repackJar(
   JarBackupMode? backupMode,
   bool inPlace = false,
 }) {
+  if (hasSignature(jarPath)) {
+    return JarRepackResult.skippedSigned(jarPath, langEntry);
+  }
   final dir = outDir ?? File(jarPath).parent.path;
   final base = File(jarPath).uri.pathSegments.last;
   final dot = base.lastIndexOf('.');
@@ -319,8 +326,12 @@ Future<JarRepackResult> repackJarAsync(
   JarBackupMode? backupMode,
   bool inPlace = false,
 }) async {
+  if (hasSignature(jarPath)) {
+    // 与同步版同一道闸：签名 jar 不写回，改走资源包/跳过。
+    return JarRepackResult.skippedSigned(jarPath, langEntry);
+  }
   final result = await Isolate.run(() {
-    // 与 repackJar 完全一致：备份/签名/去签名/store 优化全保留
+    // 与 repackJar 完全一致：备份/签名标记/store 优化全保留（签名 jar 已在上方拦掉）
     final dir = outDir ?? File(jarPath).parent.path;
     final base = File(jarPath).uri.pathSegments.last;
     final dot = base.lastIndexOf('.');
@@ -370,8 +381,35 @@ class JarRepackResult {
   /// 备份/禁用原版失败时的说明。仅非就地模式（输出独立文件、原文件不动）
   /// 会带回本警告；就地模式遇到备份失败会抛 BackupFailedException 并中止写回。
   final String? backupWarning;
+
+  /// 因原 jar 带签名而**整包跳过**改写：没有产出文件、没有备份。
+  ///
+  /// 调用方看到 true 时不能把 [outPath] 当真实文件用（此处为空串）。
+  final bool skippedSigned;
+
+  /// 跳过原因（给 UI/日志直出的人话）。
+  final String? skipReason;
+
+  /// 本该写入的中文条目名，便于调用方把它落到汉化资源包里。
+  final String? zhEntry;
+
   JarRepackResult(this.outPath, this.backupPath, this.signed,
-      {this.backupWarning});
+      {this.backupWarning})
+      : skippedSigned = false,
+        skipReason = null,
+        zhEntry = null;
+
+  /// 签名 jar 跳过改写的固定结果。
+  JarRepackResult.skippedSigned(String jarPath, String langEntry)
+      : outPath = '',
+        backupPath = null,
+        signed = true,
+        backupWarning = null,
+        skippedSigned = true,
+        skipReason =
+            '${File(jarPath).uri.pathSegments.last} 带签名（META-INF/*.SF），'
+                '改写会触发 Forge 指纹校验（1.12 的 Ding 会因此崩溃），已改为不改写',
+        zhEntry = zhEntryName(langEntry);
 }
 
 /// 备份文件的带序号后缀：`xxx.jar.disabled.1` / `xxx.jar.backup.2`。

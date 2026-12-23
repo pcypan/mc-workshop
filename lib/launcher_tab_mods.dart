@@ -452,6 +452,13 @@ extension _LauncherMods on LauncherTabState {
         inPlace: true,
         useOnlineDict: widget.cfg.useOnlineDict,
       );
+      if (result.signedSkipped) {
+        // 签名 jar：没写进 jar（否则 Forge 指纹校验会让 1.12 的 Ding NPE 崩服），
+        // 直接告诉用户改走资源包，而不是假装成功。
+        widget.onWarn('该模组 jar 带签名，已跳过就地改写（避免 Forge 指纹校验崩溃）；'
+            '请用「资源包」模式导出，运行期同样生效');
+        return null;
+      }
       if (result.mergedGlossary != null) {
         final added = widget.cfg.mergeBackGlossary(result.mergedGlossary!);
         if (added > 0) widget.cfg.persistGlossary();

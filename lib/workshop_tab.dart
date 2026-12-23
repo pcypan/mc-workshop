@@ -155,6 +155,18 @@ class WorkshopTabState extends State<WorkshopTab> {
       final name = _outCtl.text.split(RegExp(r'[\\/]')).last;
       if (isWorkshopPackApplied(_instanceCtl.text, name)) {
         _appliedPack = name;
+      } else {
+        // 整合包安装 / 一键链路走的是文件夹形态（mcworkshop_zh），
+        // 工坊页重开时也要认出它，才能点「移除汉化包」。
+        final ownId = findOwnLocalizePackId(_instanceCtl.text);
+        if (ownId != null &&
+            isWorkshopPackApplied(
+              _instanceCtl.text,
+              ownId.startsWith('file/') ? ownId.substring(5) : ownId,
+            )) {
+          _appliedPack =
+              ownId.startsWith('file/') ? ownId.substring(5) : ownId;
+        }
       }
     }
     _resumable = readWorkshopSessionInfo(cfg.dataDir);
@@ -572,11 +584,20 @@ class WorkshopTabState extends State<WorkshopTab> {
       });
       if (result.ok) {
         // 一键链路可能改了配置（词库回填）与实例包，同步就地标识。
+        // packPath 现在是文件夹形态（resourcepacks/mcworkshop_zh），不是 zip，
+        // 上次用 File(...).uri 取名字会拿到「mcworkshop_zh」但语义对不上；
+        // 统一让 core 的 helper 给出资源包 ID 去掉 file/ 的名字。
         if (applyToInstance) {
-          final name = result.packPath == null
+          final ownId = result.packPath == null
               ? null
-              : File(result.packPath!).uri.pathSegments.last;
-          if (name != null) setState(() => _appliedPack = name);
+              : findOwnLocalizePackId(instance);
+          if (ownId != null) {
+            final name = ownId.startsWith('file/') ? ownId.substring(5) : ownId;
+            setState(() => _appliedPack = name);
+          } else if (result.packPath != null) {
+            setState(() => _appliedPack =
+                result.packPath!.split(RegExp(r'[\\/]')).last);
+          }
         }
         _translationDirty = false;
         widget.onLog(
@@ -671,9 +692,10 @@ class WorkshopTabState extends State<WorkshopTab> {
         _appliedPack = null;
         _phase = '';
       });
+      final isFolder = !name.toLowerCase().endsWith('.zip');
       widget.onLog(
         '已从实例移除汉化包：$instance —— ${result.packId}'
-        '${result.backupPath == null ? '' : '（zip 已移到隐藏备份目录，未删除）'}。',
+        '${result.backupPath == null ? '' : '（${isFolder ? '文件夹' : 'zip'} 已移到隐藏备份目录，未删除）'}。',
       );
       for (final warning in result.warnings) {
         widget.onWarn(warning);

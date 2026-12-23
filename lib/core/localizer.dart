@@ -16,6 +16,9 @@ import 'placeholders.dart';
 class LocalizeResult {
   final String outPath;
   final String? backupPath;
+
+  /// 原 jar 带签名：**没写回也不改字节**（签名 jar 一律跳过，见 [signedSkipped]）。
+  /// 旧语义「已移除 META-INF 签名」已废弃，UI 文案不要再写「已移除签名」。
   final bool signed;
   final int totalKeys;
   final int prefilledKeys;
@@ -25,10 +28,16 @@ class LocalizeResult {
   final String? zhEntry;
   final Map<String, String>? mergedGlossary; // 回填后的完整术语表（未开启合并时为 null）
   final List<UntranslatedEntry> untranslated; // 仍是英文/为空的键清单
+
+  /// 因原 jar 带签名而跳过写回：中文没有进 jar，[outPath] 为空串。
+  /// UI 应提示「请改用汉化资源包（mcworkshop_zh）覆盖该 mod 的语言文件」。
+  final bool signedSkipped;
+
   LocalizeResult({
     required this.outPath,
     this.backupPath,
     this.signed = false,
+    this.signedSkipped = false,
     this.totalKeys = 0,
     this.prefilledKeys = 0,
     this.translatedKeys = 0,
@@ -223,6 +232,32 @@ class LocalizationPrep {
       backupMode: backupMode,
       inPlace: inPlace,
     );
+    // 签名 jar：走不到 jar 改写，语言文件交给汉化资源包
+    // （`resourcepacks/mcworkshop_zh/assets/<modid>/lang/zh_cn.*`），
+    // 这里只回一个「未写回」的结果 + 告警，绝不破坏签名。
+    // 注意 translatedKeys 用 countTranslatedKeys：未写回时不能把「已有中文/
+    // 词库预填」重复计成新译，否则批量页会虚报翻译条数。
+    if (result.skippedSigned) {
+      return LocalizeResult(
+        outPath: result.outPath,
+        signed: true,
+        signedSkipped: true,
+        totalKeys: baseFlat.length,
+        prefilledKeys: prefilled.length,
+        translatedKeys: countTranslatedKeys(
+          mergedTranslations,
+          baseTranslations,
+          prefilled,
+        ),
+        warnings1: [
+          ...warnings,
+          if (result.skipReason != null) result.skipReason!,
+        ],
+        sourceLangEntry: sourceEntry,
+        zhEntry: result.zhEntry ?? zhEntryName(sourceEntry),
+        untranslated: findUntranslatedKeys(baseFlat, mergedTranslations),
+      );
+    }
     Map<String, String>? finalGlossary;
     if (mergeBackToGlossary) {
       finalGlossary = mergeTranslationsIntoGlossary(

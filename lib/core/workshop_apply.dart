@@ -360,11 +360,23 @@ WorkshopApplyResult applyWorkshopPackAsFolder({
       if (!kOwnPackPrefixes.any(oldName.startsWith)) continue;
       final opt = _updateOptionsFile(instanceDir, 'file/$oldName', remove: true);
       warnings.addAll(opt.warnings);
+      // 不再直接删除：与 removeWorkshopPack 口径一致，移进
+      // `resourcepacks/.mcworkshop_disabled/` 留底，万一整合包作者把包放在
+      // 别处、或玩家手动恢复，文件还在。只有移动失败才退化为删除。
+      final disabled = Directory(
+        '${rp.path}${Platform.pathSeparator}$_disabledDirName',
+      );
+      final hidden =
+          '${disabled.path}${Platform.pathSeparator}$oldName.${_stamp()}';
       try {
-        e.deleteSync();
-        warnings.add('已移除旧的 zip 形态汉化包（改用文件夹形态）：$oldName');
+        if (!disabled.existsSync()) disabled.createSync(recursive: true);
+        e.renameSync(hidden);
+        warnings.add(
+          '已移除旧的 zip 形态汉化包（改用文件夹形态）：$oldName'
+          '（移到隐藏备份目录，未删除）',
+        );
       } catch (err) {
-        warnings.add('旧 zip 形态汉化包删不掉（游戏可能正在运行）：$oldName · $err');
+        warnings.add('旧 zip 形态汉化包移走失败（游戏可能正在运行）：$oldName · $err');
       }
     }
   }
@@ -382,8 +394,12 @@ WorkshopApplyResult applyWorkshopPackAsFolder({
   );
 }
 
-/// 从游戏实例移除汉化包：从 options.txt 取消启用，并把 zip 移到
+/// 从游戏实例移除汉化包：从 options.txt 取消启用，并把 zip / 文件夹移到
 /// `resourcepacks/.mcworkshop_disabled/` 保留（不直接删除）。
+///
+/// 两种形态都认：[packFileName] 是 zip 名（`MC模组工坊_xxx.zip`）时移 zip；
+/// 是文件夹名（`mcworkshop_zh`）时整目录移走。文件夹形态的 ID 是
+/// `file/<目录名>`，与 zip 的 ID 规则一致。
 WorkshopApplyResult removeWorkshopPack({
   required String instanceDir,
   required String packFileName,
@@ -403,30 +419,43 @@ WorkshopApplyResult removeWorkshopPack({
   final opt = _updateOptionsFile(instanceDir, packId, remove: true);
   warnings.addAll(opt.warnings);
 
-  final dest = File(
-    '$instanceDir${Platform.pathSeparator}resourcepacks'
-    '${Platform.pathSeparator}$packFileName',
-  );
+  final sep = Platform.pathSeparator;
+  final zipPath = '$instanceDir${sep}resourcepacks$sep$packFileName';
+  final dest = File(zipPath);
   String? movedTo;
-  if (dest.existsSync()) {
-    final disabled = Directory(
-      '$instanceDir${Platform.pathSeparator}resourcepacks'
-      '${Platform.pathSeparator}$_disabledDirName',
-    );
+  final disabled = Directory(
+    '$instanceDir${sep}resourcepacks$sep$_disabledDirName',
+  );
+  void ensureDisabled() {
     if (!disabled.existsSync()) disabled.createSync(recursive: true);
-    final target =
-        '${disabled.path}${Platform.pathSeparator}'
-        '$packFileName.${_stamp()}';
+  }
+
+  if (dest.existsSync()) {
+    ensureDisabled();
+    final target = '${disabled.path}$sep$packFileName.${_stamp()}';
     try {
       dest.renameSync(target);
       movedTo = target;
     } catch (e) {
       warnings.add('汉化包文件移出 resourcepacks 失败：$e');
     }
+  } else {
+    // 文件夹形态：`resourcepacks/<目录名>/` 整目录移进备份。
+    final dir = Directory(zipPath);
+    if (dir.existsSync()) {
+      ensureDisabled();
+      final target = '${disabled.path}$sep$packFileName.${_stamp()}';
+      try {
+        dir.renameSync(target);
+        movedTo = target;
+      } catch (e) {
+        warnings.add('汉化包文件夹移出 resourcepacks 失败：$e');
+      }
+    }
   }
 
   return WorkshopApplyResult(
-    packPath: dest.path,
+    packPath: zipPath,
     packId: packId,
     copied: false,
     optionsUpdated: opt.changed,
@@ -444,16 +473,18 @@ WorkshopApplyResult undoRemoveWorkshopPack({
   required String packFileName,
   required String? movedTo,
 }) {
-  final dest = File(
-    '$instanceDir${Platform.pathSeparator}resourcepacks'
-    '${Platform.pathSeparator}$packFileName',
-  );
+  final sep = Platform.pathSeparator;
+  final destPath = '$instanceDir${sep}resourcepacks$sep$packFileName';
   final warnings = <String>[];
   if (movedTo != null && movedTo.isNotEmpty) {
     try {
-      final hidden = File(movedTo);
-      if (hidden.existsSync()) {
-        hidden.renameSync(dest.path);
+      final hiddenFile = File(movedTo);
+      final hiddenDir = Directory(movedTo);
+      if (hiddenFile.existsSync()) {
+        hiddenFile.renameSync(destPath);
+      } else if (hiddenDir.existsSync()) {
+        // 文件夹形态：整目录移回。
+        hiddenDir.renameSync(destPath);
       } else {
         warnings.add('隐藏备份不存在：$movedTo');
       }
@@ -470,7 +501,7 @@ WorkshopApplyResult undoRemoveWorkshopPack({
   );
   warnings.addAll(opt.warnings);
   return WorkshopApplyResult(
-    packPath: dest.path,
+    packPath: destPath,
     packId: 'file/$packFileName',
     copied: false,
     optionsUpdated: opt.changed,
@@ -481,13 +512,18 @@ WorkshopApplyResult undoRemoveWorkshopPack({
 /// 查询指定汉化包是否已在实例里启用。
 bool isWorkshopPackApplied(String instanceDir, String packFileName) {
   try {
-    final f = File('$instanceDir${Platform.pathSeparator}options.txt');
-    if (!f.existsSync()) return false;
-    final (parsed, _) = _parsePacks(_readLines(f.readAsStringSync()));
+    final (parsed, _) = _readEnabledPacks(instanceDir);
     return parsed?.contains('file/$packFileName') ?? false;
   } catch (_) {
     return false;
   }
+}
+
+/// 读 options.txt 的启用列表；文件不存在或解析失败返回 null 条目。
+(List<String>? packs, int index) _readEnabledPacks(String instanceDir) {
+  final f = File('$instanceDir${Platform.pathSeparator}options.txt');
+  if (!f.existsSync()) return (null, -1);
+  return _parsePacks(_readLines(f.readAsStringSync()));
 }
 
 /// 本工具产出的汉化包文件名前缀。改名过一次，两个都认；
@@ -528,19 +564,34 @@ String? findOwnLocalizePack(String instanceDir) {
 ///    `pack.mcmeta` 同时存在才算，避免把玩家自己建的空目录当成包；
 /// 2. zip 形态（[applyWorkshopPack] 产物，旧实例）：取 mtime 最新的那个。
 ///
-/// 文件夹优先：它是新口径，同一实例里若两种并存，以它为准。
+/// 两种形态**同时存在**时，不能只看「文件夹优先」：启动兜底
+/// [ensureLocalizePackEnabled] 会拿这里返回的 ID 去启用，如果玩家在游戏里
+/// 手动点掉了文件夹包、却还启用着旧 zip，文件夹优先会把 zip 那个旧包重新
+/// 启用上，出现「部分模组忽中忽英」。所以并存时先看 options.txt 里
+/// 实际启用的是哪一个，都没启用才按文件夹优先。
 String? findOwnLocalizePackId(String instanceDir) {
   try {
     final sep = Platform.pathSeparator;
     final rp = Directory('$instanceDir${sep}resourcepacks');
     if (!rp.existsSync()) return null;
+    String? folderId;
     final folder = Directory('${rp.path}$sep$kLocalizePackFolder');
     if (folder.existsSync() &&
         File('${folder.path}${sep}pack.mcmeta').existsSync()) {
-      return 'file/$kLocalizePackFolder';
+      folderId = 'file/$kLocalizePackFolder';
     }
-    final name = findOwnLocalizePack(instanceDir);
-    return name == null ? null : 'file/$name';
+    final zipName = findOwnLocalizePack(instanceDir);
+    final zipId = zipName == null ? null : 'file/$zipName';
+    if (folderId != null && zipId != null) {
+      final (packs, _) = _readEnabledPacks(instanceDir);
+      if (packs != null) {
+        final folderOn = packs.contains(folderId);
+        final zipOn = packs.contains(zipId);
+        if (folderOn != zipOn) return folderOn ? folderId : zipId;
+      }
+      return folderId;
+    }
+    return folderId ?? zipId;
   } catch (_) {
     return null;
   }

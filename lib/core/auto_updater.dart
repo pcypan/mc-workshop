@@ -157,13 +157,18 @@ class AutoUpdater {
       req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1');
       final resp = await req.close().timeout(probeTimeout);
       if (resp.statusCode >= 400) {
+        // 失败响应：单次订阅把响应体丢掉即可（不能再二次订阅同一个流）。
         await resp.drain<void>().timeout(probeTimeout).catchError((_) {});
         return null;
       }
       // 只等第一个 chunk：拿到就说明这条链路是活的，立刻断开不浪费流量。
+      // 注意 `resp` 是单订阅流：`resp.first` 订阅并取消后，再 `resp.drain`
+      // 必然抛 `Bad state: Stream has already been listened to`（被 catch 吞成
+      // null，于是探测恒 null、竞速排序永不生效）。
       await resp.first.timeout(probeTimeout);
       sw.stop();
-      await resp.drain<void>().timeout(const Duration(seconds: 1)).catchError((_) {});
+      // finally 里的 `client.close(force: true)` 会强制断开底层连接，
+      // 剩下的响应体不需要、也不能再 drain。
       return sw.elapsedMilliseconds;
     } catch (_) {
       return null;
@@ -327,11 +332,21 @@ class AutoUpdater {
   }
 
   static void _discard(String path) {
-    try {
-      final f = File(path);
-      if (f.existsSync()) f.deleteSync();
-    } catch (_) {
-      // 清理失败不影响主流程的错误提示。
+    // 目标文件之外，还要清掉 NetFile 的续传临时文件：
+    // 单线程是 `$path.part`，分块是 `$path.part$i`。
+    // 旧实现只删目标文件，失败/取消后 `.part` 会一直占着磁盘空间，
+    // 下次重试还会拿旧 `.part` 接着续（源已换、内容可能不同）。
+    final candidates = <String>[path, '$path.part'];
+    for (var i = 0; i < 64; i++) {
+      candidates.add('$path.part$i');
+    }
+    for (final p in candidates) {
+      try {
+        final f = File(p);
+        if (f.existsSync()) f.deleteSync();
+      } catch (_) {
+        // 清理失败不影响主流程的错误提示。
+      }
     }
   }
 

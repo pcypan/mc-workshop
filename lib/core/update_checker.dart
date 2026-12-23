@@ -51,7 +51,9 @@ const List<String> kFallbackUpdateUrls = [
 ///
 /// 只对 `https://github.com/...` 原始资产地址生效：version.json 里只写一条
 /// 镜像链接，客户端也能据此展开出多个候选源（见 [UpdateInfo.installerDownloadUrls]）。
-/// 2026-12 实测：gh-proxy 1.5–3.7 MB/s、ghfast.top 1.1 MB/s，官方直连 0.01 MB/s。
+/// 2026-12 实测：gh-proxy 3.4–3.9 MB/s、ghfast.top ≈1.1 MB/s，官方直连 ≈0.01 MB/s。
+/// 同期 ghproxy.net 只有 ≈0.21 MB/s，故意**不**列进来：竞速会从这两个可用源里
+/// 挑快的，多列一个慢源只会多一次探测请求；文档 [UPDATE_HOSTING.md] 的说法已与此对齐。
 const List<String> kInstallerMirrorPrefixes = [
   'https://gh-proxy.com/',
   'https://ghfast.top/',

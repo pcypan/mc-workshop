@@ -66,20 +66,24 @@ void main() {
       OneClickStage.done,
     ]);
 
-    // 资源包确实进了实例的 resourcepacks/
-    final packFile = File(result.packPath!);
-    expect(packFile.existsSync(), isTrue);
-    expect(packFile.path.split(sep), contains('resourcepacks'));
-    final archive = ZipDecoder().decodeBytes(packFile.readAsBytesSync());
-    final names = archive.files.map((f) => f.name).toList();
-    expect(names, contains('pack.mcmeta'));
-    expect(names, contains('assets/demo/lang/zh_cn.json'));
+    // 资源包确实进了实例的 resourcepacks/（文件夹形态：摊开成
+    // resourcepacks/mcworkshop_zh/，与整合包安装口径一致）
+    final packDir = Directory(result.packPath!);
+    expect(packDir.existsSync(), isTrue, reason: '文件夹形态汉化包应存在：${result.packPath}');
+    expect(packDir.path.split(sep), contains('resourcepacks'));
+    expect(File('${packDir.path}${sep}pack.mcmeta').existsSync(), isTrue);
+    expect(
+      File('${packDir.path}${sep}assets${sep}demo${sep}lang${sep}zh_cn.json')
+          .existsSync(),
+      isTrue,
+    );
 
     // options.txt 里写进了启用条目
     final options = File('${instance.path}${sep}options.txt');
     expect(options.existsSync(), isTrue);
     expect(options.readAsStringSync(), contains('resourcePacks:'));
     expect(options.readAsStringSync(), contains('file/'));
+    expect(options.readAsStringSync(), contains('file/mcworkshop_zh'));
   });
 
   test('mods 目录没有可汉化 Mod 时明确失败，不产出资源包', () async {
@@ -126,9 +130,10 @@ void main() {
 
     expect(result.ok, isTrue, reason: result.error);
     expect(result.packPath, isNotNull);
-    // 即便没有新译文，导出的包仍是能被 MC 读取的合法 zip（含 pack.mcmeta）。
-    final archive = ZipDecoder().decodeBytes(File(result.packPath!).readAsBytesSync());
-    expect(archive.files.map((f) => f.name), contains('pack.mcmeta'));
+    // 即便没有新译文，导出的包仍是能被 MC 读取的合法资源包（含 pack.mcmeta）。
+    // 文件夹形态：packPath 是目录。
+    final packDir = Directory(result.packPath!);
+    expect(File('${packDir.path}${sep}pack.mcmeta').existsSync(), isTrue);
   });
 
   test('整合包一键汉化：资源包内置到解包目录 resourcepacks/，不碰游戏实例', () async {

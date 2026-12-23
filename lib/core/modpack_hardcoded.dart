@@ -38,6 +38,9 @@ class ModpackHardcodedResult {
   /// 只报告、未改写的条目数（class 常量池，按设计跳过）。
   final int skipped;
 
+  /// 因 jar 带签名而跳过写回的 jar 数（非失败；文案保持英文）。
+  final int signedSkipped;
+
   final List<String> warnings;
 
   const ModpackHardcodedResult({
@@ -46,6 +49,7 @@ class ModpackHardcodedResult {
     this.translated = 0,
     this.filesModified = 0,
     this.skipped = 0,
+    this.signedSkipped = 0,
     this.warnings = const [],
   });
 
@@ -87,6 +91,7 @@ Future<ModpackHardcodedResult> applyModpackHardcodedTexts({
   final opt = options ?? (HardcodedScanOptions()..scanClassConstants = false);
   final warnings = <String>[];
   var jarCount = 0, hits = 0, translated = 0, files = 0, skipped = 0;
+  var signedSkipped = 0;
   var done = 0;
 
   for (final jar in jars) {
@@ -112,7 +117,17 @@ Future<ModpackHardcodedResult> applyModpackHardcodedTexts({
       glossary: glossary,
     );
     if (!r.ok) {
-      warnings.add('$name：${r.msg}');
+      // 只有「jar 带签名」才是预期的跳过分支（文案保持英文、不碰字节），
+      // 单独计数并记一条提示；读取/写回/备份失败必须照实报出来，
+      // 不能混进跳过里让用户以为「安全跳过了」。
+      if (r.signed) {
+        signedSkipped++;
+        skipped += selected.length;
+        warnings.add('$name：$name 带签名，已跳过元数据写回（原 jar 未改动）');
+      } else {
+        warnings.add('$name：${r.msg}');
+        skipped += selected.length;
+      }
       continue;
     }
     if (r.translated == 0) continue;
@@ -120,7 +135,6 @@ Future<ModpackHardcodedResult> applyModpackHardcodedTexts({
     hits += selected.length;
     translated += r.translated;
     files += r.filesModified;
-    if (r.signed) warnings.add('$name：原 jar 带签名，写回时已移除');
     warnings.addAll(r.warns.take(2).map((w) => '$name：$w'));
   }
 
@@ -130,6 +144,7 @@ Future<ModpackHardcodedResult> applyModpackHardcodedTexts({
     translated: translated,
     filesModified: files,
     skipped: skipped,
+    signedSkipped: signedSkipped,
     warnings: warnings,
   );
 }

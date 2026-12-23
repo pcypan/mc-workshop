@@ -1062,43 +1062,70 @@ class _BatchTabState extends State<BatchTab> {
           );
           mods++;
           keys += result.totalKeys;
-          translated += result.translatedKeys;
           glossaryHit += result.prefilledKeys;
-          if (result.mergedGlossary != null) {
-            // 只把「本次新学到的词条」增量并入「我的词库」，
-            // 绝不整体替换、绝不覆盖用户手改词条（修复词库被重置）。
-            final added = widget.cfg.mergeBackGlossary(result.mergedGlossary!);
-            if (added > 0) widget.cfg.persistGlossary();
-          }
-          final untranslated = result.untranslated;
-          it.untranslated = untranslated;
-          if (mounted) {
-            setState(() {
-              it.status = '完成';
-              it.outPath = result.outPath;
-              it.total = result.totalKeys;
-              it.translated = result.translatedKeys;
-              it.detail =
-                    '${result.totalKeys} 条，翻译 ${result.translatedKeys} 条'
-                    '${untranslated.isNotEmpty ? '，${untranslated.length} 键未翻译' : ''} → ${result.outPath}';
-            });
-          }
-          if (untranslated.isNotEmpty) {
-            widget.onLog('⚠ ${untranslated.length} 个键仍是英文/为空（可在列表右侧查看）');
-            for (final u in untranslated) {
-                _recordFailure(
-                  u.key,
-                  u.source,
-                  '打包后仍未翻译，保留原文',
-                  'general',
-                  jarPath: p.jarPath,
-                );
+          if (result.signedSkipped) {
+            // 签名 jar 不写回：不能算「已完成/已翻译」，否则 UI 会显示一条
+            // 「翻译 N 条 → （空路径）」的假成功。跳过时不计入 translated，
+            // 状态明确写「跳过」并提示改走资源包；词库仍可回填（译文没白翻）。
+            widget.onWarn('${p.jarPath.split(Platform.pathSeparator).last}：'
+                'jar 带签名，已跳过就地改写（避免 Forge 指纹校验崩溃），请改用资源包模式导出');
+            if (result.mergedGlossary != null) {
+              final added = widget.cfg.mergeBackGlossary(result.mergedGlossary!);
+              if (added > 0) widget.cfg.persistGlossary();
             }
+            it.untranslated = result.untranslated;
+            if (mounted) {
+              setState(() {
+                it.status = '跳过';
+                it.outPath = '';
+                it.total = result.totalKeys;
+                it.translated = 0;
+                it.detail = '带签名，未写回（原 jar 未改动）；请改用资源包模式导出'
+                    '（${result.totalKeys} 条已翻译，可导出为资源包）';
+              });
+            }
+            widget.onLog(
+              '批量跳过：${p.jarPath.split(Platform.pathSeparator).last}'
+              '（带签名，未写回；共 ${result.totalKeys} 条译文可改走资源包）',
+            );
+          } else {
+            translated += result.translatedKeys;
+            if (result.mergedGlossary != null) {
+              // 只把「本次新学到的词条」增量并入「我的词库」，
+              // 绝不整体替换、绝不覆盖用户手改词条（修复词库被重置）。
+              final added = widget.cfg.mergeBackGlossary(result.mergedGlossary!);
+              if (added > 0) widget.cfg.persistGlossary();
+            }
+            final untranslated = result.untranslated;
+            it.untranslated = untranslated;
+            if (mounted) {
+              setState(() {
+                it.status = '完成';
+                it.outPath = result.outPath;
+                it.total = result.totalKeys;
+                it.translated = result.translatedKeys;
+                it.detail =
+                      '${result.totalKeys} 条，翻译 ${result.translatedKeys} 条'
+                      '${untranslated.isNotEmpty ? '，${untranslated.length} 键未翻译' : ''} → ${result.outPath}';
+              });
+            }
+            if (untranslated.isNotEmpty) {
+              widget.onLog('⚠ ${untranslated.length} 个键仍是英文/为空（可在列表右侧查看）');
+              for (final u in untranslated) {
+                  _recordFailure(
+                    u.key,
+                    u.source,
+                    '打包后仍未翻译，保留原文',
+                    'general',
+                    jarPath: p.jarPath,
+                  );
+              }
+            }
+            widget.onLog(
+              '批量完成：${p.jarPath.split(Platform.pathSeparator).last}'
+              '（${result.totalKeys} 条，术语表命中 ${result.prefilledKeys}，翻译 ${result.translatedKeys}）',
+            );
           }
-          widget.onLog(
-            '批量完成：${p.jarPath.split(Platform.pathSeparator).last}'
-            '（${result.totalKeys} 条，术语表命中 ${result.prefilledKeys}，翻译 ${result.translatedKeys}）',
-          );
           // 合批 warnings 已在阶段 2 统一报过，这里只剩备份告警
           for (final w in result.warnings1) {
             widget.onWarn(w);

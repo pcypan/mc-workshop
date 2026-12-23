@@ -177,13 +177,16 @@ Future<OneClickResult> _runOneClickLocalizeImpl({
     packFormat: workshopPackFormatForVersion(gameVersion),
   );
 
-  // 4) 应用到实例（复制 zip + 写 options.txt 启用）。
+  // 4) 应用到实例（摊开成文件夹 + 写 options.txt 启用）。
+  //    与整合包安装一致用文件夹形态（applyWorkshopPackAsFolder）：
+  //    幂等、状态唯一，不会像 zip 那样越积越多份；
+  //    旧的 zip 形态汉化包会被移进 .mcworkshop_disabled 备份（不删除）。
   //    applyToInstance=false 时只到导出为止，不碰实例（汉化工坊按需使用）。
   String resultPackPath = exported.path;
   final warnings = <String>[...exported.warnings];
   if (applyToInstance) {
     onStage?.call(OneClickStage.applying);
-    final applied = applyWorkshopPack(
+    final applied = applyWorkshopPackAsFolder(
       sourceZip: exported.path,
       instanceDir: instanceDir,
     );
@@ -238,6 +241,9 @@ class ModpackLocalizeResult {
   final int hardcodedJars;
   final int hardcodedTexts;
 
+  /// 因 jar 带签名而跳过元数据写回的 jar 数（非失败；文案保持英文）。
+  final int hardcodedSkipped;
+
   const ModpackLocalizeResult._({
     required this.ok,
     this.modCount = 0,
@@ -255,6 +261,7 @@ class ModpackLocalizeResult {
     this.manualTexts = 0,
     this.hardcodedJars = 0,
     this.hardcodedTexts = 0,
+    this.hardcodedSkipped = 0,
   });
 
   factory ModpackLocalizeResult.success({
@@ -271,6 +278,7 @@ class ModpackLocalizeResult {
     int manualTexts = 0,
     int hardcodedJars = 0,
     int hardcodedTexts = 0,
+    int hardcodedSkipped = 0,
   }) =>
       ModpackLocalizeResult._(
         ok: true,
@@ -288,6 +296,7 @@ class ModpackLocalizeResult {
         manualTexts: manualTexts,
         hardcodedJars: hardcodedJars,
         hardcodedTexts: hardcodedTexts,
+        hardcodedSkipped: hardcodedSkipped,
       );
 
   factory ModpackLocalizeResult.failure(
@@ -440,6 +449,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       ],
       hardcodedJars: hardcoded.jars,
       hardcodedTexts: hardcoded.translated,
+      hardcodedSkipped: hardcoded.signedSkipped,
       manualBooks: manuals.bookCount,
       manualFtbFiles: appliedManuals.ftbFilesWritten,
       manualBqFiles: appliedManuals.bqFilesWritten,

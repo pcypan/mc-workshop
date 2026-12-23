@@ -317,6 +317,10 @@ Future<PatchouliApplyResult> applyPatchouliTranslations(
   for (final entry in byJar.entries) {
     final jarPath = entry.key;
     final newEntries = <String, List<int>>{};
+    // 先只算待写条数，写回成功后才累加到 textsWritten：
+    // 旧实现边构建边累加，签名 jar 被 skipped 后计数没回滚，出现
+    // 「filesWritten=0 却 textsWritten=N」的虚报。
+    var pendingTexts = 0;
     for (final file in entry.value) {
       final done = file.spans.where((s) => s.translation.isNotEmpty).toList();
       if (done.isEmpty) continue;
@@ -324,21 +328,31 @@ Future<PatchouliApplyResult> applyPatchouliTranslations(
       final tree = jsonDecode(jsonEncode(file.original)) as Map<String, dynamic>;
       for (final s in done) {
         _setByPath(tree, s.path, s.translation);
-        textsWritten++;
+        pendingTexts++;
       }
       newEntries[file.zhEntryName] = utf8.encode(jsonEncode(tree));
     }
     if (newEntries.isEmpty) continue;
     try {
-      final (_, backup, wasSigned) = rewriteJarEntries(
+      final r = rewriteJarEntries(
         jarPath,
         newEntries,
         backupMode: backupMode,
         backupDir: backupDir,
       );
-      if (backup != null) backups.add(backup);
-      signed = signed || wasSigned;
+      if (r.skipped) {
+        // 签名 jar 不写：手册译文**没有**写进 jar，也不再自动导出资源包，
+        // 只能提示用户改走「资源包」模式（旧文案说「已改走资源包」是假承诺）。
+        warnings.add(
+            '${jarPath.split(Platform.pathSeparator).last} 带签名，已跳过手册写回'
+            '（原 jar 未改动）；请改用「资源包」模式导出');
+        signed = true;
+        continue;
+      }
+      if (r.backup != null) backups.add(r.backup!);
+      signed = signed || r.signed;
       filesWritten += newEntries.length;
+      textsWritten += pendingTexts;
     } catch (e) {
       warnings.add('${jarPath.split(Platform.pathSeparator).last} 写回失败：$e');
     }

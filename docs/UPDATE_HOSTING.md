@@ -65,14 +65,21 @@ curl -sS "https://raw.githubusercontent.com/<用户>/<仓库>/main/version.json"
 2. 用 `kInstallerMirrorPrefixes` 里每个前缀各套一次（顺序即实测速度优先序）；
 3. 官方直链永远排在最后兜底。
 
+> 当前 `kInstallerMirrorPrefixes` 只列了两个前缀：`gh-proxy.com`、`ghfast.top`。
+> 下方实测里的 `ghproxy.net` 仅 0.21 MB/s，**没有**进常驻列表（竞速排序会在
+> 两个可用源里挑快的，多列一个慢源只会多一次探测请求）。
+
 下载前会并发探测各源首字节耗时（`Range: bytes=0-1` 取到第一包即断开），按实测速度排序；
-探测本身失败时退回清单顺序，不影响下载。两个坑已固化在代码里：
+探测本身失败时退回清单顺序，不影响下载。三个坑已固化在代码里：
 
 - **更新包禁用分块并发**（`NetFile(allowPieces: false)`）：实测 gh-proxy 上 4 路 Range 并发会全部超时，单连接反而稳定。
 - **跨源续传仅在清单有 `sha256` 时开启**（`allowCrossSourceResume`）：不同镜像内容未必一致，有哈希兜底才敢接着下。
+- **探测每源只订阅一次响应流**：`HttpClientResponse` 是单订阅流，`resp.first` 之后再
+  `resp.drain` 会抛 `Bad state: Stream has already been listened to`；探测失败/取消
+  后的清理要连 `.part` / `.part$i` 一起删，不能只删目标文件。
 
 2026-12 本机实测（1.10.24 安装包 29,307,439 B）：gh-proxy 单连接 7.2–8.1 s（3.4–3.9 MB/s），
-ghfast.top ≈1.1 MB/s，ghproxy.net ≈0.21 MB/s，`github.com` 直连 ≈0.01 MB/s。
+ghfast.top ≈1.1 MB/s，`github.com` 直连 ≈0.01 MB/s。（`ghproxy.net` 同期 ≈0.21 MB/s，未入常驻列表。）
 
 ## 相关代码
 

@@ -13,7 +13,12 @@ import 'jar_utils.dart'
     show JarBackupMode, backupJarOriginalOrThrow, hasSignature;
 
 /// 把 jar 内指定条目替换为新字节（其余原样保留），原地覆盖。
-/// 返回 (outPath, backupPath|null, signed)。
+/// 返回 (path, backup, signed, skipped)。
+///
+/// **签名 jar 一律不写**：直接返回 `skipped: true`，既不改文件也不做备份。
+/// 旧实现在重打包时剥离 META-INF/*.SF / *.RSA，Forge 于是判定 jar 被篡改并抛
+/// `FMLFingerprintViolationEvent`；1.12 的 iChun Ding 收到该事件必 NPE，
+/// 整包崩在 mod 加载阶段（ThaumicRenaissance 实测即此）。
 ///
 /// [baseArchive] 可由调用方传入已解析的 Archive，避免重复解析 zip。
 /// 未替换的条目直接复用原 ArchiveFile：ZipEncoder 会沿用其原始压缩数据
@@ -23,7 +28,7 @@ import 'jar_utils.dart'
 /// 提前做会让后面的 `File(jarPath).readAsBytesSync()` 直接报
 /// PathNotFoundException（原地改写还多一个坑：备份前该路径已不是原版）。
 /// 顺序为：读原包 → 备份原版 → 写临时文件 → 覆盖。
-(String, String?, bool) rewriteJarEntries(
+({String path, String? backup, bool signed, bool skipped}) rewriteJarEntries(
   String jarPath,
   Map<String, List<int>> newEntries, {
   String? backupDir,
@@ -31,6 +36,9 @@ import 'jar_utils.dart'
   Archive? baseArchive,
 }) {
   final signed = hasSignature(jarPath);
+  if (signed) {
+    return (path: jarPath, backup: null, signed: true, skipped: true);
+  }
   // 先把原包读进内存：后面的备份可能把 jarPath 改名走（disableOriginal）。
   final input = baseArchive ?? ZipDecoder().decodeBytes(File(jarPath).readAsBytesSync());
 
@@ -63,11 +71,7 @@ import 'jar_utils.dart'
   for (final item in input) {
     final up = item.name.toUpperCase();
     if (drop.contains(up)) continue;
-    if (signed &&
-        up.startsWith('META-INF/') &&
-        (up.endsWith('.SF') || up.endsWith('.RSA') || up.endsWith('.DSA'))) {
-      continue;
-    }
+    // 签名 jar 已在入口拦掉，这里不再剥离 META-INF 签名文件。
     // 直接复用原 ArchiveFile（含 rawContent），避免强制解压整包。
     out.addFile(item);
   }
@@ -77,5 +81,5 @@ import 'jar_utils.dart'
   final bytes = ZipEncoder().encode(out);
   File(tmp).writeAsBytesSync(bytes);
   File(tmp).renameSync(jarPath); // 原地覆盖
-  return (jarPath, backupPath, signed);
+  return (path: jarPath, backup: backupPath, signed: signed, skipped: false);
 }
