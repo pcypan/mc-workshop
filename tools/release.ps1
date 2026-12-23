@@ -225,20 +225,20 @@ if ($DryRun) {
 } else {
   # PowerShell 5.1 + ErrorActionPreference=Stop 会把 git 写 stderr 的
   # LF/CRLF warning 当成 NativeCommandError 直接终止脚本；合并到 success 流再判退出码。
-  & git add -A 2>&1 | Out-Null
+  & git add -A 2>$null | Out-Null
   if ($LASTEXITCODE -ne 0) { Die 'git add -A 失败' }
   $staged = (& git status --porcelain)
   if ($staged) {
     $msg = "release: $tagName"
     if ($Notes) { $msg += "`n`n$Notes" }
-    & git -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m $msg 2>&1 | Select-Object -Last 1
+    & git -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m $msg 2>$null | Select-Object -Last 1
   } else {
     Info '无改动可提交（发布既有提交）'
   }
-  & git push origin main 2>&1 | Select-Object -Last 1
+  & git push origin main 2>$null | Select-Object -Last 1
   if ($LASTEXITCODE -ne 0) { Die 'push main 失败' }
   & git tag -a $tagName -m $tagName
-  & git push origin $tagName 2>&1 | Select-Object -Last 1
+  & git push origin $tagName 2>$null | Select-Object -Last 1
   if ($LASTEXITCODE -ne 0) { Die 'push tag 失败' }
   Ok "已推送 main 与 $tagName"
 }
@@ -400,11 +400,11 @@ Step '把门面站改动提交回 main'
 if ($DryRun) {
   Info "(DryRun) 将 git commit/push site/index.html"
 } else {
-  & git add site/index.html 2>&1 | Out-Null
+  & git add site/index.html 2>$null | Out-Null
   $siteDirty = (& git status --porcelain -- site/index.html)
   if ($siteDirty) {
-    & git -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m "chore(release): 门面站同步 v$targetVersion" 2>&1 | Select-Object -Last 1
-    & git push origin main 2>&1 | Select-Object -Last 1
+    & git -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m "chore(release): 门面站同步 v$targetVersion" 2>$null | Select-Object -Last 1
+    & git push origin main 2>$null | Select-Object -Last 1
     if ($LASTEXITCODE -ne 0) { Warn '门面站改动推 main 失败（Pages 已发布，下次提交会带上；也可手动 push）' } else { Ok '门面站改动已提交回 main' }
   } else { Info '门面站无改动' }
 }
@@ -421,9 +421,9 @@ if ($DryRun) {
   $originUrl = (& git remote get-url origin) -join ''
   $mirrorUrl = $originUrl -replace 'mc-workshop\.git', 'mc-workshop-update.git'
   if (-not (Test-Path (Join-Path $mirrorDir '.git'))) {
-    & git clone $mirrorUrl $mirrorDir 2>&1 | Select-Object -Last 1
+    & git clone $mirrorUrl $mirrorDir 2>$null | Select-Object -Last 1
   } else {
-    & git -C $mirrorDir pull --ff-only 2>&1 | Select-Object -Last 1
+    & git -C $mirrorDir pull --ff-only 2>$null | Select-Object -Last 1
   }
   $mirrorJson = [ordered]@{
     version = $targetVersion
@@ -435,9 +435,9 @@ if ($DryRun) {
     directUrlFallback = $manifest.directUrlFallback
   } | ConvertTo-Json -Depth 5
   [System.IO.File]::WriteAllText((Join-Path $mirrorDir 'version.json'), $mirrorJson + "`n", [Text.UTF8Encoding]::new($false))
-  & git -C $mirrorDir add -A 2>&1 | Out-Null
-  & git -C $mirrorDir -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m "release: version.json -> $targetVersion (sha256 $($exeSha.Substring(0,8)))" 2>&1 | Select-Object -Last 1
-  & git -C $mirrorDir push origin main 2>&1 | Select-Object -Last 1
+  & git -C $mirrorDir add -A 2>$null | Out-Null
+  & git -C $mirrorDir -c user.name='pcypan' -c user.email='pcypan@users.noreply.github.com' commit -m "release: version.json -> $targetVersion (sha256 $($exeSha.Substring(0,8)))" 2>$null | Select-Object -Last 1
+  & git -C $mirrorDir push origin main 2>$null | Select-Object -Last 1
   if ($LASTEXITCODE -eq 0) { $mirrorOk = $true } else { $mirrorErr = "git push 退出码 $LASTEXITCODE" }
   if ($mirrorOk) {
     Ok '旧仓库已同步'
