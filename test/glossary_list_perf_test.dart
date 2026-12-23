@@ -1,7 +1,7 @@
 // 词库大列表滚动性能的 widget 层回归测试。
 // 重点验证：固定行高（O(1) 滚动几何）、滚动期间暂停 Tooltip、
 // 行组件局部刷新、以及搜索高亮在改造后仍然正常。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mc_localizer_flutter/core/app_config.dart';

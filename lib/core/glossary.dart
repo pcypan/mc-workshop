@@ -6,6 +6,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'builtin_glossary.dart';
 import 'cfpa_builtin_glossary.dart';
@@ -41,6 +42,19 @@ Map<String, String> getEffectiveGlossary(
   }
   merged.addAll(userGlossary);
   return merged;
+}
+
+/// 在后台 isolate 里合并生效词库（内置五层 + 用户词库 - 忽略）。
+///
+/// 内置五层预合并（约 46 万条）首次构建实测约 0.8~1.0s，再叠加 18 万条用户词
+/// 约 0.2s；放在主 isolate 上会让窗口冻结一秒多。放后台 isolate 做，
+/// 回传合并好的 Map 实测约 85ms。注意每个新 isolate 都要自己构建一次内置合并，
+/// 所以这个函数适合「构建一次、结果长期缓存」的场景（见 AppConfig 的词库预热）。
+Future<Map<String, String>> getEffectiveGlossaryInIsolate(
+  Map<String, String> userGlossary, {
+  Set<String> ignore = const {},
+}) {
+  return Isolate.run(() => getEffectiveGlossary(userGlossary, ignore: ignore));
 }
 
 /// 基础内置 + CFPA 标准译名 + MC1.7.10 补全 + i18n-dict 标准译名的预合并结果
@@ -415,16 +429,17 @@ _FuzzyIndex _fuzzyIndexFor(
   return built;
 }
 
-/// 模糊替换索引：按首字符分桶、桶内长词优先。
+/// 模糊替换索引：词表哈希直查 + 词尾边界定位，长词优先。
 ///
-/// 大词库下把「每个词条编译一次正则 × 每个待翻译键」降为
-/// 「构建一次索引 + 对文本做一次线性扫描」，语义保持长词优先 + 词边界。
+/// 旧实现按首字符分桶、桶内逐条比前缀：最大的桶（`S` 开头）有 4.5 万条，
+/// 每到一个词首就要把这 4.5 万条扫一遍，实测 555µs/条，30×600 条要 11 秒。
+/// 现在改为：先扫一遍文本记下所有「词尾边界」位置，在每个词首处从最长的
+/// 边界往回用词表哈希直查（`glossary[子串]`），耗时只和文本长度有关，
+/// 与词库有多少条无关。语义保持不变：长词优先 + 词边界 + 先精确后忽略大小写。
 class _FuzzyIndex {
   final Map<String, String> glossary;
-  final Map<int, List<String>> buckets;
 
-  /// 大小写不敏感回退桶（只收**多词短语**），键为首字母小写后的 code unit，
-  /// 值是按长度降序排列的**小写词条**。[ciValue] 给出小写词条 → 译文。
+  /// 忽略大小写回退表：**小写短语 → 译文**（只收多词短语）。
   ///
   /// 为什么需要：原实现按精确大小写匹配，而模组文本里的术语多出现在句中
   /// 小写形态（`... smelting Elemental Echoes in a blast furnace.`），
@@ -434,104 +449,96 @@ class _FuzzyIndex {
   /// 为什么只放开多词短语：单词若也忽略大小写，`{player.name}` 里的 `name`
   /// 会被替换成「名称」，`pehkui:eye_height` 里的 `height` 会变「高度」，
   /// 直接破坏标识符。短语含空格，不会出现在标识符内部。
-  final Map<int, List<String>> ciBuckets;
   final Map<String, String> ciValue;
 
-  const _FuzzyIndex(this.glossary, this.buckets, this.ciBuckets, this.ciValue);
+  final int minLen;
+  final Set<GlossaryTermType>? types;
+  final bool _empty;
 
-  bool get isEmpty => buckets.isEmpty;
+  const _FuzzyIndex(
+    this.glossary,
+    this.ciValue,
+    this.minLen,
+    this.types,
+    this._empty,
+  );
+
+  bool get isEmpty => _empty;
 
   static _FuzzyIndex build(
     Map<String, String> glossary,
     int minLen,
     Set<GlossaryTermType>? types,
   ) {
-    // 先补上「颜色修饰 + 颜色」的派生词条，再建索引：
-    // 派生项与真实词条同等参与「桶内长词优先」，所以 `Dark Gray` 会先于
+    // 先补上「颜色修饰 + 颜色」的派生词条：
+    // 派生项与真实词条同等参与长词优先，所以 `Dark Gray` 会先于
     // `Dark` 命中，逐词拼装就不会发生。词库已有的短语不受影响。
     final g = _withDerivedColors(glossary);
-    final terms = <String>[
-      ...g.keys.where(
-        (t) =>
-            t.length >= minLen &&
-            g[t]!.isNotEmpty &&
-            // types == null 时恒为 true，词表与旧实现逐字一致
-            (types == null || types.contains(termTypeOf(t))),
-      ),
-    ]..sort((a, b) => b.length.compareTo(a.length)); // 长词优先（短语天然优于单词）
-    final buckets = <int, List<String>>{};
-    final ciBuckets = <int, List<String>>{};
+    // 精确匹配直接查 g（哈希表），不需要另建任何桶；这里只建大小写不敏感表。
     final ciValue = <String, String>{};
-    for (final t in terms) {
-      (buckets[t.codeUnitAt(0)] ??= <String>[]).add(t);
-      // 多词短语额外建一份小写索引；全大写短语（如 `MAX HP`）不进，
+    var any = false;
+    g.forEach((t, zh) {
+      if (t.length < minLen || zh.isEmpty) return;
+      // types == null 时恒参与，词表与旧实现逐字一致
+      if (types != null && !types.contains(termTypeOf(t))) return;
+      any = true;
+      // 多词短语才进忽略大小写表；全大写短语（如 `MAX HP`）不进，
       // 那种写法本身就带「缩写」语义，忽略大小写容易误伤普通词。
-      if (t.contains(' ') && t != t.toUpperCase()) {
-        final lc = t.toLowerCase();
-        (ciBuckets[lc.codeUnitAt(0)] ??= <String>[]).add(lc);
-        ciValue[lc] = g[t]!;
-      }
-    }
-    return _FuzzyIndex(g, buckets, ciBuckets, ciValue);
+      // 用「是否含小写字母」判断，避免对每个短语做一次 toUpperCase 分配。
+      if (!t.contains(' ') || !_hasLowerAscii(t)) return;
+      ciValue[t.toLowerCase()] = zh;
+    });
+    return _FuzzyIndex(g, ciValue, minLen, types, !any);
   }
 
-  /// 精确大小写匹配（原行为，桶内已按长度降序，首个即最长）。
-  String? _matchExact(String text, int i) {
-    final list = buckets[text.codeUnitAt(i)];
-    if (list == null) return null;
-    for (final t in list) {
-      final end = i + t.length;
-      if (end > text.length) continue;
-      if (end < text.length && _isWordCu(text.codeUnitAt(end))) continue;
-      if (text.startsWith(t, i)) return t;
+  /// 在位置 [i] 找一个满足词边界、长度 ≥ [minLen] 的最长词条。
+  ///
+  /// [bounds] 是整段文本里所有词尾边界（升序），从后往前试，先命中的即最长。
+  /// 先精确大小写，再回退到多词短语的大小写不敏感匹配（保持旧优先级）。
+  (String, String)? _matchAt(String text, int i, List<int> bounds) {
+    for (var k = bounds.length - 1; k >= 0; k--) {
+      final j = bounds[k];
+      if (j - i < minLen) break;
+      final sub = text.substring(i, j);
+      final zh = glossary[sub];
+      if (zh == null || zh.isEmpty) continue;
+      final ts = types;
+      if (ts != null && !ts.contains(termTypeOf(sub))) continue;
+      return (sub, zh);
     }
-    return null;
-  }
-
-  /// 忽略大小写匹配，返回命中词条的**小写形式**（即 [ciValue] 的键）。
-  String? _matchIgnoreCase(String text, int i) {
-    final cu = text.codeUnitAt(i);
-    // ASCII 大小写折叠；非 ASCII 首字母直接原样当键（词条都是英文，不影响）
-    final key = (cu >= 0x41 && cu <= 0x5A) ? cu + 0x20 : cu;
-    final list = ciBuckets[key];
-    if (list == null) return null;
-    for (final t in list) {
-      final end = i + t.length;
-      if (end > text.length) continue;
-      if (end < text.length && _isWordCu(text.codeUnitAt(end))) continue;
-      if (_ciStartsWith(text, i, t)) return t;
+    if (ciValue.isEmpty) return null;
+    for (var k = bounds.length - 1; k >= 0; k--) {
+      final j = bounds[k];
+      if (j - i < minLen) break;
+      final sub = text.substring(i, j);
+      final zh = ciValue[sub.toLowerCase()];
+      if (zh == null || zh.isEmpty) continue;
+      return (sub, zh);
     }
     return null;
   }
 
-  /// 逐字符折叠大小写比较，避免 `substring().toLowerCase()` 每次都分配字符串。
-  /// 词库上万条时该路径在每个字符位置都会走，省下的分配很可观。
-  static bool _ciStartsWith(String text, int start, String lowerTerm) {
-    for (var k = 0; k < lowerTerm.length; k++) {
-      var a = text.codeUnitAt(start + k);
-      if (a >= 0x41 && a <= 0x5A) a += 0x20;
-      if (a != lowerTerm.codeUnitAt(k)) return false;
-    }
-    return true;
-  }
-
-  /// 单次扫描完成替换：位置 i 处取桶内最长的、满足词边界的词条。
+  /// 单次扫描完成替换：位置 i 处取满足词边界的最长词条。
   String replace(String text) {
-    if (buckets.isEmpty || text.isEmpty) return text;
+    if (_empty || text.isEmpty) return text;
+    final n = text.length;
+    // 词尾边界位置：j 处后面不是单词字符（或已到文本末尾），词条才能在这里结束。
+    final bounds = <int>[];
+    for (var j = minLen; j <= n; j++) {
+      if (j == n || !_isWordCu(text.codeUnitAt(j))) bounds.add(j);
+    }
     final buf = StringBuffer();
     var i = 0;
     var lastCu = 0; // 已输出内容的最后一个 code unit（左词边界依据）
-    while (i < text.length) {
+    while (i < n) {
       final cu = text.codeUnitAt(i);
       String? hit;
       String? zh;
       if (i == 0 || !_isWordCu(lastCu)) {
-        hit = _matchExact(text, i);
-        if (hit != null) {
-          zh = glossary[hit];
-        } else {
-          hit = _matchIgnoreCase(text, i);
-          if (hit != null) zh = ciValue[hit];
+        final got = _matchAt(text, i, bounds);
+        if (got != null) {
+          hit = got.$1;
+          zh = got.$2;
         }
       }
       // 子短语替换不得引入被替换片段里没有的格式指示符。
@@ -555,6 +562,16 @@ class _FuzzyIndex {
     return buf.toString().replaceAll(_cjkSpaces, '');
   }
 }
+
+/// 是否含 ASCII 小写字母（用来判断短语不是「全大写缩写」）。
+bool _hasLowerAscii(String s) {
+  for (var i = 0; i < s.length; i++) {
+    final c = s.codeUnitAt(i);
+    if (c >= 0x61 && c <= 0x7A) return true;
+  }
+  return false;
+}
+
 
 /// 从一次翻译结果里提取「本次新学到的词条（delta）」。
 ///

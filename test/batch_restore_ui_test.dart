@@ -1,5 +1,5 @@
 // 批量页「一键还原备份」按钮的 UI 回归。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mc_localizer_flutter/batch_tab.dart';

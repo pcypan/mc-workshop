@@ -1,7 +1,7 @@
 /// 驾驶舱侧栏的跨组搜索：入口分 4 组后，低频功能靠搜索直达。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/ui/cockpit_sidebar.dart';
 

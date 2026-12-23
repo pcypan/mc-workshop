@@ -321,4 +321,37 @@ void main() {
     expect(entry.translations['k.banana'], '香蕉');
     expect(entry.doneKeys, 2);
   });
+
+  test('后台 isolate 扫描：结果按路径顺序回传，坏包只影响自己，进度逐个上报', () async {
+    final mods = Directory('${tmp.path}${Platform.pathSeparator}mods')
+      ..createSync(recursive: true);
+    final sep = Platform.pathSeparator;
+    _writeJar('${mods.path}${sep}a.jar', {'k.a': 'Stone'});
+    File('${mods.path}${sep}broken.jar').writeAsBytesSync(const [1, 2, 3]);
+    _writeJar('${mods.path}${sep}z.jar', {'k.z': 'Iron Sword'});
+
+    // 词库带一条模糊可用的术语：验证隔离环境里索引照样生效。
+    final progress = <String>[];
+    final result = await scanWorkshopDirectory(
+      mods.path,
+      glossary: const {'Stone': '石头'},
+      progressCb: (done, total) => progress.add('$done/$total'),
+    );
+
+    expect(result.scannedJars, 3);
+    expect(result.failed, 1);
+    expect(result.entries.map((e) => e.name).toList(), [
+      'a.jar',
+      'broken.jar',
+      'z.jar',
+    ]);
+    final a = result.entries.first;
+    expect(a.status, WorkshopEntryStatus.done, reason: '唯一词条被词库精确预填，无需再翻译');
+    expect(a.prefilledKeys, 1, reason: '精确命中词库的条目应在 worker 里完成预填');
+    expect(a.translations['k.a'], '石头');
+    final z = result.entries.last;
+    expect(z.remaining['k.z'], 'Iron Sword');
+    expect(result.entries[1].status, WorkshopEntryStatus.failed);
+    expect(progress, ['1/3', '2/3', '3/3']);
+  });
 }

@@ -9,7 +9,7 @@ import 'dart:convert';
 import 'dart:isolate' show Isolate;
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart' show Color, HSLColor;
+import 'package:material_ui/material_ui.dart' show Color, HSLColor;
 import 'package:flutter/services.dart' show rootBundle;
 
 /// 部件类别：从真实皮肤挖出的局部贴片（内层小块 + 外层半透明片）。

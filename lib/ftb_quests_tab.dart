@@ -3,7 +3,7 @@
 library;
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/backend_factory.dart' show buildEngine, engineToBackend;
 import 'core/cancel_tasks.dart';
@@ -201,7 +201,7 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
     if (spans.isEmpty || !_ensureBackendConfigured()) return null;
     final flat = <String, String>{for (final s in spans) s.source: s.source};
     final (prefilled, remaining) =
-        applyGlossary(flat, widget.cfg.effectiveGlossary);
+        applyGlossary(flat, await widget.cfg.effectiveGlossaryAsync());
     final translations = <String, String>{...prefilled};
     if (remaining.isNotEmpty) {
       try {
@@ -236,6 +236,8 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
       final flat = <String, String>{
         for (final s in _selectedSpans) s.source: s.source,
       };
+      final glossary = await widget.cfg.effectiveGlossaryAsync();
+      if (!mounted) return;
       final edited = await showDialog<Map<String, String>>(
         context: context,
         barrierDismissible: false,
@@ -243,7 +245,7 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
           title: 'FTB Quests 译文预览（可逐条修改）',
           source: flat,
           translation: translations,
-          glossary: widget.cfg.effectiveGlossary,
+          glossary: glossary,
           confirmLabel: '确认并写回',
           onConfirm: (t) => Navigator.of(ctx).pop(t),
         ),

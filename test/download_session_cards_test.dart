@@ -1,7 +1,7 @@
 /// 内嵌下载进度卡：完成后不再在游戏中心常驻，失败仍可见。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/launcher/download_registry.dart';
 import 'package:mc_localizer_flutter/ui/download_session_cards.dart';

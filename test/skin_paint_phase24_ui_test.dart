@@ -1,7 +1,7 @@
 /// 二期 + 四期 UI 接线回归：笔刷高级面板、渐变工具、跨面续笔开关、整图换色系。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/ui/manual_skin_painter_page.dart';
 

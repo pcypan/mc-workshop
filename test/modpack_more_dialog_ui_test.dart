@@ -3,7 +3,7 @@
 /// 用 crawler 注入避免触碰真实网络。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/launcher/modpack_link_crawler.dart';
 import 'package:mc_localizer_flutter/ui/modpack_more_dialog.dart';

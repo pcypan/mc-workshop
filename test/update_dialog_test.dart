@@ -1,7 +1,7 @@
 // 启动更新弹窗测试：展示版本/说明、三个动作、下载进度与结果。
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/auto_updater.dart';
 import 'package:mc_localizer_flutter/core/update_checker.dart'

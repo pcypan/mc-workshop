@@ -2,7 +2,7 @@
 // 这里只管外观，不含任何业务逻辑。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// 强调色方案：蓝（默认）/ 草绿 / 紫 / 橙 / 青，参考 HMCL 的主题自定义。
 /// 只替换主色系（grass / grassDeep / grassSoft / onGrass / diamond），

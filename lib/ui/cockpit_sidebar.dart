@@ -4,7 +4,7 @@
 /// 这类低频功能要先想它在哪组，搜索比记分组快。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 

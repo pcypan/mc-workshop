@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.10.26+21
+version: 1.10.27+22
 
 environment:
   sdk: ^3.13.7
@@ -52,6 +52,8 @@ dependencies:
   # webview_flutter 混用（混用会导致 Webview 控件参数不匹配）。
   # 预览页与 skinview3d bundle 全部打包进 assets，离线可用。
   webview_flutter_windows: ^1.3.2
+  material_ui: ^1.14.0
+  cupertino_ui: ^1.1.8
 
 dev_dependencies:
   flutter_test:

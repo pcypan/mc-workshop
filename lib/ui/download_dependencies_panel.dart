@@ -4,7 +4,7 @@
 /// 安装动作通过回调交回父 State。原内联版本的 item 参数是死参数，此处移除。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/mod_dependencies.dart' show ModDependency, ModDependencyResult;
 import 'theme.dart' show McColors;

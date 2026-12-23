@@ -1,7 +1,7 @@
 /// split file
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'launcher/crash_analyzer.dart';
 import 'launcher/prereq_components.dart';

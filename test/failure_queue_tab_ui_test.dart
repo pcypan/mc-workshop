@@ -1,7 +1,7 @@
 // 失败与诊断页 UI 回归：条目可见、清空后徽标回调、日志面板展示。
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mc_localizer_flutter/core/diagnostics/translate_diagnostics.dart';

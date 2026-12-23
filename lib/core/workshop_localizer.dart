@@ -15,7 +15,8 @@ import 'glossary_audit.dart' show GlossaryTermType;
 import 'jar_collect.dart' show collectJarsFromDir;
 import 'jar_utils.dart' show zhEntryName;
 import 'lang_parser.dart' show serializeLangZh;
-import 'localizer.dart' show LocalizationPrep, prepareLocalization;
+import 'localizer.dart'
+    show LocalizationPrep, prepareLocalizationsInIsolate;
 import 'placeholders.dart' show checkTranslationKeepsPlaceholders, hasCjk;
 import 'quality.dart' show QualityReport, checkQuality;
 
@@ -174,52 +175,54 @@ Future<WorkshopScanResult> scanWorkshopDirectory(
   required Map<String, String> glossary,
   bool useFuzzy = true,
   Set<GlossaryTermType>? termTypes,
+  void Function(int done, int total)? progressCb,
 }) async {
   final collect = await collectJarsFromDir(inputPath);
+  final jars = collect.jars;
+  // 解压 + 解析 + 词库预填全部放到后台 isolate：词库只传一次，模糊索引在
+  // worker 里只建一次，每个 JAR 的几十到上百毫秒不再占主线程。
+  final outcomes = await prepareLocalizationsInIsolate(
+    jars,
+    glossary: glossary,
+    useFuzzy: useFuzzy,
+    termTypes: termTypes,
+    progressCb: progressCb,
+  );
+
   final entries = <WorkshopEntry>[];
   var failed = 0;
-  var index = 0;
-
-  for (final jar in collect.jars) {
-    index++;
-    // 提取 JAR 里的语言文件完全是同步 IO + 解析：几百个 Mod 连续跑会把
-    // 事件循环占满，界面长时间不重绘会被系统判成「未响应」。每 8 个让出
-    // 一次，保证进度与窗口消息能处理。
-    if (index % 8 == 0) await Future<void>.delayed(Duration.zero);
-    try {
-      final prep = prepareLocalization(
-        jar,
-        glossary: glossary,
-        useFuzzy: useFuzzy,
-        termTypes: termTypes,
-      );
-      final entry = WorkshopEntry(jar, prep: prep)
-        ..totalKeys = prep.baseFlat.length
-        ..existingKeys = prep.baseTranslations.length
-        ..prefilledKeys = prep.prefilled.length
-        ..remainingKeys = prep.remaining.length
-        ..translations.addAll({
-          ...prep.baseTranslations,
-          ...prep.prefilled,
-        });
-      if (prep.remaining.isEmpty) {
-        entry.status = WorkshopEntryStatus.done;
-        entry.detail = '已有译名覆盖全部条目，可直接导出';
-      } else {
-        entry.status = WorkshopEntryStatus.scanned;
-        entry.detail = '待翻译 ${prep.remaining.length} 条';
-      }
-      entries.add(entry);
-    } catch (e) {
+  for (var i = 0; i < jars.length; i++) {
+    final jar = jars[i];
+    final outcome = outcomes[i];
+    final prep = outcome.prep;
+    if (prep == null) {
       failed++;
       entries.add(
         WorkshopEntry(
           jar,
           status: WorkshopEntryStatus.failed,
-          detail: '提取失败：$e',
+          detail: '提取失败：${outcome.error}',
         ),
       );
+      continue;
     }
+    final entry = WorkshopEntry(jar, prep: prep)
+      ..totalKeys = prep.baseFlat.length
+      ..existingKeys = prep.baseTranslations.length
+      ..prefilledKeys = prep.prefilled.length
+      ..remainingKeys = prep.remaining.length
+      ..translations.addAll({
+        ...prep.baseTranslations,
+        ...prep.prefilled,
+      });
+    if (prep.remaining.isEmpty) {
+      entry.status = WorkshopEntryStatus.done;
+      entry.detail = '已有译名覆盖全部条目，可直接导出';
+    } else {
+      entry.status = WorkshopEntryStatus.scanned;
+      entry.detail = '待翻译 ${prep.remaining.length} 条';
+    }
+    entries.add(entry);
   }
 
   return WorkshopScanResult(

@@ -13,7 +13,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/material.dart' show HSLColor;
+import 'package:material_ui/material_ui.dart' show HSLColor;
 
 /// 画布边长（皮肤贴图固定 64）。
 const int kCanvasSize = 64;

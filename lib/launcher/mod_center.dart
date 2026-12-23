@@ -801,34 +801,86 @@ class ModpackMissingFile {
   String toString() => '$path（$reason）';
 }
 
-/// 目标已有、或本地任一来源命中时，把文件复制到目标并返回 true。
+/// 本地复用判定结果：[none] 没命中，[exists] 目标已在，[copy] 需从 [src] 复制。
+enum _ReuseDecision { none, exists, copy }
+
+/// 只做判定、不动磁盘。
 ///
-/// 与汉化页共用 [LocalModIndex] 的判定口径：文件名 → 身份键 → slug → modId。
+/// 目标已有同名文件 → 直接保留；本地任一来源命中同一 Mod（与汉化页共用
+/// [LocalModIndex] 口径：文件名 → 身份键 → slug → modId）→ 记为可复制。
 /// 不按清单 hash 否决——汉化会改写 jar，hash 必然对不上，硬校验等于每次
 /// 重装都把汉化成果覆盖掉。真正下载下来的文件仍由 [FileChecker] 校验。
-bool _reuseLocalMod(
+///
+/// 真正的复制在后台 isolate 批量做（见 [_ReuseBatch]），主线程不再逐个
+/// `copySync` 几十 MB 的 jar。
+({_ReuseDecision kind, String src}) _decideLocalReuse(
   LocalModIndex index,
   String out,
   String rel, {
   int size = 0,
 }) {
-  final target = File(out);
-  if (target.existsSync()) return true;
+  if (File(out).existsSync()) return (kind: _ReuseDecision.exists, src: '');
   // 索引只收 jar；config / 资源包等非 Mod 文件仅做「目标已存在」判断，
   // 不能拿同名 jar 去顶替。
-  if (!rel.toLowerCase().endsWith('.jar')) return false;
+  if (!rel.toLowerCase().endsWith('.jar')) {
+    return (kind: _ReuseDecision.none, src: '');
+  }
   final src = index.find(rel, size: size);
-  if (src == null) return false;
-  if (src.toLowerCase() == out.toLowerCase()) return true;
-  try {
-    target.parent.createSync(recursive: true);
-    File(src).copySync(out);
-    return true;
-  } catch (_) {
-    // 源文件被占用 / 跨盘复制失败：退回下载，不影响安装。
-    return false;
+  if (src == null) return (kind: _ReuseDecision.none, src: '');
+  if (src.toLowerCase() == out.toLowerCase()) {
+    return (kind: _ReuseDecision.exists, src: '');
+  }
+  return (kind: _ReuseDecision.copy, src: src);
+}
+
+/// 复用复制批次：收集待复制的 (源, 目标)，一次性丢后台 isolate 复制；
+/// 单条复制失败（源被占用 / 跨盘失败）执行回退回调去下载，与旧版逐条
+/// 同步复制失败时的语义一致。
+class _ReuseBatch {
+  final _jobs = <(String, String)>[];
+  final _fallbacks = <void Function()>[];
+
+  bool get isEmpty => _jobs.isEmpty;
+
+  void defer(String src, String out, void Function() onCopyFailed) {
+    _jobs.add((src, out));
+    _fallbacks.add(onCopyFailed);
+  }
+
+  /// 返回成功复制的条数；失败条目执行其回退回调。
+  Future<int> flush() async {
+    if (_jobs.isEmpty) return 0;
+    final jobs = List<(String, String)>.of(_jobs);
+    final results = await Isolate.run(() {
+      final ok = <bool>[];
+      for (final (src, out) in jobs) {
+        try {
+          final t = File(out);
+          t.parent.createSync(recursive: true);
+          File(src).copySync(out);
+          ok.add(true);
+        } catch (_) {
+          ok.add(false);
+        }
+      }
+      return ok;
+    });
+    var done = 0;
+    for (var i = 0; i < results.length; i++) {
+      if (results[i]) {
+        done++;
+      } else {
+        _fallbacks[i]();
+      }
+    }
+    return done;
   }
 }
+
+/// 本地 Mod 索引扫描放后台：复用来源可能是整个游戏目录 / 汉化工作目录，
+/// 大目录递归 listSync 会顿住主线程，这里整段丢 isolate。
+Future<LocalModIndex> _scanLocalModIndexInIsolate(List<String> roots) =>
+    Isolate.run(() => LocalModIndex.scan(roots));
 
 /// 统一整合包安装入口：按压缩包内容识别 Modrinth / CurseForge。
 ///
@@ -843,7 +895,19 @@ bool _reuseLocalMod(
 ///   - 只解压真正需要的条目（清单很小、overrides 通常几十 MB，远端 Mod 本就不在包里）；
 ///   - 全程在 isolate，主线程保持响应。
 /// 重新编码后下游 `_installMrpackBytes` / `_installCurseforgeBytes` 逻辑零改动。
-List<int> _slimPackBytes(String archivePath) {
+/// 后台精简结果的完整回传：精简字节 + 同一遍扫描里识别出的清单信息。
+///
+/// 主线程据此直接分流到各安装器，不必再把精简包整体 `decodeBytes` 一遍
+/// （包内 overrides 有几十 MB，同步 inflate 正是安装卡顿的来源之一）。
+typedef SlimPackInfo = ({
+  List<int> bytes,
+  String? manifestEntry,
+  String manifestPrefix,
+  ModpackKind? kind,
+  String manifestJson,
+});
+
+SlimPackInfo _slimPackSync(String archivePath) {
   final input = InputFileStream(archivePath);
   late Archive zip;
   try {
@@ -925,14 +989,34 @@ List<int> _slimPackBytes(String archivePath) {
       final content = f.content;
       slim.addFile(ArchiveFile(n, content.length, content));
     }
-    return ZipEncoder().encode(slim);
+    String manifestJson = '';
+    if (hit != null) {
+      for (final f in slim.files) {
+        if (f.name == hit.entryName) {
+          manifestJson = utf8.decode(f.content, allowMalformed: true);
+          break;
+        }
+      }
+    }
+    return (
+      bytes: ZipEncoder().encode(slim),
+      manifestEntry: hit?.entryName,
+      manifestPrefix: hit?.prefix ?? '',
+      kind: hit?.kind,
+      manifestJson: manifestJson,
+    );
   } finally {
     input.close();
   }
 }
 
+/// 流式 + isolate 精简整合包；携带清单信息一起回传，见 [SlimPackInfo]。
+Future<SlimPackInfo> slimPackInIsolate(String archivePath) =>
+    Isolate.run(() => _slimPackSync(archivePath));
+
+/// 只取精简字节的兼容入口（旧调用方与测试在用）。
 Future<List<int>> slimPackBytesInIsolate(String archivePath) =>
-    Isolate.run(() => _slimPackBytes(archivePath));
+    Isolate.run(() => _slimPackSync(archivePath).bytes);
 
 /// 返回 (已安装文件数, 实例名)。
 Future<(int, String)> installModpack(
@@ -985,31 +1069,35 @@ Future<(int, String)> installModpack(
   if (mcDir.isEmpty || !Directory(mcDir).existsSync()) {
     throw Exception('游戏目录不存在：$mcDir');
   }
-  // 流式 + isolate：只提取清单与 overrides，避免主线程整包读 1~2 GB。
-  final bytes = await slimPackBytesInIsolate(archivePath);
-  final zip = ZipDecoder().decodeBytes(bytes);
-  // 与识别层、安装需求层共用 resolvePackManifest：同一张清单表、同一套
-  // 优先级，五种格式都能落到各自的分支，不再出现「预览认得、安装报未识别」。
-  final hit = resolvePackManifest(zip.files.map((e) => e.name));
-  if (hit == null) {
+  // 流式 + isolate：只提取清单与 overrides，清单解析也在后台一并做完，
+  // 主线程不再整包 decodeBytes（几十 MB overrides 的 inflate 会冻结界面）。
+  final slim = await slimPackInIsolate(archivePath);
+  final entry = slim.manifestEntry;
+  final kind0 = slim.kind;
+  if (entry == null || kind0 == null) {
     throw Exception(
       '未识别的整合包：需要 modrinth.index.json / manifest.json / '
       'mcbbs.packmeta / mmc-pack.json / modpack.json 之一',
     );
   }
-  final manifestJson = _packJsonFromEntry(zip, hit.entryName);
+  // 与识别层、安装需求层共用 resolvePackManifest：同一张清单表、同一套
+  // 优先级，五种格式都能落到各自的分支，不再出现「预览认得、安装报未识别」。
+  final manifestJson = _decodeManifestText(entry, slim.manifestJson);
   // manifest.json 带 addons 的是 MCBBS 包（PCL 同款判别），改判后按 addons 下载。
-  var kind = hit.kind;
+  var kind = kind0;
   if (kind == ModpackKind.curseforge && manifestIsMcbbs(manifestJson)) {
     kind = ModpackKind.mcbbs;
   }
+  final bytes = slim.bytes;
+  final prefix = slim.manifestPrefix;
   switch (kind) {
     case ModpackKind.mrpack:
       return _installMrpackBytes(
         bytes,
         mcDir,
-        indexEntry: hit.entryName,
-        packPrefix: hit.prefix,
+        indexEntry: entry,
+        packPrefix: prefix,
+        manifestJson: manifestJson,
         manager: manager,
         onProgress: onProgress,
         cancel: cancel,
@@ -1026,8 +1114,9 @@ Future<(int, String)> installModpack(
       return _installCurseforgeBytes(
         bytes,
         mcDir,
-        manifestEntry: hit.entryName,
-        packPrefix: hit.prefix,
+        manifestEntry: entry,
+        packPrefix: prefix,
+        manifestJson: manifestJson,
         manager: manager,
         onProgress: onProgress,
         cancel: cancel,
@@ -1045,8 +1134,9 @@ Future<(int, String)> installModpack(
       return _installMcbbsBytes(
         bytes,
         mcDir,
-        manifestEntry: hit.entryName,
-        packPrefix: hit.prefix,
+        manifestEntry: entry,
+        packPrefix: prefix,
+        manifestJson: manifestJson,
         manager: manager,
         onProgress: onProgress,
         cancel: cancel,
@@ -1068,14 +1158,26 @@ Future<(int, String)> installModpack(
         bytes,
         mcDir,
         kind: kind,
-        manifestEntry: hit.entryName,
-        packPrefix: hit.prefix,
+        manifestEntry: entry,
+        packPrefix: prefix,
         requireVersion: requireVersion,
         versionRoots: versionRoots,
       );
     default:
       throw Exception('不支持的整合包类型：${kind.name}');
   }
+}
+
+/// 把后台回传的清单文本解析成 JSON 对象；失败给出与旧实现一致的提示。
+Map<String, dynamic> _decodeManifestText(String entry, String text) {
+  Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } catch (e) {
+    throw Exception('整合包清单 $entry 解析失败：$e');
+  }
+  if (decoded is Map) return Map<String, dynamic>.from(decoded);
+  throw Exception('整合包清单 $entry 格式异常（不是 JSON 对象）');
 }
 
 /// 从 zip 里读出清单 JSON（按条目名精确匹配），失败抛明确异常。
@@ -1142,9 +1244,14 @@ Future<(int, String)> installMrpack(
 }) async {
   final f = File(archivePath);
   if (!f.existsSync()) throw Exception('整合包文件不存在：$archivePath');
+  final slim = await slimPackInIsolate(archivePath);
   return _installMrpackBytes(
-    await slimPackBytesInIsolate(archivePath),
+    slim.bytes,
     mcDir,
+    indexEntry: slim.manifestEntry ?? mrpackIndex,
+    manifestJson: slim.manifestEntry == null
+        ? null
+        : _decodeManifestText(slim.manifestEntry!, slim.manifestJson),
     onProgress: onProgress,
     cancel: cancel,
     onFailures: onFailures,
@@ -1163,6 +1270,10 @@ Future<(int, String)> _installMrpackBytes(
   /// 清单所在目录前缀（'' 或 'MyPack/'），内容目录跟它同级。
   String packPrefix = '',
 
+  /// 已由后台 isolate 解析好的清单；为空时回退到主线程解码 [bytes]
+  /// （仅内部兜底用，正常入口都会传）。
+  Map<String, dynamic>? manifestJson,
+
   /// 传入后把文件批量下载登记到统一下载管理页。
   DownloadManager? manager,
   void Function(NetProgress)? onProgress,
@@ -1176,19 +1287,11 @@ Future<(int, String)> _installMrpackBytes(
   List<String> reuseModRoots = const [],
   Future<void> Function()? gate,
 }) async {
-  final zip = ZipDecoder().decodeBytes(bytes);
-  ArchiveFile? indexRec;
-  for (final f in zip.files) {
-    if (f.name == indexEntry ||
-        f.name.toLowerCase() == indexEntry.toLowerCase()) {
-      indexRec = f;
-      break;
-    }
-  }
-  if (indexRec == null) {
-    throw Exception('不是有效的 .mrpack（缺 $indexEntry）');
-  }
-  final idx = jsonDecode(utf8.decode(indexRec.content));
+  final Object idx = manifestJson ??
+      (() {
+        final zip = ZipDecoder().decodeBytes(bytes);
+        return _packJsonFromEntry(zip, indexEntry);
+      })();
   if (idx is! Map) throw Exception('mrpack 索引格式异常');
   final name = '${idx['name'] ?? 'modpack'}';
   final deps = idx['dependencies'];
@@ -1202,7 +1305,9 @@ Future<(int, String)> _installMrpackBytes(
   final parseMissing = <ModpackMissingFile>[];
   final optionalMods = <String>[];
   // 与汉化页共用的本地索引：目标目录 + 汉化工作目录 + 游戏库实例。
-  final localIndex = LocalModIndex.scan([mcDir, ...reuseModRoots]);
+  // 扫描丢后台 isolate；命中的复用复制先收集，统一批量后台复制。
+  final localIndex = await _scanLocalModIndexInIsolate([mcDir, ...reuseModRoots]);
+  final reuse = _ReuseBatch();
   var reused = 0;
   if (rawFiles is List) {
     for (final e in rawFiles.whereType<Map<String, dynamic>>()) {
@@ -1217,51 +1322,32 @@ Future<(int, String)> _installMrpackBytes(
       // 与整合包页签共用同一套白名单校验（release 下 assert 不可靠）。
       final out = rel.isEmpty ? null : safeModpackTarget(mcDir, rel);
       if (out == null) throw Exception('整合包含非法文件路径：$rel');
-      if (_reuseLocalMod(
+      final dec = _decideLocalReuse(
         localIndex,
         out,
         rel,
         size: (e['fileSize'] as num?)?.toInt() ?? 0,
-      )) {
+      );
+      if (dec.kind == _ReuseDecision.exists) {
         reused++;
         continue;
       }
-      final hashes = e['hashes'];
-      final sha = hashes is Map ? hashes['sha1'] as String? : null;
-      final downloads = e['downloads'];
-      final rawUrls = downloads is List
-          ? downloads.whereType<String>().toList()
-          : <String>[];
-      // 统一源规则：清单里的每个下载地址都过 DlSources.forFile 展开/去重。
-      final urls = <String>[];
-      for (final u in rawUrls) {
-        for (final resolved in DlSources.forFile(u)) {
-          if (!urls.contains(resolved)) urls.add(resolved);
-        }
+      NetFile? buildTask() {
+        return _mrpackNetFile(e, rel, out, parseMissing);
       }
-      if (urls.isEmpty) {
-        // PCL 同款兜底：清单没给下载地址时用 sha1 从 Modrinth 反查，
-        // 该端点 302 到真实 CDN，作为额外源交给 NetFile 自动回退。
-        // 没有哈希也没链接的文件无法补下，明确记入缺失清单，绝不静默丢弃。
-        if (sha != null && sha.isNotEmpty && sha.length == 40) {
-          urls.add('$_mrApi/version_file/$sha/download');
-        } else {
-          parseMissing.add(ModpackMissingFile(rel, '清单未提供下载地址或 SHA1'));
-          continue;
-        }
+
+      if (dec.kind == _ReuseDecision.copy) {
+        reuse.defer(dec.src, out, () {
+          final t = buildTask();
+          if (t != null) tasks.add(t);
+        });
+        continue;
       }
-      tasks.add(
-        NetFile(
-          urls,
-          out,
-          checker: FileChecker(
-            actualSize: (e['fileSize'] as num?)?.toInt() ?? 0,
-            hash: sha,
-          ),
-        ),
-      );
+      final t = buildTask();
+      if (t != null) tasks.add(t);
     }
   }
+  reused += await reuse.flush();
   final int failedCount;
   final List<String> failedPaths;
   final bool wasCancelled;
@@ -1305,10 +1391,79 @@ Future<(int, String)> _installMrpackBytes(
   if (optionalMods.isNotEmpty) onOptionalMods?.call(optionalMods);
 
   var copied = 0;
-  // 客户端侧同时接受 overrides/ 与 client-overrides/，忽略 server-overrides/。
-  // 清单在一级目录下时（MyPack/modrinth.index.json），内容目录与之同级，
-  // 两个前缀都要带上清单前缀；同时保留裸前缀兜底，兼容清单前缀与内容
-  // 目录不同级的包。
+  // overrides 解压与落盘整段丢后台 isolate：zip inflate 与逐文件写入
+  // 都不再占主线程。
+  copied =
+      await _writeMrpackOverridesInIsolate(bytes, mcDir, packPrefix);
+  return (tasks.length - failedCount + copied + reused, name);
+}
+
+/// 为 mrpack 清单条目构造下载任务。
+///
+/// 清单既没下载地址也没 SHA1（无法反查）时记入 [parseMissing] 并返回
+/// null，由调用方决定是否提前返回；绝不静默丢弃。
+NetFile? _mrpackNetFile(
+  Map<String, dynamic> e,
+  String rel,
+  String out,
+  List<ModpackMissingFile> parseMissing,
+) {
+  final hashes = e['hashes'];
+  final sha = hashes is Map ? hashes['sha1'] as String? : null;
+  final downloads = e['downloads'];
+  final rawUrls =
+      downloads is List ? downloads.whereType<String>().toList() : <String>[];
+  // 统一源规则：清单里的每个下载地址都过 DlSources.forFile 展开/去重。
+  final urls = <String>[];
+  for (final u in rawUrls) {
+    for (final resolved in DlSources.forFile(u)) {
+      if (!urls.contains(resolved)) urls.add(resolved);
+    }
+  }
+  if (urls.isEmpty) {
+    // PCL 同款兜底：清单没给下载地址时用 sha1 从 Modrinth 反查，
+    // 该端点 302 到真实 CDN，作为额外源交给 NetFile 自动回退。
+    if (sha != null && sha.isNotEmpty && sha.length == 40) {
+      urls.add('$_mrApi/version_file/$sha/download');
+    } else {
+      parseMissing.add(ModpackMissingFile(rel, '清单未提供下载地址或 SHA1'));
+      return null;
+    }
+  }
+  return NetFile(
+    urls,
+    out,
+    checker: FileChecker(
+      actualSize: (e['fileSize'] as num?)?.toInt() ?? 0,
+      hash: sha,
+    ),
+  );
+}
+
+/// 后台把 mrpack 的 overrides/ 与 client-overrides/ 落到 [mcDir]。
+///
+/// 客户端侧同时接受 overrides/ 与 client-overrides/，忽略 server-overrides/；
+/// 清单在一级目录下时（MyPack/modrinth.index.json），两个前缀都要带上清单
+/// 前缀，同时保留裸前缀兜底。返回写入的文件数；非法路径抛 Exception。
+Future<int> _writeMrpackOverridesInIsolate(
+  List<int> bytes,
+  String mcDir,
+  String packPrefix,
+) async {
+  final r = await Isolate.run(() {
+    try {
+      final zip = ZipDecoder().decodeBytes(bytes);
+      return (n: _writeMrpackOverrides(zip, mcDir, packPrefix), err: null);
+    } catch (e) {
+      return (n: 0, err: _isoErrText(e));
+    }
+  });
+  if (r.err != null) throw Exception(r.err);
+  return r.n;
+}
+
+/// [_writeMrpackOverridesInIsolate] 的同步实现（isolate 内执行）。
+int _writeMrpackOverrides(Archive zip, String mcDir, String packPrefix) {
   final prefixes = <String>[
     if (packPrefix.isNotEmpty) ...[
       '${packPrefix}overrides/',
@@ -1317,6 +1472,7 @@ Future<(int, String)> _installMrpackBytes(
     'overrides/',
     'client-overrides/',
   ];
+  var copied = 0;
   for (final f in zip.files) {
     final n = f.name.replaceAll('\\', '/');
     if (n.endsWith('/')) continue;
@@ -1341,7 +1497,13 @@ Future<(int, String)> _installMrpackBytes(
     File(out).writeAsBytesSync(f.content);
     copied++;
   }
-  return (tasks.length - failedCount + copied + reused, name);
+  return copied;
+}
+
+/// isolate 内异常的纯文本：去掉 `Exception: ` 前缀，主线程还原时不会叠加。
+String _isoErrText(Object e) {
+  final s = '$e';
+  return s.startsWith('Exception: ') ? s.substring(11) : s;
 }
 
 /// 安装 CurseForge 整合包（manifest.zip）：按 projectID/fileID 解析下载地址。
@@ -1363,9 +1525,14 @@ Future<(int, String)> installCurseforgePack(
 }) async {
   final f = File(archivePath);
   if (!f.existsSync()) throw Exception('整合包文件不存在：$archivePath');
+  final slim = await slimPackInIsolate(archivePath);
   return _installCurseforgeBytes(
-    await slimPackBytesInIsolate(archivePath),
+    slim.bytes,
     mcDir,
+    manifestEntry: slim.manifestEntry ?? 'manifest.json',
+    manifestJson: slim.manifestEntry == null
+        ? null
+        : _decodeManifestText(slim.manifestEntry!, slim.manifestJson),
     onProgress: onProgress,
     cancel: cancel,
     onFailures: onFailures,
@@ -1500,6 +1667,9 @@ Future<(int, String)> _installCurseforgeBytes(
   /// 清单所在目录前缀（'' 或 'MyPack/'），overrides 与之同级。
   String packPrefix = '',
 
+  /// 已由后台 isolate 解析好的清单；为空时回退到主线程解码 [bytes]。
+  Map<String, dynamic>? manifestJson,
+
   DownloadManager? manager,
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
@@ -1513,20 +1683,25 @@ Future<(int, String)> _installCurseforgeBytes(
   List<String> reuseModRoots = const [],
   Future<void> Function()? gate,
 }) async {
-  final zip = ZipDecoder().decodeBytes(bytes);
-  ArchiveFile? manifestRec;
-  for (final f in zip.files) {
-    if (f.name == manifestEntry ||
-        f.name.toLowerCase() == manifestEntry.toLowerCase()) {
-      manifestRec = f;
-      break;
-    }
-  }
-  if (manifestRec == null) {
-    throw Exception('不是有效的 CurseForge 整合包（缺 $manifestEntry）');
-  }
-  final m = jsonDecode(utf8.decode(manifestRec.content));
-  if (m is! Map) throw Exception('整合包清单格式异常');
+  final Map<String, dynamic> m = manifestJson ??
+      (() {
+        final zip = ZipDecoder().decodeBytes(bytes);
+        ArchiveFile? manifestRec;
+        for (final f in zip.files) {
+          if (f.name == manifestEntry ||
+              f.name.toLowerCase() == manifestEntry.toLowerCase()) {
+            manifestRec = f;
+            break;
+          }
+        }
+        if (manifestRec == null) {
+          throw Exception(
+              '不是有效的 CurseForge 整合包（缺 $manifestEntry）');
+        }
+        final decoded = jsonDecode(utf8.decode(manifestRec.content));
+        if (decoded is! Map) throw Exception('整合包清单格式异常');
+        return Map<String, dynamic>.from(decoded);
+      })();
   final name = '${m['name'] ?? 'modpack'}';
   final mcVersion = packManifestMcVersion(m);
   if (requireVersion && !_hasInstalledVersion(mcVersion, mcDir, versionRoots)) {
@@ -1574,7 +1749,9 @@ Future<(int, String)> _installCurseforgeBytes(
   final tasks = <NetFile>[];
   // 与汉化页共用同一索引：同一 Mod 换个文件名、或已被汉化改写，都按
   // 身份键命中后直接复用，不再下载第二份（同名两份会让游戏 modId 冲突崩溃）。
-  final localIndex = LocalModIndex.scan([mcDir, ...reuseModRoots]);
+  // 扫描与复制都在后台 isolate，主线程只做判定。
+  final localIndex = await _scanLocalModIndexInIsolate([mcDir, ...reuseModRoots]);
+  final reuse = _ReuseBatch();
   var reused = 0;
   for (final f in files) {
     final name = f.fileName.split(RegExp(r'[\\/]')).last;
@@ -1583,19 +1760,24 @@ Future<(int, String)> _installCurseforgeBytes(
       parseMissing.add(ModpackMissingFile(name, '非法文件名'));
       continue;
     }
-    if (_reuseLocalMod(localIndex, out, 'mods/$name', size: f.size)) {
+    final dec = _decideLocalReuse(localIndex, out, 'mods/$name', size: f.size);
+    if (dec.kind == _ReuseDecision.exists) {
       reused++;
       continue;
     }
-    final urls = DlSources.forFile(f.url);
-    tasks.add(
-      NetFile(
-        urls,
-        out,
-        checker: FileChecker(actualSize: f.size),
-      ),
-    );
+    NetFile buildTask() => NetFile(
+          DlSources.forFile(f.url),
+          out,
+          checker: FileChecker(actualSize: f.size),
+        );
+
+    if (dec.kind == _ReuseDecision.copy) {
+      reuse.defer(dec.src, out, () => tasks.add(buildTask()));
+      continue;
+    }
+    tasks.add(buildTask());
   }
+  reused += await reuse.flush();
   final int failedCount;
   final List<String> failedPaths;
   final bool wasCancelled;
@@ -1638,6 +1820,47 @@ Future<(int, String)> _installCurseforgeBytes(
   if (missing.isNotEmpty) onMissing?.call(missing);
   if (optionalMods.isNotEmpty) onOptionalMods?.call(optionalMods);
 
+  // overrides 提取与落盘整段丢后台 isolate：zip inflate + 逐文件写入不再
+  // 占主线程。
+  final copied = await _writeCurseforgeOverridesInIsolate(
+    bytes,
+    mcDir,
+    m,
+    packPrefix,
+  );
+  return (tasks.length - failedCount + copied + reused, name);
+}
+
+/// 后台把 CurseForge 清单包里的 overrides 内容落到 [mcDir]。
+/// 返回写入的文件数；非法路径抛 Exception。
+Future<int> _writeCurseforgeOverridesInIsolate(
+  List<int> bytes,
+  String mcDir,
+  Map<String, dynamic> m,
+  String packPrefix,
+) async {
+  final r = await Isolate.run(() {
+    try {
+      final zip = ZipDecoder().decodeBytes(bytes);
+      return (
+        n: _writeCurseforgeOverrides(zip, mcDir, m, packPrefix),
+        err: null,
+      );
+    } catch (e) {
+      return (n: 0, err: _isoErrText(e));
+    }
+  });
+  if (r.err != null) throw Exception(r.err);
+  return r.n;
+}
+
+/// [_writeCurseforgeOverridesInIsolate] 的同步实现（isolate 内执行）。
+int _writeCurseforgeOverrides(
+  Archive zip,
+  String mcDir,
+  Map<String, dynamic> m,
+  String packPrefix,
+) {
   // manifest 里 overrides 可写成 "overrides/sub"：整段都是包内前缀，
   // 剥掉它之后才是相对游戏根目录的路径（旧实现 replaceAll('/', '') 是错的）。
   final ovParts = '${m['overrides'] ?? 'overrides'}'
@@ -1698,7 +1921,7 @@ Future<(int, String)> _installCurseforgeBytes(
     File(out).writeAsBytesSync(f.content);
     copied++;
   }
-  return (tasks.length - failedCount + copied + reused, name);
+  return copied;
 }
 
 /// 安装 MCBBS 整合包（`mcbbs.packmeta`，或带 `addons` 的 `manifest.json`）。
@@ -1712,6 +1935,9 @@ Future<(int, String)> _installMcbbsBytes(
   String mcDir, {
   required String manifestEntry,
   String packPrefix = '',
+
+  /// 已由后台 isolate 解析好的清单；为空时回退到主线程解码 [bytes]。
+  Map<String, dynamic>? manifestJson,
   DownloadManager? manager,
   void Function(NetProgress)? onProgress,
   bool Function()? cancel,
@@ -1725,8 +1951,8 @@ Future<(int, String)> _installMcbbsBytes(
   List<String> reuseModRoots = const [],
   Future<void> Function()? gate,
 }) async {
-  final zip = ZipDecoder().decodeBytes(bytes);
-  final m = _packJsonFromEntry(zip, manifestEntry);
+  final m = manifestJson ??
+      _packJsonFromEntry(ZipDecoder().decodeBytes(bytes), manifestEntry);
   final manifest =
       m['manifest'] is Map ? Map<String, dynamic>.from(m['manifest'] as Map) : m;
   final name = '${manifest['name'] ?? m['name'] ?? 'modpack'}';
@@ -1775,7 +2001,8 @@ Future<(int, String)> _installMcbbsBytes(
     Directory(modsDir).createSync(recursive: true);
   }
   final tasks = <NetFile>[];
-  final localIndex = LocalModIndex.scan([mcDir, ...reuseModRoots]);
+  final localIndex = await _scanLocalModIndexInIsolate([mcDir, ...reuseModRoots]);
+  final reuse = _ReuseBatch();
   var reused = 0;
   for (final f in files) {
     final fileName = f.fileName.split(RegExp(r'[\\/]')).last;
@@ -1784,18 +2011,25 @@ Future<(int, String)> _installMcbbsBytes(
       parseMissing.add(ModpackMissingFile(fileName, '非法文件名'));
       continue;
     }
-    if (_reuseLocalMod(localIndex, out, 'mods/$fileName', size: f.size)) {
+    final dec =
+        _decideLocalReuse(localIndex, out, 'mods/$fileName', size: f.size);
+    if (dec.kind == _ReuseDecision.exists) {
       reused++;
       continue;
     }
-    tasks.add(
-      NetFile(
-        DlSources.forFile(f.url),
-        out,
-        checker: FileChecker(actualSize: f.size),
-      ),
-    );
+    NetFile buildTask() => NetFile(
+          DlSources.forFile(f.url),
+          out,
+          checker: FileChecker(actualSize: f.size),
+        );
+
+    if (dec.kind == _ReuseDecision.copy) {
+      reuse.defer(dec.src, out, () => tasks.add(buildTask()));
+      continue;
+    }
+    tasks.add(buildTask());
   }
+  reused += await reuse.flush();
 
   var failedCount = 0;
   var failedPaths = const <String>[];
@@ -1823,8 +2057,8 @@ Future<(int, String)> _installMcbbsBytes(
   if (missing.isNotEmpty) onMissing?.call(missing);
   if (optionalMods.isNotEmpty) onOptionalMods?.call(optionalMods);
 
-  final copied = _copyPackContent(
-    zip,
+  final copied = await _copyPackContentInIsolate(
+    bytes,
     mcDir,
     packPrefix,
     skipEntries: {manifestEntry},
@@ -1837,6 +2071,9 @@ Future<(int, String)> _installMcbbsBytes(
 /// 这两种清单只描述版本与加载器，没有远端文件列表，包内 mods/config 要么
 /// 在 overrides/、要么在 .minecraft/、要么直接铺在清单同级目录。整包复制
 /// 即可，不再要求包里额外带一份 CurseForge / Modrinth 清单。
+///
+/// 解码 zip、解析清单、取实例名、逐文件写盘全部在后台 isolate；主线程只做
+/// 版本校验和结果判定。
 Future<(int, String)> _installContentOnlyBytes(
   List<int> bytes,
   String mcDir, {
@@ -1846,48 +2083,83 @@ Future<(int, String)> _installContentOnlyBytes(
   bool requireVersion = true,
   List<String> versionRoots = const [],
 }) async {
-  final zip = ZipDecoder().decodeBytes(bytes);
-  final m = _packJsonFromEntry(zip, manifestEntry);
-  var name = '${m['name'] ?? ''}'.trim();
-  var mcVersion = '';
-  if (kind == ModpackKind.mmc) {
-    final comps = m['components'];
-    if (comps is List) {
-      for (final c in comps.whereType<Map>()) {
-        if ('${c['uid'] ?? ''}'.toLowerCase() == 'net.minecraft') {
-          mcVersion = '${c['version'] ?? ''}'.trim();
+  final r = await Isolate.run(() {
+    try {
+      final zip = ZipDecoder().decodeBytes(bytes);
+      final m = _packJsonFromEntry(zip, manifestEntry);
+      var name = '${m['name'] ?? ''}'.trim();
+      var mcVersion = '';
+      if (kind == ModpackKind.mmc) {
+        final comps = m['components'];
+        if (comps is List) {
+          for (final c in comps.whereType<Map>()) {
+            if ('${c['uid'] ?? ''}'.toLowerCase() == 'net.minecraft') {
+              mcVersion = '${c['version'] ?? ''}'.trim();
+            }
+          }
+        }
+      } else {
+        mcVersion = '${m['minecraft'] ?? m['mcVersion'] ?? m['gameVersion'] ?? ''}'
+            .trim();
+        if (mcVersion.isEmpty) {
+          final ver = m['version'];
+          final id = ver is Map ? '${ver['id'] ?? ''}' : '';
+          final match = RegExp(r'\d+\.\d+(?:\.\d+)?').firstMatch(id);
+          if (match != null) mcVersion = match.group(0)!;
         }
       }
+      if (name.isEmpty) {
+        // MultiMC 的实例名写在同级 instance.cfg 的 name= 里。
+        name = _instanceCfgName(zip, packPrefix) ?? 'modpack';
+      }
+      final copied = _copyPackContent(
+        zip,
+        mcDir,
+        packPrefix,
+        skipEntries: {manifestEntry},
+      );
+      return (
+        copied: copied,
+        name: name,
+        mcVersion: mcVersion,
+        err: null,
+      );
+    } catch (e) {
+      return (copied: 0, name: '', mcVersion: '', err: _isoErrText(e));
     }
-  } else {
-    mcVersion =
-        '${m['minecraft'] ?? m['mcVersion'] ?? m['gameVersion'] ?? ''}'.trim();
-    if (mcVersion.isEmpty) {
-      final ver = m['version'];
-      final id = ver is Map ? '${ver['id'] ?? ''}' : '';
-      final match = RegExp(r'\d+\.\d+(?:\.\d+)?').firstMatch(id);
-      if (match != null) mcVersion = match.group(0)!;
-    }
-  }
-  if (name.isEmpty) {
-    // MultiMC 的实例名写在同级 instance.cfg 的 name= 里。
-    name = _instanceCfgName(zip, packPrefix) ?? 'modpack';
-  }
+  });
+  if (r.err != null) throw Exception(r.err);
   if (requireVersion &&
-      mcVersion.isNotEmpty &&
-      !_hasInstalledVersion(mcVersion, mcDir, versionRoots)) {
-    throw Exception('整合包需要 Minecraft $mcVersion，请先在游戏中心安装该版本');
+      r.mcVersion.isNotEmpty &&
+      !_hasInstalledVersion(r.mcVersion, mcDir, versionRoots)) {
+    throw Exception('整合包需要 Minecraft ${r.mcVersion}，请先在游戏中心安装该版本');
   }
-  final copied = _copyPackContent(
-    zip,
-    mcDir,
-    packPrefix,
-    skipEntries: {manifestEntry},
-  );
-  if (copied == 0) {
+  if (r.copied == 0) {
     throw Exception('整合包内没有可安装的内容（mods / config / overrides 全空）');
   }
-  return (copied, name);
+  return (r.copied, r.name);
+}
+
+/// 后台把精简包里的游戏内容复制进 [mcDir]（MCBBS 包使用）。
+Future<int> _copyPackContentInIsolate(
+  List<int> bytes,
+  String mcDir,
+  String packPrefix, {
+  Set<String> skipEntries = const {},
+}) async {
+  final r = await Isolate.run(() {
+    try {
+      final zip = ZipDecoder().decodeBytes(bytes);
+      return (
+        n: _copyPackContent(zip, mcDir, packPrefix, skipEntries: skipEntries),
+        err: null,
+      );
+    } catch (e) {
+      return (n: 0, err: _isoErrText(e));
+    }
+  });
+  if (r.err != null) throw Exception(r.err);
+  return r.n;
 }
 
 /// 从 MultiMC 的 instance.cfg 里取实例名（`name=xxx` 一行）。

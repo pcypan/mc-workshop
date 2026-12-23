@@ -2,7 +2,7 @@
 /// 纯函数测试，widget binding 无需初始化。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/ui/lazy_pages.dart';
 

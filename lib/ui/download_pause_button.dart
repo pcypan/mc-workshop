@@ -5,7 +5,7 @@
 ///   用于只显示一行状态文字的页面（如启动准备遮罩）。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../launcher/download_manager.dart';
 import '../launcher/download_registry.dart';

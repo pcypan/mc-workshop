@@ -1,7 +1,7 @@
 // 圆角配置覆盖：buildMcTheme(cardRadius:) 应同时作用于主题扩展，
 // 且 McCard / McCardBox / McKpiStrip / McStepper 等组件读取扩展值，
 // 不再写死 mcCardRadius。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';
 import 'package:mc_localizer_flutter/ui/widgets.dart';

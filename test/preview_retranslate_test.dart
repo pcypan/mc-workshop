@@ -1,5 +1,5 @@
 // 译后校对工作台回归：预览对话框的单条重译与人工编辑回传。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mc_localizer_flutter/preview_dialog.dart';

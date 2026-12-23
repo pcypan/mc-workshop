@@ -1,7 +1,7 @@
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/backend_factory.dart';
 import '../core/cancel_tasks.dart';
@@ -232,7 +232,7 @@ class _HardcodedTabState extends State<HardcodedTab> {
     final flat = <String, String>{for (final h in hits) h.source: h.source};
     final (prefilled, remaining) = applyGlossary(
       flat,
-      widget.cfg.effectiveGlossary,
+      await widget.cfg.effectiveGlossaryAsync(),
     );
     final translations = <String, String>{...prefilled};
     if (remaining.isNotEmpty) {
@@ -266,6 +266,8 @@ class _HardcodedTabState extends State<HardcodedTab> {
       setState(() => _applying = false);
       return;
     }
+    final glossary = await widget.cfg.effectiveGlossaryAsync();
+    if (!mounted) return;
     final edited = await showDialog<Map<String, String>>(
       context: context,
       barrierDismissible: false,
@@ -273,7 +275,7 @@ class _HardcodedTabState extends State<HardcodedTab> {
         title: '硬编码译文预览（可逐条修改）',
         source: flat,
         translation: translations,
-        glossary: widget.cfg.effectiveGlossary,
+        glossary: glossary,
         confirmLabel: '确认并写回',
         onConfirm: (finalTranslations) =>
             Navigator.of(ctx).pop(finalTranslations),
@@ -382,10 +384,10 @@ class _HardcodedTabState extends State<HardcodedTab> {
   Future<void> _writeBack(Map<String, String> translations) async {
     final path = _jarPath!;
     final hits = _selectedHits;
-    final glossary = widget.cfg.effectiveGlossary;
     final jarName = path.split(Platform.pathSeparator).last;
     final stopwatch = Stopwatch()..start();
-    final messenger = ScaffoldMessenger.of(context); // await 前捕获
+    final messenger = ScaffoldMessenger.of(context); // 第一个 await 前捕获
+    final glossary = await widget.cfg.effectiveGlossaryAsync();
     setState(() {
       _applying = true;
       _status = '写入 jar 中（后台线程）…';

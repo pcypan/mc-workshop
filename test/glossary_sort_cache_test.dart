@@ -1,7 +1,7 @@
 // 预排序缓存的正确性回归：
 // - 排序基底只排序一次，但切排序方式/视图/搜索/类型筛选后顺序与结果必须正确；
 // - 词库编辑（statsChanged）与忽略切换要让缓存失效，不能显示旧译文/旧状态。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mc_localizer_flutter/core/app_config.dart';

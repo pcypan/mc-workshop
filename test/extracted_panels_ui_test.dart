@@ -2,7 +2,7 @@
 /// 验证提取后 UI 与回调行为保持一致（无回归）。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/mod_dependencies.dart';
 import 'package:mc_localizer_flutter/launcher/mod_center.dart' show CenterItem;

@@ -11,7 +11,7 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/auto_updater.dart';
 import 'core/update_checker.dart' show UpdateInfo;

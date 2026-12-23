@@ -11,7 +11,7 @@
 /// 整条标题栏（含中间空白）都可拖动、双击最大化，右侧按钮点击不受影响。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
 class DraggableAppBar extends StatelessWidget implements PreferredSizeWidget {

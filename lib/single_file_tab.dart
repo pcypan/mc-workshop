@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/backend_factory.dart';
 import '../core/cancellable_isolate.dart';
@@ -300,7 +300,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
       final lt = await translateJarLongTail(
         scan,
         backend,
-        glossary: widget.cfg.effectiveGlossary,
+        glossary: await widget.cfg.effectiveGlossaryAsync(),
         useFuzzy: widget.cfg.useFuzzy,
         termTypes: widget.cfg.fuzzyTermTypes,
       );
@@ -410,13 +410,20 @@ class _SingleFileTabState extends State<SingleFileTab> {
       // 后端：导入的翻译 → 直接当结果；否则用 machine backend
       final effectiveBackend =
           backend ?? ((flat) async => (imported ?? {}, <String>[]));
-      // 1) 准备（提取+解析+术语表预填）
-      final prep = prepareLocalization(
+      // 1) 准备（提取+解析+术语表预填）：放后台 isolate，大包解析时不占主线程。
+      final outcome = await prepareLocalizationInIsolate(
         _jarPath!,
-        glossary: widget.cfg.effectiveGlossary,
+        glossary: await widget.cfg.effectiveGlossaryAsync(),
         useFuzzy: widget.cfg.useFuzzy,
         termTypes: widget.cfg.fuzzyTermTypes,
       );
+      final prep = outcome.prep;
+      if (prep == null) {
+        throw Exception(
+          (outcome.error ?? '解析失败')
+              .replaceFirst(RegExp(r'^Exception:\s*'), ''),
+        );
+      }
       // 2) 翻译剩余词条。机翻有真实进度（progressCb 里更新 _progress）；
       // 导入译文是瞬时操作，保持不确定态，不伪造百分比。
       if (mounted) {
@@ -444,7 +451,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
         final lt = await translateJarLongTail(
           _longTail!,
           effectiveBackend,
-          glossary: widget.cfg.effectiveGlossary,
+          glossary: await widget.cfg.effectiveGlossaryAsync(),
           useFuzzy: widget.cfg.useFuzzy,
           termTypes: widget.cfg.fuzzyTermTypes,
         );
@@ -519,7 +526,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
           packFormat: workshopPackFormatForVersion(
             widget.cfg.workshopMcVersion,
           ),
-          glossary: widget.cfg.effectiveGlossary,
+          glossary: await widget.cfg.effectiveGlossaryAsync(),
           mergeBackToGlossary: widget.cfg.mergeBack,
           extraEntries: extraEntries,
         );
@@ -534,7 +541,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
         final result = await prep.pack(
           confirmed,
           mergeBackToGlossary: widget.cfg.mergeBack,
-          glossary: widget.cfg.effectiveGlossary,
+          glossary: await widget.cfg.effectiveGlossaryAsync(),
           backupMode: widget.cfg.jarBackupMode,
           // 就地模式：汉化产物直接占用原文件名，原版另存 .disabled。
           inPlace: true,
@@ -696,6 +703,8 @@ class _SingleFileTabState extends State<SingleFileTab> {
     backend,
   }) async {
     if (!mounted) return null;
+    final glossary = await widget.cfg.effectiveGlossaryAsync();
+    if (!mounted) return null;
     return showDialog<Map<String, String>>(
       context: context,
       barrierDismissible: false,
@@ -703,7 +712,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
         title: '翻译预览：${_jarPath!.split(Platform.pathSeparator).last}',
         source: prep.baseFlat,
         translation: merged,
-        glossary: widget.cfg.effectiveGlossary,
+        glossary: glossary,
         onConfirm: (finalTranslations) =>
             Navigator.of(context).pop(finalTranslations),
         // 单条重译：只把当前条目喂给同一 backend（自带缓存回填），不整批重跑。

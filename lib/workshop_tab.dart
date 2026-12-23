@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/api_key_store.dart';
 import 'core/api_presets.dart';
@@ -105,6 +106,10 @@ class WorkshopTabState extends State<WorkshopTab> {
   /// 翻译进度落盘节流时间戳。
   int _lastCheckpointMs = 0;
 
+  /// 后台快照/配置落盘任务：避免高压翻译期间切页时，主线程被同步 JSON
+  /// 编码和文件写入卡住。
+  Future<void>? _backgroundPersistence;
+
   void _reportProgress(int done, int total) {
     if (mounted) {
       setState(() => _phase = '正在翻译 $done / $total…');
@@ -182,6 +187,7 @@ class WorkshopTabState extends State<WorkshopTab> {
 
   @override
   void dispose() {
+    unawaited(_backgroundPersistence ?? Future<void>.value());
     _dirCtl.dispose();
     _outCtl.dispose();
     _versionCtl.dispose();
@@ -350,40 +356,45 @@ class WorkshopTabState extends State<WorkshopTab> {
   }
 
   /// 把当前扫描/翻译进度写成会话快照，崩溃后可恢复。
+  ///
+  /// 条目和中间译文是引用快照；后台序列化只读取，不在后台写回 State。
+  /// 连续多次触发时，后一次会等待前一次落盘完成，避免临时文件互相覆盖。
   void _saveSession({bool completed = false}) {
     if (_entries.isEmpty) return;
-    try {
-      saveWorkshopSession(
-        widget.cfg.dataDir,
-        WorkshopSessionData(
-          entries: _entries,
-          inputDir: _dirCtl.text.trim(),
-          outputPath: _outCtl.text.trim(),
-          mcVersion: _versionCtl.text.trim(),
-          instanceDir: _instanceCtl.text.trim(),
-          backendName: backendKindName(_backend),
-          modeName: workshopTranslateModeName(_mode),
-          savedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
-          completed: completed,
-        ),
-      );
-      if (completed) {
-        _resumable = null;
+    final data = WorkshopSessionData.snapshot(
+      _entries,
+      inputDir: _dirCtl.text.trim(),
+      outputPath: _outCtl.text.trim(),
+      mcVersion: _versionCtl.text.trim(),
+      instanceDir: _instanceCtl.text.trim(),
+      backendName: backendKindName(_backend),
+      modeName: workshopTranslateModeName(_mode),
+      savedAtMs: DateTime.now().toUtc().millisecondsSinceEpoch,
+      completed: completed,
+    );
+    final dataDir = widget.cfg.dataDir;
+    final previous = _backgroundPersistence ?? Future<void>.value();
+    _backgroundPersistence = previous.then((_) async {
+      try {
+        await Isolate.run(() => saveWorkshopSession(dataDir, data));
+        if (completed && mounted) {
+          setState(() => _resumable = null);
+        }
+      } catch (e) {
+        if (mounted) widget.onLog('翻译进度快照保存失败：$e');
       }
-    } catch (e) {
-      // 会话保存失败不应中断翻译主流程，只在日志里提示。
-      widget.onLog('翻译进度快照保存失败：$e');
-    }
+    });
   }
 
   /// 恢复上次未完成的翻译会话：重建条目与配置快照。
-  void _resumeSession() {
-    final data = loadWorkshopSession(widget.cfg.dataDir);
+  Future<void> _resumeSession() async {
+    final data = await loadWorkshopSessionAsync(widget.cfg.dataDir);
     if (data == null) {
       widget.onWarn('会话快照已损坏或版本不匹配，无法恢复。');
-      setState(() => _resumable = null);
+      if (mounted) setState(() => _resumable = null);
       return;
     }
+    if (!mounted) return;
     setState(() {
       _entries
         ..clear()
@@ -644,7 +655,10 @@ class WorkshopTabState extends State<WorkshopTab> {
       _phase = '正在应用到游戏实例…';
     });
     try {
-      final result = applyWorkshopPack(sourceZip: zip, instanceDir: instance);
+      final result = await applyWorkshopPackInIsolate(
+        sourceZip: zip,
+        instanceDir: instance,
+      );
       if (!mounted) return;
       final name = File(zip).uri.pathSegments.last;
       setState(() {
@@ -745,11 +759,23 @@ class WorkshopTabState extends State<WorkshopTab> {
       _entries.clear();
     });
     try {
+      // 先把「正在扫描」这一帧画出来，再取生效词库（启动时已在后台预热，
+      // 缓存未命中也会走后台 isolate 合并，不在主线程卡顿）。
+      await Future<void>.delayed(Duration.zero);
+      final glossary = await widget.cfg.effectiveGlossaryAsync();
+      var lastPhaseMs = 0;
       final result = await scanWorkshopDirectory(
         dir,
-        glossary: widget.cfg.effectiveGlossary,
+        glossary: glossary,
         useFuzzy: widget.cfg.useFuzzy,
         termTypes: widget.cfg.fuzzyTermTypes,
+        progressCb: (done, total) {
+          if (!mounted) return;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (done != total && now - lastPhaseMs < 120) return;
+          lastPhaseMs = now;
+          setState(() => _phase = '正在扫描语言文件 $done / $total…');
+        },
       );
       if (!mounted) return;
       setState(() {
@@ -853,7 +879,7 @@ class WorkshopTabState extends State<WorkshopTab> {
       // force 模式必须绕过缓存，否则会命中旧译文，强制重译失效。
       final force = mode == WorkshopTranslateMode.force;
       // 上下文提示词增强：注入术语表 + 同批词条，提升术语一致性。
-      final glossary = cfg.effectiveGlossary;
+      final glossary = await cfg.effectiveGlossaryAsync();
       String Function(String, List<String>)? promptBuilder;
       if (cfg.useContextPrompt && glossary.isNotEmpty) {
         promptBuilder = (base, batchKeys) =>
@@ -916,11 +942,19 @@ class WorkshopTabState extends State<WorkshopTab> {
         backend,
         mode: mode,
       );
-      // 记忆库落盘，供下次会话/其他 Mod 复用。
-      if (cfg.useTranslationMemory) _tm.save(cfg.translationMemoryPath);
+      // 记忆库落盘，供下次会话/其他 Mod 复用（后台写，不卡 UI）。
+      if (cfg.useTranslationMemory) {
+        await _tm.saveAsync(cfg.translationMemoryPath);
+      }
       final learned = collectWorkshopLearnedTerms(_entries);
       final added = cfg.mergeBackGlossary(learned);
-      cfg.persistGlossary();
+      // 18 万条用户词库同步排序 + 缩进编码 + 写盘实测 0.5s 以上，正好卡在
+      // 「翻译刚结束、用户想切页」的时机；改后台写，失败只记日志不打断流程。
+      unawaited(
+        cfg.persistGlossaryInBackground().catchError((Object e) {
+          if (mounted) widget.onLog('词库后台保存失败：$e');
+        }),
+      );
       cfg.saveConfig();
       if (!mounted) return;
       setState(() {
@@ -1112,14 +1146,14 @@ class WorkshopTabState extends State<WorkshopTab> {
             });
           }
           if (widget.cfg.useTranslationMemory) {
-            _tm.save(widget.cfg.translationMemoryPath);
+            unawaited(_tm.saveAsync(widget.cfg.translationMemoryPath));
           }
           // 一键回填「我的词库」：只增不覆盖用户手改词条。
           var glossaryAdded = 0;
           if (reviewedTerms.isNotEmpty) {
             glossaryAdded = widget.cfg.mergeBackGlossary(reviewedTerms);
             if (glossaryAdded > 0) {
-              widget.cfg.persistGlossary();
+              unawaited(widget.cfg.persistGlossaryInBackground());
               widget.cfg.saveConfig();
             }
           }

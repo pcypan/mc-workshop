@@ -11,7 +11,7 @@ import 'dart:isolate';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/disk_space.dart';
 import 'core/modpack.dart';
@@ -865,7 +865,7 @@ class _ModpackTabState extends State<ModpackTab> {
               ? info.name
               : pack.split(RegExp(r'[\\/]')).last,
         );
-        final (_, msg, stats) = unpackModpack(pack, root);
+        final (_, msg, stats) = await unpackModpackWithRetry(pack, root);
         if (stats.files == 0) {
           widget.onWarn('解包未得到任何文件：$msg');
           return;

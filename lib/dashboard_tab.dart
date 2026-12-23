@@ -2,7 +2,7 @@
 /// 指标接真实数据，不用设计稿里的示意数字；所有入口跳转到现有功能页。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/dashboard_layout.dart' show DashboardLayout;
 import 'core/task_registry.dart';

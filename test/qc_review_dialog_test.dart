@@ -1,5 +1,5 @@
 // 质检校对对话框 UI 测试：渲染、编辑写回、空状态。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/quality.dart';
 import 'package:mc_localizer_flutter/core/workshop_localizer.dart';

@@ -4,7 +4,7 @@
 /// 落盘标记。内容复用现有的「关于」口径，不引入新概念。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/app_config.dart';
 import 'ui/theme.dart';

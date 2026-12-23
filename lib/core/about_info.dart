@@ -55,7 +55,7 @@ const String kAppTagline = '启动 · 下载 · 整合包 · 汉化 一站式';
 const String kAppPositioning = '一个窗口，从装游戏到汉化好直接开玩';
 
 /// 最近一次发布/构建日期（随版本发布手动更新）。
-const String kLastUpdated = '2026-12-15';
+const String kLastUpdated = '2026-12-24';
 
 /// 借鉴业界汉化工具（AiNiee / Crowdin / Aaalice / Glowstone）的七项增强：
 /// 翻译记忆模糊匹配、翻译前预检、上下文提示词、校对反馈闭环、
@@ -80,6 +80,16 @@ class ChangeEntry {
 
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
+  ChangeEntry(
+    version: '1.10.27',
+    date: '2026-12-24',
+    notes:
+        '升级 Flutter 3.50.4 / Dart 3.14，并把汉化与安装链路的重复重活移出主线程：'
+        '生效词库启动后台预热并缓存、模糊索引改为哈希直查，扫描/解析/导出应用/会话落盘/'
+        '翻译缓存与词库保存都改后台执行，切页时窗口不再「未响应」。'
+        '整合包解包遇到文件占用会自动重试（最多 5 次），安装时的清单解析、本地复用复制与 '
+        'overrides 解压改后台执行，修复安装被卡住的问题。',
+  ),
   ChangeEntry(
     version: '1.10.26',
     date: '2026-12-23',

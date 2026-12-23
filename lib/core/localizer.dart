@@ -4,6 +4,9 @@
 /// 的核心函数，串成一个可独立调用的完整流程（供 UI 层调用）。
 library;
 
+import 'dart:async';
+import 'dart:isolate';
+
 import 'glossary.dart';
 import 'glossary_audit.dart';
 import 'jar_utils.dart';
@@ -69,12 +72,20 @@ Future<LocalizeResult> localizeSingleJar(
   bool inPlace = false,
   bool useOnlineDict = true,
 }) async {
-  final prep = prepareLocalization(
+  // 解压 + 解析 + 词库预填放后台 isolate：单个大包几十到上百毫秒，
+  // 不能占着主线程（否则汉化时切页会「未响应」）。
+  final outcome = await prepareLocalizationInIsolate(
     jarPath,
     glossary: glossary,
     useFuzzy: useFuzzy,
     termTypes: termTypes,
   );
+  final prep = outcome.prep;
+  if (prep == null) {
+    final msg = (outcome.error ?? '解析失败')
+        .replaceFirst(RegExp(r'^Exception:\s*'), '');
+    throw Exception(msg);
+  }
   // 在线标准译文：本地词库未命中的 remaining 先查一次社区标准词典，
   // 命中（含中文的标准译文）直接当预填结果，不再消耗 LLM token。
   // 网络失败 / 超时 / 无结果时 queryStandardTranslations 返回空表，
@@ -201,6 +212,210 @@ LocalizationPrep prepareLocalization(
     remaining: remaining,
     extraZh: extraZh,
   );
+}
+
+/// 后台解析一个 JAR 的结果（纯数据，可跨 isolate 传递）。
+///
+/// 失败时带错误文案（与旧实现 `catch (e)` 的 `'$e'` 一致），不抛异常，
+/// 方便批量扫描时「单个坏包不影响整批」。
+class PrepOutcome {
+  final LocalizationPrep? prep;
+  final String? error;
+
+  const PrepOutcome.ok(LocalizationPrep this.prep) : error = null;
+  const PrepOutcome.failed(String this.error) : prep = null;
+}
+
+/// 在后台 isolate 里解析单个 JAR（解压 + 解析 + 词库预填）。
+///
+/// 单个大 JAR 的解压/解析要几十到上百毫秒，放主线程会卡掉一帧以上。
+Future<PrepOutcome> prepareLocalizationInIsolate(
+  String jarPath, {
+  Map<String, String> glossary = const {},
+  bool useFuzzy = true,
+  Set<GlossaryTermType>? termTypes,
+}) {
+  return Isolate.run(
+    () => _prepareOutcome(
+      jarPath,
+      glossary: glossary,
+      useFuzzy: useFuzzy,
+      termTypes: termTypes,
+    ),
+  );
+}
+
+/// 后台 isolate 内实际执行的解析：捕获异常转成 [PrepOutcome]。
+PrepOutcome _prepareOutcome(
+  String jarPath, {
+  Map<String, String> glossary = const {},
+  bool useFuzzy = true,
+  Set<GlossaryTermType>? termTypes,
+}) {
+  try {
+    return PrepOutcome.ok(
+      prepareLocalization(
+        jarPath,
+        glossary: glossary,
+        useFuzzy: useFuzzy,
+        termTypes: termTypes,
+      ),
+    );
+  } catch (e) {
+    return PrepOutcome.failed('$e');
+  }
+}
+
+/// 在后台 isolate 里连续解析一批 JAR。
+///
+/// 词库只发送一次（实测 62 万条约 85ms），之后每个 JAR 只传路径、只回传结果，
+/// 模糊索引也在这个 worker isolate 里只建一次；主线程全程只收进度和结果。
+/// 返回顺序与 [jarPaths] 一致。
+Future<List<PrepOutcome>> prepareLocalizationsInIsolate(
+  List<String> jarPaths, {
+  Map<String, String> glossary = const {},
+  bool useFuzzy = true,
+  Set<GlossaryTermType>? termTypes,
+  void Function(int done, int total)? progressCb,
+}) async {
+  if (jarPaths.isEmpty) return const [];
+  final port = ReceivePort();
+  final sub = port.listen((msg) {
+    if (msg is List && msg.length == 2) {
+      progressCb?.call(msg[0] as int, msg[1] as int);
+    }
+  });
+  final send = port.sendPort;
+  try {
+    return await Isolate.run(() {
+      final out = <PrepOutcome>[];
+      for (final jar in jarPaths) {
+        out.add(
+          _prepareOutcome(
+            jar,
+            glossary: glossary,
+            useFuzzy: useFuzzy,
+            termTypes: termTypes,
+          ),
+        );
+        send.send([out.length, jarPaths.length]);
+      }
+      return out;
+    });
+  } finally {
+    await sub.cancel();
+    port.close();
+  }
+}
+
+/// 后台 worker isolate 的主循环：每解析一个包前后各回报一次主线程。
+///
+/// 只发消息，不读主线程状态；取消由主线程直接 kill 本 isolate 完成。
+void _prepWorkerMain(List<Object?> args) {
+  final send = args[0] as SendPort;
+  final jars = (args[1] as List).cast<String>();
+  final glossary = args[2] as Map<String, String>;
+  final useFuzzy = args[3] as bool;
+  final termTypes = args[4] as Set<GlossaryTermType>?;
+  for (var i = 0; i < jars.length; i++) {
+    send.send(['start', i]);
+    send.send([
+      'result',
+      i,
+      _prepareOutcome(
+        jars[i],
+        glossary: glossary,
+        useFuzzy: useFuzzy,
+        termTypes: termTypes,
+      ),
+    ]);
+  }
+  send.send(['done']);
+}
+
+/// 在后台 isolate 里逐包解析，支持取消与「开始解析某个包」的回调。
+///
+/// 与 [prepareLocalizationsInIsolate] 的区别：
+/// - 每解析完一个包就立刻回报，主线程可以即时检查 [isCancelled]；
+/// - 取消时直接 `Isolate.kill(immediate)`，正在排队的包不会再占用 CPU；
+/// - [onStart] 在某个包开始解析前回调（主线程上），供 UI 标记「处理中」。
+///
+/// 返回与 [jarPaths] 等长的列表：已解析的位置是 [PrepOutcome]，取消后未解析
+/// 的位置保持 null。取消的检查时机与旧同步循环一致：开始解析某个包之前
+/// （[onStart] 之后、真正解析之前）以及上一个包完成之后。
+Future<List<PrepOutcome?>> prepareLocalizationsProgressively(
+  List<String> jarPaths, {
+  required Map<String, String> glossary,
+  bool useFuzzy = true,
+  Set<GlossaryTermType>? termTypes,
+  bool Function()? isCancelled,
+  void Function(int index, String jarPath)? onStart,
+}) async {
+  final results = List<PrepOutcome?>.filled(jarPaths.length, null);
+  if (jarPaths.isEmpty) return results;
+  if (isCancelled?.call() ?? false) return results;
+
+  final events = ReceivePort();
+  final done = Completer<void>();
+  Isolate? iso;
+  var stopped = false;
+
+  void stop() {
+    if (stopped) return;
+    stopped = true;
+    try {
+      iso?.kill(priority: Isolate.immediate);
+    } catch (_) {}
+    if (!done.isCompleted) done.complete();
+  }
+
+  final sub = events.listen((msg) {
+    if (stopped || msg is! List || msg.isEmpty) return;
+    switch (msg[0]) {
+      case 'start':
+        final i = msg[1] as int;
+        if (isCancelled?.call() ?? false) {
+          stop();
+          return;
+        }
+        onStart?.call(i, jarPaths[i]);
+        break;
+      case 'result':
+        final i = msg[1] as int;
+        results[i] = msg[2] as PrepOutcome;
+        if (isCancelled?.call() ?? false) {
+          stop();
+          return;
+        }
+        if (i == jarPaths.length - 1) {
+          if (!done.isCompleted) done.complete();
+        }
+        break;
+      case 'done':
+        if (!done.isCompleted) done.complete();
+        break;
+    }
+  });
+
+  try {
+    iso = await Isolate.spawn(_prepWorkerMain, [
+      events.sendPort,
+      jarPaths,
+      glossary,
+      useFuzzy,
+      termTypes,
+    ]);
+    await done.future;
+  } finally {
+    if (iso != null) {
+      try {
+        iso.kill(priority: Isolate.immediate);
+      } catch (_) {}
+    }
+    await sub.cancel();
+    events.close();
+  }
+  return results;
 }
 
 /// 本地化中间数据（prepareLocalization 的产出）

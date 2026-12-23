@@ -10,12 +10,12 @@ import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/app_config.dart';
 import 'core/modpack_resources.dart' show CfLinkCache;
 import 'core/workshop_apply.dart'
-    show applyWorkshopPackAsFolder, kOwnPackPrefixes;
+    show applyWorkshopPackAsFolderInIsolate, kOwnPackPrefixes;
 import 'launcher/download_manager.dart' show DownloadManager;
 import 'launcher/download_registry.dart' show DownloadSession;
 import 'launcher/downloader.dart' show DownloadSource, DownloadTaskProgress;
@@ -561,7 +561,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         // 安装收口：包里自带的汉化资源包（本工具产出的 zip）换成文件夹形态
         // 并启用。收益是幂等 + 不再依赖 options.txt 里的 zip 条目；失败只记
         // 日志，不回滚安装，玩家仍可在汉化工坊手动应用。
-        final zhNote = _takeOverBundledLocalizePack(result.targetDir);
+        final zhNote = await _takeOverBundledLocalizePack(result.targetDir);
         // A 版：用户在确认框选了「带上存档」→ 装完自动复制（幂等：来源一致则不重复搬）。
         var autoCopyNote = '';
         if (hadSaves && _savesChoice == 'copy') {
@@ -630,7 +630,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
   /// 哈希校验（校验清单里没有 `resourcepacks/`）。
   ///
   /// 返回给状态行的一句话；没找到包或失败时返回空串/提示，都不影响安装。
-  String _takeOverBundledLocalizePack(String packRoot) {
+  Future<String> _takeOverBundledLocalizePack(String packRoot) async {
     try {
       final sep = Platform.pathSeparator;
       final rp = Directory('$packRoot${sep}resourcepacks');
@@ -650,7 +650,8 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         }
       }
       if (newest == null) return '';
-      final r = applyWorkshopPackAsFolder(
+      // 解压 + 整目录重建放后台 isolate，安装收口时不冻结界面。
+      final r = await applyWorkshopPackAsFolderInIsolate(
         sourceZip: newest.path,
         instanceDir: packRoot,
       );

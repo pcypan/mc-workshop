@@ -6,7 +6,7 @@
 /// 每个 Java 的版本 / 架构 / 厂商 / 来源 / 路径，并支持选用为默认与打开目录。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../ui/theme.dart';
 import 'java_runtime.dart';

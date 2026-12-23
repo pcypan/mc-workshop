@@ -3,7 +3,7 @@
 /// 开关/输入的状态写操作通过回调与父级传入的 controller 完成，此处只渲染。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart' show McColors;
 

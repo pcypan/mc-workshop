@@ -2,7 +2,7 @@
 /// 设置页「使用教程」与 F1 入口共用这里的条目内容，避免文案漂移。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/help_entries.dart';
 import 'ui/theme.dart';

@@ -1,5 +1,5 @@
 // 任务书汉化页 UI 回归：页头/说明可见，未选文件时两个动作按钮都禁用。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mc_localizer_flutter/bq_quest_tab.dart';

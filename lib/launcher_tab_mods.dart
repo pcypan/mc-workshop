@@ -446,7 +446,7 @@ extension _LauncherMods on LauncherTabState {
       final result = await localizeSingleJar(
         jarPath,
         backend: backend,
-        glossary: widget.cfg.effectiveGlossary,
+        glossary: await widget.cfg.effectiveGlossaryAsync(),
         mergeBackToGlossary: widget.cfg.mergeBack,
         backupMode: widget.cfg.jarBackupMode,
         inPlace: true,

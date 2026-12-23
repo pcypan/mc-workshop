@@ -6,7 +6,7 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/download_center_panel.dart';
 import 'package:mc_localizer_flutter/launcher/mod_center.dart';

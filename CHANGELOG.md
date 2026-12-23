@@ -4,6 +4,31 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.10.27（2026-12-24）
+
+**主题：升级 Flutter 3.50.4，把汉化与安装链路的重活移出主线程，修复整合包解包被占用时的安装阻塞。**
+
+### 框架升级
+
+- Flutter 3.47.9 → 3.50.4（Dart 3.14.4）；按新 SDK 的拆分迁移界面层依赖：新增 `material_ui` / `cupertino_ui`，`lib` 与 `test` 中的 `flutter/material.dart`、`flutter/cupertino.dart` 导入全部迁移；CI 的 `quality.yml`、`release.yml` 同步钉到 `3.50.4`。
+
+### 汉化链路优化（后台 isolate + 缓存）
+
+- 生效词库：启动后在后台 isolate 预热「内置五层 + 用户词 − 忽略」并缓存，按内容指纹失效；生效词库的异步入口覆盖扫描、翻译、预览与重译，词库刚改完也不会在主线程重新合并 46 万条。
+- 模糊索引：由「按首字符分桶、桶内逐条比对」改为先定位词尾边界、再按词表哈希直查，耗时只与文本长度有关；长词优先、词边界、大小写回退语义保持不变。
+- 工坊扫描：JAR 解压、解析与词库预填整体放后台 worker，词库只传一次、模糊索引只建一次；新增逐包进度回调，坏包只影响自己，顺序与输入一致。
+- 其他后台化：单文件/批量解析、导出资源包应用与安装收口接管（`applyWorkshopPackInIsolate` / `applyWorkshopPackAsFolderInIsolate`）、会话快照保存与恢复、翻译记忆/翻译缓存/词库落盘均不再占主线程；词库与缓存写盘排队合并，避免半截或互相覆盖。
+- 单文件页与批量页的预览、失败队列重试、FTB / Patchouli / 硬编码页统一改用异步生效词库，翻译结束时回填词库改后台落盘。
+
+### 安装与整合包修复
+
+- 整合包解包改走 `unpackModpackWithRetry`（最多 5 次、2s 递增退避，PCL 同款），文件被占用或临时 IO 失败时不再直接卡死安装；流水线阶段提示会显示第几次重试。
+- Mod 中心安装：精简包在后台同一遍里解析并回传清单，主线程不再对几十 MB 的 overrides 整包 `decodeBytes`；本地 Mod 索引扫描、命中后的 jar 复用复制（批量后台复制、失败回退下载）、mrpack / CurseForge / MCBBS 的 overrides 解压落盘全部放 isolate。
+
+### 测试
+
+- 新增生效词库缓存与失效、后台扫描 worker 顺序与进度、模糊匹配语义、后台会话加载等用例；`flutter analyze` 无问题，全量 `flutter test` 通过，`flutter build windows --release` 通过。
+
 ## v1.10.26（2026-12-23）
 
 **主题：修掉老版本整合包「汉化包装了但游戏不读」，以及导出时覆盖掉模组自带中文的两处问题。**

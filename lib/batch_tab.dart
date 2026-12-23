@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../core/backend_factory.dart';
@@ -802,10 +803,10 @@ class _BatchTabState extends State<BatchTab> {
       });
     }
 
-    // 有效词库只合并一次并全程复用同一实例：
-    // ① 避免每次 getter 都复制 10 万条（~16ms）；
+    // 有效词库全程复用同一实例：
+    // ① 命中启动预热/上次合并的缓存，不在主线程再合并一次；
     // ② 命中模糊索引缓存（按词库实例 identity），否则阶段 3 重算会再建一次索引。
-    final effectiveGlossary = widget.cfg.effectiveGlossary;
+    final effectiveGlossary = await widget.cfg.effectiveGlossaryAsync();
 
     // —— 阶段 1：一次性解析全部 jar（本地、单项失败隔离）——
     final prepared = await prepareBatchJars(
@@ -1071,7 +1072,13 @@ class _BatchTabState extends State<BatchTab> {
                 'jar 带签名，已跳过就地改写（避免 Forge 指纹校验崩溃），请改用资源包模式导出');
             if (result.mergedGlossary != null) {
               final added = widget.cfg.mergeBackGlossary(result.mergedGlossary!);
-              if (added > 0) widget.cfg.persistGlossary();
+              if (added > 0) {
+                unawaited(widget.cfg.persistGlossaryInBackground().catchError((
+                  Object e,
+                ) {
+                  widget.onLog('词库后台保存失败：$e');
+                }));
+              }
             }
             it.untranslated = result.untranslated;
             if (mounted) {
@@ -1094,7 +1101,13 @@ class _BatchTabState extends State<BatchTab> {
               // 只把「本次新学到的词条」增量并入「我的词库」，
               // 绝不整体替换、绝不覆盖用户手改词条（修复词库被重置）。
               final added = widget.cfg.mergeBackGlossary(result.mergedGlossary!);
-              if (added > 0) widget.cfg.persistGlossary();
+              if (added > 0) {
+                unawaited(widget.cfg.persistGlossaryInBackground().catchError((
+                  Object e,
+                ) {
+                  widget.onLog('词库后台保存失败：$e');
+                }));
+              }
             }
             final untranslated = result.untranslated;
             it.untranslated = untranslated;
@@ -1173,7 +1186,13 @@ class _BatchTabState extends State<BatchTab> {
           if (outcome.mergedGlossary != null) {
             final added =
                   widget.cfg.mergeBackGlossary(outcome.mergedGlossary!);
-            if (added > 0) widget.cfg.persistGlossary();
+            if (added > 0) {
+              unawaited(widget.cfg.persistGlossaryInBackground().catchError((
+                Object e,
+              ) {
+                widget.onLog('词库后台保存失败：$e');
+              }));
+            }
           }
           final byJarPath = {for (final it in _items) it.path: it};
           for (final item in resourceItems) {

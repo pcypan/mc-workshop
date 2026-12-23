@@ -4,7 +4,7 @@
 /// Esc 的全局取消入口在 main.dart（调 TaskRegistry.cancelAll）。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/task_registry.dart';
 import 'ui/theme.dart';

@@ -6,6 +6,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 
@@ -322,6 +323,16 @@ Future<(Map<String, String>, List<String>)> translateOpenai(
   return (translations, warnings);
 }
 
+/// 原子写缓存文件（后台 isolate 里调用，行为与 [TranslateCache.save] 一致）。
+void _writeCacheAtomic(String path, Map<String, String> data) {
+  try {
+    final tmp = File('$path.tmp');
+    tmp.writeAsStringSync(jsonEncode(data));
+    if (File(path).existsSync()) File(path).deleteSync();
+    tmp.renameSync(path);
+  } catch (_) {}
+}
+
 /// 翻译缓存：{源文本: 译文} 持久化到 JSON 文件
 class TranslateCache {
   final String path;
@@ -365,6 +376,49 @@ class TranslateCache {
       if (File(path).existsSync()) File(path).deleteSync();
       tmp.renameSync(path);
     } catch (_) {}
+  }
+
+  Future<void>? _saveChain;
+  bool _saveQueued = false;
+
+  /// 请求一次后台落盘：把缓存快照交给后台 isolate 写。
+  ///
+  /// 旧实现在每个批次完成的进度回调里同步写一次全量 JSON（上限 5 万条），
+  /// 一边翻译一边把主 isolate 反复卡住几十到上百毫秒，用户切页时窗口就
+  /// 「未响应」。这里合并短时间内的多次请求：后台写盘期间再有请求只置脏，
+  /// 写完自动补一次最新快照；顺序由单条链保证，不会互相覆盖临时文件。
+  void scheduleSave() {
+    _saveQueued = true;
+    _saveChain ??= _drainSaves();
+  }
+
+  Future<void> _drainSaves() async {
+    // 先让出当前同步栈：调用点通常在进度回调里，不必立刻抢主线程。
+    await Future<void>.delayed(Duration.zero);
+    try {
+      while (_saveQueued) {
+        _saveQueued = false;
+        _trim();
+        final snapshot = Map<String, String>.from(_map);
+        try {
+          await Isolate.run(() => _writeCacheAtomic(path, snapshot));
+        } catch (_) {
+          // 缓存只是加速手段：写失败不影响翻译主流程。
+        }
+      }
+    } finally {
+      _saveChain = null;
+    }
+  }
+
+  /// 后台写盘并等待完成：语义等同 [save]，但不在主 isolate 编码/写文件。
+  Future<void> saveAsync() async {
+    _trim();
+    final snapshot = Map<String, String>.from(_map);
+    // 先等在途的合并写盘结束，避免两个 isolate 同时写同一个 .tmp 文件。
+    final pending = _saveChain;
+    if (pending != null) await pending;
+    await Isolate.run(() => _writeCacheAtomic(path, snapshot));
   }
 
   String? get(String src) => _map[src];
@@ -427,7 +481,7 @@ Future<(Map<String, String>, List<String>)> cachedTranslate(
           final en = deduped.flat[rep];
           if (en != null && zh.isNotEmpty && zh != en) cache.put(en, zh);
         });
-        cache.save();
+        cache.scheduleSave();
         lastFlushed = liveResults.length;
       }
       progressCb?.call(done, total);
@@ -444,7 +498,7 @@ Future<(Map<String, String>, List<String>)> cachedTranslate(
       cache.put(en, zh);
     }
   });
-  cache.save();
+  await cache.saveAsync();
   final missTr = expandDedupedTranslations(dedupedTr, deduped);
   return ({...hitFlat, ...missTr}, warnings);
 }

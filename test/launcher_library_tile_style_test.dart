@@ -4,7 +4,7 @@
 /// - 鼠标悬停 / 按下其它条目：背景明显变深，按下比悬停更深一档。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';
 

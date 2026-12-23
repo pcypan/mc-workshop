@@ -2,7 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';
 import 'package:test/test.dart';

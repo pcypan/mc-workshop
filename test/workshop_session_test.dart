@@ -133,4 +133,21 @@ void main() {
     expect(result.appliedKeys, 1);
     expect(le.translations.length, 2, reason: '恢复后译文应完整可导出');
   });
+
+  test('后台加载会话（isolate）与同步加载结果一致', () async {
+    final e = WorkshopEntry('C:\\a.jar', prep: _prep('C:\\a.jar'), status: WorkshopEntryStatus.done)
+      ..translations.addAll({'k.a': '阿尔法'})
+      ..failedKeys.addAll({'k.b': 'Beta'});
+    saveWorkshopSession(tmp.path, dataOf([e]));
+
+    final loaded = await loadWorkshopSessionAsync(tmp.path);
+    expect(loaded, isNotNull);
+    final le = loaded!.entries.single;
+    expect(le.path, e.path);
+    expect(le.translations['k.a'], '阿尔法');
+    expect(le.failedKeys, {'k.b': 'Beta'});
+    expect(le.prep!.baseFlat, e.prep!.baseFlat);
+    expect(le.qc, isNotNull);
+    expect(await loadWorkshopSessionAsync('${tmp.path}${Platform.pathSeparator}missing'), isNull);
+  });
 }

@@ -2,7 +2,7 @@
 // 供设置页「界面底色 → 自定义」使用，纯展示组件不含业务配置逻辑。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 

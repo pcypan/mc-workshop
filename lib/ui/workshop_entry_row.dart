@@ -4,7 +4,7 @@
 /// 此处只负责渲染，行为与原内联版本一致。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/workshop_localizer.dart'
     show WorkshopEntry, WorkshopEntryStatus;

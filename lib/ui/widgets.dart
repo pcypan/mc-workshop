@@ -2,7 +2,7 @@
 // 纯展示组件，不含业务逻辑。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 

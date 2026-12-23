@@ -1,7 +1,7 @@
 /// 工作台布局编辑：卡片显隐 / 上下排序 / 套用内置与自定义预设。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/app_config.dart' show AppConfig;
 import 'core/dashboard_layout.dart'

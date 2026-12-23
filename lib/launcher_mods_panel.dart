@@ -1,7 +1,7 @@
 /// split file
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/mod_update_checker.dart';
 import 'launcher/mod_manager.dart';

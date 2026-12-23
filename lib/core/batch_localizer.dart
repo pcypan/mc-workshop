@@ -32,28 +32,28 @@ Future<BatchPrepResult> prepareBatchJars(
   bool Function()? isCancelled,
   void Function(String jarPath, String phase)? onPhase,
 }) async {
+  final paths = jarPaths.toList();
+  // 解析全部挪到常驻后台 worker：词库只传一次，模糊索引在 worker 里只建一次；
+  // 每包开始前回调 onPhase 供 UI 标「处理中」，取消时立即 kill worker。
+  final outcomes = await prepareLocalizationsProgressively(
+    paths,
+    glossary: glossary,
+    useFuzzy: useFuzzy,
+    termTypes: termTypes,
+    isCancelled: isCancelled,
+    onStart: (_, path) => onPhase?.call(path, '解析中…'),
+  );
   final ok = <BatchPrepItem>[];
   final errors = <String, String>{};
-  for (final path in jarPaths) {
-    if (isCancelled?.call() ?? false) break;
-    onPhase?.call(path, '解析中…');
-    try {
-      ok.add(
-        BatchPrepItem(
-          path,
-          prepareLocalization(
-            path,
-            glossary: glossary,
-            useFuzzy: useFuzzy,
-            termTypes: termTypes,
-          ),
-        ),
-      );
-    } catch (e) {
-      errors[path] = '$e';
+  for (var i = 0; i < paths.length; i++) {
+    final o = outcomes[i];
+    if (o == null) continue; // 已取消，未解析
+    final prep = o.prep;
+    if (prep != null) {
+      ok.add(BatchPrepItem(paths[i], prep));
+    } else {
+      errors[paths[i]] = o.error ?? '解析失败';
     }
-    // 让出事件循环：批量解析期间 UI 仍能刷新状态、响应「取消」。
-    await Future<void>.delayed(Duration.zero);
   }
   return BatchPrepResult(ok, errors);
 }

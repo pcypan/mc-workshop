@@ -5,7 +5,7 @@
 /// - 多选工具条同时有「一键更新」（全部）和「批量更新」（勾选）两个入口。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/mod_update_checker.dart';
 import 'package:mc_localizer_flutter/launcher/mod_manager.dart';

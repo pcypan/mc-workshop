@@ -81,7 +81,7 @@ Future<(Map<String, String>, List<String>)> cachedEngineTranslate(
       cache.put(en, zh);
     }
   });
-  cache.save();
+  await cache.saveAsync();
   final missTr = expandDedupedTranslations(dedupedTr, deduped);
   _emitEngineFailures(deduped.flat, dedupedTr, warnings, onFailure);
   return ({...hitFlat, ...missTr}, warnings);

@@ -1,7 +1,7 @@
 /// split file
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'launcher/game_process.dart';
 import 'ui/launcher_common.dart';

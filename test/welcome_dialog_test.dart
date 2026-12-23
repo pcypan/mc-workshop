@@ -1,7 +1,7 @@
 // 首次启动引导 widget 测试：展示、翻页、动作返回、落盘标记。
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/welcome_dialog.dart';

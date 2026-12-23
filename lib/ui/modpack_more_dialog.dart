@@ -5,7 +5,7 @@
 /// 只读浏览：每条链接点击后用 [onOpenBrowser] 转跳系统浏览器，不在软件内下载。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../core/web_launcher.dart' show openWebUrl;
 import '../launcher/modpack_link_crawler.dart'

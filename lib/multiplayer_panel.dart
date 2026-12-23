@@ -1,7 +1,7 @@
 /// 「联机」子页：服务器列表一键加入 / 局域网助手 / 内网穿透引导。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'core/app_config.dart' show kAppVersionShort;

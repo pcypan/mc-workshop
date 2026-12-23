@@ -4,7 +4,7 @@ library;
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'core/mod_health.dart';
 import 'launcher/instance.dart';

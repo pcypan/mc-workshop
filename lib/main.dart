@@ -1,9 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
+import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:win32/win32.dart' as win32;
@@ -254,6 +255,9 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
         : (await getApplicationSupportDirectory()).path;
     if (fixed.isNotEmpty) AppConfig.ensureDataDir(fixed);
     final cfg = AppConfig.loadFrom(dir);
+    // 生效词库（内置 46 万 + 用户词）在后台 isolate 里预先合并：首次扫描/翻译
+    // 直接命中缓存，避免到用时才在主线程合并、冻结窗口一秒多。
+    cfg.prewarmEffectiveGlossary();
     // 汉化台账：让下载校验能 O(1) 认出「这个 jar 已被汉化」，
     // 不再拿原版清单的哈希去判它。
     try {

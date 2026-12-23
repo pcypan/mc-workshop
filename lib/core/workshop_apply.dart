@@ -21,8 +21,87 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
+
+/// 后台 isolate 执行资源包应用时的回传结构：异常不直接抛（跨 isolate 会变
+/// 成带 `RemoteError:` 前缀的字符串），回主线程再按原类型还原。
+typedef _ApplyIsoOutcome = ({
+  WorkshopApplyResult? result,
+  String? message,
+  String kind,
+});
+
+/// [applyWorkshopPack] 的后台 isolate 版本：复制 zip、解压/删除文件夹形态、
+/// 读写 options.txt 都在后台跑，主线程不冻结。
+Future<WorkshopApplyResult> applyWorkshopPackInIsolate({
+  required String sourceZip,
+  required String instanceDir,
+  String? mcVersion,
+}) async {
+  final r = await Isolate.run<_ApplyIsoOutcome>(() {
+    try {
+      return (
+        result: applyWorkshopPack(
+          sourceZip: sourceZip,
+          instanceDir: instanceDir,
+          mcVersion: mcVersion,
+        ),
+        message: null,
+        kind: '',
+      );
+    } on ArgumentError catch (e) {
+      return (result: null, message: '${e.message}', kind: 'arg');
+    } catch (e) {
+      return (
+        result: null,
+        message: e is StateError ? e.message : '$e',
+        kind: 'state',
+      );
+    }
+  });
+  if (r.result != null) return r.result!;
+  if (r.kind == 'arg') throw ArgumentError(r.message);
+  throw StateError(r.message ?? '应用汉化包失败');
+}
+
+/// [applyWorkshopPackAsFolder] 的后台 isolate 版本：整目录重建 + 解压 +
+/// 清理旧 zip + 写 options.txt 全部不占主线程。
+Future<WorkshopApplyResult> applyWorkshopPackAsFolderInIsolate({
+  required String sourceZip,
+  required String instanceDir,
+  String folderName = kLocalizePackFolder,
+  bool removeOwnZips = true,
+  String? mcVersion,
+}) async {
+  final r = await Isolate.run<_ApplyIsoOutcome>(() {
+    try {
+      return (
+        result: applyWorkshopPackAsFolder(
+          sourceZip: sourceZip,
+          instanceDir: instanceDir,
+          folderName: folderName,
+          removeOwnZips: removeOwnZips,
+          mcVersion: mcVersion,
+        ),
+        message: null,
+        kind: '',
+      );
+    } on ArgumentError catch (e) {
+      return (result: null, message: '${e.message}', kind: 'arg');
+    } catch (e) {
+      return (
+        result: null,
+        message: e is StateError ? e.message : '$e',
+        kind: 'state',
+      );
+    }
+  });
+  if (r.result != null) return r.result!;
+  if (r.kind == 'arg') throw ArgumentError(r.message);
+  throw StateError(r.message ?? '应用汉化包失败');
+}
 
 class WorkshopApplyResult {
   /// 实际放进实例 resourcepacks 的 zip 路径。

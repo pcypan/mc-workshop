@@ -5,7 +5,7 @@
 // 全量重建索引 —— N 次 O(词条总数) 同步跑在 UI isolate 上，窗口灰屏无响应。
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mc_localizer_flutter/core/backend_factory.dart';

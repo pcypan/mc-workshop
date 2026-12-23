@@ -6,6 +6,7 @@
 /// 纯 Dart（仅依赖 core 内模块），便于单元测试。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'app_config.dart';
@@ -131,7 +132,7 @@ Future<OneClickResult> _runOneClickLocalizeImpl({
   onStage?.call(OneClickStage.scanning);
   final scan = await scanWorkshopDirectory(
     modsDir,
-    glossary: cfg.effectiveGlossary,
+    glossary: await cfg.effectiveGlossaryAsync(),
     useFuzzy: cfg.useFuzzy,
     termTypes: cfg.fuzzyTermTypes,
   );
@@ -157,7 +158,8 @@ Future<OneClickResult> _runOneClickLocalizeImpl({
     final learned = collectWorkshopLearnedTerms(usable);
     if (learned.isNotEmpty) {
       cfg.mergeBackGlossary(learned);
-      cfg.persistGlossary();
+      // 词库后台落盘：十几万条同步写要半秒以上，卡在这里正好是用户切页的时机。
+      unawaited(cfg.persistGlossaryInBackground().catchError((_) {}));
       cfg.saveConfig();
     }
   } catch (_) {
@@ -186,7 +188,7 @@ Future<OneClickResult> _runOneClickLocalizeImpl({
   final warnings = <String>[...exported.warnings];
   if (applyToInstance) {
     onStage?.call(OneClickStage.applying);
-    final applied = applyWorkshopPackAsFolder(
+    final applied = await applyWorkshopPackAsFolderInIsolate(
       sourceZip: exported.path,
       instanceDir: instanceDir,
       mcVersion: gameVersion,
@@ -340,7 +342,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
     onStage?.call(ModpackLocalizeStage.scanning);
     final scan = await scanWorkshopDirectory(
       unpackDir,
-      glossary: cfg.effectiveGlossary,
+      glossary: await cfg.effectiveGlossaryAsync(),
       useFuzzy: cfg.useFuzzy,
       termTypes: cfg.fuzzyTermTypes,
     );
@@ -382,7 +384,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
     final manualResult = await translateModpackManuals(
       manuals,
       translateBackend,
-      glossary: cfg.effectiveGlossary,
+      glossary: await cfg.effectiveGlossaryAsync(),
       useFuzzy: cfg.useFuzzy,
       termTypes: cfg.fuzzyTermTypes,
       progressCb: (d, t) => onManualProgress?.call(d, t),
@@ -393,7 +395,8 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       final learned = collectWorkshopLearnedTerms(usable);
       if (learned.isNotEmpty) {
         cfg.mergeBackGlossary(learned);
-        cfg.persistGlossary();
+        // 同上一键链路：词库写盘放后台，避免收尾时卡住界面。
+        unawaited(cfg.persistGlossaryInBackground().catchError((_) {}));
         cfg.saveConfig();
       }
     } catch (_) {}
@@ -409,7 +412,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
         return await applyModpackHardcodedTexts(
           modsDir: '$unpackDir${Platform.pathSeparator}mods',
           backend: translateBackend,
-          glossary: cfg.effectiveGlossary,
+          glossary: await cfg.effectiveGlossaryAsync(),
           onJar: (d, t, name) => onHardcodedProgress?.call(d, t, name),
         );
       } catch (e) {

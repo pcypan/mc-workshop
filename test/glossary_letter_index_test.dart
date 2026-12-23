@@ -1,7 +1,7 @@
 // 术语表字母索引（通讯录式分块跳转）回归：
 // 英文升/降序显示索引、点字母跳到分组首行、非字母排序隐藏索引、
 // 搜索后索引随结果更新、矮窗口索引栏不溢出。
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:mc_localizer_flutter/core/app_config.dart';

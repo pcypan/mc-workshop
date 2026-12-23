@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'core/backend_factory.dart';
@@ -81,7 +82,7 @@ class _FailureQueueTabState extends State<FailureQueueTab> {
       // 上下文提示词都必须在「重试」时同样生效。
       String Function(String, List<String>)? promptBuilder;
       if (widget.cfg.useContextPrompt) {
-        final glossary = widget.cfg.effectiveGlossary;
+        final glossary = await widget.cfg.effectiveGlossaryAsync();
         if (glossary.isNotEmpty) {
           promptBuilder = (base, batchKeys) =>
               buildContextPrompt(base, glossary: glossary, batchKeys: batchKeys);
@@ -118,7 +119,13 @@ class _FailureQueueTabState extends State<FailureQueueTab> {
         learned[source] = z;
       });
       final added = learned.isEmpty ? 0 : widget.cfg.mergeBackGlossary(learned);
-      if (added > 0) widget.cfg.persistGlossary();
+      if (added > 0) {
+        unawaited(widget.cfg.persistGlossaryInBackground().catchError((
+          Object e,
+        ) {
+          widget.onLog('词库后台保存失败：$e');
+        }));
+      }
       final resolved = _queue.resolveWhere((e) {
         final zh = translated[e.source]?.trim();
         return zh != null && zh.isNotEmpty && zh != e.source;

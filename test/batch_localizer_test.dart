@@ -68,6 +68,18 @@ void main() {
     expect(r.errors, isEmpty);
   });
 
+  test('prepareBatchJars：后台 worker 逐包回报 onPhase，结果按输入顺序回传', () async {
+    final phases = <String>[];
+    final r = await prepareBatchJars(
+      [jarA, jarB],
+      onPhase: (path, phase) =>
+          phases.add('${path.split(Platform.pathSeparator).last}:$phase'),
+    );
+    expect(phases, ['moda.jar:解析中…', 'modb.jar:解析中…']);
+    expect(r.ok.map((e) => e.jarPath).toList(), [jarA, jarB]);
+    expect(r.errors, isEmpty);
+  });
+
   test('translateBatchJars：跨 mod 去重、撞键避让、后端只调一次', () async {
     final preps = (await prepareBatchJars([jarA, jarB])).ok;
     var calls = 0;

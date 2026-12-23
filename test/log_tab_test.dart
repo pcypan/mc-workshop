@@ -1,7 +1,7 @@
 /// 日志页增强测试：搜索、级别过滤、复制、空态。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/log_tab.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';

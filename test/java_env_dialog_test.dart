@@ -1,7 +1,7 @@
 /// Java 环境清单对话框：渲染版本/架构/来源、选用设默认、恢复自动选择、空态。
 library;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/launcher/java_env_dialog.dart';
 import 'package:mc_localizer_flutter/launcher/java_runtime.dart';

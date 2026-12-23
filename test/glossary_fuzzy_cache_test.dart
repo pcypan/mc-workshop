@@ -50,6 +50,24 @@ void main() {
       expect(p, isEmpty);
       expect(r, equals(flat));
     });
+
+    test('词边界与长词优先：改哈希直查实现后语义不变', () {
+      final g = {'Stone': '石头', 'Stone Block': '石块', 'Iron': '铁'};
+      final flat = {
+        'a': 'Stone', // 整句精确命中
+        'b': 'Stone Block', // 长词优先整体命中
+        'c': 'StoneCraft', // 右侧不是词边界，不能把 Stone 换掉
+        'd': 'oakStone', // 左侧不是词边界
+        'e': 'Stone 123', // 数字隔开的边界内命中，残留数字不影响
+      };
+      final (p, r, _) = applyGlossaryFuzzy(flat, g);
+      expect(p['a'], '石头');
+      expect(p['b'], '石块');
+      expect(p.containsKey('c'), isFalse, reason: '标识符内部不能替换');
+      expect(r['c'], 'StoneCraft');
+      expect(p.containsKey('d'), isFalse);
+      expect(r['d'], 'oakStone');
+    });
   });
 }
 

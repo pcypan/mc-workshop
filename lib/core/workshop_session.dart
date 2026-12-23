@@ -4,6 +4,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'lang_parser.dart' show LangMeta;
 import 'localizer.dart' show LocalizationPrep;
@@ -152,6 +153,9 @@ QualityReport? _qcFromJson(dynamic v) {
 }
 
 /// 会话载荷：条目 + 恢复所需的配置快照。
+///
+/// 后台隔离序列化时，[entries] 内的条目必须已是不可变深拷贝；否则后台 isolate
+/// 读取到正在更新的译文/失败键，可能产生半截 JSON。
 class WorkshopSessionData {
   final List<WorkshopEntry> entries;
   final String inputDir;
@@ -174,6 +178,50 @@ class WorkshopSessionData {
     required this.savedAtMs,
     this.completed = false,
   });
+
+  /// 复制一份用于后台隔离落盘：列表、译文、失败键、警告均不可变。
+  factory WorkshopSessionData.snapshot(
+    List<WorkshopEntry> entries, {
+    required String inputDir,
+    required String outputPath,
+    required String mcVersion,
+    required String instanceDir,
+    required String backendName,
+    required String modeName,
+    required int savedAtMs,
+    bool completed = false,
+  }) {
+    final snapshot = entries.map((e) {
+      final copy = WorkshopEntry(
+        e.path,
+        prep: e.prep,
+        status: e.status,
+        detail: e.detail,
+      )
+        ..selected = e.selected
+        ..doneKeys = e.doneKeys
+        ..totalKeys = e.totalKeys
+        ..existingKeys = e.existingKeys
+        ..prefilledKeys = e.prefilledKeys
+        ..remainingKeys = e.remainingKeys
+        ..qc = e.qc;
+      copy.translations.addAll(Map.unmodifiable(e.translations));
+      copy.failedKeys.addAll(Map.unmodifiable(e.failedKeys));
+      copy.warnings = List.unmodifiable(e.warnings);
+      return copy;
+    }).toList(growable: false);
+    return WorkshopSessionData(
+      entries: List.unmodifiable(snapshot),
+      inputDir: inputDir,
+      outputPath: outputPath,
+      mcVersion: mcVersion,
+      instanceDir: instanceDir,
+      backendName: backendName,
+      modeName: modeName,
+      savedAtMs: savedAtMs,
+      completed: completed,
+    );
+  }
 
   WorkshopSessionInfo get info => WorkshopSessionInfo(
         savedAtMs: savedAtMs,
@@ -262,63 +310,76 @@ WorkshopSessionInfo? readWorkshopSessionInfo(String dataDir, {String? path}) {
   }
 }
 
+WorkshopSessionData? _sessionDataFromJson(Map<dynamic, dynamic> m) {
+  if (m['version'] != _sessionVersion) return null;
+  final list = m['entries'];
+  if (list is! List) return null;
+  final entries = <WorkshopEntry>[];
+  for (final item in list) {
+    if (item is! Map) continue;
+    final e = WorkshopEntry(
+      '${item['path'] ?? ''}',
+      prep: _prepFromJson(item['prep']),
+      status: _statusFrom('${item['status'] ?? ''}'),
+      detail: '${item['detail'] ?? ''}',
+    );
+    e.selected = item['selected'] != false;
+    e.translations.addAll(_strMap(item['translations']));
+    e.failedKeys.addAll(_strMap(item['failedKeys']));
+    e.warnings = (item['warnings'] as List? ?? const [])
+        .map((w) => '$w')
+        .toList();
+    e.doneKeys = (item['doneKeys'] as num?)?.toInt() ?? 0;
+    e.totalKeys = (item['totalKeys'] as num?)?.toInt() ?? 0;
+    e.existingKeys = (item['existingKeys'] as num?)?.toInt() ?? 0;
+    e.prefilledKeys = (item['prefilledKeys'] as num?)?.toInt() ?? 0;
+    e.remainingKeys = (item['remainingKeys'] as num?)?.toInt() ?? 0;
+    // running 态是崩溃中断的证据：恢复为 scanned 以便重新翻译未完成键。
+    if (e.status == WorkshopEntryStatus.running) {
+      e.status = WorkshopEntryStatus.scanned;
+    }
+    final qcJson = item['qc'];
+    if (qcJson != null) {
+      e.qc = _qcFromJson(qcJson);
+    } else if (e.prep != null) {
+      e.qc = checkQuality(e.prep!.baseFlat, e.translations);
+    }
+    entries.add(e);
+  }
+  return WorkshopSessionData(
+    entries: entries,
+    inputDir: '${m['inputDir'] ?? ''}',
+    outputPath: '${m['outputPath'] ?? ''}',
+    mcVersion: '${m['mcVersion'] ?? ''}',
+    instanceDir: '${m['instanceDir'] ?? ''}',
+    backendName: '${m['backend'] ?? ''}',
+    modeName: '${m['mode'] ?? ''}',
+    savedAtMs: (m['savedAt'] as num?)?.toInt() ??
+        DateTime.now().millisecondsSinceEpoch,
+    completed: m['completed'] == true,
+  );
+}
+
 /// 完整加载会话（重建 WorkshopEntry，可直接继续翻译/导出）。
 WorkshopSessionData? loadWorkshopSession(String dataDir, {String? path}) {
   final file = File(path ?? workshopSessionPath(dataDir));
   if (!file.existsSync()) return null;
   try {
     final m = jsonDecode(file.readAsStringSync());
-    if (m is! Map || m['version'] != _sessionVersion) return null;
-    final list = m['entries'];
-    if (list is! List) return null;
-    final entries = <WorkshopEntry>[];
-    for (final item in list) {
-      if (item is! Map) continue;
-      final e = WorkshopEntry(
-        '${item['path'] ?? ''}',
-        prep: _prepFromJson(item['prep']),
-        status: _statusFrom('${item['status'] ?? ''}'),
-        detail: '${item['detail'] ?? ''}',
-      );
-      e.selected = item['selected'] != false;
-      e.translations.addAll(_strMap(item['translations']));
-      e.failedKeys.addAll(_strMap(item['failedKeys']));
-      e.warnings = (item['warnings'] as List? ?? const [])
-          .map((w) => '$w')
-          .toList();
-      e.doneKeys = (item['doneKeys'] as num?)?.toInt() ?? 0;
-      e.totalKeys = (item['totalKeys'] as num?)?.toInt() ?? 0;
-      e.existingKeys = (item['existingKeys'] as num?)?.toInt() ?? 0;
-      e.prefilledKeys = (item['prefilledKeys'] as num?)?.toInt() ?? 0;
-      e.remainingKeys = (item['remainingKeys'] as num?)?.toInt() ?? 0;
-      // running 态是崩溃中断的证据：恢复为 scanned 以便重新翻译未完成键。
-      if (e.status == WorkshopEntryStatus.running) {
-        e.status = WorkshopEntryStatus.scanned;
-      }
-      final qcJson = item['qc'];
-      if (qcJson != null) {
-        e.qc = _qcFromJson(qcJson);
-      } else if (e.prep != null) {
-        e.qc = checkQuality(e.prep!.baseFlat, e.translations);
-      }
-      entries.add(e);
-    }
-    return WorkshopSessionData(
-      entries: entries,
-      inputDir: '${m['inputDir'] ?? ''}',
-      outputPath: '${m['outputPath'] ?? ''}',
-      mcVersion: '${m['mcVersion'] ?? ''}',
-      instanceDir: '${m['instanceDir'] ?? ''}',
-      backendName: '${m['backend'] ?? ''}',
-      modeName: '${m['mode'] ?? ''}',
-      savedAtMs: (m['savedAt'] as num?)?.toInt() ??
-          DateTime.now().millisecondsSinceEpoch,
-      completed: m['completed'] == true,
-    );
+    if (m is! Map) return null;
+    return _sessionDataFromJson(m);
   } catch (_) {
     return null;
   }
 }
+
+/// 后台完整加载会话：读文件、JSON 解析与质检重算整段放 isolate，
+/// 快照较大时也不阻塞 UI 事件循环。
+Future<WorkshopSessionData?> loadWorkshopSessionAsync(
+  String dataDir, {
+  String? path,
+}) =>
+    Isolate.run(() => loadWorkshopSession(dataDir, path: path));
 
 /// 删除会话快照（翻译全部完成并导出后调用）。
 void clearWorkshopSession(String dataDir, {String? path}) {

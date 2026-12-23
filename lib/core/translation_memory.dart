@@ -10,6 +10,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'placeholders.dart' show placeholderRe;
 
@@ -202,6 +203,27 @@ class TranslationMemory {
       file.parent.createSync(recursive: true);
       File(tmp).writeAsStringSync(toJson());
       File(tmp).renameSync(path);
+      lastSaveError = null;
+      return true;
+    } catch (e) {
+      lastSaveError = e.toString();
+      onSaveError?.call('翻译记忆保存失败（$path）：$e');
+      return false;
+    }
+  }
+
+  /// 后台落盘：语义与 [save] 相同（返回是否成功、失败照常回调），但 JSON
+  /// 编码与写文件放在后台 isolate，不占主线程。记忆库越大收益越明显。
+  Future<bool> saveAsync(String path) async {
+    final snapshot = Map<String, String>.from(_entries);
+    try {
+      await Isolate.run(() {
+        final file = File(path);
+        final tmp = '$path.tmp';
+        file.parent.createSync(recursive: true);
+        File(tmp).writeAsStringSync(jsonEncode(snapshot));
+        File(tmp).renameSync(path);
+      });
       lastSaveError = null;
       return true;
     } catch (e) {
