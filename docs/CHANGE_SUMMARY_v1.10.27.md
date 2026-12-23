@@ -14,7 +14,7 @@
 
 | 问题 | 修复 |
 |---|---|
-| 生效词库每次访问都重新合并内置 46 万 + 用户 18 万条并重建模糊索引，切页/扫描/翻译反复冻结 1~2 秒 | 启动后由 `AppConfig.prewarmEffectiveGlossary()` 在后台 isolate 预热并按内容指纹缓存，用户改词库立即失效；异步入口 `effectiveGlossaryAsync()` 覆盖工坊、批量、单文件、一键汉化、失败队列、FTB / Patchouli / 硬编码页与预览 |
+| 生效词库每次访问都重新合并内置 46 万 + 用户 18 万条并重建模糊索引，切页/扫描/翻译反复冻结 1~2 秒 | 启动后由 `AppConfig.prewarmEffectiveGlossary()` 在后台 isolate 预热并按内容指纹缓存，用户改词库立即失效；异步入口 `effectiveGlossaryAsync()` 覆盖工坊、批量、单文件、一键汉化、FTB / Patchouli / 硬编码页与预览；失败队列重试保留同步读取（启动已预热缓存），点击后按钮即时恢复 |
 | 模糊索引按首字符分桶，大桶（`S` 开头约 4.5 万条）逐条比前缀，耗时随词库膨胀 | `_FuzzyIndex` 改为词尾边界定位 + 词表哈希直查，耗时只与文本长度相关；语义（长词优先、词边界、大小写短语回退、格式符保护）不变 |
 | 工坊扫描同步解压/解析每个 jar，大量 Mod 时界面无响应 | `scanWorkshopDirectory` 改调 `prepareLocalizationsInIsolate` 后台 worker：词库只传一次、模糊索引只建一次，结果按输入顺序回传、坏包只影响自己，新增 `progressCb` 逐包进度 |
 | 单文件/批量解析、应用资源包、安装收口接管同步执行 | 新增 `prepareLocalizationInIsolate`、`prepareLocalizationsProgressively`（可取消、可 onStart）、`applyWorkshopPackInIsolate`、`applyWorkshopPackAsFolderInIsolate`，相关调用点改走异步入口 |
