@@ -116,7 +116,7 @@ if ($dirty) {
   Ok '工作区干净'
 }
 
-$pubspec = Get-Content 'pubspec.yaml' -Raw
+$pubspec = Get-Content 'pubspec.yaml' -Raw -Encoding UTF8
 if ($pubspec -notmatch '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)(?:\+([0-9]+))?') {
   Die 'pubspec.yaml 里找不到 version'
 }
@@ -160,9 +160,14 @@ if ($Notes) {
   if ($DryRun) { Info '(DryRun) 将把 notes 写入 docs/version.template.json' }
   else {
     $tplPath = Join-Path $RepoRoot 'docs/version.template.json'
-    $tpl = Get-Content $tplPath -Raw -Encoding UTF8 | ConvertFrom-Json
-    $tpl.notes = $Notes
-    [System.IO.File]::WriteAllText($tplPath, ($tpl | ConvertTo-Json -Depth 5) + "`n", [Text.UTF8Encoding]::new($false))
+    # 用 python 原地改 notes 字段：PowerShell 5.1 的 Get-Content -Raw 默认按 ANSI
+    # 读无 BOM 的 UTF-8（中文注释会读成乱码写回，pubspec.yaml 曾被写坏），
+    # ConvertTo-Json 还会把整个模板重排成 PowerShell 风格。
+    $env:MCW_RELEASE_NOTES = $Notes
+    & python -c "import json,os; p=r'$tplPath'; d=json.load(open(p,encoding='utf-8-sig')); d['notes']=os.environ['MCW_RELEASE_NOTES']; open(p,'w',encoding='utf-8',newline='\n').write(json.dumps(d,ensure_ascii=False,indent=2)+'\n')"
+    $notesRc = $LASTEXITCODE
+    Remove-Item Env:MCW_RELEASE_NOTES -ErrorAction SilentlyContinue
+    if ($notesRc -ne 0) { Die '写 notes 到模板失败' }
     Ok 'notes 已写入模板'
   }
 } else {
