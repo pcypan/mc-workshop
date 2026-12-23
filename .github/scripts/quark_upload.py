@@ -19,6 +19,19 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "quark_upload.py"
 
 
+def _force_utf8_stdout() -> None:
+    """CI 的 Windows Python 默认 stdout 是 cp1252，打印中文（“校验通过”）
+    会 UnicodeEncodeError 直接崩掉，导致后续步骤（写回 version.json）被跳过。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+_force_utf8_stdout()
+
+
 def die(msg: str) -> None:
     print(f"ERROR: {msg}")
     sys.exit(1)

@@ -115,6 +115,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           QUARK_COOKIE: ${{ secrets.QUARK_COOKIE }}
+          # Windows runner 的 Python 默认按 cp1252 输出，脚本里的中文提示会抛
+          # UnicodeEncodeError；脚本本身已 reconfigure，这里再兜一层。
+          PYTHONUTF8: '1'
+          PYTHONIOENCODING: 'utf-8'
         run: |
           python .github/scripts/quark_upload.py "${{ steps.ver.outputs.version }}"
 
