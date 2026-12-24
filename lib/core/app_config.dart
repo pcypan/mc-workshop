@@ -1249,6 +1249,10 @@ class AppConfig {
   Map<String, String>? _effectiveGlossaryCache;
   int _effectiveGlossaryFingerprint = 0;
   Future<void>? _glossaryWarm;
+  // 术语索引增量合并缓存：每次翻译收尾 mergeBackGlossary 都重建 18 万条索引
+  // （约 130ms）。缓存按内容指纹校验，命中时只把本次新词增量写入索引。
+  Map<String, String>? _termIndexCache;
+  int _termIndexFingerprint = 0;
 
   /// 启动后在后台预先合并生效词库（内置五层 + 用户词 - 忽略）。
   ///
@@ -1328,6 +1332,18 @@ class AppConfig {
     _effectiveGlossaryCache = merged;
     _effectiveGlossaryFingerprint = fp;
     return merged;
+  }
+
+  /// 仅在缓存当前有效时同步返回生效词库，未命中返回 null（不在主线程合并）。
+  ///
+  /// 供「点击后必须同步恢复」的路径使用：命中时零等待，未命中再走
+  /// [effectiveGlossaryAsync] 到后台 isolate 合并，避免主线程冻结一秒多。
+  Map<String, String>? get warmEffectiveGlossary {
+    if (!useBuiltinGlossary) return glossary;
+    final fp = _glossaryFingerprint();
+    final cached = _effectiveGlossaryCache;
+    if (cached != null && _effectiveGlossaryFingerprint == fp) return cached;
+    return null;
   }
 
   /// 模糊替换参与的词条类型；null = 全部（默认，等价于旧行为）。
@@ -1758,7 +1774,11 @@ class AppConfig {
   /// `cfg.glossary = result.mergedGlossary` 会整体替换，冲掉用户词条。
   int mergeBackGlossary(Map<String, String> learned) {
     var added = 0;
-    final idx = buildTermIndex(glossary);
+    final fp = _glossaryFingerprint();
+    final cachedIdx = _termIndexCache;
+    final idx = (cachedIdx != null && _termIndexFingerprint == fp)
+        ? cachedIdx
+        : buildTermIndex(glossary);
     learned.forEach((en, zh) {
       final z = zh.trim();
       if (z.isEmpty || en.trim().isEmpty) return;
@@ -1771,6 +1791,12 @@ class AppConfig {
       idx[norm] = key;
       added++;
     });
+    if (added > 0 || cachedIdx == null || _termIndexFingerprint != fp) {
+      // 索引与词库同步失效前先存下最新指纹：下次翻译收尾命中缓存即可增量，
+      // 不必每次都在主线程重建 18 万条索引。
+      _termIndexCache = idx;
+      _termIndexFingerprint = _glossaryFingerprint();
+    }
     return added;
   }
 }

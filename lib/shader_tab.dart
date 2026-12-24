@@ -16,6 +16,7 @@ import 'core/shader_localizer.dart';
 import 'main.dart' show AppConfig;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
+import 'core/async_env.dart';
 
 class ShaderTab extends StatefulWidget {
   final AppConfig cfg;
@@ -52,8 +53,12 @@ class _ShaderTabState extends State<ShaderTab> {
     final p = result?.files.single.path;
     if (p == null || p.isEmpty) return;
     try {
-      final bytes = File(p).readAsBytesSync();
-      final lang = scanShaderLangFromZip(bytes);
+      final built = await runCpuTask(() {
+        final bytes = File(p).readAsBytesSync();
+        return (bytes: bytes, lang: scanShaderLangFromZip(bytes));
+      });
+      final bytes = built.bytes;
+      final lang = built.lang;
       if (!mounted) return;
       setState(() {
         _packPath = p;
@@ -88,10 +93,11 @@ class _ShaderTabState extends State<ShaderTab> {
       _status = '翻译中…';
     });
     try {
+      final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
       final backend = engineToBackend(
         engine,
         widget.cfg.engine,
-        cache: TranslateCache(widget.cfg.cachePath),
+        cache: cache,
         useCache: widget.cfg.useCache,
       );
       final (tr, warnings) = await backend(lang.remaining);

@@ -875,7 +875,7 @@ class WorkshopTabState extends State<WorkshopTab> {
       final cfg = widget.cfg;
       final engineConfig = cfg.engine;
       final engine = buildEngine(_backend, engineConfig);
-      final cache = TranslateCache(cfg.cachePath);
+      final cache = await TranslateCache.loadAsync(cfg.cachePath);
       // force 模式必须绕过缓存，否则会命中旧译文，强制重译失效。
       final force = mode == WorkshopTranslateMode.force;
       // 上下文提示词增强：注入术语表 + 同批词条，提升术语一致性。
@@ -1020,7 +1020,7 @@ class WorkshopTabState extends State<WorkshopTab> {
       widget.onWarn('请先扫描 Mod 目录，再做翻译前预检。');
       return;
     }
-    final cache = TranslateCache(widget.cfg.cachePath);
+    final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
     final report = buildPreflightReport(
       _entries,
       cacheHas: (src) => cache.get(src)?.isNotEmpty ?? false,

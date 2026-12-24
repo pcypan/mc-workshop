@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
@@ -24,6 +26,7 @@ import 'preview_dialog.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'untranslated_report_dialog.dart';
+import 'core/async_env.dart';
 
 /// 单文件汉化 tab：选/拖 jar → 提取 → 翻译 → 写回重打包
 class SingleFileTab extends StatefulWidget {
@@ -111,14 +114,15 @@ class _SingleFileTabState extends State<SingleFileTab> {
     super.initState();
     if (widget.cfg.lastJarPath.isNotEmpty &&
         File(widget.cfg.lastJarPath).existsSync()) {
-      _loadJar(widget.cfg.lastJarPath);
+      unawaited(_loadJar(widget.cfg.lastJarPath));
     }
   }
 
-  void _loadJar(String path) {
+  Future<void> _loadJar(String path) async {
     try {
       // 长尾资产先扫：插件 jar / 纯手册 jar 没有 lang 文件，属于合法输入。
-      final longTail = scanJarLongTail(path);
+      final longTail = await runCpuTask(() => scanJarLongTail(path));
+      if (!mounted) return;
       final langs = findLangFiles(path);
       if (langs.isEmpty) {
         if (longTail.isEmpty) {
@@ -172,7 +176,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
       allowedExtensions: ['jar'],
     );
     if (result != null && result.files.single.path != null) {
-      _loadJar(result.files.single.path!);
+      unawaited(_loadJar(result.files.single.path!));
     }
   }
 
@@ -224,7 +228,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
       widget.onWarn('后端「${engine.name}」未配置，请先到「设置」填写所需信息');
       return;
     }
-    final cache = TranslateCache(widget.cfg.cachePath);
+    final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
     _transTimes.clear();
     final backend = engineToBackend(
       engine,
@@ -304,10 +308,14 @@ class _SingleFileTabState extends State<SingleFileTab> {
         useFuzzy: widget.cfg.useFuzzy,
         termTypes: widget.cfg.fuzzyTermTypes,
       );
-      final applied = applyJarLongTail(
-        scan,
-        writePatchouliIntoJar: !widget.cfg.useResourcePackOutput,
-        backupMode: widget.cfg.jarBackupMode,
+      final writePatchouliIntoJar = !widget.cfg.useResourcePackOutput;
+      final backupMode = widget.cfg.jarBackupMode;
+      final applied = await Isolate.run(
+        () => applyJarLongTail(
+          scan,
+          writePatchouliIntoJar: writePatchouliIntoJar,
+          backupMode: backupMode,
+        ),
       );
       // 资源包模式：这个 jar 没有语言文件，zip 里就只有手册条目 —— 但仍然要产出，
       // 否则界面显示「完成」而磁盘上什么都没变（旧实现的静默失败）。
@@ -338,12 +346,16 @@ class _SingleFileTabState extends State<SingleFileTab> {
           '（${applied.pluginTextsWritten} 条，原版见 .disabled 备份）',
         );
       }
+      final rescannedJarPath = _jarPath!;
+      final rescanned = await runCpuTask(
+        () => scanJarLongTail(rescannedJarPath),
+      );
+      if (!mounted) return;
       setState(() {
         _progress = 1;
         _outputPath = outPath;
         _translatedKeys = lt.appliedTexts;
         // 重扫而不是硬写 0：部分条目被占位符校验拒绝时，待译数要如实反映。
-        final rescanned = scanJarLongTail(_jarPath!);
         _longTail = rescanned;
         _longTailPending = rescanned.patchouliPending + rescanned.pluginPending;
         _status = '完成！手册类 ${lt.appliedTexts} 条'
@@ -500,10 +512,14 @@ class _SingleFileTabState extends State<SingleFileTab> {
         // 服务器插件无法走资源包，仍按 .disabled 口径就地写回。
         var extraEntries = const <String, List<int>>{};
         if (longTailActive) {
-          final applied = applyJarLongTail(
-            _longTail!,
-            writePatchouliIntoJar: false,
-            backupMode: widget.cfg.jarBackupMode,
+          final ltForApply = _longTail!;
+          final backupMode = widget.cfg.jarBackupMode;
+          final applied = await runCpuTask(
+            () => applyJarLongTail(
+              ltForApply,
+              writePatchouliIntoJar: false,
+              backupMode: backupMode,
+            ),
           );
           extraEntries = applied.patchouliEntries;
           longTailWarnings.addAll(applied.warnings);
@@ -553,10 +569,14 @@ class _SingleFileTabState extends State<SingleFileTab> {
         // （备份仍复用同一个 .disabled，原版不会被二次覆盖）。
         // 签名 jar 没写进 jar，手册也不再回写（否则又会破签名）。
         if (longTailActive && !skippedSigned) {
-          final applied = applyJarLongTail(
-            _longTail!,
-            writePatchouliIntoJar: true,
-            backupMode: widget.cfg.jarBackupMode,
+          final ltForApply = _longTail!;
+          final backupMode = widget.cfg.jarBackupMode;
+          final applied = await Isolate.run(
+            () => applyJarLongTail(
+              ltForApply,
+              writePatchouliIntoJar: true,
+              backupMode: backupMode,
+            ),
           );
           longTailWarnings.addAll(applied.warnings);
         } else if (longTailActive && skippedSigned) {
@@ -572,7 +592,14 @@ class _SingleFileTabState extends State<SingleFileTab> {
       }
       if (finalGlossary != null) {
         final added = widget.cfg.mergeBackGlossary(finalGlossary);
-        if (added > 0) widget.cfg.persistGlossary();
+        if (added > 0) {
+          final onLog = widget.onLog;
+          unawaited(
+            widget.cfg.persistGlossaryInBackground().catchError((Object e) {
+              onLog('词库后台保存失败：$e');
+            }),
+          );
+        }
       }
       if (mounted) {
         setState(() {
@@ -733,8 +760,13 @@ class _SingleFileTabState extends State<SingleFileTab> {
             }
           });
           if (saved > 0) {
-            widget.cfg.persistGlossary();
-            widget.onLog('校对工作台：$saved 条人工译文已存入我的词库（后续重跑不再覆盖）');
+            final onLog = widget.onLog;
+            unawaited(
+              widget.cfg.persistGlossaryInBackground().catchError((Object e) {
+                onLog('词库后台保存失败：$e');
+              }),
+            );
+            onLog('校对工作台：$saved 条人工译文已存入我的词库（后续重跑不再覆盖）');
           }
         },
       ),
@@ -753,7 +785,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
       final (ok, msg) = restoreBackup(_jarPath!);
       if (ok) {
         setState(() => _status = '已还原备份');
-        _loadJar(_jarPath!);
+        unawaited(_loadJar(_jarPath!));
         widget.onLog(msg);
         messenger.showSnackBar(
           SnackBar(
@@ -766,7 +798,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
                     undoRestoreBackup(_jarPath!, previousBytes);
                 if (undoOk && mounted) {
                   setState(() => _status = undoMsg);
-                  _loadJar(_jarPath!);
+                  unawaited(_loadJar(_jarPath!));
                 }
                 widget.onLog(undoMsg);
               },

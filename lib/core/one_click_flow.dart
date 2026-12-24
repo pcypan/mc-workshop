@@ -146,7 +146,7 @@ Future<OneClickResult> _runOneClickLocalizeImpl({
 
   // 2) 翻译（append：只翻未译，最省请求；复用用户缓存与词库）
   onStage?.call(OneClickStage.translating);
-  final translateBackend = backend ?? _defaultBackend(cfg);
+  final translateBackend = backend ?? await _defaultBackend(cfg);
   final tr = await translateWorkshopEntries(
     usable,
     translateBackend,
@@ -372,7 +372,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
     }
 
     onStage?.call(ModpackLocalizeStage.translating);
-    final translateBackend = backend ?? _defaultBackend(cfg);
+    final translateBackend = backend ?? await _defaultBackend(cfg);
     // Mod 与手册进度分开上报：两条进度条各自 0~1，互不干扰。
     // onProgress 只覆盖 Mod 段，onManualProgress 只覆盖手册段，
     // 不再像旧版那样合并成一条，导致手册翻译无可见进度。
@@ -474,12 +474,13 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
 }
 
 /// 按用户配置构造翻译后端（与 workshop_tab 的 _translate 保持一致）。
-WorkshopTranslateBackend _defaultBackend(AppConfig cfg) {
+Future<WorkshopTranslateBackend> _defaultBackend(AppConfig cfg) async {
   final engine = buildEngine(cfg.backend, cfg.engine);
+  final cache = await TranslateCache.loadAsync(cfg.cachePath);
   return engineToBackend(
     engine,
     cfg.engine,
-    cache: TranslateCache(cfg.cachePath),
+    cache: cache,
     useCache: cfg.useCache,
   );
 }

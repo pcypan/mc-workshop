@@ -17,6 +17,7 @@ import 'token_batching.dart';
 import 'translate_dedupe.dart';
 import 'target_language.dart';
 import 'diagnostics/translate_diagnostics.dart' show TranslateFailureCallback;
+import 'async_env.dart';
 
 /// 默认系统提示词：要求专业 MC 本地化翻译、保留占位符、只返回 JSON。
 const String defaultSystemPrompt = '''
@@ -344,6 +345,36 @@ class TranslateCache {
 
   TranslateCache(this.path) {
     _load();
+  }
+
+  TranslateCache._empty(this.path);
+
+  /// 异步加载缓存文件：读盘走异步 IO，等待期间不阻塞主线程事件循环
+  /// （构造函数的同步版仍保留，供不便改异步的旧入口使用）。
+  static Future<TranslateCache> loadAsync(String path) async {
+    final cache = TranslateCache._empty(path);
+    try {
+      final f = File(path);
+      if (runningInFlutterTest) {
+        // widget 测试的 FakeAsync zone 不投递异步 IO 完成事件，测试环境直接同步读取。
+        if (f.existsSync()) {
+          final data = jsonDecode(f.readAsStringSync());
+          if (data is Map) {
+            data.forEach((k, v) => cache._map['$k'] = '$v');
+          }
+        }
+        cache._trim();
+        return cache;
+      }
+      if (await f.exists()) {
+        final data = jsonDecode(await f.readAsString());
+        if (data is Map) {
+          data.forEach((k, v) => cache._map['$k'] = '$v');
+        }
+      }
+    } catch (_) {}
+    cache._trim();
+    return cache;
   }
 
   void _load() {

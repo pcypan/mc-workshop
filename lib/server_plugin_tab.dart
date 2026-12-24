@@ -5,6 +5,7 @@
 /// 解析与回写规则全在 core/server_plugin_l10n.dart，本文件只管交互。
 library;
 
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,6 +17,7 @@ import 'core/server_plugin_l10n.dart';
 import 'main.dart' show AppConfig;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
+import 'core/async_env.dart';
 
 class ServerPluginTab extends StatefulWidget {
   const ServerPluginTab({
@@ -53,12 +55,12 @@ class _ServerPluginTabState extends State<ServerPluginTab> {
     );
     final p = result?.files.single.path;
     if (p == null || p.isEmpty) return;
-    _loadJar(p);
+    await _loadJar(p);
   }
 
-  void _loadJar(String path) {
+  Future<void> _loadJar(String path) async {
     try {
-      final scan = scanServerPluginJar(path);
+      final scan = await runCpuTask(() => scanServerPluginJar(path));
       if (!mounted) return;
       setState(() {
         _jarPath = path;
@@ -103,10 +105,11 @@ class _ServerPluginTabState extends State<ServerPluginTab> {
       final req = <String, String>{
         for (final t in pending) '${t.file}#${t.line}': t.source,
       };
+      final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
       final backend = engineToBackend(
         engine,
         widget.cfg.engine,
-        cache: TranslateCache(widget.cfg.cachePath),
+        cache: cache,
         useCache: widget.cfg.useCache,
       );
       final (tr, warnings) = await backend(req);
@@ -124,7 +127,10 @@ class _ServerPluginTabState extends State<ServerPluginTab> {
       }
 
       final res = applyServerPluginTextsToJar(_jarPath, pending);
-      final refreshed = scanServerPluginJar(_jarPath);
+      final scanPath = _jarPath;
+      final refreshed = await runCpuTask(
+        () => scanServerPluginJar(scanPath),
+      );
       if (!mounted) return;
       setState(() {
         _working = false;
@@ -164,7 +170,7 @@ class _ServerPluginTabState extends State<ServerPluginTab> {
         _status = ok ? '已还原：$msg' : '还原失败：$msg';
       });
       if (ok) {
-        _loadJar(_jarPath);
+        await _loadJar(_jarPath);
         widget.onLog('服务器插件还原：$msg');
       } else {
         widget.onWarn('还原失败：$msg');

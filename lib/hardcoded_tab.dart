@@ -16,6 +16,9 @@ import 'preview_dialog.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
+typedef _BackendFn = Future<(Map<String, String>, List<String>)> Function(Map<String, String>);
+
+
 /// 硬编码英文 tab：扫描 jar 内语言文件之外的英文显示文本，勾选后翻译回写。
 ///
 /// 重活（zip 解析、JSON 递归、zip 重编码）全部放进 Isolate，主线程只负责
@@ -196,10 +199,10 @@ class _HardcodedTabState extends State<HardcodedTab> {
   }
 
   /// 组装翻译后端（与单文件 tab 保持一致）
-  Future<(Map<String, String>, List<String>)> Function(Map<String, String>)
-  _buildBackend() {
+  Future<_BackendFn> _buildBackend() async {
+
     final engine = buildEngine(widget.cfg.backend, widget.cfg.engine);
-    final cache = TranslateCache(widget.cfg.cachePath);
+    final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
     return engineToBackend(
       engine,
       widget.cfg.engine,
@@ -237,7 +240,7 @@ class _HardcodedTabState extends State<HardcodedTab> {
     final translations = <String, String>{...prefilled};
     if (remaining.isNotEmpty) {
       try {
-        final (tr, warns) = await _buildBackend()(remaining);
+        final (tr, warns) = await (await _buildBackend())(remaining);
         translations.addAll(tr);
         for (final w in warns) {
           widget.onWarn(w);

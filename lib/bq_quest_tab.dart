@@ -5,6 +5,7 @@
 /// 解析与回写规则全在 core/bq_quests.dart，本文件只管交互。
 library;
 
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +16,7 @@ import 'core/placeholders.dart' show checkTranslationKeepsPlaceholders;
 import 'main.dart' show AppConfig;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
+import 'core/async_env.dart';
 
 class BqQuestTab extends StatefulWidget {
   const BqQuestTab({
@@ -52,12 +54,12 @@ class _BqQuestTabState extends State<BqQuestTab> {
     );
     final p = result?.files.single.path;
     if (p == null || p.isEmpty) return;
-    _load(p);
+    await _load(p);
   }
 
-  void _load(String path) {
+  Future<void> _load(String path) async {
     try {
-      final scan = scanBqQuestsFile(path);
+      final scan = await runCpuTask(() => scanBqQuestsFile(path));
       if (!mounted) return;
       setState(() {
         _path = path;
@@ -99,10 +101,11 @@ class _BqQuestTabState extends State<BqQuestTab> {
       final req = <String, String>{
         for (var i = 0; i < pending.length; i++) '$i': pending[i].source,
       };
+      final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
       final backend = engineToBackend(
         engine,
         widget.cfg.engine,
-        cache: TranslateCache(widget.cfg.cachePath),
+        cache: cache,
         useCache: widget.cfg.useCache,
       );
       final (tr, warnings) = await backend(req);
@@ -119,7 +122,10 @@ class _BqQuestTabState extends State<BqQuestTab> {
       }
 
       final res = applyBqQuestTextsToFile(_path, pending);
-      final refreshed = scanBqQuestsFile(_path);
+      final scanPath = _path;
+      final refreshed = await runCpuTask(
+        () => scanBqQuestsFile(scanPath),
+      );
       if (!mounted) return;
       setState(() {
         _working = false;
@@ -157,7 +163,7 @@ class _BqQuestTabState extends State<BqQuestTab> {
       _status = ok ? '已还原：$msg' : '还原失败：$msg';
     });
     if (ok) {
-      _load(_path);
+      await _load(_path);
       widget.onLog('任务书还原：$msg');
     } else {
       widget.onWarn('还原失败：$msg');

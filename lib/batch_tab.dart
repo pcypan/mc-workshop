@@ -26,6 +26,7 @@ import 'restore_batch_dialog.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'untranslated_report_dialog.dart';
+import 'core/async_env.dart';
 
 /// 批量取消信号：由进度回调抛出，外层 catch 识别为「已取消」而非「失败」。
 class BatchCancelled implements Exception {
@@ -872,7 +873,7 @@ class _BatchTabState extends State<BatchTab> {
     if (prepared.ok.isNotEmpty && !_cancelled) {
       // 引擎与缓存只建一次，跨 jar 复用（豆包 B2）
       final engine = buildEngine(widget.cfg.backend, widget.cfg.engine);
-      final cache = TranslateCache(widget.cfg.cachePath);
+      final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
       // 免费引擎的进度是每 5 条回调一次，合批后一次调用可能触发上千次；
       // 只做 200ms 节流刷新，避免整页 setState 把 UI 拖卡。
       DateTime? lastPhaseUpdate;
@@ -947,11 +948,13 @@ class _BatchTabState extends State<BatchTab> {
     /// 手册类的附加资源包条目（Patchouli zh_cn JSON），随批量包一起导出。
     final ltExtraEntries = <String, List<int>>{};
     var ltTexts = 0;
+    final ltCache =
+        _withLongTail ? await TranslateCache.loadAsync(widget.cfg.cachePath) : null;
     final ltBackend = _withLongTail
         ? engineToBackend(
             buildEngine(widget.cfg.backend, widget.cfg.engine),
             widget.cfg.engine,
-            cache: TranslateCache(widget.cfg.cachePath),
+            cache: ltCache!,
             useCache: widget.cfg.useCache,
           )
         : null;
@@ -968,7 +971,10 @@ class _BatchTabState extends State<BatchTab> {
           // 手册类（本 jar 内的 Patchouli 手册 / 服务器插件文案）：与语言文件
           // 共用同一引擎与术语表；资源包模式下手册条目并入批量包，插件就地写回。
           if (ltBackend != null) {
-            final ltScan = scanJarLongTail(p.jarPath);
+            final ltJarPath = p.jarPath;
+            final ltScan = await runCpuTask(
+              () => scanJarLongTail(ltJarPath),
+            );
             if (!ltScan.isEmpty) {
               if (ltScan.hasPending) {
                 if (mounted) setState(() => it.detail = '手册类汉化中…');
@@ -979,10 +985,15 @@ class _BatchTabState extends State<BatchTab> {
                   useFuzzy: widget.cfg.useFuzzy,
                   termTypes: widget.cfg.fuzzyTermTypes,
                 );
-                final applied = applyJarLongTail(
-                  ltScan,
-                  writePatchouliIntoJar: !widget.cfg.useResourcePackOutput,
-                  backupMode: widget.cfg.jarBackupMode,
+                final writePatchouliIntoJar =
+                    !widget.cfg.useResourcePackOutput;
+                final backupMode = widget.cfg.jarBackupMode;
+                final applied = await runCpuTask(
+                  () => applyJarLongTail(
+                    ltScan,
+                    writePatchouliIntoJar: writePatchouliIntoJar,
+                    backupMode: backupMode,
+                  ),
                 );
                 ltExtraEntries.addAll(applied.patchouliEntries);
                 ltTexts += lt.appliedTexts;

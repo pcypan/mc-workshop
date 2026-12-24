@@ -865,7 +865,15 @@ class _ModpackTabState extends State<ModpackTab> {
               ? info.name
               : pack.split(RegExp(r'[\\/]')).last,
         );
-        final (_, msg, stats) = await unpackModpackWithRetry(pack, root);
+        final (_, msg, stats) = await unpackModpackWithRetry(
+          pack,
+          root,
+          onRetry: (attempt, error) {
+            if (mounted) {
+              setState(() => _modStage = '解包被占用，第 $attempt 次重试…');
+            }
+          },
+        );
         if (stats.files == 0) {
           widget.onWarn('解包未得到任何文件：$msg');
           return;

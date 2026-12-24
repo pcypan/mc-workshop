@@ -82,18 +82,23 @@ class _FailureQueueTabState extends State<FailureQueueTab> {
       // 上下文提示词都必须在「重试」时同样生效。
       String Function(String, List<String>)? promptBuilder;
       if (widget.cfg.useContextPrompt) {
-        // 重试路径紧跟用户点击，走同步缓存命中（启动已预热）避免异步切换丢失即时手感。
-        final glossary = widget.cfg.effectiveGlossary;
+        // 重试路径紧跟用户点击：缓存当前有效（启动预热已完成且词库未变）时同步
+        // 返回，保住按钮即时恢复；缓存已失效（预热未完成或刚写入新词）才到后台
+        // 合并，避免在主线程重算十几万条词库冻结一秒多。
+        final glossary = widget.cfg.warmEffectiveGlossary ??
+            await widget.cfg.effectiveGlossaryAsync();
+        if (!mounted) return;
         if (glossary.isNotEmpty) {
           promptBuilder = (base, batchKeys) =>
               buildContextPrompt(base, glossary: glossary, batchKeys: batchKeys);
         }
       }
+      final retryCache = await TranslateCache.loadAsync(widget.cfg.cachePath);
       final backend = widget.retryBackend ??
           engineToBackend(
             engine,
             widget.cfg.engine,
-            cache: TranslateCache(widget.cfg.cachePath),
+            cache: retryCache,
             useCache: widget.cfg.useCache,
             apiKeys: widget.cfg.apiKeys,
             verifyModel: widget.cfg.verifyModel,

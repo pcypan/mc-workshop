@@ -18,6 +18,7 @@ import '../core/term_display.dart';
 import '../main.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
+import 'core/async_env.dart';
 
 /// 词库试译在后台 isolate 中的纯计算：生效词库合并 + 精确/模糊匹配。
 /// 独立成顶层函数，确保闭包只携带纯数据（Map/Set/String），可跨 isolate 传递。
@@ -48,6 +49,187 @@ import 'ui/widgets.dart';
     return (zh: zh.trim(), kind: fuzzyKeys.contains(key) ? 'fuzzy' : 'exact');
   }
   return (zh: null, kind: 'miss');
+}
+
+/// 超过该条数时，词库页初始化与编辑后的统计/重排/筛选放到后台 isolate，
+/// 避免在 UI 线程同步分析、排序十几万条词库导致卡顿。
+const int _kHeavyGlossaryThreshold = 50000;
+
+/// 词库页备份文件的纯 IO 操作，供后台 isolate 调用：
+/// 拷贝固定备份与带时间戳的滚动快照各一份，并按统一策略回收旧快照。
+void backupGlossaryFileSync(String p) {
+  try {
+    if (p.isEmpty || !File(p).existsSync()) return;
+    final dir = File(p).parent.path;
+    final sep = Platform.pathSeparator;
+    // 固定名（兼容旧的「还原备份」入口）
+    File(p).copySync('$dir${sep}glossary.backup.json');
+    // 只保留一份固定备份会被下一次编辑覆盖，导致更早的词库版本再也找不回。
+    // 额外滚动保留最近 10 份带时间戳快照，任何时候都能回到历史版本。
+    final stamp = DateTime.now()
+        .toIso8601String()
+        .replaceAll(RegExp(r'[:.]'), '-')
+        .substring(0, 19);
+    File(p).copySync('$dir${sep}glossary.snap.$stamp.json');
+    // 复用统一的快照保留策略（与启动清理、设置页手动清理一致）。
+    // 只回收滚动快照这一类，避免误删用户尚未确认的其它备份。
+    final plan = planSnapshotCleanup(
+      dir,
+      rules: const [
+        SnapshotRule(
+          id: 'rolling',
+          label: '词库滚动快照',
+          pattern: r'^glossary\.snap\..*\.json$',
+          keep: 10,
+        ),
+      ],
+    );
+    applySnapshotCleanup(plan);
+  } catch (_) {}
+}
+
+/// 跨 isolate 返回的初始化/刷新结果（只含 final 字段与简单容器）。
+class _InitRow {
+  final String en;
+  final String zh;
+  final String source;
+  final bool enHit;
+  final bool zhHit;
+  final GlossaryTermType type;
+  const _InitRow(
+    this.en,
+    this.zh,
+    this.source,
+    this.enHit,
+    this.zhHit,
+    this.type,
+  );
+}
+
+class _GlossaryViewData {
+  final GlossaryStats stats;
+  final int effectiveCount;
+  final List<_SortedEntry> sorted;
+  final List<_InitRow> rows;
+  final bool regexInvalid;
+  const _GlossaryViewData({
+    required this.stats,
+    required this.effectiveCount,
+    required this.sorted,
+    required this.rows,
+    required this.regexInvalid,
+  });
+}
+
+/// 在后台 isolate 中完成词库页的重计算：统计、生效条数、排序基底与筛选行。
+/// 纯函数，只读取传入参数与顶层内置词库，不捕获任何 UI 状态。
+_GlossaryViewData _computeGlossaryViewData({
+  required Map<String, String> user,
+  required Set<String> ignore,
+  required bool useBuiltin,
+  required String source,
+  required GlossarySort sort,
+  required String typeFilter,
+  required bool hideDup,
+  required String query,
+  required bool regex,
+}) {
+  final stats = analyzeGlossary(user);
+  final effectiveCount = useBuiltin
+      ? effectiveGlossaryCount(user, ignore: ignore)
+      : user.length;
+
+  final q = query.trim();
+  final regexOn = regex && q.isNotEmpty;
+  RegExp? pat;
+  var regexInvalid = false;
+  if (regexOn) {
+    try {
+      pat = RegExp(q, caseSensitive: false);
+    } catch (_) {
+      regexInvalid = true;
+    }
+  }
+  final ql = q.toLowerCase();
+  bool hit(String text) {
+    if (q.isEmpty) return false;
+    if (pat != null) return pat.hasMatch(text);
+    return text.toLowerCase().contains(ql);
+  }
+
+  final entries = <_SortedEntry>[];
+  if (source != 'builtin') {
+    for (final e in user.entries) {
+      if (hideDup && builtinGlossary.containsKey(e.key)) continue;
+      entries.add(_SortedEntry(e.key, e.value, 'user'));
+    }
+  }
+  if (source != 'user') {
+    for (final e in builtinGlossary.entries) {
+      final overridden = user.containsKey(e.key);
+      if (hideDup && overridden) continue;
+      final ignored = ignore.contains(e.key);
+      entries.add(
+        _SortedEntry(
+          e.key,
+          e.value,
+          overridden
+              ? '内置(已覆盖)'
+              : ignored
+              ? '内置(已忽略)'
+              : '内置',
+        ),
+      );
+    }
+  }
+  var alreadySorted = true;
+  if (entries.length > 1 && source != 'all') {
+    for (var i = 1; i < entries.length; i++) {
+      final a = entries[i - 1];
+      final b = entries[i];
+      if (compareTerms(a.en, a.zh, b.en, b.zh, sort) > 0) {
+        alreadySorted = false;
+        break;
+      }
+    }
+  } else if (source == 'all') {
+    alreadySorted = false;
+  }
+  if (entries.length > 1 && !alreadySorted) {
+    entries.sort((a, b) => compareTerms(a.en, a.zh, b.en, b.zh, sort));
+  }
+
+  bool typeOk(String en) => switch (typeFilter) {
+    'word' => termTypeOf(en) == GlossaryTermType.word,
+    'phrase' => termTypeOf(en) == GlossaryTermType.phrase,
+    _ => true,
+  };
+  bool visible(String en, String zh) =>
+      q.isEmpty || hit(en) || hit(zh);
+
+  final rows = <_InitRow>[];
+  if (!regexInvalid) {
+    for (final e in entries) {
+      if (!typeOk(e.en) || !visible(e.en, e.zh)) continue;
+      rows.add(
+        _InitRow(
+          e.en,
+          e.zh,
+          e.source,
+          hit(e.en),
+          hit(e.zh),
+          termTypeOf(e.en),
+        ),
+      );
+    }
+  }
+  return _GlossaryViewData(
+    stats: stats,
+    effectiveCount: effectiveCount,
+    sorted: entries,
+    rows: rows,
+    regexInvalid: regexInvalid,
+  );
 }
 
 /// 术语表管理 tab：三视图（我的/内置/全部）+ 正则检索 + 命中高亮 +
@@ -117,6 +299,18 @@ class _GlossaryTabState extends State<GlossaryTab> {
   String? _sortedCacheKey;
   List<_SortedEntry>? _sortedCache;
 
+  /// 大词库首屏异步加载中（隔离计算统计/排序/行）。
+  bool _initializing = false;
+
+  /// 当前这次编辑在落盘前需要先备份磁盘上的旧词库。
+  bool _backupPending = false;
+
+  /// 词库备份 → 写盘的串行链，保证备份先于覆盖且多次编辑按顺序落盘。
+  Future<void> _writeChain = Future<void>.value();
+
+  /// 刷新序号：重计算异步返回时若已有更新请求则丢弃旧结果。
+  int _refreshSeq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -133,10 +327,73 @@ class _GlossaryTabState extends State<GlossaryTab> {
     ].contains(widget.cfg.glossaryTypeFilter)) {
       _typeFilter = widget.cfg.glossaryTypeFilter;
     }
+    if (widget.cfg.glossary.length >= _kHeavyGlossaryThreshold) {
+      // 大词库：把统计、生效条数、排序与首屏过滤整体放到后台 isolate。
+      _initializing = true;
+      _stats = const GlossaryStats(
+        total: 0,
+        words: 0,
+        phrases: 0,
+        duplicateGroups: 0,
+        duplicateExtra: 0,
+      );
+      _effectiveCount = widget.cfg.glossary.length;
+      _rows = [];
+      unawaited(_loadInitialHeavy());
+      return;
+    }
     _stats = analyzeGlossary(widget.cfg.glossary);
     _effectiveCount = _countEffective();
     _rows = _buildRows(); // 首屏即显示词条，不必先点一次筛选
     _rebuildLetterIndex();
+  }
+
+  Future<void> _loadInitialHeavy() async {
+    final cfg = widget.cfg;
+    final user = cfg.glossary;
+    final ignore = Set<String>.of(cfg.glossaryIgnore);
+    final useBuiltin = cfg.useBuiltinGlossary;
+    final sort = _sort;
+    final typeFilter = _typeFilter;
+    final hideDup = _hideDup;
+    try {
+      final view = await runCpuTask(
+        () => _computeGlossaryViewData(
+          user: user,
+          ignore: ignore,
+          useBuiltin: useBuiltin,
+          source: 'user',
+          sort: sort,
+          typeFilter: typeFilter,
+          hideDup: hideDup,
+          query: '',
+          regex: false,
+        ),
+      );
+      if (!mounted) return;
+      setState(() {
+        _stats = view.stats;
+        _effectiveCount = view.effectiveCount;
+        _sortedCacheKey = 'user|${sort.name}|$typeFilter|$hideDup';
+        _sortedCache = view.sorted;
+        _rows = [
+          for (final r in view.rows)
+            _GlossaryRow(r.en, r.zh, r.source, r.enHit, r.zhHit, r.type),
+        ];
+        _initializing = false;
+      });
+      _rebuildLetterIndex();
+    } catch (_) {
+      // 后台计算失败时退回同步路径，保证页面仍可用。
+      if (!mounted) return;
+      setState(() {
+        _stats = analyzeGlossary(widget.cfg.glossary);
+        _effectiveCount = _countEffective();
+        _rows = _buildRows();
+        _initializing = false;
+      });
+      _rebuildLetterIndex();
+    }
   }
 
   @override
@@ -360,10 +617,17 @@ class _GlossaryTabState extends State<GlossaryTab> {
   /// [statsChanged] 只在词库键集合真的变化时传 true。
   /// 搜索 / 排序 / 切筛选都复用缓存统计（实测全量统计 43.7ms）。
   void _refresh({bool statsChanged = false}) {
+    final seq = ++_refreshSeq;
     final selectedEn = {
       for (final r in _rows)
         if (r.selected) r.en,
     };
+    if (statsChanged &&
+        _source == 'user' &&
+        widget.cfg.glossary.length >= _kHeavyGlossaryThreshold) {
+      unawaited(_refreshHeavy(seq, selectedEn));
+      return;
+    }
     if (statsChanged) {
       _stats = analyzeGlossary(widget.cfg.glossary);
       _invalidateSortedCache();
@@ -384,50 +648,98 @@ class _GlossaryTabState extends State<GlossaryTab> {
     setState(() {});
   }
 
+  /// 大词库编辑后的重计算：统计/生效条数/重排/筛选放后台 isolate，
+  /// 回来后一次落位；序号已过期说明用户又做了新操作，直接丢弃。
+  Future<void> _refreshHeavy(int seq, Set<String> selectedEn) async {
+    final cfg = widget.cfg;
+    final user = cfg.glossary;
+    final ignore = Set<String>.of(cfg.glossaryIgnore);
+    final useBuiltin = cfg.useBuiltinGlossary;
+    final sort = _sort;
+    final typeFilter = _typeFilter;
+    final hideDup = _hideDup;
+    final query = _searchCtl.text;
+    final regex = _regex;
+    _GlossaryViewData view;
+    try {
+      view = await runCpuTask(
+        () => _computeGlossaryViewData(
+          user: user,
+          ignore: ignore,
+          useBuiltin: useBuiltin,
+          source: 'user',
+          sort: sort,
+          typeFilter: typeFilter,
+          hideDup: hideDup,
+          query: query,
+          regex: regex,
+        ),
+      );
+    } catch (_) {
+      if (!mounted || seq != _refreshSeq) return;
+      _stats = analyzeGlossary(widget.cfg.glossary);
+      _invalidateSortedCache();
+      _effectiveCount = _countEffective();
+      _rows = _buildRows();
+      _rebuildLetterIndex();
+      setState(() {});
+      return;
+    }
+    if (!mounted || seq != _refreshSeq) return;
+    _stats = view.stats;
+    _effectiveCount = view.effectiveCount;
+    _invalidateSortedCache();
+    if (!view.regexInvalid) {
+      _sortedCacheKey = 'user|${sort.name}|$typeFilter|$hideDup';
+      _sortedCache = view.sorted;
+    }
+    final q = query.trim();
+    _rows = [
+      for (final r in view.rows)
+        _GlossaryRow(r.en, r.zh, r.source, r.enHit, r.zhHit, r.type)
+          ..selected = selectedEn.contains(r.en),
+    ];
+    if (q.isEmpty) {
+      _matchInfo = '';
+    } else if (view.regexInvalid) {
+      _matchInfo = '正则无效';
+    } else {
+      _matchInfo = '命中 ${_rows.length} 条';
+    }
+    _rebuildLetterIndex();
+    setState(() {});
+  }
+
   // ------------------------------------------------ 撤销 / 备份
 
   void _pushUndo() {
     _undoStack.add(Map<String, String>.from(widget.cfg.glossary));
     if (_undoStack.length > 20) _undoStack.removeAt(0);
-    _backupFile();
+    _backupPending = true;
   }
 
-  void _backupFile() {
-    try {
-      final p = widget.cfg.glossaryPath;
-      if (p.isEmpty || !File(p).existsSync()) return;
-      final dir = File(p).parent.path;
-      final sep = Platform.pathSeparator;
-      // 固定名（兼容旧的「还原备份」入口）
-      File(p).copySync('$dir${sep}glossary.backup.json');
-      // 只保留一份固定备份会被下一次编辑覆盖，导致更早的词库版本再也找不回。
-      // 额外滚动保留最近 10 份带时间戳快照，任何时候都能回到历史版本。
-      final stamp = DateTime.now()
-          .toIso8601String()
-          .replaceAll(RegExp(r'[:.]'), '-')
-          .substring(0, 19);
-      File(p).copySync('$dir${sep}glossary.snap.$stamp.json');
-      // 复用统一的快照保留策略（与启动清理、设置页手动清理一致）。
-      // 只回收滚动快照这一类，避免误删用户尚未确认的其它备份。
-      final plan = planSnapshotCleanup(
-        dir,
-        rules: const [
-          SnapshotRule(
-            id: 'rolling',
-            label: '词库滚动快照',
-            pattern: r'^glossary\.snap\..*\.json$',
-            keep: 10,
-          ),
-        ],
-      );
-      applySnapshotCleanup(plan);
-    } catch (_) {}
+  /// 后台落盘：若本次编辑需要备份，先在同一条串行链里备份磁盘上的旧词库，
+  /// 再调 AppConfig 的排队后台写盘，保证备份一定早于新内容覆盖。
+  void _persistGlossary() {
+    final withBackup = _backupPending;
+    _backupPending = false;
+    final cfg = widget.cfg;
+    final path = cfg.glossaryPath;
+    final onLog = widget.onLog;
+    _writeChain = _writeChain.then((_) async {
+      if (withBackup) {
+        await runCpuTask(() => backupGlossaryFileSync(path));
+      }
+      await cfg.persistGlossaryInBackground();
+    }).catchError((Object e) {
+      onLog('词库后台保存失败：$e');
+    });
   }
 
   void _undo() {
     if (_undoStack.isEmpty) return;
     widget.cfg.glossary = _undoStack.removeLast();
-    widget.cfg.persistGlossary();
+    _persistGlossary();
     widget.cfg.saveConfig();
     widget.onLog('已撤销上一步操作，词库恢复为 ${widget.cfg.glossary.length} 条。');
     _refresh(statsChanged: true);
@@ -448,7 +760,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
       en,
       zh,
     );
-    widget.cfg.persistGlossary();
+    _persistGlossary();
     _enCtl.clear();
     _zhCtl.clear();
     if (r.isOverwrite) {
@@ -501,7 +813,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
               if (newZh.isEmpty) return;
               _pushUndo();
               widget.cfg.glossary[row.en] = newZh;
-              widget.cfg.persistGlossary();
+              _persistGlossary();
               widget.onLog('已更新词条：${row.en} → $newZh');
               Navigator.pop(ctx);
               _refresh(statsChanged: true);
@@ -528,7 +840,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
             onPressed: () {
               _pushUndo();
               widget.cfg.glossary.remove(row.en);
-              widget.cfg.persistGlossary();
+              _persistGlossary();
               widget.onLog('已删除词条：${row.en}');
               Navigator.pop(ctx);
               _refresh(statsChanged: true);
@@ -548,7 +860,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
       row.en,
       row.zh,
     );
-    widget.cfg.persistGlossary();
+    _persistGlossary();
     setState(() => _source = 'user');
     widget.onLog('已复制内置词条为我的词条：${r.key} → ${row.zh}');
     _refresh(statsChanged: true);
@@ -583,7 +895,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
             onPressed: () {
               _pushUndo();
               widget.cfg.glossary.clear();
-              widget.cfg.persistGlossary();
+              _persistGlossary();
               widget.onLog('已清空我的词库。');
               Navigator.pop(ctx);
               _refresh(statsChanged: true);
@@ -602,16 +914,22 @@ class _GlossaryTabState extends State<GlossaryTab> {
       allowedExtensions: ['json'],
     );
     if (result == null || result.files.single.path == null) return;
-    _importPath(result.files.single.path!);
+    await _importPath(result.files.single.path!);
   }
 
-  /// 从指定路径导入词库，供文件选择器与拖拽共用。
-  void _importPath(String path) {
+  /// 从指定路径导入词库，供文件选择器与拖拽共用（读盘放后台 isolate）。
+  Future<void> _importPath(String path) async {
     if (!path.toLowerCase().endsWith('.json')) {
       _toast('只支持 .json 词库文件。');
       return;
     }
-    final imported = loadGlossary(path);
+    Map<String, String> imported;
+    try {
+      imported = await runCpuTask(() => loadGlossary(path));
+    } catch (_) {
+      imported = const {};
+    }
+    if (!mounted) return;
     if (imported.isEmpty) {
       _toast('文件为空或不是有效的词库 JSON。');
       return;
@@ -619,7 +937,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
     final before = widget.cfg.glossary.length;
     _pushUndo();
     final r = upsertTerms(widget.cfg.glossary, imported);
-    widget.cfg.persistGlossary();
+    _persistGlossary();
     widget.onLog(
       '已导入 ${imported.length} 条：新增 ${r.added}、合并覆盖相同词条 ${r.overwritten}'
       '（其中 ${r.mergedWritings} 条写法归一）；我的词库 $before → '
@@ -640,14 +958,18 @@ class _GlossaryTabState extends State<GlossaryTab> {
     );
     if (result == null || result.files.single.path == null) return;
     final path = result.files.single.path!;
-    List<int> bytes;
+    CfpaImportResult parsed;
     try {
-      bytes = File(path).readAsBytesSync();
+      parsed = await runCpuTask(() {
+        final bytes = File(path).readAsBytesSync();
+        return parseCfpaZip(bytes);
+      });
     } catch (_) {
+      if (!mounted) return;
       _toast('读取资源包失败。');
       return;
     }
-    final parsed = parseCfpaZip(bytes);
+    if (!mounted) return;
     if (!parsed.ok) {
       _toast(parsed.error.isEmpty ? '资源包里没有可配对的词条。' : parsed.error);
       return;
@@ -655,7 +977,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
     final before = widget.cfg.glossary.length;
     _pushUndo();
     final r = upsertTerms(widget.cfg.glossary, parsed.entries);
-    widget.cfg.persistGlossary();
+    _persistGlossary();
     widget.onLog(
       '已从 CFPA 资源包导入 ${parsed.terms} 条标准译名'
       '（${parsed.namespaces} 个命名空间，跳过 ${parsed.skipped} 条）：'
@@ -674,8 +996,11 @@ class _GlossaryTabState extends State<GlossaryTab> {
       allowedExtensions: ['json'],
     );
     if (out == null) return;
-    saveGlossary(out, widget.cfg.glossary);
-    widget.onLog('已导出我的词库（${widget.cfg.glossary.length} 条）到 $out');
+    final glossary = widget.cfg.glossary;
+    final count = glossary.length;
+    await runCpuTask(() => saveGlossary(out, glossary));
+    if (!mounted) return;
+    widget.onLog('已导出我的词库（$count 条）到 $out');
   }
 
   Future<void> _loadGlossaryFile() async {
@@ -686,10 +1011,11 @@ class _GlossaryTabState extends State<GlossaryTab> {
     );
     if (result == null || result.files.single.path == null) return;
     final p = result.files.single.path!;
-    final data = loadGlossary(p);
+    final data = await runCpuTask(() => loadGlossary(p));
+    if (!mounted) return;
     widget.cfg.glossary = data;
     widget.cfg.glossaryPath = p;
-    widget.cfg.persistGlossary();
+    _persistGlossary();
     widget.cfg.saveConfig();
     widget.onLog('已加载术语库：${data.length} 条，来自 $p');
     _refresh(statsChanged: true);
@@ -844,7 +1170,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
     }
     _pushUndo(); // 修复前先把磁盘上的旧词库备份好（含滚动快照）
     widget.cfg.glossary = fix.glossary;
-    widget.cfg.persistGlossary();
+    _persistGlossary();
     widget.onLog(
       '[词库自检] ${fix.summary}；词条 $before → ${fix.glossary.length} 条。',
     );
@@ -891,7 +1217,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
   Future<void> _doTranslate(List<String> enList, String title) async {
     try {
       final engine = buildEngine(widget.cfg.backend, widget.cfg.engine);
-      final cache = TranslateCache(widget.cfg.cachePath);
+      final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
       final backend = engineToBackend(
         engine,
         widget.cfg.engine,
@@ -919,8 +1245,8 @@ class _GlossaryTabState extends State<GlossaryTab> {
       if (added > 0) {
         _undoStack.add(snapshot);
         if (_undoStack.length > 20) _undoStack.removeAt(0);
-        _backupFile();
-        widget.cfg.persistGlossary();
+        _backupPending = true;
+        _persistGlossary();
       }
       widget.onLog(
         '[词库] $title 完成：成功翻译 $added 条'
@@ -1021,11 +1347,12 @@ class _GlossaryTabState extends State<GlossaryTab> {
     final added = widget.cfg.mergeBackGlossary({en: zh});
     if (added == 0) {
       if (_undoStack.isNotEmpty) _undoStack.removeLast();
+      _backupPending = false;
       widget.onLog('我的词库已有该词条，未覆盖：$en');
       _toast('我的词库已有该词条，未覆盖');
       return;
     }
-    widget.cfg.persistGlossary();
+    _persistGlossary();
     widget.onLog('词库试译结果已加入我的词库：$en → $zh');
     _toast('已加入我的词库');
     _refresh(statsChanged: true);
@@ -1142,8 +1469,8 @@ class _GlossaryTabState extends State<GlossaryTab> {
     }
     _undoStack.add(snapshot);
     if (_undoStack.length > 20) _undoStack.removeAt(0);
-    _backupFile();
-    widget.cfg.persistGlossary();
+    _backupPending = true;
+    _persistGlossary();
     widget.onLog('已替换 $n 条译词（把「$find」→「$repl」）。');
     if (includeBuiltin) setState(() => _source = 'user');
     _refresh(statsChanged: true);
@@ -1153,6 +1480,9 @@ class _GlossaryTabState extends State<GlossaryTab> {
 
   @override
   Widget build(BuildContext context) {
+    if (_initializing) {
+      return const Center(child: CircularProgressIndicator());
+    }
     final c = McColors.of(context);
     return DropTarget(
       onDragEntered: (_) => setState(() => _dragOver = true),
@@ -1160,7 +1490,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
       onDragDone: (details) {
         setState(() => _dragOver = false);
         if (details.files.isNotEmpty) {
-          _importPath(details.files.first.path);
+          unawaited(_importPath(details.files.first.path));
         }
       },
       child: AnimatedContainer(

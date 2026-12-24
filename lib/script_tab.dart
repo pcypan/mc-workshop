@@ -116,10 +116,11 @@ class _ScriptTabState extends State<ScriptTab> {
       final req = <String, String>{
         for (var i = 0; i < pending.length; i++) '$i': pending[i].source,
       };
+      final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
       final backend = engineToBackend(
         engine,
         widget.cfg.engine,
-        cache: TranslateCache(widget.cfg.cachePath),
+        cache: cache,
         useCache: widget.cfg.useCache,
       );
       final (tr, warnings) = await backend(req);

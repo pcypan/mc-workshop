@@ -1,6 +1,7 @@
 /// 通用「解压重试」执行器，对齐 PCL ExtractModpackFiles 的 5 次重试机制。
 ///
-/// PCL 在解压遇文件占用时按 RetryCount × 2000ms 递增等待后重试，最多 5 次。
+/// PCL 在解压遇文件占用时按 RetryCount × 2000ms 递增等待后重试，总共尝试 5 次
+/// （首次 + 最多 4 次重试，间隔 2/4/6/8 秒递增）。
 /// 这里把重试策略与具体解压函数解耦：
 ///   - [action] 是真正的解压动作（返回 T）；
 ///   - [succeeded] 判定本次结果是否成功；失败则等待后重试；
@@ -17,7 +18,7 @@ class RetryExhaustedException implements Exception {
   RetryExhaustedException(this.attempts);
 
   @override
-  String toString() => '解压重试 $attempts 次后仍失败';
+  String toString() => '解包共尝试 $attempts 次后仍失败（最多重试 ${attempts - 1} 次）';
 }
 
 Future<T> retryUnpack<T>({

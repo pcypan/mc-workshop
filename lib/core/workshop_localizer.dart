@@ -14,11 +14,12 @@ import 'package:archive/archive.dart';
 import 'glossary_audit.dart' show GlossaryTermType;
 import 'jar_collect.dart' show collectJarsFromDir;
 import 'jar_utils.dart' show zhEntryName;
-import 'lang_parser.dart' show serializeLangZh;
+import 'lang_parser.dart' show LangMeta, serializeLangZh;
 import 'localizer.dart'
     show LocalizationPrep, prepareLocalizationsInIsolate;
 import 'placeholders.dart' show checkTranslationKeepsPlaceholders, hasCjk;
 import 'quality.dart' show QualityReport, checkQuality;
+import 'async_env.dart';
 
 /// 与 engineToBackend 返回的后端函数签名保持一致。
 typedef WorkshopTranslateBackend =
@@ -446,6 +447,59 @@ String defaultWorkshopPackName(String dataDir) =>
 /// 导出标准汉化资源包 zip。
 ///
 /// 不修改任何原始 JAR；同一命名空间路径冲突时跳过后者并写入 warnings。
+/// 资源包导出任务：只携带序列化所需的纯数据，跨 isolate 传递。
+class _ResourcePackJob {
+  final String zhPath;
+  final Map<String, String> baseFlat;
+  final LangMeta meta;
+  final Map<String, String> translations;
+  final Map<String, String> extraZh;
+  const _ResourcePackJob({
+    required this.zhPath,
+    required this.baseFlat,
+    required this.meta,
+    required this.translations,
+    required this.extraZh,
+  });
+}
+
+/// 在后台 isolate 里逐条序列化语言文件并压成 zip 字节。
+/// 大整合包几十个语言文件时逐条编码 + ZipEncoder 可占主线程数百毫秒。
+({List<int> encoded, int fileCount}) _buildResourcePackBytesInIsolate(
+  List<_ResourcePackJob> jobs,
+  Map<String, List<int>> extraEntries,
+  int packFormat,
+  String description,
+) {
+  final archive = Archive();
+  final meta = jsonEncode({
+    'pack': {
+      'pack_format': packFormat,
+      'description': description,
+    },
+  });
+  final metaBytes = utf8.encode(meta);
+  archive.addFile(ArchiveFile('pack.mcmeta', metaBytes.length, metaBytes));
+
+  var fileCount = 0;
+  for (final job in jobs) {
+    final bytes = serializeLangZh(
+      job.baseFlat,
+      job.meta,
+      job.translations,
+      extra: job.extraZh,
+    );
+    archive.addFile(ArchiveFile(job.zhPath, bytes.length, bytes));
+    fileCount++;
+  }
+  for (final extra in extraEntries.entries) {
+    archive.addFile(ArchiveFile(extra.key, extra.value.length, extra.value));
+    fileCount++;
+  }
+  final encoded = ZipEncoder().encode(archive);
+  return (encoded: encoded, fileCount: fileCount);
+}
+
 Future<WorkshopExportResult> exportWorkshopResourcePack(
   List<WorkshopEntry> entries,
   String outputPath, {
@@ -457,19 +511,9 @@ Future<WorkshopExportResult> exportWorkshopResourcePack(
   /// 与语言文件共用同一 zip，且同样参与路径冲突去重。
   Map<String, List<int>> extraEntries = const {},
 }) async {
-  final archive = Archive();
-  final meta = jsonEncode({
-    'pack': {
-      'pack_format': packFormat,
-      'description': description,
-    },
-  });
-  final metaBytes = utf8.encode(meta);
-  archive.addFile(ArchiveFile('pack.mcmeta', metaBytes.length, metaBytes));
-
   final addedPaths = <String>{};
   final warnings = <String>[];
-  var fileCount = 0;
+  final jobs = <_ResourcePackJob>[];
   var entryCount = 0;
 
   for (final entry in entries) {
@@ -480,29 +524,38 @@ Future<WorkshopExportResult> exportWorkshopResourcePack(
       warnings.add('资源包路径冲突：$zhPath（${entry.name}），已跳过');
       continue;
     }
-    final bytes = serializeLangZh(
-      prep.baseFlat,
-      prep.meta,
-      entry.translations,
-      extra: prep.extraZh,
+    jobs.add(
+      _ResourcePackJob(
+        zhPath: zhPath,
+        baseFlat: prep.baseFlat,
+        meta: prep.meta,
+        translations: entry.translations,
+        extraZh: prep.extraZh,
+      ),
     );
-    archive.addFile(ArchiveFile(zhPath, bytes.length, bytes));
-    fileCount++;
     entryCount++;
   }
 
+  final extraJobs = <String, List<int>>{};
   for (final extra in extraEntries.entries) {
     if (!addedPaths.add(extra.key)) {
       warnings.add('资源包路径冲突：${extra.key}（附加条目），已跳过');
       continue;
     }
-    archive.addFile(
-      ArchiveFile(extra.key, extra.value.length, extra.value),
-    );
-    fileCount++;
+    extraJobs[extra.key] = extra.value;
   }
 
-  final encoded = ZipEncoder().encode(archive);
+  // 序列化 + 压缩放后台，避免导出大整合包时界面卡死。
+  final built = await runCpuTask(
+    () => _buildResourcePackBytesInIsolate(
+      jobs,
+      extraJobs,
+      packFormat,
+      description,
+    ),
+  );
+  final encoded = built.encoded;
+  final fileCount = built.fileCount;
   final out = File(outputPath);
   await out.parent.create(recursive: true);
 

@@ -6,7 +6,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
+
 
 import 'builtin_glossary.dart';
 import 'cfpa_builtin_glossary.dart';
@@ -16,6 +16,7 @@ import 'i18ndict_builtin_glossary.dart';
 import 'mc1710_builtin_glossary.dart';
 import 'mixed_lang.dart';
 import 'placeholders.dart' show formatSpecs;
+import 'async_env.dart';
 
 /// 合并「内置词库 + CFPA 标准词库 + MC1.7.10 补全 + i18n-dict 标准词库
 /// + 增量补丁 + 用户词库」，优先级依次升高。
@@ -54,7 +55,8 @@ Future<Map<String, String>> getEffectiveGlossaryInIsolate(
   Map<String, String> userGlossary, {
   Set<String> ignore = const {},
 }) {
-  return Isolate.run(() => getEffectiveGlossary(userGlossary, ignore: ignore));
+  // widget 测试的 FakeAsync zone 中真实 isolate 永不完成，回退同步执行。
+  return runCpuTask(() => getEffectiveGlossary(userGlossary, ignore: ignore));
 }
 
 /// 基础内置 + CFPA 标准译名 + MC1.7.10 补全 + i18n-dict 标准译名的预合并结果

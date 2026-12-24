@@ -437,10 +437,11 @@ extension _LauncherMods on LauncherTabState {
         // 身份表锁定失败不阻断汉化本身，只是下次判「是否已汉化」会退化。
       }
       final engine = buildEngine(widget.cfg.backend, widget.cfg.engine);
+      final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
       final backend = engineToBackend(
         engine,
         widget.cfg.engine,
-        cache: TranslateCache(widget.cfg.cachePath),
+        cache: cache,
         useCache: widget.cfg.useCache,
       );
       final result = await localizeSingleJar(
@@ -461,7 +462,14 @@ extension _LauncherMods on LauncherTabState {
       }
       if (result.mergedGlossary != null) {
         final added = widget.cfg.mergeBackGlossary(result.mergedGlossary!);
-        if (added > 0) widget.cfg.persistGlossary();
+        if (added > 0) {
+          final onLog = widget.onLog;
+          unawaited(
+            widget.cfg.persistGlossaryInBackground().catchError((Object e) {
+              onLog('词库后台保存失败：$e');
+            }),
+          );
+        }
       }
       widget.onLog('重译完成：${result.totalKeys} 条词目，'
           '新译 ${result.translatedKeys} 条'
