@@ -286,10 +286,37 @@ class LauncherTabState extends State<LauncherTab> {
       _phase == GamePhase.preparing;
 
   InstanceInfo? get _instance {
+    final id = _selectedId;
+    if (id == null) return _instances.isEmpty ? null : _instances.first;
+    // 先按 (游戏根, id) 精确匹配：不同整合包根里可能有同名版本。
+    final root = _store.selectedRoot.trim();
+    if (root.isNotEmpty) {
+      for (final i in _instances) {
+        if (i.id == id && sameGameRoot(i.gameRoot, root)) return i;
+      }
+    }
     for (final i in _instances) {
-      if (i.id == _selectedId) return i;
+      if (i.id == id) return i;
     }
     return _instances.isEmpty ? null : _instances.first;
+  }
+
+  /// 版本管理里的 [e] 是否就是当前选中项。
+  ///
+  /// 不能只比 `e.key == gameKey(_store.minecraftDir, selectedVersion)`：
+  /// 自包含整合包条目的 root 是包根（`<.minecraft>/versions/<包名>`），
+  /// 而 minecraftDir 会被 [_selectGame] 还原成外层 `.minecraft`，按外层根
+  /// 算出的 key 永远对不上——点选后强调色只在悬停/按下时可见，鼠标一移开
+  /// 就没了。这里以选中实例的真实 gameRoot 为准。
+  bool _isEntrySelected(GameScanEntry e) {
+    final sel = _store.selectedVersion;
+    if (sel.isEmpty || e.id != sel) return false;
+    final cur = _instance;
+    final root = cur != null && cur.id == sel
+        ? cur.gameRoot
+        : _store.selectedRoot;
+    if (root.trim().isNotEmpty && sameGameRoot(e.root, root)) return true;
+    return e.key == gameKey(_store.minecraftDir, sel);
   }
 
   /// 供资源获取栏的 Mod 下载自动匹配当前实例版本 / 加载器。
@@ -447,7 +474,10 @@ class LauncherTabState extends State<LauncherTab> {
         current.replaceAll('\\', '/').toLowerCase() ==
             dir.replaceAll('\\', '/').toLowerCase();
     if (current.isEmpty) _store.minecraftDir = dir;
-    if (sameRoot) _store.selectedVersion = id;
+    if (sameRoot) {
+      _store.selectedVersion = id;
+      _store.selectedRoot = dir;
+    }
     _store.save();
     widget.onLog(sameRoot ? '版本 $id 已加入版本管理并选中' : '版本 $id 已加入版本管理（在列表里点选即可启动）');
     if (!mounted) return;
@@ -462,6 +492,8 @@ class LauncherTabState extends State<LauncherTab> {
   Future<void> selectVersion(String id) async {
     if (id.isEmpty || id == _store.selectedVersion) return;
     _store.selectedVersion = id;
+    // 只给了版本 id：所属根交给刷新时按扫描结果回填。
+    _store.selectedRoot = '';
     _store.save();
     await _refreshAll();
   }

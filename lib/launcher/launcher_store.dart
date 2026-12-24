@@ -201,6 +201,12 @@ class LauncherStore {
   /// PCL 的某个整合包实例，原版下载仍按自己的便携目录走，不被带偏。
   String vanillaInstallDir = '';
   String selectedVersion = '';
+
+  /// 当前选中实例所属的游戏根（自包含整合包的条目是包根，不是外层
+  /// `.minecraft`）。只靠 [selectedVersion] 认不出「同名版本分属不同包根」，
+  /// 版本管理的高亮与右键「当前版本」也会和外层根算出的 key 对不上。
+  /// 空 = 老配置，首次刷新时按扫描结果回填。
+  String selectedRoot = '';
   String username = 'Steve';
 
   /// 账号类型：offline（离线用户名）/ msa（微软正版）。
@@ -318,6 +324,7 @@ class LauncherStore {
             (j['legacyInstalledToVersionsMerged'] as bool?) ?? false;
         store.vanillaInstallDir = (j['vanillaInstallDir'] as String?) ?? '';
         store.selectedVersion = (j['selectedVersion'] as String?) ?? '';
+        store.selectedRoot = (j['selectedRoot'] as String?) ?? '';
         store.username = sanitizeOfflineUsername(
           (j['username'] as String?) ?? 'Steve',
         );
@@ -439,6 +446,7 @@ class LauncherStore {
           'legacyInstalledToVersionsMerged': legacyInstalledToVersionsMerged,
           'vanillaInstallDir': vanillaInstallDir,
           'selectedVersion': selectedVersion,
+          'selectedRoot': selectedRoot,
           'username': username,
           'accountType': accountType,
           'msaClientId': msaClientId,

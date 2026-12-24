@@ -58,7 +58,6 @@ extension _LauncherUi on LauncherTabState {
       final n = versionFolderName(e);
       nameCount[n] = (nameCount[n] ?? 0) + 1;
     }
-    final selectedKey = gameKey(_store.minecraftDir, _store.selectedVersion);
     // 折叠后每个整合包只剩一条，groupLibraryRows 的「同包多版本」分支
     // 不再命中，分组标题自然不出现（保留该函数以兼容将来可能的展开视图）。
     final rows = groupLibraryRows(visible);
@@ -275,7 +274,7 @@ extension _LauncherUi on LauncherTabState {
                             .where((e) => e.packLabel == row.pack)
                             .toList();
                         final current = members
-                            .where((e) => e.key == selectedKey)
+                            .where(_isEntrySelected)
                             .toList();
                         // 不折叠：标题只是分组标签，不带展开/收起动作。
                         return _packGroupHeader(
@@ -291,7 +290,7 @@ extension _LauncherUi on LauncherTabState {
                       return _gameLibraryTile(
                         c,
                         e,
-                        e.key == selectedKey,
+                        _isEntrySelected(e),
                         dup: (nameCount[versionFolderName(e)] ?? 0) > 1,
                       );
                     },
@@ -655,8 +654,7 @@ extension _LauncherUi on LauncherTabState {
   /// 平时行上不显示这些按钮，保持版本栏简洁。
   void _showVersionMenu(GameScanEntry e, Offset pos) {
     final c = McColors.of(context);
-    final selected =
-        e.key == gameKey(_store.minecraftDir, _store.selectedVersion);
+    final selected = _isEntrySelected(e);
     showMenu<String>(
       context: context,
       // 以右键位置弹出。

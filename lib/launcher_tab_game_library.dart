@@ -151,7 +151,11 @@ extension _LauncherGameLibrary on LauncherTabState {
     final today = assetIndexDayKey(now);
     var checked = false;
     for (final inst in _instances) {
-      final key = gameKey(_store.minecraftDir, inst.id);
+      // 嵌套包根的实例 json 在包根下：用外层 minecraftDir 会找错路径并抛异常。
+      final root = inst.gameRoot.trim().isEmpty
+          ? _store.minecraftDir
+          : inst.gameRoot;
+      final key = gameKey(root, inst.id);
       if (!shouldCheckAssetIndex(
         policy,
         _store.assetIndexCheckedAt[key],
@@ -162,7 +166,7 @@ extension _LauncherGameLibrary on LauncherTabState {
       _store.assetIndexCheckedAt[key] = today;
       checked = true;
       final r = await refreshAssetIndexInBackground(
-        _store.minecraftDir,
+        root,
         inst.id,
         force: policy == kAssetIndexAlways,
         cancel: () => !mounted,
@@ -191,13 +195,30 @@ extension _LauncherGameLibrary on LauncherTabState {
     setState(() {
       _instances = list;
       if (list.isNotEmpty) {
-        final keep = list.any((e) => e.id == _store.selectedVersion);
-        _selectedId = keep
-            ? _store.selectedVersion
-            : (list.any((e) => e.id == _selectedId)
-                  ? _selectedId
-                  : list.first.id);
-        _store.selectedVersion = _selectedId ?? '';
+        // 选中身份是 (游戏根, 版本 id)：同一个版本 id 可能分属不同整合包根，
+        // 只按 id 认会把高亮与启动对象指到别的包上。老配置没有 selectedRoot
+        // 时先按 id 兜底，再回填真实根。
+        final want = _store.selectedVersion;
+        final wantRoot = _store.selectedRoot.trim();
+        InstanceInfo? pick;
+        if (want.isNotEmpty) {
+          if (wantRoot.isNotEmpty) {
+            for (final e in list) {
+              if (e.id == want && sameGameRoot(e.gameRoot, wantRoot)) {
+                pick = e;
+                break;
+              }
+            }
+          }
+          pick ??= list.where((e) => e.id == want).firstOrNull;
+        }
+        if (pick == null && _selectedId != null) {
+          pick = list.where((e) => e.id == _selectedId).firstOrNull;
+        }
+        pick ??= list.first;
+        _selectedId = pick.id;
+        _store.selectedVersion = pick.id;
+        _store.selectedRoot = pick.gameRoot;
       }
     });
     // 左侧「版本管理」读的是持久化的 gameLibrary，这里把扫描结果同步进去，
@@ -239,6 +260,7 @@ extension _LauncherGameLibrary on LauncherTabState {
     if (sibling == null) return;
     _selectedId = sibling.id;
     _store.selectedVersion = sibling.id;
+    _store.selectedRoot = sibling.gameRoot;
     _store.save();
   }
 
@@ -727,6 +749,7 @@ extension _LauncherGameLibrary on LauncherTabState {
       _store.minecraftDir = root;
       _store.save();
       _store.selectedVersion = '';
+      _store.selectedRoot = '';
       widget.onLog('游戏目录切换到：$root');
       await _refreshAll();
     } catch (e) {
@@ -973,6 +996,8 @@ extension _LauncherGameLibrary on LauncherTabState {
     // 就从启动页消失了。一律还原成真正的 .minecraft 根。
     _store.minecraftDir = gameRootForDir(e.root);
     _store.selectedVersion = e.id;
+    // 记下条目真实所属根（自包含整合包是包根），高亮与启动都按它精确匹配。
+    _store.selectedRoot = e.root;
     _store.save();
     widget.onStoreChanged?.call();
     widget.onLog('已选择游戏：${versionFolderName(e)}（${e.root}）');
@@ -2391,6 +2416,7 @@ extension _LauncherGameLibrary on LauncherTabState {
     _store.minecraftDir = gameRoot;
     _store.save();
     _store.selectedVersion = '';
+    _store.selectedRoot = '';
     widget.onLog(
       '已从 ${root.label} 迁移游戏目录：$gameRoot'
       '（${root.instanceCount} 个版本）',

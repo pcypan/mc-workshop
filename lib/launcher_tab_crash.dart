@@ -29,8 +29,7 @@ extension _LauncherCrash on LauncherTabState {
           widget.onWarn('当前实例没有 mods 目录：$_modsDir');
         }
       case CrashActionKind.repairFiles:
-        final key = gameKey(_store.minecraftDir, _store.selectedVersion);
-        final e = _store.gameLibrary.where((x) => x.key == key).firstOrNull;
+        final e = _store.gameLibrary.where(_isEntrySelected).firstOrNull;
         if (e != null) {
           await _repairVersion(e);
         } else {
