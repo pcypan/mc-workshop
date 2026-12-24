@@ -22,7 +22,7 @@
 
 ### 安装与整合包修复
 
-- 整合包解包改走 `unpackModpackWithRetry`（最多 5 次、2s 递增退避，PCL 同款），文件被占用或临时 IO 失败时不再直接卡死安装；流水线阶段提示会显示第几次重试。
+- 整合包解包改走 `unpackModpackWithRetry`（共尝试 5 次：首次失败后最多重试 4 次，间隔 2/4/6/8 秒递增，PCL 同款），文件被占用或临时 IO 失败时不再直接卡死安装；流水线阶段提示会显示第几次重试。
 - Mod 中心安装：精简包在后台同一遍里解析并回传清单，主线程不再对几十 MB 的 overrides 整包 `decodeBytes`；本地 Mod 索引扫描、命中后的 jar 复用复制（批量后台复制、失败回退下载）、mrpack / CurseForge / MCBBS 的 overrides 解压落盘全部放 isolate。
 
 ### 测试

@@ -22,7 +22,7 @@
 
 ## 三、安装与整合包阻塞修复
 
-- `lib/modpack_tab.dart`：两处解包改调 `unpackModpackWithRetry`（`retryUnpack` 最多 5 次、2s 递增退避，成功判定为返回非「解压失败」且消息非空）；流水线通过 `onRetry` 实时更新「第 N 次重试」阶段提示。重试仍失败时交由原有 `catch` 展示错误，不再一次遇到文件占用就卡住安装。
+- `lib/modpack_tab.dart`：两处解包改调 `unpackModpackWithRetry`（`retryUnpack` 共尝试 5 次：首次失败后最多重试 4 次，间隔 2/4/6/8 秒递增；成功判定为返回非「解压失败」且消息非空）；流水线通过 `onRetry` 实时更新「第 N 次重试」阶段提示。重试仍失败时交由原有 `catch` 展示错误，不再一次遇到文件占用就卡住安装。
 - `lib/launcher/mod_center.dart`：`slimPackInIsolate` 在后台同一遍扫描中同时回传 `SlimPackInfo`（精简字节 + 清单 entry/prefix/kind/manifestJson），主线程不再对几十 MB 的 overrides 整包 `decodeBytes`；本地 Mod 索引扫描、复用 jar 批量复制、mrpack / CurseForge / MCBBS overrides 解压、`_installContentOnlyBytes` 解压全部放后台 isolate；本地复用复制失败维持旧口径回退为下载。
 - `lib/modpack_install_card.dart`：安装收口时包内自带汉化包的接管改用 `applyWorkshopPackAsFolderInIsolate` 并 `await`，不冻结界面。
 
