@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/async_env.dart';
 import 'core/backend_factory.dart' show buildEngine, engineToBackend;
 import 'core/openai_translate.dart' show TranslateCache;
 import 'core/placeholders.dart' show checkTranslationKeepsPlaceholders;
@@ -16,7 +17,6 @@ import 'core/shader_localizer.dart';
 import 'main.dart' show AppConfig;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
-import 'core/async_env.dart';
 
 class ShaderTab extends StatefulWidget {
   final AppConfig cfg;

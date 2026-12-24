@@ -18,8 +18,8 @@ import 'preview_dialog.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
-typedef _BackendFn = Future<(Map<String, String>, List<String>)> Function(Map<String, String>);
-
+typedef _BackendFn =
+    Future<(Map<String, String>, List<String>)> Function(Map<String, String>);
 
 class PatchouliTab extends StatefulWidget {
   final AppConfig cfg;
@@ -188,7 +188,6 @@ class _PatchouliTabState extends State<PatchouliTab> {
   }
 
   Future<_BackendFn> _buildBackend() async {
-
     final engine = buildEngine(widget.cfg.backend, widget.cfg.engine);
     final cache = await TranslateCache.loadAsync(widget.cfg.cachePath);
     return engineToBackend(
@@ -224,7 +223,8 @@ class _PatchouliTabState extends State<PatchouliTab> {
     final translations = <String, String>{...prefilled};
     if (remaining.isNotEmpty) {
       try {
-        final (tr, warns) = await (await _buildBackend())(remaining);
+        final backend = await _buildBackend();
+        final (tr, warns) = await backend(remaining);
         translations.addAll(tr);
         for (final w in warns) {
           widget.onWarn(w);

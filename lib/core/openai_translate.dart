@@ -6,10 +6,10 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 
+import 'async_env.dart';
 import 'batch_workers.dart';
 import 'chat_completion.dart';
 import 'placeholders.dart';
@@ -17,7 +17,6 @@ import 'token_batching.dart';
 import 'translate_dedupe.dart';
 import 'target_language.dart';
 import 'diagnostics/translate_diagnostics.dart' show TranslateFailureCallback;
-import 'async_env.dart';
 
 /// 默认系统提示词：要求专业 MC 本地化翻译、保留占位符、只返回 JSON。
 const String defaultSystemPrompt = '''
@@ -334,6 +333,16 @@ void _writeCacheAtomic(String path, Map<String, String> data) {
   } catch (_) {}
 }
 
+/// 把缓存 JSON 解码成 源文本→译文 映射（纯计算，可整体放进后台 isolate）。
+Map<String, String> _decodeCacheJson(String raw) {
+  final out = <String, String>{};
+  final data = jsonDecode(raw);
+  if (data is Map) {
+    data.forEach((k, v) => out['$k'] = '$v');
+  }
+  return out;
+}
+
 /// 翻译缓存：{源文本: 译文} 持久化到 JSON 文件
 class TranslateCache {
   final String path;
@@ -349,28 +358,23 @@ class TranslateCache {
 
   TranslateCache._empty(this.path);
 
-  /// 异步加载缓存文件：读盘走异步 IO，等待期间不阻塞主线程事件循环
-  /// （构造函数的同步版仍保留，供不便改异步的旧入口使用）。
+  /// 异步加载缓存文件：读盘走异步 IO，JSON 解析与映射构建也放后台 isolate
+  /// （2.5MB 缓存主线程解码仍要几十毫秒）；构造函数同步版保留给旧入口。
   static Future<TranslateCache> loadAsync(String path) async {
     final cache = TranslateCache._empty(path);
     try {
       final f = File(path);
+      String? raw;
       if (runningInFlutterTest) {
         // widget 测试的 FakeAsync zone 不投递异步 IO 完成事件，测试环境直接同步读取。
-        if (f.existsSync()) {
-          final data = jsonDecode(f.readAsStringSync());
-          if (data is Map) {
-            data.forEach((k, v) => cache._map['$k'] = '$v');
-          }
-        }
-        cache._trim();
-        return cache;
+        if (f.existsSync()) raw = f.readAsStringSync();
+      } else if (await f.exists()) {
+        raw = await f.readAsString();
       }
-      if (await f.exists()) {
-        final data = jsonDecode(await f.readAsString());
-        if (data is Map) {
-          data.forEach((k, v) => cache._map['$k'] = '$v');
-        }
+      final text = raw;
+      if (text != null) {
+        final flat = await runCpuTask(() => _decodeCacheJson(text));
+        cache._map.addAll(flat);
       }
     } catch (_) {}
     cache._trim();
@@ -432,7 +436,7 @@ class TranslateCache {
         _trim();
         final snapshot = Map<String, String>.from(_map);
         try {
-          await Isolate.run(() => _writeCacheAtomic(path, snapshot));
+          await runCpuTask(() => _writeCacheAtomic(path, snapshot));
         } catch (_) {
           // 缓存只是加速手段：写失败不影响翻译主流程。
         }
@@ -449,7 +453,7 @@ class TranslateCache {
     // 先等在途的合并写盘结束，避免两个 isolate 同时写同一个 .tmp 文件。
     final pending = _saveChain;
     if (pending != null) await pending;
-    await Isolate.run(() => _writeCacheAtomic(path, snapshot));
+    await runCpuTask(() => _writeCacheAtomic(path, snapshot));
   }
 
   String? get(String src) => _map[src];

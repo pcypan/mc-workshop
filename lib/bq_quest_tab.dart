@@ -5,10 +5,10 @@
 /// 解析与回写规则全在 core/bq_quests.dart，本文件只管交互。
 library;
 
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/async_env.dart';
 import 'core/backend_factory.dart' show buildEngine, engineToBackend;
 import 'core/bq_quests.dart';
 import 'core/openai_translate.dart' show TranslateCache;
@@ -16,7 +16,6 @@ import 'core/placeholders.dart' show checkTranslationKeepsPlaceholders;
 import 'main.dart' show AppConfig;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
-import 'core/async_env.dart';
 
 class BqQuestTab extends StatefulWidget {
   const BqQuestTab({
@@ -121,8 +120,12 @@ class _BqQuestTabState extends State<BqQuestTab> {
         t.translation = value.trim();
       }
 
-      final res = applyBqQuestTextsToFile(_path, pending);
-      final scanPath = _path;
+      final applyPath = _path;
+      final toApply = pending;
+      final res = await runCpuTask(
+        () => applyBqQuestTextsToFile(applyPath, toApply),
+      );
+      final scanPath = applyPath;
       final refreshed = await runCpuTask(
         () => scanBqQuestsFile(scanPath),
       );

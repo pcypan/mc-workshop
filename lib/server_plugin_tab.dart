@@ -5,10 +5,10 @@
 /// 解析与回写规则全在 core/server_plugin_l10n.dart，本文件只管交互。
 library;
 
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/async_env.dart';
 import 'core/backend_factory.dart' show buildEngine, engineToBackend;
 import 'core/jar_utils.dart' show restoreBackup;
 import 'core/openai_translate.dart' show TranslateCache;
@@ -17,7 +17,6 @@ import 'core/server_plugin_l10n.dart';
 import 'main.dart' show AppConfig;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
-import 'core/async_env.dart';
 
 class ServerPluginTab extends StatefulWidget {
   const ServerPluginTab({
@@ -126,8 +125,13 @@ class _ServerPluginTabState extends State<ServerPluginTab> {
         t.translation = value.trim();
       }
 
-      final res = applyServerPluginTextsToJar(_jarPath, pending);
-      final scanPath = _jarPath;
+      // 回写 jar 需要整包解压→替换→重压缩，放后台 isolate，主线程只收结果。
+      final applyPath = _jarPath;
+      final toApply = pending;
+      final res = await runCpuTask(
+        () => applyServerPluginTextsToJar(applyPath, toApply),
+      );
+      final scanPath = applyPath;
       final refreshed = await runCpuTask(
         () => scanServerPluginJar(scanPath),
       );

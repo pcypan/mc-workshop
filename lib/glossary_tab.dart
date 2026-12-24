@@ -311,6 +311,10 @@ class _GlossaryTabState extends State<GlossaryTab> {
   /// 刷新序号：重计算异步返回时若已有更新请求则丢弃旧结果。
   int _refreshSeq = 0;
 
+  /// 统计/排序缓存待重算：后台重算被更新请求打断时保持为 true，
+  /// 下一次刷新会重新派发后台重算，避免沿用编辑前的旧统计与旧排序缓存。
+  bool _statsDirty = false;
+
   @override
   void initState() {
     super.initState();
@@ -622,14 +626,20 @@ class _GlossaryTabState extends State<GlossaryTab> {
       for (final r in _rows)
         if (r.selected) r.en,
     };
-    if (statsChanged &&
-        _source == 'user' &&
-        widget.cfg.glossary.length >= _kHeavyGlossaryThreshold) {
+    final heavy = widget.cfg.glossary.length >= _kHeavyGlossaryThreshold;
+    final needStats = statsChanged || _statsDirty;
+    if (heavy && (needStats || _sortedCache == null)) {
+      // 大词库的统计与排序对「我的 / 内置 / 全部」都放后台：
+      // 全部视图合并后可达几十万条，同步排序同样会冻结主线程。
+      // 先标记待重算并清空排序缓存，后台结果被更新请求打断时下一次刷新会接力。
+      _statsDirty = true;
+      _invalidateSortedCache();
       unawaited(_refreshHeavy(seq, selectedEn));
       return;
     }
-    if (statsChanged) {
+    if (needStats) {
       _stats = analyzeGlossary(widget.cfg.glossary);
+      _statsDirty = false;
       _invalidateSortedCache();
     }
     _effectiveCount = _countEffective();
@@ -649,12 +659,14 @@ class _GlossaryTabState extends State<GlossaryTab> {
   }
 
   /// 大词库编辑后的重计算：统计/生效条数/重排/筛选放后台 isolate，
-  /// 回来后一次落位；序号已过期说明用户又做了新操作，直接丢弃。
+  /// 回来后一次落位。序号过期说明期间又有新刷新，直接丢弃；由于入口处
+  /// 已把 [_statsDirty] 置 true 并清空排序缓存，新刷新会重新派发后台重算。
   Future<void> _refreshHeavy(int seq, Set<String> selectedEn) async {
     final cfg = widget.cfg;
     final user = cfg.glossary;
     final ignore = Set<String>.of(cfg.glossaryIgnore);
     final useBuiltin = cfg.useBuiltinGlossary;
+    final source = _source;
     final sort = _sort;
     final typeFilter = _typeFilter;
     final hideDup = _hideDup;
@@ -667,7 +679,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
           user: user,
           ignore: ignore,
           useBuiltin: useBuiltin,
-          source: 'user',
+          source: source,
           sort: sort,
           typeFilter: typeFilter,
           hideDup: hideDup,
@@ -678,6 +690,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
     } catch (_) {
       if (!mounted || seq != _refreshSeq) return;
       _stats = analyzeGlossary(widget.cfg.glossary);
+      _statsDirty = false;
       _invalidateSortedCache();
       _effectiveCount = _countEffective();
       _rows = _buildRows();
@@ -687,10 +700,11 @@ class _GlossaryTabState extends State<GlossaryTab> {
     }
     if (!mounted || seq != _refreshSeq) return;
     _stats = view.stats;
+    _statsDirty = false;
     _effectiveCount = view.effectiveCount;
     _invalidateSortedCache();
     if (!view.regexInvalid) {
-      _sortedCacheKey = 'user|${sort.name}|$typeFilter|$hideDup';
+      _sortedCacheKey = '$source|${sort.name}|$typeFilter|$hideDup';
       _sortedCache = view.sorted;
     }
     final q = query.trim();
@@ -753,13 +767,10 @@ class _GlossaryTabState extends State<GlossaryTab> {
     if (en.isEmpty || zh.isEmpty) return;
     _pushUndo();
     // 归一化后若已有相同词条（大小写/首尾空格差异），直接合并覆盖，
-    // 不再产生一条重复键。
-    final r = upsertTerm(
-      widget.cfg.glossary,
-      buildTermIndex(widget.cfg.glossary),
-      en,
-      zh,
-    );
+    // 不再产生一条重复键。复用 AppConfig 的增量术语索引缓存（18 万条约 130ms）。
+    final idx = widget.cfg.beginGlossaryEdit();
+    final r = upsertTerm(widget.cfg.glossary, idx, en, zh);
+    widget.cfg.commitGlossaryEdit();
     _persistGlossary();
     _enCtl.clear();
     _zhCtl.clear();
@@ -813,6 +824,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
               if (newZh.isEmpty) return;
               _pushUndo();
               widget.cfg.glossary[row.en] = newZh;
+              widget.cfg.commitGlossaryEdit(); // 键集合未变，索引缓存继续有效
               _persistGlossary();
               widget.onLog('已更新词条：${row.en} → $newZh');
               Navigator.pop(ctx);
@@ -854,12 +866,9 @@ class _GlossaryTabState extends State<GlossaryTab> {
 
   void _copyAsUser(_GlossaryRow row) {
     _pushUndo();
-    final r = upsertTerm(
-      widget.cfg.glossary,
-      buildTermIndex(widget.cfg.glossary),
-      row.en,
-      row.zh,
-    );
+    final idx = widget.cfg.beginGlossaryEdit();
+    final r = upsertTerm(widget.cfg.glossary, idx, row.en, row.zh);
+    widget.cfg.commitGlossaryEdit();
     _persistGlossary();
     setState(() => _source = 'user');
     widget.onLog('已复制内置词条为我的词条：${r.key} → ${row.zh}');
@@ -936,7 +945,9 @@ class _GlossaryTabState extends State<GlossaryTab> {
     }
     final before = widget.cfg.glossary.length;
     _pushUndo();
-    final r = upsertTerms(widget.cfg.glossary, imported);
+    final idx = widget.cfg.beginGlossaryEdit();
+    final r = upsertTerms(widget.cfg.glossary, imported, index: idx);
+    widget.cfg.commitGlossaryEdit();
     _persistGlossary();
     widget.onLog(
       '已导入 ${imported.length} 条：新增 ${r.added}、合并覆盖相同词条 ${r.overwritten}'
@@ -976,7 +987,9 @@ class _GlossaryTabState extends State<GlossaryTab> {
     }
     final before = widget.cfg.glossary.length;
     _pushUndo();
-    final r = upsertTerms(widget.cfg.glossary, parsed.entries);
+    final idx = widget.cfg.beginGlossaryEdit();
+    final r = upsertTerms(widget.cfg.glossary, parsed.entries, index: idx);
+    widget.cfg.commitGlossaryEdit();
     _persistGlossary();
     widget.onLog(
       '已从 CFPA 资源包导入 ${parsed.terms} 条标准译名'
@@ -1231,7 +1244,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
       final (tr, warns) = await backend(flat);
       if (!mounted) return;
       final snapshot = Map<String, String>.from(widget.cfg.glossary);
-      final idx = buildTermIndex(widget.cfg.glossary);
+      final idx = widget.cfg.beginGlossaryEdit();
       var added = 0, skipped = 0;
       for (final en in enList) {
         final zh = tr[en] ?? '';
@@ -1243,6 +1256,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
         }
       }
       if (added > 0) {
+        widget.cfg.commitGlossaryEdit();
         _undoStack.add(snapshot);
         if (_undoStack.length > 20) _undoStack.removeAt(0);
         _backupPending = true;
@@ -1466,6 +1480,10 @@ class _GlossaryTabState extends State<GlossaryTab> {
     if (n == 0) {
       _toast('没有找到包含「$find」的译词。');
       return;
+    }
+    if (!includeBuiltin) {
+      // 仅改了译文、键集合未变：刷新索引指纹让增量索引缓存继续有效。
+      widget.cfg.commitGlossaryEdit();
     }
     _undoStack.add(snapshot);
     if (_undoStack.length > 20) _undoStack.removeAt(0);

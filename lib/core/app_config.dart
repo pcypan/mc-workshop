@@ -4,11 +4,11 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 
 import 'api_key_placeholder.dart';
+import 'async_env.dart';
 import 'backend_factory.dart';
 import 'dashboard_layout.dart'
     show DashboardLayout, DashboardPreset, builtinDashboardPresets;
@@ -1756,11 +1756,11 @@ class AppConfig {
     final source = glossary;
     final fp = _glossaryFingerprint();
     final next = _glossarySaveChain.then((_) async {
-      await Isolate.run(() => saveGlossary(path, source));
+      await runCpuTask(() => saveGlossary(path, source));
       // 写盘期间词库又被改动（比如用户顺手编辑了词条）：补写一次最新内容，
       // 否则这份旧快照落到磁盘会把刚保存的新词条盖回去。
       if (_glossaryFingerprint() != fp) {
-        await Isolate.run(() => saveGlossary(path, glossary));
+        await runCpuTask(() => saveGlossary(path, glossary));
       }
     });
     _glossarySaveChain = next.then<void>((_) {}, onError: (_) {});
@@ -1798,6 +1798,29 @@ class AppConfig {
       _termIndexFingerprint = _glossaryFingerprint();
     }
     return added;
+  }
+
+  /// 词库页手动编辑（新增 / 复制为我的 / 导入 / 词库翻译）复用增量术语索引：
+  /// 缓存有效时零重建直接返回；失效才重建一次 18 万条索引（约 130ms）。
+  /// 调用方用 `upsertTerm` / `upsertTerms(index: ...)` 改完词库后，须调用
+  /// [commitGlossaryEdit] 刷新指纹，下一次才能命中缓存。删除 / 清空 / 撤销等
+  /// 会删键的操作不要 commit，让指纹自然失效、下次重建，避免索引里残留旧键。
+  Map<String, String> beginGlossaryEdit() {
+    final fp = _glossaryFingerprint();
+    final cachedIdx = _termIndexCache;
+    if (cachedIdx != null && _termIndexFingerprint == fp) return cachedIdx;
+    final idx = buildTermIndex(glossary);
+    _termIndexCache = idx;
+    _termIndexFingerprint = fp;
+    return idx;
+  }
+
+  /// 编辑落库后刷新索引指纹，使后续 [mergeBackGlossary] / [beginGlossaryEdit]
+  /// 直接命中缓存。仅用于「索引与词库仍一致」的写入（upsert 系列 / 仅改译文）。
+  void commitGlossaryEdit() {
+    if (_termIndexCache != null) {
+      _termIndexFingerprint = _glossaryFingerprint();
+    }
   }
 }
 

@@ -1153,7 +1153,13 @@ class WorkshopTabState extends State<WorkshopTab> {
           if (reviewedTerms.isNotEmpty) {
             glossaryAdded = widget.cfg.mergeBackGlossary(reviewedTerms);
             if (glossaryAdded > 0) {
-              unawaited(widget.cfg.persistGlossaryInBackground());
+              unawaited(
+                widget.cfg.persistGlossaryInBackground().catchError((
+                  Object e,
+                ) {
+                  widget.onLog('词库后台保存失败：$e');
+                }),
+              );
               widget.cfg.saveConfig();
             }
           }

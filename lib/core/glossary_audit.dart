@@ -346,14 +346,17 @@ class BulkUpsertResult {
   const BulkUpsertResult(this.added, this.overwritten, this.mergedWritings);
 }
 
-/// 批量写入（导入 / 回填用）：内部只建一次索引。
+/// 批量写入（导入 / 回填用）：内部只建一次索引；调用方已有索引（例如
+/// [AppConfig.beginGlossaryEdit] 返回的增量缓存索引）时可通过 [index] 传入，
+/// 避免在大词库上重复 O(n) 建索引。
 /// 语义是「用新译文覆盖相同词条」——仅用于用户主动导入/新增；
 /// 翻译自动回填请走 [AppConfig.mergeBackGlossary]，那里不会覆盖已有词条。
 BulkUpsertResult upsertTerms(
   Map<String, String> glossary,
-  Map<String, String> incoming,
-) {
-  final idx = buildTermIndex(glossary);
+  Map<String, String> incoming, {
+  Map<String, String>? index,
+}) {
+  final idx = index ?? buildTermIndex(glossary);
   var added = 0, overwritten = 0, renamed = 0;
   incoming.forEach((en, zh) {
     if (en.trim().isEmpty || zh.trim().isEmpty) return;

@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:isolate';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/async_env.dart';
 import '../core/backend_factory.dart';
 import '../core/cancellable_isolate.dart';
 import '../core/jar_utils.dart';
@@ -26,7 +26,6 @@ import 'preview_dialog.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'untranslated_report_dialog.dart';
-import 'core/async_env.dart';
 
 /// 单文件汉化 tab：选/拖 jar → 提取 → 翻译 → 写回重打包
 class SingleFileTab extends StatefulWidget {
@@ -55,6 +54,8 @@ class SingleFileTab extends StatefulWidget {
 
 class _SingleFileTabState extends State<SingleFileTab> {
   String? _jarPath;
+  /// 选 jar 的递增序号：连续选两次 jar 时丢弃前一次晚到的扫描结果。
+  int _loadSeq = 0;
   String? _sourceEntry;
   // 最近一次汉化输出（就地替换后即原 jar 路径，文件名保持不变）
   String? _outputPath;
@@ -119,10 +120,11 @@ class _SingleFileTabState extends State<SingleFileTab> {
   }
 
   Future<void> _loadJar(String path) async {
+    final seq = ++_loadSeq;
     try {
       // 长尾资产先扫：插件 jar / 纯手册 jar 没有 lang 文件，属于合法输入。
       final longTail = await runCpuTask(() => scanJarLongTail(path));
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       final langs = findLangFiles(path);
       if (langs.isEmpty) {
         if (longTail.isEmpty) {
@@ -165,7 +167,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
       widget.cfg.lastJarPath = path;
       widget.cfg.saveConfig();
     } catch (e) {
-      widget.onWarn('读取 jar 失败：$e');
+      if (mounted && seq == _loadSeq) widget.onWarn('读取 jar 失败：$e');
     }
   }
 
@@ -310,7 +312,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
       );
       final writePatchouliIntoJar = !widget.cfg.useResourcePackOutput;
       final backupMode = widget.cfg.jarBackupMode;
-      final applied = await Isolate.run(
+      final applied = await runCpuTask(
         () => applyJarLongTail(
           scan,
           writePatchouliIntoJar: writePatchouliIntoJar,
@@ -571,7 +573,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
         if (longTailActive && !skippedSigned) {
           final ltForApply = _longTail!;
           final backupMode = widget.cfg.jarBackupMode;
-          final applied = await Isolate.run(
+          final applied = await runCpuTask(
             () => applyJarLongTail(
               ltForApply,
               writePatchouliIntoJar: true,

@@ -7,7 +7,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
-
+import 'async_env.dart';
 import 'builtin_glossary.dart';
 import 'cfpa_builtin_glossary.dart';
 import 'delta_builtin_glossary.dart';
@@ -16,7 +16,6 @@ import 'i18ndict_builtin_glossary.dart';
 import 'mc1710_builtin_glossary.dart';
 import 'mixed_lang.dart';
 import 'placeholders.dart' show formatSpecs;
-import 'async_env.dart';
 
 /// 合并「内置词库 + CFPA 标准词库 + MC1.7.10 补全 + i18n-dict 标准词库
 /// + 增量补丁 + 用户词库」，优先级依次升高。

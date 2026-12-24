@@ -93,12 +93,16 @@ class _FailureQueueTabState extends State<FailureQueueTab> {
               buildContextPrompt(base, glossary: glossary, batchKeys: batchKeys);
         }
       }
-      final retryCache = await TranslateCache.loadAsync(widget.cfg.cachePath);
+      // 仅默认引擎后端需要读缓存；注入的 retryBackend（测试 / 调用方自带）
+      // 不读盘，避免白白加载解析一遍几 MB 的缓存文件。
+      final retryCache = widget.retryBackend != null
+          ? null
+          : await TranslateCache.loadAsync(widget.cfg.cachePath);
       final backend = widget.retryBackend ??
           engineToBackend(
             engine,
             widget.cfg.engine,
-            cache: retryCache,
+            cache: retryCache!,
             useCache: widget.cfg.useCache,
             apiKeys: widget.cfg.apiKeys,
             verifyModel: widget.cfg.verifyModel,

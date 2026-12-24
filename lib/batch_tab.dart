@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
+import '../core/async_env.dart';
 import '../core/backend_factory.dart';
 import '../core/batch_localizer.dart';
 import '../core/jar_collect.dart';
@@ -26,7 +27,6 @@ import 'restore_batch_dialog.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'untranslated_report_dialog.dart';
-import 'core/async_env.dart';
 
 /// 批量取消信号：由进度回调抛出，外层 catch 识别为「已取消」而非「失败」。
 class BatchCancelled implements Exception {

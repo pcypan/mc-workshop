@@ -8,6 +8,7 @@ library;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'core/async_env.dart';
 import 'core/backend_factory.dart' show buildEngine, engineToBackend;
 import 'core/openai_translate.dart' show TranslateCache;
 import 'core/placeholders.dart' show checkTranslationKeepsPlaceholders;
@@ -139,8 +140,14 @@ class _ScriptTabState extends State<ScriptTab> {
       var files = 0;
       var texts = 0;
       final skipped = <String>[];
-      for (final scan in _scans) {
-        final res = applyScriptTextsToFile(scan.path, scan.hits);
+      // 快照一遍待写回清单：写回期间循环体 await，避免边改边遍历。
+      final toApply = List.of(_scans);
+      for (final scan in toApply) {
+        final scriptPath = scan.path;
+        final hits = scan.hits;
+        final res = await runCpuTask(
+          () => applyScriptTextsToFile(scriptPath, hits),
+        );
         files += res.filesWritten;
         texts += res.textsWritten;
         skipped.addAll(res.skipped);
