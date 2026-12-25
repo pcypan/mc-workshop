@@ -488,10 +488,6 @@ void main() {
   /// 写法同 wheel_scroll_test：固定 pointer id，hover 后 scroll。
   final _wheelPointer = TestPointer(1, PointerDeviceKind.mouse);
   Future<void> scrollOnCanvas(WidgetTester tester, double dy) async {
-    // 滚轮事件也会驱动外层页面滚动，画布会被滚出视口；每轮先把它拉回视口，
-    // 保证 scroll 落在画布 Listener 上而不是外层 Scrollable。
-    await tester.ensureVisible(find.byKey(const Key('manual_canvas')));
-    await tester.pumpAndSettle();
     final center = tester.getCenter(find.byKey(const Key('manual_canvas')));
     await tester.sendEventToBinding(_wheelPointer.hover(center));
     await tester.sendEventToBinding(_wheelPointer.scroll(Offset(0, dy)));
@@ -528,6 +524,35 @@ void main() {
     await tester.tap(find.byKey(const Key('manual_zoom_reset')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('manual_zoom_reset')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('画布上滚轮只缩放：外层页面不跟着滚，画布位置保持不动', (tester) async {
+    await pumpPage(tester);
+
+    // 让画布进入视口，记录外层页面滚动位置。
+    await tester.ensureVisible(find.byKey(const Key('manual_canvas')));
+    await tester.pumpAndSettle();
+    final scrollable =
+        tester.state<ScrollableState>(find.byType(Scrollable).first);
+    final before = scrollable.position.pixels;
+
+    // 连续放大 + 缩小多次：旧实现页面会跟着滚走（画布滚出视口），
+    // 现在画布通过 pointerSignalResolver 独占滚轮，页面必须纹丝不动。
+    for (var i = 0; i < 10; i++) {
+      await scrollOnCanvas(tester, -120);
+    }
+    for (var i = 0; i < 10; i++) {
+      await scrollOnCanvas(tester, 120);
+    }
+
+    expect(scrollable.position.pixels, before,
+        reason: '滚轮在画布上时页面不应滚动');
+    // 事件被画布吃掉：缩放回到 1:1 附近（放大 10 次×1.14、缩小 10 次×0.88
+    // ≈1.03；再放大 1 档 ≈1.18 → 显示 1.2×，验证事件仍然生效）。
+    await scrollOnCanvas(tester, -120);
+    expect(find.text('重置缩放 1.2×'), findsOneWidget,
+        reason: '滚轮事件持续落在画布上（页面没滚走说明事件没被外层抢走）');
     expect(tester.takeException(), isNull);
   });
 }

@@ -3543,13 +3543,21 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       child: Listener(
         onPointerSignal: (e) {
           if (e is! PointerScrollEvent) return;
-          final oldZoom = _zoom;
-          final factor = e.scrollDelta.dy > 0 ? 0.88 : 1.14;
-          final next = (oldZoom * factor).clamp(_minZoom, _maxZoom).toDouble();
-          if (next == oldZoom) return;
-          setState(() {
-            _zoom = next;
-            _pan = next <= 1.001 ? Offset.zero : clampPan(_pan, next);
+          // 独占滚轮：注册到 pointerSignalResolver（同一事件全局只有一个
+          // 回调生效，见 wheel_scroll.dart 同款机制）。画布比外层页面更深、
+          // 先注册者赢——鼠标停在画布上滚动时页面不再跟着滚走，画布位置
+          // 保持不动。缩放到边界也照常吃掉事件，不让页面「接盘」。
+          GestureBinding.instance.pointerSignalResolver.register(e, (event) {
+            final scroll = event as PointerScrollEvent;
+            final oldZoom = _zoom;
+            final factor = scroll.scrollDelta.dy > 0 ? 0.88 : 1.14;
+            final next =
+                (oldZoom * factor).clamp(_minZoom, _maxZoom).toDouble();
+            if (next == oldZoom) return;
+            setState(() {
+              _zoom = next;
+              _pan = next <= 1.001 ? Offset.zero : clampPan(_pan, next);
+            });
           });
         },
         child: MouseRegion(
