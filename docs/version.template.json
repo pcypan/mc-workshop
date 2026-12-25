@@ -3,7 +3,7 @@
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
   "notes": "v1.10.30：修复汉化与安装重复下载——Forge/NeoForge 客户端 jar 在父版本目录时不再误判缺依赖；一键汉化补下依赖前先复用本机同版本实例或已有 assets/libraries（免下 400-600MB 原版资源）；加载器版本带 MC 前缀（1.20.1-47.4.0 vs 47.4.0）不再判不一致；整棵复制继承型版本时同时带上父版本目录。",
-  "sha256": "",
+  "sha256": "2e8192df486c590e0eb9361e586c5b74b137d64efee5502dfce051e23c9b6642",
   "directUrl": "",
   "directUrlFallback": ""
 }
