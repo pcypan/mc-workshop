@@ -20,6 +20,7 @@ import 'dart:isolate';
 import 'package:archive/archive.dart';
 import 'package:archive/archive_io.dart';
 
+import '../core/async_env.dart';
 import '../core/modpack.dart'
     show
         decodeZipTolerant,
@@ -266,7 +267,10 @@ PackRequirement readPackRequirement(String archivePath) {
             parseFullPackVersionText(utf8.decode(e.content, allowMalformed: true));
         if (meta == null) continue;
         if (mcVersion.isEmpty) mcVersion = meta.mcVersion;
-        if (loader.isEmpty) {
+        // 关键：版本目录里常同时有原版 json 和加载器 json（如 1.21.1 与
+        // 1.21.1-NeoForge_21.1.119）。原版 json 解析出空加载器，不能立刻
+        // 归一化成 vanilla 占位，否则后面的 NeoForge/Forge json 再也填不进来。
+        if (loader.isEmpty && meta.loader.trim().isNotEmpty) {
           loader = _normalizeLoader(meta.loader);
           loaderVersion = extractLoaderVersion(meta.loader);
         }
@@ -274,6 +278,7 @@ PackRequirement readPackRequirement(String archivePath) {
       } catch (_) {}
     }
     if (fullPack) {
+      if (loader.isEmpty) loader = 'vanilla';
       name = _baseName(archivePath).replaceFirst(RegExp(r'\.[^.]+$'), '');
     }
     if (!fullPack) {
@@ -515,6 +520,95 @@ Future<int> extractBundledGameRootWithRetry(
       succeeded: (n) => n >= 0,
       onRetry: onRetry,
     );
+
+/// 完整包版本 json 的 `assets` 字段留空时，用包内 `assets/indexes` 的实际
+/// 索引文件把字段补上，返回补写的版本数。
+///
+/// PCL/HMCL 完整包常把 `"assets"` 留空（甚至没有该字段），但 `assets/indexes`
+/// 里其实有 `5.json` / `17.json` / `1.12.json`。不补的话实例体检会判
+/// `hasAssetIndex=false`，安装流程误以为自带环境不完整，又走联网下载原版分支，
+/// 启动时也会按 id 猜错索引（如把 1.20.1 猜成 `1.20`）。
+int normalizeBundledAssetIndexes(String root) {
+  final sep = Platform.pathSeparator;
+  final versionsDir = Directory('$root${sep}versions');
+  if (!versionsDir.existsSync()) return 0;
+  final indexesDir = Directory('$root${sep}assets${sep}indexes');
+  final indexIds = <String>{};
+  if (indexesDir.existsSync()) {
+    try {
+      for (final e in indexesDir.listSync()) {
+        if (e is! File) continue;
+        final name = e.path.split(sep).last;
+        if (!name.toLowerCase().endsWith('.json')) continue;
+        indexIds.add(name.substring(0, name.length - 5));
+      }
+    } catch (_) {}
+  }
+  if (indexIds.isEmpty) return 0;
+
+  var fixed = 0;
+  List<FileSystemEntity> entries;
+  try {
+    entries = versionsDir.listSync();
+  } catch (_) {
+    return 0;
+  }
+  for (final entry in entries) {
+    if (entry is! Directory) continue;
+    final id = entry.path.split(sep).last;
+    final jsonFile = File('${entry.path}$sep$id.json');
+    if (!jsonFile.existsSync()) continue;
+    Map<String, dynamic> json;
+    try {
+      final raw = jsonDecode(jsonFile.readAsStringSync());
+      if (raw is! Map) continue;
+      json = Map<String, dynamic>.from(raw);
+    } catch (_) {
+      continue;
+    }
+    final current = '${json['assets'] ?? ''}'.trim();
+    if (current.isNotEmpty && indexIds.contains(current)) continue;
+
+    var pick = '';
+    // 1) 版本 json 自带 assetIndex.id 时优先用它。
+    final ai = json['assetIndex'];
+    if (ai is Map) {
+      final aid = '${ai['id'] ?? ''}'.trim();
+      if (aid.isNotEmpty && indexIds.contains(aid)) pick = aid;
+    }
+    // 2) 子版本（如 Forge）可继承父版本（原版 json）的 assets。
+    if (pick.isEmpty) {
+      final inh = '${json['inheritsFrom'] ?? ''}'.trim();
+      if (inh.isNotEmpty && inh != id) {
+        try {
+          final parentFile = File('$root${sep}versions$sep$inh$sep$inh.json');
+          if (parentFile.existsSync()) {
+            final parent = jsonDecode(parentFile.readAsStringSync());
+            if (parent is Map) {
+              var pa = '${parent['assets'] ?? ''}'.trim();
+              if (pa.isEmpty && parent['assetIndex'] is Map) {
+                pa = '${(parent['assetIndex'] as Map)['id'] ?? ''}'.trim();
+              }
+              if (pa.isNotEmpty && indexIds.contains(pa)) pick = pa;
+            }
+          }
+        } catch (_) {}
+      }
+    }
+    // 3) 包内只有一个索引文件时，直接用它。
+    if (pick.isEmpty && indexIds.length == 1) pick = indexIds.first;
+    if (pick.isEmpty) continue;
+
+    json['assets'] = pick;
+    try {
+      jsonFile.writeAsStringSync(const JsonEncoder.withIndent('  ').convert(json));
+      fixed++;
+    } catch (_) {
+      // 单文件被占用 / 无权限：跳过，后续流程仍会走兜底。
+    }
+  }
+  return fixed;
+}
 
 /// 带 PCL 同款 5 次重试的完整包客户端文件解压。
 Future<int> installFullPackClientFilesWithRetry(
@@ -1012,6 +1106,10 @@ Future<SelfContainedResult> installSelfContainedModpack(
       target,
       onRetry: (a, e) => report('游戏本体', 0, 1, '解压被占用，第 $a 次重试…'),
     );
+    // 部分完整包版本 json 的 assets 字段留空，按包内实际索引补上，避免
+    // 被 instance 体检误判为「环境不完整」而再次联网下载原版。文件遍历与
+    // JSON 编解码是同步重活，走 runCpuTask 下放后台（测试环境自动回退）。
+    await runCpuTask(() => normalizeBundledAssetIndexes(target));
     ready = hasManifestLoader(target, req);
     if (ready) {
       gameSource = GameRootSource.bundled;

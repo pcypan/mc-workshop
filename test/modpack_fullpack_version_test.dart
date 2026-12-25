@@ -38,5 +38,71 @@ void main() {
       expect(meta!.loader, 'forge-47.2.0');
       expect(meta.loader, isNot(contains('forge-forge')));
     });
+
+    test('1.12.2 老版本 Forge 完整包：识别 MC 版本与旧版 Forge 版本', () {
+      const text = '''
+      {
+        "id": "Thaumcraft 6 Pack 1.0",
+        "inheritsFrom": "1.12.2",
+        "libraries": [
+          {"name": "net.minecraft:launchwrapper:1.12"},
+          {"name": "net.minecraftforge:forge:1.12.2-14.23.5.2859"}
+        ]
+      }
+      ''';
+      final meta = parseFullPackVersionText(text);
+      expect(meta, isNotNull);
+      expect(meta!.mcVersion, '1.12.2');
+      expect(meta.loader, 'forge-14.23.5.2859');
+    });
+
+    test('1.12.2 Forge json 自身带 assets 字段时也能识别', () {
+      const text = '''
+      {
+        "id": "1.12.2-forge-14.23.5.2859",
+        "inheritsFrom": "1.12.2",
+        "assets": "",
+        "libraries": [
+          {"name": "net.minecraftforge:forge:1.12.2-14.23.5.2859"}
+        ]
+      }
+      ''';
+      final meta = parseFullPackVersionText(text);
+      expect(meta!.mcVersion, '1.12.2');
+      expect(meta.loader, 'forge-14.23.5.2859');
+    });
+
+    test('1.21.1 NeoForge 完整包：按 NeoForge 而非 Forge/原版识别', () {
+      const text = '''
+      {
+        "id": "1.21.1-NeoForge_21.1.119",
+        "clientVersion": "1.21.1",
+        "assets": "17",
+        "libraries": [
+          {"name": "net.neoforged:bus:8.0.2@jar"}
+        ]
+      }
+      ''';
+      final meta = parseFullPackVersionText(text);
+      expect(meta, isNotNull);
+      expect(meta!.mcVersion, '1.21.1');
+      expect(meta.loader, 'neoforge-21.1.119');
+    });
+
+    test('1.20.1 Forge 完整包新版坐标：fmlloader 给出 MC 与 Forge 版本', () {
+      const text = '''
+      {
+        "id": "Immersive Fight 4.1",
+        "clientVersion": "1.20.1",
+        "libraries": [
+          {"name": "net.minecraftforge:fmlloader:1.20.1-47.4.6"}
+        ]
+      }
+      ''';
+      final meta = parseFullPackVersionText(text);
+      expect(meta, isNotNull);
+      expect(meta!.mcVersion, '1.20.1');
+      expect(meta.loader, 'forge-47.4.6');
+    });
   });
 }
