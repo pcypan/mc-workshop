@@ -169,8 +169,7 @@ class WorkshopTabState extends State<WorkshopTab> {
               _instanceCtl.text,
               ownId.startsWith('file/') ? ownId.substring(5) : ownId,
             )) {
-          _appliedPack =
-              ownId.startsWith('file/') ? ownId.substring(5) : ownId;
+          _appliedPack = ownId.startsWith('file/') ? ownId.substring(5) : ownId;
         }
       }
     }
@@ -269,7 +268,10 @@ class WorkshopTabState extends State<WorkshopTab> {
             border: OutlineInputBorder(),
           ),
           items: [
-            const DropdownMenuItem(value: _kCustomModel, child: Text('自定义（手填）')),
+            const DropdownMenuItem(
+              value: _kCustomModel,
+              child: Text('自定义（手填）'),
+            ),
             for (final m in choices.models)
               DropdownMenuItem(value: m, child: Text(m)),
           ],
@@ -499,7 +501,9 @@ class WorkshopTabState extends State<WorkshopTab> {
       dialogTitle: '选择资源包导出目录',
     );
     if (dir == null || !mounted) return;
-    setState(() => _outCtl.text = '$dir${Platform.pathSeparator}MC汉化启动器汉化包.zip');
+    setState(
+      () => _outCtl.text = '$dir${Platform.pathSeparator}MC汉化启动器汉化包.zip',
+    );
     _persist();
   }
 
@@ -606,8 +610,10 @@ class WorkshopTabState extends State<WorkshopTab> {
             final name = ownId.startsWith('file/') ? ownId.substring(5) : ownId;
             setState(() => _appliedPack = name);
           } else if (result.packPath != null) {
-            setState(() => _appliedPack =
-                result.packPath!.split(RegExp(r'[\\/]')).last);
+            setState(
+              () =>
+                  _appliedPack = result.packPath!.split(RegExp(r'[\\/]')).last,
+            );
           }
         }
         _translationDirty = false;
@@ -616,8 +622,14 @@ class WorkshopTabState extends State<WorkshopTab> {
           '校验拦截 ${result.rejectedKeys} 条，耗时 $_oneClickElapsed 秒，'
           '资源包：${result.packPath ?? '-'}',
         );
+        // 合并调用后 warnings 可能上百条（保留原文 / 同名不同译跳过等），
+        // 普通提示写日志防刷屏；含「失败」的可操作错误仍弹 Toast。
         for (final w in result.warnings) {
-          widget.onWarn(w);
+          if (w.contains('失败')) {
+            widget.onWarn(w);
+          } else {
+            widget.onLog('⚠ $w');
+          }
         }
       } else {
         widget.onWarn('一键汉化失败：${result.error}');
@@ -1154,9 +1166,7 @@ class WorkshopTabState extends State<WorkshopTab> {
             glossaryAdded = widget.cfg.mergeBackGlossary(reviewedTerms);
             if (glossaryAdded > 0) {
               unawaited(
-                widget.cfg.persistGlossaryInBackground().catchError((
-                  Object e,
-                ) {
+                widget.cfg.persistGlossaryInBackground().catchError((Object e) {
                   widget.onLog('词库后台保存失败：$e');
                 }),
               );

@@ -17,8 +17,9 @@ import 'preview_dialog.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
-typedef _BackendFn =
-    Future<(Map<String, String>, List<String>)> Function(Map<String, String>);
+typedef _BackendFn = Future<(Map<String, String>, List<String>)> Function(
+  Map<String, String>,
+);
 
 class FtbQuestsTab extends StatefulWidget {
   final AppConfig cfg;
@@ -81,8 +82,10 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
             ? '未找到任务文本：确认目录是游戏实例根（含 config/ftbquests/quests）且任务文件为 .snbt'
             : '找到 ${result.files.length} 个文件 / ${result.totalTexts} 条待译文本';
       });
-      widget.onLog('FTB Quests 扫描：${result.files.length} 文件，'
-          '${result.totalTexts} 条文本');
+      widget.onLog(
+        'FTB Quests 扫描：${result.files.length} 文件，'
+        '${result.totalTexts} 条文本',
+      );
     } on IsolateCancelled {
       if (mounted) setState(() => _status = '扫描已取消');
     } catch (e) {
@@ -202,8 +205,10 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
     final spans = _selectedSpans;
     if (spans.isEmpty || !_ensureBackendConfigured()) return null;
     final flat = <String, String>{for (final s in spans) s.source: s.source};
-    final (prefilled, remaining) =
-        applyGlossary(flat, await widget.cfg.effectiveGlossaryAsync());
+    final (prefilled, remaining) = applyGlossary(
+      flat,
+      await widget.cfg.effectiveGlossaryAsync(),
+    );
     final translations = <String, String>{...prefilled};
     if (remaining.isNotEmpty) {
       try {
@@ -275,13 +280,17 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
       final result = await applyFtbTranslations(_files);
       if (!mounted) return;
       setState(() {
-        _status = '写回完成：${result.filesWritten} 个文件 / '
+        _status =
+            '写回完成：${result.filesWritten} 个文件 / '
             '${result.textsWritten} 条文本'
             '${result.backups.isEmpty ? '（未创建备份）' : '（已备份 ${result.backups.length} 个原文件）'}';
         _selected.clear();
       });
-      widget.onLog('FTB Quests 写回：${result.textsWritten} 条，'
-          '备份 ${result.backups.length} 个');
+      widget.onLog(
+        'FTB Quests 写回：${result.textsWritten} 条，'
+        '备份 ${result.backups.length} 个',
+      );
+      // FTB 的 warnings 只有「写回失败」类真实错误，仍需提示。
       for (final w in result.warnings) {
         widget.onWarn(w);
       }
@@ -334,8 +343,14 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('FTB Quests 任务翻译',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text)),
+          Text(
+            'FTB Quests 任务翻译',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: c.text,
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
             '扫描游戏实例 config/ftbquests/quests 下的任务文本（title / description 等），'
@@ -381,7 +396,10 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
                           ? null
                           : _oneClickScanAndWrite,
                       icon: const Icon(Icons.bolt, size: 14),
-                      label: const Text('一键扫描并写回', style: TextStyle(fontSize: 11)),
+                      label: const Text(
+                        '一键扫描并写回',
+                        style: TextStyle(fontSize: 11),
+                      ),
                     ),
                     if (_busy && _task != null)
                       TextButton.icon(
@@ -441,27 +459,35 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
                       ),
                       const Text('全选', style: TextStyle(fontSize: 11.5)),
                       const Spacer(),
-                      Text('已选 ${_selected.length} 条',
-                          style: TextStyle(fontSize: 11, color: c.text2)),
+                      Text(
+                        '已选 ${_selected.length} 条',
+                        style: TextStyle(fontSize: 11, color: c.text2),
+                      ),
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
-                        onPressed:
-                            _selected.isEmpty || _busy ? null : () => _apply(),
+                        onPressed: _selected.isEmpty || _busy
+                            ? null
+                            : () => _apply(),
                         icon: const Icon(Icons.visibility_outlined, size: 14),
-                        label: const Text('预览并写回',
-                            style: TextStyle(fontSize: 11)),
+                        label: const Text(
+                          '预览并写回',
+                          style: TextStyle(fontSize: 11),
+                        ),
                       ),
                       const SizedBox(width: 6),
                       FilledButton.icon(
-                        onPressed:
-                            _selected.isEmpty || _busy ? null : () => _apply(preview: false),
+                        onPressed: _selected.isEmpty || _busy
+                            ? null
+                            : () => _apply(preview: false),
                         icon: McBusyIcon(
                           busy: _applying,
                           icon: Icons.translate_outlined,
                           color: c.onGrass,
                         ),
-                        label: const Text('直接翻译写回',
-                            style: TextStyle(fontSize: 11)),
+                        label: const Text(
+                          '直接翻译写回',
+                          style: TextStyle(fontSize: 11),
+                        ),
                       ),
                     ],
                   ),
@@ -472,9 +498,10 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
                       child: Text(
                         _files[fi].name,
                         style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: c.grassDeep),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: c.grassDeep,
+                        ),
                       ),
                     ),
                     for (var si = 0; si < _files[fi].spans.length; si++)
@@ -498,18 +525,20 @@ class _FtbQuestsTabState extends State<FtbQuestsTab> {
         onChanged: _busy
             ? null
             : (_) => setState(() {
-                  if (_selected.contains(key)) {
-                    _selected.remove(key);
-                  } else {
-                    _selected.add(key);
-                  }
-                }),
+                if (_selected.contains(key)) {
+                  _selected.remove(key);
+                } else {
+                  _selected.add(key);
+                }
+              }),
         activeColor: c.grass,
       ),
-      title: Text(span.source,
-          style: TextStyle(fontSize: 11.5, color: c.text),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis),
+      title: Text(
+        span.source,
+        style: TextStyle(fontSize: 11.5, color: c.text),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
       subtitle: Text(
         '字段：${span.field}${span.translation.isNotEmpty ? ' · 已写回：${span.translation}' : ''}',
         style: TextStyle(fontSize: 10, color: c.muted),

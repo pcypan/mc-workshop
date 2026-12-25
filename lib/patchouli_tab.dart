@@ -18,8 +18,9 @@ import 'preview_dialog.dart';
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
-typedef _BackendFn =
-    Future<(Map<String, String>, List<String>)> Function(Map<String, String>);
+typedef _BackendFn = Future<(Map<String, String>, List<String>)> Function(
+  Map<String, String>,
+);
 
 class PatchouliTab extends StatefulWidget {
   final AppConfig cfg;
@@ -88,8 +89,10 @@ class _PatchouliTabState extends State<PatchouliTab> {
             ? '未找到 Patchouli 手册：确认 jar 内含 assets/*/patchouli_books/*/en_us/ 结构'
             : '找到 ${result.bookIds.length} 本手册 / ${result.files.length} 个文件 / ${result.totalTexts} 条待译文本';
       });
-      widget.onLog('Patchouli 扫描：${result.bookIds.length} 本手册，'
-          '${result.files.length} 文件，${result.totalTexts} 条文本');
+      widget.onLog(
+        'Patchouli 扫描：${result.bookIds.length} 本手册，'
+        '${result.files.length} 文件，${result.totalTexts} 条文本',
+      );
     } on IsolateCancelled {
       if (mounted) setState(() => _status = '扫描已取消');
     } catch (e) {
@@ -217,9 +220,13 @@ class _PatchouliTabState extends State<PatchouliTab> {
       protected[s.source] = safe;
       if (macros.isNotEmpty) macroSets[s.source] = macros;
     }
-    final flat = <String, String>{for (final s in spans) s.source: protected[s.source]!};
-    final (prefilled, remaining) =
-        applyGlossary(flat, await widget.cfg.effectiveGlossaryAsync());
+    final flat = <String, String>{
+      for (final s in spans) s.source: protected[s.source]!,
+    };
+    final (prefilled, remaining) = applyGlossary(
+      flat,
+      await widget.cfg.effectiveGlossaryAsync(),
+    );
     final translations = <String, String>{...prefilled};
     if (remaining.isNotEmpty) {
       try {
@@ -258,7 +265,9 @@ class _PatchouliTabState extends State<PatchouliTab> {
     }
     var finalTranslations = translations;
     if (preview) {
-      final flat = <String, String>{for (final s in _selectedSpans) s.source: s.source};
+      final flat = <String, String>{
+        for (final s in _selectedSpans) s.source: s.source,
+      };
       final glossary = await widget.cfg.effectiveGlossaryAsync();
       if (!mounted) return;
       final edited = await showDialog<Map<String, String>>(
@@ -304,14 +313,16 @@ class _PatchouliTabState extends State<PatchouliTab> {
         _status = nothingWritten
             ? '未写回：jar 带签名，已跳过改写（原 jar 未改动）；请改用「资源包」模式导出'
             : '写回完成：${result.filesWritten} 个 zh_cn 条目 / '
-                '${result.textsWritten} 条文本'
-                '${result.backups.isEmpty ? '（未创建备份）' : '（已备份 ${result.backups.length} 个原文件）'}';
+                  '${result.textsWritten} 条文本'
+                  '${result.backups.isEmpty ? '（未创建备份）' : '（已备份 ${result.backups.length} 个原文件）'}';
         // 一个都没写成时保留勾选，方便用户切到资源包模式后重试。
         if (!nothingWritten) _selected.clear();
       });
       if (!nothingWritten) {
-        widget.onLog('Patchouli 写回：${result.textsWritten} 条，'
-            '备份 ${result.backups.length} 个');
+        widget.onLog(
+          'Patchouli 写回：${result.textsWritten} 条，'
+          '备份 ${result.backups.length} 个',
+        );
       }
       if (result.signed) {
         // 签名 jar 现在「一个字节都不改」：旧文案「签名已移除」会误导用户以为写成了。
@@ -320,8 +331,13 @@ class _PatchouliTabState extends State<PatchouliTab> {
           '（原 jar 字节未动），请改用「资源包」模式导出',
         );
       }
+      // 跳过 / 保留原文的提示可能几十条，只写日志；真正的写回失败仍弹 Toast。
       for (final w in result.warnings) {
-        widget.onWarn(w);
+        if (w.contains('失败')) {
+          widget.onWarn(w);
+        } else {
+          widget.onLog('⚠ $w');
+        }
       }
     } catch (e) {
       if (!mounted) return;
@@ -366,8 +382,14 @@ class _PatchouliTabState extends State<PatchouliTab> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Patchouli 手册翻译',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: c.text)),
+          Text(
+            'Patchouli 手册翻译',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: c.text,
+            ),
+          ),
           const SizedBox(height: 4),
           Text(
             '扫描 mod jar 内 assets/*/patchouli_books/ 的 en_us JSON，翻译书名、分类、'
@@ -416,7 +438,10 @@ class _PatchouliTabState extends State<PatchouliTab> {
                           ? null
                           : _oneClickScanAndWrite,
                       icon: const Icon(Icons.bolt, size: 14),
-                      label: const Text('一键扫描并写回', style: TextStyle(fontSize: 11)),
+                      label: const Text(
+                        '一键扫描并写回',
+                        style: TextStyle(fontSize: 11),
+                      ),
                     ),
                     if (_busy && _task != null)
                       TextButton.icon(
@@ -439,7 +464,9 @@ class _PatchouliTabState extends State<PatchouliTab> {
                       ),
                     ),
                     OutlinedButton.icon(
-                      onPressed: _jarPath.isEmpty || _busy ? null : _restoreBackup,
+                      onPressed: _jarPath.isEmpty || _busy
+                          ? null
+                          : _restoreBackup,
                       icon: const Icon(Icons.restore, size: 14),
                       label: const Text('一键还原', style: TextStyle(fontSize: 11)),
                     ),
@@ -468,7 +495,8 @@ class _PatchouliTabState extends State<PatchouliTab> {
           const SizedBox(height: 12),
           if (_files.isNotEmpty) ...[
             McPanel(
-              title: '手册文本（${_bookIds.length} 本 / ${_files.length} 文件 / $allCount 条）',
+              title:
+                  '手册文本（${_bookIds.length} 本 / ${_files.length} 文件 / $allCount 条）',
               icon: Icons.menu_book_outlined,
               note: '勾选后翻译，支持预览编辑',
               child: Column(
@@ -483,14 +511,20 @@ class _PatchouliTabState extends State<PatchouliTab> {
                       ),
                       const Text('全选', style: TextStyle(fontSize: 11.5)),
                       const Spacer(),
-                      Text('已选 ${_selected.length} 条',
-                          style: TextStyle(fontSize: 11, color: c.text2)),
+                      Text(
+                        '已选 ${_selected.length} 条',
+                        style: TextStyle(fontSize: 11, color: c.text2),
+                      ),
                       const SizedBox(width: 8),
                       OutlinedButton.icon(
-                        onPressed: _selected.isEmpty || _busy ? null : () => _apply(),
+                        onPressed: _selected.isEmpty || _busy
+                            ? null
+                            : () => _apply(),
                         icon: const Icon(Icons.visibility_outlined, size: 14),
-                        label: const Text('预览并写回',
-                            style: TextStyle(fontSize: 11)),
+                        label: const Text(
+                          '预览并写回',
+                          style: TextStyle(fontSize: 11),
+                        ),
                       ),
                       const SizedBox(width: 6),
                       FilledButton.icon(
@@ -502,8 +536,10 @@ class _PatchouliTabState extends State<PatchouliTab> {
                           icon: Icons.translate_outlined,
                           color: c.onGrass,
                         ),
-                        label: const Text('直接翻译写回',
-                            style: TextStyle(fontSize: 11)),
+                        label: const Text(
+                          '直接翻译写回',
+                          style: TextStyle(fontSize: 11),
+                        ),
                       ),
                     ],
                   ),
@@ -512,11 +548,13 @@ class _PatchouliTabState extends State<PatchouliTab> {
                     Padding(
                       padding: const EdgeInsets.only(top: 6),
                       child: Text(
-                        _files[fi].relative + (_files[fi].hasZhEntry ? ' · 已有 zh_cn' : ''),
+                        _files[fi].relative +
+                            (_files[fi].hasZhEntry ? ' · 已有 zh_cn' : ''),
                         style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: _files[fi].hasZhEntry ? c.gold : c.grassDeep),
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: _files[fi].hasZhEntry ? c.gold : c.grassDeep,
+                        ),
                       ),
                     ),
                     for (var si = 0; si < _files[fi].spans.length; si++)
@@ -540,18 +578,20 @@ class _PatchouliTabState extends State<PatchouliTab> {
         onChanged: _busy
             ? null
             : (_) => setState(() {
-                  if (_selected.contains(key)) {
-                    _selected.remove(key);
-                  } else {
-                    _selected.add(key);
-                  }
-                }),
+                if (_selected.contains(key)) {
+                  _selected.remove(key);
+                } else {
+                  _selected.add(key);
+                }
+              }),
         activeColor: c.grass,
       ),
-      title: Text(span.source,
-          style: TextStyle(fontSize: 11.5, color: c.text),
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis),
+      title: Text(
+        span.source,
+        style: TextStyle(fontSize: 11.5, color: c.text),
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
       subtitle: Text(
         '${span.field} · ${span.location}'
         '${span.translation.isNotEmpty ? ' · 已写回：${span.translation}' : ''}',
