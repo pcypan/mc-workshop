@@ -1,9 +1,9 @@
 {
-  "version": "1.10.30",
+  "version": "1.10.31",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.30：修复汉化与安装重复下载——Forge/NeoForge 客户端 jar 在父版本目录时不再误判缺依赖；一键汉化补下依赖前先复用本机同版本实例或已有 assets/libraries（免下 400-600MB 原版资源）；加载器版本带 MC 前缀（1.20.1-47.4.0 vs 47.4.0）不再判不一致；整棵复制继承型版本时同时带上父版本目录。",
-  "sha256": "2e8192df486c590e0eb9361e586c5b74b137d64efee5502dfce051e23c9b6642",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.30/MCWorkshop_Setup_v1.10.30.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.30/MCWorkshop_Setup_v1.10.30.exe"
+  "notes": "v1.10.31：翻译提速与两处修复——翻译并发默认 8（上限 24，仅迁移旧默认值，手动设置不再被改动）、大批次超时自动拆半重试、逐 jar/Mod 串行改合并一次调用（大幅提速）、超时不再把英文原文当译文写回；自包含整合包安装 Mod / 扫描模组 / 加载器线索统一落到包根 mods（不再装到读不到的目录）；手绘画布滚轮可缩小到 0.25×，重置缩放按钮移至画布右上角。",
+  "sha256": "7084422ae739b883a2477e3b2ce20a51f9035ea08c903c76a7f768b6c4785c2d",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.31/MCWorkshop_Setup_v1.10.31.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.31/MCWorkshop_Setup_v1.10.31.exe"
 }
