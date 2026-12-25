@@ -1,9 +1,9 @@
 {
-  "version": "1.10.31",
+  "version": "1.10.32",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.31：翻译提速与两处修复——翻译并发默认 8（上限 24，仅迁移旧默认值，手动设置不再被改动）、大批次超时自动拆半重试、逐 jar/Mod 串行改合并一次调用（大幅提速）、超时不再把英文原文当译文写回；自包含整合包安装 Mod / 扫描模组 / 加载器线索统一落到包根 mods（不再装到读不到的目录）；手绘画布滚轮可缩小到 0.25×，重置缩放按钮移至画布右上角。",
-  "sha256": "7084422ae739b883a2477e3b2ce20a51f9035ea08c903c76a7f768b6c4785c2d",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.31/MCWorkshop_Setup_v1.10.31.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.31/MCWorkshop_Setup_v1.10.31.exe"
+  "notes": "v1.10.32：更新源测速与汉化体验三处修复——更新源竞速改为实测吞吐量排序（首字节快但持续慢的源不再排前面，更新下载不再慢到二十多分钟）；安装汉化包且同名原版实例已存在时确认框提示覆盖关系；一键汉化/工坊汉化/任务书/Patchouli 写回成功后的 warnings 改写日志不再弹 Toast 刷屏；手绘画布滚轮独占事件：页面不再跟着滚走，画布位置保持不动（滚轮缩放 0.25–6×）。",
+  "sha256": "8f93600ca897382570bed2b6c64cb6823d5ded472b0fd94c9ab01688e0ceefaf",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.32/MCWorkshop_Setup_v1.10.32.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.32/MCWorkshop_Setup_v1.10.32.exe"
 }
