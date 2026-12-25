@@ -847,13 +847,21 @@ class SkinTabState extends State<SkinTab> {
                     icon: Icon(
                       Icons.view_in_ar_outlined,
                       size: 16,
-                      color: c.muted,
+                      color: c.grass,
                     ),
                     tooltip: '3D 预览',
                     padding: EdgeInsets.zero,
                     constraints: const BoxConstraints.tightFor(
                       width: 32,
                       height: 32,
+                    ),
+                    style: IconButton.styleFrom(
+                      // 3D 入口给主题色底突出：一行灰图标里一眼能认出它。
+                      backgroundColor: c.grass.withValues(alpha: 0.14),
+                      side: BorderSide(color: c.grass.withValues(alpha: 0.45)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
                     ),
                     onPressed: () => _openLocal3d(current),
                   ),
@@ -1316,16 +1324,25 @@ class SkinTabState extends State<SkinTab> {
     McColors c,
     IconData icon,
     String tip,
-    VoidCallback onTap,
-  ) => Tooltip(
+    VoidCallback onTap, {
+    bool highlight = false,
+  }) => Tooltip(
     message: tip,
     child: InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(6),
-      child: SizedBox(
+      child: Container(
         width: 24,
         height: 24,
-        child: Icon(icon, size: 14, color: c.muted),
+        decoration: highlight
+            ? BoxDecoration(
+                // 3D 入口用主题色底突出：一排灰图标里一眼能认出它。
+                color: c.grass.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: c.grass.withValues(alpha: 0.45)),
+              )
+            : null,
+        child: Icon(icon, size: 14, color: highlight ? c.grass : c.muted),
       ),
     ),
   );
@@ -1405,6 +1422,7 @@ class SkinTabState extends State<SkinTab> {
                           Icons.view_in_ar_outlined,
                           '3D 预览',
                           () => _openBuiltin3d(skin),
+                          highlight: true,
                         ),
                       ]),
                     )
@@ -1536,6 +1554,7 @@ class SkinTabState extends State<SkinTab> {
                             Icons.view_in_ar_outlined,
                             '3D 预览',
                             () => _openLocal3d(e),
+                            highlight: true,
                           ),
                         ]),
                       )

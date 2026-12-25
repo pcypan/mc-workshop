@@ -7,6 +7,7 @@ library;
 
 import 'dart:typed_data';
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/ui/manual_skin_painter_page.dart';
@@ -246,6 +247,33 @@ void main() {
       // 原模式下显示的是原图缓冲（全透明），无论如何追加事件不应出现异常或脏像素
       final px = _pixelBuf(tester)!;
       expect(_paintedCount(px), 0);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('3D 视图上滚轮只缩放：外层页面不跟着滚', (tester) async {
+      await openPanel(tester, allow: true);
+      // 面板外层是可滚动页面：找到第一个 Scrollable 并记下初始位置。
+      final scrollable = find.byType(Scrollable).first;
+      await tester.ensureVisible(find.byKey(const Key('manual_3d_panel')));
+      await tester.pumpAndSettle();
+      final dynamic before = tester.state<ScrollableState>(scrollable).position.pixels;
+
+      // 在 3D 视图区域连滚 10 次（TestPointer 固定 id，写法同 wheel_scroll_test）。
+      final view3d = find.byType(SkinPaint3dView);
+      expect(view3d, findsOneWidget);
+      final pointer = TestPointer(7, PointerDeviceKind.mouse);
+      for (var i = 0; i < 10; i++) {
+        await tester.ensureVisible(find.byKey(const Key('manual_3d_panel')));
+        await tester.pumpAndSettle();
+        final center = tester.getCenter(view3d);
+        await tester.sendEventToBinding(pointer.hover(center));
+        await tester.sendEventToBinding(pointer.scroll(const Offset(0, 120)));
+        await tester.pumpAndSettle();
+      }
+
+      final dynamic after = tester.state<ScrollableState>(scrollable).position.pixels;
+      expect(after, before,
+          reason: '滚轮应被 3D 视图独占（resolver 空注册抢在 Scrollable 前），页面不滚动');
       expect(tester.takeException(), isNull);
     });
   });

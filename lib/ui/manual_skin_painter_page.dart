@@ -2289,11 +2289,11 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    _chipToggle(
+                    // 3D 绘画入口：实底强调色药丸（同「贴入〔部件〕」按钮效果），
+                    // 一排灰 chip 里一眼能认出；开启后图标换成画笔。
+                    FilledButton.icon(
                       key: const Key('manual_3d_toggle'),
-                      label: '3D 落点与涂画',
-                      on: _show3dPanel,
-                      onTap: () {
+                      onPressed: () {
                         final next = !_show3dPanel;
                         setState(() {
                           _show3dPanel = next;
@@ -2306,6 +2306,20 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                           _view3dKey.currentState?.setPaintMode(false);
                         }
                       },
+                      icon: Icon(
+                        _show3dPanel
+                            ? Icons.brush
+                            : Icons.view_in_ar_outlined,
+                        size: 15,
+                      ),
+                      label: Text('3D 落点与涂画',
+                          style: const TextStyle(fontSize: 11.5)),
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        minimumSize: const Size(0, 26),
+                        padding:
+                            const EdgeInsets.symmetric(horizontal: 10),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     _chipToggle(
@@ -2861,10 +2875,18 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
             children: [
               FilterChip(
                 key: const Key('manual_3d_paint'),
-                avatar: Icon(Icons.brush, size: 14,
-                    color: _paint3d ? c.diamond : c.muted),
-                label: const Text('3D 涂画', style: TextStyle(fontSize: 12)),
+                avatar: Icon(Icons.brush, size: 14, color: c.grass),
+                label: Text(
+                  '3D 涂画',
+                  style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: c.grass),
+                ),
+                backgroundColor: c.grass.withValues(alpha: 0.12),
+                side: BorderSide(color: c.grass.withValues(alpha: 0.45)),
                 selected: _paint3d,
+                selectedColor: c.diamond.withValues(alpha: 0.18),
                 visualDensity: VisualDensity.compact,
                 onSelected: (v) => _set3dPaint(v),
               ),
@@ -2892,7 +2914,20 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   // 拖动经过时把 WebView 的指针通道关掉：它在收 pointermove，
                   // 不然一边拖部件模型一边跟着转，落点根本瞄不准。
                   ignoring: candidates.isNotEmpty,
-                  child: SkinPaint3dView(
+                  child: Listener(
+                    // 独占滚轮（与 2D 画布同一套路）：webview 插件把滚轮直接
+                    // 转发给页面（不经 resolver），外层 Scrollable 又会经
+                    // resolver 抢同一事件 → 鼠标停在 3D 上滚动时模型缩了、
+                    // 整页也跟着滚走。这里空注册抢在 Scrollable 之前
+                    // （resolver 只有第一个注册者生效），页面不再动；
+                    // WebView 的缩放走插件的直接转发，不受影响。
+                    onPointerSignal: (e) {
+                      if (e is PointerScrollEvent) {
+                        GestureBinding.instance.pointerSignalResolver
+                            .register(e, (_) {});
+                      }
+                    },
+                    child: SkinPaint3dView(
                     key: _view3dKey,
                     skinPng: _previewPng,
                     capePng: _capePreviewPng,
@@ -2910,6 +2945,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                         });
                       }
                     },
+                  ),
                   ),
                 ),
               );

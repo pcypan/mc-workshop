@@ -175,6 +175,9 @@ void main() {
     expect(find.byKey(const Key('manual_part_cat_headFace')), findsNothing);
 
     // 切到整面：出现整面类别，贴片类别消失。
+    // （3D 入口改实底 FilledButton 后部件区略下移，tap 前先拉回视口。）
+    await tester.ensureVisible(find.byKey(const Key('manual_part_mode_panel')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('manual_part_mode_panel')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('manual_part_cat_headFace')), findsOneWidget);
@@ -182,6 +185,8 @@ void main() {
     expect(find.byKey(const Key('manual_part_cat_eye')), findsNothing);
 
     // 切到联动壳：出现四套壳名，按钮初始禁用。
+    await tester.ensureVisible(find.byKey(const Key('manual_part_mode_shell')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('manual_part_mode_shell')));
     await tester.pumpAndSettle();
     for (final name in ['hat', 'jacket', 'outerSleeve', 'pants']) {

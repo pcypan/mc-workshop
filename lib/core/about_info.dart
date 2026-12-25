@@ -81,6 +81,15 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.33',
+    date: '2026-12-26',
+    notes:
+        '3D 绘画体验升级：「3D 落点与涂画」入口改为实底强调色按钮，'
+        '皮肤页内置/本地卡的 3D 预览按钮同款主题色突出，一眼能找到；'
+        '3D 绘画页滚轮独占事件：鼠标在 3D 视图上滚动只缩放模型，页面'
+        '不再跟着滚走，画布位置保持不动。',
+  ),
+  ChangeEntry(
     version: '1.10.32',
     date: '2026-12-26',
     notes:
