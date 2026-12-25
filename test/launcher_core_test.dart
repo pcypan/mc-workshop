@@ -326,10 +326,23 @@ void main() {
 
     test('MC 26.x 的 log4j2 直出日志也能推进到运行阶段', () {
       // 26.3 实测日志：不再输出 Setting user: / Backend library: 这些老关键词。
-      expect(isGameStartMilestone('2026-12-03T01:20:31.310166300Z main INFO Starting game'), isTrue);
-      expect(isGameStartMilestone('[12:00:00] [main/INFO]: Setting user: Steve'), isTrue);
+      expect(
+        isGameStartMilestone(
+          '2026-12-03T01:20:31.310166300Z main INFO Starting game',
+        ),
+        isTrue,
+      );
+      expect(
+        isGameStartMilestone('[12:00:00] [main/INFO]: Setting user: Steve'),
+        isTrue,
+      );
       expect(isGameStartMilestone('Loading Minecraft'), isTrue);
-      expect(isGameStartMilestone('2026-12-03T01:20:40Z Download-2 ERROR Failed to fetch'), isFalse);
+      expect(
+        isGameStartMilestone(
+          '2026-12-03T01:20:40Z Download-2 ERROR Failed to fetch',
+        ),
+        isFalse,
+      );
       expect(isGameStartMilestone(''), isFalse);
     });
 
@@ -372,38 +385,42 @@ void main() {
   });
 
   group('实例扫描', () {
-    test('新式 Forge（中文包名 + fmlloader/bootstraplauncher，无 forge 坐标）识别为 Forge', () {
-      final tmp = Directory.systemTemp.createTempSync('mc_forge_inst');
-      addTearDown(() {
-        try {
-          tmp.deleteSync(recursive: true);
-        } catch (_) {}
-      });
-      final mc = tmp.path;
-      final sep = Platform.pathSeparator;
-      const id = '等价无尽机械 - PeojectE Avaritia Create';
-      final d = Directory('$mc${sep}versions$sep$id')..createSync(recursive: true);
-      // 真实特征：id 无 forge 字样、无 net.minecraftforge:forge: 坐标，
-      // 靠 mainClass + fmlloader/bootstraplauncher 坐标识别。
-      File('${d.path}$sep$id.json').writeAsStringSync(
-        jsonEncode({
-          'id': id,
-          'clientVersion': '1.18.2',
-          'mainClass': 'cpw.mods.bootstraplauncher.BootstrapLauncher',
-          'libraries': [
-            {'name': 'net.minecraftforge:fmlloader:1.18.2-40.3.12'},
-            {'name': 'cpw.mods:bootstraplauncher:1.0.0'},
-            {'name': 'net.minecraftforge:JarJarSelector:0.3.19'},
-          ],
-        }),
-      );
-      File('${d.path}$sep$id.jar').writeAsBytesSync([0]);
+    test(
+      '新式 Forge（中文包名 + fmlloader/bootstraplauncher，无 forge 坐标）识别为 Forge',
+      () {
+        final tmp = Directory.systemTemp.createTempSync('mc_forge_inst');
+        addTearDown(() {
+          try {
+            tmp.deleteSync(recursive: true);
+          } catch (_) {}
+        });
+        final mc = tmp.path;
+        final sep = Platform.pathSeparator;
+        const id = '等价无尽机械 - PeojectE Avaritia Create';
+        final d = Directory('$mc${sep}versions$sep$id')
+          ..createSync(recursive: true);
+        // 真实特征：id 无 forge 字样、无 net.minecraftforge:forge: 坐标，
+        // 靠 mainClass + fmlloader/bootstraplauncher 坐标识别。
+        File('${d.path}$sep$id.json').writeAsStringSync(
+          jsonEncode({
+            'id': id,
+            'clientVersion': '1.18.2',
+            'mainClass': 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+            'libraries': [
+              {'name': 'net.minecraftforge:fmlloader:1.18.2-40.3.12'},
+              {'name': 'cpw.mods:bootstraplauncher:1.0.0'},
+              {'name': 'net.minecraftforge:JarJarSelector:0.3.19'},
+            ],
+          }),
+        );
+        File('${d.path}$sep$id.jar').writeAsBytesSync([0]);
 
-      final inst = scanInstances(mc).single;
-      expect(inst.loader, 'Forge');
-      expect(inst.loaderVersion, '1.18.2-40.3.12');
-      expect(inst.mcVersion, '1.18.2');
-    });
+        final inst = scanInstances(mc).single;
+        expect(inst.loader, 'Forge');
+        expect(inst.loaderVersion, '1.18.2-40.3.12');
+        expect(inst.mcVersion, '1.18.2');
+      },
+    );
 
     test('扩展加载器识别：Cleanroom / LiteLoader / Legacy Fabric / Ornithe / Babric / Rift / OptiFine', () {
       final tmp = Directory.systemTemp.createTempSync('mc_loaders_ext');
@@ -415,7 +432,8 @@ void main() {
       final mc = tmp.path;
       final sep = Platform.pathSeparator;
       void put(String id, Map<String, dynamic> json) {
-        final d = Directory('$mc${sep}versions$sep$id')..createSync(recursive: true);
+        final d = Directory('$mc${sep}versions$sep$id')
+          ..createSync(recursive: true);
         File('${d.path}$sep$id.json')
             .writeAsStringSync(jsonEncode({'id': id, ...json}));
         File('${d.path}$sep$id.jar').writeAsBytesSync([0]);
@@ -501,8 +519,8 @@ void main() {
 
       // 父版本：原版 26.1.1，带 clientVersion / jar / assets。
       final parentId = '26.1.1';
-      final parentDir =
-          Directory('$mc${sep}versions$sep$parentId')..createSync(recursive: true);
+      final parentDir = Directory('$mc${sep}versions$sep$parentId')
+        ..createSync(recursive: true);
       File('${parentDir.path}$sep$parentId.json').writeAsStringSync(
         jsonEncode({
           'id': parentId,
@@ -516,15 +534,15 @@ void main() {
       File('${parentDir.path}$sep$parentId.jar').writeAsBytesSync([0]);
       // libraries 目录存在即可（体检只做粗判，不会逐 jar 检查）。
       Directory('$mc${sep}libraries').createSync(recursive: true);
-      final assetsDir =
-          Directory('$mc${sep}assets${sep}indexes')..createSync(recursive: true);
+      final assetsDir = Directory('$mc${sep}assets${sep}indexes')
+        ..createSync(recursive: true);
       File('${assetsDir.path}${sep}30.json').writeAsStringSync('{}');
 
       // Fabric 子版本：真实结构 —— inheritsFrom 指向父版本，
       // clientVersion / jar / assets 全部缺失，id 里 loader 版本在前、MC 版本在后。
       final childId = 'fabric-loader-0.20.1-26.1.1';
-      final childDir =
-          Directory('$mc${sep}versions$sep$childId')..createSync(recursive: true);
+      final childDir = Directory('$mc${sep}versions$sep$childId')
+        ..createSync(recursive: true);
       File('${childDir.path}$sep$childId.json').writeAsStringSync(
         jsonEncode({
           'id': childId,
@@ -606,8 +624,7 @@ void main() {
 
       // 实例盘点放进 isolate 后结果可发送、与同步调用一致。
       final isoList = await scanInstancesInIsolate(mc);
-      expect(isoList.map((e) => e.id).toSet(),
-          list.map((e) => e.id).toSet());
+      expect(isoList.map((e) => e.id).toSet(), list.map((e) => e.id).toSet());
       expect(isoList.firstWhere((e) => e.loader == 'NeoForge').modsEnabled, 1);
       expect(modsDirFor(mc, van), '$mc${sep}mods');
     });
@@ -784,26 +801,25 @@ void main() {
       required String loader,
       required String type,
       bool isolatedMods = false,
-    }) =>
-        InstanceInfo(
-          id: 'demo',
-          dir: 'D:/mc/.minecraft/versions/demo',
-          jsonPath: 'D:/mc/.minecraft/versions/demo/demo.json',
-          mcVersion: '1.20.1',
-          loader: loader,
-          loaderVersion: '',
-          type: type,
-          javaMajor: 0,
-          hasClientJar: true,
-          hasAssetIndex: true,
-          missingLibraries: 0,
-          totalLibraries: 0,
-          modsEnabled: 0,
-          modsDisabled: 0,
-          sizeBytes: 0,
-          lastModified: null,
-          isolatedMods: isolatedMods,
-        );
+    }) => InstanceInfo(
+      id: 'demo',
+      dir: 'D:/mc/.minecraft/versions/demo',
+      jsonPath: 'D:/mc/.minecraft/versions/demo/demo.json',
+      mcVersion: '1.20.1',
+      loader: loader,
+      loaderVersion: '',
+      type: type,
+      javaMajor: 0,
+      hasClientJar: true,
+      hasAssetIndex: true,
+      missingLibraries: 0,
+      totalLibraries: 0,
+      modsEnabled: 0,
+      modsDisabled: 0,
+      sizeBytes: 0,
+      lastModified: null,
+      isolatedMods: isolatedMods,
+    );
 
     test('默认档同 PCL：可安装 Mod 的版本隔离，原版不隔离', () {
       final modded = makeInst(loader: 'Forge', type: 'release');
@@ -838,6 +854,45 @@ void main() {
       );
     });
 
+    test('自包含整合包安装与扫描统一落到包根 mods，不落到 .minecraft/versions/<内部id>', () {
+      const packRoot =
+          'D:/mc/.minecraft/versions/亡者之路 DeceasedCraft 5.11.22 联机包';
+      const innerId = '1.20.1-forge-47.4.10';
+      final inst = InstanceInfo(
+        id: innerId,
+        dir: '$packRoot/versions/$innerId',
+        jsonPath: '$packRoot/versions/$innerId/$innerId.json',
+        root: packRoot,
+        mcVersion: '1.20.1',
+        loader: 'Forge',
+        loaderVersion: '47.4.10',
+        type: 'release',
+        javaMajor: 17,
+        hasClientJar: true,
+        hasAssetIndex: true,
+        missingLibraries: 0,
+        totalLibraries: 0,
+        modsEnabled: 418,
+        modsDisabled: 0,
+        sizeBytes: 0,
+        lastModified: null,
+        isolatedMods: false,
+      );
+      final sep = Platform.pathSeparator;
+      // 安装与列表扫描都走 instanceModsDir → 包根 mods。
+      expect(instanceModsDir(inst), '$packRoot${sep}mods');
+      // 旧口径误把全局 .minecraft 当首参会得到另一个目录，这正是外部 Mod
+      // “装完不生效”的原因。
+      expect(
+        modsDirFor('D:/mc/.minecraft', inst),
+        'D:/mc/.minecraft${sep}versions$sep$innerId${sep}mods',
+      );
+      expect(
+        instanceModsDir(inst),
+        isNot(modsDirFor('D:/mc/.minecraft', inst)),
+      );
+    });
+
     test('五档模式分别命中可装 Mod / 非正式版', () {
       final modded = makeInst(loader: 'Forge', type: 'release');
       final vanilla = makeInst(loader: 'vanilla', type: 'release');
@@ -864,7 +919,9 @@ void main() {
           tmp.deleteSync(recursive: true);
         } catch (_) {}
       });
-      final s = LauncherStore('${tmp.path}${Platform.pathSeparator}launcher.json');
+      final s = LauncherStore(
+        '${tmp.path}${Platform.pathSeparator}launcher.json',
+      );
       s.versionIsolation = kIsolationModded;
       s.overrideFor('demo').versionIsolation = kIsolationAll;
       s.save();
@@ -887,10 +944,7 @@ void main() {
       final dir = Directory('${tmp.path}${sep}versions$sep$id')
         ..createSync(recursive: true);
       File('${dir.path}$sep$id.json').writeAsStringSync(
-        jsonEncode({
-          'id': id,
-          'mainClass': 'net.minecraft.client.main.Main',
-        }),
+        jsonEncode({'id': id, 'mainClass': 'net.minecraft.client.main.Main'}),
       );
       final plan = buildLaunchPlan(
         LaunchSettings(
@@ -909,14 +963,19 @@ void main() {
     test('三态策略：关闭永不检查 / 总是每次检查 / 每天一次', () {
       final now = DateTime(2026, 11, 27, 22);
       expect(shouldCheckAssetIndex(kAssetIndexNever, null, now), isFalse);
-      expect(shouldCheckAssetIndex(kAssetIndexAlways, assetIndexDayKey(now), now),
-          isTrue);
+      expect(
+        shouldCheckAssetIndex(kAssetIndexAlways, assetIndexDayKey(now), now),
+        isTrue,
+      );
       expect(shouldCheckAssetIndex(kAssetIndexDaily, null, now), isTrue);
       expect(
-          shouldCheckAssetIndex(kAssetIndexDaily, assetIndexDayKey(now), now),
-          isFalse);
+        shouldCheckAssetIndex(kAssetIndexDaily, assetIndexDayKey(now), now),
+        isFalse,
+      );
       expect(
-          shouldCheckAssetIndex(kAssetIndexDaily, '2026-11-26', now), isTrue);
+        shouldCheckAssetIndex(kAssetIndexDaily, '2026-11-26', now),
+        isTrue,
+      );
     });
 
     test('策略与检查日期随 launcher.json 往返保存', () {
@@ -946,12 +1005,15 @@ void main() {
       });
       final sep = Platform.pathSeparator;
       final id = 'plain';
-      final vdir = Directory('${tmp.path}${sep}versions$sep$id')..createSync(recursive: true);
-      File('${vdir.path}$sep$id.json').writeAsStringSync(jsonEncode({
-        'id': id,
-        'mainClass': 'net.minecraft.client.main.Main',
-        'assets': '1.20',
-      }));
+      final vdir = Directory('${tmp.path}${sep}versions$sep$id')
+        ..createSync(recursive: true);
+      File('${vdir.path}$sep$id.json').writeAsStringSync(
+        jsonEncode({
+          'id': id,
+          'mainClass': 'net.minecraft.client.main.Main',
+          'assets': '1.20',
+        }),
+      );
 
       final r = await refreshAssetIndexInBackground(tmp.path, id);
       expect(r.updated, isFalse);

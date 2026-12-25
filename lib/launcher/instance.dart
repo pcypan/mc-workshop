@@ -89,11 +89,8 @@ bool isStandardMinecraftRoot(String path, {String? installDir}) {
   return install.isNotEmpty && norm == install;
 }
 
-String _normPath(String p) => p
-    .trim()
-    .replaceAll('\\', '/')
-    .replaceAll(RegExp(r'/+$'), '')
-    .toLowerCase();
+String _normPath(String p) =>
+    p.trim().replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '').toLowerCase();
 
 /// 实例在当前模式下**实际生效**的隔离（含自包含包根例外）。
 ///
@@ -136,15 +133,14 @@ String gameDirectoryFor(String minecraftDir, InstanceInfo inst, int mode) =>
 Future<List<InstanceInfo>> scanInstancesInIsolate(
   String minecraftDir, {
   int isolation = kIsolationAuto,
-}) => Isolate.run(
-  () => scanInstances(minecraftDir, isolation: isolation),
-);
+}) => Isolate.run(() => scanInstances(minecraftDir, isolation: isolation));
 
 /// 一个已安装的游戏实例（`versions/<id>`）。
 class InstanceInfo {
   final String id;
   final String dir; // `versions/<id>` 绝对路径
   final String jsonPath;
+
   /// 该实例所属的游戏根（`libraries` / `assets` / `versions` 的父目录）。
   ///
   /// 标准实例就是 `.minecraft`；自包含整合包的实例是包根
@@ -224,7 +220,11 @@ class MinecraftDirProbe {
   final String path;
   final int instanceCount;
   final bool looksLikeMinecraft;
-  const MinecraftDirProbe(this.path, this.instanceCount, this.looksLikeMinecraft);
+  const MinecraftDirProbe(
+    this.path,
+    this.instanceCount,
+    this.looksLikeMinecraft,
+  );
 }
 
 /// 从一堆候选里挑出所有「像 .minecraft」的目录（含 versions 子目录即算）。
@@ -259,9 +259,10 @@ List<MinecraftDirProbe> discoverMinecraftDirs({String preferred = ''}) {
     final d = Directory(c);
     if (!d.existsSync()) continue;
     final versions = Directory('$c${Platform.pathSeparator}versions');
-    final isMc = d
-        .listSync()
-        .any((e) => e is File && e.path.toLowerCase().endsWith('launcher_profiles.json'));
+    final isMc = d.listSync().any(
+      (e) =>
+          e is File && e.path.toLowerCase().endsWith('launcher_profiles.json'),
+    );
     var count = 0;
     if (versions.existsSync()) {
       for (final e in versions.listSync()) {
@@ -320,8 +321,7 @@ String gameRootForDir(String dir) {
   final slashNorm = t.replaceAll('\\', '/');
   final isUnc = slashNorm.startsWith('//');
   final isPosixAbs = slashNorm.startsWith('/') && !isUnc;
-  final drive =
-      RegExp(r'^([A-Za-z]:)(?:/|$)').firstMatch(slashNorm)?.group(1);
+  final drive = RegExp(r'^([A-Za-z]:)(?:/|$)').firstMatch(slashNorm)?.group(1);
   final parts = slashNorm
       .replaceAll(RegExp(r'/+$'), '')
       .split('/')
@@ -395,7 +395,9 @@ String defaultWorkDirFor(
   if (root.isNotEmpty) {
     final sel = selectedVersion.trim();
     if (sel.isNotEmpty) {
-      final inst = '$root$sep''versions$sep$sel';
+      final inst =
+          '$root$sep'
+          'versions$sep$sel';
       if (Directory(inst).existsSync()) return inst;
     }
     return root;
@@ -422,9 +424,7 @@ List<InstanceInfo> scanInstances(
     final jsonPath = '${dir.path}$sep$name.json';
     final jf = File(jsonPath);
     try {
-      out.add(
-        _inspectInstance(root, dir.path, name, jf, isolation: isolation),
-      );
+      out.add(_inspectInstance(root, dir.path, name, jf, isolation: isolation));
     } catch (_) {
       // 单个实例 json 损坏不应让整个列表不可用。
       out.add(
@@ -582,7 +582,7 @@ InstanceInfo _inspectInstance(
     loader = 'NeoForge';
     loaderVersion =
         libVersionWhere('net.neoforged:neoforge:', const ['neoforge']) ??
-            _tailVersion(id, 'NeoForge');
+        _tailVersion(id, 'NeoForge');
   } else if (lowerId.contains('cleanroom') ||
       hasLib('com.cleanroommc:') ||
       mainLower.contains('cleanroom')) {
@@ -591,8 +591,8 @@ InstanceInfo _inspectInstance(
     loader = 'Cleanroom';
     loaderVersion =
         _versionOfOrNull(libNames, 'com.cleanroommc:cleanroom:') ??
-            _versionOfOrNull(libNames, 'com.cleanroommc:loader:') ??
-            _tailVersion(id, 'cleanroom');
+        _versionOfOrNull(libNames, 'com.cleanroommc:loader:') ??
+        _tailVersion(id, 'cleanroom');
   } else if (lowerId.contains('forge') ||
       hasLib('net.minecraftforge:forge:') ||
       isBootstrapForge) {
@@ -609,7 +609,7 @@ InstanceInfo _inspectInstance(
     loader = 'LiteLoader';
     loaderVersion =
         _versionOfOrNull(libNames, 'com.mumfrey:liteloader:') ??
-            _tailVersion(id, 'LiteLoader');
+        _tailVersion(id, 'LiteLoader');
   } else if (lowerId.contains('legacyfabric') ||
       lowerId.contains('legacy-fabric') ||
       lowerId.contains('legacy_fabric') ||
@@ -618,16 +618,16 @@ InstanceInfo _inspectInstance(
     loader = 'Legacy Fabric';
     loaderVersion =
         _versionOfOrNull(libNames, 'net.legacyfabric:fabric-loader:') ??
-            _versionOfOrNull(libNames, 'net.fabricmc:fabric-loader:') ??
-            '';
+        _versionOfOrNull(libNames, 'net.fabricmc:fabric-loader:') ??
+        '';
   } else if (lowerId.contains('ornithe') || hasLib('net.ornithemc:')) {
     // Ornithe：老版本（b1.7.3～1.14）的 Fabric 分支。
     loader = 'Ornithe';
     loaderVersion =
         _versionOfOrNull(libNames, 'net.ornithemc:ornithe-loader:') ??
-            _versionOfOrNull(libNames, 'net.ornithemc:calibrated-loader:') ??
-            _versionOfOrNull(libNames, 'net.fabricmc:fabric-loader:') ??
-            '';
+        _versionOfOrNull(libNames, 'net.ornithemc:calibrated-loader:') ??
+        _versionOfOrNull(libNames, 'net.fabricmc:fabric-loader:') ??
+        '';
   } else if (lowerId.contains('babric')) {
     // Babric：Better than Adventure 的 Fabric 分支，库坐标仍是 fabric-loader。
     loader = 'Babric';
@@ -642,8 +642,8 @@ InstanceInfo _inspectInstance(
     loader = 'OptiFine';
     loaderVersion =
         _versionOfOrNull(libNames, 'optifine:OptiFine:') ??
-            _versionOfOrNull(libNames, 'optifine:launcher:') ??
-            _tailVersion(id, 'OptiFine');
+        _versionOfOrNull(libNames, 'optifine:launcher:') ??
+        _tailVersion(id, 'OptiFine');
   } else if (mainLower.contains('riftloader') ||
       lowerId.endsWith('-rift') ||
       lowerId.startsWith('rift-')) {
@@ -779,6 +779,14 @@ String modsDirFor(String minecraftDir, InstanceInfo inst, {int? isolation}) {
   return '$minecraftDir${sep}mods';
 }
 
+/// 当前实例实际生效的 mods 目录。
+///
+/// 安装外部 Mod、扫描模组列表、收集加载器线索必须统一走这里，首参固定为
+/// [InstanceInfo.gameRoot]；自包含整合包的包根不是 `.minecraft`，若传
+/// 全局 `.minecraft` 会误落到 `.minecraft/versions/<内部版本号>/mods`。
+String instanceModsDir(InstanceInfo inst, {int? isolation}) =>
+    modsDirFor(inst.gameRoot, inst, isolation: isolation);
+
 /// 游戏中心「实例资源」下载目标：一律落到该实例真正对应的文件夹。
 ///
 /// 两套落点逻辑的分界线就在调用方：
@@ -840,7 +848,11 @@ String resourceDirForId(String minecraftDir, String instanceId, String subdir) {
 ///
 /// 典型误区：自包含整合包的 `versions/<id>/` 必然存在（放 jar/json），但 Mod 实际
 /// 装在包根的 `mods/`。若误用 [resourceDirForId]，打包会指向空的 `versions/<id>/mods`。
-String resourceDirForPacking(String minecraftDir, String instanceId, String subdir) {
+String resourceDirForPacking(
+  String minecraftDir,
+  String instanceId,
+  String subdir,
+) {
   if (minecraftDir.isEmpty) return '';
   final sep = Platform.pathSeparator;
   final global = '$minecraftDir$sep$subdir';

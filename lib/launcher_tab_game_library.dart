@@ -73,9 +73,7 @@ extension _LauncherGameLibrary on LauncherTabState {
       if (_samePath(fixed, currentDir) == false) {
         _store.minecraftDir = fixed;
         _store.save();
-        widget.onLog(
-          '已把游戏目录纠正回 .minecraft 根：$fixed（原为 $currentDir）',
-        );
+        widget.onLog('已把游戏目录纠正回 .minecraft 根：$fixed（原为 $currentDir）');
         widget.onStoreChanged?.call();
       }
     }
@@ -590,8 +588,7 @@ extension _LauncherGameLibrary on LauncherTabState {
       }
       return;
     }
-    final dir = modsDirFor(
-      inst.gameRoot,
+    final dir = instanceModsDir(
       inst,
       isolation: _store.isolationFor(inst.id, root: inst.gameRoot),
     );

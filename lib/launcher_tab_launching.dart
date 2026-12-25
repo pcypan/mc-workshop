@@ -325,8 +325,9 @@ extension _LauncherLaunching on LauncherTabState {
       final effectiveName = useMsaAuth
           ? msaSession.name
           : sanitizeOfflineUsername(_store.username);
-      final effectiveUuid =
-          useMsaAuth ? msaSession.uuid : offlineUuid(effectiveName);
+      final effectiveUuid = useMsaAuth
+          ? msaSession.uuid
+          : offlineUuid(effectiveName);
       try {
         final conflict = findStoredPlayerIdConflict(
           roots: [gameDir, inst.gameRoot],
@@ -685,12 +686,14 @@ extension _LauncherLaunching on LauncherTabState {
   /// 文件名原样保留（包括 .jar.disabled 这类禁用后缀，绝不剥离）。
   Future<void> _installModFiles() async {
     final inst = _instance;
-    if (inst == null || _store.minecraftDir.isEmpty) {
+    if (inst == null || inst.gameRoot.isEmpty) {
       widget.onWarn('请先选择游戏版本');
       return;
     }
-    final dir = modsDirFor(
-      _store.minecraftDir,
+    // 必须与 _loadMods / 启动组装同口径使用 instanceModsDir（首参为实例
+    // gameRoot）：自包含整合包的包根不是 .minecraft，若按 _store.minecraftDir
+    // 计算会装到 .minecraft/versions/<内部版本号>/mods，列表和游戏都读不到。
+    final dir = instanceModsDir(
       inst,
       isolation: _store.isolationFor(inst.id, root: inst.gameRoot),
     );
@@ -728,8 +731,7 @@ extension _LauncherLaunching on LauncherTabState {
 
   /// 扫描当前实例的 mods 目录，收集每个已启用 mod 的加载器线索。
   Future<List<ModLoaderHint>> _loaderHintsFor(InstanceInfo inst) async {
-    final dir = modsDirFor(
-      _store.minecraftDir,
+    final dir = instanceModsDir(
       inst,
       isolation: _store.isolationFor(inst.id, root: inst.gameRoot),
     );
