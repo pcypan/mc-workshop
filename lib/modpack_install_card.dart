@@ -13,6 +13,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/app_config.dart';
+import 'core/modpack.dart' show safeModpackTarget;
 import 'core/modpack_resources.dart' show CfLinkCache;
 import 'core/workshop_apply.dart'
     show applyWorkshopPackAsFolderInIsolate, kOwnPackPrefixes;
@@ -106,9 +107,11 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
   /// 安装前探测到的「已有游戏根存档」。非空时弹三选一，记住用户选择；
   /// 真正的复制等安装完成、包根存在后由用户点提示里的按钮触发（B 版）。
   ExistingGameData? _pendingSaves;
+
   /// 装前探测到存档时用户的选择：'copy'（带上存档）/ 'skip'（跳过，默认）。
   /// 默认跳过：上级 .minecraft 的存档可能属于别的 MC 版本，默认搬入有崩档风险。
   String _savesChoice = 'skip';
+
   /// 上次安装完成的包根，供「复制存档到包内」按钮使用。
   String _lastInstalledPackRoot = '';
   bool _copyingSaves = false;
@@ -237,13 +240,10 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         .where((p) => p.trim().isNotEmpty)
         .toList();
     if (paths.isEmpty) return;
-    final pack = paths.firstWhere(
-      (p) {
-        final lower = p.toLowerCase();
-        return lower.endsWith('.zip') || lower.endsWith('.mrpack');
-      },
-      orElse: () => '',
-    );
+    final pack = paths.firstWhere((p) {
+      final lower = p.toLowerCase();
+      return lower.endsWith('.zip') || lower.endsWith('.mrpack');
+    }, orElse: () => '');
     if (pack.isEmpty) {
       widget.onWarn('只能拖入 .mrpack 或整合包 .zip（支持单文件，不支持直接拖文件夹）');
       return;
@@ -298,9 +298,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
     }
     // 安装前探测：installRoot 的父目录（.minecraft）是否已有存档/配置。
     // 只探测、不打扰；三项都空就静默放行。非空在确认框里给用户说明。
-    final savesInfo = fetchOnly
-        ? null
-        : probeExistingGameData(mc);
+    final savesInfo = fetchOnly ? null : probeExistingGameData(mc);
     if (!fetchOnly && savesInfo != null && savesInfo.isEmpty) {
       // 静默放行：不设 _pendingSaves，不弹额外提示。
       _pendingSaves = null;
@@ -310,6 +308,25 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
       _pendingSaves = savesInfo;
       _savesChoice = 'skip';
     }
+
+    // 只有「汉化包 + 同名原版实例已存在」才提示覆盖关系：只装汉化版或目标
+    // 实例本来就是汉化版时不打扰。
+    var willOverwriteOriginal = false;
+    if (!fetchOnly && path.split(Platform.pathSeparator).last.contains('汉化')) {
+      try {
+        final req = await readPackRequirementInIsolate(path);
+        final target = safeModpackTarget(mc, safePackFolderName(req.name));
+        if (target != null && Directory(target).existsSync()) {
+          final sep = Platform.pathSeparator;
+          final localizedMarker =
+              '$target${sep}resourcepacks${sep}mcworkshop_zh';
+          willOverwriteOriginal = !Directory(localizedMarker).existsSync();
+        }
+      } catch (_) {
+        // 读取失败时宁可不提示，不阻塞安装流程。
+      }
+    }
+    if (!mounted) return;
 
     if (!skipConfirm) {
       final ok = await showDialog<bool>(
@@ -335,6 +352,57 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
                                 '（优先用整合包自带 / 本地同版本，否则下载原版+加载器），'
                                 '装完即可在版本管理中启动。请确认目标目录无误。',
                     ),
+                    // 汉化重打包产物（默认文件名带 `_汉化`）内部 manifest 的 name
+                    // 仍是原整合包名；仅当同名原版实例已经存在、会被原地覆盖时
+                    // 提示一次，避免用户以为「没生成汉化实例」。
+                    if (willOverwriteOriginal) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(9),
+                        decoration: BoxDecoration(
+                          color: widget.c.gold.withValues(alpha: 0.08),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(
+                            color: widget.c.gold.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(
+                                  Icons.info_outline,
+                                  size: 14,
+                                  color: widget.c.gold,
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '将把原版覆盖成汉化版',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: widget.c.gold,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              '检测到已安装同名原版实例：直接安装汉化版会复用原版实例目录，'
+                              '把原版覆盖成汉化版（体验上不影响）。\n\n'
+                              '想保留原版、单独使用汉化版：请先修改包内 manifest.json 里的 '
+                              'name（整合包名称）字段后再安装，否则仍会复用原版实例目录。',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: widget.c.text2,
+                                height: 1.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     // 已有存档：三选一（A 版）。默认跳过——上级存档可能属于
                     // 别的 MC 版本，默认搬入有崩档风险。
                     if (!fetchOnly &&
@@ -355,14 +423,20 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
                           children: [
                             Row(
                               children: [
-                                Icon(Icons.info_outline,
-                                    size: 14, color: widget.c.gold),
+                                Icon(
+                                  Icons.info_outline,
+                                  size: 14,
+                                  color: widget.c.gold,
+                                ),
                                 const SizedBox(width: 6),
-                                Text('检测到已有的游戏数据',
-                                    style: TextStyle(
-                                        fontSize: 12,
-                                        color: widget.c.gold,
-                                        fontWeight: FontWeight.w600)),
+                                Text(
+                                  '检测到已有的游戏数据',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: widget.c.gold,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
                               ],
                             ),
                             const SizedBox(height: 6),
@@ -370,7 +444,9 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
                               '${_pendingSaves!.gameRoot} 下有：${_pendingSaves!.summary}。'
                               '自包含包以包内目录为游戏根，装完启动后默认看不到它们。',
                               style: TextStyle(
-                                  fontSize: 11, color: widget.c.text2),
+                                fontSize: 11,
+                                color: widget.c.text2,
+                              ),
                             ),
                             const SizedBox(height: 2),
                             RadioGroup<String>(
@@ -383,21 +459,27 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
                                     dense: true,
                                     contentPadding: EdgeInsets.zero,
                                     value: 'copy',
-                                    title: Text('装进包内并带上存档',
-                                        style: TextStyle(fontSize: 12)),
+                                    title: Text(
+                                      '装进包内并带上存档',
+                                      style: TextStyle(fontSize: 12),
+                                    ),
                                     subtitle: Text(
                                       '装完自动把存档复制进包根，原件保留；可能不兼容其它 MC 版本',
-                                      style: TextStyle(fontSize: 10.5)),
+                                      style: TextStyle(fontSize: 10.5),
+                                    ),
                                   ),
                                   const RadioListTile<String>(
                                     dense: true,
                                     contentPadding: EdgeInsets.zero,
                                     value: 'skip',
-                                    title: Text('跳过（默认）',
-                                        style: TextStyle(fontSize: 12)),
+                                    title: Text(
+                                      '跳过（默认）',
+                                      style: TextStyle(fontSize: 12),
+                                    ),
                                     subtitle: Text(
                                       '不动存档；装完仍可点「复制存档到包内」手动搬入',
-                                      style: TextStyle(fontSize: 10.5)),
+                                      style: TextStyle(fontSize: 10.5),
+                                    ),
                                   ),
                                 ],
                               ),
@@ -407,7 +489,9 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
                               child: Text(
                                 '注：直接把包解到游戏根（PCL 式）会改动整套包根约定，本版不支持。',
                                 style: TextStyle(
-                                    fontSize: 10, color: widget.c.muted),
+                                  fontSize: 10,
+                                  color: widget.c.muted,
+                                ),
                               ),
                             ),
                           ],
@@ -655,9 +739,7 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         sourceZip: newest.path,
         instanceDir: packRoot,
       );
-      widget.onLog(
-        '安装收口：汉化资源包已解压为文件夹并启用（${r.packId}）',
-      );
+      widget.onLog('安装收口：汉化资源包已解压为文件夹并启用（${r.packId}）');
       for (final w in r.warnings) {
         widget.onWarn(w);
       }
@@ -685,9 +767,10 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
       final report = await copyGameDataToPack(info.gameRoot, packRoot);
       if (!mounted) return;
       final mb = (report.copiedBytes / 1024 / 1024).toStringAsFixed(1);
-      final skip = report.skippedFiles > 0 ? '，跳过 ${report.skippedFiles} 个同名文件' : '';
-      _modpackMsg =
-          '存档复制完成：${report.copiedFiles} 个文件（$mb MB）$skip';
+      final skip = report.skippedFiles > 0
+          ? '，跳过 ${report.skippedFiles} 个同名文件'
+          : '';
+      _modpackMsg = '存档复制完成：${report.copiedFiles} 个文件（$mb MB）$skip';
       // 记下来源：以后重装可据此判断「已搬过」，避免重复复制。
       if (report.copiedFiles > 0 || report.skippedFiles > 0) {
         markSavesImportedFrom(packRoot, info.gameRoot);
@@ -810,8 +893,9 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
         // 内缩 3：外圈画高亮环，里面的卡片保持原圆角与阴影，不会出现双框。
         padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color:
-              _over ? c.grassSoft.withValues(alpha: 0.55) : Colors.transparent,
+          color: _over
+              ? c.grassSoft.withValues(alpha: 0.55)
+              : Colors.transparent,
           border: Border.all(
             color: _over ? c.grass : Colors.transparent,
             width: 1.5,
@@ -863,7 +947,11 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
             const SizedBox(height: 6),
             Row(
               children: [
-                Icon(Icons.file_download_outlined, size: 14, color: c.grassDeep),
+                Icon(
+                  Icons.file_download_outlined,
+                  size: 14,
+                  color: c.grassDeep,
+                ),
                 const SizedBox(width: 6),
                 Text(
                   '松手即选中此整合包',
@@ -926,7 +1014,9 @@ class _ModpackInstallCardState extends State<ModpackInstallCard> {
                       width: 13,
                       height: 13,
                       child: CircularProgressIndicator(
-                          strokeWidth: 1.6, color: c.gold),
+                        strokeWidth: 1.6,
+                        color: c.gold,
+                      ),
                     )
                   : Icon(Icons.content_copy_outlined, size: 15, color: c.gold),
               label: Text(

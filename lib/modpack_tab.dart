@@ -2011,8 +2011,10 @@ class _ModpackTabState extends State<ModpackTab> {
         widget.onWarn('一键汉化失败：${result.error}');
         return;
       }
+      // 未被汉化 / 保留原文 / 签名 jar 跳过写回等提示可能一次出现几十上百条：
+      // 成功后只逐条写进运行日志，不再调用 onWarn 逐条弹 Toast 刷屏。
       for (final w in result.warnings) {
-        widget.onWarn(w);
+        widget.onLog('⚠ $w');
       }
       _setPipelinePhase(
         PackPipelinePhase.localize,
