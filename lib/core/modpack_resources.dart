@@ -642,9 +642,18 @@ List<(String, String, bool, String)> _scanGameRoot(String gameRoot) {
     final declaredMc = inherits ?? '${doc['id'] ?? ''}';
     final versionId = '${doc['id'] ?? ''}';
     final instKind = normalizeLoaderKind('$versionId ${inherits ?? ''}');
-    final hasJar = File(
-      '${e.path}${Platform.pathSeparator}$versionId.jar',
-    ).existsSync() || File('${e.path}${Platform.pathSeparator}$id.jar').existsSync();
+    // Forge/NeoForge/Fabric 的 client.jar 不一定在加载器自己的版本目录里：
+    // 常见布局是继承父版本，jar 放在 `versions/<inheritsFrom>/` 下（或由
+    // json 的 `jar` 字段指定）。只查当前目录会把装好的 Forge 实例误判成
+    // 「没客户端 jar → 依赖缺失」，导致重复补下。
+    final jarField = '${doc['jar'] ?? ''}'.trim();
+    final jarId = jarField.isNotEmpty
+        ? jarField
+        : (inherits != null && inherits.isNotEmpty ? inherits : versionId);
+    final sep = Platform.pathSeparator;
+    final hasJar = File('${e.path}$sep$versionId.jar').existsSync() ||
+        File('${e.path}$sep$id.jar').existsSync() ||
+        File('${versionsDir.path}$sep$jarId$sep$jarId.jar').existsSync();
     out.add((declaredMc, instKind, hasJar, '$inherits $versionId'));
   }
   return out;

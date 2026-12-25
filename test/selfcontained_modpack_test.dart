@@ -515,6 +515,100 @@ void main() {
       // 再跑一次：文件都在，不应重复复制。
       expect(copySharedVanillaRoot(src, dst, '1.20.1'), 0);
     });
+
+    test('findExactInstance 识别带 MC 前缀的 Forge 加载器版本', () {
+      final game = makeRoot(
+        dir: '${tmp.path}${sep}exact-game',
+        versionId: '1.20.1-forge-47.4.6',
+        mcVersion: '1.20.1',
+        loader: 'net.minecraftforge:forge:47.4.6',
+      );
+      const req = PackRequirement(
+        name: 'Pack',
+        mcVersion: '1.20.1',
+        loader: 'forge',
+        loaderVersion: '47.4.6',
+        bundled: false,
+      );
+      expect(findExactInstance([game.path], req), isNotNull);
+      // 加载器小版本不同仍不能当作「完全相同」。
+      const other = PackRequirement(
+        name: 'Pack',
+        mcVersion: '1.20.1',
+        loader: 'forge',
+        loaderVersion: '47.4.0',
+        bundled: false,
+      );
+      expect(findExactInstance([game.path], other), isNull);
+    });
+
+    test('自包含整合包不可启动时，仍能从包根复用 assets/libraries', () {
+      final mcRoot = Directory('${tmp.path}${sep}mc')..createSync();
+      final packRoot =
+          Directory('${mcRoot.path}${sep}versions${sep}SelfPack')
+            ..createSync(recursive: true);
+      final id = '1.20.1-forge-47.4.6';
+      final idDir = Directory('${packRoot.path}${sep}versions$sep$id')
+        ..createSync(recursive: true);
+      // 故意不写 client.jar：实例体检判为不可启动（PCL 完整包常见）。
+      File('${idDir.path}$sep$id.json').writeAsStringSync(jsonEncode({
+        'id': id,
+        'clientVersion': '1.20.1',
+        'mainClass': 'net.minecraft.client.main.Main',
+        'assets': '5',
+        'libraries': [
+          {'name': 'net.minecraftforge:forge:47.4.6'},
+        ],
+      }));
+      File('${packRoot.path}${sep}libraries${sep}org${sep}foo.jar')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([7]);
+      File('${packRoot.path}${sep}assets${sep}indexes${sep}5.json')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('{}');
+
+      expect(findSameMcInstance([mcRoot.path], '1.20.1'), isNull);
+      expect(findSharedVanillaRoot([mcRoot.path], '1.20.1'), packRoot.path);
+      final src = findReusableVanillaSource([mcRoot.path], '1.20.1');
+      expect(src?.root, packRoot.path);
+      expect(src?.label, 'SelfPack');
+    });
+
+    test('整棵复制继承型版本时同时复制父版本目录（原版 client.jar）', () {
+      final srcRoot = Directory('${tmp.path}${sep}inherit-src')
+        ..createSync(recursive: true);
+      final loaderId = '1.20.1-forge-47.4.6';
+      final loaderDir =
+          Directory('${srcRoot.path}${sep}versions$sep$loaderId')
+            ..createSync(recursive: true);
+      File('${loaderDir.path}$sep$loaderId.json').writeAsStringSync(jsonEncode({
+        'id': loaderId,
+        'inheritsFrom': '1.20.1',
+        'mainClass': 'cpw.mods.bootstraplauncher.BootstrapLauncher',
+      }));
+      final parentDir =
+          Directory('${srcRoot.path}${sep}versions${sep}1.20.1')
+            ..createSync(recursive: true);
+      File('${parentDir.path}${sep}1.20.1.json')
+          .writeAsStringSync('{"id":"1.20.1"}');
+      File('${parentDir.path}${sep}1.20.1.jar').writeAsBytesSync([1, 2, 3]);
+      File('${srcRoot.path}${sep}libraries${sep}foo.jar')
+        ..parent.createSync(recursive: true)
+        ..writeAsBytesSync([4]);
+
+      final dstRoot = '${tmp.path}${sep}inherit-dst';
+      final n = copyGameRoot(srcRoot.path, dstRoot, loaderId);
+      expect(n, greaterThanOrEqualTo(3));
+      expect(
+        File('$dstRoot${sep}versions${sep}1.20.1${sep}1.20.1.jar').existsSync(),
+        isTrue,
+      );
+      expect(
+        File('$dstRoot${sep}versions$sep$loaderId$sep$loaderId.json')
+            .existsSync(),
+        isTrue,
+      );
+    });
   });
 
   group('extractBundledGameRoot', () {

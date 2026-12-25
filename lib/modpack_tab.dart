@@ -25,13 +25,23 @@ import 'core/safe_fs.dart';
 import 'core/stats/stats.dart';
 import 'launcher/channel_health.dart' show ChannelHealth;
 import 'launcher/download_manager.dart' show DownloadManager;
+import 'launcher/game_root_discovery.dart' show GameRootDiscovery;
 import 'launcher/download_registry.dart'
     show DownloadItemStatus, DownloadSession;
 import 'launcher/downloader.dart';
 import 'launcher/instance.dart'
     show defaultWorkDirFor, isVersionsDirPath;
 import 'launcher/launcher_store.dart';
-import 'launcher/selfcontained_modpack.dart' show safePackFolderName;
+import 'launcher/selfcontained_modpack.dart'
+    show
+        PackRequirement,
+        copyGameRootInIsolate,
+        copySharedVanillaRootInIsolate,
+        findExactInstance,
+        findReusableVanillaSource,
+        gameRootOfInstance,
+        hasManifestLoader,
+        safePackFolderName;
 import 'launcher/net_engine.dart' show DlSources, FileChecker, NetFile;
 import 'main.dart';
 import 'ui/download_session_cards.dart' show DownloadSessionCards;
@@ -632,6 +642,35 @@ class _ModpackTabState extends State<ModpackTab> {
     return safeModpackTarget(root, safePackFolderName(info.name)) ?? '';
   }
 
+  /// 本机可用于复用原版资源的游戏根，与安装卡片传给
+  /// `installSelfContainedModpack` 的搜索源保持同一口径（安装根、当前游戏根、
+  /// 游戏库、历史打开过的 .minecraft，以及扫盘发现的外部启动器根）。
+  Future<List<String>> _localGameSearchRoots() async {
+    final roots = <String>{
+      widget.cfg.modpackInstallRoot(),
+      _mcDir,
+    };
+    try {
+      final store = LauncherStore.load(widget.cfg.dataDir);
+      roots.add(store.minecraftDir);
+      for (final e in store.gameLibrary) {
+        roots.add(e.root);
+      }
+      roots.addAll(
+        GameRootDiscovery.rootsFromHistory(store.assetIndexCheckedAt.keys),
+      );
+    } catch (_) {
+      // 读启动器配置失败不影响按已有路径继续找。
+    }
+    try {
+      roots.addAll(await GameRootDiscovery.discover(dataDir: widget.cfg.dataDir));
+    } catch (_) {
+      // 扫盘失败不阻塞依赖准备。
+    }
+    roots.removeWhere((r) => r.trim().isEmpty);
+    return roots.toList();
+  }
+
   /// 下载必要依赖类：把整合包声明的 Minecraft 版本 + 加载器装进
   /// **整合包最终安装位置**（见 [_depInstallTarget]）。
   /// 本机已有完全一致的可启动实例时不会重复下载。
@@ -665,12 +704,19 @@ class _ModpackTabState extends State<ModpackTab> {
     final loaderVer = loaderKind == 'vanilla'
         ? ''
         : extractLoaderVersion(info.loader);
+    final req = PackRequirement(
+      name: info.name,
+      mcVersion: info.mcVersion,
+      loader: loaderKind,
+      loaderVersion: loaderVer,
+      bundled: false,
+    );
     // 依赖已齐时给出提示，不重复下载。
+    // 用与安装链路相同的 hasManifestLoader 判定：Forge 版本的 client.jar
+    // 在父版本目录（inheritsFrom），只看版本目录内 jar 会误判成「缺依赖」。
     // PCL/HMCL 完整包自带 .minecraft/versions 时，一键汉化只处理包内文件，
     // 不需要为了「将来能安装」把原版资源文件（约 3600 个）再下一遍。
-    final gameRootReady = gameRootHasMcVersion(depRoot, info.mcVersion) &&
-        (loaderKind == 'vanilla' ||
-            gameRootHasEnvironment(depRoot, info.mcVersion, loaderKind, loaderVer));
+    final gameRootReady = hasManifestLoader(depRoot, req);
     final packRootReady = packRootHasEnvironment(
       _unpackDir ?? '',
       info.mcVersion,
@@ -720,6 +766,55 @@ class _ModpackTabState extends State<ModpackTab> {
     bool cancel() => _cancelRequested || tracker.cancelled;
     try {
       Directory(depRoot).createSync(recursive: true);
+      // ⓪ 先复用本机已有版本，避免明明本地有 1.20.1 却整套重下 600MB。
+      // 与安装链路 installSelfContainedModpack 用同一套查找/复制函数。
+      final searchRoots = await _localGameSearchRoots();
+      final exact = findExactInstance(searchRoots, req);
+      if (exact != null) {
+        final srcRoot = gameRootOfInstance(exact);
+        if (srcRoot != null) {
+          tracker.report(const DownloadTaskProgress(
+              '复用原版资源', 0, 1, '复制本地同版本实例中的文件…'));
+          final copied = await copyGameRootInIsolate(srcRoot, depRoot, exact.id);
+          if (hasManifestLoader(depRoot, req)) {
+            onPhaseProgress?.call(0.5, '必要依赖就绪（已复用本地版本）');
+            tracker.report(const DownloadTaskProgress(
+                '复用原版资源', 1, 1, '已复用本地同版本实例'));
+            tracker.finish();
+            if (!mounted) return;
+            _refreshResources();
+            setState(() {
+              _depProgress = 1;
+              _depStage = '完成：复用本地 ${exact.id}';
+              _status = '必要依赖已复用本地同版本实例：${exact.id}';
+            });
+            widget.onLog(
+                '必要依赖复用本地同版本实例：${exact.id}（复制 $copied 个文件，未联网下载）→ $depRoot');
+            return;
+          }
+        }
+      }
+      final reuseSource = findReusableVanillaSource(searchRoots, info.mcVersion);
+      if (reuseSource != null) {
+        tracker.report(DownloadTaskProgress(
+            '复用原版资源', 0, 1, '复用 ${reuseSource.label} 的库与资源文件…'));
+        final copied = await copySharedVanillaRootInIsolate(
+            reuseSource.root, depRoot, info.mcVersion);
+        if (copied > 0) {
+          widget.onLog(
+              '必要依赖复用本地原版资源：${reuseSource.label}（复制 $copied 个文件，免下 assets/libraries）');
+        }
+        tracker.report(DownloadTaskProgress(
+            '复用原版资源', 1, 1, '已复用 ${reuseSource.label} 的库与资源'));
+        onPhaseProgress?.call(0.1, '复用本地资源 ${reuseSource.label}');
+        if (mounted) {
+          setState(() {
+            _depProgress = 0.1;
+            _depStage = '已复用 ${reuseSource.label} 的库与资源';
+            _status = '正在复用本地原版资源：${reuseSource.label}';
+          });
+        }
+      }
       // ① 原版：从版本清单找到目标版本。
       tracker.report(const DownloadTaskProgress('版本清单', 0, 1, '获取版本清单…'));
       final versions = await fetchVersionManifest(source, cancel: cancel);

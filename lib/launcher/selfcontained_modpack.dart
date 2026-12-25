@@ -641,7 +641,7 @@ InstanceInfo? findExactInstance(
         if (wantLoader != gotLoader) continue;
         if (wantLoader != 'vanilla' &&
             req.loaderVersion.isNotEmpty &&
-            inst.loaderVersion != req.loaderVersion) {
+            !sameLoaderVersion(inst.loaderVersion, req.loaderVersion)) {
           continue;
         }
         return inst;
@@ -685,21 +685,57 @@ InstanceInfo? findSameMcInstance(List<String> roots, String mcVersion) {
 String? findSharedVanillaRoot(List<String> roots, String mcVersion) {
   if (mcVersion.trim().isEmpty) return null;
   final sep = Platform.pathSeparator;
+  bool hasVanillaDirs(String dir) =>
+      dir.trim().isNotEmpty &&
+      (Directory('$dir${sep}assets').existsSync() ||
+          Directory('$dir${sep}libraries').existsSync());
+
   for (final root in roots) {
     if (root.trim().isEmpty) continue;
     try {
       if (!Directory(root).existsSync()) continue;
-      if (!Directory('$root${sep}assets').existsSync() &&
-          !Directory('$root${sep}libraries').existsSync()) {
-        continue;
-      }
       for (final inst in scanInstances(root)) {
-        if (inst.mcVersion == mcVersion) return root;
+        if (inst.mcVersion != mcVersion) continue;
+        // 普通实例的资源在游戏根（inst.root == root）；自包含整合包
+        // （`versions/<包名>/assets`、`libraries`）的游戏根是包根，
+        // 也有少数 PCL 包把资源直接放在版本目录下。
+        for (final cand in [inst.root, inst.dir, root]) {
+          if (hasVanillaDirs(cand)) return cand;
+        }
       }
     } catch (_) {
       // 单个根不可读不影响其它候选。
     }
   }
+  return null;
+}
+
+/// 实例 [inst] 所属游戏根：普通 `.../.minecraft/versions/<id>` → `.../.minecraft`，
+/// 自包含包 `.../versions/<包名>/versions/<id>` → `.../versions/<包名>`。
+String? gameRootOfInstance(InstanceInfo inst) {
+  final i = inst.dir.lastIndexOf(
+      '${Platform.pathSeparator}versions${Platform.pathSeparator}');
+  if (i <= 0) return null;
+  return inst.dir.substring(0, i);
+}
+
+/// 在 [searchRoots] 里找可复用的本地原版资源来源（游戏根 + 可读标签）。
+///
+/// 统一「安装」与「一键汉化补下」两条链路的复用口径：
+/// ① 优先找同 MC 版本且可启动的实例（加载器版本可以不同）；
+/// ② 找不到可启动实例时用 [findSharedVanillaRoot] 兜底，覆盖资源索引缺失
+///    而体检不可启动、但 assets/libraries 仍完整的自包含整合包。
+({String root, String label})? findReusableVanillaSource(
+  List<String> searchRoots,
+  String mcVersion,
+) {
+  final sameMc = findSameMcInstance(searchRoots, mcVersion);
+  if (sameMc != null) {
+    final root = gameRootOfInstance(sameMc);
+    if (root != null) return (root: root, label: sameMc.id);
+  }
+  final shared = findSharedVanillaRoot(searchRoots, mcVersion);
+  if (shared != null) return (root: shared, label: _baseName(shared));
   return null;
 }
 
@@ -885,8 +921,26 @@ PackRequirement? readPackRequirementFile(String root) {
 int copyGameRoot(String src, String dst, String instanceId) {
   var copied = 0;
   final sep = Platform.pathSeparator;
+  // 继承型版本（Forge / NeoForge / Fabric）的客户端 jar、资源索引都放在
+  // `inheritsFrom` 指向的父版本目录里，只搬加载器目录会装出一个缺原版
+  // client.jar 的「半残实例」，随后又被判不就绪而重新下载。
+  final versionIds = <String>[instanceId];
+  var current = instanceId;
+  for (var depth = 0; depth < 8; depth++) {
+    final jf = File('$src${sep}versions$sep$current$sep$current.json');
+    if (!jf.existsSync()) break;
+    String parent = '';
+    try {
+      final j = jsonDecode(jf.readAsStringSync());
+      if (j is Map) parent = '${j['inheritsFrom'] ?? ''}'.trim();
+    } catch (_) {}
+    if (parent.isEmpty || versionIds.contains(parent)) break;
+    versionIds.add(parent);
+    current = parent;
+  }
   final jobs = <(String, String)>[
-    ('$src$sep' 'versions$sep' '$instanceId', '$dst$sep' 'versions$sep' '$instanceId'),
+    for (final id in versionIds)
+      ('$src$sep' 'versions$sep' '$id', '$dst$sep' 'versions$sep' '$id'),
     ('$src${sep}libraries', '$dst${sep}libraries'),
     ('$src${sep}assets', '$dst${sep}assets'),
   ];
@@ -1126,12 +1180,12 @@ Future<SelfContainedResult> installSelfContainedModpack(
       report('游戏本体', 0, 1, '复制已安装的版本 ${exact.id}');
       // 整棵复制在 isolate 里跑：几千个文件同步读写会冻住界面。
       await copyGameRootInIsolate(
-        exact.dir.substring(0, exact.dir.lastIndexOf('$sep' 'versions$sep')),
+        gameRootOfInstance(exact) ??
+            exact.dir.substring(0, exact.dir.lastIndexOf('$sep' 'versions$sep')),
         target,
         exact.id,
       );
-      ready = scanInstances(target).any((e) => e.launchable) ||
-          scanInstances(target).isNotEmpty;
+      ready = hasManifestLoader(target, req);
       if (ready) {
         gameSource = GameRootSource.copied;
         report('游戏本体', 1, 1, '已复制本地同版本 ${exact.id}');
@@ -1225,21 +1279,9 @@ Future<SelfContainedResult> installSelfContainedModpack(
     // 从「重下 600MB 原版资源」变成「只补加载器」。
     // 典型的踩坑场景：同一页上一键汉化刚补下过 1.20.1，安装时却因为加载器
     // 小版本差一位就整套重下。
-    final sameMc = findSameMcInstance(searchRoots, req.mcVersion);
-    final sameMcVersions = sameMc == null
-        ? -1
-        : sameMc.dir.lastIndexOf('${sep}versions$sep');
-    // 兜底：PCL / HMCL 的完整包常把资源索引写进版本 json 的 libraries 里，
-    // `assets` 字段却留空，实例体检会判「不可启动」，但它的 libraries 与
-    // assets 目录完全可以复用。这里不要求可启动，只看版本痕迹。
-    var sharedRoot = (sameMc != null && sameMcVersions > 0)
-        ? sameMc.dir.substring(0, sameMcVersions)
-        : null;
-    var sharedLabel = sameMc?.id ?? '';
-    if (sharedRoot == null) {
-      sharedRoot = findSharedVanillaRoot(searchRoots, req.mcVersion);
-      if (sharedRoot != null) sharedLabel = _baseName(sharedRoot);
-    }
+    final reuseSource = findReusableVanillaSource(searchRoots, req.mcVersion);
+    final sharedRoot = reuseSource?.root;
+    final sharedLabel = reuseSource?.label ?? '';
     // 外层「游戏本体」按内层子阶段取平均推进，避免外层一直 0% 像卡死。
     final gameAgg = StageAggregator(report, '游戏本体');
     if (sharedRoot != null) {
