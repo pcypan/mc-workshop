@@ -81,6 +81,16 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.32',
+    date: '2026-12-26',
+    notes:
+        '更新源测速与汉化体验三处修复：更新源竞速改为实测吞吐量排序'
+        '（首字节快但持续慢的源不再排前面）；安装汉化包且同名原版实例'
+        '已存在时确认框提示覆盖关系；一键汉化/工坊汉化/任务书/Patchouli '
+        '写回成功后的 warnings 改写日志不再弹 Toast 刷屏；手绘画布滚轮'
+        '独占事件：页面不再跟着滚走，画布位置保持不动（滚轮缩放 0.25–6×）。',
+  ),
+  ChangeEntry(
     version: '1.10.31',
     date: '2026-12-25',
     notes:
