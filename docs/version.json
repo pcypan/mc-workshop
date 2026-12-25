@@ -1,7 +1,7 @@
 {
   "version": "1.10.33",
-  "url": "https://pan.quark.cn/s/4fd6c99d415d",
-  "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
+  "url": "https://pan.quark.cn/s/76233a4814384bfebf8fcde940726943",
+  "portableUrl": "https://pan.quark.cn/s/76233a4814384bfebf8fcde940726943",
   "notes": "v1.10.33：3D 绘画体验升级——「3D 落点与涂画」入口改为实底强调色按钮（关=取景图标、开=画笔图标），皮肤页内置/本地卡的 3D 预览按钮同款主题色突出，一眼能找到；3D 绘画页滚轮独占事件：鼠标在 3D 视图上滚动只缩放模型，页面不再跟着滚走，画布位置保持不动。",
   "sha256": "c5b7c84516de430b8a88c608a7d92e16fcd83bc112f9e4307b624e4165b43327",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.33/MCWorkshop_Setup_v1.10.33.exe",
