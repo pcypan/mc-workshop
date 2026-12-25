@@ -81,6 +81,16 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.30',
+    date: '2026-12-25',
+    notes:
+        '修复汉化与安装重复下载：Forge/NeoForge 的 client.jar 在父版本目录时'
+        '不再误判缺依赖；一键汉化补下依赖前先复用本机同版本实例或已有 '
+        'assets/libraries（免下 400–600MB 原版资源）；加载器版本带 MC 前缀'
+        '（1.20.1-47.4.0 vs 47.4.0）不再判不一致；整棵复制继承型版本时同时'
+        '带上父版本目录。',
+  ),
+  ChangeEntry(
     version: '1.10.29',
     date: '2026-12-25',
     notes:

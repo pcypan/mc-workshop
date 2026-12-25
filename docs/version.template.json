@@ -1,8 +1,8 @@
 {
-  "version": "1.10.29",
+  "version": "1.10.30",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.29：修复整合包安装三问题——完整包版本识别覆盖 1.5-1.21 与 NeoForge/Fabric 等加载器；原版与加载器 json 并存不再误判缺环境；assets 留空按包内索引补齐。自带环境的整合包安装不再联网下载原版。",
+  "notes": "v1.10.30：修复汉化与安装重复下载——Forge/NeoForge 客户端 jar 在父版本目录时不再误判缺依赖；一键汉化补下依赖前先复用本机同版本实例或已有 assets/libraries（免下 400-600MB 原版资源）；加载器版本带 MC 前缀（1.20.1-47.4.0 vs 47.4.0）不再判不一致；整棵复制继承型版本时同时带上父版本目录。",
   "sha256": "",
   "directUrl": "",
   "directUrlFallback": ""
