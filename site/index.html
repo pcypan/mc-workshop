@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 汉化启动器 · 启动、下载、汉化、皮肤，一个窗口</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.10.28 起支持应用内检查更新与自动下载安装。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.10.29 起支持应用内检查更新与自动下载安装。">
 <meta name="theme-color" content="#F7F4EC">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
@@ -17,7 +17,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 汉化启动器</span>
-      <span class="ver">v1.10.28</span>
+      <span class="ver">v1.10.29</span>
     </a>
     <nav aria-label="主导航">
       <a href="#chain">链路</a>
@@ -34,14 +34,14 @@
   <section class="hero">
     <div class="wrap">
       <div class="hero-copy">
-        <p class="edition">Windows 桌面工具 · 免费非商业 · 2026.12.24 更新</p>
+        <p class="edition">Windows 桌面工具 · 免费非商业 · 2026.12.25 更新</p>
         <h1>装游戏、下整合包、翻成中文，<br><span class="mark">全在你自己的电脑上</span></h1>
         <p class="lede">
           一个本地程序管完整条链路：扫描实例与 Java、按中文检索下载 Mod、把模组和任务书翻成中文、进游戏验证效果。
           翻译走你自己配的接口，文件改写只在本机完成。
         </p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.10.28</a>
+          <a class="btn btn-solid" href="#download">下载 v1.10.29</a>
           <a class="btn btn-line" href="#caps">看看能翻什么</a>
         </div>
         <dl class="facts">
@@ -55,7 +55,7 @@
       <figure class="shot">
         <img src="assets/screenshot-workbench-v1727.png"
              alt="MC 汉化启动器工作台界面：左侧分组导航，顶部内置词条 100,410、我的词条 144,093、后台任务 0、Java 环境四张统计卡，下方快速开始入口">
-        <span class="window-tag">v1.10.28</span>
+        <span class="window-tag">v1.10.29</span>
         <span class="pin" style="--x:11.4%;--y:13.8%">1</span>
         <span class="pin" style="--x:33.4%;--y:13.8%">2</span>
         <span class="pin" style="--x:2.5%;--y:48%">3</span>
@@ -175,29 +175,29 @@
     <div class="wrap">
       <div class="dl-card">
         <div class="dl-main">
-          <h2>下载 v1.10.28</h2>
+          <h2>下载 v1.10.29</h2>
           <p class="dl-sub">两个文件都在同一个夸克分享页里，按需选一个。</p>
           <ul class="file-list">
             <li>
               <span class="file-kind">安装版</span>
-              <code>MCWorkshop_Setup_v1.10.28.exe</code>
+              <code>MCWorkshop_Setup_v1.10.29.exe</code>
               <small>约 22.8 MB · 装到用户目录，带卸载项</small>
             </li>
             <li>
               <span class="file-kind">便携版</span>
-              <code>MC汉化启动器_便携版_v1.10.28.zip</code>
+              <code>MC汉化启动器_便携版_v1.10.29.zip</code>
               <small>解压即用，配置跟着文件夹走</small>
             </li>
           </ul>
           <div class="hash">
             <span>安装包 SHA256</span>
-            <code id="sha">ef3e38749b3ebb4325a248e9ab69f3e8760f102e274b3bb75246c22b82870e8a</code>
+            <code id="sha">e857580dc8d450c81997f46f2ce5b31877a768f0392051868d7a6b5113a328d9</code>
             <button type="button" id="copy-sha" aria-label="复制安装包 SHA256">复制</button>
           </div>
         </div>
         <div class="dl-side">
           <a class="btn btn-solid wide" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘</a>
-          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.28" target="_blank" rel="noopener">GitHub Release 与校验值</a>
+          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.29" target="_blank" rel="noopener">GitHub Release 与校验值</a>
           <p class="dl-tip">装好后打开软件会自己检查更新，有新版本直接在应用里下载安装。</p>
         </div>
       </div>
@@ -223,16 +223,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.10.29 <span>2026-12-25</span></div>
+          <p>v1.10.29：修复整合包安装三问题——完整包版本识别覆盖 1.5-1.21 与 NeoForge/Fabric 等加载器；原版与加载器 json 并存不再误判缺环境；assets 留空按包内索引补齐。自带环境的整合包安装不再联网下载原版。</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.10.28 <span>2026-12-24</span></div>
           <p>v1.10.28：词库页增删改、备份、导入导出与首屏统计排序全部后台执行，大词库下编辑不再卡顿；翻译收尾索引改增量缓存；单文件/批量长尾与插件/任务书/脚本写回移出主线程；翻译缓存异步加载。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.10.27 <span>2026-12-24</span></div>
           <p>v1.10.27：升级 Flutter 3.50.4 与 Dart 3.14，词库合并、模糊索引、扫描解析、导出接管与各类落盘改到后台执行，切页不再卡顿；整合包解包遇到文件占用自动重试，安装时清单解析、本地复用复制与 overrides 解压改后台执行，修复安装阻塞。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.10.26 <span>2026-12-23</span></div>
-          <p>v1.10.26：修复 1.12.2 等老版本整合包汉化不生效（资源包 ID 按 MC 版本自动选择，旧配置自动纠正）；导出汉化包时并回模组自带中文，不再越汉化越英文；启动参数仅在日志配置存在时注入，修复日志缺失导致的启动误判。</p>
         </article>
       </div>
     </div>
@@ -265,7 +265,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 汉化启动器</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.10.28</p>
+    <p>免费非商业工具 · Windows x64 · v1.10.29</p>
     <p class="note">第三方开源项目，与 Mojang Studios、Microsoft 无关。Minecraft 是 Mojang AB 的商标。</p>
   </div>
 </footer>
