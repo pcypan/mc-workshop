@@ -312,67 +312,79 @@ class ModpackManualScanResult {
       for (final s in file.spans) {
         if (s.translation.isNotEmpty) continue;
         final (safe, macros) = protectPatchouliMacros(s.source);
-        out.add(ModpackManualText(
-          key: 'p|${file.entryName}|${s.path.join('/')}',
-          kind: ModpackManualKind.patchouli,
-          owner: file.entryName,
-          source: safe,
-          macros: macros,
-        ));
+        out.add(
+          ModpackManualText(
+            key: 'p|${file.entryName}|${s.path.join('/')}',
+            kind: ModpackManualKind.patchouli,
+            owner: file.entryName,
+            source: safe,
+            macros: macros,
+          ),
+        );
       }
     }
     for (final file in ftb.files) {
       for (final s in file.spans) {
         if (s.translation.isNotEmpty) continue;
-        out.add(ModpackManualText(
-          key: 'f|${file.path}|${s.start}',
-          kind: ModpackManualKind.ftbQuests,
-          owner: file.path,
-          source: s.source,
-        ));
+        out.add(
+          ModpackManualText(
+            key: 'f|${file.path}|${s.start}',
+            kind: ModpackManualKind.ftbQuests,
+            owner: file.path,
+            source: s.source,
+          ),
+        );
       }
     }
     for (final file in bq) {
       for (final t in file.texts) {
         if (!t.isEmpty) continue;
-        out.add(ModpackManualText(
-          key: 'q|${file.path}|${t.displayPath}',
-          kind: ModpackManualKind.bqQuests,
-          owner: file.path,
-          source: t.source,
-        ));
+        out.add(
+          ModpackManualText(
+            key: 'q|${file.path}|${t.displayPath}',
+            kind: ModpackManualKind.bqQuests,
+            owner: file.path,
+            source: t.source,
+          ),
+        );
       }
     }
     for (final pack in shaders) {
       for (final e in pack.lang.remaining.entries) {
-        out.add(ModpackManualText(
-          key: 's|${pack.path}|${e.key}',
-          kind: ModpackManualKind.shader,
-          owner: pack.name,
-          source: e.value,
-        ));
+        out.add(
+          ModpackManualText(
+            key: 's|${pack.path}|${e.key}',
+            kind: ModpackManualKind.shader,
+            owner: pack.name,
+            source: e.value,
+          ),
+        );
       }
     }
     for (final file in scripts) {
       for (final h in file.hits) {
         if (!h.isEmpty) continue;
-        out.add(ModpackManualText(
-          key: 'j|${file.path}|${h.start}',
-          kind: ModpackManualKind.script,
-          owner: file.path,
-          source: h.source,
-        ));
+        out.add(
+          ModpackManualText(
+            key: 'j|${file.path}|${h.start}',
+            kind: ModpackManualKind.script,
+            owner: file.path,
+            source: h.source,
+          ),
+        );
       }
     }
     for (final jar in plugins) {
       for (final t in jar.scan.scan.texts) {
         if (!t.isEmpty) continue;
-        out.add(ModpackManualText(
-          key: 'v|${jar.path}|${t.file}|${t.line}|${t.path}',
-          kind: ModpackManualKind.serverPlugin,
-          owner: jar.name,
-          source: t.source,
-        ));
+        out.add(
+          ModpackManualText(
+            key: 'v|${jar.path}|${t.file}|${t.line}|${t.path}',
+            kind: ModpackManualKind.serverPlugin,
+            owner: jar.name,
+            source: t.source,
+          ),
+        );
       }
     }
     return out;
@@ -481,17 +493,29 @@ Future<ModpackManualTranslateResult> translateModpackManuals(
   var rejected = 0;
 
   if (remaining.isNotEmpty) {
-    final (backendTr, backendWarnings) = await backend(remaining);
-    warnings.addAll(backendWarnings);
-    var done = 0;
+    Map<String, String> backendTr = const {};
+    try {
+      final (tr, backendWarnings) = await backend(remaining);
+      backendTr = tr;
+      warnings.addAll(backendWarnings);
+    } catch (e) {
+      warnings.add('手册翻译调用失败：$e');
+    }
+    var emptyCount = 0;
+    var sameAsSourceCount = 0;
     for (final t in texts) {
       final src = remaining[t.key];
       if (src == null) continue;
-      done++;
       final zh = (backendTr[t.key] ?? '').trim();
       if (zh.isEmpty) {
         rejected++;
-        warnings.add('手册 ${t.owner}：译文为空（${t.source}）');
+        emptyCount++;
+        continue;
+      }
+      // 超时/失败时后端会回填原文；原文不能当译文写进 SNBT。
+      if (zh == t.source) {
+        rejected++;
+        sameAsSourceCount++;
         continue;
       }
       final finalZh = t.macros.isEmpty
@@ -504,12 +528,21 @@ Future<ModpackManualTranslateResult> translateModpackManuals(
         continue;
       }
       translations[t.key] = finalZh;
-      progressCb?.call(done, remaining.length);
     }
-    if (done < remaining.length) {
-      // 极端情况下 key 对不上，仍要把进度推满，避免 UI 卡在 99%。
-      progressCb?.call(remaining.length, remaining.length);
+    if (emptyCount > 0) {
+      warnings.add('手册翻译：译文为空 $emptyCount 条，已跳过写回');
     }
+    if (sameAsSourceCount > 0) {
+      warnings.add(
+        '手册翻译：译文与原文相同 $sameAsSourceCount 条'
+        '（疑似批次失败回填，已跳过写回）',
+      );
+    }
+    // 真正耗时的请求由后端 progressCb 实时上报；这里只负责把进度收口到 100%。
+    progressCb?.call(remaining.length, remaining.length);
+  } else if (texts.isNotEmpty) {
+    // 全部命中术语表，直接推满进度。
+    progressCb?.call(texts.length, texts.length);
   }
 
   // 按 key 回填到各自的 span。
@@ -671,9 +704,7 @@ Future<ModpackManualApplyResult> applyModpackManuals(
 
   final alreadyZh = patchouliFilesWithExistingZh(scan.patchouli.files);
   if (alreadyZh.isNotEmpty) {
-    warnings.add(
-      '有 ${alreadyZh.length} 个手册文件自带 zh_cn，内置汉化包会优先覆盖它们',
-    );
+    warnings.add('有 ${alreadyZh.length} 个手册文件自带 zh_cn，内置汉化包会优先覆盖它们');
   }
 
   final ftb = await applyFtbTranslations(scan.ftb.files);
@@ -706,7 +737,8 @@ Future<ModpackManualApplyResult> applyModpackManuals(
     try {
       if (pack.isDir) {
         final zhFile = File(
-            '${pack.path}/${zhLangPath(pack.lang.path).replaceAll('\\', '/')}');
+          '${pack.path}/${zhLangPath(pack.lang.path).replaceAll('\\', '/')}',
+        );
         zhFile.parent.createSync(recursive: true);
         if (zhFile.existsSync()) {
           final bak = File('${zhFile.path}.bak');

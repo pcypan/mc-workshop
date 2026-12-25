@@ -149,6 +149,57 @@ void main() {
   // 现在所有接口都按供应商/模型发送关闭或最低档思考字段；自定义/未知网关
   // 默认尝试 thinking.type=disabled，若服务端拒绝会自动去掉重试并缓存。
   // -------------------------------------------------------------------
+  test('超时的大批次自动拆半重试，子批成功即返回译文', () async {
+    var calls = 0;
+    server.listen((req) async {
+      final raw = await _body(req);
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final messages = decoded['messages'] as List;
+      final userMsg = (messages.last as Map)['content'].toString();
+      final obj =
+          jsonDecode(userMsg.substring(userMsg.indexOf('{'))) as Map;
+      calls++;
+      // 4 条的大批次故意拖过 1 秒超时；拆成 2 条的小批立即返回。
+      if (obj.length > 2) {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+      req.response.headers.contentType = ContentType.json;
+      req.response.write(jsonEncode({
+        'choices': [
+          {
+            'message': {
+              'content': jsonEncode({
+                for (final k in obj.keys) k: '译_${obj[k]}',
+              }),
+            },
+          },
+        ],
+      }));
+      try {
+        await req.response.close();
+      } catch (_) {}
+    });
+    final cfgFastTimeout = OpenAiConfig(
+      apiKey: 'probe',
+      baseUrl: 'http://127.0.0.1:${server.port}/v1',
+      maxWorkers: 1,
+      timeoutSeconds: 1,
+      maxRetries: 0,
+    );
+    final (tr, warnings) = await translateOpenai(
+      {'a': 'Alpha', 'b': 'Beta', 'c': 'Gamma', 'd': 'Delta'},
+      cfgFastTimeout,
+    );
+    expect(tr, {
+      'a': '译_Alpha',
+      'b': '译_Beta',
+      'c': '译_Gamma',
+      'd': '译_Delta',
+    });
+    expect(warnings, isEmpty);
+    expect(calls, greaterThanOrEqualTo(3), reason: '1 次超时 + 2 个子批');
+  });
+
   test('自定义/本地地址也带关闭思考字段，response_format 始终保留', () async {
     Map<String, dynamic>? captured;
     server.listen((req) async {

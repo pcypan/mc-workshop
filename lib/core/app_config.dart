@@ -15,8 +15,7 @@ import 'dashboard_layout.dart'
 import 'engines.dart';
 import 'glossary.dart';
 import 'glossary_audit.dart';
-import 'image_api.dart'
-    show imagePresetById, kT2iModelOptions, T2iModelOption;
+import 'image_api.dart' show imagePresetById, kT2iModelOptions, T2iModelOption;
 import 'jar_utils.dart' show JarBackupMode;
 import 'prompt_expander.dart' show ExpandModelOption, kExpandModelOptions;
 import 'safe_fs.dart';
@@ -24,7 +23,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.10.30';
+const String kAppVersionShort = '1.10.31';
 
 /// 启动时路径归一化的结果（两步各自的改动条数）。
 class PathNormalizeResult {
@@ -38,10 +37,7 @@ class PathNormalizeResult {
 class EmptyDirCleanupResult {
   final List<String> removed;
   final List<String> logs;
-  const EmptyDirCleanupResult({
-    this.removed = const [],
-    this.logs = const [],
-  });
+  const EmptyDirCleanupResult({this.removed = const [], this.logs = const []});
   bool get changed => removed.isNotEmpty;
 }
 
@@ -60,7 +56,10 @@ EmptyDirCleanupResult cleanEmptyLegacyDirs(
 ) {
   final removed = <String>[];
   final logs = <String>[];
-  final refs = referencedPaths.map((p) => p.trim().replaceAll('\\', '/')).where((p) => p.isNotEmpty).toList();
+  final refs = referencedPaths
+      .map((p) => p.trim().replaceAll('\\', '/'))
+      .where((p) => p.isNotEmpty)
+      .toList();
   for (final raw in candidates) {
     final dirPath = raw.trim();
     if (dirPath.isEmpty) continue;
@@ -85,8 +84,7 @@ EmptyDirCleanupResult cleanEmptyLegacyDirs(
     final referenced = refs.any((r) {
       final rLower = r.toLowerCase();
       final nLower = norm.toLowerCase();
-      return rLower == nLower ||
-          rLower.startsWith('$nLower/');
+      return rLower == nLower || rLower.startsWith('$nLower/');
     });
     if (referenced) continue;
     try {
@@ -116,11 +114,11 @@ class SkinModelReset {
   });
 
   const SkinModelReset.none()
-      : provider = '',
-        t2i = '',
-        i2i = '',
-        expand = '',
-        restored = false;
+    : provider = '',
+      t2i = '',
+      i2i = '',
+      expand = '',
+      restored = false;
 
   /// `true` = 这次不是清空，而是把这家上次用的模型恢复了。
   ///
@@ -136,19 +134,18 @@ class SkinModelReset {
   /// 皮肤生成模型（`imageApiExpandModel`）被清掉的旧值，空串 = 没动。
   final String expand;
 
-  bool get isEmpty =>
-      t2i.isEmpty && i2i.isEmpty && expand.isEmpty;
+  bool get isEmpty => t2i.isEmpty && i2i.isEmpty && expand.isEmpty;
 
   /// 多次清空合并成一条：字段取「先记下的非空值」，供应商取最新的。
   ///
   /// `loadFrom` 与 `saveConfig` 都会做减法，一次启动里可能连着清两次；合并
   /// 是为了不覆盖掉先清掉的那个名字（用户看到的是「到底丢了哪些」）。
   SkinModelReset merge(SkinModelReset other) => SkinModelReset(
-        provider: other.provider.isNotEmpty ? other.provider : provider,
-        t2i: t2i.isNotEmpty ? t2i : other.t2i,
-        i2i: i2i.isNotEmpty ? i2i : other.i2i,
-        expand: expand.isNotEmpty ? expand : other.expand,
-      );
+    provider: other.provider.isNotEmpty ? other.provider : provider,
+    t2i: t2i.isNotEmpty ? t2i : other.t2i,
+    i2i: i2i.isNotEmpty ? i2i : other.i2i,
+    expand: expand.isNotEmpty ? expand : other.expand,
+  );
 
   /// 这家供应商到底卖不卖生图（不在清单里 / 清单为空 = 不支持）。
   bool get _providerSellsImages =>
@@ -212,11 +209,7 @@ class SkinModelRec {
 
   bool get isEmpty => t2i.isEmpty && i2i.isEmpty && expand.isEmpty;
 
-  Map<String, String> toJson() => {
-        't2i': t2i,
-        'i2i': i2i,
-        'expand': expand,
-      };
+  Map<String, String> toJson() => {'t2i': t2i, 'i2i': i2i, 'expand': expand};
 
   static SkinModelRec fromJson(Object? raw) {
     if (raw is! Map) return const SkinModelRec();
@@ -225,7 +218,11 @@ class SkinModelRec {
       return v is String ? v.trim() : '';
     }
 
-    return SkinModelRec(t2i: read('t2i'), i2i: read('i2i'), expand: read('expand'));
+    return SkinModelRec(
+      t2i: read('t2i'),
+      i2i: read('i2i'),
+      expand: read('expand'),
+    );
   }
 }
 
@@ -301,6 +298,10 @@ class AppConfig {
   /// 用户选择「不再提醒此版本」时记下的版本号；同一版本不再弹窗。
   /// 出新版本后自动恢复提示。
   String ignoredUpdateVersion = '';
+
+  /// 并发数默认值（旧版串行 1 → 8）一次性迁移是否已完成。
+  /// 标记落盘后，用户手动选择的 1~24 并发不再被启动加载改掉。
+  bool maxWorkersMigrated = true;
 
   /// 下载页地址（如夸克分享链接），有更新时可跳转；内置默认 + 用户可覆盖。
   String downloadUrl = kDefaultDownloadUrl;
@@ -479,7 +480,9 @@ class AppConfig {
   static bool looksMultimodalModel(String id) {
     final s = id.toLowerCase();
     if (s.isEmpty) return false;
-    if (s.contains('vl-') || s.contains('-vl') || s.contains('vision')) return true;
+    if (s.contains('vl-') || s.contains('-vl') || s.contains('vision')) {
+      return true;
+    }
     return s.contains('omni') ||
         s.contains('gpt-4o') ||
         s.contains('gpt-4.1') ||
@@ -500,7 +503,9 @@ class AppConfig {
       return 'qwen3-vl-plus';
     }
     if (b.contains('bigmodel') || b.contains('zhipu')) return 'glm-4.5v';
-    if (b.contains('volces') || b.contains('ark.cn')) return 'doubao-1.5-vision-pro';
+    if (b.contains('volces') || b.contains('ark.cn')) {
+      return 'doubao-1.5-vision-pro';
+    }
     if (b.contains('openai.com')) return 'gpt-4o-mini';
     return '';
   }
@@ -621,10 +626,10 @@ class AppConfig {
     final clearI2i = oldI2i.isNotEmpty && !sameFamily && !i2iKnownHere;
     // 皮肤生成模型：按扩写模型表的供应商归属判；`custom` 不在表里，视作
     // 「认不出家门」，除同家外一律清（与设置页口径一致）。
-    final expandOptions = kExpandModelOptions[provider] ?? const <ExpandModelOption>[];
+    final expandOptions =
+        kExpandModelOptions[provider] ?? const <ExpandModelOption>[];
     final expandKnownHere = expandOptions.any((o) => o.model == oldExpand);
-    final clearExpand =
-        oldExpand.isNotEmpty && !sameFamily && !expandKnownHere;
+    final clearExpand = oldExpand.isNotEmpty && !sameFamily && !expandKnownHere;
     if (clearT2i) imageApiT2iModel = '';
     if (clearI2i) imageApiI2iModel = '';
     if (clearExpand) imageApiExpandModel = '';
@@ -704,14 +709,16 @@ class AppConfig {
   List<DashboardPreset> dashboardPresets = <DashboardPreset>[];
 
   void applyDashboardPreset(String name) {
-    final preset = dashboardPresets
-        .cast<DashboardPreset?>()
-        .firstWhere((p) => p?.name == name, orElse: () => null);
-    final target = preset ??
+    final preset = dashboardPresets.cast<DashboardPreset?>().firstWhere(
+      (p) => p?.name == name,
+      orElse: () => null,
+    );
+    final target =
+        preset ??
         builtinDashboardPresets().cast<DashboardPreset?>().firstWhere(
-              (p) => p?.name == name,
-              orElse: () => null,
-            );
+          (p) => p?.name == name,
+          orElse: () => null,
+        );
     if (target != null) {
       dashboardLayout = DashboardLayout(
         order: target.layout.order,
@@ -878,10 +885,7 @@ class AppConfig {
   /// 「建议值必须同盘」的提前返回，跨盘直接放弃——于是最典型的
   /// 「C 盘装程序 / D 盘放游戏、值填成 D:\MC」永远得不到提示（漏检）。
   /// 第 3 条仍然限定同盘：跨盘把游戏数据搬到程序盘只会更糟。
-  static String? gameCenterDirSuspect(
-    String current, [
-    String? installDir,
-  ]) {
+  static String? gameCenterDirSuspect(String current, [String? installDir]) {
     final t = current.trim();
     if (t.isEmpty) return null;
     final sep = Platform.pathSeparator;
@@ -929,9 +933,8 @@ class AppConfig {
       if (Directory('$dir${Platform.pathSeparator}versions').existsSync()) {
         return true;
       }
-      return File(
-        '$dir${Platform.pathSeparator}launcher_profiles.json',
-      ).existsSync();
+      return File('$dir${Platform.pathSeparator}launcher_profiles.json')
+          .existsSync();
     } catch (_) {
       return false;
     }
@@ -968,7 +971,8 @@ class AppConfig {
       if (v.isEmpty) return;
       final root = _installRootOfDefault(v, tail);
       if (root == null) return;
-      if ((cur.isNotEmpty && _samePath(root, cur)) || _hasProgramSignature(root)) {
+      if ((cur.isNotEmpty && _samePath(root, cur)) ||
+          _hasProgramSignature(root)) {
         assign('');
         dropped++;
       }
@@ -1023,7 +1027,9 @@ class AppConfig {
     final sep = Platform.pathSeparator;
     try {
       if (File('$root${sep}mc_localizer_flutter.exe').existsSync()) return true;
-      if (File('$root${sep}userdata${sep}config.json').existsSync()) return true;
+      if (File('$root${sep}userdata${sep}config.json').existsSync()) {
+        return true;
+      }
     } catch (_) {
       // 权限不足等异常一律当作没有痕迹，宁可不动配置。
     }
@@ -1075,9 +1081,15 @@ class AppConfig {
   /// 「其实等于当前默认值」并清空；反过来先 drop 会漏掉这批。
   /// 旧的 [relocateLegacyRootPaths] / [dropMaterializedDefaults] 保留为
   /// 薄包装，测试无需大改。
-  PathNormalizeResult normalizeInstallPaths({String? installDir, String? gameDir}) {
+  PathNormalizeResult normalizeInstallPaths({
+    String? installDir,
+    String? gameDir,
+  }) {
     final relocated = relocateLegacyRootPaths(installDir);
-    final dropped = dropMaterializedDefaults(installDir: installDir, gameDir: gameDir);
+    final dropped = dropMaterializedDefaults(
+      installDir: installDir,
+      gameDir: gameDir,
+    );
     return PathNormalizeResult(relocated, dropped);
   }
 
@@ -1144,6 +1156,7 @@ class AppConfig {
       }
       return s.toLowerCase();
     }
+
     return norm(a) == norm(b);
   }
 
@@ -1179,10 +1192,9 @@ class AppConfig {
     var created = 0;
     for (final p in paths) {
       // 拒绝相对路径，免得在进程工作目录里意外建出一堆文件夹。
-      final absolute = p.startsWith(sep) ||
-          (p.length >= 3 &&
-              p[1] == ':' &&
-              (p[2] == sep || p[2] == '/'));
+      final absolute =
+          p.startsWith(sep) ||
+          (p.length >= 3 && p[1] == ':' && (p[2] == sep || p[2] == '/'));
       if (!absolute) {
         onError?.call('不是绝对路径，已跳过自动创建：$p');
         continue;
@@ -1411,15 +1423,17 @@ class AppConfig {
         cfg.backupMode = _str(data, 'backupMode', 'copy');
         cfg.showPreview = _bool(data, 'showPreview', true);
         final savedOutputMode = _str(data, 'outputMode', 'inPlace');
-        cfg.outputMode = savedOutputMode == 'resourcePack' ? 'resourcePack' : 'inPlace';
+        cfg.outputMode = savedOutputMode == 'resourcePack'
+            ? 'resourcePack'
+            : 'inPlace';
         cfg.lastJarPath = _str(data, 'lastJarPath');
         cfg.themeMode = _str(data, 'themeMode', 'system');
         cfg.accentColor = _str(data, 'accentColor', 'blue');
         cfg.surfaceColor = _str(data, 'surfaceColor', 'cool');
         cfg.surfaceCustomHex = _str(data, 'surfaceCustomHex');
         final savedLanMode = _str(data, 'lanAddressMode', 'auto');
-        cfg.lanAddressMode = const {'auto', 'proxy', 'easytier', 'lan'}
-                .contains(savedLanMode)
+        cfg.lanAddressMode =
+            const {'auto', 'proxy', 'easytier', 'lan'}.contains(savedLanMode)
             ? savedLanMode
             : 'auto';
         // 旧版 natural 是固定色号；迁移到 auto 让文字色跟随底色反相。
@@ -1427,7 +1441,11 @@ class AppConfig {
         cfg.textColor = savedText == 'natural' ? 'auto' : savedText;
         cfg.wallpaperPath = _str(data, 'wallpaperPath');
         // 旧配置无此字段时回退 0.18（历史固定遮罩），并 clamp 防越界。
-        cfg.wallpaperOpacity = _double(data, 'wallpaperOpacity', 0.18).clamp(0.0, 1.0);
+        cfg.wallpaperOpacity = _double(
+          data,
+          'wallpaperOpacity',
+          0.18,
+        ).clamp(0.0, 1.0);
         cfg.uiTextScale = _double(data, 'uiTextScale', 1.0).clamp(0.85, 1.3);
         cfg.uiCardRadius = _double(data, 'uiCardRadius', 12).clamp(6.0, 20.0);
         // 空值回退到内置默认地址，保证开箱即用；用户填过自定义地址则沿用。
@@ -1435,6 +1453,7 @@ class AppConfig {
         cfg.updateUrl = savedUrl.isEmpty ? kDefaultUpdateUrl : savedUrl;
         cfg.autoCheckUpdate = _bool(data, 'autoCheckUpdate', true);
         cfg.ignoredUpdateVersion = _str(data, 'ignoredUpdateVersion').trim();
+        cfg.maxWorkersMigrated = _bool(data, 'maxWorkersMigrated', false);
         final savedDownload = _str(data, 'downloadUrl').trim();
         cfg.downloadUrl = savedDownload.isEmpty
             ? kDefaultDownloadUrl
@@ -1470,14 +1489,17 @@ class AppConfig {
         cfg.hasSeenWelcome = _bool(data, 'hasSeenWelcome');
         final dl = data['dashboardLayout'];
         if (dl is Map) {
-          cfg.dashboardLayout =
-              DashboardLayout.fromJson(Map<String, dynamic>.from(dl));
+          cfg.dashboardLayout = DashboardLayout.fromJson(
+            Map<String, dynamic>.from(dl),
+          );
         }
         final presets = data['dashboardPresets'];
         if (presets is List) {
           cfg.dashboardPresets = presets
               .whereType<Map>()
-              .map((e) => DashboardPreset.fromJson(Map<String, dynamic>.from(e)))
+              .map(
+                (e) => DashboardPreset.fromJson(Map<String, dynamic>.from(e)),
+              )
               .toList();
         }
         cfg.ignoredHardcoded = _strSet(data, 'ignoredHardcoded');
@@ -1543,7 +1565,15 @@ class AppConfig {
         e.baseUrl = _str(data, 'openaiBase', 'https://api.openai.com/v1');
         e.model = _str(data, 'openaiModel', 'gpt-4o-mini');
         e.temperature = _double(data, 'temperature', 0.3);
-        e.maxWorkers = _int(data, 'maxWorkers', 1);
+        final rawWorkers = _int(data, 'maxWorkers', 8);
+        // 只把旧版本默认串行值 1 一次性迁移到 8；用户手动设的 2~24 保持不动，
+        // 迁移标记落盘后连 1 也能作为手动选择保留。
+        if (!cfg.maxWorkersMigrated && rawWorkers == 1) {
+          e.maxWorkers = 8;
+        } else {
+          e.maxWorkers = rawWorkers.clamp(1, 24);
+        }
+        cfg.maxWorkersMigrated = true;
         e.timeoutSeconds = _int(data, 'timeoutSeconds', 120);
         e.systemPrompt = _str(data, 'systemPrompt', defaultSystemPrompt);
         e.targetLanguage = normalizeTargetLanguage(
@@ -1631,6 +1661,7 @@ class AppConfig {
         'updateUrl': updateUrl,
         'autoCheckUpdate': autoCheckUpdate,
         'ignoredUpdateVersion': ignoredUpdateVersion,
+        'maxWorkersMigrated': maxWorkersMigrated,
         'downloadUrl': downloadUrl,
         'usageStatsEnabled': usageStatsEnabled,
         'workshopInputDir': workshopInputDir,
@@ -1823,4 +1854,3 @@ class AppConfig {
     }
   }
 }
-

@@ -78,7 +78,7 @@ class EngineConfig {
   String myMemoryEmail = '';
   // 通用
   int timeoutSeconds = 120;
-  int maxWorkers = 1;
+  int maxWorkers = 8;
   String systemPrompt = defaultSystemPrompt;
 
   /// 翻译目标语言（简体中文 / 繁體中文 / 日本語 / English），默认简中兼容老配置。
@@ -128,7 +128,7 @@ class EngineConfig {
     c.deeplFree = json['deeplFree'] as bool? ?? true;
     c.myMemoryEmail = json['myMemoryEmail'] as String? ?? '';
     c.timeoutSeconds = json['timeoutSeconds'] as int? ?? 120;
-    c.maxWorkers = json['maxWorkers'] as int? ?? 1;
+    c.maxWorkers = (json['maxWorkers'] as int? ?? 8).clamp(1, 24);
     c.systemPrompt = json['systemPrompt'] as String? ?? defaultSystemPrompt;
     c.targetLanguage = normalizeTargetLanguage(
       json['targetLanguage'] as String? ?? kDefaultTargetLanguage,

@@ -29,8 +29,7 @@ import 'launcher/game_root_discovery.dart' show GameRootDiscovery;
 import 'launcher/download_registry.dart'
     show DownloadItemStatus, DownloadSession;
 import 'launcher/downloader.dart';
-import 'launcher/instance.dart'
-    show defaultWorkDirFor, isVersionsDirPath;
+import 'launcher/instance.dart' show defaultWorkDirFor, isVersionsDirPath;
 import 'launcher/launcher_store.dart';
 import 'launcher/selfcontained_modpack.dart'
     show
@@ -119,8 +118,10 @@ class TranslateProgressCard extends StatelessWidget {
               ),
               const Spacer(),
               if (manualNote.isNotEmpty)
-                Text(manualNote,
-                    style: TextStyle(fontSize: 10, color: c.muted)),
+                Text(
+                  manualNote,
+                  style: TextStyle(fontSize: 10, color: c.muted),
+                ),
             ],
           ),
           if (modP != null) ...[
@@ -180,10 +181,7 @@ class _ProgressRow extends StatelessWidget {
             const Spacer(),
             Text(
               '${(p * 100).round()}%',
-              style: TextStyle(
-                fontSize: 11,
-                color: p >= 1 ? c.grass : c.text2,
-              ),
+              style: TextStyle(fontSize: 11, color: p >= 1 ? c.grass : c.text2),
             ),
           ],
         ),
@@ -278,6 +276,10 @@ class _ModpackTabState extends State<ModpackTab> {
   /// 旧版把手册进度并进 Mod 进度里，界面只显示一条，手册翻译没有可见反馈。
   double? _translateModProgress;
   String _translateModStage = '';
+
+  /// 本轮 Mod 翻译是否收到过后端批次进度；用于把条目结算接到批次进度之后，
+  /// 保证卡片进度和流水线进度都单调不倒退。
+  bool _modBatchProgressSeen = false;
   double? _translateManualProgress;
   String _translateManualStage = '';
   int _manualBookCount = 0;
@@ -337,8 +339,9 @@ class _ModpackTabState extends State<ModpackTab> {
     _mcDir = _defaultWorkDir();
     _mcCtl.text = _mcDir;
     // 首次懒加载时若已带入路径，等首帧后再识别，避免 initState 里 setState。
-    WidgetsBinding.instance
-        .addPostFrameCallback((_) => _maybeAcceptPendingPack());
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _maybeAcceptPendingPack(),
+    );
   }
 
   /// 「补依赖 / 导出」用的当前实例目录：启动器里有当前实例就用它，否则用
@@ -441,6 +444,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _modProgress = null;
       _modStage = '';
       _translateModProgress = null;
+      _modBatchProgressSeen = false;
       _translateModStage = '';
       _translateManualProgress = null;
       _translateManualStage = '';
@@ -488,6 +492,7 @@ class _ModpackTabState extends State<ModpackTab> {
       _modProgress = null;
       _modStage = '';
       _translateModProgress = null;
+      _modBatchProgressSeen = false;
       _translateModStage = '';
       _translateManualProgress = null;
       _translateManualStage = '';
@@ -532,8 +537,8 @@ class _ModpackTabState extends State<ModpackTab> {
       info: info,
       // 选的是「整合包目录」时，它本身就是解包后的内容，直接当本地扫描根；
       // 但不登记成工作目录——汉化会原地改写文件，不能动用户的源目录。
-      unpackDir: _unpackDir ??
-          (info.kind == ModpackKind.directory ? info.path : ''),
+      unpackDir:
+          _unpackDir ?? (info.kind == ModpackKind.directory ? info.path : ''),
       gameRoot: depTarget.isNotEmpty ? depTarget : _mcDir,
       archivePath: (_unpackDir == null && _packPath != null) ? _packPath! : '',
       cfFileNames: cfNames,
@@ -646,10 +651,7 @@ class _ModpackTabState extends State<ModpackTab> {
   /// `installSelfContainedModpack` 的搜索源保持同一口径（安装根、当前游戏根、
   /// 游戏库、历史打开过的 .minecraft，以及扫盘发现的外部启动器根）。
   Future<List<String>> _localGameSearchRoots() async {
-    final roots = <String>{
-      widget.cfg.modpackInstallRoot(),
-      _mcDir,
-    };
+    final roots = <String>{widget.cfg.modpackInstallRoot(), _mcDir};
     try {
       final store = LauncherStore.load(widget.cfg.dataDir);
       roots.add(store.minecraftDir);
@@ -663,7 +665,9 @@ class _ModpackTabState extends State<ModpackTab> {
       // 读启动器配置失败不影响按已有路径继续找。
     }
     try {
-      roots.addAll(await GameRootDiscovery.discover(dataDir: widget.cfg.dataDir));
+      roots.addAll(
+        await GameRootDiscovery.discover(dataDir: widget.cfg.dataDir),
+      );
     } catch (_) {
       // 扫盘失败不阻塞依赖准备。
     }
@@ -725,8 +729,10 @@ class _ModpackTabState extends State<ModpackTab> {
     );
     if (gameRootReady || packRootReady) {
       final where = packRootReady && !gameRootReady ? '（整合包自带）' : '';
-      widget.onLog('必要依赖已就绪$where：Minecraft ${info.mcVersion}'
-          '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}');
+      widget.onLog(
+        '必要依赖已就绪$where：Minecraft ${info.mcVersion}'
+        '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}',
+      );
       return;
     }
     // 解包目录结构不规范时，读原始 zip 内的版本 json 兜底，避免
@@ -739,8 +745,10 @@ class _ModpackTabState extends State<ModpackTab> {
       loaderVer,
     );
     if (zipReady) {
-      widget.onLog('必要依赖已就绪（整合包自带）：Minecraft ${info.mcVersion}'
-          '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}');
+      widget.onLog(
+        '必要依赖已就绪（整合包自带）：Minecraft ${info.mcVersion}'
+        '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}',
+      );
       return;
     }
 
@@ -773,13 +781,19 @@ class _ModpackTabState extends State<ModpackTab> {
       if (exact != null) {
         final srcRoot = gameRootOfInstance(exact);
         if (srcRoot != null) {
-          tracker.report(const DownloadTaskProgress(
-              '复用原版资源', 0, 1, '复制本地同版本实例中的文件…'));
-          final copied = await copyGameRootInIsolate(srcRoot, depRoot, exact.id);
+          tracker.report(
+            const DownloadTaskProgress('复用原版资源', 0, 1, '复制本地同版本实例中的文件…'),
+          );
+          final copied = await copyGameRootInIsolate(
+            srcRoot,
+            depRoot,
+            exact.id,
+          );
           if (hasManifestLoader(depRoot, req)) {
             onPhaseProgress?.call(0.5, '必要依赖就绪（已复用本地版本）');
-            tracker.report(const DownloadTaskProgress(
-                '复用原版资源', 1, 1, '已复用本地同版本实例'));
+            tracker.report(
+              const DownloadTaskProgress('复用原版资源', 1, 1, '已复用本地同版本实例'),
+            );
             tracker.finish();
             if (!mounted) return;
             _refreshResources();
@@ -789,23 +803,43 @@ class _ModpackTabState extends State<ModpackTab> {
               _status = '必要依赖已复用本地同版本实例：${exact.id}';
             });
             widget.onLog(
-                '必要依赖复用本地同版本实例：${exact.id}（复制 $copied 个文件，未联网下载）→ $depRoot');
+              '必要依赖复用本地同版本实例：${exact.id}（复制 $copied 个文件，未联网下载）→ $depRoot',
+            );
             return;
           }
         }
       }
-      final reuseSource = findReusableVanillaSource(searchRoots, info.mcVersion);
+      final reuseSource = findReusableVanillaSource(
+        searchRoots,
+        info.mcVersion,
+      );
       if (reuseSource != null) {
-        tracker.report(DownloadTaskProgress(
-            '复用原版资源', 0, 1, '复用 ${reuseSource.label} 的库与资源文件…'));
+        tracker.report(
+          DownloadTaskProgress(
+            '复用原版资源',
+            0,
+            1,
+            '复用 ${reuseSource.label} 的库与资源文件…',
+          ),
+        );
         final copied = await copySharedVanillaRootInIsolate(
-            reuseSource.root, depRoot, info.mcVersion);
+          reuseSource.root,
+          depRoot,
+          info.mcVersion,
+        );
         if (copied > 0) {
           widget.onLog(
-              '必要依赖复用本地原版资源：${reuseSource.label}（复制 $copied 个文件，免下 assets/libraries）');
+            '必要依赖复用本地原版资源：${reuseSource.label}（复制 $copied 个文件，免下 assets/libraries）',
+          );
         }
-        tracker.report(DownloadTaskProgress(
-            '复用原版资源', 1, 1, '已复用 ${reuseSource.label} 的库与资源'));
+        tracker.report(
+          DownloadTaskProgress(
+            '复用原版资源',
+            1,
+            1,
+            '已复用 ${reuseSource.label} 的库与资源',
+          ),
+        );
         onPhaseProgress?.call(0.1, '复用本地资源 ${reuseSource.label}');
         if (mounted) {
           setState(() {
@@ -834,7 +868,10 @@ class _ModpackTabState extends State<ModpackTab> {
           tracker.report(p);
           // 原版占依赖下载的 0~0.7，加载器占 0.7~1.0。
           // 补下阶段内部：依赖整体占 0~0.5，其中原版占前半。
-          onPhaseProgress?.call(p.ratio * 0.25, '原版 · ${p.stage} ${p.done}/${p.total}');
+          onPhaseProgress?.call(
+            p.ratio * 0.25,
+            '原版 · ${p.stage} ${p.done}/${p.total}',
+          );
           if (!mounted) return;
           setState(() {
             _depProgress = p.ratio * 0.7;
@@ -851,8 +888,11 @@ class _ModpackTabState extends State<ModpackTab> {
         final store = LauncherStore.load(widget.cfg.dataDir);
         // 与安装链路共用同一套 Java 解析：用户没在设置里手动指定时按版本
         // 自动探测本机运行时，不能因为「没选过」就把补下卡死在第一步。
-        final installerJava =
-            await resolveInstallerJava(depRoot, info.mcVersion, store.javaPath);
+        final installerJava = await resolveInstallerJava(
+          depRoot,
+          info.mcVersion,
+          store.javaPath,
+        );
         if (!installerJava.ok) {
           widget.onWarn(
             '安装 ${loaderKind.toUpperCase()} 需要 Java ${installerJava.need}，'
@@ -871,8 +911,10 @@ class _ModpackTabState extends State<ModpackTab> {
           onProgress: (p) {
             tracker.report(p);
             // 补下阶段内部：加载器占 0.25~0.5。
-            onPhaseProgress?.call(0.25 + p.ratio * 0.25,
-                '加载器 · ${p.stage} ${p.done}/${p.total}');
+            onPhaseProgress?.call(
+              0.25 + p.ratio * 0.25,
+              '加载器 · ${p.stage} ${p.done}/${p.total}',
+            );
             if (!mounted) return;
             setState(() {
               _depProgress = 0.7 + p.ratio * 0.3;
@@ -893,8 +935,10 @@ class _ModpackTabState extends State<ModpackTab> {
           onProgress: (p) {
             tracker.report(p);
             // 补下阶段内部：加载器占 0.25~0.5。
-            onPhaseProgress?.call(0.25 + p.ratio * 0.25,
-                '加载器 · ${p.stage} ${p.done}/${p.total}');
+            onPhaseProgress?.call(
+              0.25 + p.ratio * 0.25,
+              '加载器 · ${p.stage} ${p.done}/${p.total}',
+            );
             if (!mounted) return;
             setState(() {
               _depProgress = 0.7 + p.ratio * 0.3;
@@ -912,11 +956,14 @@ class _ModpackTabState extends State<ModpackTab> {
       _refreshResources();
       setState(() {
         _depProgress = 1;
-        _depStage = '完成：Minecraft ${info.mcVersion}'
+        _depStage =
+            '完成：Minecraft ${info.mcVersion}'
             '${info.loader.isNotEmpty ? ' · ${info.loader}' : ''}';
         _status = '必要依赖已下载到 $depRoot';
       });
-      widget.onLog('必要依赖下载完成：Minecraft ${info.mcVersion} · ${info.loader} → $depRoot');
+      widget.onLog(
+        '必要依赖下载完成：Minecraft ${info.mcVersion} · ${info.loader} → $depRoot',
+      );
     } catch (e) {
       tracker.fail(e);
       if (!mounted) return;
@@ -956,9 +1003,7 @@ class _ModpackTabState extends State<ModpackTab> {
         if (mounted) setState(() => _modStage = '正在解包整合包…');
         root = modpackWorkDir(
           widget.cfg.dataDir,
-          info.name.isNotEmpty
-              ? info.name
-              : pack.split(RegExp(r'[\\/]')).last,
+          info.name.isNotEmpty ? info.name : pack.split(RegExp(r'[\\/]')).last,
         );
         final (_, msg, stats) = await unpackModpackWithRetry(
           pack,
@@ -1032,19 +1077,24 @@ class _ModpackTabState extends State<ModpackTab> {
         final paths = localModJarPaths(rootDir);
         // 几百个 jar 逐个解中央目录，放 isolate 里跑，避免界面卡住。
         try {
-          localIds.addAll(await Isolate.run(() {
-            final ids = <String>{};
-            for (final p in paths) {
-              final id = readSelfModId(p);
-              if (id.isNotEmpty) ids.add(id);
-            }
-            return ids;
-          }));
+          localIds.addAll(
+            await Isolate.run(() {
+              final ids = <String>{};
+              for (final p in paths) {
+                final id = readSelfModId(p);
+                if (id.isNotEmpty) ids.add(id);
+              }
+              return ids;
+            }),
+          );
         } catch (_) {}
       }
       bool alreadyThere(String fileName) {
-        final base =
-            fileName.replaceAll('\\', '/').split('/').last.toLowerCase();
+        final base = fileName
+            .replaceAll('\\', '/')
+            .split('/')
+            .last
+            .toLowerCase();
         if (localNames.contains(base) || localKeys.contains(modNameKey(base))) {
           return true;
         }
@@ -1060,12 +1110,14 @@ class _ModpackTabState extends State<ModpackTab> {
         final out = resolvePackModPath(rootDir, m.relativePath);
         if (alreadyThere(m.relativePath) || File(out).existsSync()) continue;
         if (m.hasUrl) {
-          tasks.add(NetFile(
-            _unifiedUrls(m.urls),
-            out,
-            checker: FileChecker(actualSize: m.size, hash: m.sha1),
-            health: health,
-          ));
+          tasks.add(
+            NetFile(
+              _unifiedUrls(m.urls),
+              out,
+              checker: FileChecker(actualSize: m.size, hash: m.sha1),
+              health: health,
+            ),
+          );
         } else if (m.needsResolve) {
           toResolve.add(m);
         }
@@ -1088,7 +1140,9 @@ class _ModpackTabState extends State<ModpackTab> {
             if (mounted) {
               final text = '解析直链 $finished/$resolveTotal · ${m.label}';
               onPhaseProgress?.call(
-                  0.5 + (finished / resolveTotal) * 0.1, text);
+                0.5 + (finished / resolveTotal) * 0.1,
+                text,
+              );
               setState(() {
                 _modStage = text;
                 _status = text;
@@ -1133,8 +1187,10 @@ class _ModpackTabState extends State<ModpackTab> {
                     : m.label;
                 if (m.projectId > 0) {
                   try {
-                    final slug =
-                        await resolveCfSlug(m.projectId, cache: cfCache);
+                    final slug = await resolveCfSlug(
+                      m.projectId,
+                      cache: cfCache,
+                    );
                     label =
                         '$label → ${cfFilePageUrl(m.projectId, m.fileId, slug: slug)}';
                   } catch (_) {
@@ -1164,17 +1220,21 @@ class _ModpackTabState extends State<ModpackTab> {
             // 解析出的真实文件名可能与占位名不同，用真实名重建目标路径；
             // 包内已自带（含只差加载器段的命名变体）就直接跳过，不重复下载。
             try {
-              final realOut =
-                  resolvePackModPath(rootDir, 'mods/${link.fileName}');
+              final realOut = resolvePackModPath(
+                rootDir,
+                'mods/${link.fileName}',
+              );
               if (alreadyThere(link.fileName) || File(realOut).existsSync()) {
                 return;
               }
-              tasks.add(NetFile(
-                DlSources.forFile(link.url),
-                realOut,
-                checker: FileChecker(actualSize: link.size),
-                health: health,
-              ));
+              tasks.add(
+                NetFile(
+                  DlSources.forFile(link.url),
+                  realOut,
+                  checker: FileChecker(actualSize: link.size),
+                  health: health,
+                ),
+              );
             } catch (e) {
               // 结果落地（路径/入队）异常同样记失败，不静默漏掉。
               unresolved++;
@@ -1196,20 +1256,24 @@ class _ModpackTabState extends State<ModpackTab> {
         if (aborted) {
           final rest = resolveTotal - finished;
           if (rest > 0) {
-            _modFetchFailures.add(abortRate
-                ? '其余 $rest 个 Mod 因 CurseForge Key 限流未解析，稍后重跑即可'
-                : '其余 $rest 个 Mod 因 CurseForge 通道连续无响应未解析，稍后重跑即可');
+            _modFetchFailures.add(
+              abortRate
+                  ? '其余 $rest 个 Mod 因 CurseForge Key 限流未解析，稍后重跑即可'
+                  : '其余 $rest 个 Mod 因 CurseForge 通道连续无响应未解析，稍后重跑即可',
+            );
           }
-          widget.onWarn(abortRate
-              ? (cfApiKeyPool.total > 1
-                  ? 'CurseForge Key 池（${cfApiKeyPool.total} 枚）已全部限流，先停在已解析的部分。'
-                      '等 1–2 分钟重跑会从断点继续；填一枚自己的 Key 可立即恢复。'
-                  : 'CurseForge 直链解析连续限流（HTTP 429），先停在已解析的部分。'
-                      '等 1–2 分钟重跑会从断点继续；'
-                      '或在设置页填一枚自己的 Key 立即恢复。')
-              : 'CurseForge 直链解析连续 3 次无响应（公益镜像与官方 API 均未返回），'
-                  '已提前停止解析，避免每个 Mod 都等满超时。'
-                  '稍后重跑会从断点继续。');
+          widget.onWarn(
+            abortRate
+                ? (cfApiKeyPool.total > 1
+                      ? 'CurseForge Key 池（${cfApiKeyPool.total} 枚）已全部限流，先停在已解析的部分。'
+                            '等 1–2 分钟重跑会从断点继续；填一枚自己的 Key 可立即恢复。'
+                      : 'CurseForge 直链解析连续限流（HTTP 429），先停在已解析的部分。'
+                            '等 1–2 分钟重跑会从断点继续；'
+                            '或在设置页填一枚自己的 Key 立即恢复。')
+                : 'CurseForge 直链解析连续 3 次无响应（公益镜像与官方 API 均未返回），'
+                      '已提前停止解析，避免每个 Mod 都等满超时。'
+                      '稍后重跑会从断点继续。',
+          );
         }
       }
       if (!mounted) return;
@@ -1258,12 +1322,13 @@ class _ModpackTabState extends State<ModpackTab> {
           final stageText = p.stage == '合并'
               ? p.message
               : '下载 Mod ${p.done}/${p.total}'
-                  '${health.disabledChannels.isEmpty ? '' : ' · ${health.describe()}'}';
+                    '${health.disabledChannels.isEmpty ? '' : ' · ${health.describe()}'}';
           // 补下阶段内部：Mod 下载占 0.6~1.0。
           onPhaseProgress?.call(0.6 + downloadPart * 0.4, stageText);
           if (!mounted) return;
           setState(() {
-            _modProgress = (resolveTotal > 0 ? 0.3 : 0) +
+            _modProgress =
+                (resolveTotal > 0 ? 0.3 : 0) +
                 downloadPart * (resolveTotal > 0 ? 0.7 : 1);
             _modStage = stageText;
             _status = _modStage;
@@ -1287,7 +1352,8 @@ class _ModpackTabState extends State<ModpackTab> {
       }
       setState(() {
         _modProgress = 1;
-        _modStage = '完成：成功 ${tasks.length - failed}/${tasks.length}'
+        _modStage =
+            '完成：成功 ${tasks.length - failed}/${tasks.length}'
             '${unresolved > 0 ? '，$unresolved 个直链解析失败' : ''}'
             '${remain ? '（仍有缺失，可重试）' : ''}';
         _status = 'Mod 下载完成：$_modStage';
@@ -1316,7 +1382,6 @@ class _ModpackTabState extends State<ModpackTab> {
     }
   }
 
-
   /// 设置当前流水线阶段 + 该步子进度（0~1），同步驱动总进度条与步骤条。
   void _setPipelinePhase(PackPipelinePhase phase, double ratio, String detail) {
     if (!mounted) return;
@@ -1343,12 +1408,11 @@ class _ModpackTabState extends State<ModpackTab> {
     final srcBytes = dirSizeBytes(workDir);
     final need = estimatePackNeedBytes(srcBytes);
     if (hasEnoughDiskSpace(freeBytes: free, needBytes: need)) {
-      widget.onLog(
-        '空间预检通过：需要约 ${formatBytes(need)}，剩余 ${formatBytes(free)}',
-      );
+      widget.onLog('空间预检通过：需要约 ${formatBytes(need)}，剩余 ${formatBytes(free)}');
       return true;
     }
-    final msg = '磁盘空间不足：打包约需 ${formatBytes(need)}，'
+    final msg =
+        '磁盘空间不足：打包约需 ${formatBytes(need)}，'
         '$parent 所在盘仅剩 ${formatBytes(free)}。'
         '请清理空间后重试（可用下方「清理解包缓存」腾出几十 GB）。';
     if (mounted) setState(() => _status = msg);
@@ -1384,8 +1448,10 @@ class _ModpackTabState extends State<ModpackTab> {
       return;
     }
     if (targets.isEmpty) {
-      widget.onWarn('没有可清理的解包缓存'
-          '${keep != null ? '（当前包的目录已保留）' : ''}');
+      widget.onWarn(
+        '没有可清理的解包缓存'
+        '${keep != null ? '（当前包的目录已保留）' : ''}',
+      );
       return;
     }
     final ok = await showDialog<bool>(
@@ -1429,7 +1495,8 @@ class _ModpackTabState extends State<ModpackTab> {
     );
     if (mounted) {
       setState(() {
-        _status = '已清理解包缓存，释放约 ${formatBytes(freed)}'
+        _status =
+            '已清理解包缓存，释放约 ${formatBytes(freed)}'
             '${failed > 0 ? '（$failed 个被系统拦截）' : ''}';
       });
       if (failed > 0) {
@@ -1460,11 +1527,9 @@ class _ModpackTabState extends State<ModpackTab> {
   }) async {
     final pack = _packPath;
     if (pack == null) return null;
-    final out = outPath ??
-        modpackCompletePackOutputPath(
-          pack,
-          fallbackDir: widget.cfg.dataDir,
-        );
+    final out =
+        outPath ??
+        modpackCompletePackOutputPath(pack, fallbackDir: widget.cfg.dataDir);
     if (!force && isCompletePackUpToDate(out, root)) {
       if (mounted) {
         setState(() {
@@ -1599,7 +1664,9 @@ class _ModpackTabState extends State<ModpackTab> {
     setState(() {
       _pipelineRunning = true;
       _pipelineProgress = 0;
-      _pipelinePhase = resumeLocalize ? PackPipelinePhase.localize : PackPipelinePhase.unpack;
+      _pipelinePhase = resumeLocalize
+          ? PackPipelinePhase.localize
+          : PackPipelinePhase.unpack;
       _pipelineDetail = resumeLocalize ? '复用已补下目录…' : '准备解包…';
       _pipelineFailed = false;
       _phaseProgress.clear();
@@ -1611,10 +1678,11 @@ class _ModpackTabState extends State<ModpackTab> {
       _status = buildCompleteOnly
           ? '正在按配置补充完整包…'
           : fetchOnly
-              ? '仅补下中…'
-              : '一键汉化中…';
+          ? '仅补下中…'
+          : '一键汉化中…';
       // 每次开跑都清空翻译进度，避免上一轮的手册条残留。
       _translateModProgress = null;
+      _modBatchProgressSeen = false;
       _translateModStage = '';
       _translateManualProgress = null;
       _translateManualStage = '';
@@ -1641,9 +1709,10 @@ class _ModpackTabState extends State<ModpackTab> {
         if (mounted) setState(() => _unpackDir = root);
         _refreshResources();
       } else {
-        final workDir = modpackWorkDir(widget.cfg.dataDir, info.name.isNotEmpty
-            ? info.name
-            : pack.split(RegExp(r'[\\/]')).last);
+        final workDir = modpackWorkDir(
+          widget.cfg.dataDir,
+          info.name.isNotEmpty ? info.name : pack.split(RegExp(r'[\\/]')).last,
+        );
         // 「仅补下」是增量语义：本会话已经为这个包解包过，就直接复用工作目录，
         // 只补缺的依赖与 Mod。旧实现不区分 fetchOnly，一律先 deleteSync 整个
         // 工作目录再重解包，会把上一轮已下好的几百个 jar 连同进度一起删掉重下，
@@ -1658,147 +1727,158 @@ class _ModpackTabState extends State<ModpackTab> {
           _setPipelinePhase(PackPipelinePhase.unpack, 1, '复用已解包目录，跳过重新解包');
           widget.onLog('复用已解包目录 $root，只补缺失文件');
         } else {
-        root = workDir;
-        // 重复汉化同一包时先清空旧产物，避免上次残留的 jar 混进来。
-        // 清不掉就别继续：残留文件会被打进新包，必须让用户知道。
-        final cleared = deleteTreeVerified(root);
-        if (cleared == DeleteOutcome.blocked) {
-          widget.onWarn(
-            '上一轮的解包目录删不掉（删除被系统静默拦截）：$root\n'
-            '请关闭安全软件的文件保护，或手动删除该目录后重试。',
-          );
-          if (mounted) {
-            setState(() {
-              _pipelineFailed = true;
-              _pipelinePhase = PackPipelinePhase.unpack;
-              _pipelineDetail = '解包目录无法清理';
-              _status = '解包目录无法清理，已停止：$root';
-            });
-          }
-          return;
-        }
-        // 解包放到后台 isolate：1~2 GB 完整包同步解压会卡死主线程，
-        // 表现为点击后长时间无响应、按钮来不及禁用被重复点 → 白屏闪退。
-        // isolate 无法实时回传逐文件进度，改为阶段式提示，完成后一次性刷新。
-        _setPipelinePhase(PackPipelinePhase.unpack, 0.05, '正在后台解包整合包…');
-        final (_, msg, stats) = await unpackModpackWithRetry(
-          pack,
-          root,
-          onRetry: (attempt, error) {
+          root = workDir;
+          // 重复汉化同一包时先清空旧产物，避免上次残留的 jar 混进来。
+          // 清不掉就别继续：残留文件会被打进新包，必须让用户知道。
+          final cleared = deleteTreeVerified(root);
+          if (cleared == DeleteOutcome.blocked) {
+            widget.onWarn(
+              '上一轮的解包目录删不掉（删除被系统静默拦截）：$root\n'
+              '请关闭安全软件的文件保护，或手动删除该目录后重试。',
+            );
             if (mounted) {
-              _setPipelinePhase(
-                PackPipelinePhase.unpack,
-                0.05,
-                '解包被占用，第 $attempt 次重试…',
-              );
+              setState(() {
+                _pipelineFailed = true;
+                _pipelinePhase = PackPipelinePhase.unpack;
+                _pipelineDetail = '解包目录无法清理';
+                _status = '解包目录无法清理，已停止：$root';
+              });
             }
-          },
-        );
-        if (!File('$root${Platform.pathSeparator}mods').existsSync() &&
-            !Directory('$root${Platform.pathSeparator}mods').existsSync()) {
-          // 允许 mod 散在根目录（部分自制 zip），交由扫描器递归判断；
-          // 只有完全解不出文件时才判定失败。
-          if (stats.files == 0) {
-            widget.onWarn('解包未得到任何文件：$msg');
-            if (mounted) setState(() => _status = '解包失败：$msg');
             return;
           }
-        }
-        if (!mounted) return;
-        _setPipelinePhase(PackPipelinePhase.unpack, 1, '解包完成，共 ${stats.files} 个文件');
-        }
-      if (!mounted) return;
-      // 先登记解包目录，再重算缺失资源：这样资源判定走已解包的目录，
-      // 不会再为「未解包完整包」同步读一遍 1~2 GB 的 zip 中央目录。
-      setState(() => _unpackDir = root);
-      rootForBundle = root;
-      _refreshResources();
-
-      // ② PCL 式自动补下：解包后立即下载必要依赖与缺失 Mod，点击即执行。
-      //    两批下载分别登记到「下载管理」会话，本页内嵌逐文件进度条可实时查看。
-      _setPipelinePhase(PackPipelinePhase.fetch, 0, '正在检查缺失资源…');
-      final report = _resources;
-      if (report != null && report.hasAnyMissing) {
-        final dep = report.hasMissingDependency
-            ? '必要依赖 ${report.missingDependencies.length} 项'
-            : '';
-        final mod = report.hasMissingMod ? 'Mod ${report.mods.length} 个' : '';
-        final parts = [dep, mod].where((s) => s.isNotEmpty).join('、');
-        _setPipelinePhase(PackPipelinePhase.fetch, 0.02, '待补下：$parts');
-        widget.onLog('一键汉化自动补下：$parts');
-      }
-
-      // ②-a 必要依赖（Minecraft + 加载器）：装进玩家选的实例/游戏目录。
-      if (_mcDir.trim().isEmpty) {
-        // 未设目录时退回当前实例/游戏根，保证一键流程不中断。
-        _mcDir = _defaultWorkDir();
-        _mcCtl.text = _mcDir;
-        _refreshResources();
-      }
-      _setPipelinePhase(PackPipelinePhase.fetch, 0.05, '检查必要依赖…');
-      await _downloadDependencies(
-        onPhaseProgress: (ratio, detail) =>
-            _setPipelinePhase(PackPipelinePhase.fetch, ratio.clamp(0.0, 0.5), detail),
-      );
-      if (!mounted) return;
-      if (_cancelRequested) {
-        _setPipelinePhase(PackPipelinePhase.fetch, 0, '已取消补下');
-        return;
-      }
-      // 依赖已齐时会早退、没有进度回调，这里显式推进到中点避免阶段条跳变。
-      _setPipelinePhase(PackPipelinePhase.fetch, 0.5, '必要依赖就绪');
-
-      // ②-b 缺失 Mod：下载到解包目录，汉化扫描与重打包都会带走。
-      _setPipelinePhase(PackPipelinePhase.fetch, 0.5, '检查缺失 Mod…');
-      await _downloadMissingMods(
-        onPhaseProgress: (ratio, detail) =>
-            _setPipelinePhase(PackPipelinePhase.fetch, ratio.clamp(0.5, 1.0), detail),
-      );
-      if (!mounted) return;
-      _setPipelinePhase(PackPipelinePhase.fetch, 1, '补下完成');
-      final after = _resources;
-      if (after != null && after.hasAnyMissing) {
-        fetchNote = '（部分资源仍缺，下次一键汉化会继续补下）';
-      }
-
-      // 「按配置补充成完整包」：补下结束就打包落盘，不翻译、不出汉化包。
-      if (buildCompleteOnly) {
-        final out = await _saveCompletePack(root, force: true);
-        if (!mounted) return;
-        final stillMissing = after == null
-            ? 0
-            : after.missingDependencies.length + after.mods.length;
-        setState(() {
-          _pipelineFailed = out == null;
-          if (out != null) {
-            _pipelineProgress = 1;
-            // 目录已按配置补齐，可随时接着汉化，复用同一份文件。
-            _fetchDoneAwaitingLocalize = true;
+          // 解包放到后台 isolate：1~2 GB 完整包同步解压会卡死主线程，
+          // 表现为点击后长时间无响应、按钮来不及禁用被重复点 → 白屏闪退。
+          // isolate 无法实时回传逐文件进度，改为阶段式提示，完成后一次性刷新。
+          _setPipelinePhase(PackPipelinePhase.unpack, 0.05, '正在后台解包整合包…');
+          final (_, msg, stats) = await unpackModpackWithRetry(
+            pack,
+            root,
+            onRetry: (attempt, error) {
+              if (mounted) {
+                _setPipelinePhase(
+                  PackPipelinePhase.unpack,
+                  0.05,
+                  '解包被占用，第 $attempt 次重试…',
+                );
+              }
+            },
+          );
+          if (!File('$root${Platform.pathSeparator}mods').existsSync() &&
+              !Directory('$root${Platform.pathSeparator}mods').existsSync()) {
+            // 允许 mod 散在根目录（部分自制 zip），交由扫描器递归判断；
+            // 只有完全解不出文件时才判定失败。
+            if (stats.files == 0) {
+              widget.onWarn('解包未得到任何文件：$msg');
+              if (mounted) setState(() => _status = '解包失败：$msg');
+              return;
+            }
           }
-          _status = out == null
-              ? '完整包保存失败，详见日志'
-              : '完整包已保存：$out'
-                  '${stillMissing > 0 ? '（仍缺 $stillMissing 项，可再点一次补齐）' : '（含全部 Mod 与配置，可直接导入启动器）'}';
-        });
-        return;
-      }
+          if (!mounted) return;
+          _setPipelinePhase(
+            PackPipelinePhase.unpack,
+            1,
+            '解包完成，共 ${stats.files} 个文件',
+          );
+        }
+        if (!mounted) return;
+        // 先登记解包目录，再重算缺失资源：这样资源判定走已解包的目录，
+        // 不会再为「未解包完整包」同步读一遍 1~2 GB 的 zip 中央目录。
+        setState(() => _unpackDir = root);
+        rootForBundle = root;
+        _refreshResources();
 
-      // 「仅补下」模式：停在这里，保留工作目录供后续单独汉化复用。
-      if (fetchOnly) {
-        // 仍有缺口时不能只报「已完成」：否则用户以为补下成功，直接继续汉化
-        // 会把缺 Mod 的包打包出去。数字明确写进状态行，失败清单本来也会列。
-        final stillMissing = after == null
-            ? 0
-            : after.missingDependencies.length + after.mods.length;
-        setState(() {
-          _fetchDoneAwaitingLocalize = true;
-          _status = '仅补下结束：${after?.localModCount ?? 0} 个 Mod 已就绪'
-              '${stillMissing > 0 ? '，仍缺 $stillMissing 项（可重试补下）' : '，资源已齐'}；'
-              '点「继续汉化」复用此目录，不会重新下载';
-        });
-        _setPipelinePhase(PackPipelinePhase.fetch, 1, '仅补下完成，待汉化');
-        return;
-      }
+        // ② PCL 式自动补下：解包后立即下载必要依赖与缺失 Mod，点击即执行。
+        //    两批下载分别登记到「下载管理」会话，本页内嵌逐文件进度条可实时查看。
+        _setPipelinePhase(PackPipelinePhase.fetch, 0, '正在检查缺失资源…');
+        final report = _resources;
+        if (report != null && report.hasAnyMissing) {
+          final dep = report.hasMissingDependency
+              ? '必要依赖 ${report.missingDependencies.length} 项'
+              : '';
+          final mod = report.hasMissingMod ? 'Mod ${report.mods.length} 个' : '';
+          final parts = [dep, mod].where((s) => s.isNotEmpty).join('、');
+          _setPipelinePhase(PackPipelinePhase.fetch, 0.02, '待补下：$parts');
+          widget.onLog('一键汉化自动补下：$parts');
+        }
+
+        // ②-a 必要依赖（Minecraft + 加载器）：装进玩家选的实例/游戏目录。
+        if (_mcDir.trim().isEmpty) {
+          // 未设目录时退回当前实例/游戏根，保证一键流程不中断。
+          _mcDir = _defaultWorkDir();
+          _mcCtl.text = _mcDir;
+          _refreshResources();
+        }
+        _setPipelinePhase(PackPipelinePhase.fetch, 0.05, '检查必要依赖…');
+        await _downloadDependencies(
+          onPhaseProgress: (ratio, detail) => _setPipelinePhase(
+            PackPipelinePhase.fetch,
+            ratio.clamp(0.0, 0.5),
+            detail,
+          ),
+        );
+        if (!mounted) return;
+        if (_cancelRequested) {
+          _setPipelinePhase(PackPipelinePhase.fetch, 0, '已取消补下');
+          return;
+        }
+        // 依赖已齐时会早退、没有进度回调，这里显式推进到中点避免阶段条跳变。
+        _setPipelinePhase(PackPipelinePhase.fetch, 0.5, '必要依赖就绪');
+
+        // ②-b 缺失 Mod：下载到解包目录，汉化扫描与重打包都会带走。
+        _setPipelinePhase(PackPipelinePhase.fetch, 0.5, '检查缺失 Mod…');
+        await _downloadMissingMods(
+          onPhaseProgress: (ratio, detail) => _setPipelinePhase(
+            PackPipelinePhase.fetch,
+            ratio.clamp(0.5, 1.0),
+            detail,
+          ),
+        );
+        if (!mounted) return;
+        _setPipelinePhase(PackPipelinePhase.fetch, 1, '补下完成');
+        final after = _resources;
+        if (after != null && after.hasAnyMissing) {
+          fetchNote = '（部分资源仍缺，下次一键汉化会继续补下）';
+        }
+
+        // 「按配置补充成完整包」：补下结束就打包落盘，不翻译、不出汉化包。
+        if (buildCompleteOnly) {
+          final out = await _saveCompletePack(root, force: true);
+          if (!mounted) return;
+          final stillMissing = after == null
+              ? 0
+              : after.missingDependencies.length + after.mods.length;
+          setState(() {
+            _pipelineFailed = out == null;
+            if (out != null) {
+              _pipelineProgress = 1;
+              // 目录已按配置补齐，可随时接着汉化，复用同一份文件。
+              _fetchDoneAwaitingLocalize = true;
+            }
+            _status = out == null
+                ? '完整包保存失败，详见日志'
+                : '完整包已保存：$out'
+                      '${stillMissing > 0 ? '（仍缺 $stillMissing 项，可再点一次补齐）' : '（含全部 Mod 与配置，可直接导入启动器）'}';
+          });
+          return;
+        }
+
+        // 「仅补下」模式：停在这里，保留工作目录供后续单独汉化复用。
+        if (fetchOnly) {
+          // 仍有缺口时不能只报「已完成」：否则用户以为补下成功，直接继续汉化
+          // 会把缺 Mod 的包打包出去。数字明确写进状态行，失败清单本来也会列。
+          final stillMissing = after == null
+              ? 0
+              : after.missingDependencies.length + after.mods.length;
+          setState(() {
+            _fetchDoneAwaitingLocalize = true;
+            _status =
+                '仅补下结束：${after?.localModCount ?? 0} 个 Mod 已就绪'
+                '${stillMissing > 0 ? '，仍缺 $stillMissing 项（可重试补下）' : '，资源已齐'}；'
+                '点「继续汉化」复用此目录，不会重新下载';
+          });
+          _setPipelinePhase(PackPipelinePhase.fetch, 1, '仅补下完成，待汉化');
+          return;
+        }
       }
 
       // ③ 扫描 + 翻译 + 内置汉化包。
@@ -1815,6 +1895,7 @@ class _ModpackTabState extends State<ModpackTab> {
         cfg: widget.cfg,
         unpackDir: root,
         gameVersion: info.mcVersion,
+        onLog: widget.onLog,
         onStage: (stage) {
           if (!mounted) return;
           // 阶段留痕：万一进程被系统杀掉（大包重打包内存峰值高），日志能
@@ -1846,25 +1927,44 @@ class _ModpackTabState extends State<ModpackTab> {
             _translateManualProgress = 0;
             _translateManualStage = '待译 ${summary.texts} 条';
           });
-          widget.onLog('扫描到手册类：${summary.label} · '
-              '待译 ${summary.texts} 条');
+          widget.onLog(
+            '扫描到手册类：${summary.label} · '
+            '待译 ${summary.texts} 条',
+          );
         },
-        onProgress: (done, total) {
+        onModBatchProgress: (done, total) {
           if (!mounted) return;
-          final ratio = total <= 0
-              ? 0.1
-              : 0.1 + (done / total).clamp(0.0, 1.0) * 0.8;
-          final modP = total <= 0 ? 0.0 : (done / total).clamp(0.0, 1.0);
+          _modBatchProgressSeen = true;
+          final p = total <= 0 ? 0.0 : (done / total).clamp(0.0, 1.0);
           setState(() {
-            _translateModProgress = modP;
+            // 批次阶段占 Mod 卡片 0~90%，留给后面的逐条结算收口到 100%。
+            _translateModProgress = p * 0.9;
             _translateModStage = total > 0
-                ? '词条 $done/$total'
+                ? 'Mod 翻译批次 $done/$total'
                 : '正在翻译 Mod…';
           });
           _setPipelinePhase(
             PackPipelinePhase.localize,
+            0.1 + p * 0.45,
+            total > 0 ? 'Mod 翻译 $done/$total' : '正在翻译 Mod…',
+          );
+        },
+        onProgress: (done, total) {
+          if (!mounted) return;
+          final modP = total <= 0 ? 0.0 : (done / total).clamp(0.0, 1.0);
+          // 有批次进度时接在 90%/55% 之后继续走，避免进度条从 100% 掉回 0%。
+          final cardP = _modBatchProgressSeen ? 0.9 + modP * 0.1 : modP;
+          final ratio = _modBatchProgressSeen
+              ? 0.55 + modP * 0.1
+              : 0.1 + modP * 0.55;
+          setState(() {
+            _translateModProgress = cardP;
+            _translateModStage = total > 0 ? '翻译进度 $done/$total' : '正在翻译 Mod…';
+          });
+          _setPipelinePhase(
+            PackPipelinePhase.localize,
             ratio,
-            total > 0 ? 'Mod 词条 $done/$total' : '正在翻译 Mod…',
+            total > 0 ? 'Mod 翻译 $done/$total' : '正在翻译 Mod…',
           );
         },
         onManualProgress: (done, total) {
@@ -1873,9 +1973,23 @@ class _ModpackTabState extends State<ModpackTab> {
           setState(() {
             _translateManualProgress = p;
             _translateManualStage = total > 0
-                ? '手册类词条 $done/$total'
+                ? '手册类进度 $done/$total'
                 : '正在翻译手册类…';
           });
+          _setPipelinePhase(
+            PackPipelinePhase.localize,
+            0.65 + p * 0.25,
+            total > 0 ? '手册类翻译 $done/$total' : '正在翻译手册类…',
+          );
+        },
+        onHardcodedProgress: (done, total, name) {
+          if (!mounted) return;
+          final p = total <= 0 ? 0.0 : (done / total).clamp(0.0, 1.0);
+          _setPipelinePhase(
+            PackPipelinePhase.localize,
+            0.9 + p * 0.09,
+            total > 0 ? '模组元数据写回 $done/$total' : '正在写回模组元数据…',
+          );
         },
       );
       if (!mounted) return;
@@ -1890,7 +2004,8 @@ class _ModpackTabState extends State<ModpackTab> {
           // 留存动作会把阶段推到 repack，这里还原成真正失败的阶段。
           _pipelinePhase = failedPhase;
           _pipelineDetail = result.error ?? '汉化失败';
-          _status = '一键汉化失败：${result.error}'
+          _status =
+              '一键汉化失败：${result.error}'
               '${_completePackPath != null ? '（已留存完整包，下次把它拖进整合包框即可跳过重下）' : ''}';
         });
         widget.onWarn('一键汉化失败：${result.error}');
@@ -1919,7 +2034,8 @@ class _ModpackTabState extends State<ModpackTab> {
           _pipelineFailed = true;
           _pipelinePhase = failedPhase;
           _pipelineDetail = '磁盘空间不足，已停止重打包';
-          _status = '重打包未执行：磁盘空间不足'
+          _status =
+              '重打包未执行：磁盘空间不足'
               '${_completePackPath != null ? '（已留存完整包，下次把它拖进整合包框即可跳过重下）' : ''}';
         });
         return;
@@ -1977,12 +2093,13 @@ class _ModpackTabState extends State<ModpackTab> {
         final scriptNote = result.manualScriptFiles > 0
             ? ' / 脚本 ${result.manualScriptFiles} 个'
             : '';
-        final manualNote = result.manualBooks > 0 ||
+        final manualNote =
+            result.manualBooks > 0 ||
                 questFiles > 0 ||
                 result.manualShaders > 0 ||
                 result.manualScriptFiles > 0
             ? '，手册 ${result.manualBooks} 本 / 任务书 $questFiles 份'
-                '$shaderNote$scriptNote'
+                  '$shaderNote$scriptNote'
             : '';
         final metaNote = result.hardcodedTexts > 0
             ? '，模组元数据 ${result.hardcodedJars} 个包 / ${result.hardcodedTexts} 处'
@@ -1990,7 +2107,8 @@ class _ModpackTabState extends State<ModpackTab> {
         final skippedNote = result.hardcodedSkipped > 0
             ? '，${result.hardcodedSkipped} 个 jar 带签名已跳过元数据写回'
             : '';
-        _status = '$fetchNote一键汉化并打包完成：${result.modCount} 个 Mod'
+        _status =
+            '$fetchNote一键汉化并打包完成：${result.modCount} 个 Mod'
             '$manualNote$metaNote$skippedNote，新译 ${result.appliedKeys} 条 · $packedPath';
       });
       widget.onLog(
@@ -2012,7 +2130,8 @@ class _ModpackTabState extends State<ModpackTab> {
       setState(() {
         _pipelineFailed = true;
         _pipelineDetail = '$e';
-        _status = '一键汉化失败：$e'
+        _status =
+            '一键汉化失败：$e'
             '${_completePackPath != null ? '（已留存完整包，下次把它拖进整合包框即可跳过重下）' : ''}';
       });
       widget.onWarn('一键汉化失败：$e');
@@ -2020,8 +2139,6 @@ class _ModpackTabState extends State<ModpackTab> {
       if (mounted) setState(() => _pipelineRunning = false);
     }
   }
-
-
 
   /// 把当前游戏实例导出为可分享的 mrpack（含私有清单 + overrides）。
   Future<void> _exportShare() async {
@@ -2042,32 +2159,35 @@ class _ModpackTabState extends State<ModpackTab> {
     );
     if (out == null || out.isEmpty) return;
     setState(() => _sharingBusy = true);
-    final res = exportModpack(ModpackExportConfig(
-      sourceInstanceDir: _mcDir,
-      outputPath: out,
-      name: _info?.name ?? '共享整合包',
-      packVersion: '1.0.0',
-      mcVersion: _info?.mcVersion ?? '',
-      loader: _info?.loader ?? '',
-      mode: ModpackExportMode.share,
-      includeConfig: _includeConfig,
-    ));
+    final res = exportModpack(
+      ModpackExportConfig(
+        sourceInstanceDir: _mcDir,
+        outputPath: out,
+        name: _info?.name ?? '共享整合包',
+        packVersion: '1.0.0',
+        mcVersion: _info?.mcVersion ?? '',
+        loader: _info?.loader ?? '',
+        mode: ModpackExportMode.share,
+        includeConfig: _includeConfig,
+      ),
+    );
     if (mounted) setState(() => _sharingBusy = false);
     if (res.ok) {
       setState(() => _status = res.message);
       widget.onLog(res.message);
-      StatsStore('${widget.cfg.dataDir}${Platform.pathSeparator}stats.json').record(
-        StatsEntry(
-          time: DateTime.now(),
-          mods: 0,
-          keys: 0,
-          translated: 0,
-          glossaryHit: 0,
-          durationMs: 0,
-          source: 'modpack',
-          detail: '导出分享包：${res.path}',
-        ),
-      );
+      StatsStore('${widget.cfg.dataDir}${Platform.pathSeparator}stats.json')
+          .record(
+            StatsEntry(
+              time: DateTime.now(),
+              mods: 0,
+              keys: 0,
+              translated: 0,
+              glossaryHit: 0,
+              durationMs: 0,
+              source: 'modpack',
+              detail: '导出分享包：${res.path}',
+            ),
+          );
     } else {
       widget.onWarn(res.message);
     }
@@ -2121,18 +2241,20 @@ class _ModpackTabState extends State<ModpackTab> {
     );
     final hosted = buildHostedMap(localSha1: localSha1, identities: identities);
 
-    final res = exportModpack(ModpackExportConfig(
-      sourceInstanceDir: _mcDir,
-      outputPath: out,
-      name: _info?.name ?? '整合包',
-      packVersion: '1.0.0',
-      mcVersion: _info?.mcVersion ?? '',
-      loader: _info?.loader ?? '',
-      mode: ModpackExportMode.modrinth,
-      includeConfig: _includeConfig,
-      hosted: hosted,
-      description: '由 MC 汉化启动器导出的 Modrinth 整合包',
-    ));
+    final res = exportModpack(
+      ModpackExportConfig(
+        sourceInstanceDir: _mcDir,
+        outputPath: out,
+        name: _info?.name ?? '整合包',
+        packVersion: '1.0.0',
+        mcVersion: _info?.mcVersion ?? '',
+        loader: _info?.loader ?? '',
+        mode: ModpackExportMode.modrinth,
+        includeConfig: _includeConfig,
+        hosted: hosted,
+        description: '由 MC 汉化启动器导出的 Modrinth 整合包',
+      ),
+    );
     if (mounted) setState(() => _sharingBusy = false);
     if (res.ok) {
       setState(() => _status = res.message);
@@ -2164,8 +2286,10 @@ class _ModpackTabState extends State<ModpackTab> {
       _localManifest = local;
       _shareDiff = diffManifests(local, manifest);
     });
-    widget.onLog('对比完成：${manifest.files.length} 个远端 mod，'
-        '本地 ${local.files.length} 个，差异 ${diffManifests(local, manifest).totalChanges} 项');
+    widget.onLog(
+      '对比完成：${manifest.files.length} 个远端 mod，'
+      '本地 ${local.files.length} 个，差异 ${diffManifests(local, manifest).totalChanges} 项',
+    );
   }
 
   /// 只把新增/变更的 mod 从分享包装进本地，不动本地独有文件。
@@ -2183,21 +2307,34 @@ class _ModpackTabState extends State<ModpackTab> {
           '确定继续吗？',
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('应用')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('应用'),
+          ),
         ],
       ),
     );
     if (confirm != true) return;
     setState(() => _sharingBusy = true);
     final modsDir = '$_mcDir${Platform.pathSeparator}mods';
-    final res = applyShareIncrement(zip, modsDir, diff, includeConfig: _includeConfig);
+    final res = applyShareIncrement(
+      zip,
+      modsDir,
+      diff,
+      includeConfig: _includeConfig,
+    );
     if (mounted) setState(() => _sharingBusy = false);
     if (res.ok) {
       setState(() {
         _status = res.message;
         _localManifest = buildShareManifest(modsDir);
-        _shareDiff = _incomingManifest == null ? null : diffManifests(_localManifest!, _incomingManifest!);
+        _shareDiff = _incomingManifest == null
+            ? null
+            : diffManifests(_localManifest!, _incomingManifest!);
       });
       widget.onLog(res.message);
     } else {
@@ -2220,7 +2357,9 @@ class _ModpackTabState extends State<ModpackTab> {
     final hasAny = res.hasAnyMissing;
     final borderColor = hasAny ? c.gold : c.grass;
     final bg = c.card2;
-    final icon = hasAny ? Icons.report_problem_outlined : Icons.check_circle_outline;
+    final icon = hasAny
+        ? Icons.report_problem_outlined
+        : Icons.check_circle_outline;
 
     String depText;
     if (deps.isEmpty) {
@@ -2241,7 +2380,8 @@ class _ModpackTabState extends State<ModpackTab> {
       final extra = res.needResolveCount > 0
           ? '，其中 ${res.needResolveCount} 个需联网解析直链'
           : '';
-      modText = '缺 ${mods.length} 个（清单声明 ${res.declaredModCount}'
+      modText =
+          '缺 ${mods.length} 个（清单声明 ${res.declaredModCount}'
           ' · 本地 ${res.localModCount}）$extra';
     }
 
@@ -2435,7 +2575,8 @@ class _ModpackTabState extends State<ModpackTab> {
   /// 「重打包」文案会对不上，改为一条简明进度 + 当前动作。
   Widget _bundleProgressCard(McColors c) {
     final pct = ((_pipelineProgress ?? 0) * 100).round();
-    final done = !_pipelineRunning && !_pipelineFailed && _completePackPath != null;
+    final done =
+        !_pipelineRunning && !_pipelineFailed && _completePackPath != null;
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -2463,10 +2604,10 @@ class _ModpackTabState extends State<ModpackTab> {
                 _pipelineRunning
                     ? '$pct%'
                     : _pipelineFailed
-                        ? '失败'
-                        : done
-                            ? '已保存'
-                            : '',
+                    ? '失败'
+                    : done
+                    ? '已保存'
+                    : '',
                 style: TextStyle(fontSize: 11, color: c.muted),
               ),
             ],
@@ -2503,12 +2644,12 @@ class _ModpackTabState extends State<ModpackTab> {
     final headline = _pipelineRunning
         ? '${((_pipelineProgress ?? 0) * 100).round()}%'
         : finished
-            ? '全部完成'
-            : _cancelRequested
-                ? '已取消'
-                : _pipelineFailed
-                    ? '失败'
-                    : '';
+        ? '全部完成'
+        : _cancelRequested
+        ? '已取消'
+        : _pipelineFailed
+        ? '失败'
+        : '';
     final views = buildPackStepViews(
       current: _pipelinePhase,
       phaseProgress: _phaseProgress,
@@ -2588,18 +2729,15 @@ class _ModpackTabState extends State<ModpackTab> {
     final titleColor = v.state == PackStepState.pending
         ? c.muted
         : v.state == PackStepState.failed
-            ? c.red
-            : c.text;
+        ? c.red
+        : c.text;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
           width: 24,
           height: 24,
-          decoration: BoxDecoration(
-            color: iconBg,
-            shape: BoxShape.circle,
-          ),
+          decoration: BoxDecoration(color: iconBg, shape: BoxShape.circle),
           child: v.state == PackStepState.running
               ? Padding(
                   padding: const EdgeInsets.all(5),
@@ -2626,15 +2764,12 @@ class _ModpackTabState extends State<ModpackTab> {
                     ),
                   ),
                   const SizedBox(width: 6),
-                  Text(
-                    switch (v.state) {
-                      PackStepState.done => '完成',
-                      PackStepState.running => '${(v.progress * 100).round()}%',
-                      PackStepState.failed => '失败',
-                      PackStepState.pending => '等待',
-                    },
-                    style: TextStyle(fontSize: 10.5, color: iconFg),
-                  ),
+                  Text(switch (v.state) {
+                    PackStepState.done => '完成',
+                    PackStepState.running => '${(v.progress * 100).round()}%',
+                    PackStepState.failed => '失败',
+                    PackStepState.pending => '等待',
+                  }, style: TextStyle(fontSize: 10.5, color: iconFg)),
                 ],
               ),
               const SizedBox(height: 2),
@@ -2680,23 +2815,27 @@ class _ModpackTabState extends State<ModpackTab> {
       parts.add(withStage('缺失 Mod ${pct(_modProgress)}', _modStage));
     }
     if (_translateModProgress != null) {
-      parts.add(withStage('翻译 Mod ${pct(_translateModProgress)}', _translateModStage));
+      parts.add(
+        withStage('翻译 Mod ${pct(_translateModProgress)}', _translateModStage),
+      );
     }
     if (_translateManualProgress != null) {
       final books = _manualBookCount > 0 ? '，$_manualBookCount 本' : '';
       final quests = _manualFtbFiles + _manualBqFiles;
       final ftb = quests > 0
           ? '，$quests 任务文件'
-              '（FTB $_manualFtbFiles · BQ $_manualBqFiles）'
+                '（FTB $_manualFtbFiles · BQ $_manualBqFiles）'
           : '';
       final shaders = _manualShaders > 0 ? '，光影 $_manualShaders 个' : '';
       final scripts = _manualScripts > 0 ? '，脚本 $_manualScripts 个' : '';
       final plugins = _manualPlugins > 0 ? '，插件 $_manualPlugins 个' : '';
       final texts = _manualTextCount > 0 ? '，$_manualTextCount 条' : '';
-      parts.add(withStage(
-        '手册 ${pct(_translateManualProgress)}$books$ftb$shaders$scripts$plugins$texts',
-        _translateManualStage,
-      ));
+      parts.add(
+        withStage(
+          '手册 ${pct(_translateManualProgress)}$books$ftb$shaders$scripts$plugins$texts',
+          _translateManualStage,
+        ),
+      );
     }
     final downloading = _resourceDownloading.isNotEmpty;
     return Row(
@@ -2749,8 +2888,8 @@ class _ModpackTabState extends State<ModpackTab> {
                 onPressed: (_busy || !hasPack)
                     ? null
                     : () => _oneClickPipeline(
-                          resumeLocalize: _fetchDoneAwaitingLocalize,
-                        ),
+                        resumeLocalize: _fetchDoneAwaitingLocalize,
+                      ),
                 icon: _pipelineRunning
                     ? const SizedBox(
                         width: 15,
@@ -2758,15 +2897,14 @@ class _ModpackTabState extends State<ModpackTab> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.bolt, size: 17),
-                label: Text(_repackedPackPath != null
-                    ? '再次一键汉化'
-                    : '一键汉化并打包'),
+                label: Text(_repackedPackPath != null ? '再次一键汉化' : '一键汉化并打包'),
               ),
               // 「仅补下」只把文件放进工作目录；这个是额外打成一个可直接导入、
               // 无需再联网下载的完整 zip —— 汉化失败或换机时不必重下几百个 Mod。
               if (!_pipelineRunning && hasPack)
                 Tooltip(
-                  message: '按整合包清单补齐全 Mod 与 Minecraft / 加载器依赖，'
+                  message:
+                      '按整合包清单补齐全 Mod 与 Minecraft / 加载器依赖，'
                       '另存为「原名_完整包.zip」，可直接导入启动器；'
                       '不翻译、不出汉化包。\n'
                       '下次要复用它：把这个 _完整包.zip 拖进整合包框当输入，'
@@ -2783,7 +2921,8 @@ class _ModpackTabState extends State<ModpackTab> {
               // 长期使用能累积几十 GB，用户完全无感知，给一个显式出口。
               if (!_pipelineRunning)
                 Tooltip(
-                  message: '删除 modpack_work 下其它整合包的解包目录（当前包保留）。'
+                  message:
+                      '删除 modpack_work 下其它整合包的解包目录（当前包保留）。'
                       '只删中间态，已生成的汉化包 / 完整包不受影响。',
                   child: TextButton.icon(
                     onPressed: _busy ? null : _cleanWorkCache,
@@ -2797,33 +2936,33 @@ class _ModpackTabState extends State<ModpackTab> {
                 Tooltip(
                   // 语义写清楚：它补齐的是「依赖 + Mod」，不是只补 Mod；
                   // 也不会翻译或重打包。已解包过的目录直接复用，不重新解压。
-                  message: '解包到工作目录并补齐 Minecraft / 加载器与缺失 Mod；'
+                  message:
+                      '解包到工作目录并补齐 Minecraft / 加载器与缺失 Mod；'
                       '不翻译、不重打包。已补下过的目录会直接复用，只下缺的文件。',
                   child: OutlinedButton.icon(
-                    onPressed: _busy ? null : () => _oneClickPipeline(fetchOnly: true),
+                    onPressed: _busy
+                        ? null
+                        : () => _oneClickPipeline(fetchOnly: true),
                     icon: const Icon(Icons.download_done, size: 16),
                     label: const Text('仅补下（不汉化）'),
                   ),
                 ),
               if (_fetchDoneAwaitingLocalize && !_pipelineRunning)
                 FilledButton.tonalIcon(
-                  onPressed: _busy ? null : () => _oneClickPipeline(resumeLocalize: true),
+                  onPressed: _busy
+                      ? null
+                      : () => _oneClickPipeline(resumeLocalize: true),
                   icon: const Icon(Icons.auto_awesome, size: 16),
                   label: const Text('继续汉化（复用已补下目录）'),
                 ),
               // 打包完整包不可中断（packModpack 无取消点），不显示无效的取消；
               // 汉化模式进入压缩阶段后同理，直接把「不可中断」写在按钮位置，
               // 免得用户点了没反应以为卡死。
-              if (_pipelineRunning &&
-                  _cancelRequested == false &&
-                  !_bundleMode)
+              if (_pipelineRunning && _cancelRequested == false && !_bundleMode)
                 _pipelinePhase == PackPipelinePhase.repack
                     ? const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 8),
-                        child: Text(
-                          '压缩中，无法中断',
-                          style: TextStyle(fontSize: 12),
-                        ),
+                        child: Text('压缩中，无法中断', style: TextStyle(fontSize: 12)),
                       )
                     : TextButton(
                         onPressed: () {
@@ -2850,7 +2989,9 @@ class _ModpackTabState extends State<ModpackTab> {
             ],
           ),
           if (_bundleMode) ...[
-            if (_pipelineRunning || _pipelineFailed || _completePackPath != null) ...[
+            if (_pipelineRunning ||
+                _pipelineFailed ||
+                _completePackPath != null) ...[
               const SizedBox(height: 10),
               _bundleProgressCard(c),
             ],
@@ -2922,17 +3063,13 @@ class _ModpackTabState extends State<ModpackTab> {
     );
   }
 
-
   @override
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        McPageHead(
-          title: '整合包汉化',
-          desc: '放入整合包一键汉化并打包 · 内置汉化包 · 安装与分享',
-        ),
+        McPageHead(title: '整合包汉化', desc: '放入整合包一键汉化并打包 · 内置汉化包 · 安装与分享'),
         Expanded(
           child: DropTarget(
             enable: !_busy,
@@ -2971,7 +3108,10 @@ class _ModpackTabState extends State<ModpackTab> {
                             children: [
                               FilledButton.icon(
                                 onPressed: _busy ? null : _pickPack,
-                                icon: const Icon(Icons.archive_outlined, size: 16),
+                                icon: const Icon(
+                                  Icons.archive_outlined,
+                                  size: 16,
+                                ),
                                 label: const Text('选择文件'),
                               ),
                               FilledButton.tonalIcon(
@@ -2982,13 +3122,19 @@ class _ModpackTabState extends State<ModpackTab> {
                               if (widget.onNavigateDownload != null)
                                 OutlinedButton.icon(
                                   onPressed: widget.onNavigateDownload,
-                                  icon: const Icon(Icons.download_outlined, size: 16),
+                                  icon: const Icon(
+                                    Icons.download_outlined,
+                                    size: 16,
+                                  ),
                                   label: const Text('从网上下载'),
                                 ),
                               if (_info != null || _packPath != null)
                                 OutlinedButton.icon(
                                   onPressed: _busy ? null : _clearPack,
-                                  icon: const Icon(Icons.clear_outlined, size: 16),
+                                  icon: const Icon(
+                                    Icons.clear_outlined,
+                                    size: 16,
+                                  ),
                                   label: const Text('清除'),
                                 ),
                             ],
@@ -3066,7 +3212,9 @@ class _ModpackTabState extends State<ModpackTab> {
                                   ? null
                                   : _goInstallInLauncher,
                               icon: const Icon(
-                                  Icons.sports_esports_outlined, size: 16),
+                                Icons.sports_esports_outlined,
+                                size: 16,
+                              ),
                               label: const Text('去资源下载页安装整合包'),
                             ),
                             if (_installablePackPath != null)
@@ -3075,7 +3223,10 @@ class _ModpackTabState extends State<ModpackTab> {
                                 child: Text(
                                   '待安装：${_installablePackPath!.split(Platform.pathSeparator).last}'
                                   '（已选整合包）',
-                                  style: TextStyle(fontSize: 11, color: c.muted),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: c.muted,
+                                  ),
                                 ),
                               ),
                           ],
@@ -3106,7 +3257,10 @@ class _ModpackTabState extends State<ModpackTab> {
                                     hintText: '当前实例目录',
                                     isDense: true,
                                   ),
-                                  style: TextStyle(fontSize: 11.5, color: c.text),
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: c.text,
+                                  ),
                                 ),
                               ),
                               const SizedBox(width: 8),
@@ -3151,7 +3305,10 @@ class _ModpackTabState extends State<ModpackTab> {
                               ),
                               OutlinedButton.icon(
                                 onPressed: _sharingBusy ? null : _compareShare,
-                                icon: const Icon(Icons.compare_arrows, size: 16),
+                                icon: const Icon(
+                                  Icons.compare_arrows,
+                                  size: 16,
+                                ),
                                 label: const Text('对比分享包'),
                               ),
                               FilterChip(
@@ -3163,7 +3320,8 @@ class _ModpackTabState extends State<ModpackTab> {
                               ),
                             ],
                           ),
-                          if (_incomingManifest != null && _shareDiff != null) ...[
+                          if (_incomingManifest != null &&
+                              _shareDiff != null) ...[
                             const SizedBox(height: 11),
                             Container(
                               padding: const EdgeInsets.all(12),
@@ -3185,27 +3343,48 @@ class _ModpackTabState extends State<ModpackTab> {
                                     ),
                                   ),
                                   const SizedBox(height: 8),
-                                  McKvRow('新增', '${_shareDiff!.added.length} 个'),
-                                  McKvRow('有更新', '${_shareDiff!.changed.length} 个'),
-                                  McKvRow('本地独有（不删除）', '${_shareDiff!.removed.length} 个'),
-                                  McKvRow('无变化', '${_shareDiff!.unchanged.length} 个'),
+                                  McKvRow(
+                                    '新增',
+                                    '${_shareDiff!.added.length} 个',
+                                  ),
+                                  McKvRow(
+                                    '有更新',
+                                    '${_shareDiff!.changed.length} 个',
+                                  ),
+                                  McKvRow(
+                                    '本地独有（不删除）',
+                                    '${_shareDiff!.removed.length} 个',
+                                  ),
+                                  McKvRow(
+                                    '无变化',
+                                    '${_shareDiff!.unchanged.length} 个',
+                                  ),
                                   if (_shareDiff!.added.isNotEmpty) ...[
                                     const SizedBox(height: 6),
                                     Text(
                                       '新增：${_shareDiff!.added.take(5).map((f) => f.path.split('/').last).join('、')}'
                                       '${_shareDiff!.added.length > 5 ? ' 等' : ''}',
-                                      style: TextStyle(fontSize: 11, color: c.muted),
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: c.muted,
+                                      ),
                                     ),
                                   ],
                                   const SizedBox(height: 10),
                                   FilledButton.icon(
-                                    onPressed: _sharingBusy || _shareDiff!.isEmpty
+                                    onPressed:
+                                        _sharingBusy || _shareDiff!.isEmpty
                                         ? null
                                         : _applyIncrement,
-                                    icon: const Icon(Icons.system_update_alt, size: 16),
-                                    label: Text(_shareDiff!.isEmpty
-                                        ? '已是最新'
-                                        : '应用增量（${_shareDiff!.added.length + _shareDiff!.changed.length}）'),
+                                    icon: const Icon(
+                                      Icons.system_update_alt,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      _shareDiff!.isEmpty
+                                          ? '已是最新'
+                                          : '应用增量（${_shareDiff!.added.length + _shareDiff!.changed.length}）',
+                                    ),
                                   ),
                                 ],
                               ),
@@ -3219,7 +3398,10 @@ class _ModpackTabState extends State<ModpackTab> {
                       const LinearProgressIndicator(),
                     ],
                     const SizedBox(height: 12),
-                    Text(_status, style: TextStyle(fontSize: 12, color: c.text2)),
+                    Text(
+                      _status,
+                      style: TextStyle(fontSize: 12, color: c.text2),
+                    ),
                     const SizedBox(height: 8),
                     const McNote(
                       '一键汉化会自动解包 → 补下缺失 Mod → 翻译全部 Mod → 内置中文资源包 → 重打包，'

@@ -17,10 +17,10 @@ const int kDefaultMaxItemsPerBatch = 40;
 
 /// 单批 token 预算（输入估算 + 输出预留）。
 ///
-/// 取值依据：主流兼容接口上下文普遍 ≥8k；本预算留足 system prompt（含术语
-/// 注入最多约 60 条 + 同批 40 条清单）与输出 JSON 的空间。普通 40 条短词条
-/// 约数百 token，远低于此值，故不改变既有分批行为；只有长段落才触发细分。
-const int kDefaultMaxTokensPerBatch = 6000;
+/// 普通 40 条短词条约 720 token，仍按 40 条成批；长段落在 1200 token
+/// 左右提前切批，避免 6000 token 大请求在慢速/限流供应商上跑到 120s 超时。
+/// 超时后拆半只是兜底，不能把常态请求都推到超时边缘。
+const int kDefaultMaxTokensPerBatch = 1200;
 
 /// 估算一段文本占用的 token 数（保守）。
 ///

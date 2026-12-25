@@ -15,8 +15,7 @@ import 'glossary_audit.dart' show GlossaryTermType;
 import 'jar_collect.dart' show collectJarsFromDir;
 import 'jar_utils.dart' show zhEntryName;
 import 'lang_parser.dart' show LangMeta, serializeLangZh;
-import 'localizer.dart'
-    show LocalizationPrep, prepareLocalizationsInIsolate;
+import 'localizer.dart' show LocalizationPrep, prepareLocalizationsInIsolate;
 import 'placeholders.dart' show checkTranslationKeepsPlaceholders, hasCjk;
 import 'quality.dart' show QualityReport, checkQuality;
 import 'async_env.dart';
@@ -38,11 +37,11 @@ enum WorkshopEntryStatus { scanned, running, done, failed }
 enum WorkshopTranslateMode { append, skipCovered, force, retryFailed }
 
 String workshopTranslateModeName(WorkshopTranslateMode mode) => switch (mode) {
-      WorkshopTranslateMode.append => 'append',
-      WorkshopTranslateMode.skipCovered => 'skipCovered',
-      WorkshopTranslateMode.force => 'force',
-      WorkshopTranslateMode.retryFailed => 'retryFailed',
-    };
+  WorkshopTranslateMode.append => 'append',
+  WorkshopTranslateMode.skipCovered => 'skipCovered',
+  WorkshopTranslateMode.force => 'force',
+  WorkshopTranslateMode.retryFailed => 'retryFailed',
+};
 
 WorkshopTranslateMode workshopTranslateModeFromName(String? name) =>
     switch (name) {
@@ -81,8 +80,9 @@ class WorkshopEntry {
   bool get allFailed => status == WorkshopEntryStatus.failed;
 
   /// 待人工校对的问题数（只算 error + warn，不含纯提示的 no_cjk / too_long）。
-  int get qcActionable =>
-      qc == null ? 0 : (qc!.summary.counts['error'] ?? 0) + (qc!.summary.counts['warn'] ?? 0);
+  int get qcActionable => qc == null
+      ? 0
+      : (qc!.summary.counts['error'] ?? 0) + (qc!.summary.counts['warn'] ?? 0);
 
   WorkshopEntry(
     this.path, {
@@ -94,13 +94,14 @@ class WorkshopEntry {
   String get name => path.split(Platform.pathSeparator).last;
 
   String get statusText => switch (status) {
-        WorkshopEntryStatus.scanned => '待翻译',
-        WorkshopEntryStatus.running => '翻译中',
-        WorkshopEntryStatus.done => '已处理',
-        WorkshopEntryStatus.failed => '失败',
-      };
+    WorkshopEntryStatus.scanned => '待翻译',
+    WorkshopEntryStatus.running => '翻译中',
+    WorkshopEntryStatus.done => '已处理',
+    WorkshopEntryStatus.failed => '失败',
+  };
 
-  Map<String, String> get remaining => prep?.remaining ?? const <String, String>{};
+  Map<String, String> get remaining =>
+      prep?.remaining ?? const <String, String>{};
 
   int get coveredKeys => translations.length;
 
@@ -139,6 +140,8 @@ class WorkshopTranslateResult {
   /// 翻译后仍残留的失败键总数（可被「仅重试失败项」继续处理）。
   final int failedKeys;
 
+  final List<String> warnings;
+
   const WorkshopTranslateResult({
     this.changedEntries = 0,
     this.appliedKeys = 0,
@@ -146,6 +149,7 @@ class WorkshopTranslateResult {
     this.skippedEntries = 0,
     this.overwrittenKeys = 0,
     this.failedKeys = 0,
+    this.warnings = const [],
   });
 }
 
@@ -212,10 +216,7 @@ Future<WorkshopScanResult> scanWorkshopDirectory(
       ..existingKeys = prep.baseTranslations.length
       ..prefilledKeys = prep.prefilled.length
       ..remainingKeys = prep.remaining.length
-      ..translations.addAll({
-        ...prep.baseTranslations,
-        ...prep.prefilled,
-      });
+      ..translations.addAll({...prep.baseTranslations, ...prep.prefilled});
     if (prep.remaining.isEmpty) {
       entry.status = WorkshopEntryStatus.done;
       entry.detail = '已有译名覆盖全部条目，可直接导出';
@@ -260,8 +261,7 @@ Future<WorkshopTranslateResult> translateWorkshopEntries(
             e.prep != null &&
             // retryFailed 允许整体失败的条目进入（它存的失败键正需要重试）；
             // 其余模式跳过整体失败条目，避免反复请求一直失败的源。
-            (retryFailed ||
-                e.status != WorkshopEntryStatus.failed),
+            (retryFailed || e.status != WorkshopEntryStatus.failed),
       )
       .toList();
 
@@ -275,7 +275,8 @@ Future<WorkshopTranslateResult> translateWorkshopEntries(
       // 覆盖达标：保留已有译文，整个 Mod 跳过，不占用请求。
       entry.qc = checkQuality(entry.prep!.baseFlat, entry.translations);
       entry.status = WorkshopEntryStatus.done;
-      entry.detail = '已译 ${(entry.coverage * 100).toStringAsFixed(0)}%，'
+      entry.detail =
+          '已译 ${(entry.coverage * 100).toStringAsFixed(0)}%，'
           '达跳过阈值，未重新翻译';
       skipped++;
       continue;
@@ -305,25 +306,93 @@ Future<WorkshopTranslateResult> translateWorkshopEntries(
   var rejected = 0;
   var overwritten = 0;
 
+  if (sourcesFor.isEmpty) {
+    final remainingFailed = entries.fold<int>(
+      0,
+      (sum, e) => sum + e.failedKeys.length,
+    );
+    return WorkshopTranslateResult(
+      changedEntries: 0,
+      appliedKeys: 0,
+      rejectedKeys: 0,
+      skippedEntries: skipped,
+      overwrittenKeys: 0,
+      failedKeys: remainingFailed,
+      warnings: const [],
+    );
+  }
+
+  // 所有 Mod 合并成一次后端调用：后端内部再按 token 切批 + maxWorkers 并发。
+  // 旧实现逐 Mod await，大多数 Mod 只有 1 批，maxWorkers 等同失效，几百个 Mod
+  // 会串行跑成小时级。同名 key 若在不同 Mod 原文不同，用合成 key 隔离。
+  final merged = <String, String>{};
+  final backendKeys = <WorkshopEntry, Map<String, String>>{};
+  var dupSeq = 0;
   for (final entry in sourcesFor.keys) {
     final src = sourcesFor[entry]!;
+    final mapping = <String, String>{};
+    for (final source in src.entries) {
+      var backendKey = source.key;
+      final existing = merged[backendKey];
+      if (existing != null && existing != source.value) {
+        do {
+          backendKey = '__mcw_${dupSeq++}__${source.key}';
+        } while (merged.containsKey(backendKey));
+      }
+      merged[backendKey] = source.value;
+      mapping[source.key] = backendKey;
+    }
+    backendKeys[entry] = mapping;
     entry.status = WorkshopEntryStatus.running;
     entry.detail = '翻译中 ${src.length} 条…';
     entry.warnings = const [];
-    try {
-      final (translated, backendWarnings) = await backend(src);
+  }
+
+  Map<String, String> allTranslated = const {};
+  List<String> backendWarnings = const [];
+  Object? backendError;
+  try {
+    final (tr, warns) = await backend(merged);
+    allTranslated = tr;
+    backendWarnings = warns;
+  } catch (e) {
+    backendError = e;
+  }
+
+  var firstEntry = true;
+  for (final entry in sourcesFor.keys) {
+    final src = sourcesFor[entry]!;
+    if (backendError != null) {
+      // 后端整体失败：把本批所有源键都记入失败清单，供「仅重试失败项」使用。
+      for (final source in src.entries) {
+        entry.failedKeys[source.key] = source.value;
+      }
+      entry.status = WorkshopEntryStatus.failed;
+      entry.detail = '翻译失败：$backendError（失败 ${src.length} 条，可重试）';
+      entry.warnings = ['$backendError'];
+    } else {
       final valid = <String, String>{};
       final problems = <String>[];
-
+      final mapping = backendKeys[entry]!;
       for (final source in src.entries) {
-        final zh = translated[source.key]?.trim() ?? '';
+        final zh = allTranslated[mapping[source.key]]?.trim() ?? '';
         if (zh.isEmpty) {
           problems.add('${source.key}：译文为空');
           entry.failedKeys[source.key] = source.value;
           continue;
         }
-        final placeholderIssues =
-            checkTranslationKeepsPlaceholders(source.value, zh);
+        // 后端超时/失败时会回填原文：原文不能当译文计入成功。
+        // 仍写入 translations 让质检报告准确标成「译文=原文」，但不计 applied。
+        if (zh == source.value) {
+          problems.add('${source.key}：译文与原文相同');
+          entry.failedKeys[source.key] = source.value;
+          entry.translations[source.key] = zh;
+          continue;
+        }
+        final placeholderIssues = checkTranslationKeepsPlaceholders(
+          source.value,
+          zh,
+        );
         if (placeholderIssues.isNotEmpty) {
           problems.add('${source.key}：${placeholderIssues.join('；')}');
           entry.failedKeys[source.key] = source.value;
@@ -335,22 +404,16 @@ Future<WorkshopTranslateResult> translateWorkshopEntries(
       }
 
       if (force) {
-        // 只统计「原本有译文、这次被新译文替换」的条数。
         overwritten += valid.keys
             .where((k) => entry.translations.containsKey(k))
             .length;
-        // 强制重译后，条目计数以本次结果为准（而不是累加旧的）。
         entry.doneKeys = valid.length;
       } else {
         entry.doneKeys += valid.length;
       }
       entry.translations.addAll(valid);
-      entry.warnings = [...backendWarnings, ...problems];
-      // 用整份原文（baseFlat）与最终译文做质检：占位符拦截已在上面逐条做过，
-      // 这里补上「译文=原文 / 半翻残留 / 译文偏长」等 needs-review 项，供 UI 展示。
+      entry.warnings = [if (firstEntry) ...backendWarnings, ...problems];
       entry.qc = checkQuality(entry.prep!.baseFlat, entry.translations);
-      // 本轮 backend 正常返回即视为处理完成：无论之前是 running 还是
-      // 上轮整体失败留下的 failed 态，都恢复为 done（失败键仍留在 failedKeys）。
       entry.status = WorkshopEntryStatus.done;
       entry.detail = problems.isEmpty
           ? '${retryFailed ? '重试' : (force ? '重译' : '新译')} ${valid.length} 条'
@@ -358,15 +421,8 @@ Future<WorkshopTranslateResult> translateWorkshopEntries(
       changed++;
       applied += valid.length;
       rejected += problems.length;
-    } catch (e) {
-      // 后端整体失败：把本批所有源键都记入失败清单，供「仅重试失败项」使用。
-      for (final source in src.entries) {
-        entry.failedKeys[source.key] = source.value;
-      }
-      entry.status = WorkshopEntryStatus.failed;
-      entry.detail = '翻译失败：$e（失败 ${src.length} 条，可重试）';
-      entry.warnings = ['$e'];
     }
+    firstEntry = false;
     done += src.length;
     progressCb?.call(done, total);
   }
@@ -382,6 +438,9 @@ Future<WorkshopTranslateResult> translateWorkshopEntries(
     skippedEntries: skipped,
     overwrittenKeys: overwritten,
     failedKeys: remainingFailed,
+    warnings: backendError != null
+        ? ['Mod 翻译后端失败：$backendError']
+        : backendWarnings,
   );
 }
 
@@ -473,10 +532,7 @@ class _ResourcePackJob {
 ) {
   final archive = Archive();
   final meta = jsonEncode({
-    'pack': {
-      'pack_format': packFormat,
-      'description': description,
-    },
+    'pack': {'pack_format': packFormat, 'description': description},
   });
   final metaBytes = utf8.encode(meta);
   archive.addFile(ArchiveFile('pack.mcmeta', metaBytes.length, metaBytes));

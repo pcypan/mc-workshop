@@ -53,26 +53,98 @@ const List<({String value, String label, Color swatch})> kAccentOptions = [
 
 /// 界面底色选项：只换中性色，与强调色并列展示。
 /// swatch 按当前深浅主题取对应卡片色，深色主题显示深色号、浅色主题显示浅色号。
-const List<({String value, String label, Color dark, Color light})> kSurfaceOptions = [
-  (value: 'natural', label: '原色', dark: Color(0xFF1A2126), light: Color(0xFFFFFFFF)),
-  (value: 'cool', label: '冷灰', dark: Color(0xFF17212A), light: Color(0xFFFFFFFF)),
-  (value: 'warm', label: '暖褐', dark: Color(0xFF241D19), light: Color(0xFFFFFFFF)),
-  (value: 'slate', label: '石板', dark: Color(0xFF1D2426), light: Color(0xFFFFFFFF)),
-  (value: 'eye', label: '护眼', dark: Color(0xFF1C2B24), light: Color(0xFFDCE9D9)),
-  (value: 'navy', label: '静谧蓝', dark: Color(0xFF18223A), light: Color(0xFFDCE4F0)),
-  (value: 'sand', label: '暖沙', dark: Color(0xFF29221A), light: Color(0xFFEFE7DA)),
+const List<({String value, String label, Color dark, Color light})>
+kSurfaceOptions = [
+  (
+    value: 'natural',
+    label: '原色',
+    dark: Color(0xFF1A2126),
+    light: Color(0xFFFFFFFF),
+  ),
+  (
+    value: 'cool',
+    label: '冷灰',
+    dark: Color(0xFF17212A),
+    light: Color(0xFFFFFFFF),
+  ),
+  (
+    value: 'warm',
+    label: '暖褐',
+    dark: Color(0xFF241D19),
+    light: Color(0xFFFFFFFF),
+  ),
+  (
+    value: 'slate',
+    label: '石板',
+    dark: Color(0xFF1D2426),
+    light: Color(0xFFFFFFFF),
+  ),
+  (
+    value: 'eye',
+    label: '护眼',
+    dark: Color(0xFF1C2B24),
+    light: Color(0xFFDCE9D9),
+  ),
+  (
+    value: 'navy',
+    label: '静谧蓝',
+    dark: Color(0xFF18223A),
+    light: Color(0xFFDCE4F0),
+  ),
+  (
+    value: 'sand',
+    label: '暖沙',
+    dark: Color(0xFF29221A),
+    light: Color(0xFFEFE7DA),
+  ),
 ];
 
 /// 正文色选项：auto 的色号由当前底色反相实时推导；其余为固定色号档。
 /// 每档 swatch 按主题取对应明暗色号，auto 在运行时用当前正文色覆盖。
-const List<({String value, String label, Color dark, Color light})> kTextToneOptions = [
-  (value: 'auto', label: '自动', dark: Color(0xFFE6EBE6), light: Color(0xFF1A2420)),
-  (value: 'crisp', label: '清晰', dark: Color(0xFFF5F8F5), light: Color(0xFF0C1611)),
-  (value: 'soft', label: '柔和', dark: Color(0xFFD2DBD3), light: Color(0xFF36423A)),
-  (value: 'ink', label: '墨黑', dark: Color(0xFFFFFFFF), light: Color(0xFF080C09)),
-  (value: 'navy', label: '藏青', dark: Color(0xFFDCE8FA), light: Color(0xFF101E33)),
-  (value: 'warm', label: '暖褐', dark: Color(0xFFF6E9D6), light: Color(0xFF2B1D10)),
-  (value: 'violet', label: '堇紫', dark: Color(0xFFEDDFFF), light: Color(0xFF251438)),
+const List<({String value, String label, Color dark, Color light})>
+kTextToneOptions = [
+  (
+    value: 'auto',
+    label: '自动',
+    dark: Color(0xFFE6EBE6),
+    light: Color(0xFF1A2420),
+  ),
+  (
+    value: 'crisp',
+    label: '清晰',
+    dark: Color(0xFFF5F8F5),
+    light: Color(0xFF0C1611),
+  ),
+  (
+    value: 'soft',
+    label: '柔和',
+    dark: Color(0xFFD2DBD3),
+    light: Color(0xFF36423A),
+  ),
+  (
+    value: 'ink',
+    label: '墨黑',
+    dark: Color(0xFFFFFFFF),
+    light: Color(0xFF080C09),
+  ),
+  (
+    value: 'navy',
+    label: '藏青',
+    dark: Color(0xFFDCE8FA),
+    light: Color(0xFF101E33),
+  ),
+  (
+    value: 'warm',
+    label: '暖褐',
+    dark: Color(0xFFF6E9D6),
+    light: Color(0xFF2B1D10),
+  ),
+  (
+    value: 'violet',
+    label: '堇紫',
+    dark: Color(0xFFEDDFFF),
+    light: Color(0xFF251438),
+  ),
 ];
 
 /// 编辑系统提示词前的风险警告（常量，便于测试断言与复用）。
@@ -144,9 +216,7 @@ class _SettingsTabState extends State<SettingsTab> {
     final pool = cfApiKeyPool;
     final dead = pool.deadCount;
     final cooling = pool.coolingCount;
-    final base = custom == 0
-        ? '当前使用内置公开 Key'
-        : '当前使用自定义 $custom 枚（限流自动轮换）';
+    final base = custom == 0 ? '当前使用内置公开 Key' : '当前使用自定义 $custom 枚（限流自动轮换）';
     if (dead > 0) return '$base · $dead 枚已失效';
     if (cooling > 0) return '$base · $cooling 枚冷却中';
     return base;
@@ -253,7 +323,8 @@ class _SettingsTabState extends State<SettingsTab> {
     // 从而让人误以为配置被改过。
     final initPreset = presetById(_apiPreset);
     final initModel = e.model.trim();
-    _customModel = initPreset != null &&
+    _customModel =
+        initPreset != null &&
         initPreset.models.isNotEmpty &&
         !initPreset.models.contains(initModel);
 
@@ -272,9 +343,12 @@ class _SettingsTabState extends State<SettingsTab> {
     // 但界面要能显示当前 provider 的推荐项作为占位提示。填过则原样恢复。
     final savedExpand = widget.cfg.imageApiExpandModel.trim();
     _expandModelCtl = TextEditingController(text: savedExpand);
-    final expandOpts = expandModelOptionsForUi(expandProviderForPreset(_apiPreset));
+    final expandOpts = expandModelOptionsForUi(
+      expandProviderForPreset(_apiPreset),
+    );
     final expandIds = expandOpts.map((o) => o.model).toList();
-    _customExpandModel = savedExpand.isNotEmpty && !expandIds.contains(savedExpand);
+    _customExpandModel =
+        savedExpand.isNotEmpty && !expandIds.contains(savedExpand);
 
     // 图像取色（可选第二槽）：供应商与地址一律跟随翻译接口，这里只剩
     // 「要不要用」「用哪个模型」。
@@ -283,8 +357,9 @@ class _SettingsTabState extends State<SettingsTab> {
     // 'siliconflow'，拿它判断会变成「所有人都默认开了图像模型」，升级后平白
     // 多出按张计费的调用。模型名为空才是真的没配过。
     final savedImgModel = widget.cfg.imageApiT2iModel.trim();
-    final imgIds =
-        _imageOptionsFor(widget.cfg.effectiveImageProvider).map((o) => o.model).toList();
+    final imgIds = _imageOptionsFor(widget.cfg.effectiveImageProvider)
+        .map((o) => o.model)
+        .toList();
     _imgEnabled = savedImgModel.isNotEmpty;
     _imgModelCtl = TextEditingController(text: savedImgModel);
     // 不在当前供应商清单里 = 用户手填的自定义模型（老配置跨供应商的已在
@@ -316,9 +391,7 @@ class _SettingsTabState extends State<SettingsTab> {
     _gameCenterDirCtl = TextEditingController(
       text: cfg.gameCenterRoot(_defaultGameRoot()),
     );
-    _resourceDirCtl = TextEditingController(
-      text: cfg.resourceDownloadRoot(),
-    );
+    _resourceDirCtl = TextEditingController(text: cfg.resourceDownloadRoot());
     _modpackDownloadDirCtl = TextEditingController(
       text: cfg.modpackDownloadRoot(),
     );
@@ -486,22 +559,24 @@ class _SettingsTabState extends State<SettingsTab> {
     return InkWell(
       key: Key('settings_${group}_$value'),
       borderRadius: BorderRadius.circular(20),
-      onTap: onTap ?? () {
-        if (selected) return;
-        setState(() {
-          switch (group) {
-            case 'accent':
-              widget.cfg.accentColor = value;
-            case 'surface':
-              widget.cfg.surfaceColor = value;
-            default:
-              widget.cfg.textColor = value;
-          }
-        });
-        widget.cfg.saveConfig();
-        widget.onLog('$groupLabel 已切换为：$label');
-        widget.onThemeChanged?.call();
-      },
+      onTap:
+          onTap ??
+          () {
+            if (selected) return;
+            setState(() {
+              switch (group) {
+                case 'accent':
+                  widget.cfg.accentColor = value;
+                case 'surface':
+                  widget.cfg.surfaceColor = value;
+                default:
+                  widget.cfg.textColor = value;
+              }
+            });
+            widget.cfg.saveConfig();
+            widget.onLog('$groupLabel 已切换为：$label');
+            widget.onThemeChanged?.call();
+          },
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
@@ -545,7 +620,8 @@ class _SettingsTabState extends State<SettingsTab> {
   /// 打开可视化拾色器设置界面底色；确认后写回配置并即时重建主题。
   Future<void> _pickCustomSurfaceColor() async {
     final current =
-        mcParseSurfaceHex(widget.cfg.surfaceCustomHex) ?? McColors.of(context).card;
+        mcParseSurfaceHex(widget.cfg.surfaceCustomHex) ??
+        McColors.of(context).card;
     final picked = await ColorPickerDialog.show(
       context,
       initialColor: current,
@@ -730,7 +806,10 @@ class _SettingsTabState extends State<SettingsTab> {
               Text(
                 '覆盖前会自动生成 .before_import_* 备份；导入后需重启生效。'
                 '配置备份已脱敏、不含 API Key，恢复后需在设置页重新填写密钥。',
-                style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: McColors.of(context).muted,
+                ),
               ),
             ],
           ),
@@ -829,15 +908,18 @@ class _SettingsTabState extends State<SettingsTab> {
     widget.cfg.imageApiProvider = imgProvider;
     widget.cfg.imageApiBaseUrl = '';
     widget.cfg.imageApiT2iModel = _imgEnabled ? _imgModelCtl.text.trim() : '';
-    widget.cfg.imageApiI2iModel =
-        _imgEnabled ? (imagePresetById(imgProvider)?.i2iModel ?? '') : '';
+    widget.cfg.imageApiI2iModel = _imgEnabled
+        ? (imagePresetById(imgProvider)?.i2iModel ?? '')
+        : '';
     // 全系统只有一把 Key：老配置里残留的独立图像 Key 一律清空，避免它以后
     // 被当成「自己有一把」而绕开统一入口。真实值若在凭据库里，下次启动会重新注入。
     widget.cfg.imageApiKey = '';
     final temp = double.tryParse(_tempCtl.text.trim());
     if (temp != null || !strictNumbers) e.temperature = temp ?? 0.3;
     final workers = int.tryParse(_workersCtl.text.trim());
-    if (workers != null || !strictNumbers) e.maxWorkers = workers ?? 1;
+    if (workers != null || !strictNumbers) {
+      e.maxWorkers = (workers ?? 8).clamp(1, 24);
+    }
     final timeout = int.tryParse(_timeoutCtl.text.trim());
     if (timeout != null || !strictNumbers) e.timeoutSeconds = timeout ?? 120;
     final rpm = int.tryParse(_rpmCtl.text.trim());
@@ -1001,11 +1083,12 @@ class _SettingsTabState extends State<SettingsTab> {
       final t2iOpts = _imageOptionsFor(newProvider);
       setState(() {
         _expandModelCtl.text = memo.expand;
-        _customExpandModel = memo.expand.isNotEmpty &&
+        _customExpandModel =
+            memo.expand.isNotEmpty &&
             !expandOpts.any((o) => o.model == memo.expand);
         _imgModelCtl.text = memo.t2i;
-        _customImgModel = memo.t2i.isNotEmpty &&
-            !t2iOpts.any((o) => o.model == memo.t2i);
+        _customImgModel =
+            memo.t2i.isNotEmpty && !t2iOpts.any((o) => o.model == memo.t2i);
         _imgEnabled = memo.t2i.isNotEmpty;
       });
       if (mounted) {
@@ -1019,8 +1102,10 @@ class _SettingsTabState extends State<SettingsTab> {
         messenger.clearSnackBars();
         messenger.showSnackBar(
           SnackBar(
-            content: Text('已切换到$label：已恢复上次用的皮肤模型'
-                '（${names.join('、')}），要改再下拉。'),
+            content: Text(
+              '已切换到$label：已恢复上次用的皮肤模型'
+              '（${names.join('、')}），要改再下拉。',
+            ),
             duration: const Duration(seconds: 5),
           ),
         );
@@ -1044,19 +1129,17 @@ class _SettingsTabState extends State<SettingsTab> {
     // 叫人「去下拉里重新选」，那两项里本来就没有可选项。皮肤照常能出 ——
     // 配方由文本模型出 JSON，本地渲染成像素，图像取色只是额外的取色一步。
     final noImageHere =
-        imagePresetById(newProvider) != null && _imageOptionsFor(newProvider).isEmpty;
+        imagePresetById(newProvider) != null &&
+        _imageOptionsFor(newProvider).isEmpty;
     final message = noImageHere
         ? '已切换到$label：这家不提供生图接口，图像模型已留空；'
-            '皮肤仍由配方模型出配方、本地渲染，照常能生成。'
+              '皮肤仍由配方模型出配方、本地渲染，照常能生成。'
         : '已切换到$label：皮肤生成模型与皮肤图像模型已清空，'
-            '请重新在下面两个下拉里选择。';
+              '请重新在下面两个下拉里选择。';
     final messenger = ScaffoldMessenger.of(context);
     messenger.clearSnackBars();
     messenger.showSnackBar(
-      SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 6),
-      ),
+      SnackBar(content: Text(message), duration: const Duration(seconds: 6)),
     );
   }
 
@@ -1102,7 +1185,10 @@ class _SettingsTabState extends State<SettingsTab> {
             border: OutlineInputBorder(),
           ),
           items: [
-            const DropdownMenuItem(value: _kCustomModel, child: Text('自定义（手填）')),
+            const DropdownMenuItem(
+              value: _kCustomModel,
+              child: Text('自定义（手填）'),
+            ),
             for (final m in choices.models)
               DropdownMenuItem(
                 value: m,
@@ -1194,7 +1280,9 @@ class _SettingsTabState extends State<SettingsTab> {
                   borderRadius: BorderRadius.circular(6),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 8, vertical: 4),
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: m.id == _modelCtl.text.trim()
                           ? McColors.of(context).grass.withValues(alpha: 0.18)
@@ -1274,7 +1362,8 @@ class _SettingsTabState extends State<SettingsTab> {
     final selected = (_customImgModel || !ids.contains(cur))
         ? _kCustomModel
         : cur;
-    final providerLabel = imagePresetById(provider)?.label.split('（').first ??
+    final providerLabel =
+        imagePresetById(provider)?.label.split('（').first ??
         (provider.isEmpty ? '未配置' : '自定义兼容接口');
     // 翻译接口那家根本不提供生图（如 DeepSeek 官方）：开关直接禁用，
     // 而不是让人打开后每次静默跳过。
@@ -1331,10 +1420,7 @@ class _SettingsTabState extends State<SettingsTab> {
                   child: Text('自定义（手填）'),
                 ),
                 for (final o in opts)
-                  DropdownMenuItem(
-                    value: o.model,
-                    child: Text(o.label),
-                  ),
+                  DropdownMenuItem(value: o.model, child: Text(o.label)),
               ],
               onChanged: (v) {
                 if (v == null) return;
@@ -1396,7 +1482,10 @@ class _SettingsTabState extends State<SettingsTab> {
             const SizedBox(height: 4),
             Text(
               opts
-                  .firstWhere((o) => o.model == effective, orElse: () => opts.first)
+                  .firstWhere(
+                    (o) => o.model == effective,
+                    orElse: () => opts.first,
+                  )
                   .note,
               style: TextStyle(fontSize: 10.5, color: c.muted),
             ),
@@ -1498,7 +1587,9 @@ class _SettingsTabState extends State<SettingsTab> {
                 child: Text('${o.valuePick ? '⭐ ' : ''}${o.label}'),
               ),
             const DropdownMenuItem(
-                value: _kCustomModel, child: Text('自定义（手填）')),
+              value: _kCustomModel,
+              child: Text('自定义（手填）'),
+            ),
           ],
           onChanged: (v) {
             if (v == null) return;
@@ -1545,7 +1636,7 @@ class _SettingsTabState extends State<SettingsTab> {
               child: Text(
                 cur.isEmpty
                     ? '${expandStrengthHint(strength)}（当前跟随翻译模型，'
-                        '同一把 Key、同一处配置；要更稳的配色可在上面单挑⭐强模型）'
+                          '同一把 Key、同一处配置；要更稳的配色可在上面单挑⭐强模型）'
                     : expandStrengthHint(strength),
                 style: TextStyle(
                   fontSize: 11,
@@ -1567,11 +1658,11 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   String get _modelFetchHint => switch (_modelFetchState) {
-        _ModelFetchState.idle => '预设清单是内置的；点「刷新列表」可读取该账号真实可用的型号（按新→旧排序，带价格）。',
-        _ModelFetchState.loading => '正在请求模型列表…',
-        _ModelFetchState.ok => '已读取 ${_remoteModels.length} 个型号，最新的排在最前，点一下即可切换。',
-        _ModelFetchState.error => '拉取失败（该接口可能不提供 /models，或 Key 无权读取）。',
-      };
+    _ModelFetchState.idle => '预设清单是内置的；点「刷新列表」可读取该账号真实可用的型号（按新→旧排序，带价格）。',
+    _ModelFetchState.loading => '正在请求模型列表…',
+    _ModelFetchState.ok => '已读取 ${_remoteModels.length} 个型号，最新的排在最前，点一下即可切换。',
+    _ModelFetchState.error => '拉取失败（该接口可能不提供 /models，或 Key 无权读取）。',
+  };
 
   /// 拉取当前接口的真实模型列表。
   ///
@@ -1613,7 +1704,10 @@ class _SettingsTabState extends State<SettingsTab> {
       builder: (ctx) => AlertDialog(
         title: const Text('编辑系统提示词', style: TextStyle(fontSize: 15)),
         content: const SingleChildScrollView(
-          child: Text(kSystemPromptEditWarning, style: TextStyle(fontSize: 12.5)),
+          child: Text(
+            kSystemPromptEditWarning,
+            style: TextStyle(fontSize: 12.5),
+          ),
         ),
         actions: [
           TextButton(
@@ -1660,7 +1754,10 @@ class _SettingsTabState extends State<SettingsTab> {
     final agreed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('编辑 CurseForge API Key', style: TextStyle(fontSize: 15)),
+        title: const Text(
+          '编辑 CurseForge API Key',
+          style: TextStyle(fontSize: 15),
+        ),
         content: const SingleChildScrollView(
           child: Text(
             '当前默认使用内置的社区公开 Key（Prism 等开源启动器通用），留空即可，无需申请。\n\n'
@@ -1748,7 +1845,10 @@ class _SettingsTabState extends State<SettingsTab> {
                 border: const OutlineInputBorder(),
                 isDense: true,
               ),
-              style: TextStyle(fontSize: 11.5, color: McColors.of(context).text),
+              style: TextStyle(
+                fontSize: 11.5,
+                color: McColors.of(context).text,
+              ),
             ),
           ),
           const SizedBox(width: 6),
@@ -1807,7 +1907,8 @@ class _SettingsTabState extends State<SettingsTab> {
           _gameCenterDirCtl,
           '游戏中心下载根目录',
           '游戏根目录下按版本隔离',
-          (v) => cfg.gameCenterDownloadDir = _storeOrEmpty(v, _defaultGameRoot()),
+          (v) =>
+              cfg.gameCenterDownloadDir = _storeOrEmpty(v, _defaultGameRoot()),
           defaultValue: gameRootDefault,
         ),
         // 疑似误填提示：按设计应指向游戏根，当前值可能不是。给两个动作按钮。
@@ -1828,7 +1929,10 @@ class _SettingsTabState extends State<SettingsTab> {
                 Text(
                   '这一项按设计应指向游戏根（.minecraft），当前值可能不是。'
                   '若下载落空，多半是这里填错了。',
-                  style: TextStyle(fontSize: 11, color: McColors.of(context).gold),
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: McColors.of(context).gold,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Wrap(
@@ -1842,8 +1946,10 @@ class _SettingsTabState extends State<SettingsTab> {
                         });
                         _persist();
                       },
-                      child: Text('改为 $gcSuspect',
-                          style: const TextStyle(fontSize: 10.5)),
+                      child: Text(
+                        '改为 $gcSuspect',
+                        style: const TextStyle(fontSize: 10.5),
+                      ),
                     ),
                     TextButton(
                       onPressed: () {
@@ -1853,8 +1959,10 @@ class _SettingsTabState extends State<SettingsTab> {
                         });
                         _persist();
                       },
-                      child: const Text('清空跟随默认',
-                          style: TextStyle(fontSize: 10.5)),
+                      child: const Text(
+                        '清空跟随默认',
+                        style: TextStyle(fontSize: 10.5),
+                      ),
                     ),
                   ],
                 ),
@@ -1972,8 +2080,7 @@ class _SettingsTabState extends State<SettingsTab> {
   Future<void> _autoUpdate(UpdateInfo info) async {
     if (info.installerDownloadUrl.isEmpty) {
       if (!mounted) return;
-      setState(() => _autoUpdateStatus =
-          '新版本未提供安装包直链，请点「打开下载页」手动安装。');
+      setState(() => _autoUpdateStatus = '新版本未提供安装包直链，请点「打开下载页」手动安装。');
       widget.onLog('自动更新：无安装包直链，转手动下载');
       return;
     }
@@ -2001,9 +2108,9 @@ class _SettingsTabState extends State<SettingsTab> {
                   : 0;
               _autoUpdateStatus = total > 0
                   ? '正在下载 v${info.version}：'
-                      '${(_autoUpdateProgress * 100).toStringAsFixed(0)}%'
+                        '${(_autoUpdateProgress * 100).toStringAsFixed(0)}%'
                   : '正在下载 v${info.version}：'
-                      '${(downloaded / 1024 / 1024).toStringAsFixed(1)} MB';
+                        '${(downloaded / 1024 / 1024).toStringAsFixed(1)} MB';
             case AutoUpdateStep.verifying:
               _autoUpdateStatus = '正在校验安装包…';
             case AutoUpdateStep.launching:
@@ -2133,7 +2240,10 @@ class _SettingsTabState extends State<SettingsTab> {
                 const SizedBox(height: 3),
                 Text(
                   kAppPositioning,
-                  style: TextStyle(fontSize: 11.5, color: McColors.of(context).text2),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: McColors.of(context).text2,
+                  ),
                 ),
                 const SizedBox(height: 10),
                 Wrap(
@@ -2160,13 +2270,18 @@ class _SettingsTabState extends State<SettingsTab> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Icon(Icons.feedback_outlined,
-                        size: 14, color: McColors.of(context).muted),
+                    Icon(
+                      Icons.feedback_outlined,
+                      size: 14,
+                      color: McColors.of(context).muted,
+                    ),
                     const SizedBox(width: 5),
                     Text(
                       '意见反馈 QQ：',
                       style: TextStyle(
-                          fontSize: 10.5, color: McColors.of(context).muted),
+                        fontSize: 10.5,
+                        color: McColors.of(context).muted,
+                      ),
                     ),
                     SelectableText(
                       '1329915479',
@@ -2181,7 +2296,10 @@ class _SettingsTabState extends State<SettingsTab> {
                 const SizedBox(height: 6),
                 Text(
                   kCommunityCredits,
-                  style: TextStyle(fontSize: 10.5, color: McColors.of(context).muted),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: McColors.of(context).muted,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Text(
@@ -2193,7 +2311,10 @@ class _SettingsTabState extends State<SettingsTab> {
                   '合并去重 ${glossaryCounts.mergedBuiltin} · '
                   '我的 ${glossaryCounts.user} · '
                   '生效 ${glossaryCounts.effective} 条',
-                  style: TextStyle(fontSize: 10.5, color: McColors.of(context).muted),
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: McColors.of(context).muted,
+                  ),
                 ),
               ],
             ),
@@ -2330,15 +2451,15 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   IconData _helpIcon(String name) => switch (name) {
-        'bolt' => Icons.bolt,
-        'construction' => Icons.construction_outlined,
-        'quiz' => Icons.quiz_outlined,
-        'menu_book' => Icons.menu_book_outlined,
-        'download' => Icons.download_outlined,
-        'health' => Icons.health_and_safety_outlined,
-        'keyboard' => Icons.keyboard_outlined,
-        _ => Icons.help_outline,
-      };
+    'bolt' => Icons.bolt,
+    'construction' => Icons.construction_outlined,
+    'quiz' => Icons.quiz_outlined,
+    'menu_book' => Icons.menu_book_outlined,
+    'download' => Icons.download_outlined,
+    'health' => Icons.health_and_safety_outlined,
+    'keyboard' => Icons.keyboard_outlined,
+    _ => Icons.help_outline,
+  };
 
   Widget _guideTip({
     required IconData icon,
@@ -2422,8 +2543,11 @@ class _SettingsTabState extends State<SettingsTab> {
                   _legalLine(ctx, line.$1, line.$2),
                   const SizedBox(height: 5),
                 ],
-                _legalLine(ctx, '详情',
-                    '完整声明见安装目录 THIRD_PARTY_DATA.md 与 assets/builtin_skins/SOURCE.md。'),
+                _legalLine(
+                  ctx,
+                  '详情',
+                  '完整声明见安装目录 THIRD_PARTY_DATA.md 与 assets/builtin_skins/SOURCE.md。',
+                ),
                 const SizedBox(height: 6),
                 _legalLine(ctx, '组件', kComponentCredits),
                 const Divider(height: 22),
@@ -2576,12 +2700,19 @@ class _SettingsTabState extends State<SettingsTab> {
         // 地址优先用 version.json 的 portableUrl，缺省为内置夸克分享。
         Row(
           children: [
-            Icon(Icons.folder_zip_outlined, size: 15, color: McColors.of(context).muted),
+            Icon(
+              Icons.folder_zip_outlined,
+              size: 15,
+              color: McColors.of(context).muted,
+            ),
             const SizedBox(width: 6),
             Expanded(
               child: Text(
                 '便携版：解压即用，配置与词库随文件夹走（不写系统目录）',
-                style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: McColors.of(context).muted,
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -2841,7 +2972,8 @@ class _SettingsTabState extends State<SettingsTab> {
               group: 'surface',
               value: 'custom',
               label: '自定义',
-              swatch: mcParseSurfaceHex(widget.cfg.surfaceCustomHex) ??
+              swatch:
+                  mcParseSurfaceHex(widget.cfg.surfaceCustomHex) ??
                   McColors.of(context).card,
               onTap: _pickCustomSurfaceColor,
             ),
@@ -2896,8 +3028,8 @@ class _SettingsTabState extends State<SettingsTab> {
                 swatch: opt.value == 'auto'
                     ? McColors.of(context).text
                     : (Theme.of(context).brightness == Brightness.dark
-                        ? opt.dark
-                        : opt.light),
+                          ? opt.dark
+                          : opt.light),
               ),
           ],
         ),
@@ -2939,10 +3071,7 @@ class _SettingsTabState extends State<SettingsTab> {
           children: [
             Icon(Icons.opacity, size: 16, color: McColors.of(context).muted),
             const SizedBox(width: 6),
-            const Text(
-              '壁纸透明度',
-              style: TextStyle(fontSize: 12.5),
-            ),
+            const Text('壁纸透明度', style: TextStyle(fontSize: 12.5)),
             const SizedBox(width: 8),
             Text(
               '${(widget.cfg.wallpaperOpacity * 100).round()}%',
@@ -2975,7 +3104,11 @@ class _SettingsTabState extends State<SettingsTab> {
         const SizedBox(height: 14),
         Row(
           children: [
-            Icon(Icons.text_fields, size: 16, color: McColors.of(context).muted),
+            Icon(
+              Icons.text_fields,
+              size: 16,
+              color: McColors.of(context).muted,
+            ),
             const SizedBox(width: 6),
             const Text('界面字号', style: TextStyle(fontSize: 12.5)),
             const SizedBox(width: 8),
@@ -3000,7 +3133,11 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
         Row(
           children: [
-            Icon(Icons.rounded_corner, size: 16, color: McColors.of(context).muted),
+            Icon(
+              Icons.rounded_corner,
+              size: 16,
+              color: McColors.of(context).muted,
+            ),
             const SizedBox(width: 6),
             const Text('卡片圆角', style: TextStyle(fontSize: 12.5)),
             const SizedBox(width: 8),
@@ -3045,10 +3182,7 @@ class _SettingsTabState extends State<SettingsTab> {
             labelText: '输出模式',
           ),
           items: const [
-            DropdownMenuItem(
-              value: 'inPlace',
-              child: Text('就地替换 JAR（默认）'),
-            ),
+            DropdownMenuItem(value: 'inPlace', child: Text('就地替换 JAR（默认）')),
             DropdownMenuItem(
               value: 'resourcePack',
               child: Text('标准资源包 ZIP（非侵入）'),
@@ -3531,8 +3665,10 @@ class _SettingsTabState extends State<SettingsTab> {
           key: const Key('settings_use_online_dict'),
           contentPadding: EdgeInsets.zero,
           title: const Text('在线标准译文'),
-          subtitle: const Text('汉化时先查社区标准词典（dict.vmct.top，CC BY-NC-SA 4.0），'
-              '命中直接用标准译文省 token；离线/失败自动降级'),
+          subtitle: const Text(
+            '汉化时先查社区标准词典（dict.vmct.top，CC BY-NC-SA 4.0），'
+            '命中直接用标准译文省 token；离线/失败自动降级',
+          ),
           value: widget.cfg.useOnlineDict,
           onChanged: (v) {
             setState(() => widget.cfg.useOnlineDict = v);
@@ -3573,8 +3709,8 @@ class _SettingsTabState extends State<SettingsTab> {
                 onChanged: (_) => _schedulePersist(),
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                  labelText: '并发数 (1~5)',
-                  hintText: '1',
+                  labelText: '并发数 (1~24，建议 8)',
+                  hintText: '8',
                   border: OutlineInputBorder(),
                 ),
               ),

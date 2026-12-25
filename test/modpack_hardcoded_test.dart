@@ -99,6 +99,30 @@ void main() {
     expect(second.translated, 0, reason: second.warnings.join('; '));
   });
 
+  test('多个 jar 合并成一次后端调用（不再逐 jar 串行请求），且全部写回', () async {
+    final mods = Directory('${tmp.path}${Platform.pathSeparator}mods')
+      ..createSync();
+    final a = _makeJar(mods, 'a.jar');
+    final b = _makeJar(mods, 'b.jar');
+    var calls = 0;
+    Map<String, String>? received;
+    final r = await applyModpackHardcodedTexts(
+      modsDir: mods.path,
+      backend: (flat) async {
+        calls++;
+        received = flat;
+        return (flat.map((k, v) => MapEntry(k, '译_$v')), const <String>[]);
+      },
+    );
+    expect(calls, 1, reason: '多个 jar 的待译文本应合并成一次请求');
+    expect(received!.keys,
+        containsAll(['Adds various food related HUD improvements', 'Resources for JourneyMap']));
+    expect(r.jars, 2);
+    expect(r.translated, greaterThanOrEqualTo(4));
+    expect(_entry(a, 'META-INF/neoforge.mods.toml'), contains('译_Adds various'));
+    expect(_entry(b, 'META-INF/neoforge.mods.toml'), contains('译_Adds various'));
+  });
+
   test('没有 mods 目录时安静返回空结果', () async {
     final r = await applyModpackHardcodedTexts(
       modsDir: '${tmp.path}${Platform.pathSeparator}nope',

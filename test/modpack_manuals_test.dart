@@ -118,6 +118,26 @@ void main() {
     expect(zhScan.buildTexts(), isEmpty);
   });
 
+  test('后端超时回填原文时拒绝写入，不把英文当译文计成功', () async {
+    final sep = Platform.pathSeparator;
+    final ftbDir = Directory('${tmp.path}${sep}config${sep}ftbquests${sep}quests')
+      ..createSync(recursive: true);
+    final snbt = File('${ftbDir.path}${sep}chapters.snbt')
+      ..writeAsStringSync('{ title: "Chapter One", description: ["Start here"] }');
+    final scan = await scanModpackManuals(tmp.path);
+
+    final result = await translateModpackManuals(
+      scan,
+      (flat) async => (Map<String, String>.from(flat), const <String>[]),
+      glossary: const {},
+    );
+    expect(result.appliedTexts, 0, reason: '原文回填不能被当译文计数');
+    expect(result.rejectedTexts, greaterThan(0));
+
+    await applyModpackManuals(scan);
+    expect(snbt.readAsStringSync(), contains('"Start here"'));
+  });
+
   test('写回：Patchouli 生成 zh_cn 资源包条目、FTB 写回 SNBT 并备份', () async {
     final sep = Platform.pathSeparator;
     final jar = '${tmp.path}${sep}mods${sep}guide.jar';

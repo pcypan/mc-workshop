@@ -4,6 +4,7 @@
 /// SYSTEM_PROMPT / BATCH_SIZE / cached_translate。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -41,7 +42,7 @@ class OpenAiConfig {
 
   /// 翻译目标语言（简体中文 / 繁體中文 / 日本語 / English），默认简中兼容老配置。
   String targetLanguage;
-  int maxWorkers = 1;
+  int maxWorkers = 8;
   int timeoutSeconds;
 
   /// 多 Key 轮询池（借鉴 AiNiee）：为空时回退到 [apiKey]。
@@ -67,7 +68,7 @@ class OpenAiConfig {
     this.temperature = 0.3,
     this.systemPrompt = defaultSystemPrompt,
     this.targetLanguage = kDefaultTargetLanguage,
-    this.maxWorkers = 1,
+    this.maxWorkers = 8,
     this.timeoutSeconds = 120,
     List<String>? apiKeys,
     this.requestsPerMinute = 0,
@@ -86,7 +87,7 @@ class OpenAiConfig {
     targetLanguage: normalizeTargetLanguage(
       json['targetLanguage'] as String? ?? kDefaultTargetLanguage,
     ),
-    maxWorkers: json['maxWorkers'] as int? ?? 1,
+    maxWorkers: (json['maxWorkers'] as int? ?? 8).clamp(1, 24),
     timeoutSeconds: json['timeoutSeconds'] as int? ?? 120,
     apiKeys: (json['apiKeys'] as List?)?.map((e) => '$e').toList(),
     requestsPerMinute: json['requestsPerMinute'] as int? ?? 0,
@@ -172,7 +173,10 @@ Future<String> _callOpenai(
 }) async {
   final effectiveBase = baseUrlOverride ?? cfg.baseUrl;
   final effectiveModel = modelOverride ?? cfg.model;
-  final thinkingParams = thinkingParamsFor(effectiveBase, model: effectiveModel);
+  final thinkingParams = thinkingParamsFor(
+    effectiveBase,
+    model: effectiveModel,
+  );
   final payload = <String, dynamic>{
     'model': effectiveModel,
     'messages': messages,
@@ -264,52 +268,81 @@ Future<(Map<String, String>, List<String>)> translateOpenai(
   final limiter = RateLimiter(cfg.requestsPerMinute);
 
   Future<void> worker(List<String> batch) async {
-    final subset = {for (final k in batch) k: flat[k]};
     final target = normalizeTargetLanguage(cfg.targetLanguage);
-    final userMsg =
-        '请翻译以下词条为$target，返回 JSON：\n'
-        '${const JsonEncoder.withIndent('  ').convert(subset)}';
     final basePrompt = localizeSystemPrompt(cfg.systemPrompt, target);
-    final systemContent = promptBuilder == null
-        ? basePrompt
-        : promptBuilder(basePrompt, batch);
-    final messages = [
-      {'role': 'system', 'content': systemContent},
-      {'role': 'user', 'content': userMsg},
-    ];
-    Map<String, dynamic>? part;
-    try {
-      final content = await _callOpenai(cfg, messages, limiter: limiter);
-      part = jsonDecode(content) as Map<String, dynamic>;
-    } catch (e) {
-      final reason = '批次调用失败：$e';
+
+    void recordBatchFailure(List<String> keys, String reason) {
       warnings.add(reason);
-      for (final k in batch) {
+      for (final k in keys) {
         translations[k] = flat[k] ?? '';
         onFailure?.call(k, flat[k] ?? '', reason, 'batch');
       }
-      return;
     }
-    for (final k in batch) {
-      final zh = part[k];
-      if (zh == null) {
-        translations[k] = flat[k] ?? '';
-        final reason = '缺少键 $k 的译文，保留原文';
-        warnings.add(reason);
-        onFailure?.call(k, flat[k] ?? '', reason, 'missingKey');
-        continue;
+
+    Future<void> translateBatch(
+      List<String> keys, {
+      bool timeoutRetried = false,
+    }) async {
+      final subset = {for (final k in keys) k: flat[k]};
+      final userMsg =
+          '请翻译以下词条为$target，返回 JSON：\n'
+          '${const JsonEncoder.withIndent('  ').convert(subset)}';
+      final systemContent = promptBuilder == null
+          ? basePrompt
+          : promptBuilder(basePrompt, keys);
+      final messages = [
+        {'role': 'system', 'content': systemContent},
+        {'role': 'user', 'content': userMsg},
+      ];
+      Map<String, dynamic>? part;
+      try {
+        final content = await _callOpenai(cfg, messages, limiter: limiter);
+        part = jsonDecode(content) as Map<String, dynamic>;
+      } on TimeoutException catch (e) {
+        // 大批次超时：自动拆半重试，避免整批 40 条一起回落原文。
+        // 顺序执行两半而不是 Future.wait：如果供应商有并发上限，超时那批
+        // 服务端可能仍在生成，再并发翻倍会把新请求也挤进超时死循环。
+        if (keys.length > 1) {
+          final mid = keys.length ~/ 2;
+          await translateBatch(keys.sublist(0, mid));
+          await translateBatch(keys.sublist(mid));
+          return;
+        }
+        // 单条仍超时：有重试额度时再补一次（最多 1 次，避免长时间干等）。
+        if (!timeoutRetried && cfg.maxRetries > 0) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+          await translateBatch(keys, timeoutRetried: true);
+          return;
+        }
+        recordBatchFailure(keys, '批次调用失败：$e');
+        return;
+      } catch (e) {
+        recordBatchFailure(keys, '批次调用失败：$e');
+        return;
       }
-      final zhStr = zh.toString();
-      final missing = checkTranslationKeepsPlaceholders(flat[k], zhStr);
-      if (missing.isNotEmpty) {
-        final reason = '键 $k 译文缺失占位符 $missing，已保留原文';
-        warnings.add(reason);
-        onFailure?.call(k, flat[k] ?? '', reason, 'placeholder');
-        translations[k] = flat[k] ?? '';
-      } else {
-        translations[k] = zhStr;
+      for (final k in keys) {
+        final zh = part[k];
+        if (zh == null) {
+          translations[k] = flat[k] ?? '';
+          final reason = '缺少键 $k 的译文，保留原文';
+          warnings.add(reason);
+          onFailure?.call(k, flat[k] ?? '', reason, 'missingKey');
+          continue;
+        }
+        final zhStr = zh.toString();
+        final missing = checkTranslationKeepsPlaceholders(flat[k], zhStr);
+        if (missing.isNotEmpty) {
+          final reason = '键 $k 译文缺失占位符 $missing，已保留原文';
+          warnings.add(reason);
+          onFailure?.call(k, flat[k] ?? '', reason, 'placeholder');
+          translations[k] = flat[k] ?? '';
+        } else {
+          translations[k] = zhStr;
+        }
       }
     }
+
+    await translateBatch(batch);
   }
 
   // 真 worker 消费队列：一批超时不再拖住同轮其它批次，快批次立刻补位。
@@ -436,7 +469,12 @@ class TranslateCache {
         _trim();
         final snapshot = Map<String, String>.from(_map);
         try {
-          await runCpuTask(() => _writeCacheAtomic(path, snapshot));
+          // 必须先把路径取成局部变量：闭包若直接引用实例字段 path，
+          // 会把整个 TranslateCache（含 _saveChain Future）一起捕获，
+          // Isolate.run 发送闭包时因 Future 不可跨 isolate 而失败，
+          // 导致后台定时落盘静默失效、中途重跑无法续译。
+          final outPath = path;
+          await runCpuTask(() => _writeCacheAtomic(outPath, snapshot));
         } catch (_) {
           // 缓存只是加速手段：写失败不影响翻译主流程。
         }
@@ -453,7 +491,8 @@ class TranslateCache {
     // 先等在途的合并写盘结束，避免两个 isolate 同时写同一个 .tmp 文件。
     final pending = _saveChain;
     if (pending != null) await pending;
-    await runCpuTask(() => _writeCacheAtomic(path, snapshot));
+    final outPath = path;
+    await runCpuTask(() => _writeCacheAtomic(outPath, snapshot));
   }
 
   String? get(String src) => _map[src];

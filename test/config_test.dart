@@ -105,7 +105,10 @@ void main() {
     // 明文 Key 不落盘，load 后为空（真实值由凭据库注入）。
     expect(reloaded.imageApiKey, isEmpty);
     expect(reloaded.effectiveImageProvider, 'zhipu');
-    expect(reloaded.effectiveImageBaseUrl, 'https://open.bigmodel.cn/api/paas/v4');
+    expect(
+      reloaded.effectiveImageBaseUrl,
+      'https://open.bigmodel.cn/api/paas/v4',
+    );
   });
 
   test('旧配置缺少图像 API 字段时按翻译接口推导，且不启用图像取色', () {
@@ -161,10 +164,7 @@ void main() {
     File(cfg.configPath).writeAsStringSync(jsonEncode(data));
     expect(AppConfig.loadFrom(tmp.path).wallpaperOpacity, closeTo(0.18, 1e-9));
 
-    for (final (raw, expected) in <(double, double)>[
-      (-3, 0),
-      (7, 1),
-    ]) {
+    for (final (raw, expected) in <(double, double)>[(-3, 0), (7, 1)]) {
       data['wallpaperOpacity'] = raw;
       File(cfg.configPath).writeAsStringSync(jsonEncode(data));
       expect(
@@ -537,11 +537,15 @@ void main() {
         'siliconflow',
       );
       expect(
-        AppConfig.imageProviderForBaseUrl('https://open.bigmodel.cn/api/paas/v4'),
+        AppConfig.imageProviderForBaseUrl(
+          'https://open.bigmodel.cn/api/paas/v4',
+        ),
         'zhipu',
       );
       expect(
-        AppConfig.imageProviderForBaseUrl('https://dashscope.aliyuncs.com/api/v1'),
+        AppConfig.imageProviderForBaseUrl(
+          'https://dashscope.aliyuncs.com/api/v1',
+        ),
         'dashscope',
       );
       expect(
@@ -648,20 +652,25 @@ void main() {
 
     test('loadFrom：跨供应商模型被清空时记入 pendingSkinModelReset，可被取走', () {
       final p = '${tmp.path}${Platform.pathSeparator}config.json';
-      File(p).writeAsStringSync(jsonEncode({
-        'openaiBase': 'https://open.bigmodel.cn/api/paas/v4',
-        'openaiModel': 'glm-4-flash',
-        'openaiKey': '@secure-store',
-        'imageApiProvider': 'siliconflow',
-        'imageApiT2iModel': 'Kwai-Kolors/Kolors',
-        'imageApiExpandModel': 'Qwen/Qwen2.5-72B-Instruct',
-      }));
+      File(p).writeAsStringSync(
+        jsonEncode({
+          'openaiBase': 'https://open.bigmodel.cn/api/paas/v4',
+          'openaiModel': 'glm-4-flash',
+          'openaiKey': '@secure-store',
+          'imageApiProvider': 'siliconflow',
+          'imageApiT2iModel': 'Kwai-Kolors/Kolors',
+          'imageApiExpandModel': 'Qwen/Qwen2.5-72B-Instruct',
+        }),
+      );
 
       final cfg = AppConfig.loadFrom(tmp.path);
       expect(cfg.imageApiT2iModel, '');
       expect(cfg.imageApiExpandModel, '');
-      expect(cfg.pendingSkinModelReset.isEmpty, isFalse,
-          reason: '启动清空绝不允许静默：必须留下提示记录');
+      expect(
+        cfg.pendingSkinModelReset.isEmpty,
+        isFalse,
+        reason: '启动清空绝不允许静默：必须留下提示记录',
+      );
       expect(cfg.pendingSkinModelReset.t2i, 'Kwai-Kolors/Kolors');
       expect(cfg.pendingSkinModelReset.expand, 'Qwen/Qwen2.5-72B-Instruct');
       expect(cfg.pendingSkinModelReset.message, contains('重新选择'));
@@ -674,14 +683,16 @@ void main() {
 
     test('loadFrom：同家供应商不产生提示记录', () {
       final p = '${tmp.path}${Platform.pathSeparator}config.json';
-      File(p).writeAsStringSync(jsonEncode({
-        'openaiBase': 'https://api.siliconflow.cn/v1',
-        'openaiModel': 'Qwen/Qwen2.5-7B-Instruct',
-        'openaiKey': '@secure-store',
-        'imageApiProvider': 'siliconflow',
-        'imageApiT2iModel': 'Kwai-Kolors/Kolors',
-        'imageApiExpandModel': 'zai-org/GLM-5.3',
-      }));
+      File(p).writeAsStringSync(
+        jsonEncode({
+          'openaiBase': 'https://api.siliconflow.cn/v1',
+          'openaiModel': 'Qwen/Qwen2.5-7B-Instruct',
+          'openaiKey': '@secure-store',
+          'imageApiProvider': 'siliconflow',
+          'imageApiT2iModel': 'Kwai-Kolors/Kolors',
+          'imageApiExpandModel': 'zai-org/GLM-5.3',
+        }),
+      );
 
       final cfg = AppConfig.loadFrom(tmp.path);
       expect(cfg.imageApiT2iModel, 'Kwai-Kolors/Kolors');
@@ -698,8 +709,11 @@ void main() {
 
       expect(cfg.saveConfig(), isTrue);
       expect(cfg.imageApiExpandModel, '', reason: '跨家模型名必须清掉');
-      expect(cfg.pendingSkinModelReset.isEmpty, isFalse,
-          reason: 'saveConfig 清掉模型也必须留痕，否则仍是静默丢配置');
+      expect(
+        cfg.pendingSkinModelReset.isEmpty,
+        isFalse,
+        reason: 'saveConfig 清掉模型也必须留痕，否则仍是静默丢配置',
+      );
       expect(cfg.pendingSkinModelReset.expand, 'zai-org/GLM-5.3');
     });
 
@@ -711,8 +725,7 @@ void main() {
       cfg.imageApiI2iModel = 'cogview-4';
 
       final reset = cfg.normalizeImageProvider();
-      expect(cfg.imageApiI2iModel, '',
-          reason: 'i2i 是别家的模型，留着必然 404');
+      expect(cfg.imageApiI2iModel, '', reason: 'i2i 是别家的模型，留着必然 404');
       expect(reset.i2i, 'cogview-4');
     });
 
@@ -721,7 +734,10 @@ void main() {
       custom.engine.baseUrl = 'https://my-gateway.example.com/v1';
       custom.imageApiProvider = 'siliconflow';
       custom.imageApiT2iModel = 'gw/model-x';
-      expect(custom.normalizeImageProvider().message.contains('custom'), isFalse);
+      expect(
+        custom.normalizeImageProvider().message.contains('custom'),
+        isFalse,
+      );
       expect(custom.normalizeImageProvider().message, isNotEmpty);
 
       final deepseek = AppConfig(dataDir: tmp.path);
@@ -729,8 +745,11 @@ void main() {
       deepseek.imageApiProvider = 'siliconflow';
       deepseek.imageApiT2iModel = 'Kwai-Kolors/Kolors';
       final msg = deepseek.normalizeImageProvider().message;
-      expect(msg.contains('重新选择'), isFalse,
-          reason: '这家没有生图下拉可选，叫用户重选是空指路：$msg');
+      expect(
+        msg.contains('重新选择'),
+        isFalse,
+        reason: '这家没有生图下拉可选，叫用户重选是空指路：$msg',
+      );
       expect(msg, contains('留空'));
     });
 
@@ -769,7 +788,10 @@ void main() {
       cfg.saveConfig();
 
       final reloaded = AppConfig.loadFrom(tmp.path);
-      expect(reloaded.skinModelMemory['siliconflow']?.expand, 'zai-org/GLM-5.3');
+      expect(
+        reloaded.skinModelMemory['siliconflow']?.expand,
+        'zai-org/GLM-5.3',
+      );
 
       // 用户显式清掉这家的模型 → 记录删除，下次切回来不会「复活」。
       reloaded.imageApiExpandModel = '';
@@ -803,6 +825,42 @@ void main() {
         ..model = 'Qwen/Qwen2.5-7B-Instruct';
       expect(cfg.effectiveSkinVisionModel, '');
       expect(cfg.skinVisionModelGapHint, contains('手填'));
+    });
+  });
+
+  group('并发数默认值与一次性迁移', () {
+    test('新配置默认 8', () {
+      final cfg = AppConfig(dataDir: tmp.path);
+      expect(cfg.engine.maxWorkers, 8);
+    });
+
+    test('旧默认值 1 首次迁移到 8，迁移后手动设 1 不再被改掉', () {
+      final path = '${tmp.path}${Platform.pathSeparator}config.json';
+      File(path).writeAsStringSync(jsonEncode({'maxWorkers': 1}));
+      final first = AppConfig.loadFrom(tmp.path);
+      expect(first.engine.maxWorkers, 8);
+      first.saveConfig();
+
+      // 模拟用户在设置页主动选回 1：标记已落盘，重启后保留 1。
+      final saved =
+          jsonDecode(File(path).readAsStringSync()) as Map<String, dynamic>;
+      expect(saved['maxWorkersMigrated'], isTrue);
+      saved['maxWorkers'] = 1;
+      File(path).writeAsStringSync(jsonEncode(saved));
+      final second = AppConfig.loadFrom(tmp.path);
+      expect(second.engine.maxWorkers, 1);
+    });
+
+    test('旧配置手动设的 4 不被迁移，超过上限夹到 24', () {
+      final path = '${tmp.path}${Platform.pathSeparator}config.json';
+      File(path).writeAsStringSync(jsonEncode({'maxWorkers': 4}));
+      expect(AppConfig.loadFrom(tmp.path).engine.maxWorkers, 4);
+
+      File(path).writeAsStringSync(jsonEncode({'maxWorkers': 99}));
+      expect(AppConfig.loadFrom(tmp.path).engine.maxWorkers, 24);
+
+      File(path).writeAsStringSync(jsonEncode({'maxWorkers': 0}));
+      expect(AppConfig.loadFrom(tmp.path).engine.maxWorkers, 1);
     });
   });
 }

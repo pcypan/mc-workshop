@@ -13,7 +13,7 @@ import 'app_config.dart';
 import 'backend_factory.dart';
 import 'modpack_hardcoded.dart';
 import 'modpack_manuals.dart';
-import 'openai_translate.dart' show TranslateCache;
+import 'openai_translate.dart' show ProgressCallback, TranslateCache;
 import 'workshop_apply.dart';
 import 'workshop_localizer.dart';
 
@@ -21,12 +21,12 @@ import 'workshop_localizer.dart';
 enum OneClickStage { scanning, translating, exporting, applying, done }
 
 String oneClickStageLabel(OneClickStage stage) => switch (stage) {
-      OneClickStage.scanning => '正在扫描 Mod 语言文件…',
-      OneClickStage.translating => '正在翻译…',
-      OneClickStage.exporting => '正在生成中文资源包…',
-      OneClickStage.applying => '正在把资源包装进游戏实例…',
-      OneClickStage.done => '完成',
-    };
+  OneClickStage.scanning => '正在扫描 Mod 语言文件…',
+  OneClickStage.translating => '正在翻译…',
+  OneClickStage.exporting => '正在生成中文资源包…',
+  OneClickStage.applying => '正在把资源包装进游戏实例…',
+  OneClickStage.done => '完成',
+};
 
 /// 一键链路结果。
 class OneClickResult {
@@ -66,16 +66,15 @@ class OneClickResult {
     required int appliedKeys,
     required int rejectedKeys,
     required List<String> warnings,
-  }) =>
-      OneClickResult._(
-        ok: true,
-        packPath: packPath,
-        modCount: modCount,
-        appliedKeys: appliedKeys,
-        rejectedKeys: rejectedKeys,
-        warnings: warnings,
-        stage: OneClickStage.done,
-      );
+  }) => OneClickResult._(
+    ok: true,
+    packPath: packPath,
+    modCount: modCount,
+    appliedKeys: appliedKeys,
+    rejectedKeys: rejectedKeys,
+    warnings: warnings,
+    stage: OneClickStage.done,
+  );
 
   factory OneClickResult.failure(OneClickStage stage, String error) =>
       OneClickResult._(ok: false, stage: stage, error: error);
@@ -211,11 +210,11 @@ Future<OneClickResult> _runOneClickLocalizeImpl({
 enum ModpackLocalizeStage { scanning, translating, exporting, done }
 
 String modpackLocalizeStageLabel(ModpackLocalizeStage stage) => switch (stage) {
-      ModpackLocalizeStage.scanning => '正在扫描整合包内的 Mod 与手册…',
-      ModpackLocalizeStage.translating => '正在一键汉化 Mod 与手册…',
-      ModpackLocalizeStage.exporting => '正在把汉化包内置进整合包…',
-      ModpackLocalizeStage.done => '一键汉化完成',
-    };
+  ModpackLocalizeStage.scanning => '正在扫描整合包内的 Mod 与手册…',
+  ModpackLocalizeStage.translating => '正在一键汉化 Mod 与手册…',
+  ModpackLocalizeStage.exporting => '正在把汉化包内置进整合包…',
+  ModpackLocalizeStage.done => '一键汉化完成',
+};
 
 /// 整合包一键汉化结果。
 class ModpackLocalizeResult {
@@ -282,31 +281,29 @@ class ModpackLocalizeResult {
     int hardcodedJars = 0,
     int hardcodedTexts = 0,
     int hardcodedSkipped = 0,
-  }) =>
-      ModpackLocalizeResult._(
-        ok: true,
-        modCount: modCount,
-        appliedKeys: appliedKeys,
-        rejectedKeys: rejectedKeys,
-        packPath: packPath,
-        warnings: warnings,
-        stage: ModpackLocalizeStage.done,
-        manualBooks: manualBooks,
-        manualFtbFiles: manualFtbFiles,
-        manualBqFiles: manualBqFiles,
-        manualShaders: manualShaders,
-        manualScriptFiles: manualScriptFiles,
-        manualTexts: manualTexts,
-        hardcodedJars: hardcodedJars,
-        hardcodedTexts: hardcodedTexts,
-        hardcodedSkipped: hardcodedSkipped,
-      );
+  }) => ModpackLocalizeResult._(
+    ok: true,
+    modCount: modCount,
+    appliedKeys: appliedKeys,
+    rejectedKeys: rejectedKeys,
+    packPath: packPath,
+    warnings: warnings,
+    stage: ModpackLocalizeStage.done,
+    manualBooks: manualBooks,
+    manualFtbFiles: manualFtbFiles,
+    manualBqFiles: manualBqFiles,
+    manualShaders: manualShaders,
+    manualScriptFiles: manualScriptFiles,
+    manualTexts: manualTexts,
+    hardcodedJars: hardcodedJars,
+    hardcodedTexts: hardcodedTexts,
+    hardcodedSkipped: hardcodedSkipped,
+  );
 
   factory ModpackLocalizeResult.failure(
     ModpackLocalizeStage stage,
     String error,
-  ) =>
-      ModpackLocalizeResult._(ok: false, stage: stage, error: error);
+  ) => ModpackLocalizeResult._(ok: false, stage: stage, error: error);
 }
 
 /// 整合包「一键汉化」：扫描解包目录 → 翻译 → 把中文资源包内置到
@@ -337,6 +334,14 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
   /// 模组元数据文案（mods.toml / pack.mcmeta / jar 内 snbt）处理进度：
   /// (已处理 jar 数, jar 总数, 当前 jar 名)。
   void Function(int done, int total, String name)? onHardcodedProgress,
+
+  /// 流水线细粒度日志：阶段开始/完成、元数据写回进度等。
+  void Function(String message)? onLog,
+
+  /// Mod 翻译后端的批次进度：(已完成批次数, 总批次数)。
+  /// 与 onProgress（按词条结算、total 恒为词条数）分开上报，避免两套口径
+  /// 混在一起导致界面进度条倒退。
+  void Function(int done, int total)? onModBatchProgress,
 }) async {
   try {
     onStage?.call(ModpackLocalizeStage.scanning);
@@ -360,27 +365,65 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
     final manualTexts = manuals.buildTexts();
     // 扫描到手册类就上报数量，UI 在翻译阶段显示独立的「手册类翻译」进度条。
     if (manualTexts.isNotEmpty) {
-      onManualScan?.call(ModpackManualSummary(
-        books: manuals.bookCount,
-        ftbFiles: manuals.ftbFileCount,
-        bqFiles: manuals.bqFileCount,
-        shaders: manuals.shaderPackCount,
-        scripts: manuals.scriptFileCount,
-        pluginJars: manuals.pluginJarCount,
-        texts: manualTexts.length,
-      ));
+      onManualScan?.call(
+        ModpackManualSummary(
+          books: manuals.bookCount,
+          ftbFiles: manuals.ftbFileCount,
+          bqFiles: manuals.bqFileCount,
+          shaders: manuals.shaderPackCount,
+          scripts: manuals.scriptFileCount,
+          pluginJars: manuals.pluginJarCount,
+          texts: manualTexts.length,
+        ),
+      );
     }
 
     onStage?.call(ModpackLocalizeStage.translating);
-    final translateBackend = backend ?? await _defaultBackend(cfg);
+    // 后端进度回调随阶段切换：Mod / 手册阶段分别落到各自的进度条上，
+    // 这样合并成一次长请求后界面仍能按批次实时更新，而不是一直停在 0%。
+    void Function(int, int)? activeBackendProgress;
+    final translateBackend =
+        backend ??
+        await _defaultBackend(
+          cfg,
+          progressCb: (d, t) => activeBackendProgress?.call(d, t),
+        );
     // Mod 与手册进度分开上报：两条进度条各自 0~1，互不干扰。
     // onProgress 只覆盖 Mod 段，onManualProgress 只覆盖手册段，
     // 不再像旧版那样合并成一条，导致手册翻译无可见进度。
+    var modBatchLogged = 0;
+    activeBackendProgress = (d, t) {
+      onModBatchProgress?.call(d, t);
+      if (d == 1 || d == t || d - modBatchLogged >= 25) {
+        modBatchLogged = d;
+        onLog?.call('Mod 翻译批次 $d/$t 完成…');
+      }
+    };
+    onLog?.call('开始翻译 Mod 词条（${usable.length} 个 Mod）…');
+    // onProgress 的契约是「词条口径、单调、最终 done==total」（见
+    // one_click_flow_test）：条目级结算负责推进与收口。后端批次进度通过
+    // onModBatchProgress 单独回调给界面，两套口径不再混用导致进度条倒退。
+    // 翻译期间的批次动态同时写入 onLog。
     final translateResult = await translateWorkshopEntries(
       usable,
       translateBackend,
       progressCb: (d, t) => onProgress?.call(d, t),
     );
+    onLog?.call(
+      'Mod 词条翻译完成：新译 ${translateResult.appliedKeys} 条，'
+      '校验失败 ${translateResult.rejectedKeys} 条',
+    );
+    var manualBatchLogged = 0;
+    activeBackendProgress = (d, t) {
+      onManualProgress?.call(d, t);
+      if (d == 1 || d == t || d - manualBatchLogged >= 25) {
+        manualBatchLogged = d;
+        onLog?.call('手册翻译批次 $d/$t 完成…');
+      }
+    };
+    if (manualTexts.isNotEmpty) {
+      onLog?.call('开始翻译手册类（待译 ${manualTexts.length} 条）…');
+    }
     final manualResult = await translateModpackManuals(
       manuals,
       translateBackend,
@@ -389,6 +432,13 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       termTypes: cfg.fuzzyTermTypes,
       progressCb: (d, t) => onManualProgress?.call(d, t),
     );
+    if (manualTexts.isNotEmpty) {
+      onLog?.call(
+        '手册类翻译完成：成功 ${manualResult.appliedTexts} 条，'
+        '拒绝 ${manualResult.rejectedTexts} 条',
+      );
+    }
+    activeBackendProgress = null;
 
     // 回填学习到的词条（与汉化工坊 UI 行为一致），失败不影响主流程。
     try {
@@ -409,12 +459,23 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
     // 不碰 class 常量池；每个 jar 写回前强制备份 *.jar.disabled。
     final hardcoded = await (() async {
       try {
-        return await applyModpackHardcodedTexts(
+        onLog?.call('开始处理模组元数据（模组列表描述 / 内置资源包简介 / jar 内 snbt）…');
+        final r = await applyModpackHardcodedTexts(
           modsDir: '$unpackDir${Platform.pathSeparator}mods',
           backend: translateBackend,
           glossary: await cfg.effectiveGlossaryAsync(),
-          onJar: (d, t, name) => onHardcodedProgress?.call(d, t, name),
+          onJar: (d, t, name) {
+            onHardcodedProgress?.call(d, t, name);
+            if (d <= 2 || d == t || d % 25 == 0) {
+              onLog?.call('模组元数据写回 $d/$t：$name');
+            }
+          },
         );
+        onLog?.call(
+          '模组元数据完成：${r.jars} 个包 / ${r.translated} 处'
+          '${r.signedSkipped > 0 ? '（跳过签名包 ${r.signedSkipped} 个）' : ''}',
+        );
+        return r;
       } catch (e) {
         // 这一步只影响「模组列表 / 内置资源包简介」这类元数据文案，
         // 失败不该让整个一键汉化报废：记一条告警继续走。
@@ -449,6 +510,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       rejectedKeys: translateResult.rejectedKeys + manualResult.rejectedTexts,
       packPath: exported.path,
       warnings: [
+        ...translateResult.warnings,
         ...exported.warnings,
         ...manualResult.warnings,
         ...appliedManuals.warnings,
@@ -474,7 +536,10 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
 }
 
 /// 按用户配置构造翻译后端（与 workshop_tab 的 _translate 保持一致）。
-Future<WorkshopTranslateBackend> _defaultBackend(AppConfig cfg) async {
+Future<WorkshopTranslateBackend> _defaultBackend(
+  AppConfig cfg, {
+  ProgressCallback? progressCb,
+}) async {
   final engine = buildEngine(cfg.backend, cfg.engine);
   final cache = await TranslateCache.loadAsync(cfg.cachePath);
   return engineToBackend(
@@ -482,5 +547,6 @@ Future<WorkshopTranslateBackend> _defaultBackend(AppConfig cfg) async {
     cfg.engine,
     cache: cache,
     useCache: cfg.useCache,
+    progressCb: progressCb,
   );
 }
