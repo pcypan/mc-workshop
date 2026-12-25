@@ -357,6 +357,9 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   Offset _panStartOffset = Offset.zero;
   (int, int)? _hoverCell;
   static const double _maxZoom = 6.0;
+  // 缩放下限：画布容器固定尺寸，zoom<1 时内容整体缩小、居中留白——
+  // 之前下限锁 1.0，滚轮缩小没有任何反应（用户只能放大不能缩小）。
+  static const double _minZoom = 0.25;
 
   // ===== 第二画笔色 / 自动色阶 / 皮肤主色 =====
   Color _brush2 = const Color(0xFFFFFFFF);
@@ -1668,7 +1671,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
 
   String _hoverText() {
     final h = _hoverCell;
-    if (h == null) return '悬停画布查看坐标与像素色（滚轮缩放 / 空格+拖动平移）';
+    if (h == null) return '悬停画布查看坐标与像素色（滚轮缩放 0.25–6.0× / 空格+拖动平移）';
     final c = readCell(_displayPixels, h.$1, h.$2);
     final hex = c == null || c.a == 0
         ? '透明'
@@ -2357,13 +2360,6 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                         style: TextStyle(fontSize: 11.5, color: c.muted),
                       ),
                     ),
-                    if (_zoom != 1.0)
-                      TextButton(
-                        key: const Key('manual_zoom_reset'),
-                        onPressed: _resetZoom,
-                        child: Text('重置缩放 ${_zoom.toStringAsFixed(1)}×',
-                            style: const TextStyle(fontSize: 11.5)),
-                      ),
                   ],
                 ),
                 if (_tool.isSelection || _selectionMask != null) ...[
@@ -3523,9 +3519,12 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     // 画布显示合成结果：隐藏的层不参与，改透明度/切层立刻可见。
     final shownPixels = _displayPixels;
 
-    Offset clampPan(Offset p, double z) {
-      final maxDx = (canvasW * z - canvasW) / 2;
-      final maxDy = (canvasH * z - canvasH) / 2;
+  Offset clampPan(Offset p, double z) {
+    // 缩小态（z<=1）内容小于画布、居中显示，没有可平移余量；
+    // 且 z<1 时 maxD 为负，clamp(min>max) 会抛 RangeError，直接归零。
+    if (z <= 1.0) return Offset.zero;
+    final maxDx = (canvasW * z - canvasW) / 2;
+    final maxDy = (canvasH * z - canvasH) / 2;
       return Offset(
         p.dx.clamp(-maxDx, maxDx).toDouble(),
         p.dy.clamp(-maxDy, maxDy).toDouble(),
@@ -3546,7 +3545,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
           if (e is! PointerScrollEvent) return;
           final oldZoom = _zoom;
           final factor = e.scrollDelta.dy > 0 ? 0.88 : 1.14;
-          final next = (oldZoom * factor).clamp(1.0, _maxZoom).toDouble();
+          final next = (oldZoom * factor).clamp(_minZoom, _maxZoom).toDouble();
           if (next == oldZoom) return;
           setState(() {
             _zoom = next;
@@ -3655,6 +3654,41 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
       ),
     );
 
+    // 重置缩放按钮浮在画布右上角（用户要求从下方信息行移过来）：
+    // 缩放态常驻可见，随改随点，不用眼睛离开画布去找。
+    final canvasWithZoomReset = Stack(
+      alignment: Alignment.center,
+      children: [
+        canvas,
+        if (_zoom != 1.0)
+          Positioned(
+            top: 6,
+            right: 6,
+            child: Tooltip(
+              message: '恢复 1:1 视图（滚轮缩放 0.25–6.0×）',
+              child: InkWell(
+                key: const Key('manual_zoom_reset'),
+                onTap: _resetZoom,
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: c.card.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: c.line2.withValues(alpha: 0.7)),
+                  ),
+                  child: Text(
+                    '重置缩放 ${_zoom.toStringAsFixed(1)}×',
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+
     // 拖放部件到画布：长按货架部件拖进来，松手即按落点贴入。
     return DragTarget<_PartDragData>(
       onWillAcceptWithDetails: (d) => _layer == SkinEditLayer.skin,
@@ -3695,7 +3729,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
               : (candidates.isNotEmpty
                   ? SystemMouseCursors.alias
                   : MouseCursor.defer),
-          child: canvas,
+          child: canvasWithZoomReset,
         );
       },
     );

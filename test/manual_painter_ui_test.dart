@@ -483,4 +483,51 @@ void main() {
     restorePaste(out, rec1); // 再撤第一次
     expect(out[(5 * 64 + 5) * 4], 0);
   });
+
+  /// 在画布中心发一次滚轮事件。dy<0 放大，dy>0 缩小。
+  /// 写法同 wheel_scroll_test：固定 pointer id，hover 后 scroll。
+  final _wheelPointer = TestPointer(1, PointerDeviceKind.mouse);
+  Future<void> scrollOnCanvas(WidgetTester tester, double dy) async {
+    // 滚轮事件也会驱动外层页面滚动，画布会被滚出视口；每轮先把它拉回视口，
+    // 保证 scroll 落在画布 Listener 上而不是外层 Scrollable。
+    await tester.ensureVisible(find.byKey(const Key('manual_canvas')));
+    await tester.pumpAndSettle();
+    final center = tester.getCenter(find.byKey(const Key('manual_canvas')));
+    await tester.sendEventToBinding(_wheelPointer.hover(center));
+    await tester.sendEventToBinding(_wheelPointer.scroll(Offset(0, dy)));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('画布滚轮：放大能缩小到下限，重置按钮在画布右上角生效', (tester) async {
+    await pumpPage(tester);
+
+    // 1:1 时无重置按钮。
+    expect(find.byKey(const Key('manual_zoom_reset')), findsNothing);
+
+    // 放大两档 → 按钮出现（浮在画布 Stack 上层，位于画布区域内）。
+    await scrollOnCanvas(tester, -120);
+    await scrollOnCanvas(tester, -120);
+    final resetFinder = find.byKey(const Key('manual_zoom_reset'));
+    expect(resetFinder, findsOneWidget);
+    expect(
+      find.text('重置缩放 1.3×'),
+      findsOneWidget,
+      reason: '两次放大（1.14²≈1.30）后按钮应显示 1.3×',
+    );
+
+    // 缩小到底：能一路缩过 1.0 停在下限 0.25（旧实现下限锁 1.0，滚轮缩小无反应）。
+    for (var i = 0; i < 20; i++) {
+      await scrollOnCanvas(tester, 120);
+    }
+    expect(find.text('重置缩放 0.3×'), findsOneWidget,
+        reason: '0.25 显示为 0.3×；滚轮应能缩小到下限而不是停在 1.0');
+
+    // 点重置按钮 → 回到 1:1，按钮消失。
+    await tester.ensureVisible(find.byKey(const Key('manual_zoom_reset')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('manual_zoom_reset')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('manual_zoom_reset')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
