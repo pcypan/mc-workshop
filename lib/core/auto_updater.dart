@@ -6,6 +6,7 @@
 /// 三个外部动作都可注入，便于单测覆盖失败分支而不真的联网或装软件。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'download.dart' show assertWithinDir;
@@ -29,11 +30,7 @@ class AutoUpdateResult {
   final String message;
   final String? installerPath;
 
-  const AutoUpdateResult(
-    this.step,
-    this.message, {
-    this.installerPath,
-  });
+  const AutoUpdateResult(this.step, this.message, {this.installerPath});
 
   bool get ok => step == AutoUpdateStep.done;
 }
@@ -77,8 +74,14 @@ class AutoUpdater {
   /// Inno Setup 的静默参数：不弹安装向导、装完不重启、关闭正在运行的旧实例。
   static const String silentArgs = '/VERYSILENT /NORESTART /CLOSEAPPLICATIONS';
 
-  /// 源竞速探测的超时：这段时间内连首字节都拿不到就判定该源不可达。
-  static const Duration probeTimeout = Duration(seconds: 3);
+  /// 源竞速探测：返回按「实测吞吐量」排好序的候选源（快的前面，不可达最后）。
+  static const Duration probeTimeout = Duration(seconds: 5);
+
+  /// 单个源最多采样这么久就停止读取，按实际收到的字节数算吞吐量。
+  static const Duration probeSampleWindow = Duration(seconds: 2);
+
+  /// 单个源最多读取这么多字节用于测速，避免探测本身消耗过多流量。
+  static const int probeSampleBytes = 256 * 1024;
 
   /// 注入的单源下载器（测试/自定义用）。为 null 时走默认多源下载。
   final InstallerDownloader? _downloadOverride;
@@ -93,11 +96,11 @@ class AutoUpdater {
     SourceProbe? probe,
     HashVerifier? verify,
     InstallerLauncher? launch,
-  })  : _downloadOverride = download,
-        _downloadAll = downloadAll ?? _defaultMultiDownload,
-        _probe = probe ?? probeSourceOrder,
-        _verify = verify ?? verifyInstallerSha256,
-        _launch = launch ?? _launchInstaller;
+  }) : _downloadOverride = download,
+       _downloadAll = downloadAll ?? _defaultMultiDownload,
+       _probe = probe ?? probeSourceOrder,
+       _verify = verify ?? verifyInstallerSha256,
+       _launch = launch ?? _launchInstaller;
 
   /// 默认多源下载：关掉分块并发、打开跨源续传。
   ///
@@ -129,47 +132,71 @@ class AutoUpdater {
     return File(outPath).lengthSync();
   }
 
-  /// 并发探一把每个源的首字节耗时，按快的在前排序。
+  /// 并发测一把每个源的吞吐量（字节/秒），按快慢排序。
   ///
-  /// 只用来决定「先用谁」，不做淘汰：探测失败或超时的源仍留在列表末尾，
-  /// 真正的切换与重试交给 NetFile（停滞超时 + 低速切源）。
+  /// 不能只测首字节耗时：实测 gh-proxy 首字节 1s、后续仅 ~19 KB/s，
+  /// ghfast 首字节 3s、后续 ~345 KB/s；按首包延迟会把慢 18 倍的源排前面，
+  /// 且 19 KB/s 高于低速切源阈值（2 KiB/s）不会自动换源，30 MB 更新包要下
+  /// 二十多分钟。这里改为每个源读最多 256 KiB / 2 秒，按实际字节/耗时排序。
+  /// 探测失败或超时的源仍留在列表末尾，最终下载失败由 NetFile 重试兜底。
   static Future<List<String>> probeSourceOrder(List<String> urls) async {
     if (urls.length < 2) return urls;
-    final costs = await Future.wait(urls.map(_probeOne));
+    final speeds = await Future.wait(urls.map(_probeOne));
     final order = List<int>.generate(urls.length, (i) => i);
     order.sort((a, b) {
-      final ca = costs[a];
-      final cb = costs[b];
+      final ca = speeds[a];
+      final cb = speeds[b];
       if (ca == null && cb == null) return a.compareTo(b);
       if (ca == null) return 1;
       if (cb == null) return -1;
-      return ca.compareTo(cb);
+      return cb.compareTo(ca);
     });
     return [for (final i in order) urls[i]];
   }
 
-  /// 单源探测：带 Range 取头 2 字节，读到首包即断开；返回耗时毫秒，失败返回 null。
+  /// 单源探测：读一小段响应体算实际吞吐量（字节/秒），失败返回 null。
   static Future<int?> _probeOne(String url) async {
     final client = HttpClient()..connectionTimeout = probeTimeout;
     try {
-      final sw = Stopwatch()..start();
       final req = await client.getUrl(Uri.parse(url));
-      req.headers.set(HttpHeaders.rangeHeader, 'bytes=0-1');
+      req.headers.set(
+        HttpHeaders.rangeHeader,
+        'bytes=0-${probeSampleBytes - 1}',
+      );
       final resp = await req.close().timeout(probeTimeout);
       if (resp.statusCode >= 400) {
         // 失败响应：单次订阅把响应体丢掉即可（不能再二次订阅同一个流）。
         await resp.drain<void>().timeout(probeTimeout).catchError((_) {});
         return null;
       }
-      // 只等第一个 chunk：拿到就说明这条链路是活的，立刻断开不浪费流量。
-      // 注意 `resp` 是单订阅流：`resp.first` 订阅并取消后，再 `resp.drain`
-      // 必然抛 `Bad state: Stream has already been listened to`（被 catch 吞成
-      // null，于是探测恒 null、竞速排序永不生效）。
-      await resp.first.timeout(probeTimeout);
+      var received = 0;
+      final done = Completer<void>();
+      void finish() {
+        if (!done.isCompleted) done.complete();
+      }
+
+      final sw = Stopwatch()..start();
+      final timer = Timer(probeSampleWindow, finish);
+      final sub = resp.listen(
+        (chunk) {
+          received += chunk.length;
+          if (received >= probeSampleBytes) finish();
+        },
+        onDone: finish,
+        // 中途断流：已收到的字节照常参与测速，避免把只吐一点就断的源
+        // 误当成 0 字节不可达；下载阶段仍会按失败重试。
+        onError: (_) => finish(),
+        cancelOnError: true,
+      );
+      await done.future;
       sw.stop();
-      // finally 里的 `client.close(force: true)` 会强制断开底层连接，
-      // 剩下的响应体不需要、也不能再 drain。
-      return sw.elapsedMilliseconds;
+      timer.cancel();
+      // 取消订阅后底层连接由 finally 的 client.close(force: true) 强制断开。
+      await sub.cancel().catchError((_) {});
+      if (received <= 0) return null;
+      final micros = sw.elapsedMicroseconds;
+      if (micros <= 0) return received * 1000000;
+      return (received * 1000000 / micros).round();
     } catch (_) {
       return null;
     } finally {
@@ -181,7 +208,8 @@ class AutoUpdater {
   /// 直接 Process.start(exe) 在 Windows 上遇到 manifest 请求提权时会报 740。
   static Future<void> _launchInstaller(String path) async {
     final quoted = path.replaceAll("'", "''");
-    final script = "Start-Process -FilePath '$quoted' "
+    final script =
+        "Start-Process -FilePath '$quoted' "
         "-ArgumentList '$silentArgs' -Verb RunAs";
     await Process.start('powershell', [
       '-NoProfile',
@@ -216,12 +244,10 @@ class AutoUpdater {
     try {
       if (!dir.existsSync()) dir.createSync(recursive: true);
     } catch (e) {
-      return AutoUpdateResult(
-        AutoUpdateStep.failed,
-        '创建更新目录失败：$e',
-      );
+      return AutoUpdateResult(AutoUpdateStep.failed, '创建更新目录失败：$e');
     }
-    final path = '$saveDir${Platform.pathSeparator}'
+    final path =
+        '$saveDir${Platform.pathSeparator}'
         'MCWorkshop_Setup_v$version.exe';
 
     onProgress?.call(AutoUpdateStep.preparing, 0, 0);
@@ -305,10 +331,7 @@ class AutoUpdater {
       }
     } catch (e) {
       _discard(path);
-      return AutoUpdateResult(
-        AutoUpdateStep.failed,
-        '安装包校验出错：$e',
-      );
+      return AutoUpdateResult(AutoUpdateStep.failed, '安装包校验出错：$e');
     }
 
     onProgress?.call(AutoUpdateStep.launching, 0, 0);

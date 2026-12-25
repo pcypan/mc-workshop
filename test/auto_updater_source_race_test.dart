@@ -53,14 +53,20 @@ void main() {
     var resume = false;
     final updater = AutoUpdater(
       probe: (urls) async => urls.reversed.toList(),
-      downloadAll: (urls, outPath,
-          {progressCb, guardRoot, allowCrossSourceResume = false}) async {
-        seen = List<String>.from(urls);
-        resume = allowCrossSourceResume;
-        File(outPath).writeAsBytesSync([1, 2, 3]);
-        progressCb?.call(3, 3);
-        return 3;
-      },
+      downloadAll:
+          (
+            urls,
+            outPath, {
+            progressCb,
+            guardRoot,
+            allowCrossSourceResume = false,
+          }) async {
+            seen = List<String>.from(urls);
+            resume = allowCrossSourceResume;
+            File(outPath).writeAsBytesSync([1, 2, 3]);
+            progressCb?.call(3, 3);
+            return 3;
+          },
       verify: (path, expected) async => Sha256CheckResult.ok,
       launch: (path) async {},
     );
@@ -76,12 +82,18 @@ void main() {
     var resume = true;
     final updater = AutoUpdater(
       probe: (urls) async => urls,
-      downloadAll: (urls, outPath,
-          {progressCb, guardRoot, allowCrossSourceResume = false}) async {
-        resume = allowCrossSourceResume;
-        File(outPath).writeAsBytesSync([1]);
-        return 1;
-      },
+      downloadAll:
+          (
+            urls,
+            outPath, {
+            progressCb,
+            guardRoot,
+            allowCrossSourceResume = false,
+          }) async {
+            resume = allowCrossSourceResume;
+            File(outPath).writeAsBytesSync([1]);
+            return 1;
+          },
       verify: (path, expected) async => Sha256CheckResult.noBaseline,
       launch: (path) async {},
     );
@@ -99,12 +111,18 @@ void main() {
     List<String>? seen;
     final updater = AutoUpdater(
       probe: (urls) async => ['https://evil.example.com/x.exe', ...urls],
-      downloadAll: (urls, outPath,
-          {progressCb, guardRoot, allowCrossSourceResume = false}) async {
-        seen = List<String>.from(urls);
-        File(outPath).writeAsBytesSync([1]);
-        return 1;
-      },
+      downloadAll:
+          (
+            urls,
+            outPath, {
+            progressCb,
+            guardRoot,
+            allowCrossSourceResume = false,
+          }) async {
+            seen = List<String>.from(urls);
+            File(outPath).writeAsBytesSync([1]);
+            return 1;
+          },
       verify: (path, expected) async => Sha256CheckResult.ok,
       launch: (path) async {},
     );
@@ -119,12 +137,18 @@ void main() {
     List<String>? seen;
     final updater = AutoUpdater(
       probe: (urls) async => throw StateError('probe boom'),
-      downloadAll: (urls, outPath,
-          {progressCb, guardRoot, allowCrossSourceResume = false}) async {
-        seen = List<String>.from(urls);
-        File(outPath).writeAsBytesSync([1]);
-        return 1;
-      },
+      downloadAll:
+          (
+            urls,
+            outPath, {
+            progressCb,
+            guardRoot,
+            allowCrossSourceResume = false,
+          }) async {
+            seen = List<String>.from(urls);
+            File(outPath).writeAsBytesSync([1]);
+            return 1;
+          },
       verify: (path, expected) async => Sha256CheckResult.ok,
       launch: (path) async {},
     );
@@ -142,11 +166,17 @@ void main() {
         probes++;
         return urls;
       },
-      downloadAll: (urls, outPath,
-          {progressCb, guardRoot, allowCrossSourceResume = false}) async {
-        File(outPath).writeAsBytesSync([1]);
-        return 1;
-      },
+      downloadAll:
+          (
+            urls,
+            outPath, {
+            progressCb,
+            guardRoot,
+            allowCrossSourceResume = false,
+          }) async {
+            File(outPath).writeAsBytesSync([1]);
+            return 1;
+          },
       verify: (path, expected) async => Sha256CheckResult.ok,
       launch: (path) async {},
     );
@@ -166,10 +196,16 @@ void main() {
   test('多源全部失败时提示里列出试过的域名', () async {
     final updater = AutoUpdater(
       probe: (urls) async => urls,
-      downloadAll: (urls, outPath,
-          {progressCb, guardRoot, allowCrossSourceResume = false}) async {
-        throw const SocketException('all down');
-      },
+      downloadAll:
+          (
+            urls,
+            outPath, {
+            progressCb,
+            guardRoot,
+            allowCrossSourceResume = false,
+          }) async {
+            throw const SocketException('all down');
+          },
       verify: (path, expected) async => Sha256CheckResult.ok,
       launch: (path) async {},
     );
@@ -194,11 +230,17 @@ void main() {
         File(outPath).writeAsBytesSync([1]);
         return 1;
       },
-      downloadAll: (urls, outPath,
-          {progressCb, guardRoot, allowCrossSourceResume = false}) async {
-        multiCalled = true;
-        return 0;
-      },
+      downloadAll:
+          (
+            urls,
+            outPath, {
+            progressCb,
+            guardRoot,
+            allowCrossSourceResume = false,
+          }) async {
+            multiCalled = true;
+            return 0;
+          },
       verify: (path, expected) async => Sha256CheckResult.ok,
       launch: (path) async {},
     );
@@ -208,5 +250,42 @@ void main() {
     expect(result.ok, isTrue);
     expect(multiCalled, isFalse);
     expect(tried, [ghProxy, ghFast]);
+  });
+
+  test('竞速按实测吞吐量排序：首包更快但持续很慢的源不应排前面', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() async => server.close(force: true));
+    const sampleBytes = 256 * 1024;
+    server.listen((req) async {
+      final resp = req.response;
+      try {
+        resp.headers.contentLength = sampleBytes;
+        if (req.uri.path == '/slow') {
+          // 立刻返回首包，但后续约 10 KB/s 慢慢滴。
+          final sw = Stopwatch()..start();
+          var sent = 0;
+          while (sent < sampleBytes &&
+              sw.elapsed < const Duration(seconds: 3)) {
+            resp.add(List<int>.filled(1024, 0));
+            await resp.flush();
+            sent += 1024;
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+          }
+        } else {
+          // 首包故意晚 300ms，但随后 256 KB 瞬间写完。
+          await Future<void>.delayed(const Duration(milliseconds: 300));
+          resp.add(List<int>.filled(sampleBytes, 0));
+        }
+        await resp.close();
+      } catch (_) {
+        // 客户端测完会主动断开，慢源循环写入的异常忽略。
+      }
+    });
+    final base = 'http://${server.address.address}:${server.port}';
+    final order = await AutoUpdater.probeSourceOrder([
+      '$base/slow',
+      '$base/fast',
+    ]);
+    expect(order, ['$base/fast', '$base/slow']);
   });
 }
