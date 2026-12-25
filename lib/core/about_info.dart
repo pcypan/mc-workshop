@@ -81,6 +81,16 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.29',
+    date: '2026-12-25',
+    notes:
+        '修复整合包安装的三个问题：完整包版本识别覆盖 1.5–1.21 全版本与 '
+        'NeoForge/Fabric/Quilt 加载器（1.12.2 老包不再识别失败）；版本目录同时有'
+        '原版与加载器 json 时不再误判为缺环境；PCL/HMCL 完整包 assets 字段留空时'
+        '按包内实际索引补齐。自带环境的整合包安装全程不再联网下载原版。另修复版本'
+        '管理选中强调色按实例真实根判断。',
+  ),
+  ChangeEntry(
     version: '1.10.28',
     date: '2026-12-24',
     notes:

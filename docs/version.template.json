@@ -1,8 +1,8 @@
 {
-  "version": "1.10.28",
+  "version": "1.10.29",
   "url": "https://pan.quark.cn/s/4fd6c99d415d",
   "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
-  "notes": "v1.10.28：词库页增删改、备份、导入导出与首屏统计排序全部后台执行，大词库下编辑不再卡顿；翻译收尾索引改增量缓存；单文件/批量长尾与插件/任务书/脚本写回移出主线程；翻译缓存异步加载。",
+  "notes": "v1.10.29：修复整合包安装三问题——完整包版本识别覆盖 1.5-1.21 与 NeoForge/Fabric 等加载器；原版与加载器 json 并存不再误判缺环境；assets 留空按包内索引补齐。自带环境的整合包安装不再联网下载原版。",
   "sha256": "",
   "directUrl": "",
   "directUrlFallback": ""

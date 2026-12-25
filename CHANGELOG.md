@@ -4,6 +4,30 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.10.29（2026-12-25）
+
+**主题：修复整合包安装的版本识别与误联网问题。**
+
+### 完整包版本识别重写
+
+- `parseFullPackVersionText` 支持 JSON 解析与 `libraries` 依赖坐标识别：覆盖 MC 1.5–1.21 全版本、NeoForge / Fabric / Quilt / Cleanroom 加载器、1.17+ Forge 的 `fmlloader` 坐标；1.12.2 等老版本完整包不再识别失败。
+- 文本兜底按出现次数统计选最优 MC 版本，避免把 `launchwrapper:1.12` 这类库版本误判为游戏版本。
+
+### 安装误判修复
+
+- 版本目录同时有原版与加载器版本 json（如 `1.21.1` 与 `1.21.1-NeoForge_21.1.119`）时，不再让原版 json 抢占加载器坑位，完整包正确识别为自带 Forge/NeoForge 环境。
+- 新增 `normalizeBundledAssetIndexes`：PCL/HMCL 完整包版本 json 的 `assets` 字段留空时，按包内 `assets/indexes` 实际索引补齐（`assetIndex.id` → `inheritsFrom` 继承 → 唯一索引兜底），实例体检不再误判「环境不完整」而重新联网下载原版。
+
+### 其他
+
+- 版本管理选中强调色按实例真实根判断（`f6fc9bf`）。
+- `normalizeBundledAssetIndexes` 的同步文件遍历走 `runCpuTask` 后台执行。
+
+### 测试
+
+- 新增断网安装测试：`HttpOverrides` 全局阻断网络，验证三类完整包（1.12.2 老版 / 1.20.1 fmlloader / assets 留空）安装全程零网络请求且识别为自带环境。
+- `flutter analyze` 无问题；全量 `flutter test` 3294 项通过。
+
 ## v1.10.28（2026-12-24）
 
 **主题：补齐 v1.10.27 后台化后的卡顿残留，词库页与翻译收尾全链路后台执行。**
