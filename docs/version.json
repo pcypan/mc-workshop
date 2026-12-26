@@ -1,7 +1,7 @@
 {
   "version": "1.10.34",
-  "url": "https://pan.quark.cn/s/4fd6c99d415d",
-  "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
+  "url": "https://pan.quark.cn/s/8e695c51815d404cb66705521145f781",
+  "portableUrl": "https://pan.quark.cn/s/8e695c51815d404cb66705521145f781",
   "notes": "v1.10.34：联机发现修复——LAN 广播改为在全部候选网卡上同时发送（含 EasyTier 虚拟网卡），虚拟网卡接口优先级更高抢走 MC 默认组播监听时，多人列表也能出现房主世界；端口嗅探同步改回全卡监听，广播从虚拟网卡发出时不再漏；探测真实广播时校验来源是房主地址，避免同网段他人同端口世界误判跳过；广播兜底路径崩溃修复。",
   "sha256": "4cea49992a33b2881b3a86af26a1aa6eed47c29f147b40182ef98d1bcfbd9498",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.34/MCWorkshop_Setup_v1.10.34.exe",
