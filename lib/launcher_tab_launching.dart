@@ -69,7 +69,10 @@ extension _LauncherLaunching on LauncherTabState {
       if (forwardPort != null) await portForward?.remove(forwardPort);
     }
 
-    if (await detectReachableLanBroadcast(parsed.port)) {
+    if (await detectReachableLanBroadcast(
+      parsed.port,
+      expectedHost: parsed.host,
+    )) {
       widget.onLog('已收到房主真实 LAN 广播，跳过伪造广播');
       await dropUnusedForward();
       return;
@@ -88,22 +91,22 @@ extension _LauncherLaunching on LauncherTabState {
     // forwardPort 非空 = 第 2 级；空则第 3 级。用户在联机页强制 ET 映射但
     // 添加失败时联机页会回退（不传 forwardPort），这里自动落到内置代理。
     final viaEasyTier = forwardPort != null;
-    // 组播出卡：优先钉在「像真实局域网」的那张卡上（物理网卡）。
-    // 不钉的话系统可能挑 169.254 自动私有地址或 EasyTier 虚拟网卡，
-    // 广播出了那张卡，MC 所在的物理网卡收不到 —— 表现就是「进了房间但
-    // 多人列表没有世界」，而手动输入 IP 却能进（那条路不依赖广播）。
-    final lanIface = pickLanInterfaceIpv4(
+    // 组播出卡：在所有候选网卡上同时发送，而不是只钉物理网卡。
+    // EasyTier 虚拟网卡启用后接口 metric 往往更低，MC 的 MulticastSocket
+    // 会默认加入虚拟网卡上的 224.0.2.60；只从物理网卡发包时 MC 收不到 ——
+    // 表现就是「进了房间但多人列表没有世界」，而手动输入 IP 却能进。
+    final lanIfaces = collectLanInterfaceIpv4s(
       (await NetworkInterface.list(type: InternetAddressType.IPv4))
           .expand((ni) => ni.addresses)
           .map((a) => a.address),
     );
     final announcer = LanWorldAnnouncer(
-      motd: 'MC汉化启动器 · 房主世界',
+      motd: kLanAnnouncerMotd,
       targetHost: parsed.host,
       targetPort: parsed.port,
       useBuiltInProxy: !viaEasyTier,
       externalPort: forwardPort,
-      multicastInterface: lanIface,
+      multicastInterfaces: lanIfaces,
       onStop: viaEasyTier ? () => portForward!.remove(forwardPort) : null,
       // 房客在列表里点了世界但代理连不上房主时，MC 只会显示「连接失败」。
       // 把真实 socket 错误转到运行日志，用户才知道该让房主重开局域网还是换端口。
@@ -119,8 +122,12 @@ extension _LauncherLaunching on LauncherTabState {
             ? 'LAN 广播已启用：EasyTier 映射本机 $localPort → 房主 $address'
             : 'LAN 广播代理已启动：本机 $localPort → 房主 $address',
       );
-      if (lanIface != null) widget.onLog('广播出口网卡：$lanIface');
-      widget.onLog('多人列表点「MC汉化启动器 · 房主世界」加入');
+      widget.onLog(
+        lanIfaces.isEmpty
+            ? '广播出口网卡：系统默认'
+            : '广播出口网卡：${lanIfaces.join('、')}',
+      );
+      widget.onLog('多人列表点「$kLanAnnouncerMotd」加入');
     } catch (e) {
       widget.onWarn('LAN 广播代理启动失败：$e');
       // start 成功后 onStop 才生效；start 本身失败时需在这里兜底清理映射。

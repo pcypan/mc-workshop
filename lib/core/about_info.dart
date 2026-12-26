@@ -81,6 +81,16 @@ class ChangeEntry {
 /// 近期更新日志（内置，离线可看，体现持续维护）。
 const List<ChangeEntry> kChangelog = [
   ChangeEntry(
+    version: '1.10.34',
+    date: '2026-12-27',
+    notes:
+        '联机发现修复：LAN 广播改为在全部候选网卡上同时发送（含 EasyTier '
+        '虚拟网卡），虚拟网卡接口优先级更高抢走 MC 默认组播监听时，多人'
+        '列表也能出现房主世界；端口嗅探同步改回全卡监听，广播从虚拟网卡'
+        '发出时不再漏；探测真实广播时校验来源是房主地址，避免同网段他人'
+        '同端口世界误判跳过；广播兜底路径崩溃修复。',
+  ),
+  ChangeEntry(
     version: '1.10.33',
     date: '2026-12-26',
     notes:

@@ -34,7 +34,8 @@ import 'core/lan_announcer.dart'
         LanWorldAnnouncer,
         parseHostPort,
         detectReachableLanBroadcast,
-        pickLanInterfaceIpv4;
+        collectLanInterfaceIpv4s,
+        kLanAnnouncerMotd;
 import 'core/lan_session_notice.dart';
 import 'core/game_instance_pack.dart'
     show

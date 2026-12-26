@@ -15,8 +15,7 @@ import 'package:flutter/services.dart';
 
 import 'core/easytier_port_forward.dart';
 import 'core/easytier_service.dart';
-import 'core/lan_announcer.dart'
-    show parseHostPort, sniffLocalLanPort, pickLanInterfaceIpv4;
+import 'core/lan_announcer.dart' show parseHostPort, sniffLocalLanPort;
 import 'core/lan_direct_access.dart';
 import 'core/lan_session_notice.dart';
 import 'core/scaffolding.dart';
@@ -656,39 +655,21 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
     return '$name-$user';
   }
 
-  /// 物理网卡 IP（缓存）。EasyTier 起来后本机会多出 10.126.126.x 虚拟网卡，
-  /// 这里要的始终是「MC 客户端监听的那张卡」。
-  String? _lanIfaceCached;
-  Future<String?> _lanIface() async {
-    final hit = _lanIfaceCached;
-    if (hit != null) return hit;
-    try {
-      final list = await NetworkInterface.list(type: InternetAddressType.IPv4);
-      final ip = pickLanInterfaceIpv4(
-        list.expand((ni) => ni.addresses).map((a) => a.address),
-      );
-      _lanIfaceCached = ip;
-      return ip;
-    } catch (_) {
-      return null;
-    }
-  }
-
   /// 房主侧：周期嗅本机 LAN 广播，把 MC 的真实端口同步给联机中心。
   ///
   /// 原版「对局域网开放」的端口每次随机（常见 5xxxx），房主手抄到联机页很容易
   /// 抄错，抄错的表现就是房客在多人列表点进去「连接失败」。房客改从联机中心
   /// 取端口后，就不再依赖房间码里那个可能过期的值。
+  ///
+  /// 监听 0.0.0.0（默认组播接口）而不是物理网卡：EasyTier 虚拟网卡启用后
+  /// MC 的广播可能从虚拟网卡发出，钉物理网卡会漏掉真实端口。来源仍由
+  /// sniffLocalLanPort 内部按「本机 IPv4」过滤，不会混入其他机器的世界。
   void _startPortSniffing() {
     _portSniff?.cancel();
     Future<void> tick() async {
       if (!mounted || !_isHost || _server == null) return;
-      // 钉在物理网卡上嗅：EasyTier 起来后 10.126.126.x 也是「本机地址」，
-      // 0.0.0.0 监听会把虚拟网卡上的一包也当成本机广播，导致端口来回跳。
-      final iface = await _lanIface();
       final port = await sniffLocalLanPort(
         timeout: const Duration(seconds: 2),
-        interfaceIp: iface,
       );
       if (!mounted || port == null) return;
       final current = _server?.gamePort;

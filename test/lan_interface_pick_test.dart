@@ -1,6 +1,8 @@
 /// 组播出卡选择回归：跨机「广播发了但列表里没有世界」的根因是出口网卡挑错。
 library;
 
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/lan_announcer.dart';
 
@@ -39,14 +41,30 @@ void main() {
     });
 
     test('全是自动私有地址与回环时返回 null，交给系统路由', () {
-      expect(
-        pickLanInterfaceIpv4(['169.254.1.2', '127.0.0.1']),
-        isNull,
-      );
+      expect(pickLanInterfaceIpv4(['169.254.1.2', '127.0.0.1']), isNull);
     });
 
     test('非法 IPv4 不会被选中', () {
       expect(pickLanInterfaceIpv4(['192.168.0.999', 'abc']), isNull);
+    });
+  });
+
+  group('collectLanInterfaceIpv4s 广播候选网卡', () {
+    test('同时保留物理网卡与 EasyTier 虚拟网卡，物理网卡优先', () {
+      final list = collectLanInterfaceIpv4s([
+        '10.126.126.2',
+        '169.254.1.2',
+        '192.168.0.2',
+        '127.0.0.1',
+        '10.126.126.2',
+      ]);
+      expect(list, ['192.168.0.2', '10.126.126.2']);
+    });
+
+    test('只有虚拟网卡时也保留，不会退化成空列表', () {
+      expect(collectLanInterfaceIpv4s(['10.126.126.2', '169.254.9.9']), [
+        '10.126.126.2',
+      ]);
     });
   });
 
@@ -73,16 +91,65 @@ void main() {
       }
       expect(announcer.isRunning, isFalse);
     });
+
+    test('多网卡列表：不可用网卡被跳过，仍能启动并持续发包', () async {
+      final candidates = collectLanInterfaceIpv4s(
+        (await NetworkInterface.list(type: InternetAddressType.IPv4))
+            .expand((ni) => ni.addresses)
+            .map((a) => a.address),
+      );
+      final announcer = LanWorldAnnouncer(
+        motd: '多网卡测试',
+        targetHost: '127.0.0.1',
+        targetPort: 25565,
+        interval: const Duration(milliseconds: 100),
+        multicastInterfaces: [
+          ...candidates,
+          '203.0.113.250', // 不可绑定的地址，应被跳过而不是拖垮广播
+        ],
+        connectTimeout: const Duration(milliseconds: 200),
+      );
+      try {
+        final port = await announcer.start();
+        expect(port, greaterThan(0));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(announcer.isRunning, isTrue);
+      } finally {
+        await announcer.stop();
+      }
+      expect(announcer.isRunning, isFalse);
+    });
+
+    test('全部候选网卡绑定失败时走系统默认兜底，不会因 _sendInterfaces 崩溃', () async {
+      // 回归：_sendInterfaces 曾初始化为 const []（不可变），fallback 分支的
+      // add 不在任何 try/catch 里，会让 start() 直接抛 UnsupportedError。
+      final announcer = LanWorldAnnouncer(
+        motd: '兜底路径测试',
+        targetHost: '127.0.0.1',
+        targetPort: 25565,
+        interval: const Duration(milliseconds: 100),
+        multicastInterfaces: ['203.0.113.250'], // 不可绑定，全部被跳过
+        connectTimeout: const Duration(milliseconds: 200),
+      );
+      try {
+        final port = await announcer.start();
+        expect(port, greaterThan(0));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(announcer.isRunning, isTrue);
+      } finally {
+        await announcer.stop();
+      }
+      expect(announcer.isRunning, isFalse);
+    });
   });
 
   test('setMulticastOutgoingInterface 接受合法 IPv4', () {
     // 纯函数契约：只有 4 段数字才能解析成 4 字节选项值。
-    expect(
-      () => setMulticastOutgoingInterface,
-      returnsNormally,
-    );
+    expect(() => setMulticastOutgoingInterface, returnsNormally);
     // 非法地址会在 int.parse 处抛异常，调用方靠 try/catch 兜底。
-    expect(() => '192.168.0.x'.split('.').map(int.parse).toList(),
-        throwsA(isA<FormatException>()));
+    expect(
+      () => '192.168.0.x'.split('.').map(int.parse).toList(),
+      throwsA(isA<FormatException>()),
+    );
   });
 }
