@@ -3,7 +3,8 @@ import 'dart:io';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_localizations/flutter_localizations.dart' show GlobalWidgetsLocalizations;
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
@@ -21,7 +22,6 @@ import 'core/install_integrity.dart';
 import 'core/localized_marker.dart' show LocalizedLedger;
 import 'core/easytier_service.dart' show EasyTierController;
 import 'core/modpack_resources.dart' show configureCurseForgeApiKey;
-import 'core/glossary.dart' show kBuiltinEffectiveGlossaryCount;
 import 'core/update_checker.dart' show checkForUpdateWithFallback;
 import 'core/update_prompt.dart' show decideStartupUpdatePrompt;
 import 'update_dialog.dart' show showUpdateDialog;
@@ -30,15 +30,12 @@ import 'core/backup/snapshot_manager.dart';
 import 'core/task_registry.dart';
 import 'core/diagnostics/translate_diagnostics.dart';
 import 'core/stats/usage_stats.dart';
-import 'dashboard_tab.dart';
 import 'download_center_panel.dart';
 import 'modpack_install_card.dart';
 import 'failure_queue_tab.dart';
 import 'glossary_tab.dart';
 import 'download_manager_panel.dart';
-import 'dashboard_layout_dialog.dart' show DashboardLayoutDialog;
 import 'help_center.dart' show HelpCenter;
-import 'launcher/game_scanner.dart' show collapsePackInstances;
 import 'launcher/instance.dart' show gameDirectoryFor, kIsolationAuto;
 import 'launcher/legacy_versions_migration.dart'
     show migrateLegacyVersionsOnStartup;
@@ -53,6 +50,7 @@ import 'launcher_tab.dart';
 import 'log_tab.dart';
 import 'mod_health_tab.dart';
 import 'modpack_tab.dart';
+import 'pack_share_tab.dart';
 import 'saves_tab.dart';
 import 'settings_tab.dart';
 import 'skin_tab.dart' show SkinTab;
@@ -60,7 +58,10 @@ import 'single_file_tab.dart';
 import 'stats_tab.dart';
 import 'task_center_panel.dart';
 import 'ui/cockpit_sidebar.dart';
+import 'ui/launch_home.dart';
 import 'ui/lazy_pages.dart';
+import 'ui/localize_advanced_hub.dart';
+import 'ui/skin_craft_page.dart' show SkinCraftPage, SkinCraftStartMode;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'vanilla_download_tab.dart';
@@ -88,11 +89,7 @@ class NavGroup {
   final String label;
   final IconData icon;
   final Set<int> tabs;
-  const NavGroup({
-    required this.label,
-    required this.icon,
-    required this.tabs,
-  });
+  const NavGroup({required this.label, required this.icon, required this.tabs});
 }
 
 const List<NavGroup> kNavGroups = [
@@ -106,16 +103,8 @@ const List<NavGroup> kNavGroups = [
     icon: Icons.translate_outlined,
     tabs: {10, 15, 18, 19, 20, 2, 0, 1, 6},
   ),
-  NavGroup(
-    label: '游戏工具',
-    icon: Icons.construction_outlined,
-    tabs: {16, 17},
-  ),
-  NavGroup(
-    label: '系统',
-    icon: Icons.tune_outlined,
-    tabs: {7, 5, 8, 21},
-  ),
+  NavGroup(label: '游戏工具', icon: Icons.construction_outlined, tabs: {16, 17}),
+  NavGroup(label: '系统', icon: Icons.tune_outlined, tabs: {7, 5, 8, 21}),
 ];
 const List<LogicalKeyboardKey> kDigitKeys = [
   LogicalKeyboardKey.digit1,
@@ -213,7 +202,8 @@ void main() async {
     // 位置/尺寸先做范围校验：配置文件被写坏（NaN 化整、负得离谱、
     // 或来自多屏拔插后的坐标）时直接 setBounds 会把非法尺寸交给引擎，
     // 在窗口消息里访问越界。超出合理范围就保持默认居中。
-    final boundsOk = savedW >= 960 &&
+    final boundsOk =
+        savedW >= 960 &&
         savedH >= 640 &&
         savedW <= 10000 &&
         savedH <= 10000 &&
@@ -242,6 +232,7 @@ class McLocalizerApp extends StatefulWidget {
 
 class _McLocalizerAppState extends State<McLocalizerApp> {
   AppConfig? _cfg;
+
   /// 启动期 API Key 等需要弹给用户的告警（由 HomePage 首帧后显示）。
   final List<String> _startupWarnings = [];
 
@@ -422,9 +413,7 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
         final mq = MediaQuery.of(context);
         if (cfg.uiTextScale == 1.0) return child ?? const SizedBox.shrink();
         return MediaQuery(
-          data: mq.copyWith(
-            textScaler: TextScaler.linear(cfg.uiTextScale),
-          ),
+          data: mq.copyWith(textScaler: TextScaler.linear(cfg.uiTextScale)),
           child: child ?? const SizedBox.shrink(),
         );
       },
@@ -440,6 +429,7 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
 class HomePage extends StatefulWidget {
   final AppConfig? cfg; // App 层已加载时传入；否则本页自行加载
   final VoidCallback? onThemeChanged;
+
   /// 启动期告警（如 API Key 迁移失败保留明文），首帧后统一弹出。
   final List<String> startupWarnings;
   const HomePage({
@@ -458,12 +448,8 @@ class _HomePageState extends State<HomePage>
   late AppConfig _cfg;
   bool _loaded = false;
 
-  /// 侧栏底部展示的内置词条总数（含 CFPA）。用编译期常量，启动不再为
-  /// 显示一个数字而实例化 10 万级 Map（此前会拖慢首屏并常驻内存）。
-  static const int _builtinTermCount = kBuiltinEffectiveGlossaryCount;
-
-  /// 驾驶舱方案：默认落在工作台仪表盘，一屏看清全局。
-  /// 游戏中心等高频入口在仪表盘「快速开始」与左侧分组栏里一键可达。
+  /// 定稿导航：默认落在 PCL 风格启动首页。旧工作台仍保留为可选页面，
+  /// 但不再承担静态快捷入口；真正的高频动作直接出现在首页。
   int _tab = 22;
 
   /// 已访问过的页签集合。IndexedStack 只对这些页挂载真实 widget，
@@ -471,7 +457,9 @@ class _HomePageState extends State<HomePage>
   /// 启动不再一次性构建 20 个页面（各页 initState/build 里藏着目录扫描、
   /// 词库合并、网络探测等重活），首屏时间大幅缩短；访问过的页继续保持
   /// State 常驻，切回来数据不丢。默认页 22（工作台）启动时即构建。
-  final Set<int> _builtTabs = {22};
+  /// 首页需要从既有启动器状态读取当前实例并触发真实启动，所以隐藏常驻
+  /// 游戏中心（9）；其余页面仍按首次访问懒加载。
+  final Set<int> _builtTabs = {22, 9};
 
   /// 切页过渡动画：切 tab 时重播一次「淡入 + 轻微位移」，
   /// 让瞬切的 IndexedStack 有可见的切换反馈。与子页 State 常驻互不冲突。
@@ -512,6 +500,8 @@ class _HomePageState extends State<HomePage>
   final GlobalKey<LauncherTabState> _launcherKey =
       GlobalKey<LauncherTabState>();
 
+  final GlobalKey<LaunchHomeState> _homeKey = GlobalKey<LaunchHomeState>();
+
   /// 驾驶舱侧栏：false=212px 展开（默认），true=56px 折叠。
   bool _sidebarCollapsed = false;
 
@@ -519,8 +509,7 @@ class _HomePageState extends State<HomePage>
   Set<int> _expandedGroups = {0, 1, 2, 3};
 
   /// 汉化工坊句柄：整合包汉化解包后可把目录直接带过去翻译。
-  final GlobalKey<WorkshopTabState> _workshopKey =
-      GlobalKey<WorkshopTabState>();
+  final GlobalKey<BatchTabState> _batchKey = GlobalKey<BatchTabState>();
 
   /// 「资源获取 → 整合包下载」完成后带入汉化页的包路径。
   String? _pendingModpackPackPath;
@@ -566,11 +555,7 @@ class _HomePageState extends State<HomePage>
     final st = _launcherKey.currentState;
     final inst = st?.currentInstance;
     if (st == null || inst == null) return _minecraftDir;
-    return gameDirectoryFor(
-      _minecraftDir,
-      inst,
-      st.versionIsolationForUi,
-    );
+    return gameDirectoryFor(_minecraftDir, inst, st.versionIsolationForUi);
   }
 
   @override
@@ -679,7 +664,7 @@ class _HomePageState extends State<HomePage>
       case WelcomeAction.download:
         _goTab(3);
       case WelcomeAction.workshop:
-        _goTab(10);
+        _goTab(1);
       case WelcomeAction.settings:
         _goTab(7);
       case WelcomeAction.none:
@@ -721,6 +706,12 @@ class _HomePageState extends State<HomePage>
   /// 统一切页入口：切 tab 时重播淡入动画，给出可见的切换反馈。
   /// 首次访问的目标页在这里登记，下一次 build 才真正创建它的 widget。
   void _goTab(int index) {
+    if (index == 22) {
+      // 从皮肤库或创作页回到首页时重新读取当前皮肤；不重建 WebView。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _homeKey.currentState?.refreshSkin();
+      });
+    }
     if (index == _tab) return;
     setState(() {
       _builtTabs.add(index);
@@ -729,11 +720,98 @@ class _HomePageState extends State<HomePage>
     _pageCtrl.forward(from: 0);
   }
 
+  /// 定稿四区主导航的归属。一个旧页面只属于一个一级区，二级入口再负责
+  /// 直达；全局设置与帮助由顶栏固定图标进入，不与业务模块争抢层级。
+  String? _areaForTab(int tab) {
+    if (const {22, 9, 25}.contains(tab)) return 'launch';
+    if (const {3, 4, 12, 13, 14, 11}.contains(tab)) return 'download';
+    if (const {0, 1, 15, 18, 19, 20, 26, 27, 28, 2, 6, 30, 31}.contains(tab)) {
+      return 'localize';
+    }
+    if (const {23, 16, 17, 5, 8, 21, 29}.contains(tab)) return 'tools';
+    return null;
+  }
+
+  void _goArea(String area) {
+    switch (area) {
+      case 'launch':
+        _goTab(22);
+      case 'download':
+        _goTab(3);
+      case 'multiplayer':
+        final launcher = _launcherKey.currentState;
+        if (_tab == 9 && launcher != null) {
+          launcher.showInstanceWorkspace(tab: 1);
+          setState(() {});
+          _pageCtrl.forward(from: 0);
+        } else {
+          launcher?.showInstanceWorkspace(tab: 1);
+          _goTab(9);
+        }
+      case 'localize':
+        _goTab(1);
+      case 'tools':
+        _goTab(23);
+    }
+  }
+
+  /// 首页「编辑外观 / 皮肤工坊」直接打开既有创作页的对应路径，不复制
+  /// 任何生成、换色或手绘逻辑。返回首页后刷新真实 3D 舞台。
+  Future<void> _openSkinCraft(SkinCraftStartMode mode) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SkinCraftPage(
+          cfg: _cfg,
+          onLog: _logMsg,
+          onWarn: _warnMsg,
+          onSaved: () => _homeKey.currentState?.refreshSkin(),
+          startMode: mode,
+          autoOpenEditor: mode == SkinCraftStartMode.edit,
+          onOpenAccount: () {
+            _launcherKey.currentState?.showAccountPage();
+            _goTab(9);
+          },
+        ),
+      ),
+    );
+    if (!mounted) return;
+    await _homeKey.currentState?.refreshSkin();
+  }
+
+  void _openSkinLibrary() => _goTab(25);
+
+  LaunchHomeSnapshot _homeSnapshot() {
+    final state = _launcherKey.currentState;
+    final inst = state?.currentInstance;
+    final username = _resourceStore.username.trim();
+    if (inst == null) {
+      return LaunchHomeSnapshot(
+        username: username,
+        instanceName: '',
+        instanceMeta: '尚未选择游戏实例',
+        ready: false,
+        running: state?.homeRunning ?? false,
+        preparing: state?.homePreparing ?? false,
+        preparationMessage: state?.homePreparationMessage ?? '',
+      );
+    }
+    return LaunchHomeSnapshot(
+      username: username,
+      instanceName: state?.selectedInstanceTitle ?? inst.displayName,
+      instanceMeta: state?.selectedInstanceMeta ?? '',
+      ready: inst.launchable,
+      running: state?.homeRunning ?? false,
+      preparing: state?.homePreparing ?? false,
+      preparationMessage: state?.homePreparationMessage ?? '',
+    );
+  }
+
   /// 驾驶舱侧栏：212px ↔ 56px。
   void _toggleSidebar() =>
       setState(() => _sidebarCollapsed = !_sidebarCollapsed);
 
   /// 侧栏分组：点标题单独展开/收起，互不影响。
+  // ignore: unused_element
   void _toggleGroup(int group) {
     setState(() {
       _expandedGroups = _expandedGroups.contains(group)
@@ -1045,10 +1123,10 @@ class _HomePageState extends State<HomePage>
   /// 壁纸层：直接铺图，不做高斯模糊（毛玻璃已移除）。
   /// 文字对比度由上层遮罩的透明度控制，壁纸不再被模糊成色块。
   Widget _wallpaperLayer() => Image.file(
-        File(_cfg.wallpaperPath),
-        fit: BoxFit.cover,
-        gaplessPlayback: true,
-      );
+    File(_cfg.wallpaperPath),
+    fit: BoxFit.cover,
+    gaplessPlayback: true,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -1091,31 +1169,13 @@ class _HomePageState extends State<HomePage>
             Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _titleBar(c),
+                _modernTitleBar(c),
                 Expanded(
-                  child: Row(
+                  child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      CockpitSidebar(
-                        groups: _cockpitGroups(),
-                        currentTab: _tab,
-                        collapsed: _sidebarCollapsed,
-                        onToggleCollapse: _toggleSidebar,
-                        onNavigate: _goTab,
-                        expandedGroups: _expandedGroups,
-                        onToggleGroup: _toggleGroup,
-                        footerLine:
-                            '$_builtinTermCount 条内置 · ${_cfg.glossary.length} 条我的',
-                        isDark: Theme.of(context).brightness == Brightness.dark,
-                        onToggleTheme: _toggleTheme,
-                      ),
-                      Container(width: 1, color: c.line),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [Expanded(child: _pageFor(_tab))],
-                        ),
-                      ),
+                      if (_areaNeedsSecondaryNav(_tab)) _areaNavigation(c),
+                      Expanded(child: _pageFor(_tab)),
                     ],
                   ),
                 ),
@@ -1127,6 +1187,445 @@ class _HomePageState extends State<HomePage>
     );
   }
 
+  bool _areaNeedsSecondaryNav(int tab) {
+    final area = _areaForTab(tab);
+    return area == 'download' || area == 'localize' || area == 'tools';
+  }
+
+  /// 定稿主外壳：蓝色顶栏只保留启动、下载、汉化、工具四区，设置与帮助
+  /// 固定在右侧。旧侧栏不再常驻，也不再出现两个折叠按钮或两个主题按钮。
+  Widget _modernTitleBar(McColors c) {
+    final area = _areaForTab(_tab);
+    Widget areaButton(String id, IconData icon, String label) {
+      final active = area == id;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: TextButton.icon(
+          key: Key('top_area_$id'),
+          onPressed: () => _goArea(id),
+          icon: Icon(icon, size: 21),
+          label: Text(label),
+          style: TextButton.styleFrom(
+            foregroundColor: active ? c.topBarEnd : c.onTopBar,
+            backgroundColor: active ? c.onTopBar : Colors.transparent,
+            minimumSize: const Size(0, 42),
+            padding: const EdgeInsets.symmetric(horizontal: 18),
+            shape: const StadiumBorder(),
+            textStyle: const TextStyle(
+              fontSize: 15.5,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      height: 64,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [c.topBarStart, c.topBarEnd],
+        ),
+      ),
+      child: Row(
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onPanStart: (_) => windowManager.startDragging(),
+            onDoubleTap: _toggleMaximize,
+            child: Padding(
+              padding: const EdgeInsets.only(left: 24, right: 20),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.asset(
+                      'assets/brand.png',
+                      width: 37,
+                      height: 37,
+                      fit: BoxFit.cover,
+                      filterQuality: FilterQuality.medium,
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Text(
+                    'MC 工坊',
+                    style: TextStyle(
+                      color: c.onTopBar,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: .2,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(width: 38),
+          areaButton('launch', Icons.play_arrow_rounded, '启动'),
+          areaButton('download', Icons.download_rounded, '下载'),
+          areaButton('localize', Icons.translate_rounded, '汉化'),
+          areaButton('tools', Icons.tune_rounded, '工具'),
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanStart: (_) => windowManager.startDragging(),
+              onDoubleTap: _toggleMaximize,
+              child: const SizedBox.expand(),
+            ),
+          ),
+          Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              color: c.onTopBar.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Center(
+              child: TaskCenterButton(
+                registry: TaskRegistry.instance,
+                compact: true,
+                foregroundColor: c.onTopBar,
+                badgeBackgroundColor: c.onTopBar,
+                badgeForegroundColor: c.topBarEnd,
+              ),
+            ),
+          ),
+          const SizedBox(width: 4),
+          _TopBarIconButton(
+            key: const Key('top_settings'),
+            icon: Icons.settings_outlined,
+            tooltip: '应用设置',
+            active: _tab == 7,
+            onTap: () => _goTab(7),
+          ),
+          _TopBarIconButton(
+            key: const Key('top_help'),
+            icon: Icons.help_outline_rounded,
+            tooltip: '帮助中心（F1）',
+            active: _tab == 24,
+            onTap: () => _goTab(24),
+          ),
+          const SizedBox(width: 3),
+          _WinCtrlBtn(icon: Icons.remove, tooltip: '最小化', onPressed: _minimize),
+          _WinCtrlBtn(
+            icon: _isMax ? Icons.filter_none : Icons.crop_square,
+            tooltip: _isMax ? '向下还原' : '最大化',
+            onPressed: _toggleMaximize,
+          ),
+          _WinCtrlBtn(
+            icon: Icons.close,
+            tooltip: '关闭',
+            onPressed: _close,
+            isClose: true,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 汉化区页头：效果图 19–24 共用的标题区 + 任务 / 高级内容 / 术语与规则 /
+  /// 翻译服务四页签；旧任务入口（当前实例 / 单文件 / 批量 / 整合包）收进「任务」
+  /// 下的对象切换条，原有 key 与页面跳转全部保留。
+  Widget _localizeAreaNav(McColors c) {
+    const taskTabs = {0, 1, 15};
+    final taskActive = taskTabs.contains(_tab);
+    Widget tab(
+      String label, {
+      required bool active,
+      Key? key,
+      VoidCallback? onTap,
+    }) {
+      return InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(6),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+          decoration: BoxDecoration(
+            border: Border(
+              bottom: BorderSide(
+                color: active ? const Color(0xFF246FBD) : Colors.transparent,
+                width: 2.5,
+              ),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              color: active ? const Color(0xFF246FBD) : const Color(0xFF5C6D7E),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget taskChip(String label, int tab, String key, IconData icon) {
+      final active = _tab == tab;
+      return Padding(
+        padding: const EdgeInsets.only(right: 8),
+        child: InkWell(
+          key: Key(key),
+          borderRadius: BorderRadius.circular(15),
+          onTap: () => _goTab(tab),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: active ? const Color(0xFFE3F0FE) : Colors.white,
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(
+                color: active
+                    ? const Color(0xFF8DBDF2)
+                    : const Color(0xFFD9E4EF),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 14,
+                  color: active
+                      ? const Color(0xFF246FBD)
+                      : const Color(0xFF6B7E90),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    color: active
+                        ? const Color(0xFF246FBD)
+                        : const Color(0xFF5C6D7E),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    const advancedTabs = {18, 19, 20, 26, 27, 28, 6};
+    return Container(
+      decoration: const BoxDecoration(
+        color: Color(0xFFF7FAFD),
+        border: Border(bottom: BorderSide(color: Color(0xFFD8E3ED))),
+      ),
+      padding: const EdgeInsets.fromLTRB(24, 10, 24, 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '汉化',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: Color(0xFF20364B),
+                        height: 1.15,
+                      ),
+                    ),
+                    SizedBox(height: 3),
+                    Text(
+                      '选好对象后直接开始。扫描、预检、质检和手动导出都可以按需展开。',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF718394)),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFDCE5EF)),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.circle, size: 7, color: Color(0xFF4A90E2)),
+                    SizedBox(width: 6),
+                    Text(
+                      '上次任务已保存，可继续',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF46617A),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              tab('任务', active: taskActive, onTap: () => _goTab(1)),
+              const SizedBox(width: 22),
+              tab(
+                '高级内容',
+                active: _tab == 30 || advancedTabs.contains(_tab),
+                key: const Key('subnav_localize_advanced'),
+                onTap: () => _goTab(30),
+              ),
+              const SizedBox(width: 22),
+              tab(
+                '术语与规则',
+                active: _tab == 2,
+                key: const Key('subnav_localize_glossary'),
+                onTap: () => _goTab(2),
+              ),
+              const SizedBox(width: 22),
+              tab(
+                '翻译服务',
+                active: _tab == 31,
+                key: const Key('subnav_localize_settings'),
+                onTap: () => _goTab(31),
+              ),
+            ],
+          ),
+          if (taskActive) ...[
+            const SizedBox(height: 2),
+            Row(
+              children: [
+                taskChip(
+                  'JAR 文件',
+                  0,
+                  'subnav_localize_single',
+                  Icons.description_outlined,
+                ),
+                taskChip(
+                  '批量 JAR',
+                  1,
+                  'subnav_localize_batch',
+                  Icons.folder_copy_outlined,
+                ),
+                taskChip(
+                  '整合包',
+                  15,
+                  'subnav_localize_modpack',
+                  Icons.inventory_2_outlined,
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 四区下的轻量二级导航。高级汉化工具收在一个菜单里，避免再次把 12 个
+  /// 专业格式平铺回主导航；每个旧页面仍保留唯一的可达入口。
+  Widget _areaNavigation(McColors c) {
+    final area = _areaForTab(_tab);
+    if (area == 'localize') return _localizeAreaNav(c);
+    final items = <Widget>[];
+    Widget link(String label, int tab, {String? key}) {
+      return _AreaNavButton(
+        key: key == null ? null : Key(key),
+        label: label,
+        active: _tab == tab,
+        onTap: () => _goTab(tab),
+      );
+    }
+
+    if (area == 'download') {
+      items.add(link('资源中心', 3, key: 'subnav_resources'));
+      items.add(link('安装游戏', 11, key: 'subnav_install_game'));
+    } else if (area == 'tools') {
+      items.add(link('活动与下载', 23, key: 'subnav_activity'));
+      items.add(link('存档与备份', 16, key: 'subnav_saves'));
+      items.add(link('打包与分发', 29, key: 'subnav_pack_share'));
+      items.add(link('运行与诊断', 21, key: 'subnav_diagnostics'));
+      items.add(link('统计', 5, key: 'subnav_stats'));
+    } else if (area == 'localize') {
+      items.add(link('单文件', 0, key: 'subnav_localize_single'));
+      items.add(link('批量', 1, key: 'subnav_localize_batch'));
+      items.add(link('整合包', 15, key: 'subnav_localize_modpack'));
+      const advancedTabs = {18, 19, 20, 26, 27, 28, 6};
+      final advancedActive = advancedTabs.contains(_tab);
+      items.add(
+        PopupMenuButton<int>(
+          key: const Key('subnav_localize_advanced'),
+          tooltip: '高级内容',
+          onSelected: _goTab,
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 18, child: Text('FTB Quests 任务')),
+            PopupMenuItem(value: 19, child: Text('Patchouli 手册')),
+            PopupMenuItem(value: 20, child: Text('光影语言文件')),
+            PopupMenuItem(value: 26, child: Text('服务器插件')),
+            PopupMenuItem(value: 27, child: Text('BetterQuesting / HQM 任务书')),
+            PopupMenuItem(value: 28, child: Text('KubeJS / CraftTweaker 脚本')),
+            PopupMenuItem(value: 6, child: Text('硬编码与元数据')),
+          ],
+          child: Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            decoration: BoxDecoration(
+              color: advancedActive
+                  ? const Color(0xFFE7F2FE)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  advancedActive ? '高级内容 · ${_titleFor(_tab)}' : '高级内容',
+                  style: TextStyle(
+                    color: advancedActive
+                        ? const Color(0xFF246FBD)
+                        : const Color(0xFF66798A),
+                    fontSize: 12.5,
+                    fontWeight: advancedActive
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                const Icon(Icons.arrow_drop_down_rounded, size: 18),
+              ],
+            ),
+          ),
+        ),
+      );
+      items.add(const SizedBox(width: 6));
+      items.add(link('术语与规则', 2, key: 'subnav_localize_glossary'));
+      items.add(link('全局设置', 7, key: 'subnav_localize_settings'));
+    }
+
+    return Container(
+      height: 43,
+      decoration: const BoxDecoration(
+        color: Color(0xFFF7FAFD),
+        border: Border(bottom: BorderSide(color: Color(0xFFD8E3ED))),
+      ),
+      child: Center(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          child: Row(mainAxisSize: MainAxisSize.min, children: items),
+        ),
+      ),
+    );
+  }
+
+  // ignore: unused_element
   Widget _titleBar(McColors c) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
@@ -1228,20 +1727,13 @@ class _HomePageState extends State<HomePage>
           TaskCenterButton(registry: TaskRegistry.instance),
           const SizedBox(width: 4),
           // 标准窗口控制：最小化 / 最大化·还原 / 关闭。
+          _WinCtrlBtn(icon: Icons.remove, tooltip: '最小化', onPressed: _minimize),
           _WinCtrlBtn(
-            c: c,
-            icon: Icons.remove,
-            tooltip: '最小化',
-            onPressed: _minimize,
-          ),
-          _WinCtrlBtn(
-            c: c,
             icon: _isMax ? Icons.filter_none : Icons.crop_square,
             tooltip: _isMax ? '向下还原' : '最大化',
             onPressed: _toggleMaximize,
           ),
           _WinCtrlBtn(
-            c: c,
             icon: Icons.close,
             tooltip: '关闭',
             onPressed: _close,
@@ -1312,7 +1804,7 @@ class _HomePageState extends State<HomePage>
               onOpenDiagnostics: () => _goTab(21),
             ),
             BatchTab(
-              key: const ValueKey('batch'),
+              key: _batchKey,
               cfg: _cfg,
               onLog: _logMsg,
               onWarn: _warnMsg,
@@ -1342,6 +1834,7 @@ class _HomePageState extends State<HomePage>
             ),
             SettingsTab(
               key: const ValueKey('settings'),
+              initialSection: SettingsSection.appearance,
               cfg: _cfg,
               onLog: _logMsg,
               onThemeChanged: widget.onThemeChanged,
@@ -1364,6 +1857,10 @@ class _HomePageState extends State<HomePage>
               onModpackInstall: (packPath) =>
                   _openModpackInstallDialog(packPath: packPath),
               onSearchMod: _searchModFromHealth,
+              onOpenSkinEdit: () =>
+                  unawaited(_openSkinCraft(SkinCraftStartMode.edit)),
+              onOpenSkinCraft: () =>
+                  unawaited(_openSkinCraft(SkinCraftStartMode.ai)),
               // 启动页改写过 launcher.json（迁移游戏根 / 切目录）后回读副本，
               // 否则存档、体检、资源下载仍用迁移前的目录。
               onStoreChanged: () {
@@ -1374,10 +1871,11 @@ class _HomePageState extends State<HomePage>
               },
             ),
             WorkshopTab(
-              key: _workshopKey,
               cfg: _cfg,
               onLog: _logMsg,
               onWarn: _warnMsg,
+              onOpenJar: () => _goTab(0),
+              onOpenModpack: () => _goTab(15),
             ),
             // 索引 11-14：资源获取栏的原版游戏 / 资源包 / 光影 / 数据包入口。
             VanillaDownloadTab(
@@ -1458,41 +1956,54 @@ class _HomePageState extends State<HomePage>
               onLog: _logMsg,
               onWarn: _warnMsg,
               onFailuresChanged: _refreshFailureCount,
+              logText: _log,
             ),
-            // 索引 22：驾驶舱工作台首页（默认页）。
-            DashboardTab(
-              key: const ValueKey('dashboard'),
-              onNavigate: _goTab,
-              builtinTermCount: _builtinTermCount,
-              myTermCount: _cfg.glossary.length,
-              javaCount: _launcherKey.currentState?.javaRuntimeCount,
-              games: _dashboardGames(),
-              layout: _cfg.dashboardLayout,
-              onLayoutChanged: (next) {
-                setState(() => _cfg.dashboardLayout = next);
-                _cfg.saveConfig();
+            // 索引 22：定稿的 PCL 风格启动首页。左侧启动与实例仍调用原
+            // LauncherTabState，右侧是真实 WebView2 3D 皮肤舞台。
+            LaunchHomePage(
+              key: _homeKey,
+              cfg: _cfg,
+              snapshotProvider: _homeSnapshot,
+              onLaunch: () async {
+                final state = _launcherKey.currentState;
+                if (state == null) {
+                  _warnMsg('启动器尚未初始化，请从“版本选择”重新打开游戏中心。');
+                  return;
+                }
+                await state.launchFromHome();
               },
-              onCustomizeLayout: () => showDialog<void>(
-                context: context,
-                builder: (_) => DashboardLayoutDialog(
-                  cfg: _cfg,
-                  onSave: (next) {
-                    setState(() => _cfg.dashboardLayout = next);
-                    _cfg.saveConfig();
-                  },
-                ),
-              ),
-              onOpenHelp: () => _goTab(24),
+              onStop: () async {
+                await _launcherKey.currentState?.stopFromHome();
+              },
+              onVersionSelect: () =>
+                  unawaited(_launcherKey.currentState?.showInstanceDrawer()),
+              onInstanceSettings: () {
+                _launcherKey.currentState?.showInstanceWorkspace(tab: 3);
+                _goTab(9);
+              },
+              onAccount: () {
+                _launcherKey.currentState?.showAccountPage();
+                _goTab(9);
+              },
+              onOpenSkinLibrary: _openSkinLibrary,
+              onOpenSkinEdit: () =>
+                  unawaited(_openSkinCraft(SkinCraftStartMode.edit)),
+              onOpenSkinCraft: () =>
+                  unawaited(_openSkinCraft(SkinCraftStartMode.ai)),
+              onLog: _logMsg,
+              onWarn: _warnMsg,
             ),
             // 索引 23：独立下载管理页，与任务中心互补（下载专用视图）。
             DownloadManagerPanel(
               key: const ValueKey('download_manager'),
               onLog: _logMsg,
+              onNavigate: (tab) => _goTab(tab),
             ),
             // 索引 24：帮助中心，F1 与设置页共用同一份教程数据。
             HelpCenter(
               key: const ValueKey('help_center'),
               onNavigate: (tab) => _goTab(tab),
+              recentLogProvider: _flushLogNow,
             ),
             // 索引 25：全局皮肤管理（开始栏入口）。
             SkinTab(
@@ -1500,6 +2011,15 @@ class _HomePageState extends State<HomePage>
               cfg: _cfg,
               onLog: _logMsg,
               onWarn: _warnMsg,
+              onBack: () => _goTab(22),
+              onOpenAccount: () {
+                _launcherKey.currentState?.showAccountPage();
+                _goTab(9);
+              },
+              onOpenEdit: () =>
+                  unawaited(_openSkinCraft(SkinCraftStartMode.edit)),
+              onOpenCraft: () =>
+                  unawaited(_openSkinCraft(SkinCraftStartMode.ai)),
             ),
             // 索引 26：服务器插件汉化（plugin.yml / config / messages 里的文案）。
             ServerPluginTab(
@@ -1521,6 +2041,28 @@ class _HomePageState extends State<HomePage>
               cfg: _cfg,
               onLog: _logMsg,
               onWarn: _warnMsg,
+            ),
+            // 索引 29：工具 · 打包与分发（标准 mrpack / 完整包 / 分享与增量更新）。
+            PackShareTab(
+              key: const ValueKey('pack_share'),
+              cfg: _cfg,
+              onLog: _logMsg,
+              onWarn: _warnMsg,
+            ),
+            // 索引 30：汉化 · 高级内容总览（效果图 22），点击卡片进入原工具页。
+            LocalizeAdvancedHubPage(
+              key: const ValueKey('localize_advanced_hub'),
+              onOpenTab: _goTab,
+            ),
+            // 索引 31：汉化 · 翻译服务（效果图 24），复用设置页翻译分类。
+            SettingsTab(
+              key: const ValueKey('localize_translation'),
+              initialSection: SettingsSection.translation,
+              embeddedInLocalize: true,
+              cfg: _cfg,
+              onLog: _logMsg,
+              onThemeChanged: widget.onThemeChanged,
+              onOpenHelp: () => _goTab(24),
             ),
           ], _builtTabs),
         ),
@@ -1563,8 +2105,10 @@ class _HomePageState extends State<HomePage>
                     side: BorderSide(color: c.line),
                   ),
                   child: ConstrainedBox(
-                    constraints:
-                        const BoxConstraints(maxWidth: 860, maxHeight: 780),
+                    constraints: const BoxConstraints(
+                      maxWidth: 860,
+                      maxHeight: 780,
+                    ),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -1588,9 +2132,7 @@ class _HomePageState extends State<HomePage>
                                 ),
                               ),
                               IconButton(
-                                tooltip: busy
-                                    ? '安装进行中，请先取消或等待完成'
-                                    : '关闭',
+                                tooltip: busy ? '安装进行中，请先取消或等待完成' : '关闭',
                                 icon: const Icon(Icons.close, size: 18),
                                 onPressed: busy
                                     ? null
@@ -1617,18 +2159,20 @@ class _HomePageState extends State<HomePage>
                                 // 与当前游戏根缓存是两条链路，补刷一次避免列表滞后。
                                 _launcherKey.currentState?.refreshInstances();
                               },
-                              onModpackInstalled: (dir, name) =>
-                                  _launcherKey.currentState
-                                      ?.registerInstalledModpack(
-                                dir,
-                                name,
-                                _launcherKey.currentState
-                                        ?.currentInstance
-                                        ?.mcVersion ??
-                                    '',
-                              ),
-                              pendingModpackPath:
-                                  packPath.isEmpty ? null : packPath,
+                              onModpackInstalled: (dir, name) => _launcherKey
+                                  .currentState
+                                  ?.registerInstalledModpack(
+                                    dir,
+                                    name,
+                                    _launcherKey
+                                            .currentState
+                                            ?.currentInstance
+                                            ?.mcVersion ??
+                                        '',
+                                  ),
+                              pendingModpackPath: packPath.isEmpty
+                                  ? null
+                                  : packPath,
                               onOpenModpackCenter: () {
                                 Navigator.of(ctx).pop();
                                 _goTab(15);
@@ -1713,10 +2257,10 @@ class _HomePageState extends State<HomePage>
   /// 从整合包汉化跳到汉化工坊，并把解包目录设为待翻译目录。
   /// 懒加载后 workshop 可能还没挂载，先切页，下一帧再写目录。
   void _openWorkshopWithDir(String dir) {
-    _goTab(10);
+    _goTab(1);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _workshopKey.currentState?.useInputDir(dir);
+      _batchKey.currentState?.addInputDir(dir);
     });
   }
 
@@ -1755,204 +2299,321 @@ class _HomePageState extends State<HomePage>
     '帮助中心',
     // 索引 25：全局皮肤管理（导入/下载/安装/卸载/删除）。
     '皮肤管理',
+    // 索引 26-29：高级汉化工具与打包分发。
+    '服务器插件汉化',
+    '任务书汉化',
+    '脚本汉化',
+    '打包与分发',
+    // 索引 30-31：高级内容总览 / 翻译服务。
+    '高级内容',
+    '翻译服务',
   ];
 
   /// 驾驶舱侧栏分组：覆盖全部 23 个页签（工作台 + 原 22 个功能页）。
   /// 同一入口的同类页面共用一个高亮集合（如资源下载 3/4/12/13/14）。
+  // ignore: unused_element
   List<CockpitNavGroup> _cockpitGroups() => [
-        CockpitNavGroup(
-          label: '开始',
-          icon: Icons.grid_view_outlined,
-          items: [
-            CockpitNavItem(
-                label: '工作台',
-                tab: 22,
-                icon: Icons.dashboard_outlined,
-                keywords: ['dashboard', 'home', '首页']),
-            CockpitNavItem(
-                label: '游戏中心',
-                tab: 9,
-                icon: Icons.sports_esports_outlined,
-                keywords: ['game', 'instance', '实例']),
-            CockpitNavItem(
-                label: '原版游戏',
-                tab: 11,
-                icon: Icons.terrain_outlined,
-                keywords: ['vanilla', 'install', '安装', '版本']),
-            CockpitNavItem(
-              label: '资源下载',
-              tab: 3,
-              icon: Icons.download_outlined,
-              activeTabs: const {3, 4, 12, 13, 14},
-              keywords: ['download', 'mod', 'resource', '下载'],
-            ),
-            CockpitNavItem(
-              label: '下载管理',
-              tab: 23,
-              icon: Icons.cloud_download_outlined,
-              keywords: ['download', 'task'],
-            ),
-            CockpitNavItem(
-              label: '皮肤管理',
-              tab: 25,
-              icon: Icons.checkroom_outlined,
-              keywords: ['skin'],
-            ),
-          ],
+    CockpitNavGroup(
+      label: '开始',
+      icon: Icons.grid_view_outlined,
+      items: [
+        CockpitNavItem(
+          label: '工作台',
+          tab: 22,
+          icon: Icons.dashboard_outlined,
+          keywords: ['dashboard', 'home', '首页'],
         ),
-        CockpitNavGroup(
-          label: '汉化',
-          icon: Icons.translate_outlined,
-          items: [
-            CockpitNavItem(
-                label: '汉化工坊',
-                tab: 10,
-                icon: Icons.construction_outlined,
-                keywords: ['workshop', '工坊']),
-            CockpitNavItem(
-                label: '单文件',
-                tab: 0,
-                icon: Icons.description_outlined,
-                keywords: ['single', 'jar']),
-            CockpitNavItem(
-              label: '批量',
-              tab: 1,
-              icon: Icons.playlist_play,
-              badge: _batchCount,
-              keywords: ['batch', 'jars'],
-            ),
-            CockpitNavItem(
-                label: '整合包汉化',
-                tab: 15,
-                icon: Icons.translate_outlined,
-                keywords: ['modpack', 'pack', '整合包']),
-            CockpitNavItem(
-                label: 'FTB 任务',
-                tab: 18,
-                icon: Icons.quiz_outlined,
-                keywords: ['ftb', 'quest']),
-            CockpitNavItem(
-                label: 'Patchouli 手册',
-                tab: 19,
-                icon: Icons.menu_book_outlined,
-                keywords: ['patchouli', 'book', '手册']),
-            CockpitNavItem(
-                label: '光影包汉化',
-                tab: 20,
-                icon: Icons.auto_awesome_outlined,
-                keywords: ['shader', 'iris', 'optifine']),
-            CockpitNavItem(
-                label: '服务器插件',
-                tab: 26,
-                icon: Icons.extension_outlined,
-                keywords: ['server', 'plugin', 'bukkit']),
-            CockpitNavItem(
-                label: '任务书',
-                tab: 27,
-                icon: Icons.menu_book_outlined,
-                keywords: ['quest', 'hqm', 'bq']),
-            CockpitNavItem(
-                label: '脚本',
-                tab: 28,
-                icon: Icons.code_outlined,
-                keywords: ['script', 'kubejs', 'crafttweaker', 'zs']),
-            CockpitNavItem(
-                label: '术语表',
-                tab: 2,
-                icon: Icons.language_outlined,
-                keywords: ['glossary', 'term', '词库']),
-            CockpitNavItem(
-                label: '硬编码',
-                tab: 6,
-                icon: Icons.find_in_page_outlined,
-                keywords: ['hardcoded', 'hardcode']),
-          ],
+        CockpitNavItem(
+          label: '游戏中心',
+          tab: 9,
+          icon: Icons.sports_esports_outlined,
+          keywords: ['game', 'instance', '实例'],
         ),
-        CockpitNavGroup(
-          label: '游戏工具',
+        CockpitNavItem(
+          label: '原版游戏',
+          tab: 11,
+          icon: Icons.terrain_outlined,
+          keywords: ['vanilla', 'install', '安装', '版本'],
+        ),
+        CockpitNavItem(
+          label: '资源下载',
+          tab: 3,
+          icon: Icons.download_outlined,
+          activeTabs: const {3, 4, 12, 13, 14},
+          keywords: ['download', 'mod', 'resource', '下载'],
+        ),
+        CockpitNavItem(
+          label: '下载管理',
+          tab: 23,
+          icon: Icons.cloud_download_outlined,
+          keywords: ['download', 'task'],
+        ),
+        CockpitNavItem(
+          label: '皮肤管理',
+          tab: 25,
+          icon: Icons.checkroom_outlined,
+          keywords: ['skin'],
+        ),
+      ],
+    ),
+    CockpitNavGroup(
+      label: '汉化',
+      icon: Icons.translate_outlined,
+      items: [
+        CockpitNavItem(
+          label: '汉化工坊',
+          tab: 10,
           icon: Icons.construction_outlined,
-          items: [
-            CockpitNavItem(
-                label: '存档管理',
-                tab: 16,
-                icon: Icons.save_outlined,
-                keywords: ['save', 'backup', '备份']),
-            CockpitNavItem(
-                label: 'Mod 体检',
-                tab: 17,
-                icon: Icons.health_and_safety_outlined,
-                keywords: ['mod', 'check', 'health', '冲突']),
-          ],
+          keywords: ['workshop', '工坊'],
         ),
-        CockpitNavGroup(
-          label: '系统',
-          icon: Icons.tune_outlined,
-          items: [
-            CockpitNavItem(
-                label: '设置',
-                tab: 7,
-                icon: Icons.settings_outlined,
-                keywords: ['setting', 'config']),
-            CockpitNavItem(
-                label: '统计',
-                tab: 5,
-                icon: Icons.insights_outlined,
-                keywords: ['stats', 'statistics']),
-            CockpitNavItem(
-                label: '日志',
-                tab: 8,
-                icon: Icons.terminal,
-                badge: _issues.length,
-                keywords: ['log', 'console']),
-            CockpitNavItem(
-              label: '失败与诊断',
-              tab: 21,
-              icon: Icons.bug_report_outlined,
-              badge: _failureCount,
-              keywords: ['diagnostic', 'error', 'fail', '诊断'],
-            ),
-            CockpitNavItem(
-              label: '帮助中心',
-              tab: 24,
-              icon: Icons.help_outline,
-              keywords: ['help', 'faq', '文档'],
-            ),
-          ],
+        CockpitNavItem(
+          label: '单文件',
+          tab: 0,
+          icon: Icons.description_outlined,
+          keywords: ['single', 'jar'],
         ),
-      ];
-
-  /// 工作台「游戏与版本」面板：取已扫描库的前 3 个实例。
-  /// 首页「最近游戏」三张卡：与版本管理同一口径折叠。
-  ///
-  /// 不折叠的话，一个整合包的多个内嵌版本会顶同一个包名连出三张重复卡
-  /// （标题都取包名，看着像 bug）。
-  List<DashboardGame> _dashboardGames() => collapsePackInstances(
-        _resourceStore.gameLibrary,
-      )
-      .take(3)
-      .map((g) => DashboardGame(
-            name: g.displayFolder.isNotEmpty ? g.displayFolder : g.displayName,
-            meta: '${g.mcVersion} · ${g.loader} · ${g.modsCount} Mod',
-            status: g.launchable ? '就绪' : '待修复',
-            ready: g.launchable,
-          ))
-      .toList();
+        CockpitNavItem(
+          label: '批量',
+          tab: 1,
+          icon: Icons.playlist_play,
+          badge: _batchCount,
+          keywords: ['batch', 'jars'],
+        ),
+        CockpitNavItem(
+          label: '整合包汉化',
+          tab: 15,
+          icon: Icons.translate_outlined,
+          keywords: ['modpack', 'pack', '整合包'],
+        ),
+        CockpitNavItem(
+          label: 'FTB 任务',
+          tab: 18,
+          icon: Icons.quiz_outlined,
+          keywords: ['ftb', 'quest'],
+        ),
+        CockpitNavItem(
+          label: 'Patchouli 手册',
+          tab: 19,
+          icon: Icons.menu_book_outlined,
+          keywords: ['patchouli', 'book', '手册'],
+        ),
+        CockpitNavItem(
+          label: '光影包汉化',
+          tab: 20,
+          icon: Icons.auto_awesome_outlined,
+          keywords: ['shader', 'iris', 'optifine'],
+        ),
+        CockpitNavItem(
+          label: '服务器插件',
+          tab: 26,
+          icon: Icons.extension_outlined,
+          keywords: ['server', 'plugin', 'bukkit'],
+        ),
+        CockpitNavItem(
+          label: '任务书',
+          tab: 27,
+          icon: Icons.menu_book_outlined,
+          keywords: ['quest', 'hqm', 'bq'],
+        ),
+        CockpitNavItem(
+          label: '脚本',
+          tab: 28,
+          icon: Icons.code_outlined,
+          keywords: ['script', 'kubejs', 'crafttweaker', 'zs'],
+        ),
+        CockpitNavItem(
+          label: '术语表',
+          tab: 2,
+          icon: Icons.language_outlined,
+          keywords: ['glossary', 'term', '词库'],
+        ),
+        CockpitNavItem(
+          label: '硬编码',
+          tab: 6,
+          icon: Icons.find_in_page_outlined,
+          keywords: ['hardcoded', 'hardcode'],
+        ),
+      ],
+    ),
+    CockpitNavGroup(
+      label: '游戏工具',
+      icon: Icons.construction_outlined,
+      items: [
+        CockpitNavItem(
+          label: '存档管理',
+          tab: 16,
+          icon: Icons.save_outlined,
+          keywords: ['save', 'backup', '备份'],
+        ),
+        CockpitNavItem(
+          label: 'Mod 体检',
+          tab: 17,
+          icon: Icons.health_and_safety_outlined,
+          keywords: ['mod', 'check', 'health', '冲突'],
+        ),
+      ],
+    ),
+    CockpitNavGroup(
+      label: '系统',
+      icon: Icons.tune_outlined,
+      items: [
+        CockpitNavItem(
+          label: '设置',
+          tab: 7,
+          icon: Icons.settings_outlined,
+          keywords: ['setting', 'config'],
+        ),
+        CockpitNavItem(
+          label: '统计',
+          tab: 5,
+          icon: Icons.insights_outlined,
+          keywords: ['stats', 'statistics'],
+        ),
+        CockpitNavItem(
+          label: '日志',
+          tab: 8,
+          icon: Icons.terminal,
+          badge: _issues.length,
+          keywords: ['log', 'console'],
+        ),
+        CockpitNavItem(
+          label: '失败与诊断',
+          tab: 21,
+          icon: Icons.bug_report_outlined,
+          badge: _failureCount,
+          keywords: ['diagnostic', 'error', 'fail', '诊断'],
+        ),
+        CockpitNavItem(
+          label: '帮助中心',
+          tab: 24,
+          icon: Icons.help_outline,
+          keywords: ['help', 'faq', '文档'],
+        ),
+      ],
+    ),
+  ];
 
   /// 标题栏兜底：以后新增页签即使忘了同步 [_titles]，也不会越界灰屏。
   String _titleFor(int index) =>
       index >= 0 && index < _titles.length ? _titles[index] : '工具';
 }
 
+class _TopBarIconButton extends StatefulWidget {
+  const _TopBarIconButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  State<_TopBarIconButton> createState() => _TopBarIconButtonState();
+}
+
+class _TopBarIconButtonState extends State<_TopBarIconButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = McColors.of(context);
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hover = true),
+        onExit: (_) => setState(() => _hover = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: Container(
+            width: 40,
+            height: 38,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            decoration: BoxDecoration(
+              color: widget.active || _hover
+                  ? c.onTopBar.withValues(alpha: widget.active ? 0.96 : 0.14)
+                  : Colors.transparent,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              widget.icon,
+              size: 20,
+              color: widget.active ? c.topBarEnd : c.onTopBar,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _AreaNavButton extends StatefulWidget {
+  const _AreaNavButton({
+    super.key,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  @override
+  State<_AreaNavButton> createState() => _AreaNavButtonState();
+}
+
+class _AreaNavButtonState extends State<_AreaNavButton> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = widget.active;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: Container(
+          height: 34,
+          margin: const EdgeInsets.symmetric(horizontal: 2),
+          padding: const EdgeInsets.symmetric(horizontal: 11),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active
+                ? const Color(0xFFE7F2FE)
+                : _hover
+                ? const Color(0xFFEDF3F8)
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+          ),
+          child: Text(
+            widget.label,
+            style: TextStyle(
+              color: active ? const Color(0xFF246FBD) : const Color(0xFF66798A),
+              fontSize: 12.5,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// 标题栏右侧的窗口控制按钮（最小化 / 最大化·还原 / 关闭）。
 /// 关闭按钮 hover 时红底白字，贴近 Windows 原生观感。
 class _WinCtrlBtn extends StatefulWidget {
-  final McColors c;
   final IconData icon;
   final String tooltip;
   final VoidCallback onPressed;
   final bool isClose;
   const _WinCtrlBtn({
-    required this.c,
     required this.icon,
     required this.tooltip,
     required this.onPressed,
@@ -1968,21 +2629,25 @@ class _WinCtrlBtnState extends State<_WinCtrlBtn> {
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.c;
+    final c = McColors.of(context);
     return MouseRegion(
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: InkWell(
         onTap: widget.onPressed,
-        hoverColor: widget.isClose ? Colors.redAccent : c.line2,
+        hoverColor: widget.isClose
+            ? Colors.redAccent
+            : c.onTopBar.withValues(alpha: 0.14),
         child: Container(
           width: 42,
-          height: 46,
+          height: 64,
           alignment: Alignment.center,
           child: Icon(
             widget.icon,
             size: 15,
-            color: widget.isClose && _hover ? Colors.white : c.text2,
+            color: c.onTopBar.withValues(
+              alpha: _hover && !widget.isClose ? 1 : 0.92,
+            ),
           ),
         ),
       ),

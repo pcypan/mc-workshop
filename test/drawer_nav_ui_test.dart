@@ -1,6 +1,4 @@
-/// 驾驶舱侧栏交互测试：4 分组常驻、默认展开可折叠、点入口切页。
-/// HomePage 依赖 window_manager 原生通道与启动器页的 Java 扫描，
-/// 这里 mock 掉窗口通道、隔离游戏目录，并用有限 pump（页面有无限动画）。
+/// 四区主导航与轻量二级导航：旧功能仍可达，但不再平铺 25 个同级入口。
 library;
 
 import 'dart:convert';
@@ -15,26 +13,16 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUp(() {
-    // window_manager 走 MethodChannel('window_manager')；测试里全部回退空值。
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      const MethodChannel('window_manager'),
-      (call) async {
-        switch (call.method) {
-          case 'isMaximized':
-            return false;
-          case 'getBounds':
-            return {
-              'left': 0.0,
-              'top': 0.0,
-              'width': 1280.0,
-              'height': 800.0,
-            };
-          default:
-            return null;
-        }
-      },
-    );
+        .setMockMethodCallHandler(const MethodChannel('window_manager'), (
+          call,
+        ) async {
+          if (call.method == 'isMaximized') return false;
+          if (call.method == 'getBounds') {
+            return {'left': 0.0, 'top': 0.0, 'width': 1280.0, 'height': 800.0};
+          }
+          return null;
+        });
   });
 
   tearDown(() {
@@ -42,61 +30,82 @@ void main() {
         .setMockMethodCallHandler(const MethodChannel('window_manager'), null);
   });
 
-  Future<AppConfig> cfgIn(Directory tmp) async {
-    final cfg = AppConfig(dataDir: tmp.path)..hasSeenWelcome = true;
-    // 隔离启动器页的真实扫描：指定空 .minecraft。
-    final mc = Directory('${tmp.path}${Platform.pathSeparator}.minecraft')
-      ..createSync();
-    File('${tmp.path}${Platform.pathSeparator}launcher.json')
-        .writeAsStringSync(jsonEncode({'minecraftDir': mc.path}));
-    return cfg;
-  }
-
-  testWidgets('驾驶舱侧栏 4 分组常驻，默认展开可折叠，点入口切页', (tester) async {
-    final tmp = Directory.systemTemp.createTempSync('drawer_nav');
+  testWidgets('工具与汉化使用二级入口，旧页面不再回到常驻侧栏', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('redesign_nav');
     addTearDown(() {
       try {
         tmp.deleteSync(recursive: true);
       } catch (_) {}
     });
+    final cfg = AppConfig(dataDir: tmp.path)..hasSeenWelcome = true;
+    final mc = Directory('${tmp.path}${Platform.pathSeparator}.minecraft')
+      ..createSync();
+    File('${tmp.path}${Platform.pathSeparator}launcher.json')
+        .writeAsStringSync(jsonEncode({'minecraftDir': mc.path}));
+
     await tester.binding.setSurfaceSize(const Size(1280, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-
-    final cfg = await cfgIn(tmp);
-    await tester.pumpWidget(MaterialApp(
-      theme: ThemeData(brightness: Brightness.dark),
-      home: HomePage(cfg: cfg),
-    ));
+    await tester.pumpWidget(MaterialApp(home: HomePage(cfg: cfg)));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.takeException(), isNull, reason: '首帧不应溢出');
+    await tester.pump(const Duration(milliseconds: 350));
 
-    // 4 个分组标题常驻（侧栏默认 212px 展开，全部在树里）。
-    for (final label in ['开始', '汉化', '游戏工具', '系统']) {
-      expect(find.byTooltip(label), findsOneWidget,
-          reason: '$label 分组应在侧栏常驻');
-    }
-    expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget,
-        reason: '默认展开应能看到汉化工坊入口');
-
-    // 点「汉化」分组标题 → 该组收起，入口从树里移除（其他组不受影响）。
-    await tester.tap(find.byTooltip('汉化'));
+    await tester.tap(find.byKey(const Key('top_area_tools')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('subnav_activity')), findsOneWidget);
+    expect(find.byKey(const Key('subnav_saves')), findsOneWidget);
+    expect(find.byKey(const Key('subnav_diagnostics')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('top_area_localize')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('subnav_localize_current')), findsNothing);
+    expect(find.byKey(const Key('subnav_localize_single')), findsOneWidget);
+    expect(find.byKey(const Key('subnav_localize_batch')), findsOneWidget);
+    expect(find.byKey(const Key('subnav_localize_advanced')), findsOneWidget);
     expect(find.byKey(const Key('cockpit_nav_10')), findsNothing);
-    expect(find.byKey(const Key('cockpit_nav_16')), findsOneWidget,
-        reason: '收起汉化组不应影响游戏工具组');
 
-    // 再点一次 → 恢复展开。
-    await tester.tap(find.byTooltip('汉化'));
+    // 联机归入启动区的实例工作台：回首页进入实例设置，再切到「联机」页签。
+    await tester.tap(find.byKey(const Key('top_area_launch')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
-    expect(find.byKey(const Key('cockpit_nav_10')), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.tap(find.byKey(const Key('home_instance_settings')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.byKey(const Key('workspace_tab_0')), findsOneWidget);
+    expect(find.byKey(const Key('workspace_instance_chip')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('workspace_tab_1')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    if (find.byKey(const Key('workspace_multiplayer')).evaluate().isEmpty) {
+      // 临时测试目录没有游戏实例，工作台应给出空态而不是崩溃。
+      expect(find.text('还没有选择游戏实例'), findsOneWidget);
+    } else {
+      // 临时用户数据目录没有联机组件，首次进入会按原逻辑弹安装确认。
+      final later = find.text('稍后');
+      if (later.evaluate().isNotEmpty) {
+        await tester.tap(later);
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      await tester.tap(find.text('异地房间'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('easytier_embedded_log')), findsOneWidget);
+    }
 
-    // 点入口切页（用 key 精确命中侧栏，避免与仪表盘快速开始同名卡混淆）。
-    await tester.tap(find.byKey(const Key('cockpit_nav_2')));
+    await tester.tap(find.byKey(const Key('top_area_localize')));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pump(const Duration(milliseconds: 350));
+
+    await tester.tap(find.byKey(const Key('subnav_localize_single')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('subnav_localize_single')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('top_area_launch')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const Key('home_launch_game')), findsOneWidget);
   });
 }

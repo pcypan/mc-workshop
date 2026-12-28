@@ -454,6 +454,7 @@ class _FuzzyIndex {
 
   final int minLen;
   final Set<GlossaryTermType>? types;
+  final int maxLen;
   final bool _empty;
 
   const _FuzzyIndex(
@@ -461,6 +462,7 @@ class _FuzzyIndex {
     this.ciValue,
     this.minLen,
     this.types,
+    this.maxLen,
     this._empty,
   );
 
@@ -478,18 +480,20 @@ class _FuzzyIndex {
     // 精确匹配直接查 g（哈希表），不需要另建任何桶；这里只建大小写不敏感表。
     final ciValue = <String, String>{};
     var any = false;
+    var maxLen = 0;
     g.forEach((t, zh) {
       if (t.length < minLen || zh.isEmpty) return;
       // types == null 时恒参与，词表与旧实现逐字一致
       if (types != null && !types.contains(termTypeOf(t))) return;
       any = true;
+      if (t.length > maxLen) maxLen = t.length;
       // 多词短语才进忽略大小写表；全大写短语（如 `MAX HP`）不进，
       // 那种写法本身就带「缩写」语义，忽略大小写容易误伤普通词。
       // 用「是否含小写字母」判断，避免对每个短语做一次 toUpperCase 分配。
       if (!t.contains(' ') || !_hasLowerAscii(t)) return;
       ciValue[t.toLowerCase()] = zh;
     });
-    return _FuzzyIndex(g, ciValue, minLen, types, !any);
+    return _FuzzyIndex(g, ciValue, minLen, types, maxLen, !any);
   }
 
   /// 在位置 [i] 找一个满足词边界、长度 ≥ [minLen] 的最长词条。
@@ -497,24 +501,43 @@ class _FuzzyIndex {
   /// [bounds] 是整段文本里所有词尾边界（升序），从后往前试，先命中的即最长。
   /// 先精确大小写，再回退到多词短语的大小写不敏感匹配（保持旧优先级）。
   (String, String)? _matchAt(String text, int i, List<int> bounds) {
-    for (var k = bounds.length - 1; k >= 0; k--) {
-      final j = bounds[k];
-      if (j - i < minLen) break;
-      final sub = text.substring(i, j);
-      final zh = glossary[sub];
-      if (zh == null || zh.isEmpty) continue;
-      final ts = types;
-      if (ts != null && !ts.contains(termTypeOf(sub))) continue;
-      return (sub, zh);
+    if (bounds.isEmpty || maxLen <= 0) return null;
+    // bounds 升序：用二分定位最后一个不超过 maxLen 的候选词尾。
+    // 旧实现从 bounds 末尾（全文末尾）往回扫，长段落（几千字）会退化成 O(n²)，
+    // 扫描含研究长文的 JAR 时单条词条就能卡几十秒。
+    final maxEnd = i + maxLen;
+    var lo = 0;
+    var hi = bounds.length;
+    while (lo < hi) {
+      final mid = (lo + hi) >> 1;
+      if (bounds[mid] <= maxEnd) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
+      }
     }
-    if (ciValue.isEmpty) return null;
-    for (var k = bounds.length - 1; k >= 0; k--) {
-      final j = bounds[k];
-      if (j - i < minLen) break;
-      final sub = text.substring(i, j);
-      final zh = ciValue[sub.toLowerCase()];
-      if (zh == null || zh.isEmpty) continue;
-      return (sub, zh);
+    final start = lo - 1;
+    if (start >= 0) {
+      for (var k = start; k >= 0; k--) {
+        final j = bounds[k];
+        if (j - i < minLen) break;
+        final sub = text.substring(i, j);
+        final zh = glossary[sub];
+        if (zh == null || zh.isEmpty) continue;
+        final ts = types;
+        if (ts != null && !ts.contains(termTypeOf(sub))) continue;
+        return (sub, zh);
+      }
+      if (ciValue.isNotEmpty) {
+        for (var k = start; k >= 0; k--) {
+          final j = bounds[k];
+          if (j - i < minLen) break;
+          final sub = text.substring(i, j);
+          final zh = ciValue[sub.toLowerCase()];
+          if (zh == null || zh.isEmpty) continue;
+          return (sub, zh);
+        }
+      }
     }
     return null;
   }
@@ -572,7 +595,6 @@ bool _hasLowerAscii(String s) {
   }
   return false;
 }
-
 
 /// 从一次翻译结果里提取「本次新学到的词条（delta）」。
 ///

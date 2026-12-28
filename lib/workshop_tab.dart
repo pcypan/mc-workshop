@@ -38,11 +38,17 @@ class WorkshopTab extends StatefulWidget {
   final void Function(String) onLog;
   final void Function(String) onWarn;
 
+  /// 任务对象切换：跳到单文件 / 批量 / 整合包入口（效果图 19 的对象选择卡）。
+  final VoidCallback? onOpenJar;
+  final VoidCallback? onOpenModpack;
+
   const WorkshopTab({
     super.key,
     required this.cfg,
     required this.onLog,
     required this.onWarn,
+    this.onOpenJar,
+    this.onOpenModpack,
   });
 
   @override
@@ -153,9 +159,18 @@ class WorkshopTabState extends State<WorkshopTab> {
     _backend = cfg.backend;
     _mode = workshopTranslateModeFromName(cfg.workshopTranslateMode);
     final launcher = LauncherStore.load(cfg.dataDir);
-    _instanceCtl.text = cfg.workshopInstanceDir.isNotEmpty
-        ? cfg.workshopInstanceDir
-        : launcher.minecraftDir;
+    final localRoot = launcher.minecraftDir.trim();
+    final storedInstance = cfg.workshopInstanceDir.trim();
+    final derivedInstance = _deriveInstanceDir(_dirCtl.text.trim());
+    // 旧版本可能把 PCL2 等外部目录写进了 workshopInstanceDir；启动器已有
+    // 自己的 .minecraft 时，优先跟随当前启动器/扫描目录对应的实例目录。
+    final storedIsLocal =
+        storedInstance.isNotEmpty &&
+        (localRoot.isEmpty || _isSameOrChildPath(storedInstance, localRoot));
+    _instanceCtl.text = storedIsLocal
+        ? storedInstance
+        : (derivedInstance ??
+              (localRoot.isNotEmpty ? localRoot : storedInstance));
     if (_instanceCtl.text.isNotEmpty) {
       final name = _outCtl.text.split(RegExp(r'[\\/]')).last;
       if (isWorkshopPackApplied(_instanceCtl.text, name)) {
@@ -182,6 +197,77 @@ class WorkshopTabState extends State<WorkshopTab> {
             onSaveError: onTmSaveError,
           )
         : TranslationMemory(onSaveError: onTmSaveError);
+    // 进入工坊时自动扫描已有目录，避免顶部一直显示「0 个对象」。
+    // 有可恢复会话时先不覆盖，让用户选择继续还是重扫。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _resumable != null || _entries.isNotEmpty) return;
+      final dir = _dirCtl.text.trim();
+      if (dir.isNotEmpty && _dirHasScanTargets(dir)) {
+        unawaited(_scan());
+      }
+    });
+  }
+
+  /// 统一路径分隔符，便于判断目录归属。
+  String _normPath(String p) =>
+      p.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+
+  bool _isSameOrChildPath(String child, String parent) {
+    final c = _normPath(child).toLowerCase();
+    final p = _normPath(parent).toLowerCase();
+    if (c == p) return true;
+    if (p.endsWith(':')) return c.startsWith(p);
+    return c.startsWith('$p/');
+  }
+
+  /// 从扫描目录推导对应的游戏实例目录：
+  /// - `.../versions/<版本>/mods` 或 `.../versions/<版本>` → 版本目录
+  /// - `.../.minecraft/mods` 或 `.../.minecraft` → `.minecraft`
+  String? _deriveInstanceDir(String inputDir) {
+    final norm = _normPath(inputDir.trim());
+    if (norm.isEmpty) return null;
+    final parts = norm.split('/');
+    for (var i = parts.length - 2; i >= 0; i--) {
+      if (parts[i].toLowerCase() == 'versions' &&
+          i + 1 < parts.length &&
+          parts[i + 1].isNotEmpty) {
+        return parts.sublist(0, i + 2).join(Platform.pathSeparator);
+      }
+    }
+    final lower = norm.toLowerCase();
+    if (lower.endsWith('/mods') && parts.length > 1) {
+      return parts.sublist(0, parts.length - 1).join(Platform.pathSeparator);
+    }
+    if (lower.endsWith('/.minecraft')) return norm;
+    return null;
+  }
+
+  bool _dirHasScanTargets(String dir) {
+    try {
+      for (final e in Directory(dir).listSync(followLinks: false)) {
+        if (e is Directory) return true;
+        if (e is File && e.path.toLowerCase().endsWith('.jar')) return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// 扫描目录变化时，自动把「游戏实例目录」同步到本地软件对应目录。
+  void _syncInstanceDirFromInput(String inputDir) {
+    final derived = _deriveInstanceDir(inputDir);
+    if (derived != null && _instanceCtl.text.trim() != derived) {
+      _instanceCtl.text = derived;
+    }
+  }
+
+  void _loadInputDir(String dir, {String? log}) {
+    setState(() {
+      _dirCtl.text = dir;
+      _syncInstanceDirFromInput(dir);
+    });
+    _persist();
+    if (log != null) widget.onLog(log);
+    if (_dirHasScanTargets(dir)) unawaited(_scan());
   }
 
   @override
@@ -447,8 +533,7 @@ class WorkshopTabState extends State<WorkshopTab> {
       dialogTitle: '选择 .minecraft 或 mods 文件夹',
     );
     if (dir == null || !mounted) return;
-    setState(() => _dirCtl.text = dir);
-    _persist();
+    _loadInputDir(dir);
   }
 
   /// 拖入目录/文件到扫描目录框：目录直接用，文件取其所在目录。
@@ -465,9 +550,7 @@ class WorkshopTabState extends State<WorkshopTab> {
       widget.onWarn('拖入的不是可扫描的目录：$dir');
       return;
     }
-    setState(() => _dirCtl.text = dir);
-    _persist();
-    widget.onLog('汉化工坊已载入拖入目录：$dir');
+    _loadInputDir(dir, log: '汉化工坊已载入拖入目录：$dir');
   }
 
   String? _parentOf(String path) {
@@ -480,9 +563,7 @@ class WorkshopTabState extends State<WorkshopTab> {
   /// 供「整合包汉化」调用：带入解包目录并立即持久化。
   void useInputDir(String dir) {
     if (dir.isEmpty) return;
-    setState(() => _dirCtl.text = dir);
-    _persist();
-    widget.onLog('汉化工坊已载入整合包目录：$dir');
+    _loadInputDir(dir, log: '汉化工坊已载入整合包目录：$dir');
   }
 
   void _useLauncherDir() {
@@ -491,9 +572,10 @@ class WorkshopTabState extends State<WorkshopTab> {
       widget.onWarn('启动器还没有设置 Minecraft 目录，请先在「游戏启动」里选择。');
       return;
     }
-    setState(() => _dirCtl.text = store.minecraftDir);
-    _persist();
-    widget.onLog('汉化工坊已载入启动器目录：${store.minecraftDir}');
+    _loadInputDir(
+      store.minecraftDir,
+      log: '汉化工坊已载入启动器目录：${store.minecraftDir}',
+    );
   }
 
   Future<void> _pickOutputFile() async {
@@ -763,6 +845,18 @@ class WorkshopTabState extends State<WorkshopTab> {
     if (dir.isEmpty || !Directory(dir).existsSync()) {
       widget.onWarn('请先选择存在的项目目录（.minecraft / mods / 整合包目录）。');
       return;
+    }
+    // 手工输入目录后点扫描时，如果实例目录还是旧的外部路径（如旧版 PCL2），
+    // 同步成本地启动器/当前版本对应的目录。
+    final derivedInstance = _deriveInstanceDir(dir);
+    final localRoot = LauncherStore.load(widget.cfg.dataDir).minecraftDir
+        .trim();
+    final currentInstance = _instanceCtl.text.trim();
+    if (derivedInstance != null &&
+        (currentInstance.isEmpty ||
+            (localRoot.isNotEmpty &&
+                !_isSameOrChildPath(currentInstance, localRoot)))) {
+      _instanceCtl.text = derivedInstance;
     }
     _persist();
     setState(() {
@@ -1299,10 +1393,566 @@ class WorkshopTabState extends State<WorkshopTab> {
     return 0;
   }
 
+  /// 效果图 19：未扫描前的当前实例任务页。左侧是对象选择、运行方式与开始按钮，
+  /// 右侧是任务摘要；扫描后切回原有的分步工作台。
+  Widget _buildSetupView(McColors c, bool uiBusy) {
+    final rawDir = _dirCtl.text.trim();
+    final dirName = rawDir.isEmpty
+        ? '尚未选择目录'
+        : rawDir.split(RegExp(r'[\\/]')).where((s) => s.isNotEmpty).last;
+    final modeText = switch (_mode) {
+      WorkshopTranslateMode.append => '增量翻译 · 只处理未译内容',
+      WorkshopTranslateMode.skipCovered => '跳过已覆盖 · 保留已有译文',
+      WorkshopTranslateMode.force => '强制重译 · 覆盖已有译文',
+      WorkshopTranslateMode.retryFailed => '仅重试失败 · 补齐遗留条目',
+    };
+    Widget selectorCard({
+      required IconData icon,
+      required String title,
+      required String subtitle,
+      required bool active,
+      VoidCallback? onTap,
+    }) {
+      return Expanded(
+        child: Padding(
+          padding: const EdgeInsets.only(right: 10),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: uiBusy ? null : onTap,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: active ? const Color(0xFFF2F7FF) : Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: active
+                      ? const Color(0xFF4C8EDB)
+                      : const Color(0xFFD8E3EE),
+                  width: active ? 1.5 : 1,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 20,
+                    color: active
+                        ? const Color(0xFF246FBD)
+                        : const Color(0xFF6D8194),
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: active
+                                ? const Color(0xFF1E5FA8)
+                                : const Color(0xFF31475B),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF788B9C),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget sectionTitle(String n, String text) => Row(
+      children: [
+        Container(
+          width: 21,
+          height: 21,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: Color(0xFF3F86D6),
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            n,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          text,
+          style: const TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF2A4055),
+          ),
+        ),
+      ],
+    );
+
+    final left = Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE0E9F2)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A1D3855),
+            blurRadius: 12,
+            offset: Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionTitle('1', '选择要汉化的对象'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              selectorCard(
+                icon: Icons.view_in_ar_outlined,
+                title: '当前实例',
+                subtitle: '翻译整个 Mods 目录',
+                active: true,
+                onTap: _pickInputDir,
+              ),
+              selectorCard(
+                icon: Icons.description_outlined,
+                title: 'JAR 文件',
+                subtitle: '一个或多个文件',
+                active: false,
+                onTap: widget.onOpenJar ?? () => _pickInputDir(),
+              ),
+              selectorCard(
+                icon: Icons.inventory_2_outlined,
+                title: '整合包',
+                subtitle: '解包、汉化并重打包',
+                active: false,
+                onTap: widget.onOpenModpack ?? _pickInputDir,
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          DropTarget(
+            enable: !uiBusy,
+            onDragEntered: (_) => setState(() => _dirDragOver = true),
+            onDragExited: (_) => setState(() => _dirDragOver = false),
+            onDragDone: (details) {
+              setState(() => _dirDragOver = false);
+              _handleDirDrop(details.files.map((f) => f.path).toList());
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: _dirDragOver
+                    ? const Color(0xFFEAF4FF)
+                    : const Color(0xFFF6F9FC),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _dirDragOver
+                      ? const Color(0xFF4C8EDB)
+                      : const Color(0xFFDCE6F0),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF3F7FCA),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: const Icon(
+                      Icons.folder_open_rounded,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          dirName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF243B50),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          rawDir.isEmpty
+                              ? '选择 .minecraft / mods / 整合包目录'
+                              : '${_entries.length} 个对象 · $rawDir',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: Color(0xFF718596),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: uiBusy ? null : _pickInputDir,
+                    child: const Text('切换对象'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: _dirCtl,
+            enabled: !uiBusy,
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) {
+              _persist();
+              _scan();
+            },
+            decoration: InputDecoration(
+              isDense: true,
+              labelText: _dirDragOver
+                  ? '松开鼠标载入此目录'
+                  : '扫描目录（.minecraft / mods / 整合包目录，可拖入）',
+              border: const OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 16),
+          sectionTitle('2', '确认本次运行方式'),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FBFE),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFDCE6F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '翻译服务',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF8194A5),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      const Text(
+                        '翻译后端',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF8194A5),
+                        ),
+                      ),
+                      Text(
+                        _backend == BackendKind.freeOnline
+                            ? '免费在线后端'
+                            : _backend == BackendKind.openai
+                            ? 'OpenAI 兼容接口'
+                            : _backend == BackendKind.ollama
+                            ? '本地 Ollama'
+                            : _backend == BackendKind.baidu
+                            ? '百度翻译'
+                            : 'DeepL',
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF2B4257),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      _buildModelPicker(c, !uiBusy),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  constraints: const BoxConstraints(minHeight: 64),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FBFE),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFDCE6F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '翻译模式',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF8194A5),
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      Text(
+                        modeText,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF2B4257),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: uiBusy ? null : _openPreflight,
+              child: const Text('展开高级设置：输出位置、模型、并发、质检与双模型复核。'),
+            ),
+          ),
+          const SizedBox(height: 4),
+          Row(
+            children: [
+              FilledButton.icon(
+                key: const Key('workshop_start_localize'),
+                onPressed: uiBusy ? null : _oneClickLocalize,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF2E7DD1),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 22,
+                    vertical: 14,
+                  ),
+                ),
+                icon: McBusyIcon(
+                  busy: _oneClickRunning,
+                  icon: Icons.play_arrow,
+                ),
+                label: const Text('开始汉化'),
+              ),
+              const SizedBox(width: 12),
+              TextButton(
+                onPressed: uiBusy ? null : _oneClickLocalize,
+                child: const Text('一键汉化'),
+              ),
+              const SizedBox(width: 4),
+              TextButton(
+                onPressed: uiBusy ? null : _openPreflight,
+                child: const Text('先运行翻译预检'),
+              ),
+            ],
+          ),
+          const Divider(height: 24),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              TextButton.icon(
+                onPressed: uiBusy ? null : _scan,
+                icon: const Icon(Icons.manage_search, size: 16),
+                label: const Text('扫描 Mod'),
+              ),
+              TextButton.icon(
+                onPressed: uiBusy ? null : _translate,
+                icon: const Icon(Icons.auto_awesome, size: 16),
+                label: const Text('开始翻译'),
+              ),
+              TextButton.icon(
+                onPressed: uiBusy ? null : _retryFailed,
+                icon: const Icon(Icons.replay_outlined, size: 16),
+                label: const Text('重试失败'),
+              ),
+              TextButton.icon(
+                onPressed: uiBusy ? null : _openQcReview,
+                icon: const Icon(Icons.fact_check_outlined, size: 16),
+                label: const Text('质检校对'),
+              ),
+              TextButton.icon(
+                onPressed: uiBusy ? null : _export,
+                icon: const Icon(Icons.inventory_2_outlined, size: 16),
+                label: const Text('导出资源包'),
+              ),
+              TextButton.icon(
+                onPressed: uiBusy ? null : _applyToInstance,
+                icon: const Icon(Icons.sports_esports_outlined, size: 16),
+                label: const Text('应用到实例'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            '游戏实例目录（.minecraft / 版本目录）',
+            style: TextStyle(fontSize: 11.5, color: Color(0xFF718596)),
+          ),
+          const SizedBox(height: 4),
+          TextField(
+            controller: _instanceCtl,
+            style: const TextStyle(fontSize: 12.5),
+            decoration: const InputDecoration(
+              isDense: true,
+              border: OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    Widget summaryItem(String label, String value, String note) => Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(fontSize: 11, color: Color(0xFF8194A5)),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF20384E),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            note,
+            style: const TextStyle(fontSize: 11.5, color: Color(0xFF74889A)),
+          ),
+        ],
+      ),
+    );
+
+    final right = Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFD7E7FA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            '任务摘要',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF4B7FB5),
+            ),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            '开始前，确认这三件事',
+            style: TextStyle(
+              fontSize: 18,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF20384E),
+            ),
+          ),
+          const Text(
+            '其余选项会在需要时展开。',
+            style: TextStyle(fontSize: 12, color: Color(0xFF718596)),
+          ),
+          const Divider(height: 28),
+          summaryItem('结果如何交付', '资源包 → 应用到实例', '导出后可一键装进当前游戏实例'),
+          summaryItem('运行中可控制', '暂停 · 恢复 · 取消', '进度会保留在活动中心，切页不丢'),
+          summaryItem('完成后可继续', '预览 · 质检 · 重试失败 · 还原', '先看未翻译报告，再决定是否应用'),
+          const SizedBox(height: 18),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.75),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFD7E7FA)),
+            ),
+            child: const Text(
+              '开始后可以切换到其他页面，进度会保留在活动中心。完成后先预览，再决定是否应用到实例。',
+              style: TextStyle(
+                fontSize: 11.5,
+                height: 1.6,
+                color: Color(0xFF4C657D),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 1000;
+        if (!wide) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [left, const SizedBox(height: 12), right],
+            ),
+          );
+        }
+        return SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(flex: 7, child: left),
+              const SizedBox(width: 14),
+              Expanded(
+                flex: 3,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 540),
+                  child: IntrinsicHeight(child: right),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     final uiBusy = _running || _oneClickRunning;
+    if (_entries.isEmpty &&
+        !uiBusy &&
+        _oneClickResult == null &&
+        _resumable == null) {
+      return _buildSetupView(c, uiBusy);
+    }
     final done = _entries
         .where((e) => e.status == WorkshopEntryStatus.done)
         .length;
@@ -1594,6 +2244,10 @@ class WorkshopTabState extends State<WorkshopTab> {
                     child: TextField(
                       controller: _dirCtl,
                       enabled: !uiBusy,
+                      onSubmitted: (_) {
+                        _persist();
+                        _scan();
+                      },
                       decoration: InputDecoration(
                         isDense: true,
                         labelText: _dirDragOver

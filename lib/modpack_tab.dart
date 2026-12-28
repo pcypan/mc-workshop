@@ -3065,13 +3065,135 @@ class _ModpackTabState extends State<ModpackTab> {
     );
   }
 
+  /// 效果图 21：整合包任务摘要条（放在对象选择之后，说明产物与自动流程）。
+  Widget _buildPackSummary(McColors c, {bool compact = false}) {
+    final info = _info;
+    final name = info?.name ?? _packPath?.split(RegExp(r'[\\/]')).last ?? '';
+    final meta = info == null
+        ? '尚未选择整合包 · 支持 .mrpack / manifest.zip / 普通 zip / 已解包目录'
+        : '${[info.mcVersion, info.loader].where((e) => e.isNotEmpty).join(' · ')}'
+              '${info.modCount > 0 ? ' · ${info.modCount} 个声明 Mod' : ''}';
+    Widget step(String n, String text) => Row(
+      children: [
+        Container(
+          width: 20,
+          height: 20,
+          alignment: Alignment.center,
+          decoration: const BoxDecoration(
+            color: Color(0xFFE3F0FE),
+            shape: BoxShape.circle,
+          ),
+          child: Text(
+            n,
+            style: const TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF246FBD),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(fontSize: 12, color: Color(0xFF38536B)),
+          ),
+        ),
+      ],
+    );
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFD7E7FA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Text(
+                '整合包汉化',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: Color(0xFF246FBD),
+                ),
+              ),
+              SizedBox(width: 8),
+              Text(
+                '· 产物与交付',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF4B7FB5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            name.isEmpty ? '放入整合包，一条流程完成解包、补齐、汉化与重打包' : name,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF20384E),
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            meta,
+            style: const TextStyle(fontSize: 11.5, color: Color(0xFF6D8499)),
+          ),
+          const SizedBox(height: 12),
+          if (!compact && MediaQuery.of(context).size.width >= 980)
+            Row(
+              children: [
+                Expanded(child: step('1', '解包到工作目录，复用已有校验结果')),
+                const SizedBox(width: 10),
+                Expanded(child: step('2', '补齐加载器、依赖与缺失 Mod')),
+                const SizedBox(width: 10),
+                Expanded(child: step('3', '翻译 Mod、手册、任务书与脚本')),
+                const SizedBox(width: 10),
+                Expanded(child: step('4', '重打包并内置中文资源包')),
+              ],
+            )
+          else
+            Column(
+              children: [
+                step('1', '解包到工作目录，复用已有校验结果'),
+                const SizedBox(height: 6),
+                step('2', '补齐加载器、依赖与缺失 Mod'),
+                const SizedBox(height: 6),
+                step('3', '翻译 Mod、手册、任务书与脚本'),
+                const SizedBox(height: 6),
+                step('4', '重打包并内置中文资源包'),
+              ],
+            ),
+          if (_repackedPackPath != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              '已生成：${_repackedPackPath!.split(RegExp(r'[\\/]')).last}',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF246FBD),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        McPageHead(title: '整合包汉化', desc: '放入整合包一键汉化并打包 · 内置汉化包 · 安装与分享'),
+        const SizedBox.shrink(),
         Expanded(
           child: DropTarget(
             enable: !_busy,
@@ -3092,327 +3214,399 @@ class _ModpackTabState extends State<ModpackTab> {
                   width: 2,
                 ),
               ),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(20, 14, 20, 24),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    McPanel(
-                      title: '选择整合包',
-                      note: '文件 / 目录 / 拖入均可',
-                      icon: Icons.inventory_2_outlined,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              FilledButton.icon(
-                                onPressed: _busy ? null : _pickPack,
-                                icon: const Icon(
-                                  Icons.archive_outlined,
-                                  size: 16,
-                                ),
-                                label: const Text('选择文件'),
-                              ),
-                              FilledButton.tonalIcon(
-                                onPressed: _busy ? null : _pickDirectory,
-                                icon: const Icon(Icons.folder_open, size: 16),
-                                label: const Text('选择目录'),
-                              ),
-                              if (widget.onNavigateDownload != null)
-                                OutlinedButton.icon(
-                                  onPressed: widget.onNavigateDownload,
-                                  icon: const Icon(
-                                    Icons.download_outlined,
-                                    size: 16,
-                                  ),
-                                  label: const Text('从网上下载'),
-                                ),
-                              if (_info != null || _packPath != null)
-                                OutlinedButton.icon(
-                                  onPressed: _busy ? null : _clearPack,
-                                  icon: const Icon(
-                                    Icons.clear_outlined,
-                                    size: 16,
-                                  ),
-                                  label: const Text('清除'),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          if (_info == null)
-                            Text(
-                              '支持 Modrinth .mrpack、CurseForge manifest.zip、'
-                              '普通 zip 与已解包的目录。也可以直接拖到这里。',
-                              style: TextStyle(fontSize: 11.5, color: c.muted),
-                            )
-                          else
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: c.card2,
-                                border: Border.all(color: c.line2),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    _info!.name,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
-                                      color: c.text,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 6),
-                                  McKvRow('类型', _info!.kindLabel),
-                                  if (_info!.mcVersion.isNotEmpty)
-                                    McKvRow('MC 版本', _info!.mcVersion),
-                                  if (_info!.loader.isNotEmpty)
-                                    McKvRow('加载器', _info!.loader),
-                                  if (_info!.version.isNotEmpty)
-                                    McKvRow('版本', _info!.version),
-                                  if (_info!.author.isNotEmpty)
-                                    McKvRow('作者', _info!.author),
-                                  McKvRow('声明文件数', '${_info!.modCount}'),
-                                  if (_info!.summary.isNotEmpty)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 4),
-                                      child: Text(
-                                        _info!.summary,
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          color: c.muted,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    _quickPipelinePanel(c),
-                    // 汉化完成后，上方产物行已有「安装整合包」按钮，且两者
-                    // 调用同一个 _goInstallInLauncher；此时收起本面板避免重复。
-                    // 未汉化时仍是「直接安装已选原始包」的唯一入口，保留。
-                    if (_repackedPackPath == null) ...[
-                      const SizedBox(height: 12),
-                      McPanel(
-                        title: '游戏中心安装',
-                        note: '把汉化好的整合包交给游戏中心安装',
-                        icon: Icons.sports_esports_outlined,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final wide = box.maxWidth >= 1050;
+                  return Stack(
+                    children: [
+                      SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(
+                          20,
+                          14,
+                          wide ? 352 : 20,
+                          24,
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            OutlinedButton.icon(
-                              onPressed: (_busy || _installablePackPath == null)
-                                  ? null
-                                  : _goInstallInLauncher,
-                              icon: const Icon(
-                                Icons.sports_esports_outlined,
-                                size: 16,
-                              ),
-                              label: const Text('去资源下载页安装整合包'),
-                            ),
-                            if (_installablePackPath != null)
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Text(
-                                  '待安装：${_installablePackPath!.split(Platform.pathSeparator).last}'
-                                  '（已选整合包）',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: c.muted,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const SizedBox(height: 12),
-                    McPanel(
-                      title: '分享与增量更新',
-                      note: '把当前实例打包发给朋友 · 增量同步别人的更新',
-                      icon: Icons.cloud_outlined,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            '实例目录用于导出分享包、对比并应用增量更新；'
-                            '安装整合包请走上方「游戏中心安装」。',
-                            style: TextStyle(fontSize: 11.5, color: c.muted),
-                          ),
-                          const SizedBox(height: 9),
-                          Row(
-                            children: [
-                              Expanded(
-                                child: TextField(
-                                  controller: _mcCtl,
-                                  onChanged: (v) => _mcDir = v,
-                                  decoration: const InputDecoration(
-                                    hintText: '当前实例目录',
-                                    isDense: true,
-                                  ),
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    color: c.text,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              OutlinedButton(
-                                onPressed: _busy ? null : _pickMcDir,
-                                child: const Text('浏览'),
-                              ),
-                              const SizedBox(width: 8),
-                              OutlinedButton(
-                                onPressed: _busy ? null : _useDefaultDir,
-                                child: const Text('默认路径'),
-                              ),
-                              const SizedBox(width: 8),
-                              OutlinedButton(
-                                onPressed: _busy ? null : _useLauncherDir,
-                                child: const Text('游戏目录'),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            '导出会把当前游戏目录的 mods${_includeConfig ? ' 与 config' : ''} '
-                            '打成一个可直接安装的 mrpack；'
-                            '对方拿到后用「游戏中心安装」即可一键装好。',
-                            style: TextStyle(fontSize: 11.5, color: c.muted),
-                          ),
-                          const SizedBox(height: 9),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              FilledButton.tonalIcon(
-                                onPressed: _sharingBusy ? null : _exportShare,
-                                icon: const Icon(Icons.ios_share, size: 16),
-                                label: const Text('导出当前实例'),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: _sharingBusy ? null : _exportUpload,
-                                icon: const Icon(Icons.upload_file, size: 16),
-                                label: const Text('导出上传包'),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: _sharingBusy ? null : _compareShare,
-                                icon: const Icon(
-                                  Icons.compare_arrows,
-                                  size: 16,
-                                ),
-                                label: const Text('对比分享包'),
-                              ),
-                              FilterChip(
-                                label: const Text('包含 config'),
-                                selected: _includeConfig,
-                                onSelected: _sharingBusy
-                                    ? null
-                                    : (v) => setState(() => _includeConfig = v),
-                              ),
-                            ],
-                          ),
-                          if (_incomingManifest != null &&
-                              _shareDiff != null) ...[
-                            const SizedBox(height: 11),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: c.card2,
-                                border: Border.all(color: c.line2),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
+                            McPanel(
+                              title: '选择整合包',
+                              note: '文件 / 目录 / 拖入均可',
+                              icon: Icons.inventory_2_outlined,
                               child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
-                                  Text(
-                                    '${_incomingManifest!.name} · ${_incomingManifest!.packVersion}'
-                                    '${_incomingManifest!.mcVersion.isNotEmpty ? ' · MC ${_incomingManifest!.mcVersion}' : ''}',
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: FontWeight.w600,
-                                      color: c.text,
-                                    ),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: [
+                                      FilledButton.icon(
+                                        onPressed: _busy ? null : _pickPack,
+                                        icon: const Icon(
+                                          Icons.archive_outlined,
+                                          size: 16,
+                                        ),
+                                        label: const Text('选择文件'),
+                                      ),
+                                      FilledButton.tonalIcon(
+                                        onPressed: _busy
+                                            ? null
+                                            : _pickDirectory,
+                                        icon: const Icon(
+                                          Icons.folder_open,
+                                          size: 16,
+                                        ),
+                                        label: const Text('选择目录'),
+                                      ),
+                                      if (widget.onNavigateDownload != null)
+                                        OutlinedButton.icon(
+                                          onPressed: widget.onNavigateDownload,
+                                          icon: const Icon(
+                                            Icons.download_outlined,
+                                            size: 16,
+                                          ),
+                                          label: const Text('从网上下载'),
+                                        ),
+                                      if (_info != null || _packPath != null)
+                                        OutlinedButton.icon(
+                                          onPressed: _busy ? null : _clearPack,
+                                          icon: const Icon(
+                                            Icons.clear_outlined,
+                                            size: 16,
+                                          ),
+                                          label: const Text('清除'),
+                                        ),
+                                    ],
                                   ),
-                                  const SizedBox(height: 8),
-                                  McKvRow(
-                                    '新增',
-                                    '${_shareDiff!.added.length} 个',
-                                  ),
-                                  McKvRow(
-                                    '有更新',
-                                    '${_shareDiff!.changed.length} 个',
-                                  ),
-                                  McKvRow(
-                                    '本地独有（不删除）',
-                                    '${_shareDiff!.removed.length} 个',
-                                  ),
-                                  McKvRow(
-                                    '无变化',
-                                    '${_shareDiff!.unchanged.length} 个',
-                                  ),
-                                  if (_shareDiff!.added.isNotEmpty) ...[
-                                    const SizedBox(height: 6),
+                                  const SizedBox(height: 10),
+                                  if (_info == null)
                                     Text(
-                                      '新增：${_shareDiff!.added.take(5).map((f) => f.path.split('/').last).join('、')}'
-                                      '${_shareDiff!.added.length > 5 ? ' 等' : ''}',
+                                      '支持 Modrinth .mrpack、CurseForge manifest.zip、'
+                                      '普通 zip 与已解包的目录。也可以直接拖到这里。',
                                       style: TextStyle(
-                                        fontSize: 11,
+                                        fontSize: 11.5,
                                         color: c.muted,
                                       ),
+                                    )
+                                  else
+                                    Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: c.card2,
+                                        border: Border.all(color: c.line2),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            _info!.name,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: c.text,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
+                                          McKvRow('类型', _info!.kindLabel),
+                                          if (_info!.mcVersion.isNotEmpty)
+                                            McKvRow('MC 版本', _info!.mcVersion),
+                                          if (_info!.loader.isNotEmpty)
+                                            McKvRow('加载器', _info!.loader),
+                                          if (_info!.version.isNotEmpty)
+                                            McKvRow('版本', _info!.version),
+                                          if (_info!.author.isNotEmpty)
+                                            McKvRow('作者', _info!.author),
+                                          McKvRow(
+                                            '声明文件数',
+                                            '${_info!.modCount}',
+                                          ),
+                                          if (_info!.summary.isNotEmpty)
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                top: 4,
+                                              ),
+                                              child: Text(
+                                                _info!.summary,
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  color: c.muted,
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
                                     ),
-                                  ],
-                                  const SizedBox(height: 10),
-                                  FilledButton.icon(
-                                    onPressed:
-                                        _sharingBusy || _shareDiff!.isEmpty
-                                        ? null
-                                        : _applyIncrement,
-                                    icon: const Icon(
-                                      Icons.system_update_alt,
-                                      size: 16,
-                                    ),
-                                    label: Text(
-                                      _shareDiff!.isEmpty
-                                          ? '已是最新'
-                                          : '应用增量（${_shareDiff!.added.length + _shareDiff!.changed.length}）',
-                                    ),
-                                  ),
                                 ],
                               ),
                             ),
+                            const SizedBox(height: 12),
+                            if (!wide) ...[
+                              _buildPackSummary(c),
+                              const SizedBox(height: 12),
+                            ],
+                            _quickPipelinePanel(c),
+                            // 汉化完成后，上方产物行已有「安装整合包」按钮，且两者
+                            // 调用同一个 _goInstallInLauncher；此时收起本面板避免重复。
+                            // 未汉化时仍是「直接安装已选原始包」的唯一入口，保留。
+                            if (_repackedPackPath == null) ...[
+                              const SizedBox(height: 12),
+                              McPanel(
+                                title: '游戏中心安装',
+                                note: '把汉化好的整合包交给游戏中心安装',
+                                icon: Icons.sports_esports_outlined,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      onPressed:
+                                          (_busy ||
+                                              _installablePackPath == null)
+                                          ? null
+                                          : _goInstallInLauncher,
+                                      icon: const Icon(
+                                        Icons.sports_esports_outlined,
+                                        size: 16,
+                                      ),
+                                      label: const Text('去资源下载页安装整合包'),
+                                    ),
+                                    if (_installablePackPath != null)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 4),
+                                        child: Text(
+                                          '待安装：${_installablePackPath!.split(Platform.pathSeparator).last}'
+                                          '（已选整合包）',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: c.muted,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            McPanel(
+                              title: '分享与增量更新',
+                              note: '把当前实例打包发给朋友 · 增量同步别人的更新',
+                              icon: Icons.cloud_outlined,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Text(
+                                    '实例目录用于导出分享包、对比并应用增量更新；'
+                                    '安装整合包请走上方「游戏中心安装」。',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: c.muted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 9),
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: TextField(
+                                          controller: _mcCtl,
+                                          onChanged: (v) => _mcDir = v,
+                                          decoration: const InputDecoration(
+                                            hintText: '当前实例目录',
+                                            isDense: true,
+                                          ),
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: c.text,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      OutlinedButton(
+                                        onPressed: _busy ? null : _pickMcDir,
+                                        child: const Text('浏览'),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      OutlinedButton(
+                                        onPressed: _busy
+                                            ? null
+                                            : _useDefaultDir,
+                                        child: const Text('默认路径'),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      OutlinedButton(
+                                        onPressed: _busy
+                                            ? null
+                                            : _useLauncherDir,
+                                        child: const Text('游戏目录'),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    '导出会把当前游戏目录的 mods${_includeConfig ? ' 与 config' : ''} '
+                                    '打成一个可直接安装的 mrpack；'
+                                    '对方拿到后用「游戏中心安装」即可一键装好。',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: c.muted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 9),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      FilledButton.tonalIcon(
+                                        onPressed: _sharingBusy
+                                            ? null
+                                            : _exportShare,
+                                        icon: const Icon(
+                                          Icons.ios_share,
+                                          size: 16,
+                                        ),
+                                        label: const Text('导出当前实例'),
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: _sharingBusy
+                                            ? null
+                                            : _exportUpload,
+                                        icon: const Icon(
+                                          Icons.upload_file,
+                                          size: 16,
+                                        ),
+                                        label: const Text('导出上传包'),
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: _sharingBusy
+                                            ? null
+                                            : _compareShare,
+                                        icon: const Icon(
+                                          Icons.compare_arrows,
+                                          size: 16,
+                                        ),
+                                        label: const Text('对比分享包'),
+                                      ),
+                                      FilterChip(
+                                        label: const Text('包含 config'),
+                                        selected: _includeConfig,
+                                        onSelected: _sharingBusy
+                                            ? null
+                                            : (v) => setState(
+                                                () => _includeConfig = v,
+                                              ),
+                                      ),
+                                    ],
+                                  ),
+                                  if (_incomingManifest != null &&
+                                      _shareDiff != null) ...[
+                                    const SizedBox(height: 11),
+                                    Container(
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: c.card2,
+                                        border: Border.all(color: c.line2),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${_incomingManifest!.name} · ${_incomingManifest!.packVersion}'
+                                            '${_incomingManifest!.mcVersion.isNotEmpty ? ' · MC ${_incomingManifest!.mcVersion}' : ''}',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: c.text,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          McKvRow(
+                                            '新增',
+                                            '${_shareDiff!.added.length} 个',
+                                          ),
+                                          McKvRow(
+                                            '有更新',
+                                            '${_shareDiff!.changed.length} 个',
+                                          ),
+                                          McKvRow(
+                                            '本地独有（不删除）',
+                                            '${_shareDiff!.removed.length} 个',
+                                          ),
+                                          McKvRow(
+                                            '无变化',
+                                            '${_shareDiff!.unchanged.length} 个',
+                                          ),
+                                          if (_shareDiff!.added.isNotEmpty) ...[
+                                            const SizedBox(height: 6),
+                                            Text(
+                                              '新增：${_shareDiff!.added.take(5).map((f) => f.path.split('/').last).join('、')}'
+                                              '${_shareDiff!.added.length > 5 ? ' 等' : ''}',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: c.muted,
+                                              ),
+                                            ),
+                                          ],
+                                          const SizedBox(height: 10),
+                                          FilledButton.icon(
+                                            onPressed:
+                                                _sharingBusy ||
+                                                    _shareDiff!.isEmpty
+                                                ? null
+                                                : _applyIncrement,
+                                            icon: const Icon(
+                                              Icons.system_update_alt,
+                                              size: 16,
+                                            ),
+                                            label: Text(
+                                              _shareDiff!.isEmpty
+                                                  ? '已是最新'
+                                                  : '应用增量（${_shareDiff!.added.length + _shareDiff!.changed.length}）',
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                            if (_sharingBusy) ...[
+                              const SizedBox(height: 10),
+                              const LinearProgressIndicator(),
+                            ],
+                            const SizedBox(height: 12),
+                            Text(
+                              _status,
+                              style: TextStyle(fontSize: 12, color: c.text2),
+                            ),
+                            const SizedBox(height: 8),
+                            const McNote(
+                              '一键汉化会自动解包 → 补下缺失 Mod → 翻译全部 Mod → 内置中文资源包 → 重打包，'
+                              '产物安装后自带汉化，可直接分享给朋友。'
+                              '安装与补下走 PCL 多源镜像 + SHA1 校验，中断可从 .part 续传；'
+                              '全程不改动原整合包与原 JAR（故无需 .disabled 备份，移除内置包即恢复原状）。',
+                            ),
                           ],
-                        ],
+                        ),
                       ),
-                    ),
-                    if (_sharingBusy) ...[
-                      const SizedBox(height: 10),
-                      const LinearProgressIndicator(),
+                      if (wide)
+                        Positioned(
+                          right: 20,
+                          top: 14,
+                          bottom: 0,
+                          width: 310,
+                          child: SingleChildScrollView(
+                            child: _buildPackSummary(c, compact: true),
+                          ),
+                        ),
                     ],
-                    const SizedBox(height: 12),
-                    Text(
-                      _status,
-                      style: TextStyle(fontSize: 12, color: c.text2),
-                    ),
-                    const SizedBox(height: 8),
-                    const McNote(
-                      '一键汉化会自动解包 → 补下缺失 Mod → 翻译全部 Mod → 内置中文资源包 → 重打包，'
-                      '产物安装后自带汉化，可直接分享给朋友。'
-                      '安装与补下走 PCL 多源镜像 + SHA1 校验，中断可从 .part 续传；'
-                      '全程不改动原整合包与原 JAR（故无需 .disabled 备份，移除内置包即恢复原状）。',
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           ),

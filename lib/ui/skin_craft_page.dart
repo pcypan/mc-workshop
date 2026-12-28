@@ -47,6 +47,7 @@ import '../launcher/skin_turnaround.dart';
 import 'draggable_app_bar.dart';
 import 'manual_skin_painter_page.dart';
 import 'skin_editor_page.dart';
+import 'skin_edit_preview.dart';
 import '../launcher/skin_preview_page.dart';
 import '../launcher/skin_gen_skill.dart';
 import '../launcher/skin_service.dart';
@@ -56,6 +57,9 @@ import 'theme.dart';
 import 'wheel_scroll.dart';
 
 enum _Source { image, ai, manual }
+
+/// 从启动页皮肤舞台直接进入某一条创作路径；默认仍为原「皮肤编辑」入口。
+enum SkinCraftStartMode { ai, edit, manual }
 
 /// 模型列表拉取状态。
 enum _ModelRefreshState { idle, loading, ok, error }
@@ -119,11 +123,19 @@ class SkinCraftPage extends StatefulWidget {
     required this.onLog,
     required this.onWarn,
     required this.onSaved,
+    this.startMode = SkinCraftStartMode.edit,
+    this.autoOpenEditor = false,
+    this.onOpenAccount,
   });
 
   final AppConfig cfg;
   final void Function(String) onLog;
   final void Function(String) onWarn;
+  final SkinCraftStartMode startMode;
+  final bool autoOpenEditor;
+
+  /// 从皮肤编辑器顶部「账户」页签跳转时回调（由主壳层切到账户页）。
+  final VoidCallback? onOpenAccount;
 
   /// 保存成功后通知皮肤管理页刷新。
   final VoidCallback onSaved;
@@ -144,6 +156,23 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
       );
 
   _Source _source = _Source.image; // 默认「皮肤编辑」入口（原图片制作位）
+
+  @override
+  void initState() {
+    super.initState();
+    _source = switch (widget.startMode) {
+      SkinCraftStartMode.ai => _Source.ai,
+      SkinCraftStartMode.edit => _Source.image,
+      SkinCraftStartMode.manual => _Source.manual,
+    };
+    if (widget.autoOpenEditor && widget.startMode == SkinCraftStartMode.edit) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        final applied = await _openSkinEditor();
+        if (mounted && !applied) Navigator.of(context).maybePop();
+      });
+    }
+  }
   Uint8List? _aiImage; // 废弃：图片制作时代的字段，保留避免大范围改动
   Uint8List? _skinPng; // 最终 64×64 皮肤贴图（三条来源统一落到这张）
   Uint8List? _capePng; // 可选 64×32 披风贴图
@@ -458,7 +487,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
 
   /// 打开皮肤编辑器：从皮肤库 / 文件夹载入 PNG，智能换色后回传贴图。
   /// 结果走 [_applySkinPng] 落到公共的「保存并启用」链路。
-  Future<void> _openSkinEditor() async {
+  Future<bool> _openSkinEditor() async {
     final result = await Navigator.of(context).push<SkinEditResult>(
       MaterialPageRoute<SkinEditResult>(
         fullscreenDialog: true,
@@ -471,17 +500,34 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
         ),
       ),
     );
-    if (result == null || !mounted) return;
+    if (result == null || !mounted) return false;
+    if (result.action != null) {
+      switch (result.action) {
+        case 'craft':
+          // 编辑器已关闭，露出下面的皮肤工坊页本身，不自动退回皮肤库。
+          return true;
+        case 'library':
+          if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+          return true;
+        case 'account':
+          if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+          widget.onOpenAccount?.call();
+          return true;
+      }
+    }
+    final png = result.png;
+    if (png == null) return false;
     if (_nameCtrl.text.trim().isEmpty) _nameCtrl.text = result.name;
     setState(() => _gender = result.model == SkinModel.slim
         ? CharacterGender.female
         : CharacterGender.male);
-    await _applySkinPng(result.png,
+    await _applySkinPng(png,
         updateCape: true, capePng: result.capePng);
     if (mounted) {
       setState(() => _status = '皮肤编辑完成：已载入换色结果'
           '${result.capePng != null ? '（含披风）' : ''}');
     }
+    return true;
   }
 
   // ===== 提示词直接生成皮肤 =====
@@ -1557,7 +1603,42 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     final c = McColors.of(context);
     return Scaffold(
       appBar: DraggableAppBar(
-        title: const Text('皮肤生成器'),
+        title: Row(
+          children: [
+            TextButton.icon(
+              key: const Key('skin_craft_back_library'),
+              onPressed: () => Navigator.of(context).maybePop(),
+              icon: const Icon(Icons.chevron_left_rounded, size: 18),
+              label: const Text('返回皮肤库'),
+              style: TextButton.styleFrom(
+                foregroundColor: c.text2,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                textStyle: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              '角色与皮肤',
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: c.text,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                '皮肤工坊 · 创作并保存你的角色皮肤',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 11.5, color: c.muted),
+              ),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: '制作教程',
@@ -1566,7 +1647,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           ),
         ],
       ),
-      body: ListView(
+      body: LayoutBuilder(builder: (context, cons) {
+        final scroll = ListView(
         padding: const EdgeInsets.fromLTRB(24, 20, 24, 32),
         children: [
           Row(
@@ -1663,6 +1745,175 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           Text(
             '本地皮肤单机可见；普通启动联机时其他玩家也能看到，但工坊「一键 LAN 联机」会强制用默认皮肤。皮肤版权归原作者，请仅个人使用。',
             style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
+          ),
+        ],
+      );
+        final wide = cons.maxWidth >= 980;
+        if (!wide) return scroll;
+        return Container(
+          color: const Color(0xFFF1F6FC),
+          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                flex: 5,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: c.line2.withValues(alpha: 0.7)),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x0F2B547D),
+                        blurRadius: 18,
+                        offset: Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(color: Colors.transparent, child: scroll),
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(flex: 4, child: _buildCraftPreviewCard(c)),
+            ],
+          ),
+        );
+      }),
+    );
+  }
+
+  Widget _buildCraftPreviewCard(McColors c) {
+    final hasPreview = _skinPng != null;
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFF8FBFF), Color(0xFFEAF4FF), Color(0xFFD3E8FC)],
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white, width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x14355E8A),
+            blurRadius: 22,
+            offset: Offset(0, 10),
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text(
+                '生成预览 · 3D',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1F3850),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                hasPreview ? '实时角色预览' : '候选生成后在此展示',
+                style: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: Color(0xFF6B859E),
+                ),
+              ),
+              const Spacer(),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.82),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: const Text(
+                  '3D 可拖动旋转',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF2F5F96),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: hasPreview
+                ? SkinEditPreview(
+                    skinPng: _skinPng,
+                    capePng: _capePng,
+                    cacheKey: 'craft_${_skinPng?.length ?? 0}_${_skinPng?.hashCode ?? 0}',
+                    slim: _gender == CharacterGender.female,
+                    name: _nameCtrl.text.trim().isEmpty
+                        ? '新皮肤'
+                        : _nameCtrl.text.trim(),
+                    figureHeight: 360,
+                  )
+                : Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.auto_awesome_outlined,
+                            size: 54,
+                            color: const Color(0xFF8FB4DA).withValues(alpha: 0.8)),
+                        const SizedBox(height: 14),
+                        const Text(
+                          '等待创作第一张皮肤',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF41698F),
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          '在左侧输入描述或选择参考图，\n生成候选后会自动保存并在这里实时预览。',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            height: 1.6,
+                            color: Color(0xFF6B859E),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 10),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.88),
+                borderRadius: BorderRadius.circular(11),
+                border: Border.all(color: Colors.white),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x1835638F),
+                    blurRadius: 12,
+                    offset: Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _CraftPill(icon: Icons.accessibility_new_rounded, text: '站立'),
+                  _CraftPill(icon: Icons.directions_walk_rounded, text: '行走'),
+                  _CraftPill(icon: Icons.waving_hand_outlined, text: '挥手'),
+                  _CraftPill(icon: Icons.crop_portrait_rounded, text: '2D 正反面'),
+                ],
+              ),
+            ),
           ),
         ],
       ),
@@ -3464,5 +3715,32 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: c.text),
           ),
         ],
+      );
+}
+
+
+class _CraftPill extends StatelessWidget {
+  const _CraftPill({required this.icon, required this.text});
+  final IconData icon;
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: const Color(0xFF3E607F)),
+            const SizedBox(width: 4),
+            Text(
+              text,
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF3E607F),
+              ),
+            ),
+          ],
+        ),
       );
 }

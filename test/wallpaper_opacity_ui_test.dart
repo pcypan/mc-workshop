@@ -36,6 +36,7 @@ void main() {
             cfg: cfg,
             onLog: (_) {},
             onThemeChanged: () => themeRefreshes++,
+            initialSection: SettingsSection.appearance,
           ),
         ),
       ),

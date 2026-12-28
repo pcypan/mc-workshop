@@ -7,8 +7,10 @@ library;
 import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:material_ui/material_ui.dart';
 
 import 'core/app_config.dart';
@@ -19,6 +21,7 @@ import 'launcher/player_skin_lookup.dart';
 import 'launcher/skin_preview_page.dart';
 import 'launcher/skin_service.dart';
 import 'ui/skin_craft_page.dart';
+import 'ui/skin_live_stage.dart';
 import 'ui/skin_preview.dart';
 import 'ui/theme.dart';
 
@@ -28,11 +31,19 @@ class SkinTab extends StatefulWidget {
     required this.cfg,
     required this.onLog,
     required this.onWarn,
+    this.onBack,
+    this.onOpenAccount,
+    this.onOpenEdit,
+    this.onOpenCraft,
   });
 
   final AppConfig cfg;
   final void Function(String) onLog;
   final void Function(String) onWarn;
+  final VoidCallback? onBack;
+  final VoidCallback? onOpenAccount;
+  final VoidCallback? onOpenEdit;
+  final VoidCallback? onOpenCraft;
 
   @override
   State<SkinTab> createState() => SkinTabState();
@@ -44,10 +55,11 @@ class SkinTabState extends State<SkinTab> {
   bool _busy = false;
   String _status = '';
   List<BuiltinSkin> _builtin = const [];
-  bool _builtinExpanded = false;
-  String? _builtinCategory;
   final TextEditingController _searchCtrl = TextEditingController();
   String _query = '';
+  int _stageToken = 0; // SkinLiveStage 重载令牌：换肤/安装/卸载后 +1
+  String _sourceFilter = 'local'; // 皮肤库筛选：local / builtin / cape
+  String? _selectedId; // 当前选中的本地皮肤 id
 
   @override
   void dispose() {
@@ -93,7 +105,15 @@ class SkinTabState extends State<SkinTab> {
 
   Future<void> refresh() async {
     await _lib.load();
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {
+        _stageToken++;
+        if (_selectedId != null &&
+            !_lib.entries.any((e) => e.id == _selectedId)) {
+          _selectedId = null;
+        }
+      });
+    }
   }
 
   Future<void> _run(String label, Future<void> Function() task) async {
@@ -554,16 +574,6 @@ class SkinTabState extends State<SkinTab> {
     return refresh();
   });
 
-  Future<void> _importAllBuiltin() => _run('导入全部内置皮肤', () async {
-    var count = 0;
-    for (final skin in _builtin) {
-      await BuiltinSkinCatalog.importInto(_lib, skin);
-      count++;
-    }
-    widget.onLog('已导入 $count 款内置皮肤到皮肤库');
-    return refresh();
-  });
-
   /// 打开「图片做皮肤」页：选图 → 转 64×64 → 保存并启用。
   Future<void> _openCraftPage() async {
     await Navigator.of(context).push(
@@ -671,640 +681,850 @@ class SkinTabState extends State<SkinTab> {
   @override
   Widget build(BuildContext context) {
     final c = McColors.of(context);
-    final current = _lib.current;
-    final entries = _filteredEntries;
-    final builtin = _filteredBuiltin;
-    final searching = _query.isNotEmpty;
     return Scaffold(
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(26, 22, 26, 32),
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '皮肤管理',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w600,
-                        color: c.text,
-                      ),
-                    ),
-                    const SizedBox(height: 5),
-                    Text(
-                      '导入、下载并管理本地皮肤库',
-                      style: TextStyle(fontSize: 13, color: c.muted),
-                    ),
-                  ],
-                ),
-              ),
-              if (_busy)
-                const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              const SizedBox(width: 8),
-              Tooltip(
-                message: '打开本地皮肤目录，可直接放入 PNG',
-                child: OutlinedButton.icon(
-                  onPressed: _openSkinDir,
-                  icon: const Icon(Icons.folder_open_outlined, size: 16),
-                  label: const Text('本地皮肤目录'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (_status.isNotEmpty)
-            Text(_status, style: TextStyle(fontSize: 12, color: c.muted)),
-          const SizedBox(height: 16),
-
-          // 可见性提示：明确本地皮肤只有自己可见，避免「换了皮肤别人看不到」的差评。
-          Container(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-            decoration: BoxDecoration(
-              color: c.card2.withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: c.line2),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      backgroundColor: c.page,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth >= 1000;
+          final panelWidth =
+              (constraints.maxWidth * 0.27).clamp(330.0, 390.0).toDouble();
+          if (!wide) {
+            return Column(
               children: [
-                Icon(Icons.info_outline, size: 17, color: c.grass),
-                const SizedBox(width: 10),
+                _skinPageHeader(c),
                 Expanded(
-                  child: Text(
-                    '本地皮肤单机可见；普通启动联机时其他玩家也能看到，'
-                    '但工坊「一键 LAN 联机」会强制用默认皮肤（避免被服务端拒绝）。',
-                    style: TextStyle(fontSize: 12, color: c.text, height: 1.5),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 22),
+                    child: Column(
+                      children: [
+                        SizedBox(height: 430, child: _stageCard(c)),
+                        const SizedBox(height: 14),
+                        SizedBox(height: 660, child: _libraryPanel(c)),
+                      ],
+                    ),
                   ),
                 ),
               ],
+            );
+          }
+          return Column(
+            children: [
+              _skinPageHeader(c),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(22, 14, 22, 18),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: _stageCard(c)),
+                      const SizedBox(width: 16),
+                      SizedBox(width: panelWidth, child: _libraryPanel(c)),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _skinPageHeader(McColors c) {
+    final current = _lib.current;
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 22, 4),
+          child: Row(
+            children: [
+              TextButton.icon(
+                key: const Key('skin_back_home'),
+                onPressed: widget.onBack,
+                icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                label: const Text('返回启动页'),
+                style: TextButton.styleFrom(
+                  foregroundColor: c.text2,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  textStyle: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                '角色与皮肤',
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w700,
+                  color: c.text,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  '查看、导入、下载和启用角色外观',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 12, color: c.muted),
+                ),
+              ),
+              if (_status.isNotEmpty)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: c.grass.withValues(alpha: 0.10),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    _status,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: c.grassDeep,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          child: Row(
+            children: [
+              _pageTab(c, '账户', false,
+                  widget.onOpenAccount ?? () => widget.onWarn('请从启动页右上角进入账户页')),
+              _pageTab(c, '皮肤库', true, null),
+              _pageTab(c, '编辑外观', false,
+                  widget.onOpenEdit ?? () => unawaited(_openCraftPage())),
+              _pageTab(c, '皮肤工坊', false,
+                  widget.onOpenCraft ?? () => unawaited(_openCraftPage())),
+            ],
+          ),
+        ),
+        Divider(height: 1, thickness: 1, color: c.line),
+        if (current == null && _lib.entries.isEmpty) const SizedBox.shrink(),
+      ],
+    );
+  }
+
+  Widget _pageTab(
+    McColors c,
+    String label,
+    bool active,
+    VoidCallback? onTap,
+  ) {
+    final color = active ? c.grassDeep : c.text2;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 9),
+        decoration: BoxDecoration(
+          border: Border(
+            bottom: BorderSide(
+              color: active ? c.grass : Colors.transparent,
+              width: 2,
             ),
           ),
-          const SizedBox(height: 18),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+            color: color,
+          ),
+        ),
+      ),
+    );
+  }
 
-          // 当前皮肤状态卡
-          _sectionLabel(c, Icons.person_outline, '当前皮肤'),
-          const SizedBox(height: 10),
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: c.card,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: c.line2),
-            ),
+  Widget _stageCard(McColors c) {
+    final current = _lib.current;
+    final name = current?.name ?? '琥珀冠军';
+    final modelLabel = current?.model.label ?? '经典 4 格';
+    final cape = current != null &&
+        current.capeFileName.isNotEmpty &&
+        hasCapeBadge(current.capeFileName);
+    return Container(
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFF8FBFF), Color(0xFFEAF4FF), Color(0xFFD3E8FC)],
+        ),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: Colors.white, width: 1.2),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x14355E8A),
+            blurRadius: 22,
+            offset: Offset(0, 10),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 13, 14, 8),
             child: Row(
               children: [
-                if (current != null)
-                  GestureDetector(
-                    onTap: () => showSkinPreviewDialog(
-                      context: context,
-                      name: current.name,
-                      model: current.model,
-                      filePath: _skinPath(current),
-                    ),
-                    child: SkinFigure(
-                      filePath: _skinPath(current),
-                      model: current.model,
-                      width: 44,
-                      height: 88,
-                    ),
-                  )
-                else
-                  Icon(Icons.person_outline, size: 52, color: c.muted),
-                const SizedBox(width: 14),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // 名字与披风徽章同一行：当前皮肤也可能是带披风的，
-                      // 以前这块只显示名字，用户看不出它带披风。
+                      const Text(
+                        '当前角色',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF6B859E),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
                       Row(
                         children: [
                           Flexible(
                             child: Text(
-                              current == null
-                                  ? 'Steve / Alex（默认）'
-                                  : current.name,
+                              name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: c.text,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1F3850),
                               ),
                             ),
                           ),
-                          if (current != null &&
-                              hasCapeBadge(current.capeFileName)) ...[
-                            const SizedBox(width: 8),
-                            _capeBadge(c),
+                          const SizedBox(width: 8),
+                          _stageTag(modelLabel),
+                          if (cape) ...[
+                            const SizedBox(width: 5),
+                            _stageTag('披风', color: const Color(0xFFF5B73B)),
                           ],
+                          const SizedBox(width: 5),
+                          _stageTag('已启用', color: const Color(0xFF2F9E62)),
                         ],
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        current == null
-                            ? '未启用本地皮肤'
-                            : '${current.model.label} · 下次启动生效 · 来源 ${current.source}',
-                        style: TextStyle(fontSize: 12, color: c.muted),
                       ),
                     ],
                   ),
                 ),
-                if (current != null) ...[
-                  const SizedBox(width: 8),
-                  // 平面预览（正反面）与 3D 预览并排，图标尺寸与卡片角标一致（16px）。
-                  // 热区仍给 32px：当前皮肤是用户最常看的一块，值得给足点击面积；
-                  // 视觉尺寸统一、热区按各自空间安排，才不会一边显小一边显挤。
-                  IconButton(
-                    key: const Key('skin_current_preview'),
-                    icon: Icon(
-                      Icons.visibility_outlined,
-                      size: 16,
-                      color: c.muted,
-                    ),
-                    tooltip: '预览正反面',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 32,
-                      height: 32,
-                    ),
-                    onPressed: () => showSkinPreviewDialog(
-                      context: context,
-                      name: current.name,
-                      model: current.model,
-                      filePath: _skinPath(current),
-                    ),
+                Container(
+                  key: const Key('skin_current_3d'),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.82),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: Colors.white),
                   ),
-                  IconButton(
-                    key: const Key('skin_current_3d'),
-                    icon: Icon(
-                      Icons.view_in_ar_outlined,
-                      size: 16,
-                      color: c.grass,
-                    ),
-                    tooltip: '3D 预览',
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints.tightFor(
-                      width: 32,
-                      height: 32,
-                    ),
-                    style: IconButton.styleFrom(
-                      // 3D 入口给主题色底突出：一行灰图标里一眼能认出它。
-                      backgroundColor: c.grass.withValues(alpha: 0.14),
-                      side: BorderSide(color: c.grass.withValues(alpha: 0.45)),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.threed_rotation,
+                          size: 13, color: Color(0xFF2F7CF6)),
+                      SizedBox(width: 5),
+                      Text(
+                        '3D 可拖动旋转',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF2F5F96),
+                        ),
                       ),
-                    ),
-                    onPressed: () => _openLocal3d(current),
+                    ],
                   ),
-                  const SizedBox(width: 6),
-                  OutlinedButton.icon(
-                    onPressed: _busy ? null : _uninstall,
-                    icon: const Icon(Icons.restore, size: 16),
-                    label: const Text('还原默认'),
-                  ),
-                ],
+                ),
               ],
             ),
           ),
-          if (current != null && current.model != _gender.expectedModel) ...[
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-              decoration: BoxDecoration(
-                color: c.card2.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: c.line2),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.warning_amber_outlined, size: 16, color: c.red),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '选择的皮肤与角色不一致：皮肤是 ${current.model.label}，'
-                      '角色是 ${_gender.label}。下次启动将使用默认皮肤 '
-                      '${_gender.defaultSkinName} 进入游戏。',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: c.text,
-                        height: 1.5,
-                      ),
-                    ),
-                  ),
-                ],
+          Expanded(
+            child: KeyedSubtree(
+              key: const Key('skin_current_preview'),
+              child: SkinLiveStage(
+                key: const ValueKey('skin_live_stage'),
+                cfg: widget.cfg,
+                reloadToken: _stageToken,
               ),
             ),
-          ],
-          const SizedBox(height: 20),
-
-          // 英文名搜索：同时过滤皮肤库和内置皮肤
-          Container(
-            decoration: BoxDecoration(
-              color: c.card,
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: c.line2),
-            ),
-            child: TextField(
-              controller: _searchCtrl,
-              onChanged: (v) {
-                final q = v.trim();
-                setState(() {
-                  _query = q;
-                  if (q.isNotEmpty) _builtinExpanded = true;
-                });
-              },
-              style: TextStyle(fontSize: 13, color: c.text),
-              decoration: InputDecoration(
-                prefixIcon: Icon(Icons.search, size: 18, color: c.muted),
-                hintText: '搜索英文名（如 Maple、Knight、Void）',
-                hintStyle: TextStyle(fontSize: 13, color: c.muted),
-                suffixIcon: searching
-                    ? IconButton(
-                        icon: Icon(Icons.clear, size: 16, color: c.muted),
-                        onPressed: () {
-                          _searchCtrl.clear();
-                          setState(() => _query = '');
-                        },
-                      )
-                    : null,
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 10,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(height: 18),
-
-          // 皮肤库
-          Row(
-            children: [
-              Expanded(
-                child: _sectionLabel(
-                  c,
-                  Icons.checkroom_outlined,
-                  searching
-                      ? '皮肤库（${entries.length}/${_lib.entries.length}）'
-                      : '皮肤库（${_lib.entries.length}）',
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: _busy ? null : _importFile,
-                icon: const Icon(Icons.upload_file, size: 16),
-                label: const Text('导入 PNG'),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                key: const Key('skin_open_craft'),
-                onPressed: _busy ? null : _openCraftPage,
-                icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-                label: const Text('皮肤生成器'),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                onPressed: _busy ? null : _showDownloadDialog,
-                icon: const Icon(Icons.download, size: 16),
-                label: const Text('下载皮肤'),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                key: const Key('skin_batch_import'),
-                onPressed: _busy ? null : _showBatchImportDialog,
-                icon: const Icon(Icons.playlist_add, size: 16),
-                label: const Text('批量导入'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-
-          // 皮肤站快捷入口：常驻一行，不必先进对话框才看得到。
-          // 用户挑好皮肤后回「批量导入」粘链接即可自动入库。
-          Row(
-            children: [
-              Icon(Icons.travel_explore, size: 15, color: c.muted),
-              const SizedBox(width: 6),
-              Text('去皮肤站挑：', style: TextStyle(fontSize: 12.5, color: c.muted)),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final site in kSkinSites)
-                      OutlinedButton(
-                        key: Key('skin_site_bar_${site.id}'),
-                        onPressed: () => openWebUrl(site.url),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
-                            vertical: 4,
-                          ),
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          textStyle: const TextStyle(fontSize: 12),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(site.label),
-                            const SizedBox(width: 3),
-                            const Icon(Icons.open_in_new, size: 11),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (entries.isEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 40),
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: c.card2.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: c.line2),
-              ),
-              child: Column(
-                children: [
-                  Icon(Icons.checkroom_outlined, size: 34, color: c.muted),
-                  const SizedBox(height: 10),
-                  Text(
-                    searching ? '没有匹配的皮肤，换个英文名试试' : '皮肤库还是空的，导入一张 PNG 或下载皮肤开始吧',
-                    style: TextStyle(fontSize: 13, color: c.muted),
-                  ),
-                ],
-              ),
-            )
-          else
-            LayoutBuilder(
-              builder: (context, constraints) {
-                final cross = constraints.maxWidth >= 720
-                    ? 4
-                    : constraints.maxWidth >= 480
-                    ? 3
-                    : 2;
-                return GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: cross,
-                    mainAxisSpacing: 12,
-                    crossAxisSpacing: 12,
-                    childAspectRatio: 0.70,
-                  ),
-                  itemCount: entries.length,
-                  itemBuilder: (context, i) =>
-                      _skinCard(entries.toList()[i], c),
-                );
-              },
-            ),
-          const SizedBox(height: 24),
-
-          // 内置皮肤：随包分发的原创皮肤，完全离线可用。
-          Row(
-            children: [
-              Expanded(
-                child: _sectionLabel(
-                  c,
-                  Icons.auto_awesome_outlined,
-                  searching
-                      ? '内置皮肤（${builtin.length}/${_builtin.length}）'
-                      : '内置皮肤（${_builtin.length}）',
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: _busy || _builtin.isEmpty ? null : _importAllBuiltin,
-                icon: const Icon(Icons.library_add, size: 16),
-                label: const Text('全部导入'),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed: _builtin.isEmpty
-                    ? null
-                    : () =>
-                          setState(() => _builtinExpanded = !_builtinExpanded),
-                icon: Icon(
-                  _builtinExpanded ? Icons.expand_less : Icons.expand_more,
-                  size: 16,
-                ),
-                label: Text(_builtinExpanded ? '收起' : '展开挑选'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '随安装包附带的原创皮肤，无需联网。点“启用”会导入皮肤库并立即设为当前皮肤。',
-            style: TextStyle(fontSize: 12, color: c.muted),
-          ),
-          if (_builtinExpanded) ...[
-            const SizedBox(height: 12),
-            Wrap(
-              spacing: 8,
-              children: [
-                _builtinFilterChip(c, null, '全部'),
-                for (final cat in _builtinCategories)
-                  _builtinFilterChip(c, cat, _builtinCategoryLabel(cat)),
-              ],
-            ),
-            const SizedBox(height: 12),
-            if (builtin.isEmpty)
-              Text(
-                searching ? '没有匹配的内置皮肤' : '内置皮肤列表为空',
-                style: TextStyle(fontSize: 12, color: c.muted),
-              )
-            else
-              ..._builtinSections(c),
-          ],
-          const SizedBox(height: 24),
-          Text(
-            '皮肤尺寸支持 64×32 / 64×64 / 64×128 PNG。下载来源：内置原创皮肤、图片直链、正版玩家昵称（Mojang 公开 API，只读）。皮肤版权归原作者，请仅个人使用。',
-            style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
           ),
         ],
       ),
     );
   }
 
-  List<String> get _builtinCategories {
-    final cats = <String>{};
-    for (final skin in _filteredBuiltin) {
-      cats.add(skin.category);
-    }
-    final list = cats.toList()..sort();
-    return list;
-  }
-
-  String _builtinCategoryLabel(String cat) => switch (cat) {
-    'casual-and-cozy' => '日常休闲',
-    'explorers-and-adventurers' => '探险户外',
-    'knights-and-warriors' => '骑士战士',
-    'sci-fi-and-tech' => '科幻科技',
-    // 知名角色演绎系列新增四类（原创设计，非任何角色复制品）
-    'manga-legends' => '日漫风格',
-    'super-heroes' => '超英风格',
-    'game-protagonists' => '游戏主角',
-    'animation-classics' => '动画经典',
-    // 社区热门：从 NameMC 全时热搜榜抓取的真实玩家皮肤（非自研，来源见 credit）
-    'community-picks' => '社区热门',
-    _ => cat,
-  };
-
-  Widget _builtinFilterChip(McColors c, String? cat, String label) =>
-      ChoiceChip(
-        label: Text(label, style: const TextStyle(fontSize: 12)),
-        selected: _builtinCategory == cat,
-        onSelected: (_) => setState(() => _builtinCategory = cat),
-      );
-
-  List<Widget> _builtinSections(McColors c) {
-    final cats = _builtinCategory == null
-        ? _builtinCategories
-        : [_builtinCategory!];
-    final widgets = <Widget>[];
-    for (final cat in cats) {
-      final list = _filteredBuiltin.where((s) => s.category == cat).toList();
-      if (list.isEmpty) continue;
-      widgets.add(
-        Text(
-          _builtinCategoryLabel(cat),
+  Widget _stageTag(String text, {Color? color}) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: (color ?? const Color(0xFF4B8DDB)).withValues(alpha: 0.13),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          text,
           style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w500,
-            color: c.text,
+            fontSize: 9.5,
+            fontWeight: FontWeight.w600,
+            color: color ?? const Color(0xFF2F6DB5),
           ),
         ),
       );
-      widgets.add(const SizedBox(height: 8));
-      widgets.add(
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final cross = constraints.maxWidth >= 720
-                ? 6
-                : constraints.maxWidth >= 480
-                ? 4
-                : 3;
-            return GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: cross,
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 0.72,
-              ),
-              itemCount: list.length,
-              itemBuilder: (context, i) => _builtinCard(list[i], c),
+
+  Widget _libraryPanel(McColors c) {
+    final localAll = _lib.entries;
+    final local = _filteredEntries;
+    final builtin = _filteredBuiltin;
+    final showLocal = _sourceFilter == 'local' || _sourceFilter == 'cape';
+    final showBuiltin = _sourceFilter == 'builtin' || _sourceFilter == 'cape';
+    final localList = _sourceFilter == 'cape'
+        ? local.where((e) => hasCapeBadge(e.capeFileName)).toList()
+        : local;
+    final builtinList = _sourceFilter == 'cape'
+        ? builtin.where((s) => hasCapeBadge(s.cape)).toList()
+        : builtin;
+    final count = (showLocal ? localList.length : 0) +
+        (showBuiltin ? builtinList.length : 0);
+    final selected = _selectedId == null
+        ? null
+        : localAll.cast<SkinEntry?>().firstWhere(
+              (e) => e?.id == _selectedId,
+              orElse: () => null,
             );
-          },
+    final deleteTarget = selected ?? _lib.current;
+
+    Widget grid;
+    if (count == 0) {
+      grid = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.person_search_outlined, size: 34, color: c.muted),
+            const SizedBox(height: 8),
+            Text(
+              _query.isEmpty ? '这里还没有皮肤' : '没有找到匹配「$_query」的皮肤',
+              style: TextStyle(fontSize: 12.5, color: c.muted),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _query.isEmpty ? '导入 PNG 或从内置原创皮肤里挑一张' : '试试英文名或其他关键词',
+              style: TextStyle(fontSize: 11, color: c.muted),
+            ),
+          ],
         ),
       );
-      widgets.add(const SizedBox(height: 14));
+    } else {
+      final tiles = <Widget>[
+        if (showLocal)
+          for (final e in localList) _compactLocalTile(e, c),
+        if (showBuiltin)
+          for (final s in builtinList) _compactBuiltinTile(s, c),
+      ];
+      grid = GridView.builder(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+        itemCount: tiles.length,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          mainAxisSpacing: 7,
+          crossAxisSpacing: 7,
+          childAspectRatio: 0.80,
+        ),
+        itemBuilder: (_, i) => tiles[i],
+      );
     }
-    return widgets;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line2.withValues(alpha: 0.7)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0F2B547D),
+            blurRadius: 18,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 13, 14, 0),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Text(
+                      '皮肤库',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: c.text,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      _sourceFilter == 'cape' ? '含披风 $count' : '共 $count 款',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: c.muted,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '本地皮肤 ${localAll.length} · 内置原创皮肤 ${_builtin.length} · '
+                  '支持 64×32 / 64×64 / 64×128 PNG',
+                  style: TextStyle(fontSize: 10.5, color: c.muted),
+                ),
+                const SizedBox(height: 9),
+                SizedBox(
+                  height: 34,
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onChanged: (v) => setState(() => _query = v),
+                    style: TextStyle(fontSize: 12.5, color: c.text),
+                    decoration: InputDecoration(
+                      hintText: '搜索英文名，如 Amber、Glacier',
+                      hintStyle: TextStyle(fontSize: 11.5, color: c.muted),
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                      filled: true,
+                      fillColor: c.page.withValues(alpha: 0.75),
+                      prefixIcon: Icon(Icons.search, size: 17, color: c.muted),
+                      prefixIconConstraints:
+                          const BoxConstraints(minWidth: 34, minHeight: 32),
+                      suffixIcon: _query.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: '清空搜索',
+                              padding: EdgeInsets.zero,
+                              icon: Icon(Icons.close, size: 15, color: c.muted),
+                              onPressed: () {
+                                _searchCtrl.clear();
+                                setState(() => _query = '');
+                              },
+                            ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: BorderSide(color: c.line2),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(9),
+                        borderSide: BorderSide(color: c.grass, width: 1.3),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 9),
+                Container(
+                  height: 34,
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: c.page.withValues(alpha: 0.7),
+                    borderRadius: BorderRadius.circular(9),
+                  ),
+                  child: Row(
+                    children: [
+                      _filterSegment(c, '本地', 'local'),
+                      _filterSegment(c, '内置', 'builtin'),
+                      _filterSegment(c, '含披风', 'cape'),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(child: grid),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
+            child: Wrap(
+              spacing: 2,
+              runSpacing: 0,
+              children: [
+                for (final site in kSkinSites)
+                  TextButton(
+                    key: Key('skin_site_bar_${site.id}'),
+                    onPressed: () => openWebUrl(site.url),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 26),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 3),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      foregroundColor: c.grassDeep,
+                      textStyle: const TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.open_in_new, size: 10.5),
+                        const SizedBox(width: 3),
+                        Text(site.label),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Container(
+            margin: const EdgeInsets.fromLTRB(10, 2, 10, 10),
+            padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+            decoration: BoxDecoration(
+              color: c.page.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.line2.withValues(alpha: 0.6)),
+            ),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    _panelAction(c, '导入 PNG', _importFile, primary: true),
+                    _panelAction(c, '下载皮肤', _showDownloadDialog),
+                    _panelAction(c, '批量导入', _showBatchImportDialog),
+                  ],
+                ),
+                Divider(height: 10, thickness: 1, color: c.line2),
+                Row(
+                  children: [
+                    _panelAction(c, '本地目录', _openSkinDir),
+                    _panelAction(c, '还原默认', _busy ? null : _uninstall),
+                    _panelAction(
+                      c,
+                      '删除',
+                      _busy || deleteTarget == null
+                          ? null
+                          : () => _delete(deleteTarget),
+                      danger: true,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
+
+  Widget _filterSegment(McColors c, String label, String value) {
+    final active = _sourceFilter == value;
+    return Expanded(
+      child: InkWell(
+        onTap: () => setState(() => _sourceFilter = value),
+        borderRadius: BorderRadius.circular(7),
+        child: Container(
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: active ? c.card : Colors.transparent,
+            borderRadius: BorderRadius.circular(7),
+            border: active ? Border.all(color: c.line2.withValues(alpha: 0.6)) : null,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+              color: active ? c.grassDeep : c.text2,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _panelAction(
+    McColors c,
+    String label,
+    VoidCallback? onTap, {
+    bool primary = false,
+    bool danger = false,
+  }) {
+    final fg = danger ? c.red : (primary ? c.grassDeep : c.text2);
+    return Expanded(
+      child: TextButton(
+        onPressed: onTap,
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+          minimumSize: const Size(0, 28),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          foregroundColor: fg,
+          backgroundColor: primary
+              ? c.grass.withValues(alpha: 0.12)
+              : Colors.transparent,
+          textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+        ),
+        child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      ),
+    );
+  }
+
+  Widget _compactLocalTile(SkinEntry e, McColors c) {
+    final inUse = _lib.currentId == e.id;
+    final selected = _selectedId == e.id;
+    final cape = hasCapeBadge(e.capeFileName);
+    return _SkinTile(
+      child: (hover) => InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: _busy
+            ? null
+            : () {
+                if (inUse) {
+                  setState(() => _selectedId = e.id);
+                } else {
+                  setState(() => _selectedId = e.id);
+                  unawaited(_install(e));
+                }
+              },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: const EdgeInsets.fromLTRB(6, 6, 6, 5),
+          decoration: BoxDecoration(
+            color: hover || selected
+                ? const Color(0xFFF2F8FF)
+                : c.card,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: inUse
+                  ? c.grass
+                  : (selected
+                      ? c.grass.withValues(alpha: 0.55)
+                      : (hover ? c.grass.withValues(alpha: 0.45) : c.line2)),
+              width: inUse ? 1.4 : 1,
+            ),
+          ),
+          child: Column(
+            children: [
+              Expanded(
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF4F8FD),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      alignment: Alignment.center,
+                      child: _SkinFaceThumb.file(_skinPath(e), size: 46),
+                    ),
+                    if (inUse)
+                      Positioned(
+                        left: 3,
+                        top: 3,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: c.grass,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            '当前',
+                            style: TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (hover)
+                      Positioned(
+                        top: -2,
+                        right: -2,
+                        child: _iconPill(c, [
+                          _cardIcon(
+                            c,
+                            Icons.visibility_outlined,
+                            '预览正反面',
+                            () => showSkinPreviewDialog(
+                              context: context,
+                              name: e.name,
+                              model: e.model,
+                              filePath: _skinPath(e),
+                            ),
+                          ),
+                          _cardIcon(
+                            c,
+                            Icons.view_in_ar_outlined,
+                            '3D 预览',
+                            () => _openLocal3d(e),
+                            highlight: true,
+                          ),
+                        ]),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                e.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                inUse ? '当前使用' : '${e.model.label}${cape ? ' · 披风' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w500,
+                  color: inUse ? c.grassDeep : c.muted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _compactBuiltinTile(BuiltinSkin skin, McColors c) {
+    final currentName = _lib.current?.name;
+    final inUse = currentName != null && currentName == skin.name;
+    final cape = hasCapeBadge(skin.cape);
+    return _SkinTile(
+      child: (hover) => InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: _busy ? null : () => _installBuiltin(skin),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 120),
+          padding: const EdgeInsets.fromLTRB(6, 6, 6, 5),
+          decoration: BoxDecoration(
+            color: hover ? const Color(0xFFF2F8FF) : c.card,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: inUse
+                  ? c.grass
+                  : (hover ? c.grass.withValues(alpha: 0.45) : c.line2),
+              width: inUse ? 1.4 : 1,
+            ),
+          ),
+          child: Column(
+            children: [
+              Expanded(
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: double.infinity,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF4F8FD),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      alignment: Alignment.center,
+                      child: _SkinFaceThumb.asset(skin.assetPath, size: 46),
+                    ),
+                    if (inUse)
+                      Positioned(
+                        left: 3,
+                        top: 3,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: c.grass,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: const Text(
+                            '当前',
+                            style: TextStyle(
+                              fontSize: 8.5,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (hover)
+                      Positioned(
+                        top: -2,
+                        right: -2,
+                        child: _iconPill(c, [
+                          _cardIcon(
+                            c,
+                            Icons.visibility_outlined,
+                            '预览正反面',
+                            () => showSkinPreviewDialog(
+                              context: context,
+                              name: skin.name,
+                              model: skin.skinModel,
+                              assetPath: skin.assetPath,
+                            ),
+                          ),
+                          _cardIcon(
+                            c,
+                            Icons.view_in_ar_outlined,
+                            '3D 预览',
+                            () => _openBuiltin3d(skin),
+                            highlight: true,
+                          ),
+                        ]),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                skin.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const SizedBox(height: 1),
+              Text(
+                '${skin.skinModel.label}${cape ? ' · 披风' : ''}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w500,
+                  color: c.muted,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
 
   /// 披风标识徽章：叠在卡片预览左上角，和右上角的预览按钮不冲突。
   /// 内置皮肤看 `cape` 字段，本地皮肤看 `capeFileName`。
   static bool hasCapeBadge(String? capeName) =>
       capeName != null && capeName.isNotEmpty;
 
-  Widget _capeBadge(McColors c) => Tooltip(
-    message: '该皮肤附带披风（进游戏单独加载 64×32 披风贴图）',
-    child: Container(
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-      decoration: BoxDecoration(
-        color: c.gold,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: const Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(Icons.front_hand_outlined, size: 11, color: Colors.black87),
-          SizedBox(width: 2),
-          Text(
-            '披风',
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.bold,
-              color: Colors.black87,
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  /// 预览「舞台」：给皮肤小人一块独立底色 + 内描边的区域。
-  ///
-  /// 上一版卡片是「卡片底色上直接摆一个 48×96 小人」，浅色主题下轮廓和阴影
-  /// 全糊在一片白里，一眼看去像一排空格子。这里用品牌色的极淡渐变打底，
-  /// 压住背景又不抢皮肤自身的颜色，卡片就有了「预览框」的层次。
-  Widget _previewStage(
-    McColors c, {
-    required Widget child,
-    Widget? overlay,
-  }) => SizedBox(
-    // 必须撑满卡片宽度：Column 的交叉轴是松约束，不给 width 时这个舞台会缩成
-    // 皮肤图那么宽（68px），右上角的操作药丸就会压在角色头上。
-    width: double.infinity,
-    child: Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: c.line2),
-        // 底色走中性冷灰，不再掺品牌绿：舞台染色会连同小人的配色一起偏色，
-        // 皮肤本身偏冷/偏暖都被这层底吃掉一截，观感就成了「颜色发脏」。
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color.alphaBlend(c.line2.withValues(alpha: 0.55), c.card2),
-            Color.alphaBlend(c.line2.withValues(alpha: 0.20), c.card2),
-          ],
-        ),
-      ),
-      child: Stack(
-        alignment: Alignment.center,
-        children: [child, ?overlay],
-      ),
-    ),
-  );
-
-  /// 按舞台高度自适应的小人。
-  ///
-  /// 之前两处卡片都写死 `SkinFigure(68×136)`，但舞台在窄卡片里只有 ~128 高，
-  /// 小人的腿会穿出舞台盖到名字行上（用户看到的就是「没覆盖全」）。
-  /// 这里按可用高度等比缩放：宽 = 高 / 2（画布 80×160），永不溢出。
-  Widget _stageFigure({
-    String? assetPath,
-    String? filePath,
-    required SkinModel model,
-  }) => LayoutBuilder(
-    builder: (ctx, cons) {
-      final h = (cons.maxHeight - 6).clamp(24.0, 480.0);
-      return SkinFigure(
-        assetPath: assetPath,
-        filePath: filePath,
-        model: model,
-        width: h / 2,
-        height: h,
-        backdrop: false,
-      );
-    },
-  );
+  String _skinPath(SkinEntry e) =>
+      '${_lib.rootDir}${Platform.pathSeparator}${e.fileName}';
 
   /// 右上角操作组：两个图标收进一枚半透明药丸，避免裸图标浮在预览上。
   Widget _iconPill(McColors c, List<Widget> buttons) => Container(
@@ -1346,308 +1566,6 @@ class SkinTabState extends State<SkinTab> {
       ),
     ),
   );
-
-  /// 卡片底部的小标签（模型 / 披风 / 使用中）。
-  Widget _metaChip(McColors c, String text, {Color? color}) {
-    final tint = color ?? c.muted;
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 2),
-      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-      decoration: BoxDecoration(
-        color: tint.withValues(alpha: 0.10),
-        borderRadius: BorderRadius.circular(4),
-        border: Border.all(color: tint.withValues(alpha: 0.35)),
-      ),
-      child: Text(text, style: TextStyle(fontSize: 9, color: tint, height: 1.2)),
-    );
-  }
-
-  Widget _builtinCard(BuiltinSkin skin, McColors c) => _SkinTile(
-    child: (hover) => AnimatedContainer(
-      duration: const Duration(milliseconds: 120),
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        // 悬停反馈做成「整张卡」级别：底色微染 + 2px 描边 + 抬起的投影。
-        // 只给 1px 半透明描边时，浅色主题下几乎看不见，容易被误读成
-        // 「只框住了半张卡」。
-        color: hover
-            ? Color.alphaBlend(c.grass.withValues(alpha: 0.035), c.card)
-            : c.card,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: hover ? c.grass : c.line2,
-          width: 2,
-        ),
-        boxShadow: hover
-            ? [
-                BoxShadow(
-                  color: c.grass.withValues(alpha: 0.18),
-                  blurRadius: 18,
-                  offset: const Offset(0, 6),
-                ),
-              ]
-            : const [],
-      ),
-      child: Column(
-        children: [
-          Expanded(
-            // 操作按钮只在悬停时出现：常驻会压在角色头上（药丸比半个卡片还宽），
-            // 悬停出现既让默认视图干净，也不丢功能。
-            child: _previewStage(
-              c,
-              child: _stageFigure(
-                assetPath: skin.assetPath,
-                model: skin.skinModel,
-              ),
-
-              overlay: hover
-                  ? Positioned(
-                      top: 0,
-                      right: 0,
-                      child: _iconPill(c, [
-                        _cardIcon(
-                          c,
-                          Icons.visibility_outlined,
-                          '预览正反面',
-                          () => showSkinPreviewDialog(
-                            context: context,
-                            name: skin.name,
-                            model: skin.skinModel,
-                            assetPath: skin.assetPath,
-                          ),
-                        ),
-                        // 3D 预览入口：可拖拽旋转 / 滚轮缩放，能看外层壳与披风。
-                        _cardIcon(
-                          c,
-                          Icons.view_in_ar_outlined,
-                          '3D 预览',
-                          () => _openBuiltin3d(skin),
-                          highlight: true,
-                        ),
-                      ]),
-                    )
-                  : null,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            skin.name,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: c.text,
-            ),
-          ),
-          const SizedBox(height: 4),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              _metaChip(c, skin.skinModel.label),
-              if (hasCapeBadge(skin.cape)) _metaChip(c, '披风', color: c.gold),
-            ],
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            height: 26,
-            child: TextButton(
-              onPressed: _busy ? null : () => _installBuiltin(skin),
-              style: TextButton.styleFrom(
-                padding: EdgeInsets.zero,
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                backgroundColor: c.grass.withValues(alpha: 0.12),
-                foregroundColor: c.grass,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(7),
-                ),
-              ),
-              // 字号写在 Text 上而不是 styleFrom(textStyle:)：
-              // textStyle 会整体替换默认文本样式，把字体族一起丢掉（测试里直接变方块）。
-              child: const Text(
-                '启用',
-                style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  String _skinPath(SkinEntry e) =>
-      '${_lib.rootDir}${Platform.pathSeparator}${e.fileName}';
-
-  Widget _sectionLabel(McColors c, IconData icon, String text) => Row(
-    children: [
-      Icon(icon, size: 16, color: c.grass),
-      const SizedBox(width: 8),
-      Text(
-        text,
-        style: TextStyle(
-          fontSize: 14,
-          fontWeight: FontWeight.w500,
-          color: c.text,
-        ),
-      ),
-    ],
-  );
-
-  Widget _skinCard(SkinEntry e, McColors c) {
-    final inUse = _lib.currentId == e.id;
-    return _SkinTile(
-      child: (hover) => AnimatedContainer(
-        duration: const Duration(milliseconds: 120),
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: hover
-              ? Color.alphaBlend(c.grass.withValues(alpha: 0.035), c.card)
-              : c.card,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: inUse
-                ? c.grass
-                : (hover ? c.grass : c.line2),
-            width: 2,
-          ),
-          boxShadow: hover && !inUse
-              ? [
-                  BoxShadow(
-                    color: c.grass.withValues(alpha: 0.18),
-                    blurRadius: 18,
-                    offset: const Offset(0, 6),
-                  ),
-                ]
-              : const [],
-        ),
-        child: Column(
-          children: [
-            Expanded(
-              // 同内置卡片：预览区自带底色，操作按钮收进药丸，不再压皮肤图。
-              child: _previewStage(
-                c,
-                child: _stageFigure(
-                  filePath: _skinPath(e),
-                  model: e.model,
-                ),
-                overlay: hover
-                    ? Positioned(
-                        top: 0,
-                        right: 0,
-                        child: _iconPill(c, [
-                          _cardIcon(
-                            c,
-                            Icons.visibility_outlined,
-                            '预览正反面',
-                            () => showSkinPreviewDialog(
-                              context: context,
-                              name: e.name,
-                              model: e.model,
-                              filePath: _skinPath(e),
-                            ),
-                          ),
-                          _cardIcon(
-                            c,
-                            Icons.view_in_ar_outlined,
-                            '3D 预览',
-                            () => _openLocal3d(e),
-                            highlight: true,
-                          ),
-                        ]),
-                      )
-                    : null,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              e.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: c.text,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _metaChip(
-                  c,
-                  inUse ? '使用中' : e.model.label,
-                  color: inUse ? c.grass : null,
-                ),
-                if (hasCapeBadge(e.capeFileName))
-                  _metaChip(c, '披风', color: c.gold),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Row(
-              children: [
-                Expanded(
-                  child: SizedBox(
-                    height: 26,
-                    child: TextButton(
-                      onPressed: _busy
-                          ? null
-                          : (inUse ? _uninstall : () => _install(e)),
-                      style: TextButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        backgroundColor: c.grass.withValues(alpha: 0.12),
-                        foregroundColor: c.grass,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                      ),
-                      child: Text(
-                        inUse ? '卸载' : '安装',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: SizedBox(
-                    height: 26,
-                    child: TextButton(
-                      onPressed: _busy ? null : () => _delete(e),
-                      style: TextButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        foregroundColor: c.red,
-                        side: BorderSide(
-                          color: c.red.withValues(alpha: 0.35),
-                        ),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(7),
-                        ),
-                      ),
-                      child: const Text(
-                        '删除',
-                        style: TextStyle(fontSize: 11),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 /// 卡片悬停壳：250 张皮肤排成网格，没有 hover 反馈时很难判断鼠标停在哪张。
@@ -1675,3 +1593,136 @@ class _SkinTileState extends State<_SkinTile> {
 
 
 
+
+/// 卡片头像：从 64×64 / 64×32 皮肤贴图里裁出正面脸部（含外层帽/头饰），
+/// 用最近邻缩放保持像素感；比整身缩略图在 3 列小卡里更容易辨认。
+class _SkinFaceThumb extends StatefulWidget {
+  const _SkinFaceThumb.file(this.path, {this.size = 46})
+      : assetPath = null;
+
+  const _SkinFaceThumb.asset(this.assetPath, {this.size = 46})
+      : path = null;
+
+  final String? path;
+  final String? assetPath;
+  final double size;
+
+  @override
+  State<_SkinFaceThumb> createState() => _SkinFaceThumbState();
+}
+
+class _SkinFaceThumbState extends State<_SkinFaceThumb> {
+  ui.Image? _image;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SkinFaceThumb oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path ||
+        oldWidget.assetPath != widget.assetPath) {
+      _failed = false;
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    _image?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    try {
+      Uint8List? bytes;
+      final path = widget.path;
+      final assetPath = widget.assetPath;
+      if (path != null) {
+        final file = File(path);
+        if (!file.existsSync()) {
+          if (mounted) setState(() => _failed = true);
+          return;
+        }
+        bytes = file.readAsBytesSync();
+      } else if (assetPath != null) {
+        final data = await rootBundle.load(assetPath);
+        bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      }
+      if (bytes == null) return;
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      codec.dispose();
+      if (!mounted) {
+        frame.image.dispose();
+        return;
+      }
+      final old = _image;
+      setState(() => _image = frame.image);
+      old?.dispose();
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_failed) {
+      return Icon(Icons.person_outline_rounded,
+          size: widget.size * 0.62, color: const Color(0xFF8FA8BF));
+    }
+    if (_image == null) {
+      return SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: const Center(
+          child: SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 1.5),
+          ),
+        ),
+      );
+    }
+    return SizedBox(
+      width: widget.size,
+      height: widget.size,
+      child: CustomPaint(painter: _FacePainter(_image!)),
+    );
+  }
+}
+
+class _FacePainter extends CustomPainter {
+  const _FacePainter(this.image);
+  final ui.Image image;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final dst = Offset.zero & size;
+    final paint = Paint()
+      ..filterQuality = FilterQuality.none
+      ..isAntiAlias = false;
+    canvas.drawImageRect(
+      image,
+      const Rect.fromLTWH(8, 8, 8, 8),
+      dst,
+      paint,
+    );
+    if (image.width >= 64 && image.height >= 64) {
+      canvas.drawImageRect(
+        image,
+        const Rect.fromLTWH(40, 8, 8, 8),
+        dst,
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _FacePainter oldDelegate) =>
+      oldDelegate.image != image;
+}

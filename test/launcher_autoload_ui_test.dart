@@ -48,7 +48,7 @@ void main() {
 
     expect(calls, 1);
     expect(find.text('1.21.1'), findsWidgets);
-    expect(find.text('刷新列表'), findsOneWidget);
+    expect(find.text('刷新'), findsOneWidget);
   });
 
   testWidgets('原版下载默认落在软件安装目录，不跟随游戏中心目录', (tester) async {
@@ -84,8 +84,12 @@ void main() {
 
     // 默认 = 安装目录下的 .minecraft（版本落在其下 versions/），
     // 不跟随 launcher.json 里游戏中心指向的目录。
+    // 新 UI 的目录行显示 "<游戏根>/versions"（默认 = 软件安装目录下 .minecraft），
+    // 不跟随 launcher.json 里游戏中心指向的目录。
     expect(
-      find.text('游戏目录：${AppConfig.defaultMinecraftRoot()}'),
+      find.textContaining(
+        '${AppConfig.defaultMinecraftRoot()}${Platform.pathSeparator}versions',
+      ),
       findsOneWidget,
     );
   });

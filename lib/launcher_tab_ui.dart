@@ -652,11 +652,16 @@ extension _LauncherUi on LauncherTabState {
 
   /// 版本行右键菜单：选择 / 打开文件夹 / 收藏 / 移除 / 删除（红字）。
   /// 平时行上不显示这些按钮，保持版本栏简洁。
-  void _showVersionMenu(GameScanEntry e, Offset pos) {
+  void _showVersionMenu(
+    GameScanEntry e,
+    Offset pos, {
+    VoidCallback? onDone,
+    BuildContext? menuContext,
+  }) {
     final c = McColors.of(context);
     final selected = _isEntrySelected(e);
     showMenu<String>(
-      context: context,
+      context: menuContext ?? context,
       // 以右键位置弹出。
       position: RelativeRect.fromLTRB(pos.dx, pos.dy, pos.dx, pos.dy),
       items: [
@@ -741,6 +746,7 @@ extension _LauncherUi on LauncherTabState {
         case 'delete':
           _deleteGame(e);
       }
+      onDone?.call();
     });
   }
 
@@ -1048,7 +1054,7 @@ extension _LauncherUi on LauncherTabState {
   /// 下划线式页签：视觉更轻，7 个页签内容全部保留（index 与 _subBody 对应）。
   /// 版本管理已并入左侧版本栏，这里不再单独占一个页签。
   Widget _subTabs(McColors c) {
-    const labels = ['设置', '模组', '日志', '崩溃', '联机'];
+    const labels = ['设置', '模组', '日志', '崩溃'];
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
       decoration: BoxDecoration(
@@ -1230,77 +1236,51 @@ extension _LauncherUi on LauncherTabState {
       // 热门榜，一进游戏中心就全建一遍等于把网络请求都打满。
       children: lazyBuildPages([
         _settingsPanel(c),
-        ModsPanel(
-          c: c,
-          mods: _mods,
-          loading: _loadingMods,
-          modsDir: _modsDir,
-          onToggle: _toggleMod,
-          onTrash: _trashMod,
-          onBatchToggle: _batchSetModsEnabled,
-          onBatchTrash: _batchTrashMods,
-          onRefresh: _loadMods,
-          onOpenDir: () => LauncherTabState._openPath(_modsDir),
-          onOpenTrash: _openModTrash,
-          onInstallFiles: _installModFiles,
-          updateInfos: _modUpdateInfos,
-          checkingUpdates: _checkingModUpdates,
-          onCheckUpdates: _checkModUpdates,
-          onUpdateMod: _updateMod,
-          onBatchUpdate: _batchUpdateMods,
-        ),
-        Column(
-          children: [
-            _multiSessionBar(c),
-            Expanded(
-              child: LaunchLogPanel(
-                c: c,
-                phase: _phase,
-                lines: _logLines,
-                running: _running,
-                onStop: _stopGame,
-                onOpenLog: () => LauncherTabState._openPath(
-                  '${_store.minecraftDir}${Platform.pathSeparator}logs',
-                ),
-                onClear: () => setState(() => _logLines = []),
-              ),
-            ),
-          ],
-        ),
-        CrashPanel(
-          c: c,
-          diag: _diag,
-          onOpenReport: () =>
-              LauncherTabState._openPath(_lastCrashReport ?? ''),
-          onRerun: quickLaunch,
-          onCopyDiagnostic: _copyDiagnostic,
-          onOpenUrl: LauncherTabState._openUrl,
-          onSearchMod: widget.onSearchMod,
-          onAction: _handleCrashAction,
-          onImportLog: _importCrashLog,
-        ),
-        MultiplayerPanel(
-          c: c,
-          store: _mpStore,
-          instance: _instance,
-          modsDir: _modsDir,
-          gameVersion: _instance?.mcVersion ?? '',
-          offlineNickname: _store.username,
-          dataDir: widget.cfg.dataDir,
-          hasInstance: _instance != null,
-          onJoin: joinServer,
-          // EasyTier 联机走 LAN 发现路径：quickPlay 直连离线账号必被断连。
-          onJoinLan: (address, {forwardPort}) =>
-              joinServer(address, viaLan: true, forwardPort: forwardPort),
-          lanAddressMode: widget.cfg.lanAddressMode,
-          onLanAddressModeChanged: (mode) {
-            widget.cfg.lanAddressMode = mode;
-            widget.cfg.saveConfig();
-          },
-          onLog: widget.onLog,
-          onWarn: widget.onWarn,
-        ),
+        _modsPanel(c),
+        _logPanel(c),
+        _crashPanel(c),
       ], _builtSubs),
+    );
+  }
+
+  /// 顶栏“联机”独立页：只显示联机相关内容，但仍复用本 State 的实例、
+  /// 离线账号、服务器库与启动流程。原游戏中心内不再保留重复的“联机”子页。
+  Widget _buildStandaloneMultiplayer(BuildContext context) {
+    final c = McColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        McPageHead(
+          title: '联机',
+          desc: _instance == null
+              ? '选择实例后即可加入服务器或与好友联机。'
+              : '${_instance!.displayName} · ${_instance!.versionLabel} · ${_instance!.modsEnabled} 个 Mod',
+        ),
+        Expanded(
+          child: MultiplayerPanel(
+            key: const ValueKey('standalone_multiplayer'),
+            c: c,
+            store: _mpStore,
+            instance: _instance,
+            modsDir: _modsDir,
+            gameVersion: _instance?.mcVersion ?? '',
+            offlineNickname: _store.username,
+            dataDir: widget.cfg.dataDir,
+            hasInstance: _instance != null,
+            onJoin: joinServer,
+            // EasyTier 联机走 LAN 发现路径：quickPlay 直连离线账号必被断连。
+            onJoinLan: (address, {forwardPort}) =>
+                joinServer(address, viaLan: true, forwardPort: forwardPort),
+            lanAddressMode: widget.cfg.lanAddressMode,
+            onLanAddressModeChanged: (mode) {
+              widget.cfg.lanAddressMode = mode;
+              widget.cfg.saveConfig();
+            },
+            onLog: widget.onLog,
+            onWarn: widget.onWarn,
+          ),
+        ),
+      ],
     );
   }
 
@@ -1320,56 +1300,64 @@ extension _LauncherUi on LauncherTabState {
       },
       onOpenSkinManager: () => widget.onNavigate?.call(25),
       onProbeJava: _probeJava,
-      onJavaPicked: (_) => setState(() {}),
-      onRepairComponents: () {
-        final inst = _instance;
-        if (inst == null) return;
-        final found = _store.lastScanEntries
-            .where((e) => e.id == inst.id)
-            .toList();
-        if (found.isEmpty) {
-          widget.onWarn('未找到该版本的扫描记录，请在版本列表右键「补全文件」。');
-          return;
-        }
-        _repairVersion(found.first);
-      },
-      onDownloadJava: () async {
-        final ok = await _confirm(
-          '下载 Java $_requiredJava',
-          '将下载 Temurin JDK $_requiredJava（约 180–300 MB）。'
-              '默认存到数据目录下的 java/ 文件夹；那个目录被系统拒绝写入时会自动换到可写的位置。',
-        );
-        if (!ok) return;
-        final tracker = DownloadManager.instance.startStaged(
-          '下载 Java $_requiredJava',
-          stages: const ['查询', '下载', '解压', '完成'],
-        );
-        try {
-          setState(() => _prepMsg = '下载 Java $_requiredJava…');
-          final r = await downloadJava(
-            _requiredJava,
-            '${widget.cfg.dataDir}${Platform.pathSeparator}java',
-            fallbackRoots: _javaFallbackRoots(),
-            flavor: _store.javaFlavor,
-            onProgress: (p) {
-              tracker.report(p);
-              setState(() => _prepMsg = '${p.stage}：${p.message}');
-            },
-            cancel: () => tracker.cancelled,
-            gate: tracker.gate.gate,
-          );
-          tracker.finish();
-          _memoJavaRoot(r.root);
-          widget.onLog('Java 已安装：${r.javaExe}');
-          await _probeJava();
-        } catch (e) {
-          tracker.fail(e);
-          widget.onWarn('下载 Java 失败：$e');
-        } finally {
-          if (mounted) setState(() => _prepMsg = '');
-        }
-      },
+      onJavaPicked: _handleJavaPicked,
+      onRepairComponents: _repairInstanceComponents,
+      onDownloadJava: _downloadJavaFlow,
     );
+  }
+
+  void _handleJavaPicked(String _) {
+    if (mounted) setState(() {});
+  }
+
+  void _repairInstanceComponents() {
+    final inst = _instance;
+    if (inst == null) return;
+    final found = _store.lastScanEntries
+        .where((e) => e.id == inst.id)
+        .toList();
+    if (found.isEmpty) {
+      widget.onWarn('未找到该版本的扫描记录，请在版本列表右键「补全文件」。');
+      return;
+    }
+    _repairVersion(found.first);
+  }
+
+  Future<void> _downloadJavaFlow() async {
+    final ok = await _confirm(
+      '下载 Java $_requiredJava',
+      '将下载 Temurin JDK $_requiredJava（约 180–300 MB）。'
+          '默认存到数据目录下的 java/ 文件夹；那个目录被系统拒绝写入时会自动换到可写的位置。',
+    );
+    if (!ok) return;
+    final tracker = DownloadManager.instance.startStaged(
+      '下载 Java $_requiredJava',
+      stages: const ['查询', '下载', '解压', '完成'],
+    );
+    try {
+      setState(() => _prepMsg = '下载 Java $_requiredJava…');
+      final r = await downloadJava(
+        _requiredJava,
+        '${widget.cfg.dataDir}${Platform.pathSeparator}java',
+        fallbackRoots: _javaFallbackRoots(),
+        flavor: _store.javaFlavor,
+        onProgress: (p) {
+          tracker.report(p);
+          setState(() => _prepMsg = '${p.stage}：${p.message}');
+        },
+        cancel: () => tracker.cancelled,
+        gate: tracker.gate.gate,
+      );
+      tracker.finish();
+      _memoJavaRoot(r.root);
+      widget.onLog('Java 已安装：${r.javaExe}');
+      await _probeJava();
+    } catch (e) {
+      tracker.fail(e);
+      widget.onWarn('下载 Java 失败：$e');
+    } finally {
+      if (mounted) setState(() => _prepMsg = '');
+    }
   }
 }
 

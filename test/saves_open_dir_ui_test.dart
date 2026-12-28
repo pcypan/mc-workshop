@@ -9,9 +9,9 @@ import 'package:mc_localizer_flutter/core/backup/saves_manager.dart';
 import 'package:mc_localizer_flutter/saves_tab.dart';
 
 Widget _wrap(Widget child) => MaterialApp(
-      theme: ThemeData(brightness: Brightness.dark),
-      home: Scaffold(body: SizedBox.expand(child: child)),
-    );
+  theme: ThemeData(brightness: Brightness.dark),
+  home: Scaffold(body: SizedBox.expand(child: child)),
+);
 
 void main() {
   late Directory tmp;
@@ -41,15 +41,13 @@ void main() {
   testWidgets('页头下方展示备份文件使用方法的全部步骤', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(_wrap(SavesTab(
-      minecraftDir: mcDir,
-      onLog: (_) {},
-      onWarn: (_) {},
-    )));
+    await tester.pumpWidget(
+      _wrap(SavesTab(minecraftDir: mcDir, onLog: (_) {}, onWarn: (_) {})),
+    );
     await tester.pumpAndSettle();
 
-    expect(find.text('备份文件使用方法'), findsOneWidget);
-    for (final step in saveBackupHowTo) {
+    expect(find.text('迁移与还原规则'), findsOneWidget);
+    for (final step in saveBackupRules) {
       expect(find.text(step), findsOneWidget);
     }
     expect(tester.takeException(), isNull);
@@ -58,12 +56,16 @@ void main() {
   testWidgets('每条存档都有打开目录按钮，且排在备份、移除之前', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(_wrap(SavesTab(
-      minecraftDir: mcDir,
-      onLog: (_) {},
-      onWarn: (_) {},
-      openDirectory: opened.add,
-    )));
+    await tester.pumpWidget(
+      _wrap(
+        SavesTab(
+          minecraftDir: mcDir,
+          onLog: (_) {},
+          onWarn: (_) {},
+          openDirectory: opened.add,
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('打开目录'), findsNWidgets(2));
@@ -82,12 +84,16 @@ void main() {
   testWidgets('点击打开目录传入该存档的世界目录', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(_wrap(SavesTab(
-      minecraftDir: mcDir,
-      onLog: (_) {},
-      onWarn: (_) {},
-      openDirectory: opened.add,
-    )));
+    await tester.pumpWidget(
+      _wrap(
+        SavesTab(
+          minecraftDir: mcDir,
+          onLog: (_) {},
+          onWarn: (_) {},
+          openDirectory: opened.add,
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
 
     final expectedFirst = listSaves(mcDir).first.path;

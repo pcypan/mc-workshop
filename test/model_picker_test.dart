@@ -21,7 +21,13 @@ void main() {
   Widget wrap(AppConfig c) => MaterialApp(
     theme: ThemeData(brightness: Brightness.dark),
     home: Scaffold(
-      body: SizedBox.expand(child: SettingsTab(cfg: c, onLog: (_) {})),
+      body: SizedBox.expand(
+        child: SettingsTab(
+          cfg: c,
+          onLog: (_) {},
+          initialSection: SettingsSection.translation,
+        ),
+      ),
     ),
   );
 
@@ -142,6 +148,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
 
     // 再切回某个清单项，手填框应收起。
+    await tester.ensureVisible(picker);
+    await tester.pumpAndSettle();
     await tester.tap(picker);
     await tester.pumpAndSettle();
     await tester.tap(find.text('deepseek-v4-pro').last);

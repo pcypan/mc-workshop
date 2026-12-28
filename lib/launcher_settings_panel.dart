@@ -393,6 +393,10 @@ class LaunchSettingsPanel extends StatelessWidget {
   /// 账号卡片「皮肤管理 ›」跳转全局皮肤管理页（tab 25）。
   final VoidCallback? onOpenSkinManager;
 
+  /// 只渲染工作台实例设置里的某一个分类（0 Java 与内存、1 性能与窗口、
+  /// 2 版本隔离与启动命令、3 实例覆盖、4 版本组件）。null = 旧版完整列表。
+  final int? onlySection;
+
   const LaunchSettingsPanel({
     super.key,
     required this.c,
@@ -408,6 +412,7 @@ class LaunchSettingsPanel extends StatelessWidget {
     this.onRepairComponents,
     this.onIsolationChanged,
     this.onOpenSkinManager,
+    this.onlySection,
   });
 
   /// 按当前实例的模组数给一条内存建议，可一键套用。
@@ -562,17 +567,23 @@ class LaunchSettingsPanel extends StatelessWidget {
     final auto = javas.isEmpty ? null : pickJava(javas, requiredJava);
     final effective = store.javaPath.isNotEmpty ? picked : auto;
     final ok = effective != null && effective.major >= requiredJava;
+    final section = onlySection;
+    if (section == 4) return _componentsSection(context);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
       children: [
-        AccountSection(
-          c: c,
-          store: store,
-          onChanged: onChanged,
-          onOpenSkinManager: onOpenSkinManager,
-        ),
-        const SizedBox(height: 10),
+        if (section == null) ...[
+          AccountSection(
+            c: c,
+            store: store,
+            onChanged: onChanged,
+            onOpenSkinManager: onOpenSkinManager,
+          ),
+          const SizedBox(height: 10),
+        ],
+        if (section == null || section == 0 || section == 1) ...[
+          if (section == null || section == 0) ...[
         McCardBox(
           padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
           child: Column(
@@ -807,14 +818,15 @@ class LaunchSettingsPanel extends StatelessWidget {
             ],
           ),
         ),
-        const SizedBox(height: 10),
-        McCardBox(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const McSectionLabel('性能与窗口'),
-              const SizedBox(height: 4),
+          ],
+          const SizedBox(height: 10),
+          McCardBox(
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const McSectionLabel('性能与窗口'),
+                const SizedBox(height: 4),
               kvLine(
                 c,
                 '最大内存',
@@ -980,6 +992,18 @@ class LaunchSettingsPanel extends StatelessWidget {
                   },
                 ),
               ),
+            ],
+          ),
+        ),
+          ],
+        if (section == null || section == 2) ...[
+        McCardBox(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const McSectionLabel('版本隔离与启动命令'),
+              const SizedBox(height: 4),
               kvLine(
                 c,
                 '版本隔离',
@@ -1081,10 +1105,67 @@ class LaunchSettingsPanel extends StatelessWidget {
             ],
           ),
         ),
-        if (instance != null) ...[
+        ],
+        if (instance != null && (section == null || section == 3)) ...[
           const SizedBox(height: 10),
           _instanceOverrideCard(context, instance!),
         ],
+      ],
+    );
+  }
+
+  /// 版本组件分类：单独管理 library 组件或重新补全文件。
+  Widget _componentsSection(BuildContext context) {
+    final inst = instance;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 18),
+      children: [
+        McCardBox(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const McSectionLabel('版本组件'),
+              const SizedBox(height: 6),
+              Text(
+                inst == null
+                    ? '先在右上角选择当前实例，再管理它的 library 组件。'
+                    : '管理 ${inst.id} 的 library 组件；缺失的组件可以重新补全文件。',
+                style: TextStyle(fontSize: 11.5, color: c.muted, height: 1.6),
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (inst != null)
+                    smallBtn(
+                      context,
+                      label: '管理 library 组件',
+                      icon: Icons.account_tree_outlined,
+                      primary: true,
+                      onTap: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => ComponentManagerDialog(
+                          c: c,
+                          jsonPath: inst.jsonPath,
+                          onChanged: onChanged,
+                          onRepair: onRepairComponents,
+                        ),
+                      ),
+                    ),
+                  if (onRepairComponents != null)
+                    smallBtn(
+                      context,
+                      label: '补全缺失文件',
+                      icon: Icons.build_circle_outlined,
+                      onTap: onRepairComponents,
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

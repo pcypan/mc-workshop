@@ -97,6 +97,14 @@ Future<ModScanResult> _scanHealthInIsolate(
       );
     });
 
+/// 公开给实例工作台「诊断 → Mod 体检」复用的 isolate 扫描入口。
+Future<ModScanResult> scanModHealthInIsolate(
+  String modsDir,
+  String mcVersion,
+  String loader,
+) =>
+    _scanHealthInIsolate(modsDir, mcVersion, loader);
+
 class ModHealthTabState extends State<ModHealthTab> {
   ModHealthReport? _report;
   ModDependencyGraph? _graph;

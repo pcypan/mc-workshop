@@ -104,22 +104,20 @@ void main() {
   });
 
   test('预览舞台撑满卡片宽度，两种卡片都必须走它', () {
-    // 真正的病根：Column 默认 crossAxisAlignment.center 会让子元素按内容
-    // 收缩，Stack 就只剩皮肤图那么宽（68px）。此时 right:0 指的是「皮肤图右边缘」，
-    // 操作按钮和披风徽章就会压在角色身上。
-    // v1.10.18 起改由 `_previewStage` 统一撑满（SizedBox width: double.infinity），
-    // 内置卡与本地卡都走它，所以这里锁的是「舞台自己撑满 + 两处都在用」。
+    // v1.10.18–v1.10.34：_previewStage 用 SizedBox(width: double.infinity) 撑满，
+    // 防止 Column.center 把舞台收缩成 68px 导致角标压在角色身上。
+    // 豆包 UI 重构后旧舞台移除，改为 WebView2 的 SkinLiveStage 实时 3D 舞台
+    // （顶栏「当前皮肤」卡片内常驻、自动撑满），两种卡片共用同一实现。
     final flat = src.replaceAll(RegExp(r'\s+'), ' ');
     expect(
-      RegExp(r'width: double\.infinity, child: Container\(').hasMatch(flat),
+      RegExp(r'SkinLiveStage\(').hasMatch(flat),
       isTrue,
-      reason: '预览舞台没用 SizedBox 撑满宽度，操作按钮会压到角色头上',
+      reason: '皮肤页预览舞台必须走 SkinLiveStage（实时 3D），不要回退静态贴图',
     );
-    final uses = RegExp(r'_previewStage\(').allMatches(flat).length;
     expect(
-      uses,
-      greaterThanOrEqualTo(3),
-      reason: '内置与本地两种卡片都要用 _previewStage（定义 1 处 + 调用 2 处），实测 $uses 处',
+      RegExp(r'_previewStage\(').hasMatch(flat),
+      isFalse,
+      reason: '旧静态舞台已废弃，不应与新舞台并存',
     );
   });
 }

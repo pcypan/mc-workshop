@@ -41,6 +41,33 @@ class _FailedItem {
   _FailedItem(this.file, this.target, this.failure);
 }
 
+/// 内存里的热门榜缓存：切分类 / 切入口 / 页面重建时先复用上次结果，
+/// 避免每次点击都重新走一遍网络。筛选条件变化会生成新的缓存 key。
+class _BrowseCacheEntry {
+  _BrowseCacheEntry({
+    required this.items,
+    required this.page,
+    required this.hasMore,
+    required this.status,
+    required this.savedAt,
+  });
+
+  List<CenterItem> items;
+  final int page;
+  final bool hasMore;
+  final String status;
+  final DateTime savedAt;
+
+  bool isFresh(Duration ttl) => DateTime.now().difference(savedAt) < ttl;
+}
+
+/// 跨面板实例共享：顶部五个下载入口各挂一个面板，热门结果只拉一次。
+/// key 由分类/筛选/数据源组合而成；测试注入的 fetcher 用对象身份隔离。
+final Map<String, _BrowseCacheEntry> _browseCache =
+    <String, _BrowseCacheEntry>{};
+const int _browseCacheMaxEntries = 24;
+const Duration _browseCacheTtl = Duration(minutes: 20);
+
 /// 仅供测试预置面板状态，用于在无网络环境渲染「有数据」的所有分支。
 /// 生产代码不应传入（默认 null，走正常搜索流程）。
 @visibleForTesting
@@ -288,6 +315,15 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   /// 搜索代次：异步补中文名回来时，丢弃已被新搜索替代的旧结果。
   int _searchSeq = 0;
 
+  /// 左侧结果列表的独立滚动控制器（只滚列表，不带动右侧详情与页头）。
+  final ScrollController _resultsScroll = ScrollController();
+
+  /// 右侧详情的独立滚动控制器。
+  final ScrollController _detailScroll = ScrollController();
+
+  /// 当前显示的列表对应的热门缓存 key，用于中文名回填后回写缓存。
+  String? _currentBrowseCacheKey;
+
   /// 资源项中文名的静态对照表（userdata/resource_names.json，运行期只读）。
   /// 测试传入 seed 时通常无 dataDir，此时为 null，行为与原来一致。
   ZhNameStore? _zhStore;
@@ -465,7 +501,21 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   void dispose() {
     _searchDebounce?.cancel();
     _query.dispose();
+    _resultsScroll.dispose();
+    _detailScroll.dispose();
     super.dispose();
+  }
+
+  /// 切换分类/新结果出来后把结果区滚回顶部，避免沿用上一批结果的滚动位置。
+  void _resetResultsScroll() {
+    if (!_resultsScroll.hasClients) return;
+    _resultsScroll.jumpTo(0);
+  }
+
+  /// 切换选中的资源时右侧详情回到顶部，避免沿用上一条的滚动位置。
+  void _resetDetailScroll() {
+    if (!_detailScroll.hasClients) return;
+    _detailScroll.jumpTo(0);
   }
 
   /// 实际参与搜索的版本：用户手动选的优先，否则跟随当前实例。
@@ -567,10 +617,11 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       ..centerLoader = _loader ?? ''
       ..centerSort = _sort.name
       // 输入框里仍是默认目录时存空串，保持「留空 = 跟随安装目录」。
-      ..modpackDownloadDir = AppConfig.samePath(
-        _modpackDownloadDir.trim(),
-        AppConfig.modpackDownloadDefault(),
-      )
+      ..modpackDownloadDir =
+          AppConfig.samePath(
+            _modpackDownloadDir.trim(),
+            AppConfig.modpackDownloadDefault(),
+          )
           ? ''
           : _modpackDownloadDir;
     prefs.saveConfig();
@@ -622,6 +673,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       widget.onWarn('先输入要搜索的关键词');
       return;
     }
+    _currentBrowseCacheKey = null;
     setState(() {
       _busy = true;
       _browsing = false;
@@ -722,15 +774,37 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     }
   }
 
+  /// 热门榜缓存 key：同一分类/筛选条件下共享上次结果。
+  String _browseCacheKey() {
+    final f = widget.browseFetcher;
+    return [
+      f == null ? 'default' : 'fetcher:${identityHashCode(f)}',
+      _kind.name,
+      _platform.name,
+      _browseSort.name,
+      _category,
+      _effectiveVersion,
+      _effectiveLoader,
+    ].join('\u0001');
+  }
+
+  void _trimBrowseCache() {
+    while (_browseCache.length > _browseCacheMaxEntries) {
+      _browseCache.remove(_browseCache.keys.first);
+    }
+  }
+
   /// 拉取「热门」列表（空关键词浏览）。[append] 为 true 时追加下一页。
   ///
   /// PCL 的资源下载页打开即列出热门资源，不必先输关键词再搜；本方法就是
   /// 这一行为：空 query + 按下载量排序 + 分页。筛选条件（类别 / 版本 /
-  /// 加载器 / 排序）照常生效，切分类时自动重拉。
-  Future<void> _browse({bool append = false}) async {
+  /// 加载器 / 排序）照常生效，切分类时优先复用内存缓存，缓存过期或手动
+  /// 刷新才重新请求。
+  Future<void> _browse({bool append = false, bool force = false}) async {
     // MC百科只有关键词检索，没有热门榜。
     if (_platform == CenterPlatform.mcmod) {
       if (append || _busy) return;
+      _currentBrowseCacheKey = null;
       setState(() {
         _browsing = false;
         _results = const [];
@@ -740,18 +814,46 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       });
       return;
     }
+    final cacheKey = _browseCacheKey();
+    if (!append && !force) {
+      final cached = _browseCache[cacheKey];
+      if (cached != null && cached.isFresh(_browseCacheTtl)) {
+        ++_searchSeq;
+        _queryChangedWhileBusy = false;
+        _currentBrowseCacheKey = cacheKey;
+        setState(() {
+          _busy = false;
+          _loadingMore = false;
+          _browsing = true;
+          _browseTried = true;
+          _browsePage = cached.page;
+          _hasMore = cached.hasMore;
+          _results = List<CenterItem>.of(cached.items);
+          _selected = null;
+          _files = const [];
+          _picked = null;
+          _expandedKey = null;
+          _hoveredKey = null;
+          _status = cached.status;
+        });
+        _resetResultsScroll();
+        return;
+      }
+    }
     final seq = ++_searchSeq;
     final nextPage = append ? _browsePage + 1 : 1;
     if (append) {
       setState(() => _loadingMore = true);
     } else {
+      _queryChangedWhileBusy = false;
+      _currentBrowseCacheKey = cacheKey;
       setState(() {
         _busy = true;
+        _loadingMore = false;
         _browsing = true;
         _browseTried = true;
         _browsePage = 0;
         _hasMore = false;
-        _queryChangedWhileBusy = false;
         _status = '正在加载热门$_kindLabel…';
         _results = const [];
         _selected = null;
@@ -764,15 +866,29 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     try {
       final r = await _fetchBrowse(nextPage);
       if (!mounted || seq != _searchSeq) return;
+      final nextResults = append ? [..._results, ...r] : r;
+      final nextHasMore = r.length >= _browseLimit;
+      final nextStatus = r.isEmpty
+          ? (append ? '没有更多了' : '暂时没取到热门$_kindLabel，可直接搜索关键词，或点下方「重试」')
+          : '';
+      _currentBrowseCacheKey = cacheKey;
       setState(() {
         _browsePage = nextPage;
-        _hasMore = r.length >= _browseLimit;
-        _results = append ? [..._results, ...r] : r;
-        _status = r.isEmpty
-            ? (append ? '没有更多了' : '暂时没取到热门$_kindLabel，可直接搜索关键词，或点下方「重试」')
-            : '';
+        _hasMore = nextHasMore;
+        _results = nextResults;
+        _status = nextStatus;
       });
-      if (r.isNotEmpty) _enrichZhNames(_results, seq);
+      if (!append) _resetResultsScroll();
+      // 成功结果（包括追加页）写回内存缓存，切换分类再回来时直接展示。
+      _browseCache[cacheKey] = _BrowseCacheEntry(
+        items: List<CenterItem>.of(nextResults),
+        page: nextPage,
+        hasMore: nextHasMore,
+        status: nextStatus,
+        savedAt: DateTime.now(),
+      );
+      _trimBrowseCache();
+      if (r.isNotEmpty) _enrichZhNames(_results, seq, cacheKey: cacheKey);
     } catch (e) {
       if (!mounted || seq != _searchSeq) return;
       final msg = e is DataSourceParseException
@@ -823,19 +939,29 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   }
 
   /// 用 MC百科中文检索给英文资源名补中文对照；失败/过期搜索静默跳过。
-  Future<void> _enrichZhNames(List<CenterItem> items, int seq) async {
+  Future<void> _enrichZhNames(
+    List<CenterItem> items,
+    int seq, {
+    String? cacheKey,
+  }) async {
     if (items.isEmpty || _platform == CenterPlatform.mcmod) return;
     final names = await lookupMcmodZhNames(
       items,
       store: _zhStore,
       cacheStore: _onlineStore,
     );
-    if (!mounted || seq != _searchSeq || names.isEmpty) return;
+    if (names.isEmpty) return;
+    final resolved = items.map((it) {
+      final zh = names['${it.platform}:${it.id}'];
+      return zh == null ? it : it.copyWith(zhName: zh);
+    }).toList();
+    // 先把中文名回写缓存，即使页面已切走，切回来也能直接看到中文名。
+    final key = cacheKey ?? (_browsing ? _currentBrowseCacheKey : null);
+    final entry = key == null ? null : _browseCache[key];
+    if (entry != null) entry.items = List<CenterItem>.of(resolved);
+    if (!mounted || seq != _searchSeq) return;
     setState(() {
-      _results = items.map((it) {
-        final zh = names['${it.platform}:${it.id}'];
-        return zh == null ? it : it.copyWith(zhName: zh);
-      }).toList();
+      _results = resolved;
     });
   }
 
@@ -851,6 +977,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       _files = const [];
       _picked = null;
     });
+    _resetDetailScroll();
     if (item.platform == 'mcmod') {
       // MC百科是资料站，拉不到可直下的版本列表。这里只展开说明面板，
       // 由面板里的「打开 MC百科下载」按钮跳转，避免点下载就意外打开网页。
@@ -1013,9 +1140,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         },
         cancel: () => _cancelRequested,
         manager: DownloadManager.instance,
-      onSessionReady: (s) {
-        if (mounted) setState(() => _activeSession = s);
-      },
+        onSessionReady: (s) {
+          if (mounted) setState(() => _activeSession = s);
+        },
       );
       if (!mounted) return;
       widget.onLog('已下载：${File(out).lengthSync()} 字节 → $out');
@@ -1132,9 +1259,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           },
           cancel: () => _cancelRequested,
           manager: DownloadManager.instance,
-        onSessionReady: (s) {
-          if (mounted) setState(() => _activeSession = s);
-        },
+          onSessionReady: (s) {
+            if (mounted) setState(() => _activeSession = s);
+          },
         );
         if (!mounted) return;
         widget.onLog('批量安装：${File(out).lengthSync()} 字节 → $out');
@@ -1203,9 +1330,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         },
         cancel: () => _cancelRequested,
         manager: DownloadManager.instance,
-      onSessionReady: (s) {
-        if (mounted) setState(() => _activeSession = s);
-      },
+        onSessionReady: (s) {
+          if (mounted) setState(() => _activeSession = s);
+        },
       );
       if (!mounted) return;
       widget.onLog('整合包已下载：${File(out).lengthSync()} 字节 → $out');
@@ -1311,9 +1438,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
             item.target,
             cancel: () => _cancelRequested,
             manager: DownloadManager.instance,
-          onSessionReady: (s) {
-            if (mounted) setState(() => _activeSession = s);
-          },
+            onSessionReady: (s) {
+              if (mounted) setState(() => _activeSession = s);
+            },
           );
           ok++;
           if (mounted) {
@@ -1441,459 +1568,519 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   @override
   Widget build(BuildContext context) {
     final c = widget.c;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
+    final statusLabel = _progress != null
+        ? '正在下载 1 项'
+        : _busy
+        ? '正在获取内容…'
+        : '下载中心';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(22, 16, 22, 24),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          McPanel(
-            title: _pageTitle,
-            note: widget.gameVersion.isEmpty
-                ? 'Modrinth + CurseForge + MC百科 · 可自行筛选版本与加载器'
-                : 'Modrinth + CurseForge + MC百科 · 当前实例 ${widget.gameVersion} ${widget.loader}',
-            icon: Icons.download_outlined,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 860),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Wrap(
-                    spacing: 6,
-                    children: [
-                      for (final (label, icon, kind) in _kinds)
-                        McChip(
-                          label: label,
-                          icon: icon,
-                          selected: _kind == kind,
-                          onTap: _busy
-                              ? null
-                              : () {
-                                  setState(() {
-                                    _kind = kind;
-                                    _category = ''; // 类别 key 随 kind 变化，切换时重置
-                                    _results = const [];
-                                    _selected = null;
-                                    _files = const [];
-                                    _picked = null;
-                                    _expandedKey = null;
-                                  });
-                                  _persistViewPrefs();
-                                },
+          // 页头：标题 / 副标题 + 右侧状态胶囊（效果图 15–17）
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _pageTitle,
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        color: c.text,
+                        height: 1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      widget.gameVersion.isEmpty
+                          ? '查找模组、整合包与游戏内容。挑好版本后即可安装，或直接交给汉化工作区。'
+                          : '查找模组、整合包与游戏内容。当前实例 ${widget.gameVersion} ${widget.loader}，挑好版本后即可安装。',
+                      style: TextStyle(fontSize: 12.5, color: c.muted),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: c.card,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: c.line2),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: _busy || _progress != null ? c.grass : c.muted,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Text(
+                      statusLabel,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.text2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // 分类分段页签
+          Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: c.card2,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.line2),
+            ),
+            child: Wrap(
+              spacing: 2,
+              runSpacing: 2,
+              children: [
+                for (final (label, icon, kind) in _kinds)
+                  _kindTab(
+                    c,
+                    label,
+                    icon,
+                    _kind == kind,
+                    _busy
+                        ? null
+                        : () {
+                            if (_kind == kind) return;
+                            _searchDebounce?.cancel();
+                            setState(() {
+                              _kind = kind;
+                              _category = ''; // 类别 key 随 kind 变化，切换时重置
+                              _results = const [];
+                              _selected = null;
+                              _files = const [];
+                              _picked = null;
+                              _expandedKey = null;
+                              _hoveredKey = null;
+                              _browsing = false;
+                              _browseTried = false;
+                              _browsePage = 0;
+                              _hasMore = false;
+                              _currentBrowseCacheKey = null;
+                              _status = '';
+                            });
+                            _persistViewPrefs();
+                            _resetResultsScroll();
+                            if (_query.text.trim().isNotEmpty) {
+                              _search();
+                            } else {
+                              _browse();
+                            }
+                          },
+                  ),
+                // 「更多」：爬取的公开整合包链接 + 网盘分享，点击跳浏览器。
+                _kindTab(
+                  c,
+                  '更多',
+                  Icons.more_horiz,
+                  false,
+                  () => showModpackMoreDialog(context),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          // 搜索框 + 来源筛选
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _query,
+                  // 搜索进行中也要能继续输入：禁用输入框会丢焦点、吞掉用户
+                  // 边搜边打的内容。忙时的新输入由 _queryChangedWhileBusy
+                  // 记录并在搜索结束后自动补搜。
+                  onChanged: _onQueryChanged,
+                  onSubmitted: (_) => _searchNow(),
+                  decoration: InputDecoration(
+                    hintText: switch (_kind) {
+                      CenterKind.mod => '搜 Mod 名称 / 中文名，如 jei、物品管理器（留空看热门）',
+                      CenterKind.modpack => '搜整合包名称 / 中文名，如 FTB（留空看热门）',
+                      CenterKind.resourcepack => '搜资源包名称 / 中文名（留空看热门）',
+                      CenterKind.shader => '搜光影名称 / 中文名（留空看热门）',
+                      CenterKind.datapack => '搜数据包名称 / 中文名（留空看热门）',
+                    },
+                    filled: true,
+                    fillColor: c.card,
+                    prefixIcon: Icon(Icons.search, size: 18, color: c.muted),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 12,
+                    ),
+                    // 按钮始终占位，忙碌时只把图标切成转圈，避免输入框宽度跳变。
+                    suffixIcon: IconButton(
+                      icon: McBusyIcon(
+                        busy: _busy,
+                        icon: Icons.search,
+                        size: 18,
+                        color: c.text2,
+                      ),
+                      tooltip: '搜索（输入后停 0.45 秒自动搜）',
+                      onPressed: _busy ? null : _searchNow,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: c.line2),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: c.line2),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                width: 180,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: c.card,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: c.line2),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButtonFormField<CenterPlatform>(
+                    initialValue: _platform,
+                    isDense: true,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      border: InputBorder.none,
+                      filled: false,
+                      prefixIcon: Icon(
+                        Icons.filter_alt_outlined,
+                        size: 15,
+                        color: c.text2,
+                      ),
+                      prefixIconConstraints: const BoxConstraints(
+                        minWidth: 24,
+                        minHeight: 24,
+                      ),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 11),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: CenterPlatform.both,
+                        child: Text('双平台', style: TextStyle(fontSize: 12)),
+                      ),
+                      DropdownMenuItem(
+                        value: CenterPlatform.modrinth,
+                        child: Text('Modrinth', style: TextStyle(fontSize: 12)),
+                      ),
+                      DropdownMenuItem(
+                        value: CenterPlatform.curseforge,
+                        child: Text(
+                          'CurseForge',
+                          style: TextStyle(fontSize: 12),
                         ),
-                      // 「更多」：爬取的公开整合包链接 + 网盘分享，点击跳浏览器。
-                      McChip(
-                        label: '更多',
-                        icon: Icons.more_horiz,
-                        selected: false,
-                        onTap: () => showModpackMoreDialog(context),
+                      ),
+                      DropdownMenuItem(
+                        value: CenterPlatform.mcmod,
+                        child: Text('MC百科(中文)', style: TextStyle(fontSize: 12)),
                       ),
                     ],
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 360),
-                        child: TextField(
-                          controller: _query,
-                          // 搜索进行中也要能继续输入：禁用输入框会丢焦点、吞掉用户
-                          // 边搜边打的内容。忙时的新输入由 _queryChangedWhileBusy
-                          // 记录并在搜索结束后自动补搜。
-                          onChanged: _onQueryChanged,
-                          onSubmitted: (_) => _searchNow(),
-                          decoration: InputDecoration(
-                            hintText: switch (_kind) {
-                              CenterKind.mod =>
-                                '搜 Mod 名称 / 中文名，如 jei、物品管理器（留空看热门）',
-                              CenterKind.modpack => '搜整合包名称 / 中文名，如 FTB（留空看热门）',
-                              CenterKind.resourcepack => '搜资源包名称 / 中文名（留空看热门）',
-                              CenterKind.shader => '搜光影名称 / 中文名（留空看热门）',
-                              CenterKind.datapack => '搜数据包名称 / 中文名（留空看热门）',
-                            },
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 10,
-                            ),
-                            // 按钮始终占位，忙碌时只把图标切成转圈，避免输入框宽度跳变。
-                            suffixIcon: IconButton(
-                              icon: McBusyIcon(
-                                busy: _busy,
-                                icon: Icons.search,
-                                size: 18,
-                                color: c.text2,
-                              ),
-                              tooltip: '搜索（输入后停 0.45 秒自动搜）',
-                              onPressed: _busy ? null : _searchNow,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(color: c.line),
-                            ),
+                    onChanged: _busy
+                        ? null
+                        : (v) => _onFilterChanged(
+                            () => _platform = v ?? CenterPlatform.both,
                           ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Text(
+              '目标：${_effectiveVersion.isEmpty ? '不限版本' : _effectiveVersion} $_effectiveLoader',
+              style: TextStyle(fontSize: 10.5, color: c.muted),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(height: 6),
+          if (_platform == CenterPlatform.mcmod)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.info_outline, size: 14, color: c.text2),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'MC百科仅支持关键词检索，类别/版本/加载器/排序不适用；下载需通过网页验证码。',
+                      style: TextStyle(fontSize: 11, color: c.text2),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          // 检索分类筛选：资源类别 / 游戏版本 / 加载器 / 排序。
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              SizedBox(
+                width: 128,
+                child: DropdownButtonFormField<String>(
+                  initialValue: _category,
+                  isDense: true,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: '类别',
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 6,
+                    ),
+                  ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('全部类别', style: TextStyle(fontSize: 12)),
+                    ),
+                    for (final cat in centerCategories(_kind))
+                      DropdownMenuItem(
+                        value: cat.key,
+                        child: Text(
+                          cat.label,
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ),
-                    ],
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (v) => _onFilterChanged(() => _category = v ?? ''),
+                ),
+              ),
+              SizedBox(
+                width: 120,
+                child: DropdownButtonFormField<String>(
+                  initialValue: _version,
+                  isDense: true,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: '版本',
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 6,
+                    ),
                   ),
-                  const SizedBox(height: 8),
+                  items: [
+                    DropdownMenuItem(
+                      value: null,
+                      child: Text(
+                        '跟随实例 ${widget.gameVersion}',
+                        style: const TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    for (final v in kCenterVersions)
+                      DropdownMenuItem(
+                        value: v,
+                        child: Text(v, style: const TextStyle(fontSize: 12)),
+                      ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (v) => _onFilterChanged(() => _version = v),
+                ),
+              ),
+              SizedBox(
+                width: 116,
+                child: DropdownButtonFormField<String>(
+                  initialValue: _loader,
+                  isDense: true,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: '加载器',
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 6,
+                    ),
+                  ),
+                  items: [
+                    DropdownMenuItem(
+                      value: null,
+                      child: Text(
+                        widget.loader.isEmpty ? '跟随实例' : '跟随 ${widget.loader}',
+                        style: const TextStyle(fontSize: 12),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const DropdownMenuItem(
+                      value: '',
+                      child: Text('不限', style: TextStyle(fontSize: 12)),
+                    ),
+                    for (final l in kCenterLoaders)
+                      DropdownMenuItem(
+                        value: l,
+                        child: Text(
+                          l[0].toUpperCase() + l.substring(1),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (v) => _onFilterChanged(() => _loader = v),
+                ),
+              ),
+              SizedBox(
+                width: 116,
+                child: DropdownButtonFormField<CenterSort>(
+                  initialValue: _sort,
+                  isDense: true,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: '排序',
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 6,
+                    ),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: CenterSort.relevance,
+                      child: Text('相关度', style: TextStyle(fontSize: 12)),
+                    ),
+                    DropdownMenuItem(
+                      value: CenterSort.downloads,
+                      child: Text('下载量', style: TextStyle(fontSize: 12)),
+                    ),
+                    DropdownMenuItem(
+                      value: CenterSort.updated,
+                      child: Text('最近更新', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
+                  onChanged: _busy
+                      ? null
+                      : (v) => _onFilterChanged(
+                          () => _sort = v ?? CenterSort.relevance,
+                        ),
+                ),
+              ),
+              if (_category.isNotEmpty ||
+                  _version != null ||
+                  _loader != null ||
+                  _sort != CenterSort.relevance)
+                TextButton.icon(
+                  onPressed: _busy
+                      ? null
+                      : () => _onFilterChanged(_resetFilterValues),
+                  icon: const Icon(Icons.restart_alt, size: 14),
+                  label: const Text('重置筛选', style: TextStyle(fontSize: 11)),
+                ),
+            ],
+          ),
+          if (_status.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            // 状态反馈带语义底色，贴近 PCL2 的提示块视觉（而非裸文字）。
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              decoration: BoxDecoration(
+                color: _statusColor(c).withValues(alpha: 0.09),
+                border: Border.all(
+                  color: _statusColor(c).withValues(alpha: 0.35),
+                ),
+                borderRadius: BorderRadius.circular(McShapeTheme.of(context)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Icon(_statusIcon, size: 15, color: _statusColor(c)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      _status,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: _statusColor(c),
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (_progress != null) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(Icons.downloading_outlined, size: 14, color: c.grass),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: LinearProgressIndicator(
+                    value: _progress!.ratio,
+                    color: c.grass,
+                    backgroundColor: c.line,
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (_failures.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+              decoration: BoxDecoration(
+                color: c.card2,
+                borderRadius: BorderRadius.circular(McShapeTheme.of(context)),
+                border: Border.all(color: c.red.withValues(alpha: 0.4)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Row(
                     children: [
-                      SizedBox(
-                        width: 168,
-                        child: DropdownButtonFormField<CenterPlatform>(
-                          initialValue: _platform,
-                          isDense: true,
-                          isExpanded: true,
-                          decoration: InputDecoration(
-                            labelText: '来源',
-                            prefixIcon: Icon(
-                              Icons.filter_alt_outlined,
-                              size: 14,
-                              color: c.text2,
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 6,
-                            ),
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: CenterPlatform.both,
-                              child: Text(
-                                '双平台',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: CenterPlatform.modrinth,
-                              child: Text(
-                                'Modrinth',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: CenterPlatform.curseforge,
-                              child: Text(
-                                'CurseForge',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: CenterPlatform.mcmod,
-                              child: Text(
-                                'MC百科(中文)',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                          ],
-                          onChanged: _busy
-                              ? null
-                              : (v) => _onFilterChanged(
-                                  () => _platform = v ?? CenterPlatform.both,
-                                ),
-                        ),
+                      Icon(Icons.error_outline, size: 15, color: c.red),
+                      const SizedBox(width: 6),
+                      Text(
+                        _retrying
+                            ? '失败项 ${_failures.length} · 重试中…'
+                            : '失败项 ${_failures.length}',
+                        style: TextStyle(fontSize: 12, color: c.red),
                       ),
                       const Spacer(),
-                      Flexible(
-                        child: Text(
-                          '目标：${_effectiveVersion.isEmpty ? '不限版本' : _effectiveVersion} $_effectiveLoader',
-                          style: TextStyle(fontSize: 10.5, color: c.muted),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
+                      TextButton.icon(
+                        onPressed: _busy ? null : _retryFailures,
+                        icon: const Icon(Icons.replay_outlined, size: 15),
+                        label: const Text('仅重试失败项'),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  if (_platform == CenterPlatform.mcmod)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: Row(
-                        children: [
-                          Icon(Icons.info_outline, size: 14, color: c.text2),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              'MC百科仅支持关键词检索，类别/版本/加载器/排序不适用；下载需通过网页验证码。',
-                              style: TextStyle(fontSize: 11, color: c.text2),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  // 检索分类筛选：资源类别 / 游戏版本 / 加载器 / 排序。
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: 128,
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _category,
-                          isDense: true,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: '类别',
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 6,
-                            ),
-                          ),
-                          items: [
-                            const DropdownMenuItem(
-                              value: '',
-                              child: Text(
-                                '全部类别',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            for (final cat in centerCategories(_kind))
-                              DropdownMenuItem(
-                                value: cat.key,
-                                child: Text(
-                                  cat.label,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ),
-                          ],
-                          onChanged: _busy
-                              ? null
-                              : (v) =>
-                                    _onFilterChanged(() => _category = v ?? ''),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 120,
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _version,
-                          isDense: true,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: '版本',
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 6,
-                            ),
-                          ),
-                          items: [
-                            DropdownMenuItem(
-                              value: null,
-                              child: Text(
-                                '跟随实例 ${widget.gameVersion}',
-                                style: const TextStyle(fontSize: 12),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            for (final v in kCenterVersions)
-                              DropdownMenuItem(
-                                value: v,
-                                child: Text(
-                                  v,
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ),
-                          ],
-                          onChanged: _busy
-                              ? null
-                              : (v) => _onFilterChanged(() => _version = v),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 116,
-                        child: DropdownButtonFormField<String>(
-                          initialValue: _loader,
-                          isDense: true,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: '加载器',
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 6,
-                            ),
-                          ),
-                          items: [
-                            DropdownMenuItem(
-                              value: null,
-                              child: Text(
-                                widget.loader.isEmpty
-                                    ? '跟随实例'
-                                    : '跟随 ${widget.loader}',
-                                style: const TextStyle(fontSize: 12),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                            const DropdownMenuItem(
-                              value: '',
-                              child: Text('不限', style: TextStyle(fontSize: 12)),
-                            ),
-                            for (final l in kCenterLoaders)
-                              DropdownMenuItem(
-                                value: l,
-                                child: Text(
-                                  l[0].toUpperCase() + l.substring(1),
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ),
-                          ],
-                          onChanged: _busy
-                              ? null
-                              : (v) => _onFilterChanged(() => _loader = v),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 116,
-                        child: DropdownButtonFormField<CenterSort>(
-                          initialValue: _sort,
-                          isDense: true,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: '排序',
-                            contentPadding: EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 6,
-                            ),
-                          ),
-                          items: const [
-                            DropdownMenuItem(
-                              value: CenterSort.relevance,
-                              child: Text(
-                                '相关度',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: CenterSort.downloads,
-                              child: Text(
-                                '下载量',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            DropdownMenuItem(
-                              value: CenterSort.updated,
-                              child: Text(
-                                '最近更新',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ),
-                          ],
-                          onChanged: _busy
-                              ? null
-                              : (v) => _onFilterChanged(
-                                  () => _sort = v ?? CenterSort.relevance,
-                                ),
-                        ),
-                      ),
-                      if (_category.isNotEmpty ||
-                          _version != null ||
-                          _loader != null ||
-                          _sort != CenterSort.relevance)
-                        TextButton.icon(
-                          onPressed: _busy
-                              ? null
-                              : () => _onFilterChanged(_resetFilterValues),
-                          icon: const Icon(Icons.restart_alt, size: 14),
-                          label: const Text(
-                            '重置筛选',
-                            style: TextStyle(fontSize: 11),
-                          ),
-                        ),
-                    ],
-                  ),
-                  if (_status.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    // 状态反馈带语义底色，贴近 PCL2 的提示块视觉（而非裸文字）。
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: _statusColor(c).withValues(alpha: 0.09),
-                        border: Border.all(
-                          color: _statusColor(c).withValues(alpha: 0.35),
-                        ),
-                        borderRadius: BorderRadius.circular(
-                          McShapeTheme.of(context),
-                        ),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.center,
-                        children: [
-                          Icon(_statusIcon, size: 15, color: _statusColor(c)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _status,
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                color: _statusColor(c),
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  if (_progress != null) ...[
-                    const SizedBox(height: 6),
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.downloading_outlined,
-                          size: 14,
-                          color: c.grass,
-                        ),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: LinearProgressIndicator(
-                            value: _progress!.ratio,
-                            color: c.grass,
-                            backgroundColor: c.line,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                  if (_failures.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                      decoration: BoxDecoration(
-                        color: c.card2,
-                        borderRadius: BorderRadius.circular(
-                          McShapeTheme.of(context),
-                        ),
-                        border: Border.all(color: c.red.withValues(alpha: 0.4)),
-                      ),
+                  const SizedBox(height: 6),
+                  // 失败项很多时自身滚动，避免把固定页头撑出窗口。
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 150),
+                    child: SingleChildScrollView(
+                      primary: false,
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              Icon(Icons.error_outline, size: 15, color: c.red),
-                              const SizedBox(width: 6),
-                              Text(
-                                _retrying
-                                    ? '失败项 ${_failures.length} · 重试中…'
-                                    : '失败项 ${_failures.length}',
-                                style: TextStyle(fontSize: 12, color: c.red),
-                              ),
-                              const Spacer(),
-                              TextButton.icon(
-                                onPressed: _busy ? null : _retryFailures,
-                                icon: const Icon(
-                                  Icons.replay_outlined,
-                                  size: 15,
-                                ),
-                                label: const Text('仅重试失败项'),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 6),
                           for (final f in _failures) ...[
                             Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1936,308 +2123,178 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                         ],
                       ),
                     ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (_busy && _results.isEmpty)
-            McPanel(
-              title: _listTitle,
-              icon: Icons.hourglass_top_outlined,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 24),
-                child: Column(
-                  children: [
-                    SizedBox(
-                      width: 22,
-                      height: 22,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2.4,
-                        color: c.grass,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      _status.isEmpty
-                          ? (_browsing ? '正在加载热门列表…' : '正在搜索…')
-                          : _status,
-                      style: TextStyle(fontSize: 12, color: c.text2),
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else if (_results.isNotEmpty)
-            McPanel(
-              title: _listTitle,
-              note: _platform == CenterPlatform.mcmod
-                  ? '点行尾「网页」打开资料页'
-                  : _browsing
-                  ? '按下载量排序 · 点行尾「下载」展开版本列表'
-                  : '点行尾「下载」展开版本列表',
-              icon: Icons.list_alt_outlined,
-              // 结果区轻微淡入上移：搜索出新结果时有明确的「刷新了」反馈。
-              // Tween 动画不依赖窗口焦点，未激活也不会卡成空白。
-              child: TweenAnimationBuilder<double>(
-                key: ValueKey(
-                  'results_${_results.length}_${_results.first.id}',
-                ),
-                tween: Tween<double>(begin: 0, end: 1),
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOut,
-                builder: (context, t, child) => Opacity(
-                  opacity: 0.5 + 0.5 * t,
-                  child: Transform.translate(
-                    offset: Offset(0, 6 * (1 - t)),
-                    child: child,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final item in _results) _resultRow(c, item),
-                    // 热门榜分页：PCL 的下载页也是「加载更多」而不是一次拉完。
-                    if (_hasMore) ...[
-                      const SizedBox(height: 6),
-                      Align(
-                        alignment: Alignment.center,
-                        child: TextButton.icon(
-                          onPressed: _loadingMore || _busy
-                              ? null
-                              : () => _browse(append: true),
-                          icon: _loadingMore
-                              ? const SizedBox(
-                                  width: 13,
-                                  height: 13,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.expand_more, size: 15),
-                          label: Text(
-                            _loadingMore ? '加载中…' : '加载更多',
-                            style: const TextStyle(fontSize: 11.5),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            )
-          else
-            McPanel(
-              title: _listTitle,
-              icon: Icons.search_off_outlined,
-              child: McEmpty(
-                _query.text.trim().isEmpty
-                    ? !_browseTried
-                          ? '输入名称或中文名开始搜索，例如「jei」「物品管理器」'
-                          : _platform == CenterPlatform.mcmod
-                          ? 'MC百科只支持关键词检索，输入名称后搜索'
-                          : '暂时没取到热门$_kindLabel，可点「重试」或直接搜索关键词'
-                    : '没有找到匹配结果，试试换个关键词或放宽筛选条件',
-                icon: Icons.search_off_outlined,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    if (_browseTried &&
-                        _query.text.trim().isEmpty &&
-                        _platform != CenterPlatform.mcmod)
-                      FilledButton.tonalIcon(
-                        onPressed: _busy ? null : () => _browse(),
-                        icon: const Icon(Icons.refresh, size: 14),
-                        label: const Text('重试', style: TextStyle(fontSize: 11)),
-                      ),
-                    OutlinedButton.icon(
-                      onPressed: () => _onFilterChanged(_resetFilterValues),
-                      icon: const Icon(Icons.restart_alt, size: 14),
-                      label: const Text('重置筛选', style: TextStyle(fontSize: 11)),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => _onFilterChanged(
-                        () => _platform = CenterPlatform.both,
-                      ),
-                      icon: const Icon(Icons.public, size: 14),
-                      label: const Text(
-                        '切换到双平台',
-                        style: TextStyle(fontSize: 11),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          const SizedBox(height: 12),
-          // 购物车：勾选多个 Mod 后一键批量安装，复用单文件下载链路。
-          if (_cart.isNotEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: c.card2,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: c.grass),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      Icon(
-                        Icons.shopping_cart_outlined,
-                        size: 16,
-                        color: c.grass,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        '购物车 · ${_cart.length} 个 Mod',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: c.text,
-                        ),
-                      ),
-                      const Spacer(),
-                      TextButton(
-                        onPressed: _busy ? null : () => setState(_cart.clear),
-                        child: const Text('清空', style: TextStyle(fontSize: 11)),
-                      ),
-                      FilledButton.icon(
-                        onPressed: _busy ? null : _downloadCart,
-                        icon: const Icon(
-                          Icons.file_download_outlined,
-                          size: 15,
-                        ),
-                        label: const Text(
-                          '一键安装全部',
-                          style: TextStyle(fontSize: 11.5),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      for (final item in _cart.values)
-                        McPill(item.title, tone: McTone.ok),
-                    ],
                   ),
                 ],
               ),
             ),
+          ],
           const SizedBox(height: 12),
-          McPanel(
-            title: '整合包',
-            note: widget.onOpenModpackCenter == null
-                ? 'Modrinth .mrpack / CurseForge .zip → 只下载文件，安装走弹窗'
-                : '识别 / 解包 / 补下 Mod / 安装 / 重打包 已合并',
-            icon: Icons.folder_zip_outlined,
-            child: widget.onOpenModpackCenter == null
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        '这里只把整合包文件（.mrpack / CurseForge .zip）下载到下方目录，'
-                        '不在本页安装，省掉安装前等这一页加载的时间。'
-                        '可点「更改」自选下载目录。',
-                        style: TextStyle(fontSize: 11.5, color: c.muted),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Icon(Icons.folder_outlined, size: 15, color: c.text2),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              '下载目录：$_effectiveModpackDir',
-                              style: TextStyle(fontSize: 11, color: c.text),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: _busy ? null : _pickModpackDir,
-                            icon: const Icon(
-                              Icons.folder_open_outlined,
-                              size: 14,
-                            ),
-                            label: const Text(
-                              '更改',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '本页只负责下载；安装请回「游戏中心」点「安装整合包」，'
-                        '那里会直接弹出安装窗，不用再等这一页加载。',
-                        style: TextStyle(fontSize: 11, color: c.text2),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        '搜索整合包并选中版本后点「下载整合包」保存到本地；'
-                        '再到「汉化工具 → 整合包汉化」安装（解包、翻译、补下缺失 Mod、重打包也在那里）。',
-                        style: TextStyle(fontSize: 11.5, color: c.muted),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Icon(Icons.folder_outlined, size: 15, color: c.text2),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              '下载目录：$_effectiveModpackDir',
-                              style: TextStyle(fontSize: 11, color: c.text),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                          TextButton.icon(
-                            onPressed: _busy ? null : _pickModpackDir,
-                            icon: const Icon(
-                              Icons.folder_open_outlined,
-                              size: 14,
-                            ),
-                            label: const Text(
-                              '更改',
-                              style: TextStyle(fontSize: 11),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: FilledButton.tonalIcon(
-                          onPressed: widget.onOpenModpackCenter,
-                          icon: const Icon(
-                            Icons.inventory_2_outlined,
-                            size: 16,
-                          ),
-                          label: const Text('前往整合包汉化'),
-                        ),
-                      ),
-                    ],
-                  ),
+          // 结果区占满剩余高度：左侧列表单独带滚轮，页头/筛选与右侧详情保持不动。
+          Expanded(child: _resultArea(c)),
+          // 购物车固定贴底，避免被列表滚动带走。
+          if (_cart.isNotEmpty) ...[const SizedBox(height: 12), _cartBar(c)],
+        ],
+      ),
+    );
+  }
+
+  Widget _cartBar(McColors c) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: c.grass),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.shopping_cart_outlined, size: 16, color: c.grass),
+              const SizedBox(width: 6),
+              Text(
+                '购物车 · ${_cart.length} 个 Mod',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const Spacer(),
+              TextButton(
+                onPressed: _busy ? null : () => setState(_cart.clear),
+                child: const Text('清空', style: TextStyle(fontSize: 11)),
+              ),
+              FilledButton.icon(
+                onPressed: _busy ? null : _downloadCart,
+                icon: const Icon(Icons.file_download_outlined, size: 15),
+                label: const Text('一键安装全部', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          const McNote(
-            'Mod/整合包走 PCL 的多源镜像 + SHA1 校验；单个文件超过 256 KB 会自动分块并发，'
-            '中断后可从 .part 续传。CurseForge 使用国内镜像，无需 API Key。',
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final item in _cart.values)
+                McPill(item.title, tone: McTone.ok),
+            ],
           ),
         ],
       ),
+    );
+  }
+
+  /// 整合包下载目录与说明卡片：跟随左侧结果区滚动，不再把整页撑高。
+  Widget _footerPanels(McColors c) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 12),
+        McPanel(
+          title: '整合包',
+          note: widget.onOpenModpackCenter == null
+              ? 'Modrinth .mrpack / CurseForge .zip → 只下载文件，安装走弹窗'
+              : '识别 / 解包 / 补下 Mod / 安装 / 重打包 已合并',
+          icon: Icons.folder_zip_outlined,
+          child: widget.onOpenModpackCenter == null
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '这里只把整合包文件（.mrpack / CurseForge .zip）下载到下方目录，'
+                      '不在本页安装，省掉安装前等这一页加载的时间。'
+                      '可点「更改」自选下载目录。',
+                      style: TextStyle(fontSize: 11.5, color: c.muted),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Icon(Icons.folder_outlined, size: 15, color: c.text2),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '下载目录：$_effectiveModpackDir',
+                            style: TextStyle(fontSize: 11, color: c.text),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _busy ? null : _pickModpackDir,
+                          icon: const Icon(
+                            Icons.folder_open_outlined,
+                            size: 14,
+                          ),
+                          label: const Text(
+                            '更改',
+                            style: TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '本页只负责下载；安装请回「游戏中心」点「安装整合包」，'
+                      '那里会直接弹出安装窗，不用再等这一页加载。',
+                      style: TextStyle(fontSize: 11, color: c.text2),
+                    ),
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '搜索整合包并选中版本后点「下载整合包」保存到本地；'
+                      '再到「汉化工具 → 整合包汉化」安装（解包、翻译、补下缺失 Mod、重打包也在那里）。',
+                      style: TextStyle(fontSize: 11.5, color: c.muted),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Icon(Icons.folder_outlined, size: 15, color: c.text2),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '下载目录：$_effectiveModpackDir',
+                            style: TextStyle(fontSize: 11, color: c.text),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _busy ? null : _pickModpackDir,
+                          icon: const Icon(
+                            Icons.folder_open_outlined,
+                            size: 14,
+                          ),
+                          label: const Text(
+                            '更改',
+                            style: TextStyle(fontSize: 11),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: FilledButton.tonalIcon(
+                        onPressed: widget.onOpenModpackCenter,
+                        icon: const Icon(Icons.inventory_2_outlined, size: 16),
+                        label: const Text('前往整合包汉化'),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        const SizedBox(height: 8),
+        const McNote(
+          'Mod/整合包走 PCL 的多源镜像 + SHA1 校验；单个文件超过 256 KB 会自动分块并发，'
+          '中断后可从 .part 续传。CurseForge 使用国内镜像，无需 API Key。',
+        ),
+      ],
     );
   }
 
@@ -2433,110 +2490,99 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                       physics: const NeverScrollableScrollPhysics(),
                       itemCount: _files.length,
                       itemBuilder: (context, i) {
-                      final f = _files[i];
-                      final picked = _picked == f;
-                      final probeKey = '${_selected?.platform}:${f.name}';
-                      final probing = _probing.contains(probeKey);
-                      final modCount = _kind == CenterKind.modpack
-                          ? _probe.cached(probeKey)
-                          : null;
-                      // 版本行副标题：MC版本 / 加载器 / 大小 / 整合包mod数。
-                      final sub = <String>[
-                        if (f.gameVersions.isNotEmpty)
-                          'MC ${f.gameVersions.take(3).join('/')}',
-                        if (f.loaders.isNotEmpty)
-                          f.loaders
-                              .map(
-                                (l) => l.isEmpty
-                                    ? ''
-                                    : l[0].toUpperCase() + l.substring(1),
-                              )
-                              .join('/'),
-                        f.size > 0
-                            ? '${(f.size / 1048576).toStringAsFixed(1)} MB'
-                            : '大小未知',
-                        if (_kind == CenterKind.modpack)
-                          modCount != null
-                              ? '$modCount 个模组'
-                              : probing
-                              ? '模组数解析中…'
-                              : '模组数 —',
-                      ].join(' · ');
-                      return Material(
-                        color: Colors.transparent,
-                        child: ListTile(
-                          dense: true,
-                          selected: picked,
-                          selectedTileColor: c.grassSoft,
-                          leading: Icon(
-                            _releaseIcon(f.releaseType),
-                            size: 18,
-                            color: picked
-                                ? c.grassDeep
-                                : _releaseColor(f.releaseType, c),
+                        final f = _files[i];
+                        final picked = _picked == f;
+                        final probeKey = '${_selected?.platform}:${f.name}';
+                        final probing = _probing.contains(probeKey);
+                        final modCount = _kind == CenterKind.modpack
+                            ? _probe.cached(probeKey)
+                            : null;
+                        // 版本行副标题：MC版本 / 加载器 / 大小 / 整合包mod数。
+                        final sub = <String>[
+                          if (f.gameVersions.isNotEmpty)
+                            'MC ${f.gameVersions.take(3).join('/')}',
+                          if (f.loaders.isNotEmpty)
+                            f.loaders
+                                .map(
+                                  (l) => l.isEmpty
+                                      ? ''
+                                      : l[0].toUpperCase() + l.substring(1),
+                                )
+                                .join('/'),
+                          f.size > 0
+                              ? '${(f.size / 1048576).toStringAsFixed(1)} MB'
+                              : '大小未知',
+                          if (_kind == CenterKind.modpack)
+                            modCount != null
+                                ? '$modCount 个模组'
+                                : probing
+                                ? '模组数解析中…'
+                                : '模组数 —',
+                        ].join(' · ');
+                        return Material(
+                          color: Colors.transparent,
+                          child: ListTile(
+                            dense: true,
+                            selected: picked,
+                            selectedTileColor: c.grassSoft,
+                            leading: Icon(
+                              _releaseIcon(f.releaseType),
+                              size: 18,
+                              color: picked
+                                  ? c.grassDeep
+                                  : _releaseColor(f.releaseType, c),
+                            ),
+                            title: Text(
+                              '${f.version}  ·  ${f.releaseType}',
+                              style: TextStyle(fontSize: 12, color: c.text),
+                            ),
+                            subtitle: Text(
+                              sub,
+                              style: TextStyle(fontSize: 10.5, color: c.muted),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: _busy
+                                ? null
+                                : () {
+                                    setState(() => _picked = f);
+                                    // 整合包：选中即后台探测 mod 数量（带缓存）。
+                                    if (_kind == CenterKind.modpack) {
+                                      _probeModCount(f);
+                                    }
+                                  },
                           ),
-                          title: Text(
-                            '${f.version}  ·  ${f.releaseType}',
-                            style: TextStyle(fontSize: 12, color: c.text),
-                          ),
-                          subtitle: Text(
-                            sub,
-                            style: TextStyle(fontSize: 10.5, color: c.muted),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          onTap: _busy
-                              ? null
-                              : () {
-                                  setState(() => _picked = f);
-                                  // 整合包：选中即后台探测 mod 数量（带缓存）。
-                                  if (_kind == CenterKind.modpack) {
-                                    _probeModCount(f);
-                                  }
-                                },
-                        ),
-                      );
-                    },
+                        );
+                      },
                     ),
                   ),
           ),
           const SizedBox(height: 8),
-          Row(
+          Text(
+            _picked == null
+                ? '未选择版本'
+                : _kind == CenterKind.modpack
+                ? '下载到：$_effectiveModpackDir/${_picked!.name}'
+                : '将装到：$_effectiveTargetDir/${_picked!.name}',
+            style: TextStyle(fontSize: 11, color: c.muted),
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Text(
-                  _picked == null
-                      ? '未选择版本'
-                      : _kind == CenterKind.modpack
-                      ? '下载到：$_effectiveModpackDir/${_picked!.name}'
-                      : '将装到：$_effectiveTargetDir/${_picked!.name}',
-                  style: TextStyle(fontSize: 11, color: c.muted),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              if (_activeSession != null &&
-                  DownloadManager.instance.sessionPausable(_activeSession!))
-                DownloadPauseButton(
-                  session: _activeSession!,
-                  manager: DownloadManager.instance,
-                  fontSize: 12,
-                ),
-              if (_canCancel) ...[
-                TextButton(
-                  onPressed: () {
-                    final sess = _activeSession;
-                    if (sess != null) {
-                      DownloadManager.instance.cancelAll(sess);
-                    }
-                    setState(() => _cancelRequested = true);
-                  },
-                  child: const Text('取消'),
-                ),
-              ],
               if (_kind == CenterKind.modpack)
                 FilledButton.icon(
                   onPressed: _busy || _picked == null ? null : _downloadModpack,
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
+                  ),
                   icon: const Icon(Icons.download, size: 16),
                   label: const Text('下载整合包'),
                 )
@@ -2545,6 +2591,12 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                   onPressed: _busy || _picked == null
                       ? null
                       : () => _download(),
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 18,
+                      vertical: 12,
+                    ),
+                  ),
                   icon: const Icon(Icons.download, size: 16),
                   label: const Text('下载安装'),
                 ),
@@ -2555,8 +2607,32 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                   _selected?.platform != 'mcmod')
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _download(localize: true),
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                  ),
                   icon: const Icon(Icons.auto_awesome, size: 16),
                   label: const Text('下载并汉化'),
+                ),
+              if (_activeSession != null &&
+                  DownloadManager.instance.sessionPausable(_activeSession!))
+                DownloadPauseButton(
+                  session: _activeSession!,
+                  manager: DownloadManager.instance,
+                  fontSize: 12,
+                ),
+              if (_canCancel)
+                TextButton(
+                  onPressed: () {
+                    final sess = _activeSession;
+                    if (sess != null) {
+                      DownloadManager.instance.cancelAll(sess);
+                    }
+                    setState(() => _cancelRequested = true);
+                  },
+                  child: const Text('取消'),
                 ),
             ],
           ),
@@ -2566,6 +2642,11 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
               child: TextButton.icon(
                 onPressed: () =>
                     openInBrowser(mcmodSearchUrl(_selected!.title)),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
                 icon: Icon(
                   Icons.travel_explore_outlined,
                   size: 14,
@@ -2579,12 +2660,543 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     );
   }
 
+  Widget _kindTab(
+    McColors c,
+    String label,
+    IconData icon,
+    bool selected,
+    VoidCallback? onTap,
+  ) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(9),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? c.card : Colors.transparent,
+          borderRadius: BorderRadius.circular(9),
+          border: selected ? Border.all(color: c.line2) : null,
+          boxShadow: selected
+              ? [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    blurRadius: 6,
+                    offset: const Offset(0, 1),
+                  ),
+                ]
+              : null,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: selected ? c.grassDeep : c.text2),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? c.grassDeep : c.text2,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _resultArea(McColors c) {
+    if (_busy && _results.isEmpty) {
+      return _statusScroll(c, _loadingPanel(c));
+    }
+    if (_results.isEmpty) {
+      return _statusScroll(c, _emptyPanel(c));
+    }
+    final selected = _selected;
+    final open = selected != null && _expandedKey == _itemKey(selected);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 920;
+        if (!wide) {
+          return WheelScrollView(
+            axis: Axis.vertical,
+            controller: _resultsScroll,
+            scrollKey: const ValueKey('download_results_scroll_narrow'),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _resultsPanel(c),
+                if (open) ...[
+                  const SizedBox(height: 12),
+                  _detailPane(c, selected, scrollable: false),
+                ],
+                _footerPanels(c),
+              ],
+            ),
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              flex: 3,
+              child: _resultsCard(
+                c,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _resultsHeader(c),
+                    Divider(height: 1, color: c.line2),
+                    // 仅左侧结果区接管滚轮；页头和右侧详情不跟着移动。
+                    Expanded(
+                      child: WheelScrollView(
+                        axis: Axis.vertical,
+                        controller: _resultsScroll,
+                        scrollKey: const ValueKey('download_results_scroll'),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [_resultsBody(c), _footerPanels(c)],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              flex: 2,
+              child: open
+                  ? _detailPane(c, selected, scrollable: true)
+                  : _detailPlaceholder(c),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// 无结果/加载/空态整页滚动容器：仍限制在结果区内，不带动外层页头。
+  Widget _statusScroll(McColors c, Widget panel) {
+    return WheelScrollView(
+      axis: Axis.vertical,
+      controller: _resultsScroll,
+      scrollKey: const ValueKey('download_status_scroll'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [panel, _footerPanels(c)],
+      ),
+    );
+  }
+
+  Widget _loadingPanel(McColors c) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 26),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                _listTitle,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: c.text,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Modrinth · CurseForge · MC百科',
+                style: TextStyle(fontSize: 10.5, color: c.muted),
+              ),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 26),
+            child: Column(
+              children: [
+                SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.4,
+                    color: c.grass,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  _status.isEmpty
+                      ? (_browsing ? '正在加载热门列表…' : '正在搜索…')
+                      : _status,
+                  style: TextStyle(fontSize: 12, color: c.text2),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _emptyPanel(McColors c) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                _listTitle,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: c.text,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                'Modrinth · CurseForge · MC百科',
+                style: TextStyle(fontSize: 10.5, color: c.muted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Icon(Icons.search_off_outlined, size: 30, color: c.muted),
+          const SizedBox(height: 10),
+          Text(
+            _query.text.trim().isEmpty
+                ? !_browseTried
+                      ? '输入名称或中文名开始搜索，例如「jei」「物品管理器」'
+                      : _platform == CenterPlatform.mcmod
+                      ? 'MC百科只支持关键词检索，输入名称后搜索'
+                      : '暂时没取到热门$_kindLabel，可点「重试」或直接搜索关键词'
+                : '没有找到匹配结果，试试换个关键词或放宽筛选条件',
+            style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.5),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 14),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              if (_browseTried &&
+                  _query.text.trim().isEmpty &&
+                  _platform != CenterPlatform.mcmod)
+                FilledButton.tonalIcon(
+                  onPressed: _busy ? null : () => _browse(),
+                  icon: const Icon(Icons.refresh, size: 14),
+                  label: const Text('重试', style: TextStyle(fontSize: 11)),
+                ),
+              OutlinedButton.icon(
+                onPressed: () => _onFilterChanged(_resetFilterValues),
+                icon: const Icon(Icons.restart_alt, size: 14),
+                label: const Text('重置筛选', style: TextStyle(fontSize: 11)),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () =>
+                    _onFilterChanged(() => _platform = CenterPlatform.both),
+                icon: const Icon(Icons.public, size: 14),
+                label: const Text('切换到双平台', style: TextStyle(fontSize: 11)),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _resultsCard(McColors c, {required Widget child}) {
+    return Container(
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line2),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+  }
+
+  Widget _resultsHeader(McColors c) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
+      child: Row(
+        children: [
+          Text(
+            _listTitle,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: c.text,
+            ),
+          ),
+          const Spacer(),
+          Text(
+            'Modrinth · CurseForge · MC百科',
+            style: TextStyle(fontSize: 10.5, color: c.muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _resultsBody(McColors c) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      // 结果区轻微淡入上移：搜索出新结果时有明确的「刷新了」反馈。
+      // Tween 动画不依赖窗口焦点，未激活也不会卡成空白。
+      child: TweenAnimationBuilder<double>(
+        key: ValueKey('results_${_results.length}_${_results.first.id}'),
+        tween: Tween<double>(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+        builder: (context, t, child) => Opacity(
+          opacity: 0.5 + 0.5 * t,
+          child: Transform.translate(
+            offset: Offset(0, 6 * (1 - t)),
+            child: child,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final item in _results) _resultRow(c, item),
+            // 热门榜分页：PCL 的下载页也是「加载更多」而不是一次拉完。
+            if (_hasMore) ...[
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.center,
+                child: TextButton.icon(
+                  onPressed: _loadingMore || _busy
+                      ? null
+                      : () => _browse(append: true),
+                  icon: _loadingMore
+                      ? const SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.expand_more, size: 15),
+                  label: Text(
+                    _loadingMore ? '加载中…' : '加载更多',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 4),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 窄屏（< 920）使用的自然高度结果卡片，整块交给外层结果区滚动。
+  Widget _resultsPanel(McColors c) {
+    return _resultsCard(
+      c,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _resultsHeader(c),
+          Divider(height: 1, color: c.line2),
+          _resultsBody(c),
+        ],
+      ),
+    );
+  }
+
+  Widget _detailPlaceholder(McColors c) {
+    return Container(
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line2),
+      ),
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.touch_app_outlined, size: 30, color: c.muted),
+            const SizedBox(height: 10),
+            Text('选择左侧资源查看详情', style: TextStyle(fontSize: 12, color: c.muted)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tagPill(McColors c, String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: c.grassSoft,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w600,
+          color: c.grassDeep,
+        ),
+      ),
+    );
+  }
+
+  Widget _detailPane(McColors c, CenterItem item, {required bool scrollable}) {
+    final support = item.gameVersions.take(3).join(' / ');
+    final tags = <String>[
+      ...item.gameCategories.take(3),
+      ...item.loaders.map(
+        (l) => l.isEmpty ? '' : l[0].toUpperCase() + l.substring(1),
+      ),
+    ].where((t) => t.isNotEmpty).toList();
+    final summary = item.description.trim();
+    final metaParts = <String>[
+      if (item.author.trim().isNotEmpty) item.author.trim(),
+      if (support.isNotEmpty) '支持 $support',
+    ];
+    final content = Padding(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 56,
+                height: 56,
+                decoration: BoxDecoration(
+                  color: c.card2,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: c.line2),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: item.iconUrl != null
+                    ? Image.network(
+                        item.iconUrl!,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => Center(
+                          child: Icon(
+                            _kindIcon(_kind),
+                            size: 24,
+                            color: c.diamond,
+                          ),
+                        ),
+                      )
+                    : Center(
+                        child: Icon(
+                          _kindIcon(_kind),
+                          size: 24,
+                          color: c.diamond,
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        color: c.text,
+                        height: 1.2,
+                      ),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      metaParts.isEmpty
+                          ? item.platformLabel
+                          : metaParts.join(' · '),
+                      style: TextStyle(fontSize: 11.5, color: c.muted),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (tags.isNotEmpty || item.platformLabel.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final t in tags) _tagPill(c, t),
+                McPill(
+                  item.platformLabel,
+                  tone: item.platform == 'curseforge' ? McTone.warn : McTone.ok,
+                ),
+              ],
+            ),
+          ],
+          if (summary.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              summary,
+              style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.55),
+              maxLines: 5,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+          const SizedBox(height: 12),
+          Divider(height: 1, color: c.line2),
+          const SizedBox(height: 10),
+          _expandedPanel(c, item),
+        ],
+      ),
+    );
+    return Container(
+      constraints: const BoxConstraints(minHeight: 420),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line2),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: scrollable
+          ? WheelScrollView(
+              axis: Axis.vertical,
+              controller: _detailScroll,
+              scrollKey: const ValueKey('download_detail_scroll'),
+              child: content,
+            )
+          : content,
+    );
+  }
+
   Widget _resultRow(McColors c, CenterItem item) {
     final key = _itemKey(item);
     final sel =
         _selected?.id == item.id && _selected?.platform == item.platform;
     final expanded = sel && _expandedKey == key;
     final showAction = sel || _hoveredKey == key;
+    final displayName = (item.zhName != null && item.zhName!.isNotEmpty)
+        ? item.zhName!
+        : item.title;
+    final hasZh = item.zhName != null && item.zhName!.isNotEmpty;
     return MouseRegion(
       onEnter: (_) {
         if (_hoveredKey != key) setState(() => _hoveredKey = key);
@@ -2592,153 +3204,172 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
       onExit: (_) {
         if (_hoveredKey == key) setState(() => _hoveredKey = null);
       },
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            margin: const EdgeInsets.only(bottom: 6),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: sel ? c.grass : c.line2),
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: sel ? c.grassSoft.withValues(alpha: 0.55) : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: Border(
+            left: BorderSide(
+              color: sel ? c.grass : Colors.transparent,
+              width: 3,
             ),
-            // 背景色交给 Material 承担，ListTile 的点击水波纹才不会被 DecoratedBox 盖住。
-            child: Material(
-              color: sel ? c.grassSoft : c.card2,
-              borderRadius: BorderRadius.circular(8),
+          ),
+        ),
+        // 背景交给 Material 承担，ListTile 的点击水波纹才不会被 DecoratedBox 盖住。
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          clipBehavior: Clip.antiAlias,
+          child: ListTile(
+            dense: true,
+            contentPadding: const EdgeInsets.fromLTRB(8, 5, 4, 5),
+            leading: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: c.card2,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.line2),
+              ),
               clipBehavior: Clip.antiAlias,
-              child: ListTile(
-                dense: true,
-                leading: item.iconUrl != null
-                    ? Image.network(
-                        item.iconUrl!,
-                        width: 32,
-                        height: 32,
-                        errorBuilder: (_, _, _) =>
-                            Icon(_kindIcon(_kind), color: c.diamond),
-                      )
-                    : Icon(_kindIcon(_kind), color: c.diamond),
-                title: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Text(
-                            (item.zhName != null && item.zhName!.isNotEmpty)
-                                ? item.zhName!
-                                : item.title,
-                            style: TextStyle(fontSize: 12.5, color: c.text),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        McPill(
-                          item.platformLabel,
-                          tone: item.platform == 'curseforge'
-                              ? McTone.warn
-                              : McTone.ok,
-                        ),
-                      ],
-                    ),
-                    // 中文命中时中文做主标题，英文名退到第二行小字；
-                    // 没有中文时保持原样（MC百科条目标题本身就是中文）。
-                    if (item.zhName != null && item.zhName!.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
-                        child: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                '原名：${item.title}',
-                                style: TextStyle(
-                                  fontSize: 10.5,
-                                  color: c.muted,
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
+              child: item.iconUrl != null
+                  ? Image.network(
+                      item.iconUrl!,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, _, _) => Center(
+                        child: Icon(
+                          _kindIcon(_kind),
+                          size: 20,
+                          color: c.diamond,
                         ),
                       ),
-                  ],
-                ),
-                subtitle: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      item.description,
-                      style: TextStyle(fontSize: 10.5, color: c.muted),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    )
+                  : Center(
+                      child: Icon(_kindIcon(_kind), size: 20, color: c.diamond),
                     ),
-                    // 关键信息行：MC版本 / 加载器 / 下载量 / 关注数。
-                    // 来自搜索 API，零额外请求；用户不必展开就能判断兼容性。
-                    if (metaLine(item).isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 2),
+            ),
+            title: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        displayName,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.text,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (item.platform == 'mcmod') ...[
+                      const SizedBox(width: 6),
+                      McPill(item.platformLabel, tone: McTone.ok),
+                    ],
+                    if (item.author.trim().isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      Flexible(
                         child: Text(
-                          metaLine(item),
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: c.grassDeep,
-                            fontWeight: FontWeight.w500,
-                          ),
+                          item.author.trim(),
+                          style: TextStyle(fontSize: 10.5, color: c.muted),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                       ),
+                    ],
                   ],
                 ),
-                // 按钮始终可见：不依赖 hover（Windows 桌面鼠标已停在行上时
-                // onEnter 不会重新触发，导致按钮"消失"看起来像失效）。
-                // MC百科是网页资料站（无直下版本列表），按钮明确标「网页」，
-                // 避免用户误点「下载」后发现没有版本信息、以为下载功能坏了。
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    // 购物车勾选：MC百科是网页资料站，没有可直下版本，不提供勾选。
-                    if (item.platform != 'mcmod')
-                      Tooltip(
-                        message: _cart.containsKey(key) ? '移出购物车' : '加入购物车',
-                        child: Checkbox(
-                          value: _cart.containsKey(key),
-                          onChanged: _busy ? null : (_) => _toggleCart(item),
-                          activeColor: c.grass,
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize:
-                              MaterialTapTargetSize.shrinkWrap,
-                        ),
-                      ),
-                    TextButton.icon(
-                      onPressed: _busy ? null : () => _toggleExpand(item),
-                      icon: Icon(
-                        item.platform == 'mcmod'
-                            ? (expanded
-                                  ? Icons.expand_less
-                                  : Icons.travel_explore_outlined)
-                            : (expanded ? Icons.expand_less : Icons.download),
-                        size: 15,
-                        color: c.grassDeep,
-                      ),
-                      label: Text(
-                        item.platform == 'mcmod' ? '网页' : '下载',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: showAction ? c.grassDeep : c.text2,
-                        ),
-                      ),
+                // 中文命中时中文做主标题，英文名退到第二行小字；
+                // 没有中文时保持原样（MC百科条目标题本身就是中文）。
+                if (hasZh)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      '原名：${item.title}',
+                      style: TextStyle(fontSize: 10.5, color: c.muted),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ],
-                ),
-                onTap: _busy ? null : () => _toggleExpand(item),
-              ),
+                  ),
+                // 关键信息行：MC版本 / 加载器 / 下载量 / 关注数。
+                // 来自搜索 API，零额外请求；用户不必展开就能判断兼容性。
+                if (metaLine(item).isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      metaLine(item),
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: c.grassDeep,
+                        fontWeight: FontWeight.w500,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
             ),
+            // 按钮始终可见：不依赖 hover（Windows 桌面鼠标已停在行上时
+            // onEnter 不会重新触发，导致按钮"消失"看起来像失效）。
+            // MC百科是网页资料站（无直下版本列表），按钮明确标「网页」，
+            // 避免用户误点「下载」后发现没有版本信息、以为下载功能坏了。
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (item.downloads > 0)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: Text(
+                      '月下载 ${formatCount(item.downloads)}',
+                      style: TextStyle(fontSize: 10, color: c.muted),
+                    ),
+                  ),
+                // 购物车勾选：MC百科是网页资料站，没有可直下版本，不提供勾选。
+                if (item.platform != 'mcmod')
+                  Tooltip(
+                    message: _cart.containsKey(key) ? '移出购物车' : '加入购物车',
+                    child: Checkbox(
+                      value: _cart.containsKey(key),
+                      onChanged: _busy ? null : (_) => _toggleCart(item),
+                      activeColor: c.grass,
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                  ),
+                TextButton.icon(
+                  onPressed: _busy ? null : () => _toggleExpand(item),
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    minimumSize: const Size(0, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: Icon(
+                    item.platform == 'mcmod'
+                        ? (expanded
+                              ? Icons.expand_less
+                              : Icons.travel_explore_outlined)
+                        : (expanded ? Icons.expand_less : Icons.download),
+                    size: 15,
+                    color: c.grassDeep,
+                  ),
+                  label: Text(
+                    item.platform == 'mcmod' ? '网页' : '下载',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: showAction ? c.grassDeep : c.text2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            onTap: _busy ? null : () => _toggleExpand(item),
           ),
-          if (expanded) _expandedPanel(c, item),
-        ],
+        ),
       ),
     );
   }

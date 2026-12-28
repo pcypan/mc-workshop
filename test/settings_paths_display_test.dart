@@ -25,21 +25,25 @@ void main() {
       theme: ThemeData(brightness: Brightness.dark),
       home: Scaffold(
         body: SizedBox.expand(
-          child: SettingsTab(cfg: cfg, onLog: (_) {}),
+          child: SettingsTab(
+            cfg: cfg,
+            onLog: (_) {},
+            initialSection: SettingsSection.downloads,
+          ),
         ),
       ),
     ));
     await tester.pump();
     // 设置页是懒加载长列表，先滚到「下载与默认路径」区块。
     for (var i = 0; i < 24; i++) {
-      if (find.text('下载与默认路径').evaluate().isNotEmpty) break;
+      if (find.text('游戏与下载').evaluate().isNotEmpty) break;
       await tester.drag(
         find.byType(ListView).first,
         const Offset(0, -400),
       );
       await tester.pump();
     }
-    expect(find.text('下载与默认路径'), findsOneWidget);
+    expect(find.text('游戏与下载'), findsOneWidget);
 
     // 边滚动边收集已构建的 TextField 文本（懒加载列表会回收视口外控件）。
     final texts = <String>{};
@@ -80,3 +84,4 @@ void main() {
     );
   });
 }
+

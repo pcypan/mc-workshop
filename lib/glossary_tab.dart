@@ -204,22 +204,14 @@ _GlossaryViewData _computeGlossaryViewData({
     'phrase' => termTypeOf(en) == GlossaryTermType.phrase,
     _ => true,
   };
-  bool visible(String en, String zh) =>
-      q.isEmpty || hit(en) || hit(zh);
+  bool visible(String en, String zh) => q.isEmpty || hit(en) || hit(zh);
 
   final rows = <_InitRow>[];
   if (!regexInvalid) {
     for (final e in entries) {
       if (!typeOk(e.en) || !visible(e.en, e.zh)) continue;
       rows.add(
-        _InitRow(
-          e.en,
-          e.zh,
-          e.source,
-          hit(e.en),
-          hit(e.zh),
-          termTypeOf(e.en),
-        ),
+        _InitRow(e.en, e.zh, e.source, hit(e.en), hit(e.zh), termTypeOf(e.en)),
       );
     }
   }
@@ -495,8 +487,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
     }
     // 「全部」视图先用户词后内置词拼接，必然不有序，不做 O(n) 检查；
     // 单源视图本来就按英文序落盘，enAsc 时可以整段跳过排序。
-    if (entries.length > 1 &&
-        (_source == 'all' || !_sortedAlready(entries))) {
+    if (entries.length > 1 && (_source == 'all' || !_sortedAlready(entries))) {
       entries.sort((a, b) => compareTerms(a.en, a.zh, b.en, b.zh, _sort));
     }
     _sortedCacheKey = key;
@@ -740,14 +731,16 @@ class _GlossaryTabState extends State<GlossaryTab> {
     final cfg = widget.cfg;
     final path = cfg.glossaryPath;
     final onLog = widget.onLog;
-    _writeChain = _writeChain.then((_) async {
-      if (withBackup) {
-        await runCpuTask(() => backupGlossaryFileSync(path));
-      }
-      await cfg.persistGlossaryInBackground();
-    }).catchError((Object e) {
-      onLog('词库后台保存失败：$e');
-    });
+    _writeChain = _writeChain
+        .then((_) async {
+          if (withBackup) {
+            await runCpuTask(() => backupGlossaryFileSync(path));
+          }
+          await cfg.persistGlossaryInBackground();
+        })
+        .catchError((Object e) {
+          onLog('词库后台保存失败：$e');
+        });
   }
 
   void _undo() {
@@ -1123,12 +1116,18 @@ class _GlossaryTabState extends State<GlossaryTab> {
                     const Divider(height: 16),
                     Text(
                       '明细（每类最多列 12 项，共 ${report.issues.length} 行，可用鼠标选中复制）',
-                      style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: McColors.of(context).muted,
+                      ),
                     ),
                     Text(
                       '残留英文 / 共用译文 / 占位符 / 过长 等提示类问题仅供参考；'
                       '一键修复会清理空白与非法字符，并把重复词条合并、保留质量最高的译文。',
-                      style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: McColors.of(context).muted,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     for (final i in report.issues)
@@ -1428,7 +1427,10 @@ class _GlossaryTabState extends State<GlossaryTab> {
               ),
               Text(
                 '对所有匹配条目，把中文译文里出现的「查找」子串替换为「替换为」。',
-                style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: McColors.of(context).muted,
+                ),
               ),
             ],
           ),
@@ -1522,33 +1524,217 @@ class _GlossaryTabState extends State<GlossaryTab> {
         ),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final mainContent = Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildStatusBar(),
+                  const SizedBox(height: 8),
+                  _buildToolbar(),
+                  const SizedBox(height: 8),
+                  if (_dragOver)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        '松开鼠标导入 .json 词库（合并到「我的词库」）',
+                        style: TextStyle(fontSize: 12, color: c.grass),
+                      ),
+                    ),
+                  _buildListView(),
+                  const SizedBox(height: 8),
+                  // 维护区内容增加（新增/翻译/试译）后，窄屏下可能超过列表外的
+                  // 剩余高度；让它自身收缩并可滚动，避免整页 Column 溢出报错。
+                  Flexible(
+                    fit: FlexFit.loose,
+                    child: SingleChildScrollView(child: _buildMaintenanceBar()),
+                  ),
+                ],
+              );
+              if (constraints.maxWidth < 1300) return mainContent;
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: mainContent),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    width: 244,
+                    child: SingleChildScrollView(child: _buildSummarySide(c)),
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 效果图 23 右栏：当前词库构成与质量/快照摘要（只读汇总，不改业务入口）。
+  Widget _buildSummarySide(McColors c) {
+    final counts = glossarySourceCounts(
+      widget.cfg.glossary,
+      ignore: widget.cfg.glossaryIgnore,
+    );
+    final total = counts.effective > 0 ? counts.effective : 1;
+    Widget bar(String label, int value, Color color) {
+      final ratio = (value / total).clamp(0.0, 1.0);
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(fontSize: 11, color: c.text2),
+                  ),
+                ),
+                Text(
+                  '$value',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.text,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(3),
+              child: LinearProgressIndicator(
+                value: ratio,
+                minHeight: 4,
+                backgroundColor: c.line2,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    Widget infoRow(String title, String note) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: c.text,
+              ),
+            ),
+          ),
+          Text(note, style: TextStyle(fontSize: 10.5, color: c.muted)),
+        ],
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 13, 14, 14),
+          decoration: BoxDecoration(
+            color: c.card,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.line2),
+          ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _buildStatusBar(),
-              const SizedBox(height: 8),
-              _buildToolbar(),
-              const SizedBox(height: 8),
-              if (_dragOver)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    '松开鼠标导入 .json 词库（合并到「我的词库」）',
-                    style: TextStyle(fontSize: 12, color: c.grass),
-                  ),
+              Text(
+                '当前词库',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: c.text2,
                 ),
-              _buildListView(),
-              const SizedBox(height: 8),
-              // 维护区内容增加（新增/翻译/试译）后，窄屏下可能超过列表外的
-              // 剩余高度；让它自身收缩并可滚动，避免整页 Column 溢出报错。
-              Flexible(
-                fit: FlexFit.loose,
-                child: SingleChildScrollView(child: _buildMaintenanceBar()),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '$_effectiveCount',
+                key: const Key('glossary_side_effective'),
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w800,
+                  color: c.text,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                '合并去重后的有效内置词条',
+                style: TextStyle(fontSize: 10.5, color: c.muted),
+              ),
+              const SizedBox(height: 12),
+              bar('我的词库', counts.user, c.grass),
+              bar('CFPA 标准', counts.cfpaBuiltin, c.diamond),
+              bar(
+                '基础与其他内置',
+                counts.baseBuiltin +
+                    counts.mc1710Builtin +
+                    counts.i18ndictBuiltin +
+                    counts.deltaBuiltin,
+                c.gold,
               ),
             ],
           ),
         ),
-      ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+          decoration: BoxDecoration(
+            color: c.card,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.line2),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                '质量与快照',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: c.text2,
+                ),
+              ),
+              infoRow('词库审计', '${_stats.duplicateGroups} 组待处理'),
+              Divider(height: 1, color: c.line2),
+              infoRow('自动修复', '预览后应用'),
+              Divider(height: 1, color: c.line2),
+              infoRow('滚动快照', '最近 10 份'),
+              Divider(height: 1, color: c.line2),
+              infoRow('词库试译', '输入短语测试'),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
+                decoration: BoxDecoration(
+                  color: c.grassSoft.withValues(alpha: 0.4),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  '批量操作：翻译、替换与忽略可在左侧列表和下方操作区完成。',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    color: c.text2,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
@@ -1580,7 +1766,9 @@ class _GlossaryTabState extends State<GlossaryTab> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 12,
-              color: _stats.duplicateGroups > 0 ? Colors.deepOrange : McColors.of(context).muted,
+              color: _stats.duplicateGroups > 0
+                  ? Colors.deepOrange
+                  : McColors.of(context).muted,
             ),
           ),
         ),
@@ -1594,10 +1782,7 @@ class _GlossaryTabState extends State<GlossaryTab> {
               context: context,
               builder: (_) => AlertDialog(
                 title: const Text('词库来源与合规'),
-                content: SizedBox(
-                  width: 520,
-                  child: _buildSourcePanel(),
-                ),
+                content: SizedBox(width: 520, child: _buildSourcePanel()),
                 actions: [
                   TextButton(
                     onPressed: () => Navigator.of(context).pop(),
@@ -1742,7 +1927,10 @@ class _GlossaryTabState extends State<GlossaryTab> {
             if (_matchInfo.isNotEmpty)
               Text(
                 _matchInfo,
-                style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: McColors.of(context).muted,
+                ),
               ),
           ],
         ),
@@ -1929,8 +2117,9 @@ class _GlossaryTabState extends State<GlossaryTab> {
                       builder: (context, scrolling, _) => ListView.builder(
                         controller: _scrollCtrl,
                         // 给右侧字母索引留出空间，避免行尾按钮被遮挡。
-                        padding:
-                            EdgeInsets.only(right: letterRailVisible ? 30 : 0),
+                        padding: EdgeInsets.only(
+                          right: letterRailVisible ? 30 : 0,
+                        ),
                         itemCount: _rows.length,
                         itemExtent: _rowHeight,
                         addAutomaticKeepAlives: false,
@@ -1983,8 +2172,10 @@ class _GlossaryTabState extends State<GlossaryTab> {
     // ArgumentError，这里先夹到 0 再收紧，保证索引栏只会缩成 0 高度。
     final maxRail = availableHeight > 16 ? availableHeight - 16 : 0.0;
     if (maxRail <= 0) return const SizedBox.shrink();
-    final railHeight =
-        (_letterJumpOrder.length * perLetter).clamp(0.0, maxRail);
+    final railHeight = (_letterJumpOrder.length * perLetter).clamp(
+      0.0,
+      maxRail,
+    );
     return Positioned(
       right: 12,
       top: (availableHeight - railHeight) / 2,
@@ -2191,7 +2382,8 @@ class _GlossaryTabState extends State<GlossaryTab> {
                 ),
                 OutlinedButton.icon(
                   key: const Key('glossary_trial_add_button'),
-                  onPressed: (_trialZh != null &&
+                  onPressed:
+                      (_trialZh != null &&
                           _trialZh!.isNotEmpty &&
                           _trialKind != 'asis')
                       ? _trialAddToUser
@@ -2332,7 +2524,9 @@ class _GlossaryTileState extends State<_GlossaryTile> {
   }
 
   Widget _highlight(String text, bool hit, bool isBuiltin) {
-    final base = TextStyle(color: isBuiltin ? McColors.of(context).muted : null);
+    final base = TextStyle(
+      color: isBuiltin ? McColors.of(context).muted : null,
+    );
     final q = widget.query;
     if (!hit || q.isEmpty) {
       return Text(

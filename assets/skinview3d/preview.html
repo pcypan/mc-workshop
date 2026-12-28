@@ -32,6 +32,10 @@
   /* 编辑模式（URL 带 #edit）：没有顶部标题条，也没有底部工具栏，
      这个 3D 视图只负责取格，不提供换模型/放动画的按钮。 */
   body.edit #toolbar, body.edit #topbar { display: none; }
+  /* 首页嵌入模式（?embed=1）：Flutter 侧已有标题和工具条，这里只留浅蓝
+     渐变舞台上的角色本体，避免出现两层标题。 */
+  body.embed #toolbar, body.embed #topbar { display: none; }
+  body.embed, body.embed #stage { background: #EAF4FF; }
 
   /* 顶部标题条：显示当前皮肤名，左上一个返回按钮（由 Flutter 侧控制显隐） */
   #topbar {
@@ -465,6 +469,12 @@
     opt = opt || {};
     var v = ensureViewer();
     if (!v) return false;
+
+    // 首页嵌入：浅蓝舞台 + 隐藏 Web 自带标题/工具栏（Flutter 已有整套控件）。
+    if (location.search.indexOf('embed=1') >= 0) {
+      document.body.classList.add('embed');
+      v.background = 0xeaf4ff;
+    }
 
     el('skinName').textContent = opt.name || '皮肤预览';
     el('skinMeta').textContent = (opt.model === 'slim' ? '纤细模型' : '经典模型')

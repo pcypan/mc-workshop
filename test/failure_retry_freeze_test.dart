@@ -34,7 +34,8 @@ void main() {
     });
 
     // 模拟用户在设置页切到付费 API：配置生效后点重试。
-    final cfg = _CountingConfig(dataDir: tmp.path)..backend = BackendKind.openai;
+    final cfg = _CountingConfig(dataDir: tmp.path)
+      ..backend = BackendKind.openai;
     cfg.engine.apiKey = 'fake-key-for-test';
     cfg.engine.baseUrl = 'http://127.0.0.1:1/v1';
     // 模拟内置 CFPA 级别的大词库：逐条重建索引会非常昂贵。
@@ -56,28 +57,28 @@ void main() {
 
     await tester.binding.setSurfaceSize(const Size(1100, 760));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(MaterialApp(
-      theme: ThemeData(brightness: Brightness.dark),
-      home: Scaffold(
-        body: FailureQueueTab(
-          cfg: cfg,
-          failureQueue: queue,
-          onLog: (_) {},
-          onWarn: (_) {},
-          retryBackend: (flat) async => (
-            {for (final k in flat.keys) k: '译-$k'},
-            <String>[],
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark),
+        home: Scaffold(
+          body: FailureQueueTab(
+            cfg: cfg,
+            failureQueue: queue,
+            onLog: (_) {},
+            onWarn: (_) {},
+            retryBackend: (flat) async =>
+                ({for (final k in flat.keys) k: '译-$k'}, <String>[]),
           ),
         ),
       ),
-    ));
+    );
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('failure_retry')));
     await tester.pumpAndSettle();
 
     // 用户确切症状：重试后 UI 应恢复，失败项全部解决，词库只批量写一次。
-    expect(find.widgetWithText(OutlinedButton, '重试失败项'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, '重试可重试项'), findsOneWidget);
     expect(queue.unresolvedCount, 0, reason: '成功译文应标记失败项为已解决');
     expect(cfg.glossary['Source0'], '译-Source0');
     expect(cfg.mergeCalls, 1, reason: 'N 条译文只应触发一次全量词库索引重建');

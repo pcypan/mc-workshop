@@ -1,11 +1,23 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';
 
 void main() {
+  test('顶栏默认强调蓝为亮蓝，且随强调色与深浅主题变化', () {
+    final lightBlue = McColors.forAccent(Brightness.light, McAccent.blue);
+    final darkBlue = McColors.forAccent(Brightness.dark, McAccent.blue);
+    final purple = McColors.forAccent(Brightness.light, McAccent.purple);
+    expect(lightBlue.topBarStart.b, greaterThan(lightBlue.topBarStart.r));
+    expect(lightBlue.topBarStart.b, greaterThan(lightBlue.topBarStart.g));
+    expect(lightBlue.topBarStart, isNot(lightBlue.topBarEnd));
+    expect(lightBlue.topBarStart, isNot(purple.topBarStart));
+    expect(lightBlue.topBarStart, isNot(darkBlue.topBarStart));
+  });
+
   test('AppConfig 新配色字段默认值：底色 cool 冷灰 / 强调蓝 / 正文 auto', () {
     final cfg = AppConfig(dataDir: 'D:/tmp');
     expect(cfg.accentColor, 'blue');

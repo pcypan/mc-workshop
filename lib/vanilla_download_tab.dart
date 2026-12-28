@@ -21,7 +21,6 @@ import 'launcher/loader_version_resolver.dart';
 import 'launcher/vanilla_versions.dart';
 import 'ui/download_pause_button.dart';
 import 'ui/theme.dart';
-import 'ui/widgets.dart';
 
 class VanillaDownloadTab extends StatefulWidget {
   const VanillaDownloadTab({
@@ -93,6 +92,12 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
   ModLoaderKind? _loaderKind;
   String _loaderVersion = '';
 
+  /// 单页安装卡里选中的 OptiFine（与 _loaderKind 互斥）。
+  bool _optifineSelected = false;
+
+  /// 已经发起过推荐版本探测的 MC 版本，避免重复联网。
+  String _probedId = '';
+
   /// Forge/NeoForge 推荐版本解析结果：null = 还没解析，'…' = 解析中，
   /// 空串 = 没查到，其它 = 推荐版本号（直接显示在行尾，PCL 同款）。
   final Map<ModLoaderKind, String> _loaderHints = {};
@@ -101,14 +106,6 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
   void dispose() {
     super.dispose();
   }
-
-  /// 四组展开状态：默认展开正式版与预览版。
-  final Map<VanillaGroup, bool> _expanded = {
-    VanillaGroup.release: true,
-    VanillaGroup.snapshot: true,
-    VanillaGroup.ancient: false,
-    VanillaGroup.aprilFools: false,
-  };
 
   @override
   void initState() {
@@ -120,6 +117,13 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     _versions = _readManifestCache();
     if (_versions.isNotEmpty) {
       _status = '已加载 ${_versions.length} 个版本（本地缓存）';
+      _picked = latestReleaseAndSnapshot(_versions).$1 ?? _versions.first;
+      if (widget.probeLoaders) {
+        _probedId = _picked!.id;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _probeLoaderHints(_picked!);
+        });
+      }
     }
     // PCL 式体验：点进「原版游戏」就能看到版本列表，不用先点按钮。
     if (widget.autoLoad) {
@@ -127,7 +131,6 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
         if (mounted && !_loading) _loadVersions(silent: true);
       });
     }
-
   }
 
   /// 原版安装位置（游戏根）：本页选过的目录优先；否则用软件安装目录。
@@ -231,7 +234,12 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
         _status = list.isEmpty
             ? '没有取到版本清单，检查网络或切换下载源重试'
             : '已加载 ${list.length} 个版本';
+        if (list.isNotEmpty &&
+            (_picked == null || !list.any((e) => e.id == _picked!.id))) {
+          _picked = latestReleaseAndSnapshot(list).$1 ?? list.first;
+        }
       });
+      if (list.isNotEmpty && mounted) _ensureProbe(_picked!);
       _writeManifestCache(list);
       widget.onLog('原版版本清单：${list.length} 个');
     } catch (e) {
@@ -420,7 +428,6 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       if (!mounted) return;
       widget.onLog('OptiFine 安装完成（MC $mc）');
       _notifyInstalled(_mcDir, '');
-      if (mounted && context.mounted) Navigator.pop(context);
     } catch (e) {
       widget.onWarn('安装 OptiFine 失败：$e');
       if (mounted) setState(() => _status = '安装 OptiFine 失败：$e');
@@ -530,9 +537,6 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
       widget.onLog('$label 安装完成：$id');
       _notifyInstalled(_mcDir, id);
       widget.onLoaderInstalled?.call(id);
-      if (mounted && context.mounted) {
-        Navigator.pop(context);
-      }
       if (mounted) {
         setState(() => _status = '✓ 已安装 $id，已加入版本管理');
       }
@@ -553,91 +557,761 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     final picked = _picked;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(24, 18, 24, 18),
-      child: picked == null
-          ? _buildVersionList(c)
-          : _buildLoaderPage(c, picked),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(22, 16, 22, 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _pageHeader(c),
+          if (_progress != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: _progress!.ratio,
+                  minHeight: 4,
+                ),
+              ),
+            ),
+          const SizedBox(height: 14),
+          if (_versions.isEmpty && _loadError.isNotEmpty)
+            _errorPanel(c)
+          else
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 1040;
+                if (!wide) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _versionGroups(c, crossAxisCount: 1),
+                      const SizedBox(height: 12),
+                      _installCard(c, picked),
+                    ],
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 7,
+                      child: _versionGroups(c, crossAxisCount: 2),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(flex: 5, child: _installCard(c, picked)),
+                  ],
+                );
+              },
+            ),
+        ],
+      ),
     );
   }
 
-  // ===== 阶段 A：版本列表（PCL「下载 → 游戏」） =====
-
-  Widget _buildVersionList(McColors c) {
-    final grouped = groupVanillaVersions(_versions);
-    final (latestRelease, latestSnapshot) = latestReleaseAndSnapshot(_versions);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _pageHeader(McColors c) {
+    final working = _busy || _loaderBusy;
+    final label = _status.isNotEmpty
+        ? _status
+        : _versions.isEmpty
+        ? '等待获取版本清单'
+        : '版本清单已更新';
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          children: [
-            const McSectionLabel('原版游戏'),
-            const Spacer(),
-            Tooltip(
-              message: '切换下载源后会自动重新获取清单',
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.swap_horiz_outlined, size: 14, color: c.muted),
-                  const SizedBox(width: 4),
-                  Text('镜像', style: TextStyle(fontSize: 11.5, color: c.text2)),
-                  SizedBox(
-                    width: 40,
-                    height: 28,
-                    child: Switch(
-                      value: _useMirror,
-                      onChanged: _busy ? null : _toggleMirror,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                  ),
-                ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '下载',
+                style: TextStyle(
+                  fontSize: 24,
+                  fontWeight: FontWeight.w800,
+                  color: c.text,
+                  height: 1.15,
+                ),
               ),
-            ),
-            const SizedBox(width: 6),
-            OutlinedButton.icon(
-              onPressed: _loading || _busy
-                  ? null
-                  : () => _loadVersions(force: true),
-              icon: const Icon(Icons.refresh, size: 16),
-              label: Text(_loading ? '获取中…' : '刷新列表'),
-            ),
-          ],
+              const SizedBox(height: 6),
+              Text(
+                '安装原版游戏，再按需要添加 Forge、NeoForge、Fabric 或 OptiFine。',
+                style: TextStyle(fontSize: 12.5, color: c.muted),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                '游戏目录：$_mcDir',
-                style: TextStyle(fontSize: 11, color: c.muted),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+        const SizedBox(width: 10),
+        Flexible(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: c.line2),
             ),
-            TextButton.icon(
-              onPressed: _busy ? null : _chooseDir,
-              icon: const Icon(Icons.folder_open_outlined, size: 14),
-              label: const Text('更改', style: TextStyle(fontSize: 11.5)),
-            ),
-          ],
-        ),
-        if (_status.isNotEmpty) ...[
-          Text(_status, style: TextStyle(fontSize: 11.5, color: c.text2)),
-          if (_progress != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: LinearProgressIndicator(
-                value: _progress!.ratio,
-                minHeight: 4,
-              ),
-            ),
-          const SizedBox(height: 6),
-        ],
-        if (_busy)
-          Align(
-            alignment: Alignment.centerLeft,
             child: Row(
               mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 7,
+                  height: 7,
+                  decoration: BoxDecoration(
+                    color: working || _loading || _loadError.isNotEmpty
+                        ? (_loadError.isNotEmpty ? c.red : c.grass)
+                        : c.grass,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.text2,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        OutlinedButton.icon(
+          onPressed: _loading || working
+              ? null
+              : () => _loadVersions(force: true),
+          style: OutlinedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            minimumSize: const Size(0, 34),
+          ),
+          icon: Icon(Icons.refresh, size: 15, color: c.text2),
+          label: Text('刷新', style: TextStyle(fontSize: 11.5, color: c.text2)),
+        ),
+      ],
+    );
+  }
+
+  Widget _errorPanel(McColors c) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 26, 20, 26),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        children: [
+          Icon(Icons.wifi_off_outlined, size: 30, color: c.muted),
+          const SizedBox(height: 10),
+          Text(
+            '版本清单获取失败：$_loadError\n检查网络，或点下方「重试」重新获取。',
+            style: TextStyle(fontSize: 12.5, color: c.text2, height: 1.6),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 14),
+          OutlinedButton.icon(
+            onPressed: () => _loadVersions(force: true),
+            icon: const Icon(Icons.refresh, size: 14),
+            label: const Text('重试', style: TextStyle(fontSize: 11.5)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _versionGroups(McColors c, {required int crossAxisCount}) {
+    final grouped = groupVanillaVersions(_versions);
+    final release = grouped[VanillaGroup.release] ?? const <RemoteVersion>[];
+    final snapshot = grouped[VanillaGroup.snapshot] ?? const <RemoteVersion>[];
+    final ancient = grouped[VanillaGroup.ancient] ?? const <RemoteVersion>[];
+    final fools = grouped[VanillaGroup.aprilFools] ?? const <RemoteVersion>[];
+    return GridView(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: crossAxisCount,
+        mainAxisSpacing: 12,
+        crossAxisSpacing: 12,
+        mainAxisExtent: crossAxisCount == 1 ? 292 : 282,
+      ),
+      children: [
+        _groupPanel(
+          c,
+          '最新正式版',
+          release,
+          previewLimit: 3,
+          pendingText: '正在获取最新正式版…',
+          tagOf: (i, _) => i == 0 ? '最新发布' : '正式版',
+        ),
+        _groupPanel(
+          c,
+          '预览与快照',
+          snapshot,
+          previewLimit: 3,
+          tagOf: (_, v) =>
+              (v.id.contains('pre') || v.id.contains('rc')) ? '预览' : '快照',
+        ),
+        _groupPanel(
+          c,
+          '经典版本',
+          ancient,
+          previewLimit: 5,
+          tagOf: (i, _) => i < 2 ? '热门' : '经典',
+        ),
+        _groupPanel(
+          c,
+          '历史与愚人节',
+          fools,
+          previewLimit: 3,
+          tagOf: (_, _) => '愚人节',
+        ),
+      ],
+    );
+  }
+
+  Widget _groupPanel(
+    McColors c,
+    String title,
+    List<RemoteVersion> allItems, {
+    required int previewLimit,
+    String? pendingText,
+    required String Function(int index, RemoteVersion v) tagOf,
+  }) {
+    final pending = _versions.isEmpty;
+    final items = allItems.take(previewLimit).toList();
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: c.text,
+                ),
+              ),
+              const SizedBox(width: 8),
+              if (pending)
+                Text('获取中…', style: TextStyle(fontSize: 10.5, color: c.muted))
+              else
+                Text(
+                  '${allItems.length} 个',
+                  style: TextStyle(fontSize: 10.5, color: c.muted),
+                ),
+              const Spacer(),
+              if (!pending && allItems.length > previewLimit)
+                InkWell(
+                  key: Key('vanilla_group_all_$title'),
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: () =>
+                      _showAllVersionsDialog(title, allItems, tagOf),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '查看全部',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: c.grassDeep,
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 14,
+                          color: c.grassDeep,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (items.isEmpty)
+            Expanded(
+              child: pending && pendingText != null
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: c.grass,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              pendingText,
+                              style: TextStyle(fontSize: 11, color: c.muted),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  : Center(
+                      child: Text(
+                        pending ? '正在获取版本清单…' : '暂无该类型版本',
+                        style: TextStyle(fontSize: 11, color: c.muted),
+                      ),
+                    ),
+            )
+          else
+            Expanded(
+              child: SingleChildScrollView(
+                physics: const NeverScrollableScrollPhysics(),
+                child: Column(
+                  children: [
+                    for (var i = 0; i < items.length; i++)
+                      _versionRow(c, items[i], tagOf(i, items[i])),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 完整版本清单：支持搜索、滚动查看该分组全部版本并点选。
+  Future<void> _showAllVersionsDialog(
+    String title,
+    List<RemoteVersion> allItems,
+    String Function(int index, RemoteVersion v) tagOf,
+  ) async {
+    final chosen = await showDialog<RemoteVersion>(
+      context: context,
+      builder: (_) => _VersionListDialog(
+        title: title,
+        allItems: allItems,
+        tagOf: tagOf,
+        selectedId: _picked?.id,
+      ),
+    );
+    if (chosen != null && mounted) _selectVersion(chosen);
+  }
+
+  Widget _miniTag(McColors c, String text, {bool primary = false}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 3),
+      decoration: BoxDecoration(
+        color: primary ? c.grassSoft : c.card2,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 9,
+          fontWeight: FontWeight.w600,
+          color: primary ? c.grassDeep : c.text2,
+        ),
+        maxLines: 1,
+        softWrap: false,
+      ),
+    );
+  }
+
+  Widget _versionRow(McColors c, RemoteVersion v, String tag) {
+    final selected = _picked?.id == v.id;
+    final primary = tag == '最新发布' || tag == '热门';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Material(
+        color: selected
+            ? c.grassSoft.withValues(alpha: 0.55)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          key: Key('vanilla_version_row_${v.id}'),
+          borderRadius: BorderRadius.circular(8),
+          onTap: _busy || _loaderBusy ? null : () => _selectVersion(v),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    v.id,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      color: c.text,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (formatReleaseDate(v.releaseTime).isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.card2,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      formatReleaseDate(v.releaseTime),
+                      style: TextStyle(fontSize: 9.5, color: c.muted),
+                    ),
+                  ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 58,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: _miniTag(c, tag, primary: primary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _infoBox(
+    McColors c, {
+    required String label,
+    required String title,
+    required String subtitle,
+    Widget? trailing,
+    VoidCallback? onTap,
+  }) {
+    final content = Container(
+      padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: c.line2),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: TextStyle(fontSize: 10.5, color: c.muted)),
+                const SizedBox(height: 3),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 10.5, color: c.muted),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          if (trailing != null) ...[const SizedBox(width: 8), trailing],
+        ],
+      ),
+    );
+    if (onTap == null) return content;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: content,
+      ),
+    );
+  }
+
+  Widget _loaderChip(
+    McColors c,
+    String label,
+    bool selected,
+    VoidCallback? onTap,
+  ) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? c.grassSoft : c.card,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: selected ? c.grass : c.line2),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? c.grassDeep : c.text2,
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _versionTypeLabel(RemoteVersion v) {
+    final g = vanillaGroupOf(v);
+    if (g == VanillaGroup.release) return '正式版';
+    if (g == VanillaGroup.aprilFools) return '愚人节版';
+    if (g == VanillaGroup.ancient) return '经典版本';
+    return (v.id.contains('pre') || v.id.contains('rc')) ? '预览版' : '快照';
+  }
+
+  String _selectedVersionLabel(RemoteVersion v) {
+    final latest = latestReleaseAndSnapshot(_versions).$1;
+    if (latest != null && latest.id == v.id) return '最新正式版';
+    return _versionTypeLabel(v);
+  }
+
+  Widget _installCard(McColors c, RemoteVersion? picked) {
+    final working = _busy || _loaderBusy;
+    final kind = _loaderKind;
+    final suffix = _optifineSelected
+        ? ' · OptiFine'
+        : kind != null
+        ? ' · ${_loaderLabel(kind)}'
+        : '';
+    String loaderTitle;
+    String loaderSubtitle;
+    String? loaderStatus;
+    if (_optifineSelected) {
+      loaderTitle = 'OptiFine · 本地安装器';
+      loaderSubtitle = '安装时选择从 optifine.net 下载的 installer';
+    } else if (kind == null) {
+      loaderTitle = '纯原版 · 无需加载器';
+      loaderSubtitle = '直接下载 Minecraft 原版客户端与资源文件';
+    } else {
+      final hint = _loaderHints[kind];
+      final resolved = _loaderVersion.isNotEmpty
+          ? _loaderVersion
+          : (hint != null && hint.isNotEmpty && hint != '…' ? hint : '');
+      loaderTitle =
+          '${_loaderLabel(kind)} Loader ${resolved.isEmpty ? '自动推荐' : resolved}';
+      loaderSubtitle = '加载器版本与游戏版本将一起校验';
+      loaderStatus = _loaderStatusText(kind);
+    }
+    final sourceTitle = _useMirror ? 'BMCLAPI 国内镜像' : 'Mojang 官方源';
+    final sourceSubtitle = _useMirror
+        ? '官方 Mojang 源可随时切换'
+        : 'BMCLAPI 国内镜像可随时切换';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '安装新游戏',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: c.text,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '选择版本与加载器后一次完成下载。',
+            style: TextStyle(fontSize: 11, color: c.muted),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.line2),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '选中的游戏版本',
+                  style: TextStyle(fontSize: 10.5, color: c.muted),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  picked == null
+                      ? '正在获取版本清单…'
+                      : 'Minecraft ${picked.id} · ${_selectedVersionLabel(picked)}',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w800,
+                    color: c.text,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '也可以从左侧选择任意正式版、快照或愚人节版本',
+                  style: TextStyle(fontSize: 10.5, color: c.muted),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            '加载器（可不选）',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: c.text2,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              _loaderChip(
+                c,
+                'Fabric',
+                kind == ModLoaderKind.fabric && !_optifineSelected,
+                working ? null : () => _chooseLoader(ModLoaderKind.fabric),
+              ),
+              _loaderChip(
+                c,
+                'Forge',
+                kind == ModLoaderKind.forge && !_optifineSelected,
+                working ? null : () => _chooseLoader(ModLoaderKind.forge),
+              ),
+              _loaderChip(
+                c,
+                'NeoForge',
+                kind == ModLoaderKind.neoForge && !_optifineSelected,
+                working ? null : () => _chooseLoader(ModLoaderKind.neoForge),
+              ),
+              _loaderChip(
+                c,
+                'OptiFine',
+                _optifineSelected,
+                working ? null : _selectOptiFine,
+              ),
+              _loaderChip(
+                c,
+                '纯原版',
+                kind == null && !_optifineSelected,
+                working ? null : _selectPure,
+              ),
+            ],
+          ),
+          if (_optifineSelected)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: working ? null : _openOptiFineSite,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                ),
+                icon: Icon(Icons.open_in_new, size: 13, color: c.diamond),
+                label: Text(
+                  '打开 OptiFine 官网下载 installer ↗',
+                  style: TextStyle(fontSize: 10.5, color: c.diamond),
+                ),
+              ),
+            ),
+          const SizedBox(height: 10),
+          _infoBox(
+            c,
+            label: '加载器版本',
+            title: loaderTitle,
+            subtitle: loaderSubtitle,
+            trailing: loaderStatus == null
+                ? null
+                : Text(
+                    loaderStatus,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.grassDeep,
+                    ),
+                  ),
+          ),
+          const SizedBox(height: 10),
+          _infoBox(
+            c,
+            label: '下载源',
+            title: sourceTitle,
+            subtitle: sourceSubtitle,
+            trailing: Icon(Icons.swap_horiz, size: 17, color: c.text2),
+            onTap: working ? null : () => _toggleMirror(!_useMirror),
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 7, 4, 7),
+            decoration: BoxDecoration(
+              color: c.card2,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.line2),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.folder_outlined, size: 16, color: c.text2),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '$_mcDir${Platform.pathSeparator}versions',
+                    style: TextStyle(fontSize: 11, color: c.text2),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                TextButton(
+                  onPressed: working ? null : _chooseDir,
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size(0, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                  child: const Text('更改', style: TextStyle(fontSize: 11.5)),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '游戏会直接登记到版本管理；Java 缺失时安装后会给出下载入口。',
+            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.45),
+          ),
+          const SizedBox(height: 12),
+          if (working)
+            Row(
               children: [
                 TextButton.icon(
                   onPressed: () {
@@ -659,279 +1333,72 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
                   ),
               ],
             ),
-          ),
-        const SizedBox(height: 8),
-        Expanded(
-          child: _versions.isEmpty && _loadError.isNotEmpty
-              ? McEmpty(
-                  '版本清单获取失败：$_loadError\n'
-                  '检查网络，或到设置里换下载源后点「重试」。',
-                  icon: Icons.wifi_off_outlined,
-                  child: OutlinedButton.icon(
-                    onPressed: () => _loadVersions(force: true),
-                    icon: const Icon(Icons.refresh, size: 14),
-                    label: const Text('重试', style: TextStyle(fontSize: 11)),
-                  ),
-                )
-              : ListView(
-                  children: [
-                    // 固定结构：最新版本卡 + 四个分组卡始终在，
-                    // 数据没到就用占位行，版面不跳、不出现整屏转圈。
-                    _latestCard(
-                      c,
-                      latestRelease,
-                      latestSnapshot,
-                      pending: _versions.isEmpty,
-                    ),
-                    const SizedBox(height: 10),
-                    for (final g in VanillaGroup.values)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: _groupCard(c, g, grouped[g] ?? const []),
-                      ),
-                  ],
+          SizedBox(
+            height: 46,
+            child: FilledButton.icon(
+              onPressed: working || picked == null ? null : _startDownload,
+              style: FilledButton.styleFrom(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
                 ),
-        ),
-      ],
-    );
-  }
-
-  /// 方块图标：正式版用草方块色，预览版用命令方块色（PCL 列表左侧同款位）。
-  Widget _mcIconBox(McColors c, {bool snapshot = false, double size = 34}) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        color: snapshot ? c.gold.withValues(alpha: 0.16) : c.grassSoft,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Icon(
-        snapshot ? Icons.auto_awesome_mosaic_outlined : Icons.terrain_outlined,
-        size: size * 0.6,
-        color: snapshot ? c.gold : c.grass,
-      ),
-    );
-  }
-
-  Widget _latestCard(
-    McColors c,
-    RemoteVersion? release,
-    RemoteVersion? snapshot, {
-    bool pending = false,
-  }) {
-    return McCardBox(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '最新版本',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: c.text,
+              ),
+              icon: Icon(
+                working
+                    ? Icons.hourglass_top_outlined
+                    : Icons.download_outlined,
+                size: 18,
+              ),
+              label: Text(
+                working
+                    ? '下载中…'
+                    : picked == null
+                    ? '下载并安装'
+                    : '下载并安装 ${picked.id}$suffix',
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 6),
-          if (release != null)
-            _latestRow(c, release, '最新正式版', false)
-          else if (pending)
-            _placeholderRow(c, '正在获取最新正式版…'),
-          if (snapshot != null)
-            _latestRow(c, snapshot, '最新预览版', true)
-          else if (pending)
-            _placeholderRow(c, '正在获取最新预览版…'),
-        ],
-      ),
-    );
-  }
-
-  /// 数据未到时的占位行：保持行高与真实行一致，列表不会因为数据到了就跳动。
-  Widget _placeholderRow(McColors c, String text) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: c.card2,
-              borderRadius: BorderRadius.circular(6),
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(text, style: TextStyle(fontSize: 11.5, color: c.muted)),
-          ),
-          const SizedBox(
-            width: 14,
-            height: 14,
-            child: CircularProgressIndicator(strokeWidth: 2),
           ),
         ],
       ),
     );
   }
 
-  Widget _latestRow(McColors c, RemoteVersion v, String tag, bool snapshot) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: _busy ? null : () => _openLoaderPage(v),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Row(
-          children: [
-            _mcIconBox(c, snapshot: snapshot),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    v.id,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: c.text,
-                    ),
-                  ),
-                  Text(
-                    '$tag，发布于 ${formatReleaseDate(v.releaseTime)}',
-                    style: TextStyle(fontSize: 10.5, color: c.muted),
-                  ),
-                ],
-              ),
-            ),
-            Icon(Icons.chevron_right, size: 18, color: c.muted),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 分组折叠卡：整行可点，右侧箭头指示展开状态（PCL 下载页同款）。
-  Widget _groupCard(McColors c, VanillaGroup g, List<RemoteVersion> list) {
-    final open = _expanded[g] ?? false;
-    return McCardBox(
-      padding: const EdgeInsets.fromLTRB(14, 2, 10, 2),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: () => setState(() => _expanded[g] = !open),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Row(
-                children: [
-                  Text(
-                    g.label,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: c.text,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    _versions.isEmpty ? '获取中…' : '${list.length} 个版本',
-                    style: TextStyle(fontSize: 10.5, color: c.muted),
-                  ),
-                  const Spacer(),
-                  Icon(
-                    open ? Icons.expand_less : Icons.expand_more,
-                    size: 20,
-                    color: c.muted,
-                  ),
-                ],
-              ),
-            ),
-          ),
-          if (open)
-            if (list.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12, left: 2),
-                child: Text(
-                  _versions.isEmpty ? '正在获取版本清单…' : '暂无该类型版本',
-                  style: TextStyle(fontSize: 11, color: c.muted),
-                ),
-              )
-            else
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: Column(
-                  children: [for (final v in list) _versionRow(c, v)],
-                ),
-              ),
-        ],
-      ),
-    );
-  }
-
-  Widget _versionRow(McColors c, RemoteVersion v) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: _busy ? null : () => _openLoaderPage(v),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(2, 7, 2, 7),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                v.id,
-                style: TextStyle(fontSize: 12, color: c.text2),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            Text(
-              formatReleaseDate(v.releaseTime),
-              style: TextStyle(fontSize: 10.5, color: c.muted),
-            ),
-            const SizedBox(width: 4),
-            Icon(Icons.chevron_right, size: 16, color: c.muted),
-          ],
-        ),
-      ),
-    );
-  }
-
-  // ===== 阶段 B：给选中版本挑加载器（PCL「安装加载器」页） =====
-
-  void _openLoaderPage(RemoteVersion v) {
+  void _selectVersion(RemoteVersion v) {
+    if (_busy || _loaderBusy) return;
+    final changed = _picked?.id != v.id;
     setState(() {
       _picked = v;
-      _loaderKind = null;
-      _loaderVersion = '';
-      _loaderHints.clear();
-      _status = '';
-      _progress = null;
+      if (changed) {
+        _loaderHints.clear();
+        _loaderVersion = '';
+        _status = '';
+        _progress = null;
+      }
     });
-    if (widget.probeLoaders) _probeLoaderHints(v);
+    if (changed) _ensureProbe(v);
   }
 
-  void _closeLoaderPage() {
-    setState(() {
-      _picked = null;
-      _loaderKind = null;
-      _loaderVersion = '';
-      _loaderHints.clear();
-    });
+  void _ensureProbe(RemoteVersion v) {
+    if (!widget.probeLoaders || _probedId == v.id) return;
+    _probedId = v.id;
+    _probeLoaderHints(v);
   }
 
-  /// 进页面就先把 Forge / NeoForge 的推荐版本解析出来，行尾直接显示版本号；
-  /// 解析失败只把状态落回「可以添加」，不打扰用户。
+  /// 进页面就先把 Forge / NeoForge 的推荐版本解析出来；解析失败只把状态
+  /// 落回空串，不打扰用户。
   Future<void> _probeLoaderHints(RemoteVersion v) async {
     for (final kind in const [ModLoaderKind.forge, ModLoaderKind.neoForge]) {
       if (!mounted) return;
       setState(() => _loaderHints[kind] = '…');
       try {
         final ver = await resolveLoaderVersion(kind, v.id);
-        if (!mounted) return;
+        if (!mounted || _picked?.id != v.id) return;
         setState(() => _loaderHints[kind] = ver ?? '');
       } catch (_) {
-        if (!mounted) return;
+        if (!mounted || _picked?.id != v.id) return;
         setState(() => _loaderHints[kind] = '');
       }
     }
@@ -944,113 +1411,7 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     ModLoaderKind.quilt => 'Quilt',
   };
 
-  Widget _buildLoaderPage(McColors c, RemoteVersion v) {
-    final snapshot = v.type != 'release';
-    final working = _busy || _loaderBusy;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
-          children: [
-            IconButton(
-              tooltip: '返回版本列表',
-              onPressed: working ? null : _closeLoaderPage,
-              icon: const Icon(Icons.arrow_back, size: 20),
-            ),
-            const SizedBox(width: 2),
-            _mcIconBox(c, snapshot: snapshot, size: 38),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Container(
-                height: 42,
-                alignment: Alignment.centerLeft,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                decoration: BoxDecoration(
-                  color: c.card,
-                  border: Border.all(color: c.line),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  v.id,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: c.text,
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '安装到 ${_mcDir.split(Platform.pathSeparator).last}'
-              '${Platform.pathSeparator}versions',
-              style: TextStyle(fontSize: 11, color: c.muted),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        if (_status.isNotEmpty) ...[
-          Text(_status, style: TextStyle(fontSize: 11.5, color: c.text2)),
-          if (_progress != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: LinearProgressIndicator(
-                value: _progress!.ratio,
-                minHeight: 4,
-              ),
-            ),
-          const SizedBox(height: 8),
-        ],
-        for (final kind in const [
-          ModLoaderKind.forge,
-          ModLoaderKind.neoForge,
-          ModLoaderKind.fabric,
-        ])
-          _loaderRow(c, kind),
-        _optifineRow(c),
-        const SizedBox(height: 4),
-        Text(
-          '加载器可不选，直接「开始下载」装纯原版；Forge/NeoForge 需要本机 Java 8+，'
-          '安装耗时 1–3 分钟。',
-          style: TextStyle(fontSize: 11, color: c.muted, height: 1.6),
-        ),
-        const Spacer(),
-        Center(
-          child: SizedBox(
-            width: 220,
-            height: 44,
-            child: FilledButton.icon(
-              onPressed: working ? null : _startDownload,
-              icon: Icon(
-                working
-                    ? Icons.hourglass_top_outlined
-                    : Icons.download_outlined,
-                size: 18,
-              ),
-              label: Text(
-                working ? '下载中…' : '开始下载',
-                style: const TextStyle(fontSize: 13.5),
-              ),
-              style: FilledButton.styleFrom(shape: const StadiumBorder()),
-            ),
-          ),
-        ),
-        if (working &&
-            _activeSession != null &&
-            DownloadManager.instance.sessionPausable(_activeSession!))
-          Center(
-            child: DownloadPauseButton(
-              session: _activeSession!,
-              manager: DownloadManager.instance,
-              fontSize: 12,
-            ),
-          ),
-        const SizedBox(height: 10),
-      ],
-    );
-  }
-
-  /// 行尾状态：解析中 / 可添加 / 已选版本（PCL 的灰字状态位）。
+  /// 行尾状态：解析中 / 生成 / 已选版本（PCL 的灰字状态位）。
   String _loaderStatusText(ModLoaderKind kind) {
     if (_loaderKind == kind) {
       return _loaderVersion.isEmpty ? '已选择（自动最新）' : _loaderVersion;
@@ -1061,103 +1422,10 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     return '可以添加';
   }
 
-  Widget _loaderRow(McColors c, ModLoaderKind kind) {
-    final selected = _loaderKind == kind;
-    final working = _busy || _loaderBusy;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: McCardBox(
-        padding: EdgeInsets.zero,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: working ? null : () => _chooseLoader(kind),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-            child: Row(
-              children: [
-                Text(
-                  _loaderLabel(kind),
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: c.text,
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    _loaderStatusText(kind),
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: selected ? c.grassDeep : c.muted,
-                    ),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                Icon(
-                  selected ? Icons.check_circle : Icons.chevron_right,
-                  size: 18,
-                  color: selected ? c.grass : c.muted,
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// OptiFine 与其它加载器不同：官方不提供稳定直链，点行直接选本地 installer。
-  Widget _optifineRow(McColors c) {
-    final working = _busy || _loaderBusy;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: McCardBox(
-        padding: EdgeInsets.zero,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: working ? null : _installOptiFine,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-            child: Row(
-              children: [
-                Text(
-                  'OptiFine',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: c.text,
-                  ),
-                ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Text(
-                    '可选，点这里选本地 installer',
-                    style: TextStyle(fontSize: 11.5, color: c.muted),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                IconButton(
-                  tooltip: '打开 OptiFine 官网下载 installer',
-                  onPressed: working ? null : _openOptiFineSite,
-                  icon: const Icon(Icons.open_in_new, size: 15),
-                  visualDensity: VisualDensity.compact,
-                ),
-                Icon(Icons.chevron_right, size: 18, color: c.muted),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// 点行 = 选中该加载器（再点一次取消）。Forge/NeoForge 用已解析的推荐版本，
-  /// 没解析出来就留空，交给安装函数自己挑最新。
+  /// 点选加载器（再点一次回到纯原版）。
   void _chooseLoader(ModLoaderKind kind) {
     setState(() {
+      _optifineSelected = false;
       if (_loaderKind == kind) {
         _loaderKind = null;
         _loaderVersion = '';
@@ -1171,9 +1439,31 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     });
   }
 
+  void _selectOptiFine() {
+    setState(() {
+      _optifineSelected = !_optifineSelected;
+      if (_optifineSelected) {
+        _loaderKind = null;
+        _loaderVersion = '';
+      }
+    });
+  }
+
+  void _selectPure() {
+    setState(() {
+      _optifineSelected = false;
+      _loaderKind = null;
+      _loaderVersion = '';
+    });
+  }
+
   Future<void> _startDownload() async {
     final v = _picked;
     if (v == null) return;
+    if (_optifineSelected) {
+      await _installOptiFine();
+      return;
+    }
     final kind = _loaderKind;
     if (kind == null) {
       await _install(v);
@@ -1181,5 +1471,214 @@ class _VanillaDownloadTabState extends State<VanillaDownloadTab> {
     }
     // 有选加载器：先装原版，成功后自动接着装加载器（一次点完）。
     await _install(v, thenLoader: kind);
+  }
+}
+
+/// 单个分组的全部版本清单弹窗，自管搜索框控制器生命周期。
+class _VersionListDialog extends StatefulWidget {
+  const _VersionListDialog({
+    required this.title,
+    required this.allItems,
+    required this.tagOf,
+    this.selectedId,
+  });
+
+  final String title;
+  final List<RemoteVersion> allItems;
+  final String Function(int index, RemoteVersion v) tagOf;
+  final String? selectedId;
+
+  @override
+  State<_VersionListDialog> createState() => _VersionListDialogState();
+}
+
+class _VersionListDialogState extends State<_VersionListDialog> {
+  final TextEditingController _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = McColors.of(context);
+    final q = _search.text.trim().toLowerCase();
+    final indexed = [
+      for (var i = 0; i < widget.allItems.length; i++) (i, widget.allItems[i]),
+    ];
+    final shown = q.isEmpty
+        ? indexed
+        : indexed
+            .where((e) => e.$2.id.toLowerCase().contains(q))
+            .toList();
+    return Dialog(
+      key: const Key('vanilla_all_versions_dialog'),
+      backgroundColor: c.card,
+      insetPadding: const EdgeInsets.all(28),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560, maxHeight: 660),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 14, 12, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${widget.title} · 共 ${widget.allItems.length} 个',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: c.text,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: '关闭',
+                    icon: Icon(Icons.close, size: 18, color: c.text2),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                key: const Key('vanilla_all_versions_search'),
+                controller: _search,
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: '搜索版本号，例如 1.20.1 / 24w14a',
+                  prefixIcon: const Icon(Icons.search, size: 17),
+                  suffixIcon: q.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清空搜索',
+                          icon: const Icon(Icons.clear, size: 16),
+                          onPressed: () {
+                            _search.clear();
+                            setState(() {});
+                          },
+                        ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.only(left: 2, bottom: 4),
+                child: Text(
+                  q.isEmpty
+                      ? '按清单顺序排列，可滚动查看全部'
+                      : '匹配 ${shown.length} 个版本',
+                  style: TextStyle(fontSize: 10.5, color: c.muted),
+                ),
+              ),
+              Expanded(
+                child: shown.isEmpty
+                    ? Center(
+                        child: Text(
+                          '没有匹配的版本',
+                          style: TextStyle(fontSize: 12, color: c.muted),
+                        ),
+                      )
+                    : ListView.builder(
+                        primary: false,
+                        itemCount: shown.length,
+                        itemBuilder: (_, i) {
+                          final (origIndex, v) = shown[i];
+                          return _row(
+                            c,
+                            v,
+                            widget.tagOf(origIndex, v),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(McColors c, RemoteVersion v, String tag) {
+    final selected = widget.selectedId == v.id;
+    final primary = tag == '最新发布' || tag == '热门';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Material(
+        color: selected
+            ? c.grassSoft.withValues(alpha: 0.55)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          key: Key('vanilla_dialog_version_row_${v.id}'),
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => Navigator.of(context).pop(v),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    v.id,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      color: c.text,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (formatReleaseDate(v.releaseTime).isNotEmpty)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.card2,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      formatReleaseDate(v.releaseTime),
+                      style: TextStyle(fontSize: 9.5, color: c.muted),
+                    ),
+                  ),
+                const SizedBox(width: 6),
+                SizedBox(
+                  width: 58,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: primary ? c.grassSoft : c.card2,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        tag,
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w600,
+                          color: primary ? c.grassDeep : c.text2,
+                        ),
+                        maxLines: 1,
+                        softWrap: false,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

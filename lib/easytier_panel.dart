@@ -148,6 +148,9 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
   /// 的是「我现在该点哪个」；看过一次后收起，把位置让给房间操作。
   bool _flowOpen = true;
 
+  /// 提权 core 不再弹独立控制台；它的 info 文件日志在这里按需展开。
+  bool _logExpanded = false;
+
   bool get _preparing => _downloading || _installingBundled;
 
   /// 「已看过流程」标记。放 dataDir 而不是配置文件：纯 UI 偏好，
@@ -1403,6 +1406,100 @@ class _EasyTierPanelState extends State<EasyTierPanel> {
               ),
             ),
           ],
+          const SizedBox(height: 10),
+          _coreLogPanel(c),
+        ],
+      ),
+    );
+  }
+
+  /// 软件内运行日志：替代原先 easytier-core 的独立黑色控制台。
+  ///
+  /// 提权进程无法把 stdout 直接管道回普通权限的 Dart 进程，所以 core 本身
+  /// 继续写 --file-log-dir；这里只读取滚动日志尾部。收起时保留入口和最新
+  /// 一行，展开后显示最近 80 行，不新增或复制任何组网状态。
+  Widget _coreLogPanel(McColors c) {
+    final lines = _controller.recentLogLines(maxLines: 80);
+    final latest = lines.isEmpty ? '' : lines.last;
+    return Container(
+      key: const Key('easytier_embedded_log'),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            key: const Key('easytier_embedded_log_toggle'),
+            borderRadius: BorderRadius.circular(7),
+            onTap: () => setState(() => _logExpanded = !_logExpanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(Icons.terminal_rounded, size: 15, color: c.diamond),
+                  const SizedBox(width: 7),
+                  Text(
+                    '联机组件日志',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: c.text,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Expanded(
+                    child: Text(
+                      latest.isEmpty ? '控制台已收进软件，等待组件输出…' : latest,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5, color: c.muted),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    _logExpanded ? '收起' : '展开',
+                    style: TextStyle(fontSize: 10.5, color: c.diamond),
+                  ),
+                  Icon(
+                    _logExpanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 17,
+                    color: c.muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_logExpanded)
+            Container(
+              constraints: const BoxConstraints(maxHeight: 190),
+              margin: const EdgeInsets.fromLTRB(9, 0, 9, 9),
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: c.page,
+                borderRadius: BorderRadius.circular(5),
+                border: Border.all(color: c.line2),
+              ),
+              child: lines.isEmpty
+                  ? Text(
+                      '暂无组件日志。创建或加入房间后，EasyTier 的网络、节点与网卡信息会显示在这里。',
+                      style: TextStyle(fontSize: 10.5, color: c.muted),
+                    )
+                  : SingleChildScrollView(
+                      child: SelectableText(
+                        lines.join('\n'),
+                        style: McColors.mono.copyWith(
+                          fontSize: 10,
+                          height: 1.45,
+                          color: c.text2,
+                        ),
+                      ),
+                    ),
+            ),
         ],
       ),
     );

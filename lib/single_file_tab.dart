@@ -27,6 +27,26 @@ import 'ui/theme.dart';
 import 'ui/widgets.dart';
 import 'untranslated_report_dialog.dart';
 
+/// 顶层后台任务入口：closure 只捕获可发送的字符串/纯数据对象，
+/// 避免从 State 方法里直接传 closure 导致整个 State / AppConfig 被捕获进 isolate。
+Future<JarLongTailScan> _scanJarLongTailInBackground(String path) {
+  return runCpuTask(() => scanJarLongTail(path));
+}
+
+Future<JarLongTailApplyResult> _applyJarLongTailInBackground(
+  JarLongTailScan scan, {
+  required bool writePatchouliIntoJar,
+  required JarBackupMode backupMode,
+}) {
+  return runCpuTask(
+    () => applyJarLongTail(
+      scan,
+      writePatchouliIntoJar: writePatchouliIntoJar,
+      backupMode: backupMode,
+    ),
+  );
+}
+
 /// 单文件汉化 tab：选/拖 jar → 提取 → 翻译 → 写回重打包
 class SingleFileTab extends StatefulWidget {
   final AppConfig cfg;
@@ -123,7 +143,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
     final seq = ++_loadSeq;
     try {
       // 长尾资产先扫：插件 jar / 纯手册 jar 没有 lang 文件，属于合法输入。
-      final longTail = await runCpuTask(() => scanJarLongTail(path));
+      final longTail = await _scanJarLongTailInBackground(path);
       if (!mounted || seq != _loadSeq) return;
       final langs = findLangFiles(path);
       if (langs.isEmpty) {
@@ -312,12 +332,10 @@ class _SingleFileTabState extends State<SingleFileTab> {
       );
       final writePatchouliIntoJar = !widget.cfg.useResourcePackOutput;
       final backupMode = widget.cfg.jarBackupMode;
-      final applied = await runCpuTask(
-        () => applyJarLongTail(
-          scan,
-          writePatchouliIntoJar: writePatchouliIntoJar,
-          backupMode: backupMode,
-        ),
+      final applied = await _applyJarLongTailInBackground(
+        scan,
+        writePatchouliIntoJar: writePatchouliIntoJar,
+        backupMode: backupMode,
       );
       // 资源包模式：这个 jar 没有语言文件，zip 里就只有手册条目 —— 但仍然要产出，
       // 否则界面显示「完成」而磁盘上什么都没变（旧实现的静默失败）。
@@ -349,9 +367,7 @@ class _SingleFileTabState extends State<SingleFileTab> {
         );
       }
       final rescannedJarPath = _jarPath!;
-      final rescanned = await runCpuTask(
-        () => scanJarLongTail(rescannedJarPath),
-      );
+      final rescanned = await _scanJarLongTailInBackground(rescannedJarPath);
       if (!mounted) return;
       setState(() {
         _progress = 1;
@@ -516,12 +532,10 @@ class _SingleFileTabState extends State<SingleFileTab> {
         if (longTailActive) {
           final ltForApply = _longTail!;
           final backupMode = widget.cfg.jarBackupMode;
-          final applied = await runCpuTask(
-            () => applyJarLongTail(
-              ltForApply,
-              writePatchouliIntoJar: false,
-              backupMode: backupMode,
-            ),
+          final applied = await _applyJarLongTailInBackground(
+            ltForApply,
+            writePatchouliIntoJar: false,
+            backupMode: backupMode,
           );
           extraEntries = applied.patchouliEntries;
           longTailWarnings.addAll(applied.warnings);
@@ -573,12 +587,10 @@ class _SingleFileTabState extends State<SingleFileTab> {
         if (longTailActive && !skippedSigned) {
           final ltForApply = _longTail!;
           final backupMode = widget.cfg.jarBackupMode;
-          final applied = await runCpuTask(
-            () => applyJarLongTail(
-              ltForApply,
-              writePatchouliIntoJar: true,
-              backupMode: backupMode,
-            ),
+          final applied = await _applyJarLongTailInBackground(
+            ltForApply,
+            writePatchouliIntoJar: true,
+            backupMode: backupMode,
           );
           longTailWarnings.addAll(applied.warnings);
         } else if (longTailActive && skippedSigned) {

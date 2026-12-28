@@ -1,5 +1,4 @@
-/// 独立「下载管理」页：PCL 式总进度 / 速度 / 剩余文件 / 分块可视化 /
-/// 暂停恢复 / 取消 / 单条重试。
+/// 独立「活动与下载」页（效果图 25）：统一展示下载/安装任务，右侧常用工具入口。
 ///
 /// 数据来源是 [DownloadRegistry]（纯 Dart 单例），页面只负责展示和触发动作；
 /// 这样从任何页面发起的下载都能在这里统一看到，切页不丢状态。
@@ -13,24 +12,29 @@ import 'launcher/download_manager.dart';
 import 'launcher/download_registry.dart';
 import 'ui/download_pause_button.dart';
 import 'ui/theme.dart';
-import 'ui/widgets.dart';
 
 class DownloadManagerPanel extends StatefulWidget {
   final DownloadRegistry registry;
   final DownloadManager manager;
   final void Function(String msg)? onLog;
 
+  /// 点击右侧「常用工具」时跳到对应页：备份与迁移 16、打包与分发 10、运行与诊断 17。
+  final void Function(int tab)? onNavigate;
+
   DownloadManagerPanel({
     super.key,
     DownloadRegistry? registry,
     DownloadManager? manager,
     this.onLog,
-  })  : registry = registry ?? DownloadRegistry.instance,
-        // 必须用与业务下载方同一个 manager：_gates 存在 manager 实例上，
-        // 另 new 一个会让「暂停」只改 UI 状态、底层下载仍在继续。
-        manager = manager ?? (registry == null
-            ? DownloadManager.instance
-            : DownloadManager(registry: registry));
+    this.onNavigate,
+  }) : registry = registry ?? DownloadRegistry.instance,
+       // 必须用与业务下载方同一个 manager：_gates 存在 manager 实例上，
+       // 另 new 一个会让「暂停」只改 UI 状态、底层下载仍在继续。
+       manager =
+           manager ??
+           (registry == null
+               ? DownloadManager.instance
+               : DownloadManager(registry: registry));
 
   @override
   State<DownloadManagerPanel> createState() => _DownloadManagerPanelState();
@@ -68,44 +72,357 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
     final totalSpeed = active.fold<double>(0, (a, e) => a + e.speedBps);
     final remaining = active.fold<int>(0, (a, e) => a + e.remainingFiles);
 
-    return Scaffold(
-      body: Column(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 14, 24, 20),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _summary(c, sessions.length, active.length, totalSpeed, remaining),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '工具',
+                      style: TextStyle(
+                        fontSize: 24,
+                        fontWeight: FontWeight.w800,
+                        color: c.text,
+                        height: 1.15,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      '继续正在进行的下载与任务，或处理备份、分发和诊断。',
+                      style: TextStyle(fontSize: 12.5, color: c.muted),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  color: c.card,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: c.line2),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(
+                        color: active.isNotEmpty ? c.grass : c.muted,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 7),
+                    Text(
+                      active.isEmpty ? '没有正在进行的活动' : '${active.length} 个活动正在进行',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: c.text2,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Expanded(
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(Icons.download_outlined, size: 16, color: c.grass),
-                const SizedBox(width: 8),
-                Text('下载任务',
-                    style: TextStyle(fontSize: 14, color: c.text, fontWeight: FontWeight.w600)),
-                const Spacer(),
-                TextButton.icon(
-                  onPressed: sessions.any((e) => !_isRunning(e))
-                      ? () => widget.registry.clearFinished()
-                      : null,
-                  icon: const Icon(Icons.cleaning_services_outlined, size: 14),
-                  label: const Text('清除已完成', style: TextStyle(fontSize: 11)),
+                Expanded(
+                  flex: 7,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: c.card,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: c.line2),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 14, 10),
+                          child: Row(
+                            children: [
+                              Text(
+                                '活动',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: c.text,
+                                ),
+                              ),
+                              const Spacer(),
+                              Text(
+                                '下载任务',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: c.muted,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                '· 下载与计算任务统一显示',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  color: c.muted,
+                                ),
+                              ),
+                              if (sessions.any((e) => !_isRunning(e))) ...[
+                                const SizedBox(width: 6),
+                                TextButton.icon(
+                                  onPressed: () =>
+                                      widget.registry.clearFinished(),
+                                  style: TextButton.styleFrom(
+                                    minimumSize: const Size(0, 26),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                    ),
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(
+                                    Icons.cleaning_services_outlined,
+                                    size: 13,
+                                  ),
+                                  label: const Text(
+                                    '清除已完成',
+                                    style: TextStyle(fontSize: 10.5),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                          child: Row(
+                            children: [
+                              _metric(c, '进行中', '${active.length}'),
+                              _metric(c, '剩余文件', '$remaining'),
+                              _metric(c, '总速度', _fmtSpeed(totalSpeed)),
+                              _metric(c, '历史任务', '${sessions.length}'),
+                            ],
+                          ),
+                        ),
+                        Divider(height: 1, color: c.line2),
+                        Expanded(
+                          child: sessions.isEmpty
+                              ? Center(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.cloud_download_outlined,
+                                        size: 34,
+                                        color: c.muted,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                        '还没有下载任务',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: c.text2,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        '在游戏中心「补全文件」或安装原版后，进度会显示在这里',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: c.muted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              : ListView.builder(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    16,
+                                    4,
+                                    16,
+                                    12,
+                                  ),
+                                  itemCount: sessions.length,
+                                  itemBuilder: (ctx, i) {
+                                    final s = sessions[i];
+                                    final last = i == sessions.length - 1;
+                                    return Column(
+                                      children: [
+                                        _sessionCard(c, s),
+                                        if (!last)
+                                          Divider(height: 1, color: c.line2),
+                                      ],
+                                    );
+                                  },
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 14),
+                LayoutBuilder(
+                  builder: (context, cons) => SizedBox(
+                    width: cons.maxWidth < 900 ? 260 : 330,
+                    child: _toolsCard(c),
+                  ),
                 ),
               ],
             ),
           ),
-          Expanded(
-            child: sessions.isEmpty
-                ? McEmpty(
-                    '还没有下载任务\n在游戏中心「补全文件」或安装原版后，\n进度会显示在这里',
-                    icon: Icons.cloud_download_outlined,
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
-                    itemCount: sessions.length,
-                    itemBuilder: (ctx, i) =>
-                        _sessionCard(c, sessions[i]),
-                  ),
+        ],
+      ),
+    );
+  }
+
+  Widget _metric(McColors c, String label, String value) {
+    return Expanded(
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: Alignment.centerLeft,
+        child: Row(
+          children: [
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: c.text,
+              ),
+            ),
+            const SizedBox(width: 5),
+            Text(label, style: TextStyle(fontSize: 10.5, color: c.muted)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _toolsCard(McColors c) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 13, 14, 12),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '常用工具',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: c.text,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '需要时再打开，常用数据与诊断集中在这里。',
+            style: TextStyle(fontSize: 10.5, color: c.muted),
+          ),
+          const SizedBox(height: 10),
+          _toolRow(
+            c,
+            icon: Icons.storage_outlined,
+            title: '备份与迁移',
+            subtitle: '存档、实例配置与模组、应用数据',
+            tab: 16,
+          ),
+          _toolRow(
+            c,
+            icon: Icons.inventory_2_outlined,
+            title: '打包与分发',
+            subtitle: '完整包、分享包与增量更新',
+            tab: 29,
+          ),
+          _toolRow(
+            c,
+            icon: Icons.health_and_safety_outlined,
+            title: '运行与诊断',
+            subtitle: '失败队列、应用日志与脱敏诊断包',
+            tab: 21,
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _toolRow(
+    McColors c, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required int tab,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(9),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(9),
+          onTap: widget.onNavigate == null
+              ? null
+              : () => widget.onNavigate!(tab),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: c.page.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(color: c.line2),
+                  ),
+                  child: Icon(icon, size: 17, color: c.grass),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: c.text,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        style: TextStyle(fontSize: 10.5, color: c.muted),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.chevron_right, size: 17, color: c.muted),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -113,44 +430,6 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
   bool _isRunning(DownloadSession s) =>
       s.status == DownloadSessionStatus.running ||
       s.status == DownloadSessionStatus.paused;
-
-  Widget _summary(McColors c, int total, int active, double speed, int remaining) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: c.card,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: c.line),
-      ),
-      child: Row(
-        children: [
-          _metric(c, '进行中', '$active', Icons.sync_outlined),
-          _metric(c, '剩余文件', '$remaining', Icons.insert_drive_file_outlined),
-          _metric(c, '总速度', _fmtSpeed(speed), Icons.speed_outlined),
-          _metric(c, '历史任务', '$total', Icons.history_outlined),
-        ],
-      ),
-    );
-  }
-
-  Widget _metric(McColors c, String label, String value, IconData icon) =>
-      Expanded(
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: c.diamond),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(value,
-                    style: TextStyle(fontSize: 16, color: c.text, fontWeight: FontWeight.w600)),
-                Text(label, style: TextStyle(fontSize: 10.5, color: c.muted)),
-              ],
-            ),
-          ],
-        ),
-      );
 
   /// 仅「安装型阶段会话」按步骤数显示：各阶段 total 都是 1（占位），
   /// 真实下载会话 total 是字节/文件数，应保留速度显示。
@@ -177,116 +456,156 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
         : switch (s.status) {
             DownloadSessionStatus.running => c.grass,
             DownloadSessionStatus.paused => c.gold,
-            DownloadSessionStatus.done => c.diamond,
+            DownloadSessionStatus.done => c.grassDeep,
             DownloadSessionStatus.failed => c.red,
             DownloadSessionStatus.cancelled => c.muted,
           };
     final eta = s.etaSeconds;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: c.card,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: c.line),
-      ),
+    final iconBg = paused
+        ? c.gold.withValues(alpha: 0.14)
+        : s.status == DownloadSessionStatus.done
+        ? c.grassSoft
+        : c.grassSoft.withValues(alpha: 0.7);
+    final iconColor = paused
+        ? c.gold
+        : s.status == DownloadSessionStatus.done
+        ? c.grassDeep
+        : c.grass;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(Icons.folder_zip_outlined, size: 15, color: c.diamond),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(s.label,
-                    style: TextStyle(fontSize: 12.5, color: c.text),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis),
-              ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
-                  color: statusColor.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(4),
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(9),
                 ),
-                child: Text(statusLabel,
-                    style: TextStyle(fontSize: 10, color: statusColor)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: LinearProgressIndicator(
-                  value: ratio,
-                  minHeight: 7,
-                  backgroundColor: c.line2,
-                  color: c.grass,
+                child: Icon(
+                  s.status == DownloadSessionStatus.done
+                      ? Icons.inventory_2_outlined
+                      : Icons.download_outlined,
+                  size: 18,
+                  color: iconColor,
                 ),
               ),
               const SizedBox(width: 10),
-              SizedBox(
-                width: 84,
-                child: Text(
-                  ratio == null ? '—' : '${(ratio * 100).round()}%',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(fontSize: 11, color: c.text2),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.label,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.text,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      staged
+                          ? '${s.doneFiles}/${s.totalFiles} 阶段'
+                                '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
+                          : '${s.doneFiles}/${s.totalFiles} 文件'
+                                '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
+                                ' · ${_fmtBytes(s.bytesDone)} / ${_fmtBytes(s.bytesTotal)}',
+                      style: TextStyle(fontSize: 10.5, color: c.muted),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                statusLabel,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: statusColor,
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          Row(
-            children: [
-              Text(
-                staged
-                    ? '${s.doneFiles}/${s.totalFiles} 阶段'
-                        '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
-                    : '${s.doneFiles}/${s.totalFiles} 文件'
-                        '${s.failedFiles > 0 ? ' · ${s.failedFiles} 失败' : ''}'
-                        ' · ${_fmtBytes(s.bytesDone)} / ${_fmtBytes(s.bytesTotal)}'
-                        ' · ${_fmtSpeed(s.speedBps)}',
-                style: TextStyle(fontSize: 10.5, color: c.muted),
-              ),
-              const Spacer(),
-              if (eta != null && eta.isFinite)
-                Text('预计 ${_fmtDuration(eta)}',
-                    style: TextStyle(fontSize: 10.5, color: c.muted)),
-              if (_isRunning(s)) ...[
-                const SizedBox(width: 8),
-                if (widget.manager.sessionPausable(s))
-                  DownloadPauseButton(
-                    session: s,
-                    manager: widget.manager,
-                    fontSize: 11,
+          Padding(
+            padding: const EdgeInsets.only(left: 46),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: ratio,
+                    minHeight: 5,
+                    backgroundColor: c.line2,
+                    color: statusColor == c.muted ? c.muted : statusColor,
                   ),
-                TextButton(
-                  onPressed: () => widget.manager.cancelAll(s),
-                  style: TextButton.styleFrom(
-                      foregroundColor: c.red,
-                      minimumSize: Size.zero,
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                  child: const Text('取消', style: TextStyle(fontSize: 11)),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Text(
+                      '${_fmtSpeed(s.speedBps)}${eta != null && eta.isFinite ? ' · 预计 ${_fmtDuration(eta)}' : ''}',
+                      style: TextStyle(fontSize: 10.5, color: c.muted),
+                    ),
+                    const Spacer(),
+                    if (_isRunning(s)) ...[
+                      if (widget.manager.sessionPausable(s))
+                        DownloadPauseButton(
+                          session: s,
+                          manager: widget.manager,
+                          fontSize: 11,
+                        ),
+                      TextButton(
+                        onPressed: () => widget.manager.cancelAll(s),
+                        style: TextButton.styleFrom(
+                          foregroundColor: c.red,
+                          minimumSize: Size.zero,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text('取消', style: TextStyle(fontSize: 11)),
+                      ),
+                    ],
+                    if (s.retryAll != null && !_isRunning(s))
+                      TextButton(
+                        onPressed: () => widget.registry.retryAll(s),
+                        style: TextButton.styleFrom(
+                          minimumSize: Size.zero,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        child: const Text(
+                          '全部重试',
+                          style: TextStyle(fontSize: 11),
+                        ),
+                      ),
+                  ],
                 ),
               ],
-              if (s.retryAll != null && !_isRunning(s))
-                TextButton(
-                  onPressed: () => widget.registry.retryAll(s),
-                  style: TextButton.styleFrom(
-                      minimumSize: Size.zero,
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                  child: const Text('全部重试', style: TextStyle(fontSize: 11)),
-                ),
-            ],
+            ),
           ),
           if (s.items.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Divider(height: 1, color: c.line2),
-            const SizedBox(height: 4),
-            for (final item in s.items) _itemRow(c, s, item),
+            Padding(
+              padding: const EdgeInsets.only(left: 46),
+              child: Column(
+                children: [
+                  Divider(height: 1, color: c.line2),
+                  const SizedBox(height: 4),
+                  for (final item in s.items) _itemRow(c, s, item),
+                ],
+              ),
+            ),
           ],
         ],
       ),
@@ -307,7 +626,7 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
       child: Row(
         children: [
           SizedBox(
-            width: 150,
+            width: 140,
             child: Text(
               item.label,
               style: TextStyle(fontSize: 11, color: c.text2),
@@ -326,7 +645,7 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
           ),
           const SizedBox(width: 8),
           SizedBox(
-            width: 48,
+            width: 44,
             child: Text(
               item.percent == null ? '—' : '${item.percent}%',
               textAlign: TextAlign.right,
@@ -379,9 +698,7 @@ class _DownloadManagerPanelState extends State<DownloadManagerPanel> {
             height: 12,
             margin: const EdgeInsets.only(right: 2),
             decoration: BoxDecoration(
-              color: done >= total / item.pieces.length
-                  ? c.grass
-                  : c.line2,
+              color: done >= total / item.pieces.length ? c.grass : c.line2,
               borderRadius: BorderRadius.circular(1),
             ),
           ),

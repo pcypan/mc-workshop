@@ -69,6 +69,9 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
   bool? _compareResult;
   ModListDiff? _diff;
 
+  /// 联机入口：0 直连服务器，1 同一局域网，2 异地房间（EasyTier）。
+  int _mode = 0;
+
   @override
   void initState() {
     super.initState();
@@ -167,44 +170,233 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
       children: [
-        _noticeBar(c),
+        _modeCards(c),
         const SizedBox(height: 12),
-        if (widget.dataDir.isNotEmpty)
-          EasyTierPanel(
-            c: c,
-            dataDir: widget.dataDir,
-            fingerprint: _fp,
-            onJoin: widget.onJoin,
-            onJoinLan: widget.onJoinLan,
-            onLog: widget.onLog,
-            onWarn: widget.onWarn,
-            lanAddressMode: widget.lanAddressMode,
-            onLanAddressModeChanged: widget.onLanAddressModeChanged,
-            modsDir: widget.modsDir,
+        Offstage(
+          offstage: _mode != 0,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _serverPanel(c),
+              const SizedBox(height: 12),
+              _currentInstanceCard(c),
+            ],
           ),
-        const SizedBox(height: 12),
-        _serverPanel(c),
-        const SizedBox(height: 12),
-        _lanPanel(c),
-        const SizedBox(height: 12),
-        _tunnelPanel(c),
+        ),
+        Offstage(
+          offstage: _mode != 1,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _lanPanel(c),
+              const SizedBox(height: 12),
+              _tunnelPanel(c),
+            ],
+          ),
+        ),
+        Offstage(
+          offstage: _mode != 2,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (widget.dataDir.isNotEmpty)
+                EasyTierPanel(
+                  c: c,
+                  dataDir: widget.dataDir,
+                  fingerprint: _fp,
+                  onJoin: widget.onJoin,
+                  onJoinLan: widget.onJoinLan,
+                  onLog: widget.onLog,
+                  onWarn: widget.onWarn,
+                  lanAddressMode: widget.lanAddressMode,
+                  onLanAddressModeChanged: widget.onLanAddressModeChanged,
+                  modsDir: widget.modsDir,
+                )
+              else
+                McPanel(
+                  title: '异地房间',
+                  note: 'EasyTier 虚拟局域网',
+                  icon: Icons.hub_outlined,
+                  child: Text(
+                    '当前未配置应用数据目录，无法启动 EasyTier 房间组件。',
+                    style: TextStyle(fontSize: 12, color: c.text2),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }
 
-  /// 顶部醒目提示：离线账号的能力边界，避免用户带着错误预期进服后黑屏。
+  /// 顶部三入口卡片：直连服务器 / 同一局域网 / 异地房间（对应效果图 05–07）。
+  Widget _modeCards(McColors c) {
+    const entries = <(String, String, IconData)>[
+      ('直连服务器', '保存地址并直接进服', Icons.dns_outlined),
+      ('同一局域网', 'IP、配置指纹与模组清单', Icons.wifi_tethering_outlined),
+      ('异地房间', 'EasyTier 虚拟局域网', Icons.hub_outlined),
+    ];
+    Widget card(int i) {
+      final selected = _mode == i;
+      final (title, subtitle, icon) = entries[i];
+      return Material(
+        color: selected ? c.grassSoft : c.card,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => setState(() => _mode = i),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: selected ? c.grass : c.line,
+                width: selected ? 1.4 : 1,
+              ),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? c.grass.withValues(alpha: 0.14)
+                        : c.card2,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Icon(icon, size: 17, color: c.grass),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: c.text,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 10.5, color: c.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 760) {
+          return Column(
+            children: [
+              for (var i = 0; i < entries.length; i++) ...[
+                if (i > 0) const SizedBox(height: 8),
+                card(i),
+              ],
+            ],
+          );
+        }
+        return Row(
+          children: [
+            for (var i = 0; i < entries.length; i++) ...[
+              if (i > 0) const SizedBox(width: 10),
+              Expanded(child: card(i)),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  /// 当前实例信息卡：把启动时会带入的实例与账户列清楚（对应效果图 05 下半区）。
+  Widget _currentInstanceCard(McColors c) {
+    final inst = widget.instance;
+    final loader = inst?.loader ?? '';
+    final mods = inst?.modsEnabled ?? 0;
+    final versionLine = [
+      if (widget.gameVersion.isNotEmpty) widget.gameVersion,
+      if (loader.isNotEmpty) loader,
+      if (mods > 0) '$mods Mod',
+    ].join(' · ');
+    Widget row(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 9),
+      child: Row(
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: c.text,
+            ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: c.muted),
+            ),
+          ),
+        ],
+      ),
+    );
+    return McPanel(
+      title: '当前实例',
+      note: '启动游戏时会带上当前选择的实例与账户',
+      icon: Icons.layers_outlined,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _noticeBar(c),
+          const SizedBox(height: 8),
+          row('实例', inst?.id ?? (widget.hasInstance ? '已选择实例' : '未选择实例')),
+          Divider(height: 1, color: c.line),
+          row('版本', versionLine.isEmpty ? '未检测到实例版本' : versionLine),
+          Divider(height: 1, color: c.line),
+          row(
+            '账户',
+            widget.offlineNickname.isEmpty
+                ? '未设置离线昵称'
+                : '${widget.offlineNickname} · 离线',
+          ),
+          if ((inst?.javaMajor ?? 0) > 0) ...[
+            Divider(height: 1, color: c.line),
+            row('Java', '需要 Java ${inst!.javaMajor}'),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// 顶部提示：离线账号的能力边界，避免用户带着错误预期进服后黑屏。
   Widget _noticeBar(McColors c) {
     return Container(
       padding: const EdgeInsets.fromLTRB(11, 10, 11, 10),
       decoration: BoxDecoration(
-        color: c.card2,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: c.gold.withValues(alpha: 0.55)),
+        color: c.grass.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: c.grass.withValues(alpha: 0.22)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(Icons.info_outline, size: 17, color: c.gold),
+          Icon(Icons.info_outline, size: 17, color: c.grass),
           const SizedBox(width: 9),
           Expanded(
             child: Text(
@@ -302,27 +494,47 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
             .substring(0, 16)
         : '从未';
     return Container(
-      margin: const EdgeInsets.only(bottom: 6),
-      padding: const EdgeInsets.fromLTRB(10, 7, 8, 7),
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
       decoration: BoxDecoration(
-        color: c.card2,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: c.line2),
+        color: c.card,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: c.line),
       ),
       child: Row(
         children: [
-          Icon(Icons.public, size: 16, color: c.diamond),
-          const SizedBox(width: 9),
+          Container(
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: c.grassSoft,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: Icon(Icons.dns_outlined, size: 18, color: c.grass),
+          ),
+          const SizedBox(width: 11),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  s.name,
-                  style: TextStyle(fontSize: 12, color: c.text),
-                  overflow: TextOverflow.ellipsis,
+                Row(
+                  children: [
+                    Flexible(
+                      child: Text(
+                        s.name,
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.text,
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    McPill('直连', tone: McTone.ok),
+                  ],
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
                   '${s.address}  ·  上次 $used',
                   style: TextStyle(fontSize: 10.5, color: c.muted),
@@ -331,6 +543,7 @@ class _MultiplayerPanelState extends State<MultiplayerPanel> {
               ],
             ),
           ),
+          const SizedBox(width: 8),
           smallBtn(
             context,
             label: '复制',

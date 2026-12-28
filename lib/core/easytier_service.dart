@@ -888,7 +888,9 @@ class EasyTierController {
       // 日志，启动未就绪时读尾部当错误原因，而不是只显示「获取中…」。
       if (logDir != null) ...[
         '--file-log-dir', logDir,
-        '--file-log-level', 'warn',
+        // 首页嵌入方案不再弹黑框，把运行日志写进文件供软件内日志面板读取。
+        // info 足以覆盖组网/节点/网卡的关键过程，单文件 5 MB 自动滚动。
+        '--file-log-level', 'info',
         '--file-log-size', '5',
         '--file-log-count', '1',
       ],
@@ -899,8 +901,11 @@ class EasyTierController {
     // 其余被引号包裹的参数会被当成 Start-Process 的额外位置参数，报
     // "找不到接受实际参数 ... 的位置形式参数"，EasyTier 根本起不来。
     final quotedArgs = args.map(_psQuote).join(', ');
+    // -WindowStyle Hidden 必须显式传入：easytier-core 是控制台子系统程序，
+    // 提权启动时默认会弹出独立黑框。日志已通过 --file-log-dir 写入文件，
+    // 由联机面板在软件内展示，不再需要外部控制台窗口。
     return "Start-Process -FilePath $quotedExe -ArgumentList @($quotedArgs) "
-        "-Verb RunAs -PassThru | ForEach-Object { \$_.Id }";
+        "-Verb RunAs -WindowStyle Hidden -PassThru | ForEach-Object { \$_.Id }";
   }
 
   static String _psQuote(String s) => "'${s.replaceAll("'", "''")}'";
@@ -1094,36 +1099,51 @@ class EasyTierController {
   ///
   /// core 是提权独立进程，Dart 侧拿不到 stdout/stderr；这是唯一能看到崩溃
   /// 原因（TUN 创建被拦、端口冲突、缺 DLL）的通道。
-  String logTail({int maxLines = 4}) {
+  List<String> recentLogLines({int maxLines = 80}) {
+    if (maxLines <= 0) return const [];
     try {
       final dir = Directory(repo.logDir);
-      if (!dir.existsSync()) return '';
+      if (!dir.existsSync()) return const [];
       final files = dir
           .listSync()
           .whereType<File>()
           .where((f) => f.path.toLowerCase().endsWith('.log'))
           .toList()
         ..sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
-      if (files.isEmpty) return '';
+      if (files.isEmpty) return const [];
       final f = files.first;
       final len = f.lengthSync();
-      final from = len > 8192 ? len - 8192 : 0;
+      // 面板最多保留 80 行；读取末尾 32 KB 足够覆盖常规 info 日志，
+      // 又不把整个滚动日志文件拉进 UI isolate。
+      final windowBytes = maxLines > 24 ? 32768 : 8192;
+      final from = len > windowBytes ? len - windowBytes : 0;
       final raf = f.openSync();
       try {
         raf.setPositionSync(from);
         final bytes = raf.readSync(len - from);
-        final lines = const LineSplitter()
+        var lines = const LineSplitter()
             .convert(const Utf8Decoder(allowMalformed: true).convert(bytes))
             .map((e) => e.trim())
             .where((e) => e.isNotEmpty)
             .toList();
-        return lines.reversed.take(maxLines).join(' | ');
+        // 从文件中间起读时首行可能是半截，丢弃它以免显示残缺日志。
+        if (from > 0 && lines.isNotEmpty) lines.removeAt(0);
+        if (lines.length > maxLines) {
+          lines = lines.sublist(lines.length - maxLines);
+        }
+        return lines;
       } finally {
         raf.closeSync();
       }
     } catch (_) {
-      return '';
+      return const [];
     }
+  }
+
+  /// 读取 core 日志尾部，用于把「起不来的真实原因」展示给用户。
+  String logTail({int maxLines = 4}) {
+    final lines = recentLogLines(maxLines: maxLines);
+    return lines.reversed.join(' | ');
   }
 
   /// 读取本机节点状态。进程没起来时返回 null。

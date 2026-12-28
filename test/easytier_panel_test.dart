@@ -218,8 +218,12 @@ void main() {
     await tester.pumpAndSettle();
     await _dismissInstallPrompt(tester);
 
-    expect(find.text('一键联机（虚拟局域网）'), findsOneWidget);
     expect(find.text('服务器列表'), findsOneWidget);
+    await tester.tap(find.text('异地房间'));
+    await tester.pumpAndSettle();
+    expect(find.text('一键联机（虚拟局域网）'), findsOneWidget);
+    await tester.tap(find.text('同一局域网'));
+    await tester.pumpAndSettle();
     // ListView 只构建视口内的子节点；地址方案区块增高后，下面的面板在
     // 视口外，需先滚动进来再断言（不是功能缺失）。
     await tester.drag(find.byType(ListView).first, const Offset(0, -900));

@@ -37,7 +37,11 @@ void main() {
       theme: ThemeData(brightness: Brightness.dark),
       home: Scaffold(
         body: SizedBox.expand(
-          child: SettingsTab(cfg: cfg, onLog: logs.add),
+          child: SettingsTab(
+            cfg: cfg,
+            onLog: logs.add,
+            initialSection: SettingsSection.translation,
+          ),
         ),
       ),
     ));

@@ -37,7 +37,38 @@ extension _LauncherLaunching on LauncherTabState {
     _store.pendingJoinViaLan = viaLan;
     _store.pendingLanAddress = address;
     if (viaLan) {
-      await _startLanAnnouncerIfNeeded(address, forwardPort: forwardPort);
+      final lanLocalPort =
+          await _startLanAnnouncerIfNeeded(address, forwardPort: forwardPort);
+      // 整合包自带大量官方服务器条目，LAN 世界排在列表最底部，
+      // FancyMenu 也可能接管多人界面。把房主世界直接写入服务器列表顶部，
+      // 保证一打开多人游戏就能看到并点击加入，不依赖 LAN 世界是否渲染。
+      // 优先写 LAN 世界实际可达的入口（转发成功后是本机代理端口），
+      // 再退回房主直连地址。
+      final inst = _instance;
+      final parsed = parseHostPort(address);
+      if (inst != null) {
+        try {
+          final endpoint = lanLocalPort != null
+              ? '127.0.0.1:$lanLocalPort'
+              : (parsed != null ? '${parsed.host}:${parsed.port}' : null);
+          if (endpoint != null) {
+            final isolation =
+                _store.isolationFor(inst.id, root: inst.gameRoot);
+            final gameDir = gameDirectoryFor(inst.gameRoot, inst, isolation);
+            final serversDat =
+                '$gameDir${Platform.pathSeparator}servers.dat';
+            upsertServerEntryFile(
+              serversDat,
+              hostPort: endpoint,
+              name: kLanAnnouncerMotd,
+            );
+            widget.onLog(
+                '已把「$kLanAnnouncerMotd」写入多人游戏服务器列表顶部（$endpoint）');
+          }
+        } catch (e) {
+          widget.onWarn('写入多人游戏服务器列表失败：$e');
+        }
+      }
     }
     // 一次性联机状态的清理由 _launch() 的最终轮次负责（见其 finally）。
     // 不能在这里清：若启动途中因缺加载器自动安装而 restart，下一轮 _launch()
@@ -50,14 +81,16 @@ extension _LauncherLaunching on LauncherTabState {
   /// 2. 联机页已建立 EasyTier port-forward → 只发伪造广播，[AD] 用映射端口；
   /// 3. 否则用工坊内置 TCP 代理 → 发广播 + 本机转发。
   /// 失败只记日志，不阻断启动——用户仍可手动输入地址连接。
-  Future<void> _startLanAnnouncerIfNeeded(
+  /// 返回 LAN 世界实际使用的本机入口端口（转发/代理端口）；没有启用
+  /// 伪造广播（收到真实广播、仅 LAN 模式或启动失败）时返回 null。
+  Future<int?> _startLanAnnouncerIfNeeded(
     String address, {
     int? forwardPort,
   }) async {
     final parsed = parseHostPort(address);
     if (parsed == null) {
       widget.onWarn('LAN 联机地址格式错误：$address');
-      return;
+      return null;
     }
 
     // 联机页在加入房间时可能已经添加了 EasyTier 映射；任何不走该映射的
@@ -75,7 +108,7 @@ extension _LauncherLaunching on LauncherTabState {
     )) {
       widget.onLog('已收到房主真实 LAN 广播，跳过伪造广播');
       await dropUnusedForward();
-      return;
+      return null;
     }
 
     final mode = widget.cfg.lanAddressMode;
@@ -85,7 +118,7 @@ extension _LauncherLaunching on LauncherTabState {
         '请确认与房主同网段，或把地址方案切到「自动」',
       );
       await dropUnusedForward();
-      return;
+      return null;
     }
 
     // forwardPort 非空 = 第 2 级；空则第 3 级。用户在联机页强制 ET 映射但
@@ -128,12 +161,14 @@ extension _LauncherLaunching on LauncherTabState {
             : '广播出口网卡：${lanIfaces.join('、')}',
       );
       widget.onLog('多人列表点「$kLanAnnouncerMotd」加入');
+      return localPort;
     } catch (e) {
       widget.onWarn('LAN 广播代理启动失败：$e');
       // start 成功后 onStop 才生效；start 本身失败时需在这里兜底清理映射。
       final started = announcer.localProxyPort != null;
       await announcer.stop();
       if (!started) await dropUnusedForward();
+      return null;
     }
   }
 

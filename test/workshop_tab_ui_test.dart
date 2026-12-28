@@ -7,14 +7,15 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/app_config.dart';
+import 'package:mc_localizer_flutter/launcher/launcher_store.dart';
 import 'package:mc_localizer_flutter/workshop_tab.dart';
 
 AppConfig _cfg(String dir) => AppConfig(dataDir: dir);
 
 Widget _wrap(Widget child) => MaterialApp(
-      theme: ThemeData(brightness: Brightness.dark),
-      home: Scaffold(body: SizedBox.expand(child: child)),
-    );
+  theme: ThemeData(brightness: Brightness.dark),
+  home: Scaffold(body: SizedBox.expand(child: child)),
+);
 
 void main() {
   for (final (label, size) in <(String, Size)>[
@@ -31,11 +32,9 @@ void main() {
       await tester.binding.setSurfaceSize(size);
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
-      await tester.pumpWidget(_wrap(WorkshopTab(
-        cfg: _cfg(tmp.path),
-        onLog: (_) {},
-        onWarn: (_) {},
-      )));
+      await tester.pumpWidget(
+        _wrap(WorkshopTab(cfg: _cfg(tmp.path), onLog: (_) {}, onWarn: (_) {})),
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('一键汉化'), findsOneWidget);
@@ -53,4 +52,40 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('旧配置的外部实例目录会纠正为本地软件对应版本目录', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('workshop_dir_sync');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final localRoot = '${tmp.path}${Platform.pathSeparator}.minecraft';
+    final versionDir =
+        '$localRoot${Platform.pathSeparator}versions'
+        '${Platform.pathSeparator}TestPack';
+    Directory('$versionDir${Platform.pathSeparator}mods')
+        .createSync(recursive: true);
+    final cfg = _cfg(tmp.path);
+    cfg.workshopInputDir = '$versionDir${Platform.pathSeparator}mods';
+    cfg.workshopInstanceDir = 'Z:\\OldLauncher\\.minecraft';
+    LauncherStore.load(tmp.path)
+      ..minecraftDir = localRoot
+      ..save();
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _wrap(WorkshopTab(cfg: cfg, onLog: (_) {}, onWarn: (_) {})),
+    );
+    await tester.pumpAndSettle();
+    final texts = tester
+        .widgetList<TextField>(find.byType(TextField))
+        .map((f) => f.controller?.text)
+        .whereType<String>()
+        .toList();
+    expect(texts, contains(versionDir));
+    expect(texts, isNot(contains('Z:\\OldLauncher\\.minecraft')));
+    expect(tester.takeException(), isNull);
+  });
 }

@@ -230,8 +230,16 @@ void main() {
       // 直接触发按钮回调（避免应用栏拖动层拦截命中测试）
       tester.widget<IconButton>(compare).onPressed!.call();
       await tester.pumpAndSettle();
-      expect(find.byIcon(Icons.visibility), findsOneWidget,
-          reason: '应已切到只读原图模式');
+      // 图层面板常驻后，图层可见性也用 visibility 眼睛图标——
+      // 这里限定在「对比」按钮内断言，避免与图层面板的眼睛撞车。
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('manual_compare')),
+          matching: find.byIcon(Icons.visibility),
+        ),
+        findsOneWidget,
+        reason: '应已切到只读原图模式',
+      );
       expect(tester.widget<FilterChip>(chip).selected, isTrue,
           reason: '对比切换后 3D 涂画开关应保持开启');
 

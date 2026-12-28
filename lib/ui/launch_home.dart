@@ -1,0 +1,900 @@
+/// PCL 风格的启动首页。
+///
+/// 左侧只保留账户、当前实例与两个启动动作；右侧不是装饰图，而是项目原有
+/// WebView2 + skinview3d 的真实 3D 舞台。首页嵌入版与全屏预览共用同一份
+/// preview.html / bundle，因此拖拽旋转、滚轮缩放、外层、披风、动作、模型、
+/// 自转与复位都是真实功能；全屏入口继续承载导出渲染图等原有能力。
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:material_ui/material_ui.dart';
+import 'package:webview_flutter_windows/webview_flutter_windows.dart';
+
+import '../core/app_config.dart';
+import '../launcher/builtin_skin_service.dart';
+import '../launcher/skin_preview_page.dart';
+import '../launcher/skin_service.dart';
+import '../launcher/skin_view_assets.dart';
+import 'skin_preview.dart' show SkinPreviewImages;
+
+const Color _kBlue = Color(0xFF2F7DD1);
+const Color _kBlueDeep = Color(0xFF2269B8);
+const Color _kInk = Color(0xFF1C2733);
+const Color _kMuted = Color(0xFF768594);
+const Color _kLine = Color(0xFFDCE6EF);
+const Color _kStage = Color(0xFFEAF4FF);
+
+/// 启动首页从现有启动器状态读取的最小快照，避免首页复制启动逻辑。
+class LaunchHomeSnapshot {
+  const LaunchHomeSnapshot({
+    required this.username,
+    required this.instanceName,
+    required this.instanceMeta,
+    required this.ready,
+    required this.running,
+    required this.preparing,
+    required this.preparationMessage,
+  });
+
+  final String username;
+  final String instanceName;
+  final String instanceMeta;
+  final bool ready;
+  final bool running;
+  final bool preparing;
+  final String preparationMessage;
+
+  static const empty = LaunchHomeSnapshot(
+    username: '',
+    instanceName: '',
+    instanceMeta: '尚未选择游戏实例',
+    ready: false,
+    running: false,
+    preparing: false,
+    preparationMessage: '',
+  );
+}
+
+class LaunchHomePage extends StatefulWidget {
+  const LaunchHomePage({
+    super.key,
+    required this.cfg,
+    required this.snapshotProvider,
+    required this.onLaunch,
+    required this.onStop,
+    required this.onVersionSelect,
+    required this.onInstanceSettings,
+    required this.onAccount,
+    required this.onOpenSkinLibrary,
+    required this.onOpenSkinEdit,
+    required this.onOpenSkinCraft,
+    this.onLog,
+    this.onWarn,
+  });
+
+  final AppConfig cfg;
+  final LaunchHomeSnapshot Function() snapshotProvider;
+  final Future<void> Function() onLaunch;
+  final Future<void> Function() onStop;
+  final VoidCallback onVersionSelect;
+  final VoidCallback onInstanceSettings;
+  final VoidCallback onAccount;
+  final VoidCallback onOpenSkinLibrary;
+  final VoidCallback onOpenSkinEdit;
+  final VoidCallback onOpenSkinCraft;
+  final void Function(String)? onLog;
+  final void Function(String)? onWarn;
+
+  @override
+  State<LaunchHomePage> createState() => LaunchHomeState();
+}
+
+class LaunchHomeState extends State<LaunchHomePage> {
+  LaunchHomeSnapshot _snapshot = LaunchHomeSnapshot.empty;
+  Timer? _snapshotTimer;
+
+  WebviewController? _viewer;
+  SkinPreviewRequest? _skin;
+  String? _viewerError;
+  bool _pushing = false;
+
+  bool _showOuter = true;
+  bool _showCape = true;
+  bool _spin = false;
+  bool _slim = false;
+  String _animation = 'none';
+
+  @override
+  void initState() {
+    super.initState();
+    _snapshot = widget.snapshotProvider();
+    _snapshotTimer = Timer.periodic(const Duration(milliseconds: 700), (_) {
+      if (!mounted) return;
+      final next = widget.snapshotProvider();
+      if (_snapshotDiffers(_snapshot, next)) setState(() => _snapshot = next);
+    });
+    unawaited(_initialize());
+  }
+
+  bool _snapshotDiffers(LaunchHomeSnapshot a, LaunchHomeSnapshot b) =>
+      a.username != b.username ||
+      a.instanceName != b.instanceName ||
+      a.instanceMeta != b.instanceMeta ||
+      a.ready != b.ready ||
+      a.running != b.running ||
+      a.preparing != b.preparing ||
+      a.preparationMessage != b.preparationMessage;
+
+  @override
+  void dispose() {
+    _snapshotTimer?.cancel();
+    _viewer?.dispose();
+    super.dispose();
+  }
+
+  Future<void> _initialize() async {
+    try {
+      await _loadCurrentSkin();
+      if (!mounted) return;
+      final pageUri = await materializeSkinViewPage();
+      final controller = WebviewController();
+      await controller.initialize();
+      await controller.setBackgroundColor(_kStage);
+      await controller.setZoomFactor(1.0);
+      if (!mounted) {
+        await controller.dispose();
+        return;
+      }
+      setState(() => _viewer = controller);
+      final url = pageUri.toString();
+      await controller.loadUrl(
+        '$url${url.contains('?') ? '&' : '?'}embed=1',
+      );
+      await _pushSkin();
+    } catch (e) {
+      if (mounted) setState(() => _viewerError = '$e');
+    }
+  }
+
+  /// 用户从皮肤库或创作页返回时重新读取当前皮肤，不重建 WebView。
+  Future<void> refreshSkin() async {
+    try {
+      await _loadCurrentSkin();
+      if (_viewer != null) await _pushSkin();
+    } catch (e) {
+      if (mounted) setState(() => _viewerError = '$e');
+    }
+  }
+
+  Future<void> _loadCurrentSkin() async {
+    SkinPreviewRequest? request;
+    final library = SkinLibrary.shared(widget.cfg.dataDir);
+    await library.load();
+    final current = library.current;
+    if (current != null) {
+      final skinFile = File(
+        '${library.rootDir}${Platform.pathSeparator}${current.fileName}',
+      );
+      if (skinFile.existsSync()) {
+        Uint8List? cape;
+        if (current.capeFileName.isNotEmpty) {
+          final capeFile = File(
+            '${library.rootDir}${Platform.pathSeparator}${current.capeFileName}',
+          );
+          if (capeFile.existsSync()) cape = capeFile.readAsBytesSync();
+        }
+        request = SkinPreviewRequest(
+          name: current.name.isEmpty ? current.fileName : current.name,
+          skinPng: skinFile.readAsBytesSync(),
+          capePng: cape,
+          slim: current.model == SkinModel.slim,
+        );
+      }
+    }
+    if (request == null) {
+      final catalog = await BuiltinSkinCatalog.load();
+      BuiltinSkin? fallback;
+      for (final item in catalog) {
+        if (item.file == 'amber-champion.png') {
+          fallback = item;
+          break;
+        }
+      }
+      fallback ??= catalog.isEmpty ? null : catalog.first;
+      if (fallback != null) {
+        request = SkinPreviewRequest(
+          name: fallback.name,
+          skinPng: await BuiltinSkinCatalog.readPng(fallback),
+          capePng: await BuiltinSkinCatalog.readCape(fallback),
+          slim: fallback.skinModel == SkinModel.slim,
+        );
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _skin = request;
+      _slim = request?.slim ?? false;
+      _showCape = request?.capePng != null;
+      _animation = 'none';
+      _spin = false;
+    });
+  }
+
+  Future<void> _pushSkin() async {
+    if (_pushing) return;
+    final c = _viewer;
+    final r = _skin;
+    if (c == null || r == null) return;
+    _pushing = true;
+    final payload = jsonEncode({
+      'dataUrl': 'data:image/png;base64,${base64Encode(r.skinPng)}',
+      'capeUrl': r.capePng == null
+          ? ''
+          : 'data:image/png;base64,${base64Encode(r.capePng!)}',
+      'name': r.name,
+      'model': _slim ? 'slim' : 'classic',
+      'outer': _showOuter,
+      'spin': _spin,
+    });
+    try {
+      for (var i = 0; i < 75; i++) {
+        try {
+          final ok = await c.executeScript(
+            'typeof window.loadSkin === "function"',
+          );
+          if (ok == true) {
+            await c.executeScript('window.loadSkin($payload);');
+            await Future<void>.delayed(const Duration(milliseconds: 80));
+            await _applyViewerState();
+            if (mounted && _viewerError != null) {
+              setState(() => _viewerError = null);
+            }
+            return;
+          }
+        } catch (_) {
+          // 页面脚本尚未就绪时继续轮询。
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+      }
+      throw TimeoutException('3D 预览脚本未在 6 秒内就绪');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _viewerError = '$e\n'
+              '可能是 WebView2 运行时缺失，或 assets/skinview3d 资源不完整。';
+        });
+      }
+    } finally {
+      _pushing = false;
+    }
+  }
+
+  Future<void> _applyViewerState() async {
+    final c = _viewer;
+    if (c == null) return;
+    Future<void> call(String script) async {
+      try {
+        await c.executeScript(script);
+      } catch (_) {}
+    }
+
+    await call('window.setOption("outer", ${jsonEncode(_showOuter)});');
+    await call('window.setOption("cape", ${jsonEncode(_showCape)});');
+    await call('window.setOption("spin", ${jsonEncode(_spin)});');
+    await call(
+      'window.setOption("model", ${jsonEncode(_slim ? 'slim' : 'classic')});',
+    );
+    await call('window.setOption("anim", ${jsonEncode(_animation)});');
+  }
+
+  void _toggleOuter() {
+    setState(() => _showOuter = !_showOuter);
+    unawaited(_applyViewerState());
+  }
+
+  void _toggleCape() {
+    if (_skin?.capePng == null) return;
+    setState(() => _showCape = !_showCape);
+    unawaited(_applyViewerState());
+  }
+
+  void _toggleSlim() {
+    setState(() => _slim = !_slim);
+    unawaited(_applyViewerState());
+  }
+
+  void _toggleSpin() {
+    setState(() => _spin = !_spin);
+    unawaited(_applyViewerState());
+  }
+
+  void _toggleAnimation(String value) {
+    setState(() => _animation = _animation == value ? 'none' : value);
+    unawaited(_applyViewerState());
+  }
+
+  void _resetView() {
+    try {
+      _viewer?.executeScript('document.getElementById("btnReset").click();');
+    } catch (_) {}
+  }
+
+  Future<void> _openFullPreview() async {
+    final request = _skin;
+    if (request == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => SkinPreviewPage(request: request),
+      ),
+    );
+  }
+
+  Future<void> _handleLaunch() async {
+    if (_snapshot.running) {
+      await widget.onStop();
+      return;
+    }
+    if (_snapshot.preparing) return;
+    if (_snapshot.instanceName.isEmpty) {
+      widget.onVersionSelect();
+      return;
+    }
+    await widget.onLaunch();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: const Color(0xFFF3F7FB),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final leftWidth = constraints.maxWidth < 1120 ? 318.0 : 372.0;
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(width: leftWidth, child: _buildLaunchPanel()),
+              const VerticalDivider(width: 1, thickness: 1, color: _kLine),
+              Expanded(child: _buildSkinStage()),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildLaunchPanel() {
+    final username = _snapshot.username.trim().isEmpty
+        ? '本地玩家'
+        : _snapshot.username.trim();
+    final hasInstance = _snapshot.instanceName.isNotEmpty;
+    final status = _snapshot.preparing
+        ? (_snapshot.preparationMessage.isEmpty ? '正在准备启动…' : _snapshot.preparationMessage)
+        : _snapshot.running
+        ? '游戏运行中'
+        : hasInstance && _snapshot.ready
+        ? '角色与启动环境已就绪'
+        : hasInstance
+        ? '实例需要补全或调整设置'
+        : '请选择一个游戏实例';
+    final statusColor = _snapshot.running || (_snapshot.ready && hasInstance)
+        ? const Color(0xFF43AD75)
+        : const Color(0xFFE39A3F);
+    final buttonTitle = _snapshot.running
+        ? '结束游戏'
+        : _snapshot.preparing
+        ? '正在启动…'
+        : hasInstance
+        ? '启动游戏'
+        : '选择实例';
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.fromLTRB(24, 21, 24, 23),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('home_account_role'),
+              onPressed: widget.onAccount,
+              icon: const Icon(Icons.person_outline_rounded, size: 18),
+              label: const Text('账户与角色'),
+              style: TextButton.styleFrom(
+                foregroundColor: _kBlue,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 38),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _SkinFace(bytes: _skin?.skinPng),
+                    const SizedBox(height: 21),
+                    Text(
+                      username,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: _kInk,
+                        fontSize: 23,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    const Text(
+                      '本地角色 · 点击上方管理账户',
+                      style: TextStyle(fontSize: 12.5, color: _kMuted),
+                    ),
+                    const SizedBox(height: 13),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            color: statusColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 250),
+                          child: Text(
+                            status,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11.5, color: _kMuted),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          _HomeLaunchButton(
+            key: const Key('home_launch_game'),
+            title: buttonTitle,
+            subtitle: hasInstance
+                ? '${_snapshot.instanceName} · ${_snapshot.instanceMeta}'
+                : '从版本与实例中选择，或扫描本机游戏目录',
+            running: _snapshot.running,
+            busy: _snapshot.preparing,
+            onTap: _handleLaunch,
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: _HomeOutlineButton(
+                  key: const Key('home_version_select'),
+                  label: '版本选择',
+                  onTap: widget.onVersionSelect,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _HomeOutlineButton(
+                  key: const Key('home_instance_settings'),
+                  label: '实例设置',
+                  onTap: widget.onInstanceSettings,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSkinStage() {
+    final skin = _skin;
+    final modelLabel = _slim ? '纤细模型' : '经典模型';
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFFF8FBFF), _kStage, Color(0xFFD3E8FC)],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(27, 20, 24, 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '当前角色',
+                        style: TextStyle(
+                          color: Color(0xFF6686A5),
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        skin?.name ?? '正在读取当前皮肤…',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF1F3850),
+                          fontSize: 21,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        skin == null
+                            ? '离线皮肤与披风'
+                            : '$modelLabel · ${skin.capePng == null ? '无披风' : '支持披风'} · 实时 3D',
+                        style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B859E)),
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.72),
+                    borderRadius: BorderRadius.circular(17),
+                    border: Border.all(color: Colors.white),
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('3D', style: TextStyle(color: _kBlueDeep, fontSize: 11, fontWeight: FontWeight.w800)),
+                      SizedBox(width: 6),
+                      Text('可拖动旋转', style: TextStyle(color: Color(0xFF55738F), fontSize: 11)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ClipRect(
+              child: ColoredBox(color: _kStage, child: _buildViewer()),
+            ),
+          ),
+          _buildViewerTools(),
+          _buildProfileDock(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildViewer() {
+    if (_viewerError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.view_in_ar_outlined, size: 42, color: Color(0xFF6B8195)),
+              const SizedBox(height: 11),
+              const Text('3D 预览不可用', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _kInk)),
+              const SizedBox(height: 7),
+              SelectableText(
+                _viewerError!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11.5, height: 1.55, color: _kMuted),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                '需要 Windows 自带的 Microsoft Edge WebView2 Runtime；皮肤库、编辑器和手动绘制仍可正常使用。',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 10.5, height: 1.5, color: Color(0xFF7F90A0)),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    final c = _viewer;
+    if (c == null) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2.2));
+    }
+    return Webview(c);
+  }
+
+  Widget _buildViewerTools() {
+    final hasCape = _skin?.capePng != null;
+    return Container(
+      color: _kStage,
+      padding: const EdgeInsets.fromLTRB(16, 3, 16, 5),
+      child: Center(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _HomeToolButton(label: '外层', icon: Icons.layers_outlined, selected: _showOuter, onTap: _toggleOuter),
+              _HomeToolButton(label: '披风', icon: Icons.checkroom_outlined, selected: _showCape && hasCape, onTap: hasCape ? _toggleCape : null),
+              _HomeToolButton(label: _slim ? '纤细' : '经典', icon: Icons.accessibility_new_rounded, selected: _slim, onTap: _toggleSlim),
+              const _HomeToolDivider(),
+              _HomeToolButton(label: '站立', selected: _animation == 'idle', onTap: () => _toggleAnimation('idle')),
+              _HomeToolButton(label: '行走', selected: _animation == 'walk', onTap: () => _toggleAnimation('walk')),
+              _HomeToolButton(label: '挥手', selected: _animation == 'wave', onTap: () => _toggleAnimation('wave')),
+              const _HomeToolDivider(),
+              _HomeToolButton(label: '自转', icon: Icons.sync_rounded, selected: _spin, onTap: _toggleSpin),
+              _HomeToolButton(label: '复位', icon: Icons.center_focus_strong_outlined, onTap: _resetView),
+              _HomeToolButton(
+                label: '放大与导出',
+                icon: Icons.open_in_full_rounded,
+                onTap: _skin == null ? null : () => unawaited(_openFullPreview()),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProfileDock() {
+    Widget item(String label, IconData icon, VoidCallback onTap, {bool primary = false, Key? key}) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: TextButton.icon(
+          key: key,
+          onPressed: onTap,
+          icon: Icon(icon, size: 18),
+          label: Text(label),
+          style: TextButton.styleFrom(
+            foregroundColor: primary ? Colors.white : const Color(0xFF3E607F),
+            backgroundColor: primary ? _kBlue : Colors.transparent,
+            padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+            textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      color: _kStage,
+      padding: const EdgeInsets.fromLTRB(16, 5, 16, 17),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.9),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.white),
+            boxShadow: const [BoxShadow(color: Color(0x2435638F), blurRadius: 18, offset: Offset(0, 7))],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              item('更换皮肤', Icons.checkroom_outlined, widget.onOpenSkinLibrary, primary: true, key: const Key('home_skin_library')),
+              Container(width: 1, height: 23, margin: const EdgeInsets.symmetric(horizontal: 4), color: const Color(0xFFDCE7F0)),
+              item('编辑外观', Icons.palette_outlined, widget.onOpenSkinEdit, key: const Key('home_skin_edit')),
+              item('皮肤工坊', Icons.auto_awesome_outlined, widget.onOpenSkinCraft, key: const Key('home_skin_craft')),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeLaunchButton extends StatelessWidget {
+  const _HomeLaunchButton({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.running,
+    required this.busy,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool running;
+  final bool busy;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = running ? const Color(0xFFC65A57) : _kBlue;
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: accent, width: 1.6),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: busy ? null : onTap,
+        child: SizedBox(
+          height: 74,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (busy)
+                SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: accent))
+              else
+                Text(title, style: TextStyle(color: accent, fontSize: 19, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 5),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: _kMuted, fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeOutlineButton extends StatelessWidget {
+  const _HomeOutlineButton({super.key, required this.label, required this.onTap});
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return OutlinedButton(
+      onPressed: onTap,
+      style: OutlinedButton.styleFrom(
+        foregroundColor: const Color(0xFF263343),
+        side: const BorderSide(color: Color(0xFF2F3D4D), width: 1.25),
+        minimumSize: const Size(0, 42),
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+        textStyle: const TextStyle(fontSize: 13.5),
+      ),
+      child: Text(label),
+    );
+  }
+}
+
+class _HomeToolButton extends StatelessWidget {
+  const _HomeToolButton({
+    required this.label,
+    required this.onTap,
+    this.icon,
+    this.selected = false,
+  });
+
+  final String label;
+  final IconData? icon;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: TextButton.icon(
+        onPressed: onTap,
+        icon: icon == null ? const SizedBox.shrink() : Icon(icon, size: 15),
+        label: Text(label),
+        style: TextButton.styleFrom(
+          foregroundColor: !enabled
+              ? const Color(0xFFAAB6C1)
+              : selected
+              ? _kBlueDeep
+              : const Color(0xFF55738F),
+          backgroundColor: selected ? const Color(0xFFDCECFC) : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          minimumSize: const Size(0, 32),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
+          textStyle: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeToolDivider extends StatelessWidget {
+  const _HomeToolDivider();
+  @override
+  Widget build(BuildContext context) => Container(
+        width: 1,
+        height: 19,
+        margin: const EdgeInsets.symmetric(horizontal: 6),
+        color: const Color(0xFFC9DAEA),
+      );
+}
+
+class _SkinFace extends StatefulWidget {
+  const _SkinFace({this.bytes});
+  final Uint8List? bytes;
+
+  @override
+  State<_SkinFace> createState() => _SkinFaceState();
+}
+
+class _SkinFaceState extends State<_SkinFace> {
+  ui.Image? _image;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(covariant _SkinFace oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.bytes, widget.bytes)) _load();
+  }
+
+  Future<void> _load() async {
+    final bytes = widget.bytes;
+    ui.Image? image;
+    if (bytes != null) {
+      image = await SkinPreviewImages.fromBytes(bytes, 'home-${identityHashCode(bytes)}');
+    }
+    if (mounted) setState(() => _image = image);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 80,
+      height: 80,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF7FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFDCE7F0), width: 1.2),
+        boxShadow: const [BoxShadow(color: Color(0x19324E68), blurRadius: 16, offset: Offset(0, 8))],
+      ),
+      child: _image == null
+          ? const Icon(Icons.person_outline_rounded, color: Color(0xFF7D90A2), size: 44)
+          : CustomPaint(painter: _SkinFacePainter(_image!)),
+    );
+  }
+}
+
+class _SkinFacePainter extends CustomPainter {
+  const _SkinFacePainter(this.image);
+  final ui.Image image;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..filterQuality = ui.FilterQuality.none
+      ..isAntiAlias = false;
+    canvas.drawImageRect(
+      image,
+      const Rect.fromLTWH(8, 8, 8, 8),
+      Offset.zero & size,
+      paint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SkinFacePainter oldDelegate) =>
+      oldDelegate.image != image;
+}

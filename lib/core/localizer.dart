@@ -82,8 +82,10 @@ Future<LocalizeResult> localizeSingleJar(
   );
   final prep = outcome.prep;
   if (prep == null) {
-    final msg = (outcome.error ?? '解析失败')
-        .replaceFirst(RegExp(r'^Exception:\s*'), '');
+    final msg = (outcome.error ?? '解析失败').replaceFirst(
+      RegExp(r'^Exception:\s*'),
+      '',
+    );
     throw Exception(msg);
   }
   // 在线标准译文：本地词库未命中的 remaining 先查一次社区标准词典，
@@ -95,9 +97,8 @@ Future<LocalizeResult> localizeSingleJar(
   if (useOnlineDict && remaining.isNotEmpty) {
     final std = await queryStandardTranslations(remaining);
     if (std.isNotEmpty) {
-      remaining = Map<String, String>.from(remaining)..removeWhere(
-        (k, _) => std.containsKey(k),
-      );
+      remaining = Map<String, String>.from(remaining)
+        ..removeWhere((k, _) => std.containsKey(k));
       prefilled.addAll(std);
     }
   }
@@ -155,8 +156,7 @@ LocalizationPrep prepareLocalization(
   // 2. 解析源语言
   final srcBytes = readEntry(jarPath, sourceEntry);
   // .snbt（1.20.4+）是 JSON 兼容结构，复用 JSON 解析即可。
-  final isJson =
-      sourceEntry.endsWith('.json') || sourceEntry.endsWith('.snbt');
+  final isJson = sourceEntry.endsWith('.json') || sourceEntry.endsWith('.snbt');
   final ParsedLang parsed;
   try {
     parsed = parseLangBytes(srcBytes, isJson);
@@ -287,25 +287,43 @@ Future<List<PrepOutcome>> prepareLocalizationsInIsolate(
   });
   final send = port.sendPort;
   try {
-    return await Isolate.run(() {
-      final out = <PrepOutcome>[];
-      for (final jar in jarPaths) {
-        out.add(
-          _prepareOutcome(
-            jar,
-            glossary: glossary,
-            useFuzzy: useFuzzy,
-            termTypes: termTypes,
-          ),
-        );
-        send.send([out.length, jarPaths.length]);
-      }
-      return out;
-    });
+    return await _prepareOutcomesInIsolate(
+      jarPaths,
+      glossary,
+      useFuzzy,
+      termTypes,
+      send,
+    );
   } finally {
     await sub.cancel();
     port.close();
   }
+}
+
+/// 顶层入口：只捕获可发送的参数，避免把 UI 的 progressCb 闭包/State 上下文
+/// 一并带进 isolate（否则会报 "object is unsendable"）。
+Future<List<PrepOutcome>> _prepareOutcomesInIsolate(
+  List<String> jarPaths,
+  Map<String, String> glossary,
+  bool useFuzzy,
+  Set<GlossaryTermType>? termTypes,
+  SendPort send,
+) {
+  return Isolate.run(() {
+    final out = <PrepOutcome>[];
+    for (final jar in jarPaths) {
+      out.add(
+        _prepareOutcome(
+          jar,
+          glossary: glossary,
+          useFuzzy: useFuzzy,
+          termTypes: termTypes,
+        ),
+      );
+      send.send([out.length, jarPaths.length]);
+    }
+    return out;
+  });
 }
 
 /// 后台 worker isolate 的主循环：每解析一个包前后各回报一次主线程。

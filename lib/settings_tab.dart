@@ -38,6 +38,7 @@ import '../core/update_checker.dart';
 import '../core/web_launcher.dart';
 import '../core/stats/usage_stats.dart';
 import '../main.dart';
+import '../launcher/launcher_store.dart';
 import '../ui/color_picker_dialog.dart';
 import '../ui/theme.dart';
 import '../ui/widgets.dart';
@@ -157,6 +158,106 @@ const String kSystemPromptEditWarning =
 /// 模型列表拉取状态（设置页）。
 enum _ModelFetchState { idle, loading, ok, error }
 
+/// 设置页的一级内容分类。侧栏负责分组和单项展示，右侧只构建当前分类。
+enum SettingsSection {
+  general,
+  appearance,
+  translation,
+  downloads,
+  data,
+  about,
+}
+
+/// 插在原有超长设置列表里的分类标记；不改变任何控件和保存逻辑，只用于
+/// 把旧列表切成独立分类。
+class _SettingsAnchor extends StatelessWidget {
+  const _SettingsAnchor(this.section);
+  final SettingsSection section;
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.shrink();
+}
+
+class _SettingsEntry {
+  const _SettingsEntry({
+    required this.group,
+    required this.title,
+    required this.description,
+    required this.icon,
+    required this.section,
+    required this.keywords,
+  });
+
+  final String group;
+  final String title;
+  final String description;
+  final IconData icon;
+  final SettingsSection section;
+  final List<String> keywords;
+}
+
+const List<_SettingsEntry> _settingsEntries = [
+  _SettingsEntry(
+    group: '设置',
+    title: '通用',
+    description: '使用引导、帮助入口与汉化输出方式',
+    icon: Icons.tune_rounded,
+    section: SettingsSection.general,
+    keywords: ['教程', '引导', '帮助', '输出', '资源包', '就地替换'],
+  ),
+  _SettingsEntry(
+    group: '设置',
+    title: '外观',
+    description: '主题、配色、壁纸与界面尺寸',
+    icon: Icons.palette_outlined,
+    section: SettingsSection.appearance,
+    keywords: ['主题', '强调色', '底色', '壁纸', '字体', '圆角', '深色', '浅色'],
+  ),
+  _SettingsEntry(
+    group: '设置',
+    title: '路径与存储',
+    description: '所有会写入磁盘或读取资源的位置都在这里；更改后新任务立即使用新路径，已有产物不会被自动移动。',
+    icon: Icons.folder_copy_outlined,
+    section: SettingsSection.downloads,
+    keywords: ['下载', '路径', '目录', '保存位置', '游戏中心', '资源', '整合包'],
+  ),
+  _SettingsEntry(
+    group: '设置',
+    title: '翻译服务',
+    description: '翻译后端、密钥、模型、提示词与质量选项',
+    icon: Icons.translate_rounded,
+    section: SettingsSection.translation,
+    keywords: [
+      'api',
+      'key',
+      'openai',
+      'ollama',
+      '百度',
+      'deepl',
+      '翻译',
+      '提示词',
+      '缓存',
+      '术语',
+    ],
+  ),
+  _SettingsEntry(
+    group: '设置',
+    title: '数据与备份',
+    description: '备份应用配置、查看词库快照并管理匿名使用统计。API Key 不会写入配置备份。',
+    icon: Icons.storage_outlined,
+    section: SettingsSection.data,
+    keywords: ['快照', '备份', '词库', '统计', '匿名', '隐私'],
+  ),
+  _SettingsEntry(
+    group: '设置',
+    title: '关于与更新',
+    description: '版本、更新、安装包校验、帮助、许可与更新日志',
+    icon: Icons.info_outline_rounded,
+    section: SettingsSection.about,
+    keywords: ['关于', '更新', '版本', '便携版', '校验', '许可', '帮助'],
+  ),
+];
+
 /// 设置 tab：后端选择 + 各后端参数 + 翻译选项
 /// 在独立 isolate 里删除历史快照（纯文件 IO，可发送 plan）。
 class SettingsTab extends StatefulWidget {
@@ -169,6 +270,12 @@ class SettingsTab extends StatefulWidget {
 
   /// 打包诊断包时从主界面取最近运行日志（实时取，避免构造时的旧快照）。
   final List<String> Function()? recentLogProvider;
+
+  /// 可从其他入口直达某个设置分类；默认仍为“常规与更新”。
+  final SettingsSection initialSection;
+
+  /// 嵌入汉化区“翻译服务”时只渲染当前分类内容，不显示应用设置页头与侧栏。
+  final bool embeddedInLocalize;
   const SettingsTab({
     super.key,
     required this.cfg,
@@ -176,6 +283,8 @@ class SettingsTab extends StatefulWidget {
     this.onThemeChanged,
     this.onOpenHelp,
     this.recentLogProvider,
+    this.initialSection = SettingsSection.general,
+    this.embeddedInLocalize = false,
   });
 
   @override
@@ -183,6 +292,10 @@ class SettingsTab extends StatefulWidget {
 }
 
 class _SettingsTabState extends State<SettingsTab> {
+  final TextEditingController _settingsSearchCtl = TextEditingController();
+  SettingsSection _settingsSection = SettingsSection.general;
+  String _settingsQuery = '';
+
   late final TextEditingController _keyCtl;
   late final TextEditingController _cfKeyCtl;
   late final TextEditingController _baseCtl;
@@ -312,6 +425,7 @@ class _SettingsTabState extends State<SettingsTab> {
   @override
   void initState() {
     super.initState();
+    _settingsSection = widget.initialSection;
     final e = widget.cfg.engine;
     _keyCtl = TextEditingController(text: e.apiKey);
     _savedCfKey = widget.cfg.curseforgeApiKey;
@@ -491,6 +605,7 @@ class _SettingsTabState extends State<SettingsTab> {
 
   @override
   void dispose() {
+    _settingsSearchCtl.dispose();
     // 离开设置页时把最后的输入落盘，避免防抖未触发就丢失。
     _cancelPendingPersist();
     // 先收焦点再同步：`_syncFields` 只在地址框失焦时判定是否换了供应商，
@@ -537,6 +652,156 @@ class _SettingsTabState extends State<SettingsTab> {
     super.dispose();
   }
 
+  Widget _themeModeCard(McColors c, String value, String label) {
+    final selected = widget.cfg.themeMode == value;
+    Widget pane(bool dark) => Container(
+      color: dark ? const Color(0xFF222E38) : const Color(0xFFF1F4F8),
+      padding: const EdgeInsets.all(8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            width: 16,
+            height: 5,
+            decoration: BoxDecoration(
+              color: dark ? const Color(0xFF3A4A57) : const Color(0xFFD7DEE7),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Container(
+            width: 28,
+            height: 5,
+            decoration: BoxDecoration(
+              color: dark ? const Color(0xFF33434F) : const Color(0xFFE0E6ED),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ],
+      ),
+    );
+    return InkWell(
+      key: Key('settings_theme_$value'),
+      borderRadius: BorderRadius.circular(9),
+      onTap: () {
+        if (selected) return;
+        setState(() => widget.cfg.themeMode = value);
+        widget.cfg.saveConfig();
+        widget.onLog('主题模式已切换为：$label');
+        widget.onThemeChanged?.call();
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 150),
+        width: 112,
+        padding: const EdgeInsets.all(7),
+        decoration: BoxDecoration(
+          color: c.card,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: selected ? c.grass : c.line2,
+            width: selected ? 1.6 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                height: 40,
+                child: value == 'system'
+                    ? Row(
+                        children: [
+                          Expanded(child: pane(false)),
+                          Expanded(child: pane(true)),
+                        ],
+                      )
+                    : pane(value == 'dark'),
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? c.grassDeep : c.text2,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _accentDot(String value, String label, Color swatch) {
+    final selected = widget.cfg.accentColor == value;
+    return Tooltip(
+      message: label,
+      child: InkWell(
+        key: Key('settings_accent_$value'),
+        customBorder: const CircleBorder(),
+        onTap: () {
+          if (selected) return;
+          setState(() => widget.cfg.accentColor = value);
+          widget.cfg.saveConfig();
+          widget.onLog('强调色 已切换为：$label');
+          widget.onThemeChanged?.call();
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: 30,
+          height: 30,
+          padding: const EdgeInsets.all(3),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: selected ? swatch : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: Container(
+            decoration: BoxDecoration(color: swatch, shape: BoxShape.circle),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _appearanceRow(
+    McColors c, {
+    required String title,
+    required String subtitle,
+    required Widget trailing,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.text,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(subtitle, style: TextStyle(fontSize: 11, color: c.muted)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          trailing,
+        ],
+      ),
+    );
+  }
+
   /// 配色色块：强调色 / 界面底色 / 正文色共用同一套外观与交互。
   /// 选中态加外圈 + 色点，切换后重建 MaterialApp 即时生效。
   Widget _toneChip({
@@ -556,6 +821,8 @@ class _SettingsTabState extends State<SettingsTab> {
       'surface' => '界面底色',
       _ => '正文色',
     };
+    final c = McColors.of(context);
+    final lowContrast = swatch.computeLuminance() > 0.9;
     return InkWell(
       key: Key('settings_${group}_$value'),
       borderRadius: BorderRadius.circular(20),
@@ -583,11 +850,13 @@ class _SettingsTabState extends State<SettingsTab> {
         decoration: BoxDecoration(
           color: selected
               ? swatch.withValues(alpha: 0.12)
-              : Theme.of(context).cardTheme.color,
+              : (lowContrast ? c.page : Theme.of(context).cardTheme.color),
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: selected ? swatch : swatch.withValues(alpha: 0.35),
-            width: selected ? 2 : 1,
+            color: selected
+                ? c.grass
+                : (lowContrast ? c.line2 : swatch.withValues(alpha: 0.35)),
+            width: selected ? 1.6 : 1,
           ),
         ),
         child: Row(
@@ -607,7 +876,7 @@ class _SettingsTabState extends State<SettingsTab> {
               label,
               style: TextStyle(
                 fontSize: 12,
-                color: selected ? swatch : null,
+                color: selected ? (lowContrast ? c.grassDeep : swatch) : null,
                 fontWeight: selected ? FontWeight.w600 : null,
               ),
             ),
@@ -970,9 +1239,15 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  /// 数据目录下的默认游戏根（探测不到 launcher 记录时的兜底，与 main 一致）。
-  String _defaultGameRoot() =>
-      '${widget.cfg.dataDir}${Platform.pathSeparator}.minecraft';
+  /// 与 main 启动时一致：优先用启动器记录的游戏根，探测不到再回落数据目录。
+  String _defaultGameRoot() {
+    try {
+      final launcher = LauncherStore.load(widget.cfg.dataDir);
+      final root = launcher.minecraftDir.trim();
+      if (root.isNotEmpty) return root;
+    } catch (_) {}
+    return '${widget.cfg.dataDir}${Platform.pathSeparator}.minecraft';
+  }
 
   /// 输入值与默认值等价时存空串，让该项继续跟随安装目录。
   String _storeOrEmpty(String text, String defaultValue) {
@@ -1821,107 +2096,208 @@ class _SettingsTabState extends State<SettingsTab> {
 
   /// 一条路径配置：输入框 + 浏览 + 恢复默认。
   /// [defaultValue] 是恢复按钮要填回的内置默认路径（可为空串）。
-  Widget _pathRow(
-    TextEditingController ctl,
-    String label,
-    String defaultHint,
-    void Function(String value) apply, {
+  Future<void> _openFolder(String path) async {
+    try {
+      final dir = Directory(path);
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      if (Platform.isWindows) {
+        await Process.run('explorer', [path]);
+      } else {
+        await Process.run('open', [path]);
+      }
+    } catch (e) {
+      widget.onLog('打开目录失败：$e');
+    }
+  }
+
+  /// 路径行（效果图 31）：左侧标题+说明，中间路径框，右侧「更改 / 打开 / 恢复默认」。
+  Widget _pathRowV2({
+    required String label,
+    required String subtitle,
+    TextEditingController? ctl,
+    String readOnlyPath = '',
     String defaultValue = '',
+    void Function(String value)? apply,
+    String? pickerTitle,
   }) {
+    final c = McColors.of(context);
+    final editable = ctl != null && apply != null;
+    final display = editable ? ctl.text : readOnlyPath;
+    final canReset = editable && display != defaultValue;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
         children: [
+          SizedBox(
+            width: 188,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 10, color: c.muted, height: 1.25),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
           Expanded(
-            child: TextField(
-              controller: ctl,
-              onChanged: (v) {
-                apply(v);
-                _schedulePersist();
-              },
-              decoration: InputDecoration(
-                labelText: label,
-                hintText: defaultHint,
-                border: const OutlineInputBorder(),
-                isDense: true,
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              decoration: BoxDecoration(
+                color: c.card,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: c.line2),
               ),
-              style: TextStyle(
-                fontSize: 11.5,
-                color: McColors.of(context).text,
+              child: Row(
+                children: [
+                  Icon(Icons.folder_outlined, size: 15, color: c.muted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: editable
+                        ? TextField(
+                            controller: ctl,
+                            onChanged: (v) {
+                              apply(v);
+                              _schedulePersist();
+                            },
+                            decoration: const InputDecoration(
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.zero,
+                            ),
+                            style: TextStyle(fontSize: 11.5, color: c.text),
+                          )
+                        : Text(
+                            display,
+                            style: TextStyle(fontSize: 11.5, color: c.text2),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                  ),
+                ],
               ),
             ),
           ),
           const SizedBox(width: 6),
-          IconButton(
-            tooltip: '浏览选择文件夹',
-            icon: const Icon(Icons.folder_open_outlined, size: 18),
-            onPressed: () async {
-              final dir = await FilePicker.platform.getDirectoryPath(
-                dialogTitle: '选择$label',
-              );
-              if (dir == null || !mounted) return;
-              ctl.text = dir;
-              apply(dir);
-              _persist();
-            },
+          SizedBox(
+            width: 34,
+            child: TextButton(
+              onPressed: editable
+                  ? () async {
+                      final dir = await FilePicker.platform.getDirectoryPath(
+                        dialogTitle: pickerTitle ?? '选择$label',
+                      );
+                      if (dir == null || !mounted) return;
+                      ctl.text = dir;
+                      apply(dir);
+                      _persist();
+                    }
+                  : null,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 30),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('更改', style: TextStyle(fontSize: 11)),
+            ),
           ),
-          IconButton(
-            tooltip: '恢复默认路径',
-            icon: const Icon(Icons.restore, size: 18),
-            onPressed: () {
-              // 恢复成内置默认路径，而不是留空白——与首次安装后的显示一致。
-              ctl.text = defaultValue;
-              apply(defaultValue);
-              _persist();
-            },
+          SizedBox(
+            width: 34,
+            child: TextButton(
+              onPressed: () => _openFolder(display),
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 30),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('打开', style: TextStyle(fontSize: 11)),
+            ),
+          ),
+          SizedBox(
+            width: 52,
+            child: TextButton(
+              onPressed: canReset
+                  ? () {
+                      ctl.text = defaultValue;
+                      apply(defaultValue);
+                      _persist();
+                    }
+                  : null,
+              style: TextButton.styleFrom(
+                minimumSize: const Size(0, 30),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text('恢复默认', style: TextStyle(fontSize: 11)),
+            ),
           ),
         ],
       ),
     );
   }
 
-  /// 下载与默认路径区块：四项均为可覆盖的默认值。
+  Widget _pathGroupTitle(McColors c, String text) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 10, bottom: 4),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: c.muted,
+        ),
+      ),
+    );
+  }
+
+  /// 路径与存储（效果图 31）：按「应用数据 / 游戏与下载 / 运行创作导出」三组。
   Widget _downloadPathsBlock() {
+    final c = McColors.of(context);
     final cfg = widget.cfg;
-    // 游戏中心恢复默认 = 物化时填的游戏根目录；被清空则回退到数据目录下 .minecraft。
+    final sep = Platform.pathSeparator;
     final gameRootDefault = _defaultGameRoot();
-    // 探测 gameCenterDownloadDir 是否疑似误填（应指向游戏根）。
+    final gameRoot = cfg.gameCenterRoot(gameRootDefault);
+    final installDir = AppConfig.appInstallDir();
     final gcSuspect = AppConfig.gameCenterDirSuspect(cfg.gameCenterDownloadDir);
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          '下载与默认路径',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        _pathGroupTitle(c, '应用数据'),
+        _pathRowV2(
+          label: '应用数据目录',
+          subtitle: '配置、词库、日志、皮肤缓存',
+          readOnlyPath: cfg.dataDir,
         ),
-        const SizedBox(height: 4),
-        Text(
-          '下面是各场景的默认路径，首次安装已自动填好，可随时改成自己的目录。'
-          '游戏中心在游戏根目录下按版本隔离；资源获取放安装路径下 downloads/<类型>；'
-          '整合包下载放 modpacks（资源缓存，可单独改盘），安装放 .minecraft/versions，'
-          '与原版版本同一个游戏根。点右侧图标可浏览文件夹或恢复默认。',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 8),
-        _pathRow(
-          _gameCenterDirCtl,
-          '游戏中心下载根目录',
-          '游戏根目录下按版本隔离',
-          (v) =>
-              cfg.gameCenterDownloadDir = _storeOrEmpty(v, _defaultGameRoot()),
+        _pathGroupTitle(c, '游戏与下载'),
+        _pathRowV2(
+          label: '默认游戏根目录',
+          subtitle: '扫描和查找游戏版本',
+          ctl: _gameCenterDirCtl,
           defaultValue: gameRootDefault,
+          apply: (v) =>
+              cfg.gameCenterDownloadDir = _storeOrEmpty(v, _defaultGameRoot()),
         ),
-        // 疑似误填提示：按设计应指向游戏根，当前值可能不是。给两个动作按钮。
-        if (gcSuspect != null) ...[
+        if (gcSuspect != null)
           Container(
-            margin: const EdgeInsets.fromLTRB(2, 0, 2, 8),
+            margin: const EdgeInsets.fromLTRB(198, 0, 0, 6),
             padding: const EdgeInsets.fromLTRB(9, 7, 9, 7),
             decoration: BoxDecoration(
-              color: McColors.of(context).gold.withValues(alpha: 0.08),
+              color: c.gold.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: McColors.of(context).gold.withValues(alpha: 0.35),
-              ),
+              border: Border.all(color: c.gold.withValues(alpha: 0.35)),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1929,12 +2305,9 @@ class _SettingsTabState extends State<SettingsTab> {
                 Text(
                   '这一项按设计应指向游戏根（.minecraft），当前值可能不是。'
                   '若下载落空，多半是这里填错了。',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: McColors.of(context).gold,
-                  ),
+                  style: TextStyle(fontSize: 11, color: c.gold),
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 4),
                 Wrap(
                   spacing: 8,
                   children: [
@@ -1969,36 +2342,438 @@ class _SettingsTabState extends State<SettingsTab> {
               ],
             ),
           ),
-        ],
-        _pathRow(
-          _resourceDirCtl,
-          '资源获取下载根目录',
-          cfg.resourceDownloadRoot(),
-          (v) => cfg.resourceDownloadDir = _storeOrEmpty(
+        _pathRowV2(
+          label: '原版游戏安装目录',
+          subtitle: '原版与加载器版本保存在其下 versions',
+          readOnlyPath: '$gameRoot${sep}versions',
+        ),
+        _pathRowV2(
+          label: '资源下载目录',
+          subtitle: 'Mod、资源包、光影和数据包',
+          ctl: _resourceDirCtl,
+          defaultValue: AppConfig.resourceDownloadDefault(),
+          apply: (v) => cfg.resourceDownloadDir = _storeOrEmpty(
             v,
             AppConfig.resourceDownloadDefault(),
           ),
-          defaultValue: cfg.resourceDownloadRoot(),
         ),
-        _pathRow(
-          _modpackDownloadDirCtl,
-          '整合包下载目录',
-          cfg.modpackDownloadRoot(),
-          (v) => cfg.modpackDownloadDir = _storeOrEmpty(
+        _pathRowV2(
+          label: '整合包下载目录',
+          subtitle: '下载的 .mrpack 与整合包 zip',
+          ctl: _modpackDownloadDirCtl,
+          defaultValue: AppConfig.modpackDownloadDefault(),
+          apply: (v) => cfg.modpackDownloadDir = _storeOrEmpty(
             v,
             AppConfig.modpackDownloadDefault(),
           ),
-          defaultValue: cfg.modpackDownloadRoot(),
         ),
-        _pathRow(
-          _modpackInstallDirCtl,
-          '整合包安装目录',
-          cfg.modpackInstallRoot(),
-          (v) => cfg.modpackInstallDir = _storeOrEmpty(
+        _pathRowV2(
+          label: '整合包安装目录',
+          subtitle: '安装后的整合包实例',
+          ctl: _modpackInstallDirCtl,
+          defaultValue: AppConfig.modpackInstallDefault(),
+          apply: (v) => cfg.modpackInstallDir = _storeOrEmpty(
             v,
             AppConfig.modpackInstallDefault(),
           ),
-          defaultValue: cfg.modpackInstallRoot(),
+        ),
+        _pathGroupTitle(c, '运行、创作与导出'),
+        _pathRowV2(
+          label: 'Java 运行时目录',
+          subtitle: '自动下载的 JDK / JRE 保存在这里',
+          readOnlyPath: '$installDir${sep}java',
+        ),
+        _pathRowV2(
+          label: '皮肤库目录',
+          subtitle: '导入、下载与生成的本地皮肤',
+          readOnlyPath: '${cfg.dataDir}${sep}skins',
+        ),
+        _pathRowV2(
+          label: '备份与导出默认目录',
+          subtitle: '实例备份、配置备份和打包产物',
+          readOnlyPath: '${cfg.dataDir}${sep}backups',
+        ),
+        _pathRowV2(
+          label: '汉化资源包默认导出',
+          subtitle: '新建汉化任务时预填的保存位置',
+          readOnlyPath: '$installDir${sep}exports${sep}resourcepacks',
+        ),
+      ],
+    );
+  }
+
+  ({int total, int bytes}) _snapshotUsage() {
+    final dir = Directory(widget.cfg.dataDir);
+    if (!dir.existsSync()) return (total: 0, bytes: 0);
+    var total = 0;
+    var bytes = 0;
+    try {
+      for (final e in dir.listSync()) {
+        if (e is! File) continue;
+        final name = e.path.split(Platform.pathSeparator).last;
+        final matched = kSnapshotRules.any(
+          (r) => RegExp(r.pattern).hasMatch(name),
+        );
+        if (!matched && !isPinnedBackup(name)) continue;
+        total++;
+        try {
+          bytes += e.lengthSync();
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return (total: total, bytes: bytes);
+  }
+
+  Widget _actionTile(
+    McColors c, {
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    VoidCallback? onTap,
+    Widget? trailing,
+  }) {
+    return Material(
+      color: c.card,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: c.line2),
+          ),
+          child: Row(
+            children: [
+              Icon(icon, size: 17, color: c.text2),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: c.text,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      subtitle,
+                      style: TextStyle(fontSize: 10.5, color: c.muted),
+                    ),
+                  ],
+                ),
+              ),
+              ?trailing,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dataSectionHeader(McColors c, String title, String right) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 14, bottom: 8),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w700,
+              color: c.text,
+            ),
+          ),
+          const Spacer(),
+          Text(right, style: TextStyle(fontSize: 10.5, color: c.muted)),
+        ],
+      ),
+    );
+  }
+
+  Widget _snapshotStatCard(
+    McColors c, {
+    required String label,
+    required String value,
+    required String caption,
+  }) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+        decoration: BoxDecoration(
+          color: c.page.withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: c.line2),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: TextStyle(fontSize: 10.5, color: c.muted)),
+            const SizedBox(height: 4),
+            Text(
+              value,
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: c.text,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              caption,
+              style: TextStyle(fontSize: 9.5, color: c.muted),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 数据与备份（效果图 32）。
+  Widget _dataBackupBlock() {
+    final c = McColors.of(context);
+    final usage = _snapshotUsage();
+    final keepRolling = kSnapshotRules[0].keep;
+    final keepFix = kSnapshotRules[1].keep;
+    final keepConfig = kSnapshotRules[2].keep;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _dataSectionHeader(c, '应用配置备份', '可跨设备恢复'),
+        Row(
+          children: [
+            Expanded(
+              child: _actionTile(
+                c,
+                icon: Icons.save_outlined,
+                title: '备份配置',
+                subtitle: '生成脱敏 zip：配置、用户词库、皮肤元数据',
+                onTap: _backupConfig,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _actionTile(
+                c,
+                icon: Icons.settings_backup_restore,
+                title: '导入配置备份',
+                subtitle: '先预览覆盖清单，覆盖前自动保留旧文件',
+                onTap: _importConfig,
+              ),
+            ),
+          ],
+        ),
+        if (_configBackupResult.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _configResultCard(),
+        ],
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: c.gold.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.verified_user_outlined, size: 15, color: c.gold),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '配置备份不包含明文 API Key、密码和邮箱凭据。换机恢复后，需要在“翻译服务”和“账户”中重新填写。',
+                  style: TextStyle(fontSize: 11, color: c.gold),
+                ),
+              ),
+            ],
+          ),
+        ),
+        _dataSectionHeader(c, '词库与配置快照', '自动保留策略'),
+        Row(
+          children: [
+            _snapshotStatCard(
+              c,
+              label: '词库滚动快照',
+              value: '最近 $keepRolling 份',
+              caption: '自动回收超额文件',
+            ),
+            const SizedBox(width: 8),
+            _snapshotStatCard(
+              c,
+              label: '词库修复备份',
+              value: '$keepFix 份',
+              caption: '审计与自动修复前',
+            ),
+            const SizedBox(width: 8),
+            _snapshotStatCard(
+              c,
+              label: '配置备份',
+              value: '$keepConfig 份',
+              caption: 'config.before_*',
+            ),
+            const SizedBox(width: 8),
+            _snapshotStatCard(
+              c,
+              label: '固定回退点',
+              value: '1 份',
+              caption: 'glossary.backup.json',
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _actionTile(
+                c,
+                icon: Icons.folder_open_outlined,
+                title: '查看快照占用',
+                subtitle:
+                    '当前共 ${usage.total} 份 · 约 ${formatSnapshotBytes(usage.bytes)}',
+                onTap: () => _openFolder(widget.cfg.dataDir),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _actionTile(
+                c,
+                icon: _cleaning
+                    ? Icons.hourglass_top_outlined
+                    : Icons.cleaning_services_outlined,
+                title: _cleaning ? '清理中…' : '立即清理超出策略的备份',
+                subtitle: _snapPlan.isEmpty
+                    ? '备份数量都在保留范围内；固定回退点永不自动删除'
+                    : '可清理 ${_snapPlan.toDelete.length} 个 · 释放 ${formatSnapshotBytes(_snapPlan.freedBytes)}',
+                onTap: _cleaning || _snapPlan.isEmpty ? null : _cleanSnapshots,
+                trailing: _cleaning
+                    ? TextButton(
+                        onPressed: () {
+                          _cleanTask?.cancel();
+                          if (mounted) setState(() => _snapResult = '正在取消…');
+                        },
+                        child: const Text('取消'),
+                      )
+                    : null,
+              ),
+            ),
+          ],
+        ),
+        if (_snapResult.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            _snapResult,
+            style: TextStyle(
+              fontSize: 11.5,
+              color: _snapPlan.isEmpty ? c.muted : Colors.orange.shade700,
+            ),
+          ),
+        ],
+        _dataSectionHeader(c, '使用统计与隐私', '仅统计设备数'),
+        Container(
+          decoration: BoxDecoration(
+            color: c.card,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: c.line2),
+          ),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '匿名使用统计',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: c.text,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            _usageResult.isNotEmpty
+                                ? _usageResult
+                                : _usageCount == null
+                                ? (_usageLoading ? '正在读取…' : '尚未读取')
+                                : '累计 $_usageCount 台设备 · 不含账号、IP、路径',
+                            style: TextStyle(fontSize: 10.5, color: c.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Switch(
+                      value: widget.cfg.usageStatsEnabled,
+                      onChanged: _toggleUsageStats,
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: 1, color: c.line2),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 10, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '手动刷新统计数字',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: c.text2,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      '需要联网',
+                      style: TextStyle(fontSize: 10.5, color: c.muted),
+                    ),
+                    const SizedBox(width: 10),
+                    OutlinedButton(
+                      onPressed: _usageLoading ? null : _refreshUsageCount,
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 30),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      child: Text(
+                        _usageLoading ? '刷新中…' : '刷新',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          decoration: BoxDecoration(
+            color: c.grassSoft.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            children: [
+              Icon(Icons.shield_outlined, size: 15, color: c.grassDeep),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '关闭后不再上报。随机设备 ID 只用于服务端去重计数，不写访问日志。',
+                  style: TextStyle(fontSize: 11, color: c.grassDeep),
+                ),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -2177,147 +2952,517 @@ class _SettingsTabState extends State<SettingsTab> {
   }
 
   /// 「关于」区块：品牌 + 一站式定位 + 版本 + 活跃维护信号 + 更新日志入口。
-  Widget _aboutBlock(BuildContext context) {
+  Widget _aboutUpdateBlock(BuildContext context) {
+    final c = McColors.of(context);
     final glossaryCounts = glossarySourceCounts(
       widget.cfg.glossary,
       ignore: widget.cfg.glossaryIgnore,
     );
+    final left = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _brandCard(context),
+        const SizedBox(height: 10),
+        _updateCard(c),
+      ],
+    );
+    final right = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _helpCard(c),
+        const SizedBox(height: 10),
+        _licenseCard(c),
+        const SizedBox(height: 10),
+        _changelogCard(c, glossaryCounts),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth < 820) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [left, const SizedBox(height: 10), right],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(flex: 6, child: left),
+            const SizedBox(width: 12),
+            Expanded(flex: 5, child: right),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _brandCard(BuildContext context) {
+    final c = McColors.of(context);
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest
-            .withValues(alpha: 0.35),
+        color: c.grassSoft.withValues(alpha: 0.55),
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: Theme.of(context).dividerColor.withValues(alpha: 0.5),
-        ),
+        border: Border.all(color: c.grass.withValues(alpha: 0.18)),
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
-          const McBrandMark(size: 40),
+          const McBrandMark(size: 50),
           const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    const Text(
-                      kAppName,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.green.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        'v$kAppVersionShort',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          color: Colors.green,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                const Text(
-                  kAppTagline,
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                Text(
+                  'MC 汉化启动器',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: c.text,
+                  ),
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  kAppPositioning,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    color: McColors.of(context).text2,
-                  ),
+                  '版本 v$kAppVersionShort · Windows 10 / 11 · x64',
+                  style: TextStyle(fontSize: 11, color: c.text2),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 2),
+                Text(
+                  '启动、下载、整合包、汉化与配套工具 · 一站式',
+                  style: TextStyle(fontSize: 11, color: c.text2),
+                ),
+                const SizedBox(height: 5),
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 2,
                   children: [
-                    _aboutChip(
-                      icon: Icons.event_available,
-                      label: '最后更新 $kLastUpdated',
-                    ),
-                    _aboutChip(icon: Icons.verified, label: '持续维护中'),
-                    ActionChip(
-                      avatar: const Icon(Icons.history, size: 15),
-                      label: const Text(
-                        '更新日志',
-                        style: TextStyle(fontSize: 11.5),
-                      ),
-                      onPressed: _showChangelog,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.feedback_outlined,
-                      size: 14,
-                      color: McColors.of(context).muted,
-                    ),
-                    const SizedBox(width: 5),
                     Text(
-                      '意见反馈 QQ：',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: McColors.of(context).muted,
-                      ),
+                      '最后更新 $kLastUpdated',
+                      style: TextStyle(fontSize: 10, color: c.muted),
                     ),
-                    SelectableText(
-                      '1329915479',
-                      style: TextStyle(
-                        fontSize: 10.5,
-                        color: McColors.of(context).text2,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    Text(
+                      '持续维护中 · 意见反馈 QQ 1329915479',
+                      style: TextStyle(fontSize: 10, color: c.muted),
                     ),
                   ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  kCommunityCredits,
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: McColors.of(context).muted,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '当前词库：基础内置 ${glossaryCounts.baseBuiltin} · '
-                  'CFPA ${glossaryCounts.cfpaBuiltin} · '
-                  '1.7.10 ${glossaryCounts.mc1710Builtin} · '
-                  'i18n ${glossaryCounts.i18ndictBuiltin} · '
-                  '增量 ${glossaryCounts.deltaBuiltin} · '
-                  '合并去重 ${glossaryCounts.mergedBuiltin} · '
-                  '我的 ${glossaryCounts.user} · '
-                  '生效 ${glossaryCounts.effective} 条',
-                  style: TextStyle(
-                    fontSize: 10.5,
-                    color: McColors.of(context).muted,
-                  ),
                 ),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cardBox(
+    McColors c, {
+    required Widget child,
+    EdgeInsetsGeometry? padding,
+  }) {
+    return Container(
+      padding: padding ?? const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.line2),
+      ),
+      child: child,
+    );
+  }
+
+  Widget _cardTitle(McColors c, String text) {
+    return Text(
+      text,
+      style: TextStyle(
+        fontSize: 13.5,
+        fontWeight: FontWeight.w700,
+        color: c.text,
+      ),
+    );
+  }
+
+  Widget _updateCard(McColors c) {
+    return _cardBox(
+      c,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _cardTitle(c, '检查更新'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '启动时自动检查',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: c.text,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '仅发现新版本时提示',
+                      style: TextStyle(fontSize: 10.5, color: c.muted),
+                    ),
+                  ],
+                ),
+              ),
+              Transform.scale(
+                scale: 0.82,
+                child: Switch(
+                  value: widget.cfg.autoCheckUpdate,
+                  onChanged: _toggleAutoCheckUpdate,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton.icon(
+                key: const Key('settings_check_update'),
+                onPressed: _checkingUpdate ? null : _checkUpdate,
+                style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
+                icon: _checkingUpdate
+                    ? const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.system_update_alt, size: 15),
+                label: Text(
+                  _checkingUpdate ? '检查中' : '检查更新',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+              OutlinedButton.icon(
+                onPressed: () {
+                  final u = _downloadUrlCtl.text.trim();
+                  if (u.isEmpty) {
+                    setState(() => _updateResult = '请先填写下载页地址');
+                    return;
+                  }
+                  widget.cfg.downloadUrl = u;
+                  widget.cfg.saveConfig();
+                  _openUrl(u);
+                },
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                icon: const Icon(Icons.cloud_download_outlined, size: 15),
+                label: const Text('打开下载页', style: TextStyle(fontSize: 11.5)),
+              ),
+              TextButton(
+                key: const Key('settings_download_portable'),
+                onPressed: () => _openUrl(_portableUrl),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: const Text('下载便携版', style: TextStyle(fontSize: 11.5)),
+              ),
+              TextButton(
+                onPressed: _verifyingInstaller ? null : _verifyInstaller,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                child: Text(
+                  _verifyingInstaller ? '校验中…' : '校验安装包',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '已内置官方更新地址；下载完成后会依据官方 SHA256 校验值检查完整性。',
+            style: TextStyle(fontSize: 10.5, color: c.muted),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: c.card2,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: c.line2),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.lock_outline, size: 13, color: c.muted),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: TextField(
+                    controller: _downloadUrlCtl,
+                    readOnly: true,
+                    enableInteractiveSelection: true,
+                    decoration: const InputDecoration(
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                      hintText: 'https://pan.quark.cn/s/xxxx',
+                    ),
+                    style: TextStyle(fontSize: 10.5, color: c.text2),
+                  ),
+                ),
+                if (kDefaultDownloadUrl.isNotEmpty)
+                  Tooltip(
+                    message: '恢复内置夸克链接',
+                    child: InkWell(
+                      onTap: () => setState(() {
+                        _downloadUrlCtl.text = kDefaultDownloadUrl;
+                        widget.cfg.downloadUrl = kDefaultDownloadUrl;
+                        widget.cfg.saveConfig();
+                      }),
+                      borderRadius: BorderRadius.circular(4),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          '恢复内置链接',
+                          style: TextStyle(fontSize: 10, color: c.diamond),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (_updateResult.isNotEmpty || _autoUpdateStatus.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: c.card2,
+                border: Border.all(color: c.line2),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_updateResult.isNotEmpty)
+                    Text(
+                      _updateResult,
+                      style: TextStyle(fontSize: 11, color: c.text2),
+                    ),
+                  if (_autoUpdateStatus.isNotEmpty) ...[
+                    const SizedBox(height: 5),
+                    Text(
+                      _autoUpdateStatus,
+                      key: const Key('settings_auto_update_status'),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: _autoUpdating ? c.gold : c.text2,
+                        fontWeight: _autoUpdating ? FontWeight.w600 : null,
+                      ),
+                    ),
+                  ],
+                  if (_autoUpdating) ...[
+                    const SizedBox(height: 6),
+                    LinearProgressIndicator(
+                      key: const Key('settings_auto_update_progress'),
+                      value: _autoUpdateProgress > 0
+                          ? _autoUpdateProgress
+                          : null,
+                      minHeight: 4,
+                    ),
+                  ],
+                  if (_lastShaCheck == Sha256CheckResult.mismatch ||
+                      _lastShaCheck == Sha256CheckResult.noBaseline) ...[
+                    const SizedBox(height: 6),
+                    OutlinedButton.icon(
+                      key: const Key('settings_verify_redownload'),
+                      onPressed: () {
+                        final u = _downloadUrlCtl.text.trim().isEmpty
+                            ? kDefaultDownloadUrl
+                            : _downloadUrlCtl.text.trim();
+                        _openUrl(u);
+                      },
+                      icon: const Icon(Icons.cloud_download_outlined, size: 14),
+                      label: const Text(
+                        '打开下载页重新获取',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _helpCard(McColors c) {
+    return _cardBox(
+      c,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _cardTitle(c, '帮助与反馈'),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Text(
+                '帮助中心',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.text,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '分类、搜索、常见问题 · F1',
+                style: TextStyle(fontSize: 10.5, color: c.muted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              OutlinedButton.icon(
+                onPressed: widget.onOpenHelp,
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: c.grassSoft.withValues(alpha: 0.45),
+                  foregroundColor: c.grassDeep,
+                  side: BorderSide(color: c.grass.withValues(alpha: 0.2)),
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                icon: const Icon(Icons.help_outline, size: 15),
+                label: const Text('打开帮助中心', style: TextStyle(fontSize: 11.5)),
+              ),
+              OutlinedButton.icon(
+                onPressed: _packDiagnostic,
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: c.grassSoft.withValues(alpha: 0.45),
+                  foregroundColor: c.grassDeep,
+                  side: BorderSide(color: c.grass.withValues(alpha: 0.2)),
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                ),
+                icon: const Icon(Icons.archive_outlined, size: 15),
+                label: const Text('打包诊断包', style: TextStyle(fontSize: 11.5)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 12,
+            runSpacing: 2,
+            children: [
+              TextButton.icon(
+                onPressed: _openCrashLogs,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 28),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  textStyle: const TextStyle(fontSize: 11),
+                ),
+                icon: const Icon(Icons.folder_open, size: 14),
+                label: const Text('打开日志目录'),
+              ),
+              TextButton.icon(
+                onPressed: _exportCrashLog,
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 28),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  textStyle: const TextStyle(fontSize: 11),
+                ),
+                icon: const Icon(Icons.ios_share, size: 14),
+                label: const Text('导出当前日志'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _licenseCard(McColors c) {
+    return _cardBox(
+      c,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle(c, '许可与第三方声明'),
+          const SizedBox(height: 6),
+          Text(
+            '软件本体免费使用，不允许商业用途；内置词库与皮肤素材保留各自署名和许可。Minecraft 是 Mojang AB 的商标，本工具为非官方第三方项目。',
+            style: TextStyle(fontSize: 10.5, color: c.text2, height: 1.55),
+          ),
+          const SizedBox(height: 6),
+          TextButton(
+            onPressed: _showChangelog,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 28),
+              padding: EdgeInsets.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            child: Text(
+              '查看完整声明与第三方组件',
+              style: TextStyle(fontSize: 10.5, color: c.diamond),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _changelogCard(McColors c, GlossarySourceCounts glossaryCounts) {
+    final latest = kChangelog.isNotEmpty ? kChangelog.first : null;
+    return _cardBox(
+      c,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _cardTitle(c, '更新日志'),
+          const SizedBox(height: 6),
+          Text(
+            latest == null
+                ? '当前版本 v$kAppVersionShort'
+                : 'v${latest.version} · ${latest.date}：${latest.notes}',
+            style: TextStyle(fontSize: 10.5, color: c.text2, height: 1.5),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+          ),
+          const SizedBox(height: 3),
+          Text(
+            '当前词库生效 ${glossaryCounts.effective} 条 · 完整历史与第三方组件清单可随时离线查看。',
+            style: TextStyle(fontSize: 10, color: c.muted, height: 1.4),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton(
+            onPressed: _showChangelog,
+            style: OutlinedButton.styleFrom(
+              backgroundColor: c.grassSoft.withValues(alpha: 0.4),
+              foregroundColor: c.grassDeep,
+              side: BorderSide(color: c.grass.withValues(alpha: 0.18)),
+              minimumSize: const Size(0, 32),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+            ),
+            child: const Text('查看关于与更新日志', style: TextStyle(fontSize: 11.5)),
           ),
         ],
       ),
@@ -2345,15 +3490,6 @@ class _SettingsTabState extends State<SettingsTab> {
           ),
         ],
       ),
-    );
-  }
-
-  Widget _aboutChip({required IconData icon, required String label}) {
-    return Chip(
-      avatar: Icon(icon, size: 15),
-      label: Text(label, style: const TextStyle(fontSize: 11.5)),
-      visualDensity: VisualDensity.compact,
-      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
     );
   }
 
@@ -2580,590 +3716,326 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final e = widget.cfg.engine;
-    final c = McColors.of(context);
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 18, 24, 18),
-      children: [
-        _aboutBlock(context),
-        const Divider(height: 20),
-        _guideBlock(context),
-        const Divider(height: 20),
-        SizedBox(
-          height: 24, // 与原标题行等高，避免推动下方控件（UI 测试对高度敏感）
-          child: Row(
-            children: [
-              const Text(
-                '检查更新',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-              ),
-              const Spacer(),
-              const Text('启动自动检查', style: TextStyle(fontSize: 12)),
-              Transform.scale(
-                scale: 0.8,
-                child: Switch(
-                  value: widget.cfg.autoCheckUpdate,
-                  onChanged: _toggleAutoCheckUpdate,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 4),
-        // version.json 地址不再暴露给用户：内置官方地址开箱即用，
-        // 检查更新 / 打开下载页两个主按钮等宽对齐，避免一行一个按钮参差。
-        Text(
-          '已内置官方更新地址，直接检查即可；发现新版本会自动下载安装包，'
-          '并在官方提供校验值时核对 SHA256，随后启动安装'
-          '（可能弹出系统授权，装完重新打开软件即可）。\n'
-          '下载链接为官方地址，已锁定不可修改但可选中复制。',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: FilledButton.icon(
-                key: const Key('settings_check_update'),
-                onPressed: _checkingUpdate ? null : _checkUpdate,
-                icon: _checkingUpdate
-                    ? const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.system_update_alt, size: 16),
-                label: Text(_checkingUpdate ? '检查中' : '检查更新'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: FilledButton.tonalIcon(
-                onPressed: () {
-                  final u = _downloadUrlCtl.text.trim();
-                  if (u.isEmpty) {
-                    setState(() => _updateResult = '请先填写下载页地址');
-                    return;
-                  }
-                  widget.cfg.downloadUrl = u;
-                  widget.cfg.saveConfig();
-                  _openUrl(u);
-                },
-                icon: const Icon(Icons.cloud_download_outlined, size: 16),
-                label: const Text('打开下载页'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        // 下载链接锁定但可复制：readOnly 保留文本可选中，去掉 onChanged 持久化。
-        TextField(
-          controller: _downloadUrlCtl,
-          readOnly: true,
-          enableInteractiveSelection: true,
-          decoration: InputDecoration(
-            labelText: '下载页地址（已锁定 · 可复制）',
-            hintText: 'https://pan.quark.cn/s/xxxx',
-            border: const OutlineInputBorder(),
-            isDense: true,
-            suffixIcon: Tooltip(
-              message: '官方内置链接，已锁定不可修改；长按或Ctrl+C可复制',
-              child: Padding(
-                padding: const EdgeInsets.only(right: 10),
-                child: Icon(Icons.lock_outlined, size: 16, color: c.muted),
-              ),
-            ),
-          ),
-        ),
-        if (kDefaultDownloadUrl.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerRight,
-            child: Tooltip(
-              message: '恢复内置夸克链接',
-              child: OutlinedButton.icon(
-                onPressed: () => setState(() {
-                  _downloadUrlCtl.text = kDefaultDownloadUrl;
-                  widget.cfg.downloadUrl = kDefaultDownloadUrl;
-                  widget.cfg.saveConfig();
-                }),
-                icon: const Icon(Icons.restore, size: 15),
-                label: const Text('恢复内置链接'),
-              ),
-            ),
-          ),
-        ],
-        const SizedBox(height: 8),
-        // 便携版入口：解压即用、数据随文件夹走，与安装包并存。
-        // 地址优先用 version.json 的 portableUrl，缺省为内置夸克分享。
-        Row(
-          children: [
-            Icon(
-              Icons.folder_zip_outlined,
-              size: 15,
-              color: McColors.of(context).muted,
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                '便携版：解压即用，配置与词库随文件夹走（不写系统目录）',
-                style: TextStyle(
-                  fontSize: 12,
-                  color: McColors.of(context).muted,
+  List<_SettingsEntry> get _filteredSettingsEntries {
+    final q = _settingsQuery.trim().toLowerCase();
+    if (q.isEmpty) return _settingsEntries;
+    return _settingsEntries
+        .where((entry) {
+          return entry.title.toLowerCase().contains(q) ||
+              entry.description.toLowerCase().contains(q) ||
+              entry.group.toLowerCase().contains(q) ||
+              entry.keywords.any((k) => k.toLowerCase().contains(q));
+        })
+        .toList(growable: false);
+  }
+
+  _SettingsEntry get _currentSettingsEntry =>
+      _settingsEntries.firstWhere((e) => e.section == _settingsSection);
+
+  void _onSettingsSearchChanged(String value) {
+    final next = value.trim().toLowerCase();
+    setState(() {
+      _settingsQuery = value;
+      if (next.isEmpty) return;
+      final matches = _filteredSettingsEntries;
+      if (matches.isNotEmpty &&
+          !matches.any((e) => e.section == _settingsSection)) {
+        _settingsSection = matches.first.section;
+      }
+    });
+  }
+
+  Widget _settingsSidebar(McColors c) {
+    final entries = _filteredSettingsEntries;
+    return Container(
+      width: 216,
+      padding: const EdgeInsets.fromLTRB(8, 10, 8, 10),
+      decoration: BoxDecoration(
+        color: c.card,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+            child: SizedBox(
+              height: 34,
+              child: TextField(
+                key: const Key('settings_search'),
+                controller: _settingsSearchCtl,
+                onChanged: _onSettingsSearchChanged,
+                style: const TextStyle(fontSize: 12),
+                decoration: InputDecoration(
+                  hintText: '搜索设置',
+                  hintStyle: TextStyle(fontSize: 12, color: c.muted),
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    size: 15,
+                    color: c.muted,
+                  ),
+                  prefixIconConstraints: const BoxConstraints(
+                    minWidth: 30,
+                    minHeight: 30,
+                  ),
+                  suffixIcon: _settingsQuery.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: '清除搜索',
+                          icon: const Icon(Icons.close_rounded, size: 14),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () {
+                            _settingsSearchCtl.clear();
+                            _onSettingsSearchChanged('');
+                          },
+                        ),
+                  isDense: true,
+                  filled: true,
+                  fillColor: c.page,
+                  contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: c.line2),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(8),
+                    borderSide: BorderSide(color: c.line2),
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            FilledButton.tonalIcon(
-              key: const Key('settings_download_portable'),
-              onPressed: () => _openUrl(_portableUrl),
-              icon: const Icon(Icons.download_outlined, size: 16),
-              label: const Text('下载便携版'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: OutlinedButton.icon(
-            onPressed: _verifyingInstaller ? null : _verifyInstaller,
-            icon: _verifyingInstaller
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          Expanded(
+            child: entries.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Text(
+                      '没有匹配的设置分类，换个关键词试试。',
+                      style: TextStyle(fontSize: 12, color: c.muted),
+                    ),
                   )
-                : const Icon(Icons.verified_user_outlined, size: 16),
-            label: Text(_verifyingInstaller ? '校验中…' : '校验安装包'),
-          ),
-        ),
-        if (_updateResult.isNotEmpty || _autoUpdateStatus.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: c.card2,
-              border: Border.all(color: c.line),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _updateResult,
-                  style: TextStyle(fontSize: 12, color: c.text2),
-                ),
-                if (_autoUpdateStatus.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    _autoUpdateStatus,
-                    key: const Key('settings_auto_update_status'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: _autoUpdating ? c.gold : c.text2,
-                      fontWeight: _autoUpdating ? FontWeight.w600 : null,
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.only(bottom: 8, top: 2),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        for (final entry in entries)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 2),
+                            child: Material(
+                              color: entry.section == _settingsSection
+                                  ? c.grassSoft
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(9),
+                              child: InkWell(
+                                key: Key('settings_nav_${entry.section.name}'),
+                                borderRadius: BorderRadius.circular(9),
+                                onTap: () => setState(
+                                  () => _settingsSection = entry.section,
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 11,
+                                    vertical: 11,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        entry.icon,
+                                        size: 17,
+                                        color: entry.section == _settingsSection
+                                            ? c.grassDeep
+                                            : c.muted,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          entry.title,
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight:
+                                                entry.section ==
+                                                    _settingsSection
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                            color:
+                                                entry.section ==
+                                                    _settingsSection
+                                                ? c.grassDeep
+                                                : c.text2,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ),
-                ],
-                if (_autoUpdating) ...[
-                  const SizedBox(height: 6),
-                  LinearProgressIndicator(
-                    key: const Key('settings_auto_update_progress'),
-                    value: _autoUpdateProgress > 0 ? _autoUpdateProgress : null,
-                    minHeight: 4,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 从原长列表中仅取出当前分类。锚点本身不渲染，因此不会出现分隔线或
+  /// 空白占位；所有字段控制器和回调仍是原来那一份。
+  List<Widget> _visibleSettingsChildren(List<Widget> all) {
+    final visible = <Widget>[];
+    SettingsSection? current;
+    for (final child in all) {
+      if (child is _SettingsAnchor) {
+        current = child.section;
+        continue;
+      }
+      if (current == _settingsSection) visible.add(child);
+    }
+    return visible;
+  }
+
+  Widget _settingsLayout(McColors c, List<Widget> allChildren) {
+    final entry = _currentSettingsEntry;
+    final visible = _visibleSettingsChildren(allChildren);
+    if (widget.embeddedInLocalize) {
+      return ColoredBox(
+        color: c.page,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 22),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(22, 18, 22, 24),
+            decoration: BoxDecoration(
+              color: c.card,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.line2),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  entry.title,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                    color: c.text,
                   ),
-                ],
-                if (_lastShaCheck == Sha256CheckResult.mismatch ||
-                    _lastShaCheck == Sha256CheckResult.noBaseline) ...[
-                  const SizedBox(height: 8),
-                  OutlinedButton.icon(
-                    key: const Key('settings_verify_redownload'),
-                    onPressed: () {
-                      final u = _downloadUrlCtl.text.trim().isEmpty
-                          ? kDefaultDownloadUrl
-                          : _downloadUrlCtl.text.trim();
-                      _openUrl(u);
-                    },
-                    icon: const Icon(Icons.cloud_download_outlined, size: 15),
-                    label: const Text('打开下载页重新获取'),
-                  ),
-                ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  entry.description,
+                  style: TextStyle(fontSize: 12, color: c.muted),
+                ),
+                const SizedBox(height: 14),
+                ...visible,
               ],
             ),
           ),
-        ],
-        const Divider(height: 20),
-        _downloadPathsBlock(),
-        const Divider(height: 20),
-        const Text(
-          '快照管理',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
-        const SizedBox(height: 4),
-        Text(
-          '词库快照保留最近 10 份、修复备份 5 份、配置备份 3 份；'
-          '固定备份 glossary.backup.json 永不自动删除。启动时也会自动回收超额备份。',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 8),
-        Row(
+      );
+    }
+    return ColoredBox(
+      color: c.page,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Expanded(
-              child: Text(
-                _snapPlan.isEmpty
-                    ? '无需清理：备份数量都在保留范围内'
-                    : '可清理 ${_snapPlan.toDelete.length} 个，释放 '
-                          '${formatSnapshotBytes(_snapPlan.freedBytes)}',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: _snapPlan.isEmpty
-                      ? McColors.of(context).muted
-                      : Colors.orange.shade700,
-                ),
-              ),
-            ),
-            OutlinedButton.icon(
-              onPressed: _snapPlan.isEmpty || _cleaning
-                  ? null
-                  : () => _cleanSnapshots(),
-              icon: _cleaning
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.cleaning_services_outlined, size: 16),
-              label: Text(_cleaning ? '清理中…' : '立即清理'),
-            ),
-            if (_cleaning && _cleanTask != null)
-              TextButton.icon(
-                onPressed: () {
-                  _cleanTask?.cancel();
-                  if (mounted) setState(() => _snapResult = '正在取消…');
-                },
-                icon: const Icon(Icons.stop_circle_outlined, size: 15),
-                label: const Text('取消'),
-              ),
-          ],
-        ),
-        if (_snapResult.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text(
-            _snapResult,
-            style: const TextStyle(fontSize: 12, color: Colors.green),
-          ),
-        ],
-        const Divider(height: 20),
-        const Text(
-          '使用统计',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '匿名统计有多少台设备在用本工具：首次启动生成一个随机 ID，'
-          '服务端按 ID 去重只记一个数字。不含账号、IP、路径等任何身份信息，'
-          '不写访问日志。关闭后不再上报。',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                _usageResult.isNotEmpty
-                    ? _usageResult
-                    : _usageCount == null
-                    ? (_usageLoading ? '正在读取…' : '尚未读取')
-                    : '累计 $_usageCount 台设备使用过',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  color: _usageResult.isNotEmpty
-                      ? Colors.orange.shade700
-                      : Colors.black87,
-                ),
-              ),
-            ),
-            OutlinedButton.icon(
-              onPressed: _usageLoading ? null : _refreshUsageCount,
-              icon: const Icon(Icons.refresh, size: 16),
-              label: const Text('刷新'),
-            ),
-            const SizedBox(width: 8),
-            Switch(
-              value: widget.cfg.usageStatsEnabled,
-              onChanged: _toggleUsageStats,
-            ),
-          ],
-        ),
-        const Divider(height: 20),
-        const Text(
-          '外观',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '主题模式与自定义壁纸',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 8),
-        DropdownButtonFormField<String>(
-          initialValue: widget.cfg.themeMode,
-          decoration: const InputDecoration(
-            border: OutlineInputBorder(),
-            labelText: '主题模式',
-          ),
-          items: const [
-            DropdownMenuItem(value: 'system', child: Text('跟随系统')),
-            DropdownMenuItem(value: 'light', child: Text('浅色')),
-            DropdownMenuItem(value: 'dark', child: Text('深色')),
-          ],
-          onChanged: (v) {
-            if (v == null) return;
-            setState(() => widget.cfg.themeMode = v);
-            widget.cfg.saveConfig();
-            widget.onLog('主题模式已切换为：$v');
-            widget.onThemeChanged?.call();
-          },
-        ),
-        const SizedBox(height: 14),
-        // 三组配色上下对齐：强调色 / 界面底色 / 正文色，互不干扰。
-        const Text('强调色', style: TextStyle(fontSize: 12.5)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final opt in kAccentOptions)
-              _toneChip(
-                group: 'accent',
-                value: opt.value,
-                label: opt.label,
-                swatch: opt.swatch,
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        const Text('界面底色', style: TextStyle(fontSize: 12.5)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final opt in kSurfaceOptions)
-              _toneChip(
-                group: 'surface',
-                value: opt.value,
-                label: opt.label,
-                swatch: Theme.of(context).brightness == Brightness.dark
-                    ? opt.dark
-                    : opt.light,
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        const SizedBox(height: 8),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            _toneChip(
-              group: 'surface',
-              value: 'custom',
-              label: '自定义',
-              swatch:
-                  mcParseSurfaceHex(widget.cfg.surfaceCustomHex) ??
-                  McColors.of(context).card,
-              onTap: _pickCustomSurfaceColor,
-            ),
-            const SizedBox(width: 8),
-            SizedBox(
-              width: 150,
-              child: TextField(
-                key: const Key('settings_surface_custom_hex'),
-                controller: _surfaceCustomCtl,
-                decoration: const InputDecoration(
-                  labelText: 'HEX 底色',
-                  hintText: '#1A2620',
-                  border: OutlineInputBorder(),
-                  isDense: true,
-                ),
-                onChanged: (v) {
-                  // 输入未完成时忽略非法值，不打断用户逐字输入。
-                  if (mcParseSurfaceHex(v) == null) return;
-                  setState(() {
-                    widget.cfg.surfaceCustomHex = v.trim();
-                    widget.cfg.surfaceColor = 'custom';
-                  });
-                  widget.cfg.saveConfig();
-                  widget.onThemeChanged?.call();
-                },
-              ),
-            ),
-            const SizedBox(width: 6),
-            IconButton(
-              key: const Key('settings_surface_pick_color'),
-              tooltip: '可视化拾色',
-              icon: const Icon(Icons.colorize_outlined, size: 18),
-              color: McColors.of(context).muted,
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(),
-              onPressed: _pickCustomSurfaceColor,
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        const Text('正文色 · 自动档色号随底色反相', style: TextStyle(fontSize: 12.5)),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            for (final opt in kTextToneOptions)
-              _toneChip(
-                group: 'text',
-                value: opt.value,
-                label: opt.label,
-                swatch: opt.value == 'auto'
-                    ? McColors.of(context).text
-                    : (Theme.of(context).brightness == Brightness.dark
-                          ? opt.dark
-                          : opt.light),
-              ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                widget.cfg.wallpaperPath.isNotEmpty
-                    ? '壁纸：${widget.cfg.wallpaperPath.split(Platform.pathSeparator).last}'
-                    : '壁纸：未设置（使用纯色背景）',
-                style: const TextStyle(fontSize: 13),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: _pickWallpaper,
-              icon: const Icon(Icons.wallpaper),
-              label: const Text('选择壁纸'),
-            ),
-            if (widget.cfg.wallpaperPath.isNotEmpty) ...[
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                onPressed: () {
-                  setState(() => widget.cfg.wallpaperPath = '');
-                  widget.cfg.saveConfig();
-                  widget.onLog('已清除壁纸');
-                  widget.onThemeChanged?.call();
-                },
-                icon: const Icon(Icons.close),
-                label: const Text('清除'),
-              ),
-            ],
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Icon(Icons.opacity, size: 16, color: McColors.of(context).muted),
-            const SizedBox(width: 6),
-            const Text('壁纸透明度', style: TextStyle(fontSize: 12.5)),
-            const SizedBox(width: 8),
             Text(
-              '${(widget.cfg.wallpaperOpacity * 100).round()}%',
-              style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+              '应用设置',
+              style: TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.w800,
+                color: c.text,
+              ),
             ),
-          ],
-        ),
-        Slider(
-          key: const Key('settings_wallpaper_opacity'),
-          value: widget.cfg.wallpaperOpacity.clamp(0.0, 1.0),
-          min: 0,
-          max: 1,
-          divisions: 20,
-          label: '${(widget.cfg.wallpaperOpacity * 100).round()}%',
-          onChanged: widget.cfg.wallpaperPath.isEmpty
-              ? null
-              : (v) {
-                  setState(() => widget.cfg.wallpaperOpacity = v);
-                  widget.cfg.saveConfig();
-                  widget.onThemeChanged?.call();
-                },
-        ),
-        const SizedBox(height: 8),
-        Text(
-          '提示：壁纸会铺满窗口作为背景，内容区域自动半透明叠加上去，深浅色主题均适用。\n'
-          '透明度越高壁纸越明显，越低越接近纯色背景；壁纸不做模糊处理，靠遮罩保证文字可读性。'
-          '默认 18%。设置壁纸后可用，拖动即时预览。',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            Icon(
-              Icons.text_fields,
-              size: 16,
-              color: McColors.of(context).muted,
-            ),
-            const SizedBox(width: 6),
-            const Text('界面字号', style: TextStyle(fontSize: 12.5)),
-            const SizedBox(width: 8),
+            const SizedBox(height: 4),
             Text(
-              '${(widget.cfg.uiTextScale * 100).round()}%',
-              style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+              '全局偏好集中在这里。当前实例的 Java、内存与启动参数仍归“实例设置”。',
+              style: TextStyle(fontSize: 12, color: c.muted),
+            ),
+            const SizedBox(height: 14),
+            Expanded(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _settingsSidebar(c),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Container(
+                      clipBehavior: Clip.antiAlias,
+                      decoration: BoxDecoration(
+                        color: c.card,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: c.line2),
+                      ),
+                      child: Material(
+                        color: c.card,
+                        child: ListView(
+                          key: PageStorageKey<String>(
+                            'settings_${entry.section.name}',
+                          ),
+                          padding: const EdgeInsets.fromLTRB(26, 22, 26, 28),
+                          children: [
+                            Row(
+                              key: Key(
+                                'settings_content_${entry.section.name}',
+                              ),
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        entry.title,
+                                        style: TextStyle(
+                                          fontSize: 20,
+                                          fontWeight: FontWeight.w800,
+                                          color: c.text,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        entry.description,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: c.muted,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            ...visible,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
-        Slider(
-          key: const Key('settings_text_scale'),
-          value: widget.cfg.uiTextScale.clamp(0.85, 1.3),
-          min: 0.85,
-          max: 1.3,
-          divisions: 9,
-          label: '${(widget.cfg.uiTextScale * 100).round()}%',
-          onChanged: (v) {
-            setState(() => widget.cfg.uiTextScale = v);
-            widget.cfg.saveConfig();
-            widget.onThemeChanged?.call();
-          },
-        ),
-        Row(
-          children: [
-            Icon(
-              Icons.rounded_corner,
-              size: 16,
-              color: McColors.of(context).muted,
-            ),
-            const SizedBox(width: 6),
-            const Text('卡片圆角', style: TextStyle(fontSize: 12.5)),
-            const SizedBox(width: 8),
-            Text(
-              '${widget.cfg.uiCardRadius.round()} px',
-              style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-            ),
-          ],
-        ),
-        Slider(
-          key: const Key('settings_card_radius'),
-          value: widget.cfg.uiCardRadius.clamp(6.0, 20.0),
-          min: 6,
-          max: 20,
-          divisions: 14,
-          label: '${widget.cfg.uiCardRadius.round()} px',
-          onChanged: (v) {
-            setState(() => widget.cfg.uiCardRadius = v);
-            widget.cfg.saveConfig();
-            widget.onThemeChanged?.call();
-          },
-        ),
+      ),
+    );
+  }
 
-        const Divider(height: 20),
+  /// 汉化输出方式属于全局通用偏好，不放在外观页。
+  Widget _outputModeBlock(BuildContext context) {
+    final c = McColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
         const Text(
-          '输出位置',
+          '汉化输出位置',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
@@ -3171,7 +4043,7 @@ class _SettingsTabState extends State<SettingsTab> {
           '就地替换 JAR：中文版直接占用原文件名（不带 zh_cn），原版自动另存为 xxx.jar.disabled，'
           '点「还原备份」可恢复。标准资源包 ZIP：原 JAR 完全不动、不产生 .disabled，'
           '把 ZIP 放入实例 resourcepacks 即可启用，移除即恢复。',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+          style: TextStyle(fontSize: 12, color: c.muted),
         ),
         const SizedBox(height: 8),
         DropdownButtonFormField<String>(
@@ -3194,86 +4066,537 @@ class _SettingsTabState extends State<SettingsTab> {
             _persist();
           },
         ),
+      ],
+    );
+  }
 
+  @override
+  Widget build(BuildContext context) {
+    final e = widget.cfg.engine;
+    final c = McColors.of(context);
+    final allChildren = <Widget>[
+      const _SettingsAnchor(SettingsSection.general),
+      _guideBlock(context),
+      const Divider(height: 20),
+      _outputModeBlock(context),
+      const Divider(height: 20),
+      const _SettingsAnchor(SettingsSection.about),
+      _aboutUpdateBlock(context),
+      const SizedBox(height: 12),
+      const Divider(height: 20),
+      const _SettingsAnchor(SettingsSection.downloads),
+      _downloadPathsBlock(),
+      const Divider(height: 20),
+      const _SettingsAnchor(SettingsSection.data),
+      _dataBackupBlock(),
+      const Divider(height: 20),
+      const _SettingsAnchor(SettingsSection.appearance),
+      const Text(
+        '主题模式',
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          _themeModeCard(c, 'system', '跟随系统'),
+          const SizedBox(width: 10),
+          _themeModeCard(c, 'light', '浅色'),
+          const SizedBox(width: 10),
+          _themeModeCard(c, 'dark', '深色'),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Divider(height: 1, color: c.line2),
+      const SizedBox(height: 16),
+      const Text(
+        '强调色',
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          for (final opt in kAccentOptions)
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: _accentDot(opt.value, opt.label, opt.swatch),
+            ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Divider(height: 1, color: c.line2),
+      const SizedBox(height: 14),
+      const Text(
+        '界面',
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 4),
+      _appearanceRow(
+        c,
+        title: '卡片圆角',
+        subtitle: '${widget.cfg.uiCardRadius.round()} px · 拖动可调整整体形状',
+        trailing: SizedBox(
+          width: 190,
+          child: Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  key: const Key('settings_card_radius'),
+                  value: widget.cfg.uiCardRadius.clamp(6.0, 20.0),
+                  min: 6,
+                  max: 20,
+                  divisions: 14,
+                  label: '${widget.cfg.uiCardRadius.round()} px',
+                  onChanged: (v) {
+                    setState(() => widget.cfg.uiCardRadius = v);
+                    widget.cfg.saveConfig();
+                    widget.onThemeChanged?.call();
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 40,
+                child: Text(
+                  '${widget.cfg.uiCardRadius.round()} px',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 12, color: c.muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      Divider(height: 1, color: c.line2),
+      _appearanceRow(
+        c,
+        title: '界面字号',
+        subtitle: '${(widget.cfg.uiTextScale * 100).round()}% · 同时作用于页面与弹窗',
+        trailing: SizedBox(
+          width: 190,
+          child: Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  key: const Key('settings_text_scale'),
+                  value: widget.cfg.uiTextScale.clamp(0.85, 1.3),
+                  min: 0.85,
+                  max: 1.3,
+                  divisions: 9,
+                  label: '${(widget.cfg.uiTextScale * 100).round()}%',
+                  onChanged: (v) {
+                    setState(() => widget.cfg.uiTextScale = v);
+                    widget.cfg.saveConfig();
+                    widget.onThemeChanged?.call();
+                  },
+                ),
+              ),
+              SizedBox(
+                width: 40,
+                child: Text(
+                  '${(widget.cfg.uiTextScale * 100).round()}%',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 12, color: c.muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      Divider(height: 1, color: c.line2),
+      _appearanceRow(
+        c,
+        title: '壁纸背景',
+        subtitle: widget.cfg.wallpaperPath.isNotEmpty
+            ? '当前壁纸：${widget.cfg.wallpaperPath.split(Platform.pathSeparator).last}'
+            : '当前未设置，使用纯色背景',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OutlinedButton.icon(
+              onPressed: _pickWallpaper,
+              icon: const Icon(Icons.wallpaper, size: 15),
+              label: const Text('选择壁纸'),
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
+                textStyle: const TextStyle(fontSize: 12),
+              ),
+            ),
+            if (widget.cfg.wallpaperPath.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: '清除壁纸',
+                onPressed: () {
+                  setState(() => widget.cfg.wallpaperPath = '');
+                  widget.cfg.saveConfig();
+                  widget.onLog('已清除壁纸');
+                  widget.onThemeChanged?.call();
+                },
+                icon: const Icon(Icons.close, size: 16),
+              ),
+            ],
+          ],
+        ),
+      ),
+      Divider(height: 1, color: c.line2),
+      _appearanceRow(
+        c,
+        title: '壁纸透明度',
+        subtitle: '透明度越高壁纸越明显，默认 18%；无壁纸时不可调',
+        trailing: SizedBox(
+          width: 190,
+          child: Row(
+            children: [
+              Expanded(
+                child: Slider(
+                  key: const Key('settings_wallpaper_opacity'),
+                  value: widget.cfg.wallpaperOpacity.clamp(0.0, 1.0),
+                  min: 0,
+                  max: 1,
+                  divisions: 20,
+                  label: '${(widget.cfg.wallpaperOpacity * 100).round()}%',
+                  onChanged: widget.cfg.wallpaperPath.isEmpty
+                      ? null
+                      : (v) {
+                          setState(() => widget.cfg.wallpaperOpacity = v);
+                          widget.cfg.saveConfig();
+                          widget.onThemeChanged?.call();
+                        },
+                ),
+              ),
+              SizedBox(
+                width: 40,
+                child: Text(
+                  '${(widget.cfg.wallpaperOpacity * 100).round()}%',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 12, color: c.muted),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      const SizedBox(height: 10),
+      Divider(height: 1, color: c.line2),
+      const SizedBox(height: 14),
+      const Text(
+        '更多配色',
+        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 8),
+      const Text('界面底色', style: TextStyle(fontSize: 12.5)),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final opt in kSurfaceOptions)
+            _toneChip(
+              group: 'surface',
+              value: opt.value,
+              label: opt.label,
+              swatch: Theme.of(context).brightness == Brightness.dark
+                  ? opt.dark
+                  : opt.light,
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _toneChip(
+            group: 'surface',
+            value: 'custom',
+            label: '自定义',
+            swatch:
+                mcParseSurfaceHex(widget.cfg.surfaceCustomHex) ??
+                McColors.of(context).card,
+            onTap: _pickCustomSurfaceColor,
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 150,
+            child: TextField(
+              key: const Key('settings_surface_custom_hex'),
+              controller: _surfaceCustomCtl,
+              decoration: const InputDecoration(
+                labelText: 'HEX 底色',
+                hintText: '#1A2620',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: (v) {
+                if (mcParseSurfaceHex(v) == null) return;
+                setState(() {
+                  widget.cfg.surfaceCustomHex = v.trim();
+                  widget.cfg.surfaceColor = 'custom';
+                });
+                widget.cfg.saveConfig();
+                widget.onThemeChanged?.call();
+              },
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            key: const Key('settings_surface_pick_color'),
+            tooltip: '可视化拾色',
+            icon: const Icon(Icons.colorize_outlined, size: 18),
+            color: McColors.of(context).muted,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            onPressed: _pickCustomSurfaceColor,
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      const Text('正文色 · 自动档色号随底色反相', style: TextStyle(fontSize: 12.5)),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final opt in kTextToneOptions)
+            _toneChip(
+              group: 'text',
+              value: opt.value,
+              label: opt.label,
+              swatch: opt.value == 'auto'
+                  ? McColors.of(context).text
+                  : (Theme.of(context).brightness == Brightness.dark
+                        ? opt.dark
+                        : opt.light),
+            ),
+        ],
+      ),
+      const SizedBox(height: 14),
+      const Divider(height: 20),
+      const _SettingsAnchor(SettingsSection.translation),
+      const Text(
+        '翻译后端',
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        '选择实际使用的翻译通道',
+        style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+      ),
+      const SizedBox(height: 8),
+      DropdownButtonFormField<BackendKind>(
+        key: const Key('settings_backend'),
+        initialValue: widget.cfg.backend,
+        decoration: const InputDecoration(
+          border: OutlineInputBorder(),
+          labelText: '翻译后端',
+        ),
+        items: const [
+          DropdownMenuItem(
+            value: BackendKind.freeOnline,
+            child: Text('免费聚合（MyMemory→Google）'),
+          ),
+          DropdownMenuItem(value: BackendKind.openai, child: Text('OpenAI 兼容')),
+          DropdownMenuItem(value: BackendKind.ollama, child: Text('本地 Ollama')),
+          DropdownMenuItem(value: BackendKind.baidu, child: Text('百度翻译')),
+          DropdownMenuItem(value: BackendKind.deepl, child: Text('DeepL')),
+        ],
+        onChanged: (v) {
+          if (v == null) return;
+          setState(() => widget.cfg.backend = v);
+          _persist();
+        },
+      ),
+
+      // CF Key 与翻译后端无关，独立成区放在条件折叠之外，任何翻译通道都能看到。
+      const Divider(height: 20),
+      const Text(
+        'CurseForge API Key（整合包补下）',
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        '公益镜像没同步新 Mod 时回退官方 API。默认使用内置公开 Key，无需申请。',
+        style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+      ),
+      const SizedBox(height: 2),
+      Text(
+        '可以填多枚（每行一枚，或逗号分隔）：CF 的限流按 Key 计，'
+        '一枚撞 429 会自动换下一枚继续解析。',
+        style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        key: const Key('settings_cf_api_key'),
+        controller: _cfKeyCtl,
+        enabled: _cfKeyUnlocked,
+        minLines: 1,
+        maxLines: 4,
+        decoration: InputDecoration(
+          labelText: 'CurseForge API Key',
+          hintText: '一枚起，多枚自动轮换',
+          border: const OutlineInputBorder(),
+          suffixIcon: Icon(
+            _cfKeyUnlocked ? Icons.lock_open : Icons.lock,
+            size: 18,
+          ),
+        ),
+      ),
+      const SizedBox(height: 6),
+      Text(
+        _cfKeyUnlocked
+            ? '编辑中：点「确认」后生效；点「重置默认」恢复为内置公开 Key。'
+            : "已锁定：${_cfKeySummary()}，点「编辑」可修改。",
+        style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
+      ),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const Key('settings_cf_key_edit'),
+              onPressed: _cfKeyUnlocked ? null : _requestCfKeyEdit,
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('编辑'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const Key('settings_cf_key_confirm'),
+              onPressed: _cfKeyUnlocked ? _confirmCfKey : null,
+              icon: const Icon(Icons.check_circle_outline, size: 16),
+              label: const Text('确认'),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: OutlinedButton.icon(
+              key: const Key('settings_cf_key_reset'),
+              onPressed: _resetCfKey,
+              icon: const Icon(Icons.restore, size: 16),
+              label: const Text('重置默认'),
+            ),
+          ),
+        ],
+      ),
+
+      // 后端配置只显示当前选中的通道，避免设置页堆满无关的密钥输入框。
+      if (widget.cfg.backend == BackendKind.openai) ...[
         const Divider(height: 20),
         const Text(
-          '翻译后端',
+          'OpenAI 兼容接口',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
-        const SizedBox(height: 4),
-        Text(
-          '选择实际使用的翻译通道',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 8),
-        DropdownButtonFormField<BackendKind>(
-          initialValue: widget.cfg.backend,
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          key: const Key('settings_api_preset'),
+          isExpanded: true,
+          initialValue: _apiPreset,
           decoration: const InputDecoration(
+            labelText: '服务商预设（一键填入地址与模型）',
             border: OutlineInputBorder(),
-            labelText: '翻译后端',
           ),
-          items: const [
-            DropdownMenuItem(
-              value: BackendKind.freeOnline,
-              child: Text('免费聚合（MyMemory→Google）'),
+          items: [
+            ...kApiPresets.map(
+              (p) => DropdownMenuItem(value: p.id, child: Text(p.label)),
             ),
-            DropdownMenuItem(
-              value: BackendKind.openai,
-              child: Text('OpenAI 兼容'),
-            ),
-            DropdownMenuItem(
-              value: BackendKind.ollama,
-              child: Text('本地 Ollama'),
-            ),
-            DropdownMenuItem(value: BackendKind.baidu, child: Text('百度翻译')),
-            DropdownMenuItem(value: BackendKind.deepl, child: Text('DeepL')),
+            const DropdownMenuItem(value: 'custom', child: Text('自定义（下面手填）')),
           ],
           onChanged: (v) {
             if (v == null) return;
-            setState(() => widget.cfg.backend = v);
+            final preset = presetById(v);
+            setState(() {
+              _apiPreset = v;
+              // 切供应商后汉化模型一律回到「选清单」态：新预设的默认模型确定可用。
+              _customModel = false;
+              if (preset != null) {
+                _baseCtl.text = preset.baseUrl;
+                _modelCtl.text = preset.model;
+              }
+            });
+            // 换了家：皮肤那两个模型槽跟着清空并提示重新选（见函数注释）。
+            // 自定义预设没有地址，按「认不出家门」记为 custom。
+            _blankSkinModelsOnProviderSwitch(
+              preset != null
+                  ? AppConfig.imageProviderForBaseUrl(preset.baseUrl)
+                  : 'custom',
+            );
+            if (preset != null && preset.note.isNotEmpty) {
+              widget.onLog('${preset.label}：${preset.note}');
+            }
             _persist();
           },
         ),
-
-        // CF Key 与翻译后端无关，独立成区放在条件折叠之外，任何翻译通道都能看到。
-        const Divider(height: 20),
-        const Text(
-          'CurseForge API Key（整合包补下）',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '公益镜像没同步新 Mod 时回退官方 API。默认使用内置公开 Key，无需申请。',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          '可以填多枚（每行一枚，或逗号分隔）：CF 的限流按 Key 计，'
-          '一枚撞 429 会自动换下一枚继续解析。',
-          style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         TextField(
-          key: const Key('settings_cf_api_key'),
-          controller: _cfKeyCtl,
-          enabled: _cfKeyUnlocked,
-          minLines: 1,
-          maxLines: 4,
+          controller: _baseCtl,
+          focusNode: _baseFocus,
+          onChanged: (_) => _schedulePersist(),
+          decoration: const InputDecoration(
+            labelText: 'API 地址',
+            hintText: 'https://api.openai.com/v1',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('autosave_api_key'),
+          controller: _keyCtl,
+          onChanged: (_) => _schedulePersist(),
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'API 密钥',
+            hintText: 'sk-...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 12),
+        _buildModelPicker(),
+        const SizedBox(height: 8),
+        _buildExpandModelPicker(McColors.of(context)),
+        const SizedBox(height: 12),
+        _buildImageModelPicker(McColors.of(context)),
+        const SizedBox(height: 12),
+        DropdownButtonFormField<String>(
+          key: const Key('settings_target_language'),
+          initialValue: _targetLanguage,
+          decoration: const InputDecoration(
+            labelText: '翻译目标语言',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          items: [
+            for (final lang in kTargetLanguages)
+              DropdownMenuItem(value: lang, child: Text(lang)),
+          ],
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() => _targetLanguage = v);
+            _schedulePersist();
+          },
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          key: const Key('settings_prompt_field'),
+          controller: _promptCtl,
+          enabled: _promptUnlocked,
+          minLines: 3,
+          maxLines: 6,
           decoration: InputDecoration(
-            labelText: 'CurseForge API Key',
-            hintText: '一枚起，多枚自动轮换',
+            labelText: '系统提示词（自定义翻译风格）',
+            alignLabelWithHint: true,
             border: const OutlineInputBorder(),
             suffixIcon: Icon(
-              _cfKeyUnlocked ? Icons.lock_open : Icons.lock,
+              _promptUnlocked ? Icons.lock_open : Icons.lock,
               size: 18,
             ),
           ),
         ),
         const SizedBox(height: 6),
         Text(
-          _cfKeyUnlocked
-              ? '编辑中：点「确认」后生效；点「重置默认」恢复为内置公开 Key。'
-              : "已锁定：${_cfKeySummary()}，点「编辑」可修改。",
+          _promptUnlocked
+              ? '编辑中：点「保存」后生效；点「恢复默认」还原为内置提示词。'
+              : '已锁定：点「编辑」解锁后可修改；修改需点「保存」才会生效。',
           style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
         ),
         const SizedBox(height: 8),
@@ -3281,8 +4604,8 @@ class _SettingsTabState extends State<SettingsTab> {
           children: [
             Expanded(
               child: OutlinedButton.icon(
-                key: const Key('settings_cf_key_edit'),
-                onPressed: _cfKeyUnlocked ? null : _requestCfKeyEdit,
+                key: const Key('settings_prompt_edit'),
+                onPressed: _promptUnlocked ? null : _requestPromptEdit,
                 icon: const Icon(Icons.edit_outlined, size: 16),
                 label: const Text('编辑'),
               ),
@@ -3290,414 +4613,45 @@ class _SettingsTabState extends State<SettingsTab> {
             const SizedBox(width: 8),
             Expanded(
               child: OutlinedButton.icon(
-                key: const Key('settings_cf_key_confirm'),
-                onPressed: _cfKeyUnlocked ? _confirmCfKey : null,
-                icon: const Icon(Icons.check_circle_outline, size: 16),
-                label: const Text('确认'),
+                key: const Key('settings_prompt_save'),
+                onPressed: _promptUnlocked ? _savePrompt : null,
+                icon: const Icon(Icons.save_outlined, size: 16),
+                label: const Text('保存'),
               ),
             ),
             const SizedBox(width: 8),
             Expanded(
               child: OutlinedButton.icon(
-                key: const Key('settings_cf_key_reset'),
-                onPressed: _resetCfKey,
+                key: const Key('settings_prompt_reset'),
+                onPressed: _resetPrompt,
                 icon: const Icon(Icons.restore, size: 16),
-                label: const Text('重置默认'),
+                label: const Text('恢复默认'),
               ),
             ),
           ],
         ),
-
-        // 后端配置只显示当前选中的通道，避免设置页堆满无关的密钥输入框。
-        if (widget.cfg.backend == BackendKind.openai) ...[
-          const Divider(height: 20),
-          const Text(
-            'OpenAI 兼容接口',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            key: const Key('settings_api_preset'),
-            isExpanded: true,
-            initialValue: _apiPreset,
-            decoration: const InputDecoration(
-              labelText: '服务商预设（一键填入地址与模型）',
-              border: OutlineInputBorder(),
-            ),
-            items: [
-              ...kApiPresets.map(
-                (p) => DropdownMenuItem(value: p.id, child: Text(p.label)),
-              ),
-              const DropdownMenuItem(value: 'custom', child: Text('自定义（下面手填）')),
-            ],
-            onChanged: (v) {
-              if (v == null) return;
-              final preset = presetById(v);
-              setState(() {
-                _apiPreset = v;
-                // 切供应商后汉化模型一律回到「选清单」态：新预设的默认模型确定可用。
-                _customModel = false;
-                if (preset != null) {
-                  _baseCtl.text = preset.baseUrl;
-                  _modelCtl.text = preset.model;
-                }
-              });
-              // 换了家：皮肤那两个模型槽跟着清空并提示重新选（见函数注释）。
-              // 自定义预设没有地址，按「认不出家门」记为 custom。
-              _blankSkinModelsOnProviderSwitch(
-                preset != null
-                    ? AppConfig.imageProviderForBaseUrl(preset.baseUrl)
-                    : 'custom',
-              );
-              if (preset != null && preset.note.isNotEmpty) {
-                widget.onLog('${preset.label}：${preset.note}');
-              }
-              _persist();
-            },
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _baseCtl,
-            focusNode: _baseFocus,
-            onChanged: (_) => _schedulePersist(),
-            decoration: const InputDecoration(
-              labelText: 'API 地址',
-              hintText: 'https://api.openai.com/v1',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('autosave_api_key'),
-            controller: _keyCtl,
-            onChanged: (_) => _schedulePersist(),
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'API 密钥',
-              hintText: 'sk-...',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          _buildModelPicker(),
-          const SizedBox(height: 8),
-          _buildExpandModelPicker(McColors.of(context)),
-          const SizedBox(height: 12),
-          _buildImageModelPicker(McColors.of(context)),
-          const SizedBox(height: 12),
-          DropdownButtonFormField<String>(
-            key: const Key('settings_target_language'),
-            initialValue: _targetLanguage,
-            decoration: const InputDecoration(
-              labelText: '翻译目标语言',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-            items: [
-              for (final lang in kTargetLanguages)
-                DropdownMenuItem(value: lang, child: Text(lang)),
-            ],
-            onChanged: (v) {
-              if (v == null) return;
-              setState(() => _targetLanguage = v);
-              _schedulePersist();
-            },
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            key: const Key('settings_prompt_field'),
-            controller: _promptCtl,
-            enabled: _promptUnlocked,
-            minLines: 3,
-            maxLines: 6,
-            decoration: InputDecoration(
-              labelText: '系统提示词（自定义翻译风格）',
-              alignLabelWithHint: true,
-              border: const OutlineInputBorder(),
-              suffixIcon: Icon(
-                _promptUnlocked ? Icons.lock_open : Icons.lock,
-                size: 18,
-              ),
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            _promptUnlocked
-                ? '编辑中：点「保存」后生效；点「恢复默认」还原为内置提示词。'
-                : '已锁定：点「编辑」解锁后可修改；修改需点「保存」才会生效。',
-            style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const Key('settings_prompt_edit'),
-                  onPressed: _promptUnlocked ? null : _requestPromptEdit,
-                  icon: const Icon(Icons.edit_outlined, size: 16),
-                  label: const Text('编辑'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const Key('settings_prompt_save'),
-                  onPressed: _promptUnlocked ? _savePrompt : null,
-                  icon: const Icon(Icons.save_outlined, size: 16),
-                  label: const Text('保存'),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  key: const Key('settings_prompt_reset'),
-                  onPressed: _resetPrompt,
-                  icon: const Icon(Icons.restore, size: 16),
-                  label: const Text('恢复默认'),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / 硅基流动 / Moonshot 等）',
-            style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-          ),
-        ],
-        if (widget.cfg.backend == BackendKind.ollama) ...[
-          const Divider(height: 20),
-          const Text(
-            '本地 Ollama',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _ollamaHostCtl,
-                  onChanged: (_) => _schedulePersist(),
-                  decoration: const InputDecoration(
-                    labelText: 'Ollama 地址',
-                    hintText: 'http://127.0.0.1:11434',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: _ollamaModelCtl,
-                  onChanged: (_) => _schedulePersist(),
-                  decoration: const InputDecoration(
-                    labelText: '模型',
-                    hintText: 'qwen2.5:7b',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-        if (widget.cfg.backend == BackendKind.baidu) ...[
-          const Divider(height: 20),
-          const Text(
-            '百度翻译',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _baiduAppidCtl,
-                  onChanged: (_) => _schedulePersist(),
-                  decoration: const InputDecoration(
-                    labelText: '应用 ID',
-                    hintText: '百度翻译开放平台',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: _baiduSecretCtl,
-                  onChanged: (_) => _schedulePersist(),
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    labelText: '密钥',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-        if (widget.cfg.backend == BackendKind.deepl) ...[
-          const Divider(height: 20),
-          const Text(
-            'DeepL',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _deeplKeyCtl,
-            onChanged: (_) => _schedulePersist(),
-            obscureText: true,
-            decoration: const InputDecoration(
-              labelText: 'DeepL 密钥',
-              hintText: '免费版 / 付费版均可',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            title: const Text('使用 DeepL 免费接口'),
-            value: e.deeplFree,
-            onChanged: (v) {
-              setState(() => e.deeplFree = v);
-              _persist();
-            },
-          ),
-        ],
-        if (widget.cfg.backend == BackendKind.freeOnline) ...[
-          const Divider(height: 20),
-          const Text(
-            '免费引擎（免 Key 在线翻译）',
-            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '选择免费聚合要启用的引擎',
-            style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-          ),
-          SwitchListTile(
-            title: const Text('MyMemory（国内稳定，免 Key）'),
-            value: e.useMyMemory,
-            onChanged: (v) {
-              setState(() => e.useMyMemory = v);
-              _persist();
-            },
-          ),
-          SwitchListTile(
-            title: const Text('Google 翻译（需可访问谷歌）'),
-            value: e.useGoogle,
-            onChanged: (v) {
-              setState(() => e.useGoogle = v);
-              _persist();
-            },
-          ),
-          const SizedBox(height: 4),
-          TextField(
-            controller: _myMemoryEmailCtl,
-            onChanged: (_) => _schedulePersist(),
-            decoration: const InputDecoration(
-              labelText: 'MyMemory 邮箱（强烈建议填写，提升 10 倍额度）',
-              hintText: '任意邮箱即可，如 yourname@example.com',
-              helperText:
-                  '匿名仅 5,000 字符/天，填写后提升到 50,000/天。'
-                  '邮箱只用于向 MyMemory 申报额度，不发送邮件、不上传。',
-              helperMaxLines: 2,
-              border: OutlineInputBorder(),
-            ),
-          ),
-        ],
-
+        const SizedBox(height: 8),
+        Text(
+          '支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / 硅基流动 / Moonshot 等）',
+          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
+        ),
+      ],
+      if (widget.cfg.backend == BackendKind.ollama) ...[
         const Divider(height: 20),
         const Text(
-          '翻译选项',
+          '本地 Ollama',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('启用内置词库（约 10 万条，含 CFPA 标准词库）'),
-          value: widget.cfg.useBuiltinGlossary,
-          onChanged: (v) {
-            setState(() => widget.cfg.useBuiltinGlossary = v);
-            _persist();
-          },
-        ),
-        SwitchListTile(
-          key: const Key('autosave_use_fuzzy'),
-          contentPadding: EdgeInsets.zero,
-          title: const Text('模糊匹配术语（子短语替换）'),
-          value: widget.cfg.useFuzzy,
-          onChanged: (v) {
-            setState(() => widget.cfg.useFuzzy = v);
-            _persist();
-          },
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('启用翻译缓存'),
-          subtitle: const Text('相同英文文本下次直接命中，所有后端均生效（省重复请求）'),
-          value: widget.cfg.useCache,
-          onChanged: (v) {
-            setState(() => widget.cfg.useCache = v);
-            _persist();
-          },
-        ),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: OutlinedButton.icon(
-            key: const Key('settings_clear_translate_cache'),
-            onPressed: () {
-              final ok = widget.cfg.clearTranslationCache();
-              widget.onLog(ok ? '已清除当前配置的翻译缓存' : '清除翻译缓存失败');
-            },
-            icon: const Icon(Icons.cleaning_services_outlined, size: 16),
-            label: const Text('清除当前翻译缓存'),
-          ),
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('翻译后回填术语表'),
-          subtitle: const Text('把本次译文收录进本地术语表'),
-          value: widget.cfg.mergeBack,
-          onChanged: (v) {
-            setState(() => widget.cfg.mergeBack = v);
-            _persist();
-          },
-        ),
-        SwitchListTile(
-          key: const Key('settings_use_online_dict'),
-          contentPadding: EdgeInsets.zero,
-          title: const Text('在线标准译文'),
-          subtitle: const Text(
-            '汉化时先查社区标准词典（dict.vmct.top，CC BY-NC-SA 4.0），'
-            '命中直接用标准译文省 token；离线/失败自动降级',
-          ),
-          value: widget.cfg.useOnlineDict,
-          onChanged: (v) {
-            setState(() => widget.cfg.useOnlineDict = v);
-            _persist();
-          },
-        ),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('翻译后弹预览确认'),
-          subtitle: const Text('打包前先看原文/译文对比，可逐条修改'),
-          value: widget.cfg.showPreview,
-          onChanged: (v) {
-            setState(() => widget.cfg.showPreview = v);
-            _persist();
-          },
-        ),
-
         const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
               child: TextField(
-                key: const Key('autosave_temperature'),
-                controller: _tempCtl,
+                controller: _ollamaHostCtl,
                 onChanged: (_) => _schedulePersist(),
-                keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                  labelText: '温度 (0~2)',
-                  hintText: '0.3',
+                  labelText: 'Ollama 地址',
+                  hintText: 'http://127.0.0.1:11434',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -3705,42 +4659,34 @@ class _SettingsTabState extends State<SettingsTab> {
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
-                controller: _workersCtl,
+                controller: _ollamaModelCtl,
                 onChanged: (_) => _schedulePersist(),
-                keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                  labelText: '并发数 (1~24，建议 8)',
-                  hintText: '8',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                controller: _timeoutCtl,
-                onChanged: (_) => _schedulePersist(),
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: '超时秒数',
-                  hintText: '120',
+                  labelText: '模型',
+                  hintText: 'qwen2.5:7b',
                   border: OutlineInputBorder(),
                 ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 10),
+      ],
+      if (widget.cfg.backend == BackendKind.baidu) ...[
+        const Divider(height: 20),
+        const Text(
+          '百度翻译',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
               child: TextField(
-                controller: _rpmCtl,
+                controller: _baiduAppidCtl,
                 onChanged: (_) => _schedulePersist(),
-                keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
-                  labelText: '每分钟请求上限 (0=不限)',
-                  hintText: '0',
+                  labelText: '应用 ID',
+                  hintText: '百度翻译开放平台',
                   border: OutlineInputBorder(),
                 ),
               ),
@@ -3748,95 +4694,252 @@ class _SettingsTabState extends State<SettingsTab> {
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
-                controller: _retriesCtl,
+                controller: _baiduSecretCtl,
                 onChanged: (_) => _schedulePersist(),
-                keyboardType: TextInputType.number,
+                obscureText: true,
                 decoration: const InputDecoration(
-                  labelText: '429/5xx 重试次数',
-                  hintText: '2',
+                  labelText: '密钥',
                   border: OutlineInputBorder(),
                 ),
               ),
             ),
           ],
         ),
-        Padding(
-          padding: EdgeInsets.only(top: 6),
-          child: Text(
-            '限流遇 429 会按响应 Retry-After 或指数退避自动重试；0 次重试=遇到限流直接保留原文。',
-            style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
-          ),
-        ),
-
+      ],
+      if (widget.cfg.backend == BackendKind.deepl) ...[
         const Divider(height: 20),
         const Text(
-          '诊断与日志',
+          'DeepL',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _deeplKeyCtl,
+          onChanged: (_) => _schedulePersist(),
+          obscureText: true,
+          decoration: const InputDecoration(
+            labelText: 'DeepL 密钥',
+            hintText: '免费版 / 付费版均可',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SwitchListTile(
+          title: const Text('使用 DeepL 免费接口'),
+          value: e.deeplFree,
+          onChanged: (v) {
+            setState(() => e.deeplFree = v);
+            _persist();
+          },
+        ),
+      ],
+      if (widget.cfg.backend == BackendKind.freeOnline) ...[
+        const Divider(height: 20),
+        const Text(
+          '免费引擎（免 Key 在线翻译）',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 4),
         Text(
-          '程序遇到未捕获异常时会自动写入 userdata/logs，可导出用于反馈问题',
+          '选择免费聚合要启用的引擎',
           style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
         ),
-        const SizedBox(height: 8),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            OutlinedButton.icon(
-              onPressed: _openCrashLogs,
-              icon: const Icon(Icons.folder_open, size: 16),
-              label: const Text('打开日志目录'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _exportCrashLog,
-              icon: const Icon(Icons.ios_share, size: 16),
-              label: const Text('导出当前日志'),
-            ),
-            FilledButton.icon(
-              onPressed: _packDiagnostic,
-              icon: const Icon(Icons.folder_zip_outlined, size: 16),
-              label: const Text('一键打包诊断包'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _backupConfig,
-              icon: const Icon(Icons.backup_outlined, size: 16),
-              label: const Text('备份配置'),
-            ),
-            OutlinedButton.icon(
-              onPressed: _importConfig,
-              icon: const Icon(Icons.restore_outlined, size: 16),
-              label: const Text('导入配置备份'),
-            ),
-          ],
+        SwitchListTile(
+          title: const Text('MyMemory（国内稳定，免 Key）'),
+          value: e.useMyMemory,
+          onChanged: (v) {
+            setState(() => e.useMyMemory = v);
+            _persist();
+          },
         ),
-        const SizedBox(height: 8),
-        Text(
-          '诊断包与配置备份都会对 API Key / 密钥 / 邮箱脱敏，可安全分享；'
-          '换机恢复备份后需在设置页重填 API Key。',
-          style: TextStyle(fontSize: 11.5, color: McColors.of(context).muted),
+        SwitchListTile(
+          title: const Text('Google 翻译（需可访问谷歌）'),
+          value: e.useGoogle,
+          onChanged: (v) {
+            setState(() => e.useGoogle = v);
+            _persist();
+          },
         ),
-        _configResultCard(),
-
-        const SizedBox(height: 12),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-          decoration: BoxDecoration(
-            color: c.grassSoft,
-            borderRadius: BorderRadius.circular(6),
-          ),
-          child: Row(
-            children: [
-              Icon(Icons.cloud_done_outlined, size: 15, color: c.grassDeep),
-              const SizedBox(width: 7),
-              Text(
-                '配置改动即时自动保存；提示词需点「保存」才生效',
-                style: TextStyle(fontSize: 11.5, color: c.grassDeep),
-              ),
-            ],
+        const SizedBox(height: 4),
+        TextField(
+          controller: _myMemoryEmailCtl,
+          onChanged: (_) => _schedulePersist(),
+          decoration: const InputDecoration(
+            labelText: 'MyMemory 邮箱（强烈建议填写，提升 10 倍额度）',
+            hintText: '任意邮箱即可，如 yourname@example.com',
+            helperText:
+                '匿名仅 5,000 字符/天，填写后提升到 50,000/天。'
+                '邮箱只用于向 MyMemory 申报额度，不发送邮件、不上传。',
+            helperMaxLines: 2,
+            border: OutlineInputBorder(),
           ),
         ),
       ],
-    );
+
+      const Divider(height: 20),
+      const Text(
+        '翻译选项',
+        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+      ),
+      const SizedBox(height: 8),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('启用内置词库（约 10 万条，含 CFPA 标准词库）'),
+        value: widget.cfg.useBuiltinGlossary,
+        onChanged: (v) {
+          setState(() => widget.cfg.useBuiltinGlossary = v);
+          _persist();
+        },
+      ),
+      SwitchListTile(
+        key: const Key('autosave_use_fuzzy'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('模糊匹配术语（子短语替换）'),
+        value: widget.cfg.useFuzzy,
+        onChanged: (v) {
+          setState(() => widget.cfg.useFuzzy = v);
+          _persist();
+        },
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('启用翻译缓存'),
+        subtitle: const Text('相同英文文本下次直接命中，所有后端均生效（省重复请求）'),
+        value: widget.cfg.useCache,
+        onChanged: (v) {
+          setState(() => widget.cfg.useCache = v);
+          _persist();
+        },
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: OutlinedButton.icon(
+          key: const Key('settings_clear_translate_cache'),
+          onPressed: () {
+            final ok = widget.cfg.clearTranslationCache();
+            widget.onLog(ok ? '已清除当前配置的翻译缓存' : '清除翻译缓存失败');
+          },
+          icon: const Icon(Icons.cleaning_services_outlined, size: 16),
+          label: const Text('清除当前翻译缓存'),
+        ),
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('翻译后回填术语表'),
+        subtitle: const Text('把本次译文收录进本地术语表'),
+        value: widget.cfg.mergeBack,
+        onChanged: (v) {
+          setState(() => widget.cfg.mergeBack = v);
+          _persist();
+        },
+      ),
+      SwitchListTile(
+        key: const Key('settings_use_online_dict'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('在线标准译文'),
+        subtitle: const Text(
+          '汉化时先查社区标准词典（dict.vmct.top，CC BY-NC-SA 4.0），'
+          '命中直接用标准译文省 token；离线/失败自动降级',
+        ),
+        value: widget.cfg.useOnlineDict,
+        onChanged: (v) {
+          setState(() => widget.cfg.useOnlineDict = v);
+          _persist();
+        },
+      ),
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('翻译后弹预览确认'),
+        subtitle: const Text('打包前先看原文/译文对比，可逐条修改'),
+        value: widget.cfg.showPreview,
+        onChanged: (v) {
+          setState(() => widget.cfg.showPreview = v);
+          _persist();
+        },
+      ),
+
+      const SizedBox(height: 12),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              key: const Key('autosave_temperature'),
+              controller: _tempCtl,
+              onChanged: (_) => _schedulePersist(),
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: '温度 (0~2)',
+                hintText: '0.3',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              controller: _workersCtl,
+              onChanged: (_) => _schedulePersist(),
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: '并发数 (1~24，建议 8)',
+                hintText: '8',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              controller: _timeoutCtl,
+              onChanged: (_) => _schedulePersist(),
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: '超时秒数',
+                hintText: '120',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      Row(
+        children: [
+          Expanded(
+            child: TextField(
+              controller: _rpmCtl,
+              onChanged: (_) => _schedulePersist(),
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: '每分钟请求上限 (0=不限)',
+                hintText: '0',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextField(
+              controller: _retriesCtl,
+              onChanged: (_) => _schedulePersist(),
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: '429/5xx 重试次数',
+                hintText: '2',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+        ],
+      ),
+      Padding(
+        padding: EdgeInsets.only(top: 6),
+        child: Text(
+          '限流遇 429 会按响应 Retry-After 或指数退避自动重试；0 次重试=遇到限流直接保留原文。',
+          style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
+        ),
+      ),
+    ];
+    return _settingsLayout(c, allChildren);
   }
 }

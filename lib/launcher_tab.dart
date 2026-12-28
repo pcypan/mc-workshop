@@ -36,6 +36,7 @@ import 'core/lan_announcer.dart'
         detectReachableLanBroadcast,
         collectLanInterfaceIpv4s,
         kLanAnnouncerMotd;
+import 'core/servers_dat.dart' show upsertServerEntryFile;
 import 'core/lan_session_notice.dart';
 import 'core/game_instance_pack.dart'
     show
@@ -55,6 +56,8 @@ import 'core/zh_name_store.dart' show ZhNameStore;
 import 'launcher/center_zh_names.dart';
 import 'launcher/byte_token_bucket.dart' show DownloadLimiter;
 import 'launcher/crash_analyzer.dart';
+import 'core/mod_health.dart';
+import 'mod_health_tab.dart' show scanModHealthInIsolate;
 import 'launcher/custom_version_import.dart'
     show importCustomVersion, inspectVersionJson;
 import 'launcher/downloader.dart';
@@ -74,6 +77,7 @@ import 'launcher/authlib_asset.dart';
 import 'launcher/csl_skin_service.dart';
 import 'launcher/launch_plan.dart';
 import 'launcher/launcher_store.dart';
+import 'launcher/memory_recommend.dart';
 import 'launcher/skin_service.dart';
 import 'launcher/msa_auth.dart';
 import 'launcher/player_identity.dart';
@@ -104,6 +108,8 @@ part 'launcher_tab_launching.dart';
 part 'launcher_tab_mods.dart';
 part 'launcher_tab_crash.dart';
 part 'launcher_tab_ui.dart';
+part 'launcher_tab_workspace.dart';
+part 'launcher_tab_diagnostics.dart';
 
 /// 加载器缺失弹窗的选择。
 enum _LoaderMissingChoice { cancel, launchAnyway, goInstall, install }
@@ -162,6 +168,10 @@ class LauncherTab extends StatefulWidget {
   /// 迁移前的游戏目录，出现「启动页在新根、存档页在旧根」的错位。
   final VoidCallback? onStoreChanged;
 
+  /// 账户与角色页（效果图 10）顶部页签直达皮肤编辑 / 皮肤工坊。
+  final VoidCallback? onOpenSkinEdit;
+  final VoidCallback? onOpenSkinCraft;
+
   const LauncherTab({
     super.key,
     required this.cfg,
@@ -171,6 +181,8 @@ class LauncherTab extends StatefulWidget {
     this.onModpackInstall,
     this.onSearchMod,
     this.onStoreChanged,
+    this.onOpenSkinEdit,
+    this.onOpenSkinCraft,
   });
 
   @override
@@ -205,6 +217,51 @@ class LauncherTabState extends State<LauncherTab> {
   /// 本机探测到的 Java 运行时（只读快照），供资源下载页的整合包安装复用。
   List<JavaInfo> get availableJavas => _javas;
 
+  /// 新启动首页只读取这些状态并调用原有启动/停止链路，不复制任何启动逻辑。
+  bool get homeRunning => _running && !_preparing;
+  bool get homePreparing => _preparing;
+  String get homePreparationMessage => _prepMsg;
+
+  /// 当前实例的展示名：优先用版本管理里的条目名（自包含整合包显示包名，
+  /// 如「亡者之路 DeceasedCraft」），拿不到再回退实例扫描里的 displayName。
+  String get selectedInstanceTitle {
+    for (final e in _store.gameLibrary) {
+      if (_isEntrySelected(e)) return versionFolderName(e).trim();
+    }
+    return _instance?.displayName.trim() ?? '';
+  }
+
+  String get selectedInstanceMeta {
+    final inst = _instance;
+    if (inst == null) return '尚未选择游戏实例';
+    return '${inst.mcVersion} · ${zhLoader(inst.loader)} · ${inst.modsEnabled} 个 Mod';
+  }
+  Future<void> launchFromHome() => quickLaunch();
+  Future<void> stopFromHome() => _stopGame();
+
+  bool _accountPage = false;
+
+  /// 首页「账户与角色」进入独立的账户页（效果图 10）。
+  void showAccountPage() {
+    if (!mounted) return;
+    setState(() {
+      _accountPage = true;
+      _instanceWorkspace = false;
+      _standaloneMultiplayer = false;
+    });
+  }
+
+  void _hideAccountPage() {
+    setState(() => _accountPage = false);
+    // 22 是定稿的启动首页；账户页的「返回启动页」回到那里。
+    widget.onNavigate?.call(22);
+  }
+
+  /// 首页“版本选择 / 实例设置 / 账户与角色”回到既有游戏中心，并定位到设置分区。
+  void showLaunchSettingsFromHome() {
+    showInstanceWorkspace(tab: 3);
+  }
+
   List<ModEntry> _mods = const [];
   List<String> _logLines = [];
   bool _probingJava = false;
@@ -227,6 +284,45 @@ class LauncherTabState extends State<LauncherTab> {
   /// 「安装」与「下载中心」已分别下放到「原版游戏」和「资源下载」，
   /// 游戏中心只留实例相关的设置 / 模组 / 日志 / 崩溃 / 联机。
   int _subRaw = 0;
+
+  /// 顶栏“联机”直接进入同一个 LauncherTabState 的独立联机视图，复用
+  /// 同一套实例、账号、GameRunner 与多人服务器库，不另建第二个启动器。
+  bool _standaloneMultiplayer = false;
+  bool get standaloneMultiplayerUi => _standaloneMultiplayer;
+
+  /// 从启动首页进入的实例工作台（对齐效果图 02-09）：顶部是
+  /// 「实例名 · 模组/联机/诊断/实例设置」与当前实例胶囊，页签在模组 /
+  /// 联机 / 诊断 / 实例设置间切换。旧的完整游戏中心仍保留给直接进入
+  /// 启动页的路径与既有测试，二者共用同一份状态与启动链路。
+  bool _instanceWorkspace = false;
+  int _workspaceTab = 0; // 0 模组 1 联机 2 诊断 3 实例设置
+  int _workspaceDiagTab = 0; // 0 Mod 体检 1 游戏日志 2 崩溃分析
+  int _workspaceSettingsTab = 0; // 0 Java与内存 1 性能与窗口 2 隔离与启动 3 实例覆盖 4 版本组件
+
+  /// 工作台「诊断 → Mod 体检」的懒扫描结果（效果图 08），与独立体检页共用扫描实现。
+  ModHealthReport? _wsHealthReport;
+  ModDependencyGraph? _wsHealthGraph;
+  bool _wsHealthScanning = false;
+  String _wsHealthKey = '';
+  int _wsHealthElapsedMs = 0;
+  final Set<int> _builtWorkspaceTabs = {};
+
+  void enterStandaloneMultiplayerFromHome() {
+    if (_standaloneMultiplayer) return;
+    setState(() => _standaloneMultiplayer = true);
+  }
+
+  /// 首页进入游戏中心（版本选择/实例设置/账户）时恢复带启动卡的完整页。
+  void showGameCenterFromHome() {
+    if (!_standaloneMultiplayer) return;
+    setState(() => _standaloneMultiplayer = false);
+  }
+
+  /// 进入实例工作台（0 模组 / 1 联机 / 2 诊断 / 3 实例设置）。
+  void showInstanceWorkspace({int tab = 0}) => _showInstanceWorkspaceImpl(tab: tab);
+
+  /// 效果图 02 的右侧「版本与实例」抽屉。
+  Future<void> showInstanceDrawer() => _showInstanceDrawerImpl();
 
   int get _sub => _subRaw;
 
@@ -519,6 +615,15 @@ class LauncherTabState extends State<LauncherTab> {
 
   @override
   Widget build(BuildContext context) {
+    if (_accountPage) {
+      return _buildAccountPage(context);
+    }
+    if (_standaloneMultiplayer) {
+      return _buildStandaloneMultiplayer(context);
+    }
+    if (_instanceWorkspace) {
+      return _buildInstanceWorkspace(context);
+    }
     final c = McColors.of(context);
     final inst = _instance;
     return Column(

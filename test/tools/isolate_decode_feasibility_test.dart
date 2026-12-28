@@ -65,10 +65,12 @@ void main() {
     //
     // 阈值按 debug JIT 的实际波动定，取 3 轮中位数比较：单轮值会被 GC 和
     // 并行跑全量时的 CPU 抢占带偏（实测同一份代码在 30–37ms 之间跳，全量
-    // 并发时必然偶发超线，导致这条测试变成随机红灯）。release AOT 下这段
-    // 是 110ms 降到 10ms 量级，门禁只要守住「没有退回到百毫秒档」即可。
+    // 并发时必然偶发超线，导致这条测试变成随机红灯，40ms 阈值下全量跑测
+    // 实测仍会偶发超线）。release AOT 下这段是 110ms 降到 10ms 量级，门禁
+    // 只要守住「没有退回到百毫秒档」即可，因此放宽到 75ms：既留足抢占
+    // 余量，又远低于现状 110ms，退回旧方案必红灯。
     final sorted = [...mainThreadMs]..sort();
     final median = sorted[sorted.length ~/ 2];
-    expect(median, lessThan(40), reason: '主线程同步段仍超过两帧量级，收益不足');
+    expect(median, lessThan(75), reason: '主线程同步段退回到百毫秒档，收益不足');
   });
 }

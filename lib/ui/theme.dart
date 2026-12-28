@@ -199,6 +199,24 @@ Color? mcParseSurfaceHex(String? hex) {
   };
 }
 
+/// 顶栏配色：以当前强调色主色为基底做明快渐变（默认强调蓝为亮蓝）。
+/// 换紫/橙/青/草绿时顶栏同步换色，深浅色主题各自适配。
+({Color start, Color end, Color on}) _mcTopBarSet(
+  Brightness brightness,
+  Color main,
+  Color deep,
+) {
+  final start = Color.lerp(
+    main,
+    Colors.white,
+    brightness == Brightness.dark ? 0.05 : 0.14,
+  )!;
+  final end = brightness == Brightness.dark
+      ? Color.lerp(main, deep, 0.45)!
+      : main;
+  return (start: start, end: end, on: const Color(0xFFF7FAFF));
+}
+
 /// 预览稿里的调色板。用 [McColors.of] 按当前亮度取色。
 class McColors {
   McColors._({
@@ -221,6 +239,9 @@ class McColors {
     required this.red,
     required this.onGrass,
     required this.gridLine,
+    required this.topBarStart,
+    required this.topBarEnd,
+    required this.onTopBar,
   });
 
   final Color page;
@@ -242,6 +263,16 @@ class McColors {
   final Color red;
   final Color onGrass;
   final Color gridLine;
+  /// 主外壳顶栏渐变与前景色：由当前强调色/亮度派生，不写死某一套蓝色。
+  final Color topBarStart;
+  final Color topBarEnd;
+  final Color onTopBar;
+
+  static final _darkTopBar = _mcTopBarSet(
+    Brightness.dark,
+    const Color(0xFF86C955),
+    const Color(0xFF5A9A38),
+  );
 
   static final McColors dark = McColors._(
     page: const Color(0xFF0A0D0F),
@@ -263,6 +294,15 @@ class McColors {
     red: const Color(0xFFD8624A),
     onGrass: const Color(0xFF0D1408),
     gridLine: const Color(0x08FFFFFF),
+    topBarStart: _darkTopBar.start,
+    topBarEnd: _darkTopBar.end,
+    onTopBar: _darkTopBar.on,
+  );
+
+  static final _lightTopBar = _mcTopBarSet(
+    Brightness.light,
+    const Color(0xFF4C8A2B),
+    const Color(0xFF3B6F21),
   );
 
   static final McColors light = McColors._(
@@ -285,19 +325,25 @@ class McColors {
     red: const Color(0xFFB44432),
     onGrass: const Color(0xFFF5FAF0),
     gridLine: const Color(0x0A1A2420),
+    topBarStart: _lightTopBar.start,
+    topBarEnd: _lightTopBar.end,
+    onTopBar: _lightTopBar.on,
   );
 
   /// 按亮度 + 强调色派生调色板：只换主色系，中性色沿用基础版。
   static McColors forAccent(Brightness brightness, McAccent accent) {
     final base = brightness == Brightness.dark ? dark : light;
-    if (accent == McAccent.grass) return base;
     final (main, deep, soft, on, diamond) = _accentSet(brightness, accent);
+    final topBar = _mcTopBarSet(brightness, main, deep);
     return base.copyWith(
       grass: main,
       grassDeep: deep,
       grassSoft: soft,
       onGrass: on,
       diamond: diamond,
+      topBarStart: topBar.start,
+      topBarEnd: topBar.end,
+      onTopBar: topBar.on,
     );
   }
 
@@ -318,6 +364,9 @@ class McColors {
     Color? grassSoft,
     Color? onGrass,
     Color? diamond,
+    Color? topBarStart,
+    Color? topBarEnd,
+    Color? onTopBar,
   }) {
     return McColors._(
       page: page ?? this.page,
@@ -339,6 +388,9 @@ class McColors {
       red: red,
       onGrass: onGrass ?? this.onGrass,
       gridLine: gridLine,
+      topBarStart: topBarStart ?? this.topBarStart,
+      topBarEnd: topBarEnd ?? this.topBarEnd,
+      onTopBar: onTopBar ?? this.onTopBar,
     );
   }
 

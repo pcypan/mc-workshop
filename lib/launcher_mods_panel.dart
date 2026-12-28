@@ -62,9 +62,8 @@ class ModsPanel extends StatefulWidget {
 
 class _ModsPanelState extends State<ModsPanel> {
   final TextEditingController _query = TextEditingController();
-  /// 0 = 全部，1 = 已启用，2 = 已禁用。
+  /// 0 = 全部，1 = 已启用，2 = 已禁用，3 = 可更新。
   int _group = 0;
-  static const List<String> _groupLabels = ['全部', '已启用', '已禁用'];
 
   /// 是否处于多选模式。只有宿主提供批量回调时才允许开启。
   bool _multi = false;
@@ -83,12 +82,20 @@ class _ModsPanelState extends State<ModsPanel> {
     super.dispose();
   }
 
+  bool _hasUpdate(ModEntry m) {
+    final u = widget.updateInfos[m.path];
+    return u != null &&
+        u.latest != null &&
+        (u.canUpdate || u.needsRetranslate);
+  }
+
   /// 按分组 + 关键词过滤后的 mod 列表（不影响批量操作的真实选中集）。
   List<ModEntry> get _visibleMods {
     final q = _query.text.trim().toLowerCase();
     return widget.mods.where((m) {
       if (_group == 1 && !m.enabled) return false;
       if (_group == 2 && m.enabled) return false;
+      if (_group == 3 && !_hasUpdate(m)) return false;
       if (q.isEmpty) return true;
       return m.displayName.toLowerCase().contains(q) ||
           m.fileName.toLowerCase().contains(q) ||
@@ -142,85 +149,163 @@ class _ModsPanelState extends State<ModsPanel> {
     final c = widget.c;
     final mods = widget.mods;
     final enabled = mods.where((m) => m.enabled).length;
-    final zh = mods.where((m) => m.enabled && m.hasZhCn).length;
+    final updatable = mods.where(_hasUpdate).length;
+    final groups = [
+      ('全部 ${mods.length}', 0, mods.length),
+      ('启用 $enabled', 1, enabled),
+      ('禁用 ${mods.length - enabled}', 2, mods.length - enabled),
+      ('可更新 $updatable', 3, updatable),
+    ];
+    // 顶部分组标签展示各分组总量，避免筛选后数字跟着变让人误以为数量漂移。
+    final counts = <int, int>{
+      0: mods.length,
+      1: enabled,
+      2: mods.length - enabled,
+      3: updatable,
+    };
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        McToolbar(
-          children: [
-            McPill('$enabled 启用', tone: McTone.ok),
-            McPill('${mods.length - enabled} 禁用', tone: McTone.neutral),
-            McPill('$zh 个含中文', tone: McTone.run),
-            // McToolbar 内部 Wrap 已有 8px 间距，这里只留一个分组间隔。
-            const SizedBox(width: 12),
-            SizedBox(
-              width: 210,
-              height: 34,
-              child: TextField(
-                controller: _query,
-                onChanged: (_) => setState(() {}),
-                decoration: const InputDecoration(
-                  isDense: true,
-                  hintText: '搜索 Mod 名 / 文件名 / ModId',
-                  prefixIcon: Icon(Icons.search, size: 16),
-                  border: OutlineInputBorder(),
+        // 顶部工具行：搜索 / 分组筛选 / 右侧操作，对齐效果图 03。
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 320,
+                height: 36,
+                child: TextField(
+                  controller: _query,
+                  onChanged: (_) => setState(() {}),
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    filled: true,
+                    fillColor: c.card,
+                    hintText: '搜索文件名、Mod 名称或 ID',
+                    hintStyle: TextStyle(fontSize: 12.5, color: c.muted),
+                    prefixIcon: Icon(Icons.search, size: 17, color: c.muted),
+                    suffixIcon: _query.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: '清空',
+                            icon: const Icon(Icons.close, size: 15),
+                            onPressed: () {
+                              _query.clear();
+                              setState(() {});
+                            },
+                          ),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: c.line),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      borderSide: BorderSide(color: c.line),
+                    ),
+                  ),
                 ),
               ),
-            ),
-            for (var i = 0; i < _groupLabels.length; i++)
-              FilterChip(
-                label: Text(
-                  _groupLabels[i],
-                  style: const TextStyle(fontSize: 11),
+              const SizedBox(width: 12),
+              Container(
+                height: 36,
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  color: c.card2,
+                  borderRadius: BorderRadius.circular(8),
                 ),
-                selected: _group == i,
-                onSelected: (_) => setState(() => _group = i),
-                visualDensity: VisualDensity.compact,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final g in groups)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () => setState(() => _group = g.$2),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 13,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _group == g.$2 ? c.card : Colors.transparent,
+                            borderRadius: BorderRadius.circular(6),
+                            boxShadow: _group == g.$2
+                                ? const [
+                                    BoxShadow(
+                                      color: Color(0x14000000),
+                                      blurRadius: 4,
+                                      offset: Offset(0, 1),
+                                    ),
+                                  ]
+                                : null,
+                          ),
+                          child: Text(
+                            g.$1,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: _group == g.$2 ? c.grassDeep : c.text2,
+                              fontWeight: _group == g.$2
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            if (widget.onCheckUpdates != null)
-              smallBtn(
-                context,
-                label: widget.checkingUpdates ? '检查中…' : '检查更新',
-                icon: widget.checkingUpdates
-                    ? Icons.hourglass_top
-                    : Icons.system_update_alt,
-                onTap: widget.checkingUpdates ? null : widget.onCheckUpdates,
-              ),
-            smallBtn(
-              context,
-              label: '刷新',
-              icon: Icons.refresh,
-              onTap: widget.onRefresh,
-            ),
-            if (widget.onInstallFiles != null)
-              smallBtn(
-                context,
-                label: '安装 Mod',
-                icon: Icons.add_to_drive_outlined,
-                onTap: widget.onInstallFiles!,
-              ),
-            smallBtn(
-              context,
-              label: '打开 mods',
-              icon: Icons.folder_open,
-              onTap: widget.onOpenDir,
-            ),
-            if (widget.onOpenTrash != null)
-              smallBtn(
-                context,
-                label: '回收站',
-                icon: Icons.delete_outline,
-                onTap: widget.onOpenTrash!,
-              ),
-            if (_canMulti)
-              smallBtn(
-                context,
-                label: _multi ? '退出多选' : '多选',
-                icon: Icons.checklist,
-                primary: _multi,
-                onTap: _toggleMulti,
-              ),
-          ],
+              const Spacer(),
+              if (widget.onInstallFiles != null)
+                _toolButton(
+                  context,
+                  label: '安装 Mod',
+                  icon: Icons.add_box_outlined,
+                  onTap: widget.onInstallFiles!,
+                ),
+              const SizedBox(width: 8),
+              if (widget.onCheckUpdates != null)
+                _toolButton(
+                  context,
+                  label: widget.checkingUpdates ? '检查中…' : '检查更新',
+                  icon: widget.checkingUpdates
+                      ? Icons.hourglass_top
+                      : Icons.sync,
+                  onTap: widget.checkingUpdates
+                      ? null
+                      : widget.onCheckUpdates,
+                ),
+              if (_canMulti) ...[
+                const SizedBox(width: 8),
+                InkWell(
+                  borderRadius: BorderRadius.circular(7),
+                  onTap: _toggleMulti,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _multi ? c.grassSoft : Colors.transparent,
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                    child: Text(
+                      '多选',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _multi ? c.grassDeep : c.text2,
+                        fontWeight: _multi ? FontWeight.w700 : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
         Expanded(
           child: widget.loading
@@ -242,20 +327,65 @@ class _ModsPanelState extends State<ModsPanel> {
                           ),
                         ),
                 )
-              : ListView.separated(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  itemCount: _visibleMods.length,
-                  separatorBuilder: (_, _) =>
-                      Divider(height: 1, color: c.line2),
-                  itemBuilder: (ctx, i) => _modRow(context, _visibleMods[i]),
+              : Container(
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: c.line2),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: [
+                      _tableHeader(c, mods.length, counts),
+                      Expanded(
+                        child: _visibleMods.isEmpty
+                            ? Center(
+                                child: Text(
+                                  '没有匹配的 Mod',
+                                  style: TextStyle(fontSize: 12, color: c.muted),
+                                ),
+                              )
+                            : ListView.separated(
+                                padding: EdgeInsets.zero,
+                                itemCount: _visibleMods.length,
+                                separatorBuilder: (_, _) =>
+                                    Divider(height: 1, color: c.line2),
+                                itemBuilder: (ctx, i) =>
+                                    _modRow(context, _visibleMods[i]),
+                              ),
+                      ),
+                    ],
+                  ),
                 ),
+        ),
+        const SizedBox(height: 8),
+        // 底部状态行：数量统计 + 低频入口（刷新 / 回收站 / 打开 mods）。
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '已显示 ${_visibleMods.length} / ${mods.length} 个 Mod · 更新不会改动 Mod 文件名',
+                style: TextStyle(fontSize: 11, color: c.muted),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            _footerLink('刷新', Icons.refresh, widget.onRefresh),
+            if (widget.onOpenTrash != null) ...[
+              const SizedBox(width: 14),
+              _footerLink('回收站', Icons.delete_outline, widget.onOpenTrash!),
+            ],
+            const SizedBox(width: 14),
+            _footerLink('打开 mods 文件夹', Icons.folder_open, widget.onOpenDir),
+          ],
         ),
         // 多选工具条：勾选后常驻底部，提供一键启用/禁用/移除。
         if (_multi)
           Container(
+            margin: const EdgeInsets.only(top: 8),
             decoration: BoxDecoration(
               color: c.card,
-              border: Border(top: BorderSide(color: c.line)),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: c.line),
             ),
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Wrap(
@@ -291,28 +421,28 @@ class _ModsPanelState extends State<ModsPanel> {
                 // 保持不变，仍只处理勾选项。两者语义不同，各留一个。
                 if (widget.onBatchUpdate != null)
                   Builder(builder: (context) {
-                    final updatable = widget.mods.where((m) {
+                    final updatableMods = widget.mods.where((m) {
                       final u = widget.updateInfos[m.path];
                       return u != null &&
                           u.latest != null &&
                           (u.canUpdate || u.needsRetranslate);
                     }).toList();
                     return Tooltip(
-                      message: updatable.isEmpty
+                      message: updatableMods.isEmpty
                           ? '列表里没有可用更新，先点「检查更新」'
-                          : '更新全部 ${updatable.length} 个有更新的 mod'
+                          : '更新全部 ${updatableMods.length} 个有更新的 mod'
                               '（含已汉化的会自动重译）',
                       child: smallBtn(
                         context,
-                        label: updatable.isEmpty
+                        label: updatableMods.isEmpty
                             ? '一键更新'
-                            : '一键更新 ${updatable.length}',
+                            : '一键更新 ${updatableMods.length}',
                         icon: Icons.bolt,
-                        primary: updatable.isNotEmpty,
-                        onTap: updatable.isEmpty
+                        primary: updatableMods.isNotEmpty,
+                        onTap: updatableMods.isEmpty
                             ? null
                             : () {
-                                widget.onBatchUpdate!.call(updatable);
+                                widget.onBatchUpdate!.call(updatableMods);
                                 setState(() {
                                   _multi = false;
                                   _selected.clear();
@@ -324,21 +454,21 @@ class _ModsPanelState extends State<ModsPanel> {
                 if (widget.onBatchUpdate != null)
                   Builder(builder: (context) {
                     // 勾选的批量更新：选中项里有可更新的才亮，否则置灰并说清原因。
-                    final updatable = _selectedMods.where((m) {
+                    final updatableCount = _selectedMods.where((m) {
                       final u = widget.updateInfos[m.path];
                       return u != null &&
                           u.latest != null &&
                           (u.canUpdate || u.needsRetranslate);
                     }).length;
                     return Tooltip(
-                      message: updatable > 0
-                          ? '只更新勾选的 $updatable 个 mod'
+                      message: updatableCount > 0
+                          ? '只更新勾选的 $updatableCount 个 mod'
                           : '勾选的 mod 没有可用更新，先点「检查更新」',
                       child: smallBtn(
                         context,
                         label: '批量更新',
                         icon: Icons.system_update_alt,
-                        onTap: updatable == 0
+                        onTap: updatableCount == 0
                             ? null
                             : () {
                                 final picked = _selectedMods;
@@ -365,7 +495,155 @@ class _ModsPanelState extends State<ModsPanel> {
     );
   }
 
+  Widget _toolButton(
+    BuildContext context, {
+    required String label,
+    required IconData icon,
+    VoidCallback? onTap,
+  }) {
+    final c = widget.c;
+    final enabled = onTap != null;
+    return Material(
+      color: enabled ? c.card : c.card2,
+      borderRadius: BorderRadius.circular(7),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(7),
+        onTap: onTap,
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(color: c.line2),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: enabled ? c.grass : c.muted),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: enabled ? c.grassDeep : c.muted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _footerLink(String label, IconData icon, VoidCallback onTap) {
+    final c = widget.c;
+    return InkWell(
+      borderRadius: BorderRadius.circular(4),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: c.muted),
+            const SizedBox(width: 4),
+            Text(label, style: TextStyle(fontSize: 11, color: c.text2)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tableHeader(McColors c, int total, Map<int, int> counts) {
+    return Container(
+      height: 38,
+      decoration: BoxDecoration(
+        color: c.card,
+        border: Border(bottom: BorderSide(color: c.line2)),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Row(
+        children: [
+          if (_multi) const SizedBox(width: 32),
+          Expanded(
+            child: Text(
+              'Mod',
+              style: TextStyle(
+                fontSize: 11.5,
+                color: c.muted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          _colTitle(c, '版本', 118),
+          _colTitle(c, '状态', 104),
+          _colTitle(c, '更新状态', 116),
+          _colTitle(c, '操作', _multi ? 0 : 164, align: TextAlign.right),
+        ],
+      ),
+    );
+  }
+
+  Widget _colTitle(
+    McColors c,
+    String label,
+    double width, {
+    TextAlign align = TextAlign.left,
+  }) {
+    return SizedBox(
+      width: width,
+      child: Text(
+        label,
+        textAlign: align,
+        style: TextStyle(
+          fontSize: 11.5,
+          color: c.muted,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+    );
+  }
+
+  Widget _modIcon(ModEntry m) {
+    // 没有真实 Mod 图标素材，用稳定色块 + 首字母/拼图符号替代，避免列表变成纯文字。
+    const palette = [
+      Color(0xFF3B82F6),
+      Color(0xFF22A06B),
+      Color(0xFFF59E0B),
+      Color(0xFF8B5CF6),
+      Color(0xFFEC4899),
+      Color(0xFF06B6D4),
+      Color(0xFFEF6C4D),
+      Color(0xFF64748B),
+    ];
+    final seed = (m.modId.isNotEmpty ? m.modId : m.fileName).codeUnits
+        .fold<int>(0, (a, b) => (a * 31 + b) & 0x7fffffff);
+    final color = palette[seed % palette.length];
+    final name = m.displayName.trim();
+    final initial = name.isEmpty ? 'M' : name.characters.first.toUpperCase();
+    return Container(
+      width: 34,
+      height: 34,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.16),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: color.withValues(alpha: 0.28)),
+      ),
+      child: Text(
+        initial,
+        style: TextStyle(
+          fontSize: 15,
+          fontWeight: FontWeight.w800,
+          color: color,
+        ),
+      ),
+    );
+  }
+
   Widget _modRow(BuildContext context, ModEntry m) {
+    final c = widget.c;
     final selected = _selected.contains(m.path);
     final update = widget.updateInfos[m.path];
     // 已汉化的 mod 也允许更新，但按钮文案改为「更新并重译」：
@@ -373,32 +651,32 @@ class _ModsPanelState extends State<ModsPanel> {
     final canRetranslate =
         update != null && update.needsRetranslate && update.latest != null;
     final canUpdatePlain = update != null && update.canUpdate;
+    final updateReady = canUpdatePlain || canRetranslate;
     return InkWell(
       onTap: _multi ? () => _toggleSelected(m) : null,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+      child: Container(
+        height: 58,
+        color: selected
+            ? c.grassSoft.withValues(alpha: 0.45)
+            : Colors.transparent,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(
           children: [
             if (_multi) ...[
               SizedBox(
-                width: 22,
-                height: 22,
+                width: 32,
                 child: Checkbox(
                   value: selected,
                   onChanged: (_) => _toggleSelected(m),
                   materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
               ),
-              const SizedBox(width: 6),
             ],
-            Icon(
-              m.enabled ? Icons.extension : Icons.extension_off,
-              size: 16,
-              color: m.enabled ? widget.c.grass : widget.c.muted,
-            ),
-            const SizedBox(width: 9),
+            _modIcon(m),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
@@ -409,33 +687,31 @@ class _ModsPanelState extends State<ModsPanel> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12.5,
-                            color: m.enabled ? widget.c.text : widget.c.muted,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: m.enabled ? c.text : c.muted,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 8),
-                      if (m.loaderKind != '未知')
+                      if (m.hasZhCn) ...[
+                        const SizedBox(width: 6),
+                        McPill('中文', tone: McTone.ok),
+                      ],
+                      if (m.loaderKind != '未知') ...[
+                        const SizedBox(width: 6),
                         Flexible(
                           child: Text(
                             m.loaderKind,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                fontSize: 10, color: widget.c.muted),
+                            style: TextStyle(fontSize: 10, color: c.muted),
                           ),
                         ),
-                      if (m.hasZhCn) ...[
-                        const SizedBox(width: 6),
-                        McPill('中文', tone: McTone.ok),
                       ],
                       if (update != null &&
-                          update.status == ModUpdateStatus.hasUpdate) ...[
+                          update.status == ModUpdateStatus.noCompatible) ...[
                         const SizedBox(width: 6),
-                        McPill(
-                          '可更新 ${update.latest?.version ?? ''}',
-                          tone: McTone.warn,
-                        ),
+                        McPill('无适配版本', tone: McTone.neutral),
                       ],
                       if (update != null &&
                           update.status ==
@@ -443,56 +719,142 @@ class _ModsPanelState extends State<ModsPanel> {
                         const SizedBox(width: 6),
                         McPill('已汉化·需重译', tone: McTone.warn),
                       ],
-                      // 检查过但远端没有同版本/同加载器的：明确告诉用户
-                      // 「不是没更新，是不能装」，避免他去别处乱下跨版本包。
-                      if (update != null &&
-                          update.status == ModUpdateStatus.noCompatible) ...[
-                        const SizedBox(width: 6),
-                        McPill('无适配版本', tone: McTone.neutral),
-                      ],
                     ],
                   ),
-                  const SizedBox(height: 2),
+                  const SizedBox(height: 3),
                   Text(
-                    '${m.fileName}'
-                    '${m.modVersion.isNotEmpty ? '  ·  v${m.modVersion}' : ''}'
-                    '  ·  ${(m.sizeBytes / 1024).toStringAsFixed(0)} KB',
+                    m.fileName,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(fontSize: 10.5, color: widget.c.muted),
+                    style: TextStyle(fontSize: 10.5, color: c.muted),
                   ),
                 ],
               ),
             ),
-            if (!_multi) ...[
-              const SizedBox(width: 8),
-              // 更新按钮排在「禁用」之前：有新版是可以立刻处理的事，
-              // 启用/禁用是日常开关，移除最危险放最后。
-              // 没有新版就不渲染按钮，不给用户「点了没反应」的空位。
-              if ((canUpdatePlain || canRetranslate) &&
-                  widget.onUpdateMod != null) ...[
-                smallBtn(
-                  context,
-                  label: canRetranslate ? '更新·重译' : '更新',
-                  icon: Icons.system_update_alt,
-                  primary: true,
-                  onTap: () => widget.onUpdateMod!(m, update),
+            // 版本列
+            SizedBox(
+              width: 118,
+              child: Text(
+                m.modVersion.trim().isEmpty ? '—' : 'v${m.modVersion.trim()}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: c.text2,
+                  fontFeatures: const [FontFeature.tabularFigures()],
                 ),
-                const SizedBox(width: 6),
-              ],
-              smallBtn(
-                context,
-                label: m.enabled ? '禁用' : '启用',
-                onTap: () => widget.onToggle(m),
               ),
-              const SizedBox(width: 6),
-              smallBtn(
-                context,
-                label: '移除',
-                danger: true,
-                onTap: () => widget.onTrash(m),
+            ),
+            // 状态列
+            SizedBox(
+              width: 104,
+              child: Row(
+                children: [
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: m.enabled ? const Color(0xFF2E9B63) : c.muted,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Text(
+                    m.enabled ? '启用中' : '已禁用',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: m.enabled ? c.text : c.muted,
+                      fontWeight: m.enabled ? FontWeight.w500 : FontWeight.w400,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
+            // 更新列：有更新时给可点的更新按钮（多选时隐藏，避免和底部工具条重复）。
+            SizedBox(
+              width: 116,
+              child: _multi
+                  ? (updateReady
+                        ? McPill('可更新', tone: McTone.warn)
+                        : Text('—', style: TextStyle(fontSize: 11.5, color: c.muted)))
+                  : updateReady && widget.onUpdateMod != null
+                  ? Align(
+                      alignment: Alignment.centerLeft,
+                      child: _updateButton(
+                        context,
+                        label: canRetranslate ? '更新·重译' : '更新',
+                        onTap: () => widget.onUpdateMod!(m, update),
+                      ),
+                    )
+                  : Text(
+                      update != null &&
+                              update.status == ModUpdateStatus.hasUpdate
+                          ? '有更新'
+                          : '—',
+                      style: TextStyle(fontSize: 11.5, color: c.muted),
+                    ),
+            ),
+            // 操作列
+            SizedBox(
+              width: _multi ? 0 : 164,
+              child: _multi
+                  ? const SizedBox.shrink()
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        smallBtn(
+                          context,
+                          label: m.enabled ? '禁用' : '启用',
+                          onTap: () => widget.onToggle(m),
+                        ),
+                        const SizedBox(width: 6),
+                        smallBtn(
+                          context,
+                          label: '移除',
+                          danger: true,
+                          onTap: () => widget.onTrash(m),
+                        ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _updateButton(
+    BuildContext context, {
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF1D6),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFF5D08A)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.download_rounded,
+              size: 13,
+              color: Color(0xFFB54708),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: const TextStyle(
+                fontSize: 11,
+                color: Color(0xFFB54708),
+                fontWeight: FontWeight.w700,
+              ),
+            ),
           ],
         ),
       ),

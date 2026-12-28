@@ -6,6 +6,7 @@ library;
 
 import 'dart:io';
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/download_center_panel.dart';
@@ -224,6 +225,92 @@ void main() {
 
     expect(find.text('热门整合包'), findsOneWidget);
     expect(find.text('中文FTB StoneBlock'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('切换分类复用热门缓存，回到已加载分类不再请求', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final calls = <String>[];
+    await tester.pumpWidget(
+      _buildPanel(
+        fetcher:
+            ({
+              required query,
+              required kind,
+              required platform,
+              required sort,
+              required category,
+              required gameVersion,
+              required loader,
+              required page,
+              required limit,
+            }) async {
+              calls.add(kind.name);
+              return [_item('${kind.name}Hot')];
+            },
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(calls, ['mod']);
+    expect(find.text('热门Mod'), findsOneWidget);
+    expect(find.text('中文modHot'), findsOneWidget);
+
+    await tester.tap(find.text('资源包'));
+    await tester.pumpAndSettle();
+    expect(calls, ['mod', 'resourcepack']);
+    expect(find.text('热门资源包'), findsOneWidget);
+    expect(find.text('中文resourcepackHot'), findsOneWidget);
+
+    // 回到已加载过的分类：直接复用内存缓存，不再触发网络请求。
+    await tester.tap(find.text('模组'));
+    await tester.pumpAndSettle();
+    expect(calls, ['mod', 'resourcepack']);
+    expect(find.text('热门Mod'), findsOneWidget);
+    expect(find.text('中文modHot'), findsOneWidget);
+
+    await tester.tap(find.text('资源包'));
+    await tester.pumpAndSettle();
+    expect(calls, ['mod', 'resourcepack']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('滚轮只滚动左侧结果，页头与右侧详情保持不动', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final items = [for (var i = 0; i < 20; i++) _item('Mod$i')];
+    await tester.pumpWidget(
+      _buildPanel(
+        fetcher: ({
+          required query,
+          required kind,
+          required platform,
+          required sort,
+          required category,
+          required gameVersion,
+          required loader,
+          required page,
+          required limit,
+        }) async => items,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final headerBefore = tester.getTopLeft(find.text('Mod 下载')).dy;
+    final placeholderBefore = tester.getTopLeft(find.text('选择左侧资源查看详情')).dy;
+    final firstRowBefore = tester.getTopLeft(find.text('中文Mod0')).dy;
+
+    final pointer = TestPointer(1, PointerDeviceKind.mouse);
+    final location = tester.getCenter(find.text('中文Mod1'));
+    await tester.sendEventToBinding(pointer.hover(location));
+    await tester.sendEventToBinding(pointer.scroll(const Offset(0, 240)));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(find.text('Mod 下载')).dy, headerBefore);
+    expect(tester.getTopLeft(find.text('选择左侧资源查看详情')).dy, placeholderBefore);
+    expect(tester.getTopLeft(find.text('中文Mod0')).dy, lessThan(firstRowBefore));
     expect(tester.takeException(), isNull);
   });
 }

@@ -19,24 +19,23 @@ void main() {
 
   setUp(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      const MethodChannel('window_manager'),
-      (call) async {
-        switch (call.method) {
-          case 'isMaximized':
-            return false;
-          case 'getBounds':
-            return {
-              'left': 0.0,
-              'top': 0.0,
-              'width': 1280.0,
-              'height': 800.0,
-            };
-          default:
-            return null;
-        }
-      },
-    );
+        .setMockMethodCallHandler(const MethodChannel('window_manager'), (
+          call,
+        ) async {
+          switch (call.method) {
+            case 'isMaximized':
+              return false;
+            case 'getBounds':
+              return {
+                'left': 0.0,
+                'top': 0.0,
+                'width': 1280.0,
+                'height': 800.0,
+              };
+            default:
+              return null;
+          }
+        });
   });
 
   tearDown(() {
@@ -74,25 +73,33 @@ void main() {
     await tester.binding.setSurfaceSize(const Size(1280, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
 
-    await tester.pumpWidget(MaterialApp(
-      theme: ThemeData(brightness: Brightness.dark),
-      home: HomePage(cfg: cfg),
-    ));
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark),
+        home: HomePage(cfg: cfg),
+      ),
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     expect(tester.takeException(), isNull, reason: '首帧不应异常');
 
-    // 与「查看失败项」按钮同一路径：_goTab(21)。
-    // 驾驶舱侧栏默认展开，但「失败与诊断」在底部需先滚动进视口再点。
-    final target = find.byKey(const Key('cockpit_nav_21'));
+    // 走新顶栏：先进入「工具」区，再点二级导航「失败与诊断」。
+    await tester.tap(find.byKey(const Key('top_area_tools')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final target = find.byKey(const Key('subnav_diagnostics'));
     await tester.ensureVisible(target);
     await tester.pump();
     await tester.tap(target);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(tester.takeException(), isNull,
-        reason: '打开 tab 21 不应抛 RangeError（release 下就是灰屏）');
-    expect(find.text('失败与诊断'), findsWidgets);
+    expect(
+      tester.takeException(),
+      isNull,
+      reason: '打开 tab 21 不应抛 RangeError（release 下就是灰屏）',
+    );
+    expect(find.text('工具'), findsWidgets);
+    expect(find.byKey(const Key('subnav_diagnostics')), findsOneWidget);
   });
 }

@@ -37,7 +37,7 @@ import 'wheel_scroll.dart';
 
 /// 皮肤编辑结果。
 class SkinEditResult {
-  final Uint8List png;
+  final Uint8List? png;
   final String name;
 
   /// 编辑后的披风 PNG（64×32）；为空表示这次没有披风。
@@ -46,13 +46,24 @@ class SkinEditResult {
   /// 皮肤模型（随库条目带回，保存时沿用，避免 slim 被存成 classic）。
   final SkinModel model;
 
+  /// 非空表示这是页签导航而不是「用这张」：library / craft / account。
+  final String? action;
+
   const SkinEditResult(
     this.png, {
     required this.name,
     this.capePng,
     this.model = SkinModel.classic,
+    this.action,
   });
 }
+
+final SkinEditResult kSkinEditNavLibrary =
+    const SkinEditResult(null, name: '', action: 'library');
+final SkinEditResult kSkinEditNavCraft =
+    const SkinEditResult(null, name: '', action: 'craft');
+final SkinEditResult kSkinEditNavAccount =
+    const SkinEditResult(null, name: '', action: 'account');
 
 /// 加载来源。
 enum _LoadSource { library, folder }
@@ -697,7 +708,42 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
           child: Scaffold(
           backgroundColor: c.page,
           appBar: DraggableAppBar(
-            title: const Text('皮肤编辑 · 换色'),
+            title: Row(
+              children: [
+                TextButton.icon(
+                  key: const Key('skin_edit_back_library'),
+                  onPressed: () => Navigator.of(context).maybePop(),
+                  icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                  label: const Text('返回皮肤库'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: c.text2,
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    textStyle: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  '角色与皮肤',
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    '从皮肤库或文件夹载入 PNG，选择图层后替换颜色。',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: c.muted),
+                  ),
+                ),
+              ],
+            ),
             actions: [
               IconButton(
                 key: const Key('skin_edit_compare'),
@@ -738,26 +784,62 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
           body: LayoutBuilder(
             builder: (ctx, cons) {
               final isWide = cons.maxWidth >= 760;
-              return SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-                child: isWide
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Expanded(
-                              flex: 3, child: _buildCanvasColumn(c, cons)),
-                          const SizedBox(width: 16),
-                          Expanded(flex: 4, child: _buildTools(c)),
-                        ],
-                      )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          _buildCanvasColumn(c, cons),
-                          const SizedBox(height: 16),
-                          _buildTools(c),
-                        ],
-                      ),
+              return Column(
+                children: [
+                  _editorTabs(c),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+                      child: isWide
+                          ? Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                    flex: 5,
+                                    child: _buildCanvasColumn(c, cons)),
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  flex: 4,
+                                  child: Container(
+                                    padding: const EdgeInsets.all(16),
+                                    decoration: BoxDecoration(
+                                      color: c.card,
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: c.line2.withValues(alpha: 0.7),
+                                      ),
+                                      boxShadow: const [
+                                        BoxShadow(
+                                          color: Color(0x0F2B547D),
+                                          blurRadius: 18,
+                                          offset: Offset(0, 8),
+                                        ),
+                                      ],
+                                    ),
+                                    child: _buildTools(c),
+                                  ),
+                                ),
+                              ],
+                            )
+                          : Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _buildCanvasColumn(c, cons),
+                                const SizedBox(height: 16),
+                                Container(
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    color: c.card,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(color: c.line2),
+                                  ),
+                                  child: _buildTools(c),
+                                ),
+                              ],
+                            ),
+                    ),
+                  ),
+                ],
               );
             },
           ),
@@ -767,63 +849,187 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
     );
   }
 
+  Widget _editorTabs(McColors c) {
+    Widget tab(String label, bool active, {SkinEditResult? result}) => InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: result == null
+              ? null
+              : () => Navigator.of(context).pop(result),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 9),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color: active ? c.grass : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: active ? c.grassDeep : c.text2,
+              ),
+            ),
+          ),
+        );
+    return Container(
+      color: c.page,
+      padding: const EdgeInsets.symmetric(horizontal: 18),
+      child: Row(
+        children: [
+          tab('账户', false, result: kSkinEditNavAccount),
+          tab('皮肤库', false, result: kSkinEditNavLibrary),
+          tab('编辑外观', true),
+          tab('皮肤工坊', false, result: kSkinEditNavCraft),
+          const Spacer(),
+          if (_undo.isNotEmpty)
+            Text(
+              '草稿已自动保存',
+              style: TextStyle(fontSize: 11, color: c.muted),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCanvasColumn(McColors c, BoxConstraints cons) {
     final side = (cons.maxWidth >= 760
-            ? (cons.maxWidth * 0.42)
+            ? (cons.maxWidth * 0.36)
             : (cons.maxWidth - 32))
-        .clamp(180.0, 420.0);
+        .clamp(180.0, 380.0);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionLabel(c, Icons.layers, '编辑图层'),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(child: _layerChip(c, SkinEditLayer.skin)),
-            const SizedBox(width: 8),
-            Expanded(child: _layerChip(c, SkinEditLayer.cape)),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          _layer == SkinEditLayer.skin
-              ? '皮肤贴图 64×64，含内层本体与外层配件。'
-              : '披风贴图 64×32，编辑时会显示在下方预览的背面小人上。',
-          style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
-        ),
-        const SizedBox(height: 16),
-        _sectionLabel(c, Icons.colorize,
-            _showOriginal ? '画布 · 原图对比（只读）' : '画布 · 点一下取要改的颜色'),
-        const SizedBox(height: 10),
-        Center(child: _buildCanvas(c, side)),
-        if (_undo.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          SkinHistoryStrip(
-            snapshots: _historySnapshots,
-            onSelect: _restoreHistory,
-            bufferHeight: _layer.bufferRows,
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFF8FBFF), Color(0xFFEAF4FF), Color(0xFFD3E8FC)],
+            ),
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: Colors.white, width: 1.2),
           ),
-        ],
-        const SizedBox(height: 12),
-        OutlinedButton.icon(
-          key: const Key('skin_edit_to_manual'),
-          onPressed: _skinPixels == null || _busy ? null : _openManualPolish,
-          icon: const Icon(Icons.draw_outlined, size: 18),
-          label: const Text('去手绘微调（逐格画笔 / 选区）'),
-          style: OutlinedButton.styleFrom(
-              minimumSize: const Size(double.infinity, 40)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  const Text(
+                    '编辑预览',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1F3850),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      _showOriginal
+                          ? '原图对比（只读）'
+                          : '实时 3D · 外层与披风同步显示',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF6B859E),
+                      ),
+                    ),
+                  ),
+                  const Spacer(),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.8),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: const Text(
+                      '3D 可拖动旋转',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF2F5F96),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SkinEditPreview(
+                skinPng: _previewPng,
+                capePng: _capePreviewPng,
+                cacheKey: _previewKey,
+                slim: _model == SkinModel.slim,
+                name: _skinName.isEmpty ? '编辑中的皮肤' : _skinName,
+                figureHeight: 230,
+              ),
+            ],
+          ),
         ),
-        if (_layer == SkinEditLayer.skin) ...[
-          const SizedBox(height: 12),
-          _buildRegionJumper(c),
-        ],
-        const SizedBox(height: 20),
-        SkinEditPreview(
-          skinPng: _previewPng,
-          capePng: _capePreviewPng,
-          cacheKey: _previewKey,
-          slim: _model == SkinModel.slim,
-          name: _skinName.isEmpty ? '编辑中的皮肤' : _skinName,
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+          decoration: BoxDecoration(
+            color: c.card,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: c.line2.withValues(alpha: 0.7)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sectionLabel(c, Icons.layers, '编辑图层'),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(child: _layerChip(c, SkinEditLayer.skin)),
+                  const SizedBox(width: 8),
+                  Expanded(child: _layerChip(c, SkinEditLayer.cape)),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                _layer == SkinEditLayer.skin
+                    ? '皮肤贴图 64×64，含内层本体与外层配件。'
+                    : '披风贴图 64×32，编辑时会显示在下方预览的背面小人上。',
+                style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+              ),
+              const SizedBox(height: 14),
+              _sectionLabel(c, Icons.colorize,
+                  _showOriginal ? '画布 · 原图对比（只读）' : '画布 · 点一下取要改的颜色'),
+              const SizedBox(height: 10),
+              Center(child: _buildCanvas(c, side)),
+              if (_undo.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                SkinHistoryStrip(
+                  snapshots: _historySnapshots,
+                  onSelect: _restoreHistory,
+                  bufferHeight: _layer.bufferRows,
+                ),
+              ],
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                key: const Key('skin_edit_to_manual'),
+                onPressed: _skinPixels == null || _busy
+                    ? null
+                    : _openManualPolish,
+                icon: const Icon(Icons.draw_outlined, size: 18),
+                label: const Text('去手绘微调（逐格画笔 / 选区）'),
+                style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(double.infinity, 40)),
+              ),
+              if (_layer == SkinEditLayer.skin) ...[
+                const SizedBox(height: 12),
+                _buildRegionJumper(c),
+              ],
+            ],
+          ),
         ),
       ],
     );

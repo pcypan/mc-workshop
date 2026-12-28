@@ -88,28 +88,30 @@ void main() {
       // 每轮先卸载上一轮的树，避免相同结构下 Flutter 复用 State 导致
       // initState 不再执行（initialKind 是 initState 里应用的）。
       await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpWidget(MaterialApp(
-        key: ValueKey(kind.name),
-        theme: buildMcTheme(Brightness.light),
-        home: Scaffold(
-          body: Builder(
-            builder: (ctx) => SizedBox.expand(
-              child: DownloadCenterPanel(
-                c: McColors.of(ctx),
-                mcDir: '',
-                modsDir: '',
-                gameVersion: '',
-                loader: '',
-                onLog: (_) {},
-                onWarn: (_) {},
-                onInstalled: () {},
-                initialKind: kind,
-                browseOnStart: false, // 只校验初始分类，不发网络请求
+      await tester.pumpWidget(
+        MaterialApp(
+          key: ValueKey(kind.name),
+          theme: buildMcTheme(Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => SizedBox.expand(
+                child: DownloadCenterPanel(
+                  c: McColors.of(ctx),
+                  mcDir: '',
+                  modsDir: '',
+                  gameVersion: '',
+                  loader: '',
+                  onLog: (_) {},
+                  onWarn: (_) {},
+                  onInstalled: () {},
+                  initialKind: kind,
+                  browseOnStart: false, // 只校验初始分类，不发网络请求
+                ),
               ),
             ),
           ),
         ),
-      ));
+      );
       await tester.pumpAndSettle();
       expect(find.text(hint), findsOneWidget, reason: '${kind.name} 初始分类未生效');
       // 数据包类别表存在且与 kind 匹配
@@ -117,7 +119,7 @@ void main() {
     }
   });
 
-  testWidgets('原版游戏页 → 版本列表 → 加载器页（PCL 两段式）', (tester) async {
+  testWidgets('原版游戏页：四组版本卡 + 右侧安装卡（效果图 16）', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('vanilla_pcl_flow');
     addTearDown(() {
       try {
@@ -147,39 +149,35 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 阶段一：最新版本卡 + 四个分组卡
-    expect(find.text('最新版本'), findsOneWidget);
-    expect(find.textContaining('最新正式版，发布于'), findsOneWidget);
-    for (final label in ['正式版', '预览版', '远古版', '愚人节版']) {
+    // 四组版本卡 + 右侧安装卡同屏展示
+    expect(find.text('安装新游戏'), findsOneWidget);
+    for (final label in ['最新正式版', '预览与快照', '经典版本', '历史与愚人节']) {
       expect(find.text(label), findsOneWidget, reason: '缺分组卡 $label');
     }
-
-    // 点最新正式版那一行 → 阶段二
-    await tester.tap(find.text('1.21.1').first);
-    await tester.pumpAndSettle();
-
-    expect(find.text('Forge'), findsOneWidget);
-    expect(find.text('NeoForge'), findsOneWidget);
-    expect(find.text('Fabric'), findsOneWidget);
-    expect(find.text('OptiFine'), findsOneWidget);
-    expect(find.text('开始下载'), findsOneWidget);
-    expect(find.text('可以添加'), findsWidgets);
+    expect(find.text('Minecraft 1.21.1 · 最新正式版'), findsOneWidget);
+    for (final label in ['Fabric', 'Forge', 'NeoForge', 'OptiFine', '纯原版']) {
+      expect(find.text(label), findsOneWidget, reason: '缺加载器 $label');
+    }
+    expect(find.text('下载并安装 1.21.1'), findsOneWidget);
+    expect(find.text('已选择（自动最新）'), findsNothing);
 
     // 选中 Fabric 后再点一次取消
     await tester.tap(find.text('Fabric'));
     await tester.pumpAndSettle();
     expect(find.text('已选择（自动最新）'), findsOneWidget);
+    expect(find.text('下载并安装 1.21.1 · Fabric'), findsOneWidget);
     await tester.tap(find.text('Fabric'));
     await tester.pumpAndSettle();
     expect(find.text('已选择（自动最新）'), findsNothing);
+    expect(find.text('下载并安装 1.21.1'), findsOneWidget);
 
-    // 返回版本列表
-    await tester.tap(find.byTooltip('返回版本列表'));
+    // 点左侧其它版本，右侧选中版本同步更新
+    await tester.tap(find.text('1.20.6'));
     await tester.pumpAndSettle();
-    expect(find.text('最新版本'), findsOneWidget);
+    expect(find.text('Minecraft 1.20.6 · 正式版'), findsOneWidget);
+    expect(find.text('下载并安装 1.20.6'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-
 
   testWidgets('无缓存时先铺固定骨架（最新版本 + 四个分组卡）', (tester) async {
     final tmp = Directory.systemTemp.createTempSync('vanilla_skeleton');
@@ -206,9 +204,9 @@ void main() {
     );
     await tester.pump();
 
-    // 页面结构固定：最新版本卡与四张分组卡立刻在，不出现整屏转圈。
-    expect(find.text('最新版本'), findsOneWidget);
-    for (final label in ['正式版', '预览版', '远古版', '愚人节版']) {
+    // 页面结构固定：四张分组卡和右侧安装卡立刻在，不出现整屏转圈。
+    expect(find.text('安装新游戏'), findsOneWidget);
+    for (final label in ['最新正式版', '预览与快照', '经典版本', '历史与愚人节']) {
       expect(find.text(label), findsOneWidget, reason: '缺分组卡 $label');
     }
     expect(find.textContaining('正在获取最新正式版'), findsOneWidget);
@@ -265,6 +263,67 @@ void main() {
     expect(find.text('1.20.6'), findsWidgets);
     expect(find.textContaining('本地缓存'), findsOneWidget);
     expect(find.text('获取中…'), findsNothing);
+  });
+
+  testWidgets('分组卡可打开完整版本清单，支持搜索和选择旧版本', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('vanilla_all_list');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.binding.setSurfaceSize(const Size(1400, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VanillaDownloadTab(
+            cfg: AppConfig(dataDir: tmp.path),
+            onLog: (_) {},
+            onWarn: (_) {},
+            onInstalled: () {},
+            versionFetcher: (source) async => [
+              v('1.21.1', 'release'),
+              v('1.20.6', 'release'),
+              v('1.20.4', 'release'),
+              v('1.20.1', 'release'),
+              v('1.19.4', 'release'),
+              v('1.19.2', 'release'),
+            ],
+            probeLoaders: false,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 分组卡预览保持精简，但标明总数并提供“查看全部”。
+    expect(find.text('6 个'), findsOneWidget);
+    expect(find.byKey(const Key('vanilla_group_all_最新正式版')), findsOneWidget);
+    expect(find.text('1.20.1'), findsNothing);
+
+    await tester.tap(find.byKey(const Key('vanilla_group_all_最新正式版')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('vanilla_all_versions_dialog')), findsOneWidget);
+    expect(find.text('最新正式版 · 共 6 个'), findsOneWidget);
+    expect(find.text('1.20.1'), findsOneWidget);
+    expect(find.text('1.19.2'), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('vanilla_all_versions_search')),
+      '1.19.2',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1.20.1'), findsNothing);
+    expect(find.text('1.19.2'), findsWidgets);
+
+    await tester.tap(find.byKey(const Key('vanilla_dialog_version_row_1.19.2')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('vanilla_all_versions_dialog')), findsNothing);
+    expect(find.text('Minecraft 1.19.2 · 正式版'), findsOneWidget);
+    expect(find.text('下载并安装 1.19.2'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   test('数据包两平台映射：MR datapack / CF 6945', () {

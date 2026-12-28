@@ -110,6 +110,8 @@ void main() {
       );
       expect(cmd, contains('Start-Process'));
       expect(cmd, contains('-Verb RunAs'));
+      // 提权 core 是控制台程序；必须显式隐藏，否则会弹出独立黑框。
+      expect(cmd, contains('-WindowStyle Hidden'));
       expect(cmd, contains('easytier-core.exe'));
       expect(cmd, contains(room.networkName));
       expect(cmd, contains(room.networkSecret));
@@ -121,6 +123,20 @@ void main() {
       // 空格分隔的多个引号串会被当成 Start-Process 的额外位置参数而启动失败。
       expect(cmd, contains('-ArgumentList @('));
       expect(cmd, contains("'-d', '--network-name'"));
+    });
+
+    test('组件日志写入软件可读文件并使用 info 级滚动日志', () {
+      final cmd = EasyTierController.buildEasyTierLaunchCommand(
+        corePath: r'C:\et\easytier-core.exe',
+        room: RoomCode.create(gamePort: 25565),
+        rpcPortal: '127.0.0.1:15888',
+        logDir: r'C:\et\logs',
+      );
+      expect(cmd, contains("'--file-log-dir', 'C:\\et\\logs'"));
+      expect(cmd, contains("'--file-log-level', 'info'"));
+      expect(cmd, contains("'--file-log-size', '5'"));
+      expect(cmd, contains("'--file-log-count', '1'"));
+      expect(cmd, contains('-WindowStyle Hidden'));
     });
 
     test('默认 hostname 为 mc-workshop，通用房可传联机中心 hostname', () {
@@ -399,6 +415,22 @@ void main() {
         )),
       );
       expect(File(repo.corePath).existsSync(), isFalse);
+    });
+  });
+
+  group('软件内组件日志', () {
+    test('滚动日志按时间正序返回，logTail 保持倒序错误摘要', () {
+      final tmp = Directory.systemTemp.createTempSync('et_embedded_log');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final logDir = Directory(
+        '${tmp.path}${Platform.pathSeparator}easytier'
+        '${Platform.pathSeparator}logs',
+      )..createSync(recursive: true);
+      File('${logDir.path}${Platform.pathSeparator}easytier.log')
+          .writeAsStringSync('one\ntwo\nthree\nfour\n');
+      final controller = EasyTierController(EasyTierBinaryRepo(tmp.path));
+      expect(controller.recentLogLines(maxLines: 3), ['two', 'three', 'four']);
+      expect(controller.logTail(maxLines: 2), 'four | three');
     });
   });
 }

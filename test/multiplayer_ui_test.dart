@@ -50,10 +50,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('服务器列表'), findsOneWidget);
-    expect(find.text('局域网联机助手'), findsOneWidget);
-    expect(find.text('内网穿透工具'), findsOneWidget);
     // 顶部离线账号限制提示
     expect(find.textContaining('只能加入'), findsOneWidget);
+    expect(find.text('局域网联机助手'), findsNothing);
+    await tester.tap(find.text('同一局域网'));
+    await tester.pumpAndSettle();
+    expect(find.text('局域网联机助手'), findsOneWidget);
+    expect(find.text('内网穿透工具'), findsOneWidget);
+    expect(find.text('服务器列表'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

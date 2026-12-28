@@ -15,9 +15,20 @@ const double _kPopupHeight = 460;
 
 /// 任务中心按钮：显示活跃任务数徽标，点击弹出面板。
 class TaskCenterButton extends StatefulWidget {
-  const TaskCenterButton({super.key, required this.registry});
+  const TaskCenterButton({
+    super.key,
+    required this.registry,
+    this.foregroundColor,
+    this.badgeBackgroundColor,
+    this.badgeForegroundColor,
+    this.compact = false,
+  });
 
   final TaskRegistry registry;
+  final Color? foregroundColor;
+  final Color? badgeBackgroundColor;
+  final Color? badgeForegroundColor;
+  final bool compact;
 
   @override
   State<TaskCenterButton> createState() => _TaskCenterButtonState();
@@ -87,6 +98,9 @@ class _TaskCenterButtonState extends State<TaskCenterButton> {
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     final count = widget.registry.activeCount;
+    final foreground = widget.foregroundColor ?? c.text2;
+    final badgeBackground = widget.badgeBackgroundColor ?? c.diamond;
+    final badgeForeground = widget.badgeForegroundColor ?? c.page;
     return InkWell(
       key: _overlayKey,
       borderRadius: BorderRadius.circular(6),
@@ -102,7 +116,7 @@ class _TaskCenterButtonState extends State<TaskCenterButton> {
                 Icon(
                   Icons.task_alt_outlined,
                   size: 15,
-                  color: count > 0 ? c.diamond : c.text2,
+                  color: widget.foregroundColor ?? (count > 0 ? c.diamond : c.text2),
                 ),
                 if (count > 0)
                   Positioned(
@@ -113,7 +127,7 @@ class _TaskCenterButtonState extends State<TaskCenterButton> {
                       height: 14,
                       padding: const EdgeInsets.symmetric(horizontal: 3),
                       decoration: BoxDecoration(
-                        color: c.diamond,
+                        color: badgeBackground,
                         borderRadius: BorderRadius.circular(7),
                       ),
                       child: Center(
@@ -122,7 +136,7 @@ class _TaskCenterButtonState extends State<TaskCenterButton> {
                           style: TextStyle(
                             fontSize: 9,
                             fontWeight: FontWeight.bold,
-                            color: c.page,
+                            color: badgeForeground,
                           ),
                         ),
                       ),
@@ -130,8 +144,10 @@ class _TaskCenterButtonState extends State<TaskCenterButton> {
                   ),
               ],
             ),
-            const SizedBox(width: 6),
-            Text('任务', style: TextStyle(fontSize: 12, color: c.text2)),
+            if (!widget.compact) ...[
+              const SizedBox(width: 6),
+              Text('任务', style: TextStyle(fontSize: 12, color: foreground)),
+            ],
           ],
         ),
       ),

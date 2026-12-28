@@ -276,10 +276,13 @@ void main() {
     }
 
     Future<void> openLayers(WidgetTester tester) async {
+      // 宽屏（≥1150）布局图层面板常驻；窄屏用工具栏 chip 展开。两种都兼容。
       final t = find.byKey(const Key('manual_layers_toggle'));
-      await tester.ensureVisible(t);
-      await tester.tap(t);
-      await tester.pumpAndSettle();
+      if (t.evaluate().isNotEmpty) {
+        await tester.ensureVisible(t);
+        await tester.tap(t);
+        await tester.pumpAndSettle();
+      }
     }
 
     Future<void> enable3dPaint(WidgetTester tester) async {

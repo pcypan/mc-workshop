@@ -55,13 +55,13 @@ void main() {
       final hasLaunchText = find.textContaining('启动').evaluate().isNotEmpty ||
           find.textContaining('游戏').evaluate().isNotEmpty;
       expect(hasLaunchText, isTrue);
-      // 三张指标卡 + 下划线页签（设置/模组/日志/崩溃/联机）；
-      // 「安装」「下载中心」已下放到原版游戏页与资源下载页。
+      // 三张指标卡 + 下划线页签（设置/模组/日志/崩溃）；
+      // 联机已提升为顶栏独立入口，不再在游戏中心重复占页签。
       expect(find.text('已装模组'), findsOneWidget);
       expect(find.text('内存分配'), findsOneWidget);
       expect(find.text('Java 版本'), findsOneWidget);
       expect(find.text('崩溃'), findsOneWidget);
-      expect(find.text('联机'), findsOneWidget);
+      expect(find.text('联机'), findsNothing);
       expect(find.text('下载中心'), findsNothing);
       // 速赢项 1：PCL2 一键迁移入口
       expect(find.text('导入 PCL'), findsOneWidget);
@@ -99,17 +99,24 @@ void main() {
       )));
       await tester.pumpAndSettle();
 
-      // 设置页包含「检查更新」区块（本轮前新增）
-      expect(
-        find.textContaining('检查更新').evaluate().isNotEmpty,
-        isTrue,
-      );
-      // 速赢项 2/3：关于区块（品牌 + 一站式 + 持续维护信号 + 更新日志）
+      // 新设置导航按分组懒渲染：先点左侧「关于与更新」分组，再断言关于区块。
+      await tester.tap(find.byKey(const Key('settings_nav_about')));
+      await tester.pumpAndSettle();
       expect(find.text('MC 汉化启动器'), findsWidgets);
       expect(find.textContaining('一站式').evaluate().isNotEmpty, isTrue);
       expect(find.textContaining('最后更新').evaluate().isNotEmpty, isTrue);
       expect(find.text('更新日志'), findsOneWidget);
-      // 便携版下载入口在更新区块，需滚动到可见后再断言。
+      // 设置页包含「检查更新」区块（位于关于与引导下方，窄屏需滚动到可见）。
+      for (var i = 0; i < 20; i++) {
+        if (find.textContaining('检查更新').evaluate().isNotEmpty) break;
+        await tester.drag(find.byType(ListView).first, const Offset(0, -220));
+        await tester.pumpAndSettle();
+      }
+      expect(
+        find.textContaining('检查更新').evaluate().isNotEmpty,
+        isTrue,
+      );
+      // 便携版下载入口在更新区块，需继续滚动到可见后再断言。
       for (var i = 0; i < 20; i++) {
         if (find.byKey(const Key('settings_download_portable')).evaluate().isNotEmpty) {
           break;

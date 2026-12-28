@@ -24,7 +24,11 @@ void main() {
     theme: ThemeData(brightness: Brightness.dark),
     home: Scaffold(
       body: SizedBox.expand(
-        child: SettingsTab(cfg: c, onLog: (_) {}),
+        child: SettingsTab(
+          cfg: c,
+          onLog: (_) {},
+          initialSection: SettingsSection.translation,
+        ),
       ),
     ),
   );
@@ -125,7 +129,14 @@ void main() {
     await untilVisible(keyField);
     expect(keyField, findsOneWidget);
 
-    final dropdown = find.byType(DropdownButtonFormField<BackendKind>).first;
+    final dropdown = find.byKey(const Key('settings_backend'));
+    // 分类页只保留当前分类，但单分类仍可滚动；API Key 在下方，回到上方的
+    // 后端下拉需要反向滚动。
+    for (var i = 0; i < 12 && dropdown.evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, 220));
+      await tester.pumpAndSettle();
+    }
+    expect(dropdown, findsOneWidget);
     // CF Key 区块插在下拉框之后，列表更高；widget 可能已挂载但中心在视口外，
     // untilVisible 只看挂载状态会误判，这里用 ensureVisible 真正滚进视口。
     await tester.ensureVisible(dropdown);
