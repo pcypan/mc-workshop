@@ -1,7 +1,7 @@
 {
   "version": "1.10.35",
-  "url": "https://pan.quark.cn/s/4fd6c99d415d",
-  "portableUrl": "https://pan.quark.cn/s/4fd6c99d415d",
+  "url": "https://pan.quark.cn/s/b44f0d61fbd6",
+  "portableUrl": "https://pan.quark.cn/s/b44f0d61fbd6",
   "notes": "v1.10.35：界面全量重构——各页签视觉统一翻新（设置、下载中心、皮肤库、批量、存档、整合包等），顶栏按功能重新分组；皮肤库预览升级为 WebView2 实时 3D 舞台，可旋转缩放、支持披风与动画；顶栏配色改为跟随主题强调色；启动页「更换皮肤/编辑外观」按钮直达对应页；任务中心按钮徽标配色适配；移除实例翻译子页。",
   "sha256": "678f624b2edfd0bba9151df8f95b8379adf1fa9313f0f8e80e92e3b490955d02",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.35/MCWorkshop_Setup_v1.10.35.exe",
