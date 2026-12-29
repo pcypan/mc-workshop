@@ -1,9 +1,9 @@
 {
-  "version": "1.10.35",
+  "version": "1.10.36",
   "url": "https://pan.quark.cn/s/b44f0d61fbd6",
   "portableUrl": "https://pan.quark.cn/s/b44f0d61fbd6",
-  "notes": "v1.10.35：界面全量重构——各页签视觉统一翻新（设置、下载中心、皮肤库、批量、存档、整合包等），顶栏按功能重新分组；皮肤库预览升级为 WebView2 实时 3D 舞台，可旋转缩放、支持披风与动画；顶栏配色改为跟随主题强调色；启动页「更换皮肤/编辑外观」按钮直达对应页；任务中心按钮徽标配色适配；移除实例翻译子页。",
-  "sha256": "678f624b2edfd0bba9151df8f95b8379adf1fa9313f0f8e80e92e3b490955d02",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.35/MCWorkshop_Setup_v1.10.35.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.35/MCWorkshop_Setup_v1.10.35.exe"
+  "notes": "v1.10.36：新增「实例汉化」页签——直接从启动器实例列表选择游戏实例，勾选 Mod、任务书、手册等内容一键汉化，资源包装入实例、不改原文件。首页 3D 皮肤舞台在窗口最小化或游戏运行时自动暂停释放资源；支持自定义强调色；修复窗口最大化后点「向下还原」没反应的问题；Mod 列表显示 Mod 自带图标；皮肤工坊「返回皮肤库」直达目标页。",
+  "sha256": "31de64efc8085759a827694c9014432392b3d5d249168242883dce6ab5914ef2",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.36/MCWorkshop_Setup_v1.10.36.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.36/MCWorkshop_Setup_v1.10.36.exe"
 }
