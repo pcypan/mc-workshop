@@ -1,7 +1,7 @@
 {
   "version": "1.10.37",
-  "url": "https://pan.quark.cn/s/d2506abb7018",
-  "portableUrl": "https://pan.quark.cn/s/d2506abb7018",
+  "url": "https://pan.quark.cn/s/4b79f785424f",
+  "portableUrl": "https://pan.quark.cn/s/4b79f785424f",
   "notes": "v1.10.37：代码结构优化——将启动器、设置、皮肤、下载等大型页面文件按职责拆分为独立模块，无功能变化。启动首页配色完全跟随主题设置（3D 舞台背景实时同步）；修复启动动画首帧短暂回退旧版绿色的问题；官网全新改版。",
   "sha256": "33e84e7671e108c5e0f811f5844901efd0578d21c77e68462cb07e5a3ca0b45b",
   "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.37/MCWorkshop_Setup_v1.10.37.exe",
