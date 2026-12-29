@@ -202,22 +202,30 @@ class SecureApiKeyStore implements ApiKeyStore {
   /// 用内存态即可——迁移只发生一次，config.json 清空后自然不再触发。
   @override
   Future<void> load(AppConfig cfg) async {
-    try {
-      final p = await _storage.read(key: kPrefPrimary);
-      if (p != null && p.isNotEmpty) cfg.engine.apiKey = p;
-    } catch (_) {}
-    try {
-      final e = await _storage.read(key: kPrefExtra);
-      if (e != null && e.isNotEmpty) cfg.extraApiKeys = e;
-    } catch (_) {}
-    try {
-      final v = await _storage.read(key: kPrefVerify);
-      if (v != null && v.isNotEmpty) cfg.verifyApiKey = v;
-    } catch (_) {}
-    try {
-      final i = await _storage.read(key: kPrefImageApi);
-      if (i != null && i.isNotEmpty) cfg.imageApiKey = i;
-    } catch (_) {}
+    // 四个槽位并行读取：凭据管理器单次读取有几十毫秒开销，串行 await 会
+    // 把启动加载页拖长数倍；彼此独立，合并成一次 Future.wait。
+    Future<String?> read(String key) async {
+      try {
+        return await _storage.read(key: key);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    final values = await Future.wait<String?>([
+      read(kPrefPrimary),
+      read(kPrefExtra),
+      read(kPrefVerify),
+      read(kPrefImageApi),
+    ]);
+    final p = values[0];
+    if (p != null && p.isNotEmpty) cfg.engine.apiKey = p;
+    final e = values[1];
+    if (e != null && e.isNotEmpty) cfg.extraApiKeys = e;
+    final v = values[2];
+    if (v != null && v.isNotEmpty) cfg.verifyApiKey = v;
+    final i = values[3];
+    if (i != null && i.isNotEmpty) cfg.imageApiKey = i;
   }
 
   @override

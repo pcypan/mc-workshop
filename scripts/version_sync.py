@@ -56,14 +56,24 @@ def _force_utf8_stdout() -> None:
 _force_utf8_stdout()
 
 PUBSPEC = ROOT / "pubspec.yaml"
-APP_CONFIG = ROOT / "lib" / "core" / "app_config.dart"
 INSTALLER = ROOT / "build_installer.iss"
 VERSION_TEMPLATE = ROOT / "docs" / "version.template.json"
-ABOUT_INFO = ROOT / "lib" / "core" / "about_info.dart"
 
+# kAppVersionShort 定义文件候选：主文件（旧）或 app_config_* part 文件
+# （文件拆分重构后移入 app_config_models.dart）。按顺序取第一个命中的。
+_APP_CONFIG_FILES = [
+    ROOT / "lib" / "core" / "app_config_models.dart",
+    ROOT / "lib" / "core" / "app_config.dart",
+]
 # kChangelog 首条的 `version:` 行（4 空格缩进）。只匹配首条，后面条目不碰。
+# 兼容两种结构：kChangelog 首条内联在 about_info.dart（旧），或拆到
+# about_changelog_1.dart 的 _kChangelog1 part 文件（文件拆分重构后）。
+_CHANGELOG_FILES = [
+    ROOT / "lib" / "core" / "about_changelog_1.dart",
+    ROOT / "lib" / "core" / "about_info.dart",
+]
 _CHANGELOG_FIRST_VERSION_RE = re.compile(
-    r"(const\s+List<ChangeEntry>\s+kChangelog\s*=\s*\[\s*"
+    r"(const\s+List<ChangeEntry>\s+_?kChangelog\d*\s*=\s*\[\s*"
     r"ChangeEntry\(\s*version:\s*')([^']+)(')",
     re.S,
 )
@@ -82,11 +92,16 @@ def read_pubspec_version() -> str:
 
 
 def read_app_config_version() -> str | None:
-    text = APP_CONFIG.read_text(encoding="utf-8")
-    m = re.search(
-        r"const\s+String\s+kAppVersionShort\s*=\s*['\"]([^'\"]+)['\"]", text
-    )
-    return m.group(1) if m else None
+    for path in _APP_CONFIG_FILES:
+        if not path.is_file():
+            continue
+        m = re.search(
+            r"const\s+String\s+kAppVersionShort\s*=\s*['\"]([^'\"]+)['\"]",
+            path.read_text(encoding="utf-8"),
+        )
+        if m:
+            return m.group(1)
+    return None
 
 
 def read_installer_version() -> str | None:
@@ -107,23 +122,42 @@ def read_template_version() -> str | None:
     return v if isinstance(v, str) else None
 
 
+def find_changelog_first() -> tuple["Path", re.Match] | None:
+    """在候选文件里找 kChangelog 首条的 version，返回 (文件, 匹配)。
+
+    按 _CHANGELOG_FILES 顺序查找：拆分后首条在 about_changelog_1.dart 的
+    `_kChangelog1`，旧结构直接在 about_info.dart 的 `kChangelog`。
+    """
+    for path in _CHANGELOG_FILES:
+        if not path.is_file():
+            continue
+        m = _CHANGELOG_FIRST_VERSION_RE.search(path.read_text(encoding="utf-8"))
+        if m:
+            return path, m
+    return None
+
+
 def read_changelog_first_version() -> str | None:
     """kChangelog 首条的 version（`app_version_consistency_test` 要求它 ==
     kAppVersionShort）。找不到返回 None。"""
-    if not ABOUT_INFO.is_file():
-        return None
-    text = ABOUT_INFO.read_text(encoding="utf-8")
-    m = _CHANGELOG_FIRST_VERSION_RE.search(text)
-    return m.group(2) if m else None
+    found = find_changelog_first()
+    return found[1].group(2) if found else None
 
 
 def collect() -> dict[str, str | None]:
+    cfg_src = next(
+        (p for p in _APP_CONFIG_FILES if p.is_file() and re.search(
+            r"const\s+String\s+kAppVersionShort\s*=", p.read_text(encoding="utf-8")
+        )),
+        None,
+    )
     return {
         "pubspec.yaml (源头)": read_pubspec_version(),
-        "lib/core/app_config.dart": read_app_config_version(),
+        f"lib/core/{cfg_src.name}" if cfg_src else "lib/core/app_config.dart":
+            read_app_config_version(),
         "build_installer.iss": read_installer_version(),
         "docs/version.template.json": read_template_version(),
-        "lib/core/about_info.dart (kChangelog 首条)": read_changelog_first_version(),
+        "kChangelog 首条": read_changelog_first_version(),
     }
 
 
@@ -158,21 +192,30 @@ def do_apply() -> int:
     print(f"以 pubspec.yaml 为准同步到：{source}\n")
     changed = 0
 
-    # app_config.dart
-    text = APP_CONFIG.read_text(encoding="utf-8")
-    new_text, n = re.subn(
-        r"(const\s+String\s+kAppVersionShort\s*=\s*['\"])[^'\"]+(['\"])",
-        lambda m: m.group(1) + source + m.group(2),
-        text,
+    # kAppVersionShort（候选文件同读取侧）
+    cfg_target = next(
+        (p for p in _APP_CONFIG_FILES if p.is_file() and re.search(
+            r"const\s+String\s+kAppVersionShort\s*=", p.read_text(encoding="utf-8")
+        )),
+        None,
     )
-    if n == 0:
-        print("  × lib/core/app_config.dart: 找不到 kAppVersionShort 定义")
-    elif new_text != text:
-        APP_CONFIG.write_text(new_text, encoding="utf-8")
-        print(f"  ✓ lib/core/app_config.dart → {source}")
-        changed += 1
+    if cfg_target is None:
+        print("  × kAppVersionShort: 找不到定义（app_config_models.dart / app_config.dart）")
     else:
-        print("  = lib/core/app_config.dart 已是目标版本")
+        text = cfg_target.read_text(encoding="utf-8")
+        new_text, n = re.subn(
+            r"(const\s+String\s+kAppVersionShort\s*=\s*['\"])[^'\"]+(['\"])",
+            lambda m: m.group(1) + source + m.group(2),
+            text,
+        )
+        if n == 0:
+            print(f"  × {cfg_target.name}: 找不到 kAppVersionShort 定义")
+        elif new_text != text:
+            cfg_target.write_text(new_text, encoding="utf-8")
+            print(f"  ✓ {cfg_target.name} kAppVersionShort → {source}")
+            changed += 1
+        else:
+            print(f"  = {cfg_target.name} 已是目标版本")
 
     # build_installer.iss
     text = INSTALLER.read_text(encoding="utf-8")
@@ -212,32 +255,28 @@ def do_apply() -> int:
     else:
         print("  ？ docs/version.template.json 不存在，跳过")
 
-    # lib/core/about_info.dart —— kChangelog 首条的 version 必须等于
-    # kAppVersionShort（app_version_consistency_test 会断言）；只改版本号，
-    # notes/date 仍由人写。首条还是旧版时只改版本不补说明会变成「新版本号 +
-    # 旧说明」，所以这里在改动后明确提醒去补一条。
-    if ABOUT_INFO.is_file():
-        text = ABOUT_INFO.read_text(encoding="utf-8")
-        m = _CHANGELOG_FIRST_VERSION_RE.search(text)
-        if not m:
-            print("  × lib/core/about_info.dart: 找不到 kChangelog 首条 version")
-        elif m.group(2) == source:
-            print("  = lib/core/about_info.dart 已是目标版本")
+    # kChangelog 首条的 version 必须等于 kAppVersionShort
+    # （app_version_consistency_test 会断言）；只改版本号，notes/date 仍由
+    # 人写。首条还是旧版时只改版本不补说明会变成「新版本号 + 旧说明」，
+    # 所以这里在改动后明确提醒去补一条本版本的更新日志。
+    found = find_changelog_first()
+    if found is None:
+        print("  × kChangelog 首条: 找不到 version 字段（about_changelog_1.dart / about_info.dart）")
+    else:
+        path, m = found
+        if m.group(2) == source:
+            print(f"  = {path.name} kChangelog 首条已是目标版本")
         else:
-            new_text = (
-                text[: m.start(2)] + source + text[m.end(2) :]
-            )
-            ABOUT_INFO.write_text(new_text, encoding="utf-8")
+            text = path.read_text(encoding="utf-8")
+            new_text = text[: m.start(2)] + source + text[m.end(2) :]
+            path.write_text(new_text, encoding="utf-8")
             print(
-                f"  ✓ lib/core/about_info.dart kChangelog 首条 version"
-                f" {m.group(2)} → {source}"
+                f"  ✓ {path.name} kChangelog 首条 version {m.group(2)} → {source}"
             )
             print(
                 f"    ！首条的 notes/date 仍是旧版本说明，记得手补一条 v{source} 的更新日志"
             )
             changed += 1
-    else:
-        print("  ？ lib/core/about_info.dart 不存在，跳过")
 
     print(f"\n共修改 {changed} 处。")
     return 0

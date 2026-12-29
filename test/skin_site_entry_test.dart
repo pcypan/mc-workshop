@@ -11,8 +11,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/launcher/player_skin_lookup.dart';
 
 void main() {
-  // 源码相对 test/ 的上一级。
-  final src = File('lib/skin_tab.dart').readAsStringSync();
+  // 源码相对 test/ 的上一级；皮肤页已拆成 library + 同前缀 part，全部拼起来做接线断言。
+  final src = Directory('lib')
+      .listSync()
+      .whereType<File>()
+      .where((f) {
+        final name = f.uri.pathSegments.last;
+        return name.startsWith('skin_tab') && name.endsWith('.dart');
+      })
+      .map((f) => f.readAsStringSync())
+      .join('\n');
 
   test('皮肤站常驻栏存在且带独立 Key', () {
     expect(

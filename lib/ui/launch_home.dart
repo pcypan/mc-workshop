@@ -22,13 +22,7 @@ import '../launcher/skin_preview_page.dart';
 import '../launcher/skin_service.dart';
 import '../launcher/skin_view_assets.dart';
 import 'skin_preview.dart' show SkinPreviewImages;
-
-const Color _kBlue = Color(0xFF2F7DD1);
-const Color _kBlueDeep = Color(0xFF2269B8);
-const Color _kInk = Color(0xFF1C2733);
-const Color _kMuted = Color(0xFF768594);
-const Color _kLine = Color(0xFFDCE6EF);
-const Color _kStage = Color(0xFFEAF4FF);
+import 'theme.dart' show McColors;
 
 /// 首页 3D 舞台只在窗口可用且游戏未启动/运行时持有 WebView2。
 ///
@@ -122,6 +116,7 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
   bool _spin = false;
   bool _slim = false;
   String _animation = 'none';
+  Color? _stageBg;
 
   bool get _gameActive => _snapshot.running || _snapshot.preparing;
 
@@ -144,6 +139,20 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
       }
     });
     unawaited(_initialize());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bg = McColors.of(context).grassSoft;
+    if (_stageBg != bg) {
+      final changed = _stageBg != null;
+      _stageBg = bg;
+      final viewer = _viewer;
+      if (changed && viewer != null) {
+        unawaited(viewer.setBackgroundColor(bg));
+      }
+    }
   }
 
   bool _snapshotDiffers(LaunchHomeSnapshot a, LaunchHomeSnapshot b) =>
@@ -235,11 +244,12 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
     try {
       if (_skin == null) await _loadCurrentSkin();
       if (!mounted || epoch != _viewerEpoch || !_viewerShouldRun) return;
+      final stageBg = _stageBg ?? McColors.of(context).grassSoft;
       final pageUri = await materializeSkinViewPage();
       final controller = WebviewController();
       pending = controller;
       await controller.initialize();
-      await controller.setBackgroundColor(_kStage);
+      await controller.setBackgroundColor(stageBg);
       await controller.setZoomFactor(1.0);
       if (!mounted || epoch != _viewerEpoch || !_viewerShouldRun) {
         await _disposeViewer(controller);
@@ -471,17 +481,18 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
+    final c = McColors.of(context);
     return ColoredBox(
-      color: const Color(0xFFF3F7FB),
+      color: c.shell,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final leftWidth = constraints.maxWidth < 1120 ? 318.0 : 372.0;
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SizedBox(width: leftWidth, child: _buildLaunchPanel()),
-              const VerticalDivider(width: 1, thickness: 1, color: _kLine),
-              Expanded(child: _buildSkinStage()),
+              SizedBox(width: leftWidth, child: _buildLaunchPanel(c)),
+              VerticalDivider(width: 1, thickness: 1, color: c.line2),
+              Expanded(child: _buildSkinStage(c)),
             ],
           );
         },
@@ -489,7 +500,7 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
     );
   }
 
-  Widget _buildLaunchPanel() {
+  Widget _buildLaunchPanel(McColors c) {
     final username = _snapshot.username.trim().isEmpty
         ? '本地玩家'
         : _snapshot.username.trim();
@@ -504,8 +515,8 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
         ? '实例需要补全或调整设置'
         : '请选择一个游戏实例';
     final statusColor = _snapshot.running || (_snapshot.ready && hasInstance)
-        ? const Color(0xFF43AD75)
-        : const Color(0xFFE39A3F);
+        ? c.diamond
+        : c.gold;
     final buttonTitle = _snapshot.running
         ? '结束游戏'
         : _snapshot.preparing
@@ -514,7 +525,7 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
         ? '启动游戏'
         : '选择实例';
     return Container(
-      color: Colors.white,
+      color: c.card,
       padding: const EdgeInsets.fromLTRB(24, 21, 24, 23),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -527,7 +538,7 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
               icon: const Icon(Icons.person_outline_rounded, size: 18),
               label: const Text('账户与角色'),
               style: TextButton.styleFrom(
-                foregroundColor: _kBlue,
+                foregroundColor: c.grass,
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
                 textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
               ),
@@ -546,16 +557,16 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
                       username,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: _kInk,
+                      style: TextStyle(
+                        color: c.text,
                         fontSize: 23,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
                     const SizedBox(height: 5),
-                    const Text(
+                    Text(
                       '本地角色 · 点击上方管理账户',
-                      style: TextStyle(fontSize: 12.5, color: _kMuted),
+                      style: TextStyle(fontSize: 12.5, color: c.muted),
                     ),
                     const SizedBox(height: 13),
                     Row(
@@ -576,7 +587,7 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
                             status,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11.5, color: _kMuted),
+                            style: TextStyle(fontSize: 11.5, color: c.muted),
                           ),
                         ),
                       ],
@@ -621,16 +632,18 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
     );
   }
 
-  Widget _buildSkinStage() {
+  Widget _buildSkinStage(McColors c) {
     final skin = _skin;
     final modelLabel = _slim ? '纤细模型' : '经典模型';
     final stageStateLabel = _viewerSuspended ? '3D 舞台已暂停' : '实时 3D';
+    final stageTop = Color.lerp(c.grassSoft, c.card, 0.55)!;
+    final stageEnd = Color.lerp(c.grassSoft, c.grass, 0.12)!;
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFFF8FBFF), _kStage, Color(0xFFD3E8FC)],
+          colors: [stageTop, c.grassSoft, stageEnd],
         ),
       ),
       child: Column(
@@ -644,10 +657,10 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
+                      Text(
                         '当前角色',
                         style: TextStyle(
-                          color: Color(0xFF6686A5),
+                          color: c.muted,
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 1.2,
@@ -658,8 +671,8 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
                         skin?.name ?? '正在读取当前皮肤…',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          color: Color(0xFF1F3850),
+                        style: TextStyle(
+                          color: c.text,
                           fontSize: 21,
                           fontWeight: FontWeight.w700,
                         ),
@@ -669,7 +682,7 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
                         skin == null
                             ? '离线皮肤与披风'
                             : '$modelLabel · ${skin.capePng == null ? '无披风' : '支持披风'} · $stageStateLabel',
-                        style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B859E)),
+                        style: TextStyle(fontSize: 11.5, color: c.text2),
                       ),
                     ],
                   ),
@@ -677,16 +690,16 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
                   decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.72),
+                    color: c.card.withValues(alpha: 0.72),
                     borderRadius: BorderRadius.circular(17),
-                    border: Border.all(color: Colors.white),
+                    border: Border.all(color: c.card),
                   ),
-                  child: const Row(
+                  child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text('3D', style: TextStyle(color: _kBlueDeep, fontSize: 11, fontWeight: FontWeight.w800)),
-                      SizedBox(width: 6),
-                      Text('可拖动旋转', style: TextStyle(color: Color(0xFF55738F), fontSize: 11)),
+                      Text('3D', style: TextStyle(color: c.grassDeep, fontSize: 11, fontWeight: FontWeight.w800)),
+                      const SizedBox(width: 6),
+                      Text('可拖动旋转', style: TextStyle(color: c.text2, fontSize: 11)),
                     ],
                   ),
                 ),
@@ -695,17 +708,17 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
           ),
           Expanded(
             child: ClipRect(
-              child: ColoredBox(color: _kStage, child: _buildViewer()),
+              child: ColoredBox(color: c.grassSoft, child: _buildViewer(c)),
             ),
           ),
-          _buildViewerTools(),
-          _buildProfileDock(),
+          _buildViewerTools(c),
+          _buildProfileDock(c),
         ],
       ),
     );
   }
 
-  Widget _buildViewer() {
+  Widget _buildViewer(McColors c) {
     if (_viewerError != null) {
       return Center(
         child: Padding(
@@ -713,37 +726,37 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(Icons.view_in_ar_outlined, size: 42, color: Color(0xFF6B8195)),
+              Icon(Icons.view_in_ar_outlined, size: 42, color: c.muted),
               const SizedBox(height: 11),
-              const Text('3D 预览不可用', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: _kInk)),
+              Text('3D 预览不可用', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: c.text)),
               const SizedBox(height: 7),
               SelectableText(
                 _viewerError!,
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 11.5, height: 1.55, color: _kMuted),
+                style: TextStyle(fontSize: 11.5, height: 1.55, color: c.muted),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 '需要 Windows 自带的 Microsoft Edge WebView2 Runtime；皮肤库、编辑器和手动绘制仍可正常使用。',
                 textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 10.5, height: 1.5, color: Color(0xFF7F90A0)),
+                style: TextStyle(fontSize: 10.5, height: 1.5, color: c.muted),
               ),
             ],
           ),
         ),
       );
     }
-    final c = _viewer;
-    if (c == null && _viewerSuspended) {
-      return _buildSuspendedViewer();
+    final viewer = _viewer;
+    if (viewer == null && _viewerSuspended) {
+      return _buildSuspendedViewer(c);
     }
-    if (c == null) {
+    if (viewer == null) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2.2));
     }
-    return Webview(c);
+    return Webview(viewer);
   }
 
-  Widget _buildSuspendedViewer() {
+  Widget _buildSuspendedViewer(McColors c) {
     final gameActive = _gameActive;
     return Center(
       key: const Key('home_viewer_suspended'),
@@ -756,17 +769,17 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
             const SizedBox(height: 14),
             Text(
               gameActive ? '游戏运行中，3D 舞台已暂停' : '窗口已最小化，3D 舞台已暂停',
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
-                color: _kInk,
+                color: c.text,
               ),
             ),
             const SizedBox(height: 6),
-            const Text(
+            Text(
               '后台 WebView2 已释放；回到首页时自动恢复，外层、披风、模型和动作保持。',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11.5, height: 1.5, color: _kMuted),
+              style: TextStyle(fontSize: 11.5, height: 1.5, color: c.muted),
             ),
           ],
         ),
@@ -774,10 +787,10 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
     );
   }
 
-  Widget _buildViewerTools() {
+  Widget _buildViewerTools(McColors c) {
     final hasCape = _skin?.capePng != null;
     return Container(
-      color: _kStage,
+      color: c.grassSoft,
       padding: const EdgeInsets.fromLTRB(16, 3, 16, 5),
       child: Center(
         child: SingleChildScrollView(
@@ -807,7 +820,7 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
     );
   }
 
-  Widget _buildProfileDock() {
+  Widget _buildProfileDock(McColors c) {
     Widget item(String label, IconData icon, VoidCallback onTap, {bool primary = false, Key? key}) {
       return Padding(
         padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -817,8 +830,8 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
           icon: Icon(icon, size: 18),
           label: Text(label),
           style: TextButton.styleFrom(
-            foregroundColor: primary ? Colors.white : const Color(0xFF3E607F),
-            backgroundColor: primary ? _kBlue : Colors.transparent,
+            foregroundColor: primary ? c.onGrass : c.text2,
+            backgroundColor: primary ? c.grass : Colors.transparent,
             padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
             textStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
@@ -828,22 +841,22 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
     }
 
     return Container(
-      color: _kStage,
+      color: c.grassSoft,
       padding: const EdgeInsets.fromLTRB(16, 5, 16, 17),
       child: Center(
         child: Container(
           padding: const EdgeInsets.all(5),
           decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.9),
+            color: c.card.withValues(alpha: 0.9),
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white),
-            boxShadow: const [BoxShadow(color: Color(0x2435638F), blurRadius: 18, offset: Offset(0, 7))],
+            border: Border.all(color: c.card),
+            boxShadow: [BoxShadow(color: c.text.withValues(alpha: 0.12), blurRadius: 18, offset: const Offset(0, 7))],
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               item('更换皮肤', Icons.checkroom_outlined, widget.onOpenSkinLibrary, primary: true, key: const Key('home_skin_library')),
-              Container(width: 1, height: 23, margin: const EdgeInsets.symmetric(horizontal: 4), color: const Color(0xFFDCE7F0)),
+              Container(width: 1, height: 23, margin: const EdgeInsets.symmetric(horizontal: 4), color: c.line),
               item('编辑外观', Icons.palette_outlined, widget.onOpenSkinEdit, key: const Key('home_skin_edit')),
               item('皮肤工坊', Icons.auto_awesome_outlined, widget.onOpenSkinCraft, key: const Key('home_skin_craft')),
             ],
@@ -872,9 +885,10 @@ class _HomeLaunchButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final accent = running ? const Color(0xFFC65A57) : _kBlue;
+    final c = McColors.of(context);
+    final accent = running ? c.red : c.grass;
     return Material(
-      color: Colors.white,
+      color: c.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(8),
         side: BorderSide(color: accent, width: 1.6),
@@ -898,7 +912,7 @@ class _HomeLaunchButton extends StatelessWidget {
                   subtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(color: _kMuted, fontSize: 11.5),
+                  style: TextStyle(color: c.muted, fontSize: 11.5),
                 ),
               ),
             ],
@@ -916,11 +930,12 @@ class _HomeOutlineButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = McColors.of(context);
     return OutlinedButton(
       onPressed: onTap,
       style: OutlinedButton.styleFrom(
-        foregroundColor: const Color(0xFF263343),
-        side: const BorderSide(color: Color(0xFF2F3D4D), width: 1.25),
+        foregroundColor: c.text,
+        side: BorderSide(color: c.muted.withValues(alpha: 0.55), width: 1.25),
         minimumSize: const Size(0, 42),
         padding: const EdgeInsets.symmetric(horizontal: 8),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(7)),
@@ -946,6 +961,7 @@ class _HomeToolButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = McColors.of(context);
     final enabled = onTap != null;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -955,11 +971,11 @@ class _HomeToolButton extends StatelessWidget {
         label: Text(label),
         style: TextButton.styleFrom(
           foregroundColor: !enabled
-              ? const Color(0xFFAAB6C1)
+              ? c.muted.withValues(alpha: 0.55)
               : selected
-              ? _kBlueDeep
-              : const Color(0xFF55738F),
-          backgroundColor: selected ? const Color(0xFFDCECFC) : Colors.transparent,
+              ? c.grassDeep
+              : c.text2,
+          backgroundColor: selected ? c.grassSoft : Colors.transparent,
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
           minimumSize: const Size(0, 32),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -978,7 +994,7 @@ class _HomeToolDivider extends StatelessWidget {
         width: 1,
         height: 19,
         margin: const EdgeInsets.symmetric(horizontal: 6),
-        color: const Color(0xFFC9DAEA),
+        color: McColors.of(context).line,
       );
 }
 
@@ -1016,18 +1032,19 @@ class _SkinFaceState extends State<_SkinFace> {
 
   @override
   Widget build(BuildContext context) {
+    final c = McColors.of(context);
     return Container(
       width: 80,
       height: 80,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: const Color(0xFFF7FAFC),
+        color: c.card2,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: const Color(0xFFDCE7F0), width: 1.2),
-        boxShadow: const [BoxShadow(color: Color(0x19324E68), blurRadius: 16, offset: Offset(0, 8))],
+        border: Border.all(color: c.line, width: 1.2),
+        boxShadow: [BoxShadow(color: c.text.withValues(alpha: 0.10), blurRadius: 16, offset: const Offset(0, 8))],
       ),
       child: _image == null
-          ? const Icon(Icons.person_outline_rounded, color: Color(0xFF7D90A2), size: 44)
+          ? Icon(Icons.person_outline_rounded, color: c.muted, size: 44)
           : CustomPaint(painter: _SkinFacePainter(_image!)),
     );
   }

@@ -3,9 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MC 汉化启动器 · 启动、下载、汉化、皮肤，一个窗口</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：扫描实例与 Java、下载 Mod 与整合包、汉化模组与任务书、管理皮肤。v1.10.36 起支持应用内检查更新与自动下载安装。">
-<meta name="theme-color" content="#F7F4EC">
+<title>MC 汉化启动器 · 启动、联机、下载、汉化、皮肤，一个窗口</title>
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：蓝白工作台统一管理启动、联机、下载、汉化与皮肤。v1.10.36 新增实例汉化、自定义强调色与窗口还原修复。">
+<meta name="theme-color" content="#2F6ED6">
+<meta property="og:title" content="MC 汉化启动器 · 一个窗口管好 Minecraft">
+<meta property="og:description" content="全新蓝白工作台：启动、联机、下载、实例汉化、3D 皮肤工坊，全在本机完成。">
+<meta property="og:type" content="website">
+<meta property="og:image" content="assets/app-home.png">
 <link rel="icon" href="assets/brand.png">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -20,130 +24,253 @@
       <span class="ver">v1.10.36</span>
     </a>
     <nav aria-label="主导航">
-      <a href="#chain">链路</a>
-      <a href="#caps">汉化范围</a>
+      <a href="#modules">功能</a>
+      <a href="#look">界面</a>
+      <a href="#localize">汉化</a>
+      <a href="#download-center">下载</a>
       <a href="#skin">皮肤</a>
-      <a href="#download">下载</a>
       <a href="#changelog">更新</a>
     </nav>
+    <a class="top-cta" href="#download">获取启动器</a>
   </div>
 </header>
 
-<main id="top">
+<main id="main">
   <!-- ===== 首屏 ===== -->
-  <section class="hero">
-    <div class="wrap">
+  <section class="hero" id="top">
+    <div class="wrap hero-grid">
       <div class="hero-copy">
-        <p class="edition">Windows 桌面工具 · 免费非商业 · 2026.12.29 更新</p>
-        <h1>装游戏、下整合包、翻成中文，<br><span class="mark">全在你自己的电脑上</span></h1>
+        <p class="edition"><span class="pulse"></span>Windows 桌面工具 · 免费非商业 · 2026.12.29 更新</p>
+        <h1>装好游戏，翻成中文，<br><span class="mark">换上喜欢的皮肤</span></h1>
         <p class="lede">
-          一个本地程序管完整条链路：扫描实例与 Java、按中文检索下载 Mod、把模组和任务书翻成中文、进游戏验证效果。
+          一个窗口管理你的 Minecraft：启动、联机、资源下载、模组汉化和皮肤工坊都在这里。
           翻译走你自己配的接口，文件改写只在本机完成。
         </p>
         <div class="hero-actions">
           <a class="btn btn-solid" href="#download">下载 v1.10.36</a>
-          <a class="btn btn-line" href="#caps">看看能翻什么</a>
+          <a class="btn btn-line" href="#localize">看看能翻什么</a>
         </div>
         <dl class="facts">
           <div><dt>内置词条</dt><dd>100,410</dd></div>
           <div><dt>内置皮肤</dt><dd>250 张（全自研）</dd></div>
           <div><dt>自动化测试</dt><dd>3,192 项</dd></div>
-          <div><dt>账号要求</dt><dd>无</dd></div>
+          <div><dt>账号要求</dt><dd>无需登录</dd></div>
         </dl>
       </div>
 
-      <figure class="shot">
-        <img src="assets/screenshot-workbench-v1727.png"
-             alt="MC 汉化启动器工作台界面：左侧分组导航，顶部内置词条 100,410、我的词条 144,093、后台任务 0、Java 环境四张统计卡，下方快速开始入口">
-        <span class="window-tag">v1.10.36</span>
-        <span class="pin" style="--x:11.4%;--y:13.8%">1</span>
-        <span class="pin" style="--x:33.4%;--y:13.8%">2</span>
-        <span class="pin" style="--x:2.5%;--y:48%">3</span>
-      </figure>
-
-      <div class="shot-legend">
-        <p><b>1</b> 内置 10 万条 CFPA 标准词库，先按术语译，再交给模型</p>
-        <p><b>2</b> 自己积累的词条独立存放，优先级高于内置词库</p>
-        <p><b>3</b> 按「开始 / 汉化 / 游戏工具 / 系统」分组，常用入口一屏内</p>
+      <div class="hero-showcase">
+        <div class="glow" aria-hidden="true"></div>
+        <figure class="shot">
+          <img src="assets/app-home.png"
+               alt="MC 汉化启动器 v1.10.36 启动首页：蓝白顶栏、左侧账户与角色卡片、右侧实时 3D 皮肤舞台">
+          <span class="window-tag">v1.10.36</span>
+          <figcaption>启动首页 · 实时 3D 皮肤舞台</figcaption>
+        </figure>
       </div>
     </div>
   </section>
 
-  <!-- ===== 链路 ===== -->
-  <section id="chain" class="section">
+  <!-- ===== 五个页签 ===== -->
+  <section id="modules" class="section">
     <div class="wrap">
-      <div class="section-head">
-        <h2>四步走完，不用换工具</h2>
-        <p>每一步都有失败回滚和日志，出了问题能看出是哪一环。</p>
+      <div class="section-head split-head">
+        <div>
+          <span class="kicker">一个窗口 · 五个页签</span>
+          <h2>从启动到换皮，常用入口一屏内</h2>
+        </div>
+        <p>顶栏按使用频率重新分组，配合弹窗、进度条、日志与说明卡片，整条链路不用来回切工具。</p>
       </div>
-      <ol class="steps">
-        <li>
-          <span class="step-no">01</span>
-          <h3>认环境</h3>
-          <p>扫描本机实例、加载器与 Java，缺前置、缺依赖在启动前就提示，并给出安装入口。</p>
-        </li>
-        <li>
-          <span class="step-no">02</span>
-          <h3>拿资源</h3>
-          <p>中文关键词检索 Mod、资源包、光影与整合包；购物车批量装，依赖自动补齐。</p>
-        </li>
-        <li>
-          <span class="step-no">03</span>
-          <h3>翻中文</h3>
-          <p>单文件、批量、整合包三种模式，术语优先、去重合批，中断了能续译。</p>
-        </li>
-        <li>
-          <span class="step-no">04</span>
-          <h3>验结果</h3>
-          <p>写完就地启动，看译文是否生效。改前自动备份，不满意一键还原。</p>
-        </li>
-      </ol>
+
+      <div class="module-grid">
+        <article class="mod-card">
+          <div class="mod-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5-11-6.5Z"/></svg>
+          </div>
+          <h3>启动</h3>
+          <p>扫描本机实例、加载器与 Java，缺前置、缺依赖在启动前提示；首页中央是实时 3D 皮肤舞台。</p>
+          <div class="mod-tags"><span>3D 舞台</span><span>一键启动</span></div>
+        </article>
+
+        <article class="mod-card">
+          <div class="mod-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8 15.8 7M8.2 13.2l7.6 3.8"/></svg>
+          </div>
+          <h3>联机</h3>
+          <p>内置房间联机与 LAN 世界发现，自动识别虚拟网卡与物理网卡，房主世界能稳定出现在多人列表里。</p>
+          <div class="mod-tags"><span>EasyTier</span><span>LAN 广播</span></div>
+        </article>
+
+        <article class="mod-card">
+          <div class="mod-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 4v11m0 0 4-4m-4 4-4-4M5 19h14"/></svg>
+          </div>
+          <h3>下载</h3>
+          <p>中文关键词检索 Mod、资源包、光影、数据包与整合包；购物车批量装，版本和依赖自动补齐。</p>
+          <div class="mod-tags"><span>Mod 图标</span><span>多源下载</span></div>
+        </article>
+
+        <article class="mod-card primary">
+          <div class="mod-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M5 6h9M5 12h6M5 18h7M16 5l3 3-7 7-3 1 1-3 6-6Z"/></svg>
+          </div>
+          <h3>汉化</h3>
+          <p>实例、JAR 文件、批量 JAR、整合包四种入口。选中实例勾选内容即可一键汉化，资源包装入实例、不改原文件。</p>
+          <div class="mod-tags"><span>实例汉化</span><span>任务书 / 手册</span></div>
+        </article>
+
+        <article class="mod-card">
+          <div class="mod-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="8" cy="17" r="2"/></svg>
+          </div>
+          <h3>工具</h3>
+          <p>实例设置、存档管理、皮肤编辑器、诊断包打包与自动更新都在这里；界面圆角、字号、壁纸和底色可调。</p>
+          <div class="mod-tags"><span>存档管理</span><span>自动更新</span></div>
+        </article>
+      </div>
     </div>
   </section>
 
-  <!-- ===== 汉化范围 ===== -->
-  <section id="caps" class="section caps-section">
+  <!-- ===== 界面重构 ===== -->
+  <section id="look" class="section look-section">
     <div class="wrap">
       <div class="section-head">
-        <h2>能翻的内容，逐项列清</h2>
+        <span class="kicker">v1.10.35 → v1.10.36 界面全量重构</span>
+        <h2>更干净的界面，这次真的统一了</h2>
+        <p>设置、下载中心、皮肤库、批量汉化、存档、整合包与工坊全部换到同一套蓝白设计语言：卡片、间距、按钮与选中态一致，常用操作一眼就能找到。</p>
+      </div>
+
+      <div class="look-grid">
+        <article class="look-card">
+          <div class="demo-topbar" aria-hidden="true">
+            <span class="demo-brand"><i></i>MC 汉化启动器</span>
+            <span class="demo-tab active">启动</span>
+            <span class="demo-tab">联机</span>
+            <span class="demo-tab">下载</span>
+            <span class="demo-tab">汉化</span>
+            <span class="demo-tab">工具</span>
+            <span class="demo-dots"><b></b><b></b><b></b></span>
+          </div>
+          <h3>顶栏功能分组</h3>
+          <p>主功能居中排列，任务、设置、帮助收在右侧；当前页签用白色胶囊高亮，窗口按钮不再和功能挤在一起。</p>
+        </article>
+
+        <article class="look-card">
+          <div class="demo-theme" aria-hidden="true">
+            <div class="swatches">
+              <span style="--c:#2f6ed6" class="on"></span>
+              <span style="--c:#2f8f5b"></span>
+              <span style="--c:#7b5cd6"></span>
+              <span style="--c:#d57a2f"></span>
+              <span style="--c:#1e9b99"></span>
+              <span class="custom">+</span>
+            </div>
+            <div class="hex-box"><span>HEX 强调色</span><code>#2F6ED6</code><i></i></div>
+            <div class="base-row"><b>界面底色</b><span>冷灰</span><span>暖褐</span><span>护眼</span><span>静谧蓝</span></div>
+          </div>
+          <h3>强调色跟手换</h3>
+          <p>5 组预设之外支持拾色器与 HEX 自定义；顶栏、按钮、选中态自动派生配色，极亮或极暗输入会修正可见度。</p>
+        </article>
+
+        <article class="look-card">
+          <div class="demo-tuning" aria-hidden="true">
+            <div class="tune-row"><span>卡片圆角</span><i><b style="width:42%"></b></i><em>11 px</em></div>
+            <div class="tune-row"><span>界面字号</span><i><b style="width:55%"></b></i><em>100%</em></div>
+            <div class="tune-row"><span>壁纸透明度</span><i><b style="width:80%"></b></i><em>95%</em></div>
+            <div class="tune-window"><span>最大化</span><span>向下还原</span><span>最小化</span></div>
+          </div>
+          <h3>桌面级细节补齐</h3>
+          <p>圆角、字号、壁纸可调；最大化与还原状态可靠保存。首页 3D 舞台在最小化或游戏运行时自动暂停释放资源。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 汉化 ===== -->
+  <section id="localize" class="section localize-section">
+    <div class="wrap">
+      <div class="localize-grid">
+        <figure class="app-frame">
+          <img src="assets/app-instance-localize.png"
+               alt="实例汉化页面：选择 Thaumcraft 6 Pack 1.0 实例后，勾选全选、Mod 语言文件、Patchouli 手册、FTB Quests 任务书与 BetterQuesting / HQM 任务书">
+          <figcaption>汉化 · 实例：选中实例，勾选要翻的内容</figcaption>
+        </figure>
+
+        <div class="localize-copy">
+          <span class="kicker">v1.10.36 新增 · 实例汉化</span>
+          <h2>选中实例，勾选内容，<br>剩下的交给它</h2>
+          <p class="section-lede">不用再填文件夹路径：直接从启动器实例列表选择游戏实例，自动定位版本隔离目录，支持全选或按 Mod、任务书、手册逐项勾选。</p>
+
+          <div class="seg-tabs" aria-hidden="true">
+            <span class="active">实例</span><span>JAR 文件</span><span>批量 JAR</span><span>整合包</span>
+          </div>
+
+          <ul class="check-list">
+            <li><b>Mod 语言文件</b>：扫描 mods/ 内的 en_us 语言文件，生成中文资源包装入实例，原 JAR 不动。</li>
+            <li><b>任务书与手册</b>：FTB Quests、BetterQuesting / HQM、Patchouli 按结构写回并保留备份。</li>
+            <li><b>光影 / 脚本 / 服务器插件</b>：光影界面文本、KubeJS / CraftTweaker 脚本与插件消息就地汉化。</li>
+            <li><b>未勾选零触碰</b>：复用好用的批量汉化链路，可中断续译、一键还原备份。</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="coverage-head">
+        <h3>能翻的内容，逐项列清</h3>
         <p>语言文件是基本盘；下面这些是普通翻译工具不会碰的部分。</p>
       </div>
       <div class="caps">
         <article class="cap">
-          <span class="chip">已支持</span>
-          <h3>语言文件</h3>
+          <span class="cap-icon">Aa</span>
+          <h4>语言文件</h4>
           <p>1.12 的 <code>.lang</code> 与 1.13+ 的 JSON，含旧版编码识别、占位符校验，译文丢占位符会被拦下。</p>
         </article>
         <article class="cap">
-          <span class="chip">已支持</span>
-          <h3>整合包整体</h3>
-          <p>mrpack、CurseForge、MCBBS、HMCL 清单；重新打包时把内容放进 <code>overrides/</code>，第三方启动器不会回退成原版。</p>
+          <span class="cap-icon">包</span>
+          <h4>整合包整体</h4>
+          <p>mrpack、CurseForge、MCBBS、HMCL 清单；重打包把内容放进 <code>overrides/</code>，第三方启动器不会回退成原版。</p>
         </article>
         <article class="cap">
-          <span class="chip">已支持</span>
-          <h3>FTB 任务书</h3>
-          <p>1.16+ 的 SNBT 任务文件，逐任务改文本，原文另存 <code>.snbt.disabled</code>，可整批还原。</p>
+          <span class="cap-icon">书</span>
+          <h4>任务书</h4>
+          <p>FTB Quests 的 SNBT 任务文件，以及 BetterQuesting / HQM 的 JSON 任务树，逐任务改文本、原结构不动。</p>
         </article>
         <article class="cap">
-          <span class="chip">已支持</span>
-          <h3>Patchouli 手册</h3>
-          <p>手册条目按字段路径处理，保留排版标记；独立 mod 的单本手册也能单独跑。</p>
+          <span class="cap-icon">册</span>
+          <h4>Patchouli 手册</h4>
+          <p>按 JSON 字段路径写 <code>zh_cn</code>，保留 <code>$(l:)</code>、<code>$(item:)</code> 宏与排版标记。</p>
         </article>
         <article class="cap">
-          <span class="chip">已支持</span>
-          <h3>光影设置界面</h3>
-          <p>只动 <code>shaders/lang/en_us.lang</code>，不碰 GLSL 源码，改了不会让光影编译失败。</p>
+          <span class="cap-icon">光</span>
+          <h4>光影与硬编码</h4>
+          <p>只动 <code>shaders/lang/en_us.lang</code>，不碰 GLSL；扫 class 常量池可见字符串，含 KubeJS 与 CraftTweaker 脚本。</p>
         </article>
         <article class="cap">
-          <span class="chip">已支持</span>
-          <h3>硬编码文本</h3>
-          <p>扫 class 常量池里的可见字符串，包括 KubeJS 的 <code>.js</code> 与 CraftTweaker 的 <code>.zs</code> 脚本。</p>
+          <span class="cap-icon">服</span>
+          <h4>服务器插件</h4>
+          <p>Bukkit / Spigot 的 <code>plugin.yml</code> 与消息配置，兼容 BungeeCord、Velocity 插件描述。</p>
         </article>
       </div>
-      <p class="caps-note">
-        还没做的：服务器插件消息、BetterQuesting / HQM 任务书、目录形态的数据包、贴图内嵌文字回写。
-        优先级和做法记在仓库的 <code>docs/汉化拓展清单.md</code>。
-      </p>
+      <p class="caps-note">内置 100,410 条 CFPA 简体中文标准译名词库，先按术语翻，再交给你自己配置的翻译接口；长文按预算切批，超时自动拆半重试。</p>
+    </div>
+  </section>
+
+  <!-- ===== 下载中心 ===== -->
+  <section id="download-center" class="section">
+    <div class="wrap download-grid">
+      <div class="download-copy">
+        <span class="kicker">资源中心 · 中文检索</span>
+        <h2>找 Mod、挑资源包，<br>中文名也能直接搜</h2>
+        <p class="section-lede">不再对着英文 ID 一个个翻网页。输入中文名或原名就能检索，列表直接显示 Mod 自带图标，版本与加载器自动跟随当前实例。</p>
+        <ul class="feature-list">
+          <li><span>01</span><div><b>分类清楚</b>Mod、资源包、光影、数据包、整合包各占一栏，详情、依赖与下载量在右侧展开。</div></li>
+          <li><span>02</span><div><b>图标与中文名</b>优先显示 Mod 自带图标和中文译名，原名与作者同时保留，避免下错同名资源。</div></li>
+          <li><span>03</span><div><b>加载状态更轻</b>下载页改为蓝白骨架屏与卡片列表，切换分类不闪白；卡住的任务也能从「下载中心」继续管理。</div></li>
+        </ul>
+      </div>
+      <figure class="app-frame tilted">
+        <img src="assets/app-download.png"
+             alt="MC 汉化启动器下载页：资源中心顶栏、Mod 分类栏、搜索框与热门 Mod 列表，列表包含实体渲染机制优化、Xaero 小地图等中文条目与 Mod 图标">
+        <figcaption>下载 · 热门 Mod 列表与实时搜索</figcaption>
+      </figure>
     </div>
   </section>
 
@@ -151,21 +278,22 @@
   <section id="skin" class="section skin-section">
     <div class="wrap skin-grid">
       <div class="skin-copy">
-        <h2>皮肤也能自己弄，不用登录</h2>
-        <p>
-          导入 PNG、图片链接或正版昵称，本地立刻生效。每张皮肤都能先看正面和背面，再决定用不用。
-          内置 114 张皮肤、分四大分类，随安装包附带走，全程离线。
-        </p>
+        <span class="kicker dark">皮肤工坊 · 3D 实时舞台</span>
+        <h2>一句话出 3 张候选，<br>本机 3D 舞台转着看</h2>
+        <p class="skin-lede">皮肤工坊重新精简了 AI 设计界面：输入角色描述或传参考图，一次性生成 3 张候选，在本机 UV 逐格绘制，不把成品图上传到第三方。</p>
         <ul class="skin-list">
-          <li><b>图片转皮肤</b>：裁剪填充、拉伸铺满、只做头像，一键生成 64×64</li>
-          <li><b>AI 生成</b>：硅基流动 / 智谱 / 通义万相 / OpenAI 四家可选，Key 存系统凭据库</li>
-          <li><b>去重与兼容</b>：SHA256 去重，classic / slim / 64×32 旧格式都能读</li>
+          <li><b>AI 设计</b>：文字描述 / 参考图生成，可先看 3 张候选再换一批；支持经典 Steve 与纤细 Alex 体型。</li>
+          <li><b>AI 直绘 0 token</b>：杨戬、孙悟空、初代 / 迪迦 / 赛罗 / 泰罗奥特曼等固定角色，本机直接出成品。</li>
+          <li><b>3D 舞台</b>：WebView2 + skinview3d 实时渲染，可拖动旋转、缩放、行走 / 跑步、挥手与披风。</li>
+          <li><b>编辑与手绘</b>：参考图按面叠加描摹、按色系替换、64×64 皮肤与披风手绘，2D 正反面随时对照。</li>
+          <li><b>250 张内置皮肤</b>：全部自研，含 88 张披风，随安装包离线可用，SHA256 去重。</li>
         </ul>
         <p class="caveat">离线皮肤只有自己看得到，联机时别人看到的是默认皮肤。</p>
       </div>
       <figure class="skin-figure">
-        <img src="assets/skin-preview-front-back.png" alt="皮肤小人预览：正面、背面与展开贴图并排">
-        <figcaption>正反面预览，导入前先看清楚</figcaption>
+        <img src="assets/app-skin-craft.png"
+             alt="皮肤工坊 AI 设计界面：左侧为角色描述与生成设置，右侧为生成预览 3D 舞台">
+        <figcaption>皮肤工坊 · AI 设计页与生成预览 3D 舞台</figcaption>
       </figure>
     </div>
   </section>
@@ -175,18 +303,23 @@
     <div class="wrap">
       <div class="dl-card">
         <div class="dl-main">
+          <span class="kicker">Windows x64 · 免费非商业</span>
           <h2>下载 v1.10.36</h2>
           <p class="dl-sub">两个文件都在同一个夸克分享页里，按需选一个。</p>
           <ul class="file-list">
             <li>
               <span class="file-kind">安装版</span>
-              <code>MCWorkshop_Setup_v1.10.36.exe</code>
-              <small>约 22.8 MB · 装到用户目录，带卸载项</small>
+              <span class="file-info">
+                <code>MCWorkshop_Setup_v1.10.36.exe</code>
+                <small>约 22.8 MB · 装到用户目录，带卸载项与自动更新</small>
+              </span>
             </li>
             <li>
               <span class="file-kind">便携版</span>
-              <code>MC汉化启动器_便携版_v1.10.36.zip</code>
-              <small>解压即用，配置跟着文件夹走</small>
+              <span class="file-info">
+                <code>MC汉化启动器_便携版_v1.10.36.zip</code>
+                <small>解压即用，配置跟着文件夹走</small>
+              </span>
             </li>
           </ul>
           <div class="hash">
@@ -196,19 +329,22 @@
           </div>
         </div>
         <div class="dl-side">
-          <a class="btn btn-solid wide" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘</a>
+          <a class="btn btn-light wide" href="https://pan.quark.cn/s/4fd6c99d415d" target="_blank" rel="noopener">前往夸克网盘</a>
           <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.36" target="_blank" rel="noopener">GitHub Release 与校验值</a>
-          <p class="dl-tip">装好后打开软件会自己检查更新，有新版本直接在应用里下载安装。</p>
+          <p class="dl-tip">装好后打开软件会自己检查更新，多源测速后直接在应用里下载安装。</p>
         </div>
       </div>
 
       <div class="trust">
-        <h3>首次运行被拦下，是 Windows 的常规提示</h3>
-        <p>这是个人免费项目，没有购买代码签名证书，所以 Windows 会把它显示成「未知发布者」。文件本身没被改过，可以先比对上面的 SHA256。</p>
-        <ol>
-          <li><b>SmartScreen 蓝框</b>：点「更多信息」→「仍要运行」。</li>
-          <li><b>便携版</b>：解压前右键 zip → 属性 → 勾选「解除锁定」→ 应用。</li>
-          <li><b>杀软报毒</b>：加进信任区后重装；不确定就先核对哈希。</li>
+        <div class="trust-head">
+          <span class="trust-badge">首次运行提示</span>
+          <h3>被 Windows 拦下，是未签名程序的常规提示</h3>
+          <p>这是个人免费项目，没有购买代码签名证书，所以 Windows 会把它显示成「未知发布者」。文件本身没被改过，可以先比对上面的 SHA256。</p>
+        </div>
+        <ol class="trust-steps">
+          <li><b>SmartScreen 蓝框</b><span>点「更多信息」→「仍要运行」。</span></li>
+          <li><b>便携版解除锁定</b><span>解压前右键 zip → 属性 → 勾选「解除锁定」→ 应用。</span></li>
+          <li><b>杀软报毒</b><span>加进信任区后重装；不确定就先核对哈希。</span></li>
         </ol>
       </div>
     </div>
@@ -217,8 +353,11 @@
   <!-- ===== 更新日志 ===== -->
   <section id="changelog" class="section">
     <div class="wrap">
-      <div class="section-head">
-        <h2>最近更新</h2>
+      <div class="section-head split-head">
+        <div>
+          <span class="kicker">更新日志</span>
+          <h2>最近更新</h2>
+        </div>
         <p>只列最近三条，完整记录在仓库的 CHANGELOG。</p>
       </div>
       <div class="logs">
@@ -241,23 +380,23 @@
   <!-- ===== 说明 ===== -->
   <section class="section legal-section">
     <div class="wrap legal">
-      <div>
+      <article>
         <h3>本地处理</h3>
         <p>文件改写在本机完成，翻译文本只发往你自己配置的服务。API Key 存 Windows 凭据库，配置备份与诊断包均已脱敏。</p>
-      </div>
-      <div>
+      </article>
+      <article>
         <h3>数据来源</h3>
         <p>内置 CFPA 简体中文标准译名词库，来自 <a href="https://github.com/CFPAOrg/Minecraft-Mod-Language-Package" target="_blank" rel="noopener">CFPAOrg/Minecraft-Mod-Language-Package</a>，采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.zh" target="_blank" rel="noopener">CC BY-NC-SA 4.0</a> 协议。本软件免费非商业，按相同方式共享并保留署名。</p>
         <p><strong>版权提示</strong>：内置 250 张皮肤<strong>全部为本软件自研</strong>（含 88 张披风），不含任何外部抓取的玩家皮肤。唯一的第三方成分是 4 款奥特曼（角色形象版权归圆谷制作，粉丝向示例，未获授权）与手动绘制器的部件贴片（衍生自第三方玩家作品，本次未替换），两者均仅限个人非商业使用，商业分发前须获授权或移除。详细声明见仓库 <code>THIRD_PARTY_DATA.md</code>。</p>
-      </div>
-      <div>
+      </article>
+      <article>
         <h3>免责声明</h3>
         <p>本软件为第三方免费非商业工具，<strong>与 Mojang Studios、Microsoft 无关，未获其批准或背书</strong>。Minecraft 是 Mojang AB 的商标。软件按现状提供，不对游戏账号、存档或第三方服务可用性作任何担保。</p>
-      </div>
-      <div>
+      </article>
+      <article>
         <h3>出问题怎么反馈</h3>
         <p>设置页点「打包诊断包」，把生成的脱敏 zip 连同问题描述一起发给发布者。</p>
-      </div>
+      </article>
     </div>
   </section>
 </main>

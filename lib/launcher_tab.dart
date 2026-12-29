@@ -104,10 +104,18 @@ import 'ui/theme.dart';
 import 'ui/widgets.dart';
 
 part 'launcher_tab_game_library.dart';
+part 'launcher_tab_mod_scan.dart';
+part 'launcher_tab_game_ops.dart';
+part 'launcher_tab_game_pack.dart';
+part 'launcher_tab_game_repair.dart';
+part 'launcher_tab_game_import.dart';
 part 'launcher_tab_launching.dart';
 part 'launcher_tab_mods.dart';
 part 'launcher_tab_crash.dart';
 part 'launcher_tab_ui.dart';
+part 'launcher_tab_ui_library.dart';
+part 'launcher_tab_ui_home.dart';
+part 'launcher_tab_ui_panels.dart';
 part 'launcher_tab_workspace.dart';
 part 'launcher_tab_diagnostics.dart';
 

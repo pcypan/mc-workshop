@@ -238,7 +238,16 @@ void main() {
 
   test('生成预览与皮肤库共用同一套 SkinFigure 渲染', () {
     // 生成器不再自绘小人：UV 分区、体型、缩放必须由 skin_preview.dart 统一提供。
-    final src = File('lib/ui/skin_craft_page.dart').readAsStringSync();
+    // 页面按模块拆成主文件 + part，检查时合并整个库的源码。
+    final mainSrc = File('lib/ui/skin_craft_page.dart').readAsStringSync();
+    final partNames = RegExp(r"part '([^']+)';")
+        .allMatches(mainSrc)
+        .map((m) => m.group(1)!)
+        .toList();
+    final src = [
+      mainSrc,
+      ...partNames.map((p) => File('lib/ui/$p').readAsStringSync()),
+    ].join('\n');
     expect(src, contains("import 'skin_preview.dart';"));
     expect('SkinFigure('.allMatches(src).length, greaterThanOrEqualTo(2));
     expect(src, isNot(contains('class _FigurePainter')));

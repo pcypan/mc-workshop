@@ -1,9 +1,9 @@
 {
-  "version": "1.10.36",
-  "url": "https://pan.quark.cn/s/d2506abb7018",
-  "portableUrl": "https://pan.quark.cn/s/d2506abb7018",
-  "notes": "v1.10.36：新增「实例汉化」页签——直接从启动器实例列表选择游戏实例，勾选 Mod、任务书、手册等内容一键汉化，资源包装入实例、不改原文件。首页 3D 皮肤舞台在窗口最小化或游戏运行时自动暂停释放资源；支持自定义强调色；修复窗口最大化后点「向下还原」没反应的问题；Mod 列表显示 Mod 自带图标；皮肤工坊「返回皮肤库」直达目标页。",
-  "sha256": "",
-  "directUrl": "",
-  "directUrlFallback": ""
+ "version": "1.10.37",
+ "url": "https://pan.quark.cn/s/d2506abb7018",
+ "portableUrl": "https://pan.quark.cn/s/d2506abb7018",
+ "notes": "v1.10.37：代码结构优化——将启动器、设置、皮肤、下载等大型页面文件按职责拆分为独立模块，无功能变化。启动首页配色完全跟随主题设置（3D 舞台背景实时同步）；修复启动动画首帧短暂回退旧版绿色的问题；官网全新改版。",
+ "sha256": "",
+ "directUrl": "",
+ "directUrlFallback": ""
 }
