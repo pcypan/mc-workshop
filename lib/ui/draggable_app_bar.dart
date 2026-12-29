@@ -14,6 +14,8 @@ library;
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'window_maximize.dart';
+
 class DraggableAppBar extends StatelessWidget implements PreferredSizeWidget {
   const DraggableAppBar({
     super.key,
@@ -31,13 +33,7 @@ class DraggableAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Size get preferredSize => const Size.fromHeight(kToolbarHeight);
 
-  Future<void> _toggleMaximize() async {
-    if (await windowManager.isMaximized()) {
-      await windowManager.unmaximize();
-    } else {
-      await windowManager.maximize();
-    }
-  }
+  Future<void> _toggleMaximize() => toggleWindowMaximize();
 
   @override
   Widget build(BuildContext context) {

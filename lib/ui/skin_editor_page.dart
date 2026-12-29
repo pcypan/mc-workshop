@@ -236,33 +236,35 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
 
   Future<void> _handleBack(bool didPop, Object? result) async {
     if (didPop) return;
-    if (!_dirty) {
-      if (mounted) Navigator.of(context).pop();
-      return;
-    }
-    final leave = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('还有未应用的修改'),
-        content: const Text('直接离开会丢失当前换色结果；草稿已自动暂存，下次打开空白编辑器可恢复。'),
-        actions: [
-          TextButton(
-            key: const Key('skin_edit_leave_cancel'),
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('继续编辑'),
-          ),
-          TextButton(
-            key: const Key('skin_edit_leave_confirm'),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('放弃修改并离开'),
-          ),
-        ],
-      ),
-    );
-    if (leave == true && mounted) {
+    await _leaveEditor(null);
+  }
+
+  /// 离开编辑器并回传导航目标；有未应用修改时先确认，避免直接丢掉换色结果。
+  Future<void> _leaveEditor(SkinEditResult? result) async {
+    if (_dirty) {
+      final leave = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('还有未应用的修改'),
+          content: const Text('直接离开会丢失当前换色结果；草稿已自动暂存，下次打开空白编辑器可恢复。'),
+          actions: [
+            TextButton(
+              key: const Key('skin_edit_leave_cancel'),
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('继续编辑'),
+            ),
+            TextButton(
+              key: const Key('skin_edit_leave_confirm'),
+              onPressed: () => Navigator.of(ctx).pop(true),
+              child: const Text('放弃修改并离开'),
+            ),
+          ],
+        ),
+      );
+      if (leave != true || !mounted) return;
       setState(() => _dirty = false);
-      Navigator.of(context).pop();
     }
+    if (mounted) Navigator.of(context).pop(result);
   }
 
   Future<void> _loadLibrary() async {
@@ -712,7 +714,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
               children: [
                 TextButton.icon(
                   key: const Key('skin_edit_back_library'),
-                  onPressed: () => Navigator.of(context).maybePop(),
+                  onPressed: () => _leaveEditor(kSkinEditNavLibrary),
                   icon: const Icon(Icons.chevron_left_rounded, size: 18),
                   label: const Text('返回皮肤库'),
                   style: TextButton.styleFrom(
@@ -854,7 +856,7 @@ class _SkinEditorPageState extends State<SkinEditorPage> {
           borderRadius: BorderRadius.circular(6),
           onTap: result == null
               ? null
-              : () => Navigator.of(context).pop(result),
+              : () => _leaveEditor(result),
           child: Container(
             padding: const EdgeInsets.fromLTRB(14, 8, 14, 9),
             decoration: BoxDecoration(

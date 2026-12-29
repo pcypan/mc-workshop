@@ -576,8 +576,8 @@ class SkinTabState extends State<SkinTab> {
 
   /// 打开「图片做皮肤」页：选图 → 转 64×64 → 保存并启用。
   Future<void> _openCraftPage() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
         builder: (_) => SkinCraftPage(
           cfg: widget.cfg,
           onLog: widget.onLog,

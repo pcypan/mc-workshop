@@ -11,9 +11,11 @@ import 'dart:io';
 
 import 'app_config.dart';
 import 'backend_factory.dart';
+import 'ftb_quests.dart';
 import 'modpack_hardcoded.dart';
 import 'modpack_manuals.dart';
 import 'openai_translate.dart' show ProgressCallback, TranslateCache;
+import 'patchouli_books.dart';
 import 'workshop_apply.dart';
 import 'workshop_localizer.dart';
 
@@ -533,6 +535,348 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
       '整合包一键汉化出错：$e',
     );
   }
+}
+
+/// 实例汉化的阶段，供界面显示进度。
+enum InstanceLocalizeStage { scanning, translating, exporting, applying, done }
+
+String instanceLocalizeStageLabel(InstanceLocalizeStage stage) =>
+    switch (stage) {
+      InstanceLocalizeStage.scanning => '正在扫描所选内容…',
+      InstanceLocalizeStage.translating => '正在翻译所选内容…',
+      InstanceLocalizeStage.exporting => '正在写回文件并生成资源包…',
+      InstanceLocalizeStage.applying => '正在把汉化包装入实例…',
+      InstanceLocalizeStage.done => '实例汉化完成',
+    };
+
+/// 实例汉化的勾选范围：Mod 语言文件 + 各类任务书 / 手册。
+class InstanceLocalizeSelection {
+  final bool mods;
+  final bool patchouli;
+  final bool ftbQuests;
+  final bool bqQuests;
+  final bool shader;
+  final bool script;
+  final bool serverPlugin;
+
+  const InstanceLocalizeSelection({
+    this.mods = true,
+    this.patchouli = true,
+    this.ftbQuests = true,
+    this.bqQuests = true,
+    this.shader = true,
+    this.script = true,
+    this.serverPlugin = true,
+  });
+
+  const InstanceLocalizeSelection.none()
+    : mods = false,
+      patchouli = false,
+      ftbQuests = false,
+      bqQuests = false,
+      shader = false,
+      script = false,
+      serverPlugin = false;
+
+  Set<ModpackManualKind> get manualKinds => {
+    if (patchouli) ModpackManualKind.patchouli,
+    if (ftbQuests) ModpackManualKind.ftbQuests,
+    if (bqQuests) ModpackManualKind.bqQuests,
+    if (shader) ModpackManualKind.shader,
+    if (script) ModpackManualKind.script,
+    if (serverPlugin) ModpackManualKind.serverPlugin,
+  };
+
+  bool get hasAnything => mods || manualKinds.isNotEmpty;
+
+  InstanceLocalizeSelection copyWith({
+    bool? mods,
+    bool? patchouli,
+    bool? ftbQuests,
+    bool? bqQuests,
+    bool? shader,
+    bool? script,
+    bool? serverPlugin,
+  }) => InstanceLocalizeSelection(
+    mods: mods ?? this.mods,
+    patchouli: patchouli ?? this.patchouli,
+    ftbQuests: ftbQuests ?? this.ftbQuests,
+    bqQuests: bqQuests ?? this.bqQuests,
+    shader: shader ?? this.shader,
+    script: script ?? this.script,
+    serverPlugin: serverPlugin ?? this.serverPlugin,
+  );
+}
+
+/// 实例汉化结果。
+class InstanceLocalizeResult {
+  final bool ok;
+  final int modCount;
+  final int appliedKeys;
+  final int rejectedKeys;
+
+  /// 生成并装入实例的资源包路径；只写回任务书 / 脚本等、无需资源包时为 null。
+  final String? packPath;
+  final List<String> warnings;
+  final String? error;
+  final InstanceLocalizeStage stage;
+
+  /// 各类手册处理统计。
+  final int manualBooks;
+  final int manualFtbFiles;
+  final int manualBqFiles;
+  final int manualShaders;
+  final int manualScriptFiles;
+  final int manualPluginJars;
+  final int manualTexts;
+
+  const InstanceLocalizeResult._({
+    required this.ok,
+    this.modCount = 0,
+    this.appliedKeys = 0,
+    this.rejectedKeys = 0,
+    this.packPath,
+    this.warnings = const [],
+    this.error,
+    required this.stage,
+    this.manualBooks = 0,
+    this.manualFtbFiles = 0,
+    this.manualBqFiles = 0,
+    this.manualShaders = 0,
+    this.manualScriptFiles = 0,
+    this.manualPluginJars = 0,
+    this.manualTexts = 0,
+  });
+
+  factory InstanceLocalizeResult.success({
+    required int modCount,
+    required int appliedKeys,
+    required int rejectedKeys,
+    String? packPath,
+    required List<String> warnings,
+    int manualBooks = 0,
+    int manualFtbFiles = 0,
+    int manualBqFiles = 0,
+    int manualShaders = 0,
+    int manualScriptFiles = 0,
+    int manualPluginJars = 0,
+    int manualTexts = 0,
+  }) => InstanceLocalizeResult._(
+    ok: true,
+    modCount: modCount,
+    appliedKeys: appliedKeys,
+    rejectedKeys: rejectedKeys,
+    packPath: packPath,
+    warnings: warnings,
+    stage: InstanceLocalizeStage.done,
+    manualBooks: manualBooks,
+    manualFtbFiles: manualFtbFiles,
+    manualBqFiles: manualBqFiles,
+    manualShaders: manualShaders,
+    manualScriptFiles: manualScriptFiles,
+    manualPluginJars: manualPluginJars,
+    manualTexts: manualTexts,
+  );
+
+  factory InstanceLocalizeResult.failure(
+    InstanceLocalizeStage stage,
+    String error,
+  ) => InstanceLocalizeResult._(ok: false, stage: stage, error: error);
+}
+
+/// 对启动器里的一个游戏实例执行「按勾选范围一键汉化」。
+///
+/// 行为与一键汉化一致：扫描所选内容 → 翻译 → 写回/导出资源包 → 应用到实例。
+/// - [instanceDir] 必须是最终生效的游戏目录（版本隔离时是 `versions/<id>`）。
+/// - Mod 语言文件与 Patchouli 手册通过 `resourcepacks/mcworkshop_zh/` 资源包生效，
+///   不改原 JAR；FTB/BQ 任务书、光影、脚本与服务器插件就地写回（各自保留备份）。
+/// - 未勾选的类别既不会扫描也不会改写。
+Future<InstanceLocalizeResult> runInstanceOneClickLocalize({
+  required AppConfig cfg,
+  required String instanceDir,
+  required String gameVersion,
+  required InstanceLocalizeSelection selection,
+  WorkshopTranslateBackend? backend,
+  void Function(InstanceLocalizeStage stage)? onStage,
+  void Function(int done, int total)? onProgress,
+  void Function(int done, int total)? onManualProgress,
+  void Function(String message)? onLog,
+}) async {
+  try {
+    return await _runInstanceOneClickLocalizeImpl(
+      cfg: cfg,
+      instanceDir: instanceDir,
+      gameVersion: gameVersion,
+      selection: selection,
+      backend: backend,
+      onStage: onStage,
+      onProgress: onProgress,
+      onManualProgress: onManualProgress,
+      onLog: onLog,
+    );
+  } catch (e) {
+    return InstanceLocalizeResult.failure(
+      InstanceLocalizeStage.done,
+      '实例汉化过程出错：$e',
+    );
+  }
+}
+
+Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
+  required AppConfig cfg,
+  required String instanceDir,
+  required String gameVersion,
+  required InstanceLocalizeSelection selection,
+  WorkshopTranslateBackend? backend,
+  void Function(InstanceLocalizeStage stage)? onStage,
+  void Function(int done, int total)? onProgress,
+  void Function(int done, int total)? onManualProgress,
+  void Function(String message)? onLog,
+}) async {
+  if (!selection.hasAnything) {
+    return InstanceLocalizeResult.failure(
+      InstanceLocalizeStage.scanning,
+      '请先勾选至少一项要汉化的内容。',
+    );
+  }
+  if (!Directory(instanceDir).existsSync()) {
+    return InstanceLocalizeResult.failure(
+      InstanceLocalizeStage.scanning,
+      '选中的实例目录不存在：$instanceDir',
+    );
+  }
+
+  onStage?.call(InstanceLocalizeStage.scanning);
+  final sep = Platform.pathSeparator;
+  final modsDir = '$instanceDir${sep}mods';
+  var usable = <WorkshopEntry>[];
+  if (selection.mods) {
+    final scan = await scanWorkshopDirectory(
+      modsDir,
+      glossary: await cfg.effectiveGlossaryAsync(),
+      useFuzzy: cfg.useFuzzy,
+      termTypes: cfg.fuzzyTermTypes,
+    );
+    usable = scan.entries.where((e) => e.prep != null).toList();
+  }
+
+  final manualKinds = selection.manualKinds;
+  var manuals = ModpackManualScanResult(
+    patchouli: PatchouliScanResult(),
+    ftb: const FtbQuestScanResult(),
+  );
+  if (manualKinds.isNotEmpty) {
+    manuals = await scanModpackManuals(
+      instanceDir,
+      kinds: manualKinds,
+      instanceLayout: true,
+    );
+  }
+  final manualTexts = manuals.buildTexts();
+  if (usable.isEmpty && manualTexts.isEmpty) {
+    return InstanceLocalizeResult.failure(
+      InstanceLocalizeStage.scanning,
+      '所选项目中没有需要汉化的内容，请调整勾选项或确认实例已安装对应内容。',
+    );
+  }
+
+  onStage?.call(InstanceLocalizeStage.translating);
+  final translateBackend = backend ?? await _defaultBackend(cfg);
+
+  var modResult = const WorkshopTranslateResult();
+  if (usable.isNotEmpty) {
+    onLog?.call('开始翻译 Mod 语言文件（${usable.length} 个 Mod）…');
+    modResult = await translateWorkshopEntries(
+      usable,
+      translateBackend,
+      progressCb: (d, t) => onProgress?.call(d, t),
+    );
+    onLog?.call(
+      'Mod 语言文件翻译完成：新译 ${modResult.appliedKeys} 条，'
+      '校验失败 ${modResult.rejectedKeys} 条',
+    );
+    // 回填学习到的词条，失败不影响主流程。
+    try {
+      final learned = collectWorkshopLearnedTerms(usable);
+      if (learned.isNotEmpty) {
+        cfg.mergeBackGlossary(learned);
+        unawaited(cfg.persistGlossaryInBackground().catchError((_) {}));
+        cfg.saveConfig();
+      }
+    } catch (_) {}
+  }
+
+  var manualResult = const ModpackManualTranslateResult();
+  if (manualTexts.isNotEmpty) {
+    onLog?.call('开始翻译任务书 / 手册（待译 ${manualTexts.length} 条）…');
+    manualResult = await translateModpackManuals(
+      manuals,
+      translateBackend,
+      glossary: await cfg.effectiveGlossaryAsync(),
+      useFuzzy: cfg.useFuzzy,
+      termTypes: cfg.fuzzyTermTypes,
+      progressCb: (d, t) => onManualProgress?.call(d, t),
+    );
+    onLog?.call(
+      '任务书 / 手册翻译完成：成功 ${manualResult.appliedTexts} 条，'
+      '拒绝 ${manualResult.rejectedTexts} 条',
+    );
+  }
+
+  onStage?.call(InstanceLocalizeStage.exporting);
+  // 手册写回：Patchouli 生成资源包条目；FTB/BQ/光影/脚本/插件就地写回并保留备份。
+  final appliedManuals = await applyModpackManuals(manuals);
+  final warnings = <String>[
+    ...modResult.warnings,
+    ...manualResult.warnings,
+    ...appliedManuals.warnings,
+  ];
+
+  final needsPack =
+      usable.isNotEmpty || appliedManuals.resourcePackEntries.isNotEmpty;
+  String? resultPackPath;
+  if (needsPack) {
+    final out = cfg.workshopOutputDir.trim().isNotEmpty
+        ? cfg.workshopOutputDir.trim()
+        : defaultWorkshopPackName(cfg.dataDir);
+    final dir = Directory(out).parent;
+    if (!dir.existsSync()) dir.createSync(recursive: true);
+    final exported = await exportWorkshopResourcePack(
+      usable,
+      out,
+      packFormat: workshopPackFormatForVersion(gameVersion),
+      packName: 'MC 汉化启动器汉化包 · 实例',
+      extraEntries: appliedManuals.resourcePackEntries,
+    );
+    warnings.addAll(exported.warnings);
+
+    onStage?.call(InstanceLocalizeStage.applying);
+    final applied = await applyWorkshopPackAsFolderInIsolate(
+      sourceZip: exported.path,
+      instanceDir: instanceDir,
+      mcVersion: gameVersion,
+    );
+    resultPackPath = applied.packPath;
+    warnings.addAll(applied.warnings);
+  } else {
+    onLog?.call('无需生成资源包：所选内容已直接写回实例文件。');
+  }
+
+  onStage?.call(InstanceLocalizeStage.done);
+  return InstanceLocalizeResult.success(
+    modCount: usable.length,
+    appliedKeys: modResult.appliedKeys + manualResult.appliedTexts,
+    rejectedKeys: modResult.rejectedKeys + manualResult.rejectedTexts,
+    packPath: resultPackPath,
+    warnings: warnings,
+    manualBooks: manuals.bookCount,
+    manualFtbFiles: appliedManuals.ftbFilesWritten,
+    manualBqFiles: appliedManuals.bqFilesWritten,
+    manualShaders: appliedManuals.shaderPacksWritten,
+    manualScriptFiles: appliedManuals.scriptFilesWritten,
+    manualPluginJars: appliedManuals.pluginJarsWritten,
+    manualTexts: manualResult.appliedTexts,
+  );
 }
 
 /// 按用户配置构造翻译后端（与 workshop_tab 的 _translate 保持一致）。

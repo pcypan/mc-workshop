@@ -40,6 +40,7 @@ void main() {
     expect(find.text('数据与隐私'), findsNothing);
     expect(find.byKey(const Key('settings_nav_appearance')), findsOneWidget);
     expect(find.byKey(const Key('settings_nav_translation')), findsOneWidget);
+    expect(find.byKey(const Key('settings_nav_skin')), findsOneWidget);
     expect(find.byKey(const Key('settings_nav_downloads')), findsOneWidget);
     expect(find.byKey(const Key('settings_nav_about')), findsOneWidget);
     expect(find.byKey(const Key('settings_nav_diagnostics')), findsNothing);
@@ -53,6 +54,12 @@ void main() {
     );
     expect(find.byKey(const Key('settings_content_general')), findsNothing);
     expect(find.text('翻译后端'), findsWidgets);
+
+    // 搜索“皮肤”会定位到皮肤模型分类。
+    await tester.enterText(find.byKey(const Key('settings_search')), '皮肤');
+    await tester.pump();
+    expect(find.byKey(const Key('settings_content_skin')), findsOneWidget);
+    expect(find.byKey(const Key('settings_content_translation')), findsNothing);
 
     // 搜索“壁纸”会定位到外观分类，而不是把所有分类同时堆出来。
     await tester.enterText(find.byKey(const Key('settings_search')), '壁纸');

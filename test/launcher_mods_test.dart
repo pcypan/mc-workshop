@@ -10,13 +10,20 @@ import 'package:test/test.dart';
 void main() {
   group('崩溃归因', () {
     test('正常退出不报崩溃', () {
-      final d = analyzeCrash(logTail: '[12:00:00] [Render thread/INFO]: Stopping!', exitCode: 0);
+      final d = analyzeCrash(
+        logTail: '[12:00:00] [Render thread/INFO]: Stopping!',
+        exitCode: 0,
+      );
       expect(d.crashed, isFalse);
       expect(d.causes, isEmpty);
     });
 
     test('用户主动停止不算崩溃', () {
-      final d = analyzeCrash(logTail: 'anything', exitCode: -1, userStopped: true);
+      final d = analyzeCrash(
+        logTail: 'anything',
+        exitCode: -1,
+        userStopped: true,
+      );
       expect(d.crashed, isFalse);
       expect(d.headline, contains('用户'));
     });
@@ -33,7 +40,8 @@ void main() {
 
     test('UnsupportedClassVersionError → Java 版本过低', () {
       final d = analyzeCrash(
-        logTail: 'java.lang.UnsupportedClassVersionError: '
+        logTail:
+            'java.lang.UnsupportedClassVersionError: '
             'net/minecraft/client/main/Main has been compiled by a more recent '
             'version of the Java Runtime (class file version 65.0)',
         exitCode: 1,
@@ -43,7 +51,8 @@ void main() {
 
     test('多个特征同时命中时都列出来', () {
       final d = analyzeCrash(
-        logTail: 'java.lang.OutOfMemoryError\n'
+        logTail:
+            'java.lang.OutOfMemoryError\n'
             'Missing or unsupported mandatory dependencies\n'
             'Mod ID: create, Requested by: sliceanddice',
         exitCode: 1,
@@ -88,17 +97,17 @@ void main() {
 
   group('ModEntry.copyWith（局部更新，不跳页头）', () {
     ModEntry sample() => ModEntry(
-          fileName: 'foo.jar.disabled',
-          path: r'D:\mods\foo.jar.disabled',
-          enabled: false,
-          sizeBytes: 1234,
-          modId: 'foo',
-          modName: 'Foo Mod',
-          modVersion: '1.0',
-          loaderKind: 'Fabric',
-          hasZhCn: true,
-          zhName: '腐模组',
-        );
+      fileName: 'foo.jar.disabled',
+      path: r'D:\mods\foo.jar.disabled',
+      enabled: false,
+      sizeBytes: 1234,
+      modId: 'foo',
+      modName: 'Foo Mod',
+      modVersion: '1.0',
+      loaderKind: 'Fabric',
+      hasZhCn: true,
+      zhName: '腐模组',
+    );
 
     test('只改启用状态与改名，其余字段保留', () {
       final m = sample().copyWith(
@@ -140,6 +149,7 @@ void main() {
       String fileName, {
       String? fabricJson,
       Map<String, String> extra = const {},
+      Map<String, List<int>> extraBytes = const {},
     }) {
       final archive = Archive();
       void add(String name, String content) {
@@ -149,6 +159,9 @@ void main() {
 
       if (fabricJson != null) add('fabric.mod.json', fabricJson);
       extra.forEach(add);
+      extraBytes.forEach((name, bytes) {
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      });
       final data = ZipEncoder().encode(archive);
       final f = File('$modsDir${Platform.pathSeparator}$fileName');
       f.writeAsBytesSync(data);
@@ -163,9 +176,7 @@ void main() {
           'name': 'Example Mod',
           'version': '1.2.3',
         }),
-        extra: {
-          'assets/examplemod/lang/zh_cn.json': '{"item.example":"示例物品"}',
-        },
+        extra: {'assets/examplemod/lang/zh_cn.json': '{"item.example":"示例物品"}'},
       );
       final list = listMods(modsDir);
       expect(list.length, 1);
@@ -193,7 +204,7 @@ void main() {
         extra: {
           'META-INF/neoforge.mods.toml':
               'modLoader="javafml"\n[[mods]]\nmodId="neomod"\n'
-                  'displayName="Neo Mod"\nversion="2.0.0"\n',
+              'displayName="Neo Mod"\nversion="2.0.0"\n',
         },
       );
       final m = listMods(modsDir).single;
@@ -201,6 +212,93 @@ void main() {
       expect(m.modId, 'neomod');
       expect(m.modName, 'Neo Mod');
       expect(m.modVersion, '2.0.0');
+    });
+
+    test('Fabric icon 声明与多尺寸映射能解析出原图', () {
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+        '+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      makeJar(
+        'fabric-icon.jar',
+        fabricJson: jsonEncode({
+          'id': 'iconmod',
+          'name': 'Icon Mod',
+          'icon': {'64': 'small.png', '128': 'assets/iconmod/big.png'},
+        }),
+        extraBytes: {
+          'small.png': [0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4],
+          'assets/iconmod/big.png': png,
+        },
+      );
+      final m = listMods(modsDir).single;
+      expect(m.iconBytes, isNotNull);
+      expect(m.iconBytes, equals(png));
+    });
+
+    test('Forge logoFile 与 mcmod.info 的 logoFile 优先于兜底搜索', () {
+      final logo = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+        '+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      makeJar(
+        'forge-logo.jar',
+        extra: {
+          'META-INF/mods.toml':
+              'modLoader="javafml"\n[[mods]]\nmodId="forgemod"\n'
+              'displayName="Forge Mod"\nversion="1.0"\n'
+              'logoFile="Pictures/Logo.png"\n',
+        },
+        extraBytes: {'Pictures/Logo.png': logo},
+      );
+      makeJar(
+        'legacy-logo.jar',
+        extra: {
+          'mcmod.info': jsonEncode([
+            {
+              'modid': 'legacy',
+              'name': 'Legacy Mod',
+              'version': '1.0',
+              'logoFile': 'legacy.png',
+            },
+          ]),
+        },
+        extraBytes: {
+          'assets/legacy/icon.png': [0x89, 0x50, 0x4E, 0x47, 9, 9, 9, 9],
+          'legacy.png': logo,
+        },
+      );
+      final mods = listMods(modsDir);
+      expect(
+        mods.firstWhere((m) => m.modId == 'forgemod').iconBytes,
+        equals(logo),
+      );
+      expect(
+        mods.firstWhere((m) => m.modId == 'legacy').iconBytes,
+        equals(logo),
+      );
+    });
+
+    test('未声明图标时按 modid 查找常见路径，缺失则保持空', () {
+      final icon = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+        '+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      makeJar(
+        'fallback-icon.jar',
+        fabricJson: jsonEncode({'id': 'fallback', 'name': 'Fallback'}),
+        extraBytes: {'assets/fallback/icon.png': icon},
+      );
+      makeJar(
+        'no-icon.jar',
+        fabricJson: jsonEncode({'id': 'noicon', 'name': 'No Icon'}),
+      );
+      final mods = listMods(modsDir);
+      expect(
+        mods.firstWhere((m) => m.modId == 'fallback').iconBytes,
+        equals(icon),
+      );
+      expect(mods.firstWhere((m) => m.modId == 'noicon').iconBytes, isNull);
     });
 
     test('禁用/启用往返命名', () {
@@ -235,10 +333,7 @@ void main() {
       expect(dst.endsWith('dup2.jar.disabled.2'), isTrue);
       // 旧备份内容没被动过
       expect(firstBackup.lengthSync(), backupLen);
-      expect(
-        listMods(modsDir).where((m) => !m.enabled).length,
-        2,
-      );
+      expect(listMods(modsDir).where((m) => !m.enabled).length, 2);
     });
 
     test('启用时同名 jar 已存在则拒绝并抛错', () {
@@ -276,20 +371,27 @@ void main() {
       expect(listMods(modsDir), isEmpty);
     });
 
-    test('loadModsInIsolate 跨 isolate 返回 ModEntry（不捕获 WidgetsFlutterBinding）', () async {
-      makeJar(
-        'iso-mod.jar',
-        fabricJson: jsonEncode({'id': 'isomod', 'name': 'Iso Mod', 'version': '2.0'}),
-      );
-      // 之前 Isolate.run 闭包定义在 State 的 async 方法内，会连带捕获
-      // WidgetsFlutterBinding 导致 "object is unsendable"；顶层闭包只捕获
-      // String dir，这里验证能正常跨 isolate 返回可发送的 ModEntry 列表。
-      final mods = await loadModsInIsolate(modsDir);
-      expect(mods, hasLength(1));
-      expect(mods.single.modId, 'isomod');
-      expect(mods.single.modName, 'Iso Mod');
-      expect(mods.single.fileName, 'iso-mod.jar');
-    });
+    test(
+      'loadModsInIsolate 跨 isolate 返回 ModEntry（不捕获 WidgetsFlutterBinding）',
+      () async {
+        makeJar(
+          'iso-mod.jar',
+          fabricJson: jsonEncode({
+            'id': 'isomod',
+            'name': 'Iso Mod',
+            'version': '2.0',
+          }),
+        );
+        // 之前 Isolate.run 闭包定义在 State 的 async 方法内，会连带捕获
+        // WidgetsFlutterBinding 导致 "object is unsendable"；顶层闭包只捕获
+        // String dir，这里验证能正常跨 isolate 返回可发送的 ModEntry 列表。
+        final mods = await loadModsInIsolate(modsDir);
+        expect(mods, hasLength(1));
+        expect(mods.single.modId, 'isomod');
+        expect(mods.single.modName, 'Iso Mod');
+        expect(mods.single.fileName, 'iso-mod.jar');
+      },
+    );
 
     test('loadModsInIsolate 空目录返回空列表', () async {
       final empty = '$modsDir${Platform.pathSeparator}empty';
@@ -317,7 +419,11 @@ void main() {
     test('loadModsInIsolate 混入坏 jar 与噪声文件不崩溃', () async {
       makeJar(
         'good.jar',
-        fabricJson: jsonEncode({'id': 'good', 'name': 'Good Mod', 'version': '1'}),
+        fabricJson: jsonEncode({
+          'id': 'good',
+          'name': 'Good Mod',
+          'version': '1',
+        }),
       );
       // 损坏的 jar：内容完全不是 zip
       File('$modsDir${Platform.pathSeparator}broken.jar')

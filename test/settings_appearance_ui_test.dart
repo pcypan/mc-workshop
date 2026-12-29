@@ -59,5 +59,23 @@ void main() {
     await tester.pumpAndSettle();
     expect(cfg.accentColor, 'purple');
     expect(tester.takeException(), isNull);
+
+    // 自定义强调色：色块 + HEX 输入 + 拾色按钮，与界面底色自定义一致。
+    expect(find.byKey(const Key('settings_accent_custom')), findsOneWidget);
+    expect(find.byKey(const Key('settings_accent_custom_hex')), findsOneWidget);
+    expect(find.byKey(const Key('settings_accent_pick_color')), findsOneWidget);
+    await tester.ensureVisible(
+      find.byKey(const Key('settings_accent_custom_hex')),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('settings_accent_custom_hex')),
+      '#D94F70',
+    );
+    await tester.pumpAndSettle();
+    expect(cfg.accentColor, 'custom');
+    expect(cfg.accentCustomHex, '#D94F70');
+    expect(themeRefreshes, greaterThan(1));
+    expect(tester.takeException(), isNull);
   });
 }

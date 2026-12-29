@@ -23,7 +23,7 @@ import 'target_language.dart';
 import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.10.35';
+const String kAppVersionShort = '1.10.36';
 
 /// 启动时路径归一化的结果（两步各自的改动条数）。
 class PathNormalizeResult {
@@ -184,7 +184,7 @@ class SkinModelReset {
     }
     if (provider.isEmpty) {
       return '检测到供应商变更：$which 已清空（当前翻译接口还没填地址），'
-          '填好地址后到「设置 → 翻译接口」的皮肤相关下拉里重新选择。';
+          '填写地址后到「设置 → 皮肤模型」的皮肤相关下拉里重新选择。';
     }
     if (!_providerSellsImages) {
       return '检测到供应商变更：$which 已清空（当前翻译供应商为 $_providerLabel，'
@@ -192,7 +192,7 @@ class SkinModelReset {
           '本地渲染，照常能生成；要开图像取色请把翻译接口换一家。';
     }
     return '检测到供应商变更：$which 已清空（当前翻译供应商为 $_providerLabel），'
-        '请到「设置 → 翻译接口」的皮肤相关下拉里重新选择。';
+        '请到「设置 → 皮肤模型」的皮肤相关下拉里重新选择。';
   }
 }
 
@@ -254,8 +254,11 @@ class AppConfig {
   String lastJarPath = '';
   String themeMode = 'system';
 
-  /// 强调色方案：blue（默认）/ grass / purple / orange / cyan。
+  /// 强调色方案：blue（默认）/ grass / purple / orange / cyan / custom。
   String accentColor = 'blue';
+
+  /// 自定义强调色 HEX（#RRGGBB），仅 accentColor=custom 时生效。
+  String accentCustomHex = '';
 
   /// 界面底色方案：cool（默认，冷灰）/ natural / warm / slate / eye / navy / sand / custom。
   /// 只换中性色，不动强调色；默认冷灰底 + 强调蓝，老配置的显式值仍优先生效。
@@ -1429,6 +1432,7 @@ class AppConfig {
         cfg.lastJarPath = _str(data, 'lastJarPath');
         cfg.themeMode = _str(data, 'themeMode', 'system');
         cfg.accentColor = _str(data, 'accentColor', 'blue');
+        cfg.accentCustomHex = _str(data, 'accentCustomHex');
         cfg.surfaceColor = _str(data, 'surfaceColor', 'cool');
         cfg.surfaceCustomHex = _str(data, 'surfaceCustomHex');
         final savedLanMode = _str(data, 'lanAddressMode', 'auto');
@@ -1650,6 +1654,7 @@ class AppConfig {
         'lastJarPath': lastJarPath,
         'themeMode': themeMode,
         'accentColor': accentColor,
+        'accentCustomHex': accentCustomHex,
         'surfaceColor': surfaceColor,
         'surfaceCustomHex': surfaceCustomHex,
         'lanAddressMode': lanAddressMode,

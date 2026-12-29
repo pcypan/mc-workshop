@@ -46,6 +46,7 @@ import 'patchouli_tab.dart';
 import 'shader_tab.dart';
 import 'server_plugin_tab.dart';
 import 'hardcoded_tab.dart';
+import 'instance_localize_tab.dart';
 import 'launcher_tab.dart';
 import 'log_tab.dart';
 import 'mod_health_tab.dart';
@@ -64,6 +65,7 @@ import 'ui/localize_advanced_hub.dart';
 import 'ui/skin_craft_page.dart' show SkinCraftPage, SkinCraftStartMode;
 import 'ui/theme.dart';
 import 'ui/widgets.dart';
+import 'ui/window_maximize.dart' show toggleWindowMaximize;
 import 'vanilla_download_tab.dart';
 import 'welcome_dialog.dart';
 import 'workshop_tab.dart';
@@ -101,7 +103,7 @@ const List<NavGroup> kNavGroups = [
   NavGroup(
     label: '汉化',
     icon: Icons.translate_outlined,
-    tabs: {10, 15, 18, 19, 20, 2, 0, 1, 6},
+    tabs: {10, 15, 18, 19, 20, 2, 0, 1, 6, 32},
   ),
   NavGroup(label: '游戏工具', icon: Icons.construction_outlined, tabs: {16, 17}),
   NavGroup(label: '系统', icon: Icons.tune_outlined, tabs: {7, 5, 8, 21}),
@@ -189,7 +191,6 @@ void main() async {
   final savedH = winCfg?.windowHeight ?? 0;
   final savedX = winCfg?.windowX ?? 0;
   final savedY = winCfg?.windowY ?? 0;
-  final savedMax = winCfg?.windowMaximized ?? false;
   const windowOptions = WindowOptions(
     size: Size(1280, 820),
     minimumSize: Size(960, 640),
@@ -214,7 +215,6 @@ void main() async {
         await windowManager.setBounds(
           Offset(savedX, savedY) & Size(savedW, savedH),
         );
-        if (savedMax) await windowManager.maximize();
       } catch (_) {}
     }
     await windowManager.show();
@@ -396,6 +396,7 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
         surface: mcSurfaceToneFromString(cfg.surfaceColor),
         textTone: mcTextToneFromString(cfg.textColor),
         customSurfaceHex: cfg.surfaceCustomHex,
+        customAccentHex: cfg.accentCustomHex,
         cardRadius: cfg.uiCardRadius,
       ),
       darkTheme: buildMcTheme(
@@ -404,6 +405,7 @@ class _McLocalizerAppState extends State<McLocalizerApp> {
         surface: mcSurfaceToneFromString(cfg.surfaceColor),
         textTone: mcTextToneFromString(cfg.textColor),
         customSurfaceHex: cfg.surfaceCustomHex,
+        customAccentHex: cfg.accentCustomHex,
         cardRadius: cfg.uiCardRadius,
       ),
       themeMode: themeMode,
@@ -591,6 +593,20 @@ class _HomePageState extends State<HomePage>
     windowManager.isMaximized().then((v) {
       if (mounted && v != _isMax) setState(() => _isMax = v);
     });
+    // 启动时恢复上次最大化状态：等首帧事件循环跑起来再发 SC_MAXIMIZE，
+    // 在 waitUntilReadyToShow 阶段窗口未进入消息循环，最大化消息会被丢弃。
+    if (_cfg.windowMaximized) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        if (!mounted) return;
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        if (!mounted) return;
+        try {
+          if (!await windowManager.isMaximized()) {
+            await windowManager.maximize();
+          }
+        } catch (_) {}
+      });
+    }
     // 首次启动引导与启动期告警：等首帧渲染完再弹，避免遮住 loading。
     // 标记落盘由 showWelcomeIfNeeded 负责，任意退出方式都只弹一次。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -679,22 +695,7 @@ class _HomePageState extends State<HomePage>
     _updateCheckTimer?.cancel();
     // 退出前把待落盘的窗口状态写入，避免最后一次拖拽丢失。
     _windowSaveTimer?.cancel();
-    try {
-      final bounds = windowManager.getBounds();
-      unawaited(
-        bounds
-            .then((b) async {
-              _cfg
-                ..windowX = b.left
-                ..windowY = b.top
-                ..windowWidth = b.width
-                ..windowHeight = b.height
-                ..windowMaximized = await windowManager.isMaximized();
-              _cfg.saveConfig();
-            })
-            .catchError((_) {}),
-      );
-    } catch (_) {}
+    unawaited(_saveWindowState());
     _logFlushTimer?.cancel();
     // 退出时清理提权的 EasyTier core：它是独立进程，父进程退出后不会自动
     // 结束，残留会占住 RPC 端口与 TUN，下次建房连到上一个房间的僵尸网络。
@@ -723,9 +724,30 @@ class _HomePageState extends State<HomePage>
   /// 定稿四区主导航的归属。一个旧页面只属于一个一级区，二级入口再负责
   /// 直达；全局设置与帮助由顶栏固定图标进入，不与业务模块争抢层级。
   String? _areaForTab(int tab) {
-    if (const {22, 9, 25}.contains(tab)) return 'launch';
+    // 9 是启动器宿主页：独立联机视图高亮「联机」，其余（首页/工作台）归「启动」。
+    if (tab == 9) {
+      return (_launcherKey.currentState?.standaloneMultiplayerUi ?? false)
+          ? 'multiplayer'
+          : 'launch';
+    }
+    if (const {22, 25}.contains(tab)) return 'launch';
     if (const {3, 4, 12, 13, 14, 11}.contains(tab)) return 'download';
-    if (const {0, 1, 15, 18, 19, 20, 26, 27, 28, 2, 6, 30, 31}.contains(tab)) {
+    if (const {
+      0,
+      1,
+      15,
+      18,
+      19,
+      20,
+      26,
+      27,
+      28,
+      2,
+      6,
+      30,
+      31,
+      32,
+    }.contains(tab)) {
       return 'localize';
     }
     if (const {23, 16, 17, 5, 8, 21, 29}.contains(tab)) return 'tools';
@@ -740,12 +762,18 @@ class _HomePageState extends State<HomePage>
         _goTab(3);
       case 'multiplayer':
         final launcher = _launcherKey.currentState;
-        if (_tab == 9 && launcher != null) {
-          launcher.showInstanceWorkspace(tab: 1);
+        if (launcher == null) {
+          _goTab(9);
+          return;
+        }
+        final wasOnLauncher = _tab == 9;
+        launcher.enterStandaloneMultiplayerFromHome();
+        if (wasOnLauncher) {
+          // 已在启动器宿主页（工作台/账户页）时 _goTab 会提前返回，
+          // 手动重建外壳让顶栏高亮立即切到「联机」。
           setState(() {});
           _pageCtrl.forward(from: 0);
         } else {
-          launcher?.showInstanceWorkspace(tab: 1);
           _goTab(9);
         }
       case 'localize':
@@ -758,8 +786,8 @@ class _HomePageState extends State<HomePage>
   /// 首页「编辑外观 / 皮肤工坊」直接打开既有创作页的对应路径，不复制
   /// 任何生成、换色或手绘逻辑。返回首页后刷新真实 3D 舞台。
   Future<void> _openSkinCraft(SkinCraftStartMode mode) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+    final result = await Navigator.of(context).push<String>(
+      MaterialPageRoute<String>(
         builder: (_) => SkinCraftPage(
           cfg: _cfg,
           onLog: _logMsg,
@@ -775,6 +803,9 @@ class _HomePageState extends State<HomePage>
       ),
     );
     if (!mounted) return;
+    if (result == 'library') {
+      _openSkinLibrary();
+    }
     await _homeKey.currentState?.refreshSkin();
   }
 
@@ -843,20 +874,30 @@ class _HomePageState extends State<HomePage>
   Timer? _updateCheckTimer;
 
   /// 窗口拖拽/缩放会高频触发，防抖 600ms 后再写入配置。
+  ///
+  /// 最大化时不要把全屏后的窗口尺寸当成普通尺寸写回配置，否则下次启动
+  /// 记录的「还原尺寸」就等于全屏，点还原按钮会看起来完全没反应。
   void _scheduleWindowSave() {
     _windowSaveTimer?.cancel();
-    _windowSaveTimer = Timer(const Duration(milliseconds: 600), () async {
-      try {
+    _windowSaveTimer = Timer(const Duration(milliseconds: 600), () {
+      unawaited(_saveWindowState());
+    });
+  }
+
+  Future<void> _saveWindowState() async {
+    try {
+      final isMax = await windowManager.isMaximized();
+      if (!isMax) {
         final bounds = await windowManager.getBounds();
         _cfg
           ..windowX = bounds.left
           ..windowY = bounds.top
           ..windowWidth = bounds.width
-          ..windowHeight = bounds.height
-          ..windowMaximized = await windowManager.isMaximized();
-        _cfg.saveConfig();
-      } catch (_) {}
-    });
+          ..windowHeight = bounds.height;
+      }
+      _cfg.windowMaximized = isMax;
+      _cfg.saveConfig();
+    } catch (_) {}
   }
 
   /// App 层配置加载完成 / 主题变化重建后，同步到本 State。
@@ -1088,14 +1129,11 @@ class _HomePageState extends State<HomePage>
 
   void _minimize() => windowManager.minimize();
 
-  void _toggleMaximize() {
-    // 乐观更新图标，再下发窗口指令；WindowListener 也会二次校正。
-    setState(() => _isMax = !_isMax);
-    if (_isMax) {
-      windowManager.unmaximize();
-    } else {
-      windowManager.maximize();
-    }
+  Future<void> _toggleMaximize() async {
+    // 以真实窗口状态为准；还原后 WindowListener 也会二次校正。
+    await toggleWindowMaximize();
+    final isMax = await windowManager.isMaximized();
+    if (mounted && isMax != _isMax) setState(() => _isMax = isMax);
   }
 
   void _close() => windowManager.close();
@@ -1251,7 +1289,7 @@ class _HomePageState extends State<HomePage>
                   ),
                   const SizedBox(width: 11),
                   Text(
-                    'MC 工坊',
+                    'MC 汉化启动器',
                     style: TextStyle(
                       color: c.onTopBar,
                       fontSize: 20,
@@ -1265,6 +1303,7 @@ class _HomePageState extends State<HomePage>
           ),
           const SizedBox(width: 38),
           areaButton('launch', Icons.play_arrow_rounded, '启动'),
+          areaButton('multiplayer', Icons.groups_rounded, '联机'),
           areaButton('download', Icons.download_rounded, '下载'),
           areaButton('localize', Icons.translate_rounded, '汉化'),
           areaButton('tools', Icons.tune_rounded, '工具'),
@@ -1330,7 +1369,7 @@ class _HomePageState extends State<HomePage>
   /// 翻译服务四页签；旧任务入口（当前实例 / 单文件 / 批量 / 整合包）收进「任务」
   /// 下的对象切换条，原有 key 与页面跳转全部保留。
   Widget _localizeAreaNav(McColors c) {
-    const taskTabs = {0, 1, 15};
+    const taskTabs = {32, 0, 1, 15};
     final taskActive = taskTabs.contains(_tab);
     Widget tab(
       String label, {
@@ -1347,7 +1386,7 @@ class _HomePageState extends State<HomePage>
           decoration: BoxDecoration(
             border: Border(
               bottom: BorderSide(
-                color: active ? const Color(0xFF246FBD) : Colors.transparent,
+                color: active ? c.grass : Colors.transparent,
                 width: 2.5,
               ),
             ),
@@ -1357,7 +1396,7 @@ class _HomePageState extends State<HomePage>
             style: TextStyle(
               fontSize: 13.5,
               fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-              color: active ? const Color(0xFF246FBD) : const Color(0xFF5C6D7E),
+              color: active ? c.grassDeep : c.text2,
             ),
           ),
         ),
@@ -1375,12 +1414,12 @@ class _HomePageState extends State<HomePage>
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
             decoration: BoxDecoration(
-              color: active ? const Color(0xFFE3F0FE) : Colors.white,
+              color: active ? c.grassSoft : c.card,
               borderRadius: BorderRadius.circular(15),
               border: Border.all(
                 color: active
-                    ? const Color(0xFF8DBDF2)
-                    : const Color(0xFFD9E4EF),
+                    ? c.grass.withValues(alpha: 0.45)
+                    : c.line2,
               ),
             ),
             child: Row(
@@ -1389,9 +1428,7 @@ class _HomePageState extends State<HomePage>
                 Icon(
                   icon,
                   size: 14,
-                  color: active
-                      ? const Color(0xFF246FBD)
-                      : const Color(0xFF6B7E90),
+                  color: active ? c.grassDeep : c.text2,
                 ),
                 const SizedBox(width: 5),
                 Text(
@@ -1399,9 +1436,7 @@ class _HomePageState extends State<HomePage>
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                    color: active
-                        ? const Color(0xFF246FBD)
-                        : const Color(0xFF5C6D7E),
+                    color: active ? c.grassDeep : c.text2,
                   ),
                 ),
               ],
@@ -1413,9 +1448,9 @@ class _HomePageState extends State<HomePage>
 
     const advancedTabs = {18, 19, 20, 26, 27, 28, 6};
     return Container(
-      decoration: const BoxDecoration(
-        color: Color(0xFFF7FAFD),
-        border: Border(bottom: BorderSide(color: Color(0xFFD8E3ED))),
+      decoration: BoxDecoration(
+        color: c.card.withValues(alpha: 0.55),
+        border: Border(bottom: BorderSide(color: c.line2)),
       ),
       padding: const EdgeInsets.fromLTRB(24, 10, 24, 8),
       child: Column(
@@ -1424,7 +1459,7 @@ class _HomePageState extends State<HomePage>
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -1433,14 +1468,14 @@ class _HomePageState extends State<HomePage>
                       style: TextStyle(
                         fontSize: 22,
                         fontWeight: FontWeight.w800,
-                        color: Color(0xFF20364B),
+                        color: c.text,
                         height: 1.15,
                       ),
                     ),
-                    SizedBox(height: 3),
+                    const SizedBox(height: 3),
                     Text(
                       '选好对象后直接开始。扫描、预检、质检和手动导出都可以按需展开。',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF718394)),
+                      style: TextStyle(fontSize: 12, color: c.muted),
                     ),
                   ],
                 ),
@@ -1451,20 +1486,20 @@ class _HomePageState extends State<HomePage>
                   vertical: 5,
                 ),
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: c.card,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFDCE5EF)),
+                  border: Border.all(color: c.line2),
                 ),
-                child: const Row(
+                child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(Icons.circle, size: 7, color: Color(0xFF4A90E2)),
-                    SizedBox(width: 6),
+                    Icon(Icons.circle, size: 7, color: c.grass),
+                    const SizedBox(width: 6),
                     Text(
                       '上次任务已保存，可继续',
                       style: TextStyle(
                         fontSize: 11.5,
-                        color: Color(0xFF46617A),
+                        color: c.text2,
                       ),
                     ),
                   ],
@@ -1503,6 +1538,12 @@ class _HomePageState extends State<HomePage>
             const SizedBox(height: 2),
             Row(
               children: [
+                taskChip(
+                  '实例',
+                  32,
+                  'subnav_localize_instance',
+                  Icons.sports_esports_outlined,
+                ),
                 taskChip(
                   'JAR 文件',
                   0,
@@ -1577,9 +1618,7 @@ class _HomePageState extends State<HomePage>
             height: 34,
             padding: const EdgeInsets.symmetric(horizontal: 11),
             decoration: BoxDecoration(
-              color: advancedActive
-                  ? const Color(0xFFE7F2FE)
-                  : Colors.transparent,
+              color: advancedActive ? c.grassSoft : Colors.transparent,
               borderRadius: BorderRadius.circular(7),
             ),
             child: Row(
@@ -1588,9 +1627,7 @@ class _HomePageState extends State<HomePage>
                 Text(
                   advancedActive ? '高级内容 · ${_titleFor(_tab)}' : '高级内容',
                   style: TextStyle(
-                    color: advancedActive
-                        ? const Color(0xFF246FBD)
-                        : const Color(0xFF66798A),
+                    color: advancedActive ? c.grassDeep : c.text2,
                     fontSize: 12.5,
                     fontWeight: advancedActive
                         ? FontWeight.w700
@@ -1611,9 +1648,9 @@ class _HomePageState extends State<HomePage>
 
     return Container(
       height: 43,
-      decoration: const BoxDecoration(
-        color: Color(0xFFF7FAFD),
-        border: Border(bottom: BorderSide(color: Color(0xFFD8E3ED))),
+      decoration: BoxDecoration(
+        color: c.card.withValues(alpha: 0.55),
+        border: Border(bottom: BorderSide(color: c.line2)),
       ),
       child: Center(
         child: SingleChildScrollView(
@@ -1978,7 +2015,7 @@ class _HomePageState extends State<HomePage>
               onVersionSelect: () =>
                   unawaited(_launcherKey.currentState?.showInstanceDrawer()),
               onInstanceSettings: () {
-                _launcherKey.currentState?.showInstanceWorkspace(tab: 3);
+                _launcherKey.currentState?.showInstanceWorkspace(tab: 2);
                 _goTab(9);
               },
               onAccount: () {
@@ -2063,6 +2100,13 @@ class _HomePageState extends State<HomePage>
               onLog: _logMsg,
               onThemeChanged: widget.onThemeChanged,
               onOpenHelp: () => _goTab(24),
+            ),
+            // 索引 32：汉化 · 实例（从启动器实例列表选择，勾选 Mod/任务书/手册）。
+            InstanceLocalizeTab(
+              key: const ValueKey('instance_localize'),
+              cfg: _cfg,
+              onLog: _logMsg,
+              onWarn: _warnMsg,
             ),
           ], _builtTabs),
         ),
@@ -2307,6 +2351,8 @@ class _HomePageState extends State<HomePage>
     // 索引 30-31：高级内容总览 / 翻译服务。
     '高级内容',
     '翻译服务',
+    // 索引 32：实例汉化（从启动器实例列表选择）。
+    '实例汉化',
   ];
 
   /// 驾驶舱侧栏分组：覆盖全部 23 个页签（工作台 + 原 22 个功能页）。
@@ -2572,6 +2618,7 @@ class _AreaNavButtonState extends State<_AreaNavButton> {
 
   @override
   Widget build(BuildContext context) {
+    final c = McColors.of(context);
     final active = widget.active;
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -2586,16 +2633,16 @@ class _AreaNavButtonState extends State<_AreaNavButton> {
           alignment: Alignment.center,
           decoration: BoxDecoration(
             color: active
-                ? const Color(0xFFE7F2FE)
+                ? c.grassSoft
                 : _hover
-                ? const Color(0xFFEDF3F8)
+                ? c.grassSoft.withValues(alpha: 0.45)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(7),
           ),
           child: Text(
             widget.label,
             style: TextStyle(
-              color: active ? const Color(0xFF246FBD) : const Color(0xFF66798A),
+              color: active ? c.grassDeep : c.text2,
               fontSize: 12.5,
               fontWeight: active ? FontWeight.w700 : FontWeight.w500,
             ),

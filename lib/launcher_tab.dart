@@ -259,7 +259,7 @@ class LauncherTabState extends State<LauncherTab> {
 
   /// 首页“版本选择 / 实例设置 / 账户与角色”回到既有游戏中心，并定位到设置分区。
   void showLaunchSettingsFromHome() {
-    showInstanceWorkspace(tab: 3);
+    showInstanceWorkspace(tab: 2);
   }
 
   List<ModEntry> _mods = const [];
@@ -291,11 +291,11 @@ class LauncherTabState extends State<LauncherTab> {
   bool get standaloneMultiplayerUi => _standaloneMultiplayer;
 
   /// 从启动首页进入的实例工作台（对齐效果图 02-09）：顶部是
-  /// 「实例名 · 模组/联机/诊断/实例设置」与当前实例胶囊，页签在模组 /
-  /// 联机 / 诊断 / 实例设置间切换。旧的完整游戏中心仍保留给直接进入
+  /// 「实例名 · 模组/诊断/实例设置」与当前实例胶囊，页签在模组 /
+  /// 诊断 / 实例设置间切换。旧的完整游戏中心仍保留给直接进入
   /// 启动页的路径与既有测试，二者共用同一份状态与启动链路。
   bool _instanceWorkspace = false;
-  int _workspaceTab = 0; // 0 模组 1 联机 2 诊断 3 实例设置
+  int _workspaceTab = 0; // 0 模组 1 诊断 2 实例设置
   int _workspaceDiagTab = 0; // 0 Mod 体检 1 游戏日志 2 崩溃分析
   int _workspaceSettingsTab = 0; // 0 Java与内存 1 性能与窗口 2 隔离与启动 3 实例覆盖 4 版本组件
 
@@ -307,9 +307,15 @@ class LauncherTabState extends State<LauncherTab> {
   int _wsHealthElapsedMs = 0;
   final Set<int> _builtWorkspaceTabs = {};
 
+  /// 顶栏「联机」入口：进入同一个 LauncherTabState 的独立联机视图，
+  /// 同步关闭账户页与实例工作台，避免被更高优先级视图覆盖。
   void enterStandaloneMultiplayerFromHome() {
-    if (_standaloneMultiplayer) return;
-    setState(() => _standaloneMultiplayer = true);
+    if (!mounted) return;
+    setState(() {
+      _accountPage = false;
+      _instanceWorkspace = false;
+      _standaloneMultiplayer = true;
+    });
   }
 
   /// 首页进入游戏中心（版本选择/实例设置/账户）时恢复带启动卡的完整页。

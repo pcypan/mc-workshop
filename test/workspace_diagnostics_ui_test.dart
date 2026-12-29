@@ -78,7 +78,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
 
-    await tester.tap(find.byKey(const Key('workspace_tab_2')));
+    await tester.tap(find.byKey(const Key('workspace_tab_1')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1200)));

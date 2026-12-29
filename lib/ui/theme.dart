@@ -7,13 +7,14 @@ import 'package:material_ui/material_ui.dart';
 /// 强调色方案：蓝（默认）/ 草绿 / 紫 / 橙 / 青，参考 HMCL 的主题自定义。
 /// 只替换主色系（grass / grassDeep / grassSoft / onGrass / diamond），
 /// 中性色（页面 / 卡片 / 文字 / 边框）保持两套亮度原样，保证对比度稳定。
-enum McAccent { grass, blue, purple, orange, cyan }
+enum McAccent { grass, blue, purple, orange, cyan, custom }
 
 McAccent mcAccentFromString(String? v) => switch (v) {
   'grass' => McAccent.grass,
   'purple' => McAccent.purple,
   'orange' => McAccent.orange,
   'cyan' => McAccent.cyan,
+  'custom' => McAccent.custom,
   // 缺省/未知值回退到新默认强调蓝（显式 'grass' 仍可解析，老配置零变化）。
   _ => McAccent.blue,
 };
@@ -116,11 +117,42 @@ Color? mcParseSurfaceHex(String? hex) {
   );
 }
 
+/// 用户自定义强调色：以输入色为主色，按亮度派生深色 / 柔和底色 / 前景色。
+(Color, Color, Color, Color, Color) _customAccentSet(
+  Brightness b,
+  Color base,
+) {
+  final dark = b == Brightness.dark;
+  final lum = base.computeLuminance();
+  // 极暗/极亮输入做最小可见度修正，避免主色在对应主题上完全看不清。
+  final main = dark
+      ? (lum < 0.16 ? Color.lerp(base, Colors.white, 0.28)! : base)
+      : (lum > 0.82 ? Color.lerp(base, Colors.black, 0.18)! : base);
+  final deep = Color.lerp(main, Colors.black, dark ? 0.22 : 0.28)!;
+  final soft = dark
+      ? Color.lerp(main, const Color(0xFF12171A), 0.74)!
+      : Color.lerp(main, Colors.white, 0.86)!;
+  final on = main.computeLuminance() > 0.46
+      ? const Color(0xFF101410)
+      : const Color(0xFFF7FAFF);
+  final diamond = dark
+      ? const Color(0xFF52D9CB)
+      : const Color(0xFF137F76);
+  return (main, deep, soft, on, diamond);
+}
+
 /// 返回 (主色, 深主色, 软背景, 主色上文字, 辅助色)。
 (Color, Color, Color, Color, Color) _accentSet(
   Brightness b,
-  McAccent a,
-) {
+  McAccent a, {
+  String customHex = '',
+}) {
+  if (a == McAccent.custom) {
+    final fallback = b == Brightness.dark
+        ? const Color(0xFF5B9BF3)
+        : const Color(0xFF2F6FD0);
+    return _customAccentSet(b, mcParseSurfaceHex(customHex) ?? fallback);
+  }
   if (b == Brightness.dark) {
     return switch (a) {
       McAccent.blue => (
@@ -157,6 +189,10 @@ Color? mcParseSurfaceHex(String? hex) {
         const Color(0xFF213323),
         const Color(0xFF0D1408),
         const Color(0xFF52D9CB),
+      ),
+      McAccent.custom => _customAccentSet(
+        Brightness.dark,
+        const Color(0xFF5B9BF3),
       ),
     };
   }
@@ -196,6 +232,10 @@ Color? mcParseSurfaceHex(String? hex) {
       const Color(0xFFF5FAF0),
       const Color(0xFF137F76),
     ),
+    McAccent.custom => _customAccentSet(
+      Brightness.light,
+      const Color(0xFF2F6FD0),
+    ),
   };
 }
 
@@ -214,7 +254,11 @@ Color? mcParseSurfaceHex(String? hex) {
   final end = brightness == Brightness.dark
       ? Color.lerp(main, deep, 0.45)!
       : main;
-  return (start: start, end: end, on: const Color(0xFFF7FAFF));
+  // 自定义强调色可能很浅：浅色顶栏自动改用深色前景，保证标题与按钮可读。
+  final on = end.computeLuminance() > 0.62
+      ? const Color(0xFF0E1724)
+      : const Color(0xFFF7FAFF);
+  return (start: start, end: end, on: on);
 }
 
 /// 预览稿里的调色板。用 [McColors.of] 按当前亮度取色。
@@ -331,9 +375,18 @@ class McColors {
   );
 
   /// 按亮度 + 强调色派生调色板：只换主色系，中性色沿用基础版。
-  static McColors forAccent(Brightness brightness, McAccent accent) {
+  /// custom 档由 [customAccentHex] 派生；HEX 非法时回退默认强调蓝。
+  static McColors forAccent(
+    Brightness brightness,
+    McAccent accent, {
+    String customAccentHex = '',
+  }) {
     final base = brightness == Brightness.dark ? dark : light;
-    final (main, deep, soft, on, diamond) = _accentSet(brightness, accent);
+    final (main, deep, soft, on, diamond) = _accentSet(
+      brightness,
+      accent,
+      customHex: customAccentHex,
+    );
     final topBar = _mcTopBarSet(brightness, main, deep);
     return base.copyWith(
       grass: main,
@@ -646,8 +699,13 @@ class McColors {
     McSurfaceTone surface,
     McTextTone textTone, {
     String customSurfaceHex = '',
+    String customAccentHex = '',
   }) {
-    var c = forAccent(brightness, accent);
+    var c = forAccent(
+      brightness,
+      accent,
+      customAccentHex: customAccentHex,
+    );
     final s = _surfaceOverride(
       brightness,
       surface,
@@ -733,6 +791,8 @@ ThemeData buildMcTheme(
   McTextTone textTone = McTextTone.auto,
   /// 自定义界面底色 HEX，仅 surface=custom 时生效。
   String customSurfaceHex = '',
+  /// 自定义强调色 HEX，仅 accent=custom 时生效。
+  String customAccentHex = '',
   /// 卡片 / 对话框圆角；默认沿用历史 12px。
   double cardRadius = mcCardRadius,
 }) {
@@ -742,6 +802,7 @@ ThemeData buildMcTheme(
     surface,
     textTone,
     customSurfaceHex: customSurfaceHex,
+    customAccentHex: customAccentHex,
   );
   final base = ThemeData(
     useMaterial3: true,

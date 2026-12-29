@@ -163,6 +163,7 @@ enum SettingsSection {
   general,
   appearance,
   translation,
+  skin,
   downloads,
   data,
   about,
@@ -219,7 +220,7 @@ const List<_SettingsEntry> _settingsEntries = [
     description: '所有会写入磁盘或读取资源的位置都在这里；更改后新任务立即使用新路径，已有产物不会被自动移动。',
     icon: Icons.folder_copy_outlined,
     section: SettingsSection.downloads,
-    keywords: ['下载', '路径', '目录', '保存位置', '游戏中心', '资源', '整合包'],
+    keywords: ['下载', '路径', '目录', '保存位置', '游戏中心', '资源', '整合包', 'curseforge', 'cf', 'api key'],
   ),
   _SettingsEntry(
     group: '设置',
@@ -238,6 +239,23 @@ const List<_SettingsEntry> _settingsEntries = [
       '提示词',
       '缓存',
       '术语',
+    ],
+  ),
+  _SettingsEntry(
+    group: '设置',
+    title: '皮肤模型',
+    description: '皮肤工坊的配方模型、图像取色与模型提示；接口地址和密钥共用翻译服务',
+    icon: Icons.face_retouching_natural_outlined,
+    section: SettingsSection.skin,
+    keywords: [
+      '皮肤',
+      '皮肤工坊',
+      '皮肤模型',
+      '配方模型',
+      '图像取色',
+      '多模态',
+      '生图',
+      '模型',
     ],
   ),
   _SettingsEntry(
@@ -344,6 +362,7 @@ class _SettingsTabState extends State<SettingsTab> {
   late final TextEditingController _myMemoryEmailCtl;
   late final TextEditingController _updateUrlCtl;
   late final TextEditingController _downloadUrlCtl;
+  late final TextEditingController _accentCustomCtl;
   late final TextEditingController _surfaceCustomCtl;
   late final TextEditingController _gameCenterDirCtl;
   late final TextEditingController _resourceDirCtl;
@@ -361,6 +380,9 @@ class _SettingsTabState extends State<SettingsTab> {
 
   /// 使用教程是否展开（默认收起，避免设置页过长）。
   bool _showGuide = false;
+
+  /// 翻译服务页的高级设置默认折叠，避免性能参数和皮肤模型挤占首屏。
+  bool _showTranslationAdvanced = false;
 
   /// 当前 OpenAI 兼容接口预设（由已保存的地址/模型反推）。
   late String _apiPreset;
@@ -496,6 +518,9 @@ class _SettingsTabState extends State<SettingsTab> {
     _myMemoryEmailCtl = TextEditingController(text: e.myMemoryEmail);
     _updateUrlCtl = TextEditingController(text: widget.cfg.updateUrl);
     _downloadUrlCtl = TextEditingController(text: widget.cfg.downloadUrl);
+    _accentCustomCtl = TextEditingController(
+      text: widget.cfg.accentCustomHex,
+    );
     _surfaceCustomCtl = TextEditingController(
       text: widget.cfg.surfaceCustomHex,
     );
@@ -640,6 +665,7 @@ class _SettingsTabState extends State<SettingsTab> {
       _myMemoryEmailCtl,
       _updateUrlCtl,
       _downloadUrlCtl,
+      _accentCustomCtl,
       _surfaceCustomCtl,
       _gameCenterDirCtl,
       _resourceDirCtl,
@@ -884,6 +910,36 @@ class _SettingsTabState extends State<SettingsTab> {
         ),
       ),
     );
+  }
+
+  Color _accentPreviewColor() {
+    final hex = mcParseSurfaceHex(widget.cfg.accentCustomHex);
+    if (hex != null) return hex;
+    final current = widget.cfg.accentColor;
+    for (final opt in kAccentOptions) {
+      if (opt.value == current) return opt.swatch;
+    }
+    return McColors.of(context).grass;
+  }
+
+  /// 打开可视化拾色器设置自定义强调色；确认后写回配置并即时重建主题。
+  Future<void> _pickCustomAccentColor() async {
+    final current = _accentPreviewColor();
+    final picked = await ColorPickerDialog.show(
+      context,
+      initialColor: current,
+      title: '选择强调色',
+    );
+    if (picked == null || !mounted) return;
+    final hex = mcColorToHex(picked);
+    setState(() {
+      widget.cfg.accentCustomHex = hex;
+      widget.cfg.accentColor = 'custom';
+      _accentCustomCtl.text = hex;
+    });
+    widget.cfg.saveConfig();
+    widget.onLog('强调色已切换为：$hex');
+    widget.onThemeChanged?.call();
   }
 
   /// 打开可视化拾色器设置界面底色；确认后写回配置并即时重建主题。
@@ -4070,6 +4126,879 @@ class _SettingsTabState extends State<SettingsTab> {
     );
   }
 
+  /// CurseForge API Key（整合包补下）。与翻译无关，从翻译服务页独立出来，
+  /// 归到“路径与存储”分类底部，避免挤占翻译配置首屏。
+  Widget _cfKeyBlock(BuildContext context) {
+    final c = McColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'CurseForge API Key（整合包补下）',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          '公益镜像没同步新 Mod 时回退官方 API。默认使用内置公开 Key，无需申请。',
+          style: TextStyle(fontSize: 12, color: c.muted),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          '可以填多枚（每行一枚，或逗号分隔）：CF 的限流按 Key 计，'
+          '一枚撞 429 会自动换下一枚继续解析。',
+          style: TextStyle(fontSize: 11, color: c.muted),
+        ),
+        const SizedBox(height: 8),
+        TextField(
+          key: const Key('settings_cf_api_key'),
+          controller: _cfKeyCtl,
+          enabled: _cfKeyUnlocked,
+          minLines: 1,
+          maxLines: 4,
+          decoration: InputDecoration(
+            labelText: 'CurseForge API Key',
+            hintText: '一枚起，多枚自动轮换',
+            border: const OutlineInputBorder(),
+            suffixIcon: Icon(
+              _cfKeyUnlocked ? Icons.lock_open : Icons.lock,
+              size: 18,
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          _cfKeyUnlocked
+              ? '编辑中：点「确认」后生效；点「重置默认」恢复为内置公开 Key。'
+              : "已锁定：${_cfKeySummary()}，点「编辑」可修改。",
+          style: TextStyle(fontSize: 11, color: c.muted),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('settings_cf_key_edit'),
+                onPressed: _cfKeyUnlocked ? null : _requestCfKeyEdit,
+                icon: const Icon(Icons.edit_outlined, size: 16),
+                label: const Text('编辑'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('settings_cf_key_confirm'),
+                onPressed: _cfKeyUnlocked ? _confirmCfKey : null,
+                icon: const Icon(Icons.check_circle_outline, size: 16),
+                label: const Text('确认'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const Key('settings_cf_key_reset'),
+                onPressed: _resetCfKey,
+                icon: const Icon(Icons.restore, size: 16),
+                label: const Text('重置默认'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 翻译服务页的分组卡片：把原来平铺的长列表拆成「翻译连接 / 常用选项 /
+  /// 高级设置」三块，视觉上先看重点，再按需展开细节。
+  Widget _translationCard(
+    BuildContext context, {
+    Key? key,
+    required String title,
+    String? subtitle,
+    required List<Widget> children,
+  }) {
+    final c = McColors.of(context);
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: c.card2,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: c.line2),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+          Row(
+            children: [
+              Container(
+                width: 3,
+                height: 15,
+                margin: const EdgeInsets.only(right: 8),
+                decoration: BoxDecoration(
+                  color: c.grass,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              Expanded(
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: c.text,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 3),
+            Padding(
+              padding: const EdgeInsets.only(left: 11),
+              child: Text(
+                subtitle,
+                style: TextStyle(fontSize: 11, color: c.muted),
+              ),
+            ),
+          ],
+          const SizedBox(height: 10),
+          ...children,
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 统一压缩开关行的高度和说明文字，避免翻译选项区变成一大段说明文。
+  Widget _translationSwitch(
+    McColors c, {
+    Key? key,
+    required String title,
+    String? subtitle,
+    required bool value,
+    required ValueChanged<bool> onChanged,
+  }) {
+    return SwitchListTile(
+      key: key,
+      contentPadding: EdgeInsets.zero,
+      dense: true,
+      visualDensity: const VisualDensity(vertical: -2),
+      title: Text(
+        title,
+        style: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w600,
+          color: c.text,
+        ),
+      ),
+      subtitle: subtitle == null
+          ? null
+          : Text(
+              subtitle,
+              style: TextStyle(fontSize: 11, color: c.muted),
+            ),
+      value: value,
+      onChanged: onChanged,
+    );
+  }
+
+  Widget _advancedSubTitle(McColors c, String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: c.text2,
+      ),
+    ),
+  );
+
+  /// 翻译服务页：翻译连接 + 常用选项 + 默认折叠的高级设置。
+  /// 设置页和汉化区嵌入页共用这一份构建逻辑。
+  Widget _translationServiceContent(
+    BuildContext context,
+    EngineConfig e,
+  ) {
+    final c = McColors.of(context);
+    final advancedOpen = _showTranslationAdvanced;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _translationCard(
+          context,
+          key: const Key('translation_connection_card'),
+          title: '翻译连接',
+          subtitle: '选择翻译后端并填写这一家的地址、密钥和模型',
+          children: [
+            DropdownButtonFormField<BackendKind>(
+              key: const Key('settings_backend'),
+              initialValue: widget.cfg.backend,
+              isDense: true,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                labelText: '翻译后端',
+              ),
+              items: const [
+                DropdownMenuItem(
+                  value: BackendKind.freeOnline,
+                  child: Text('免费聚合（MyMemory→Google）'),
+                ),
+                DropdownMenuItem(
+                  value: BackendKind.openai,
+                  child: Text('OpenAI 兼容'),
+                ),
+                DropdownMenuItem(
+                  value: BackendKind.ollama,
+                  child: Text('本地 Ollama'),
+                ),
+                DropdownMenuItem(value: BackendKind.baidu, child: Text('百度翻译')),
+                DropdownMenuItem(value: BackendKind.deepl, child: Text('DeepL')),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() => widget.cfg.backend = v);
+                _persist();
+              },
+            ),
+            if (widget.cfg.backend == BackendKind.openai) ...[
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String>(
+                key: const Key('settings_api_preset'),
+                isExpanded: true,
+                isDense: true,
+                initialValue: _apiPreset,
+                decoration: const InputDecoration(
+                  labelText: '服务商预设（一键填入地址与模型）',
+                  border: OutlineInputBorder(),
+                ),
+                items: [
+                  ...kApiPresets.map(
+                    (p) => DropdownMenuItem(value: p.id, child: Text(p.label)),
+                  ),
+                  const DropdownMenuItem(
+                    value: 'custom',
+                    child: Text('自定义（下面手填）'),
+                  ),
+                ],
+                onChanged: (v) {
+                  if (v == null) return;
+                  final preset = presetById(v);
+                  setState(() {
+                    _apiPreset = v;
+                    // 切供应商后汉化模型一律回到「选清单」态：新预设的默认模型确定可用。
+                    _customModel = false;
+                    if (preset != null) {
+                      _baseCtl.text = preset.baseUrl;
+                      _modelCtl.text = preset.model;
+                    }
+                  });
+                  // 换了家：皮肤那两个模型槽跟着清空并提示重新选（见函数注释）。
+                  // 自定义预设没有地址，按「认不出家门」记为 custom。
+                  _blankSkinModelsOnProviderSwitch(
+                    preset != null
+                        ? AppConfig.imageProviderForBaseUrl(preset.baseUrl)
+                        : 'custom',
+                  );
+                  if (preset != null && preset.note.isNotEmpty) {
+                    widget.onLog('${preset.label}：${preset.note}');
+                  }
+                  _persist();
+                },
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _baseCtl,
+                focusNode: _baseFocus,
+                onChanged: (_) => _schedulePersist(),
+                decoration: const InputDecoration(
+                  labelText: 'API 地址',
+                  hintText: 'https://api.openai.com/v1',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('autosave_api_key'),
+                controller: _keyCtl,
+                onChanged: (_) => _schedulePersist(),
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'API 密钥',
+                  hintText: 'sk-...',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 10),
+              _buildModelPicker(),
+            ],
+            if (widget.cfg.backend == BackendKind.ollama) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _ollamaHostCtl,
+                      onChanged: (_) => _schedulePersist(),
+                      decoration: const InputDecoration(
+                        labelText: 'Ollama 地址',
+                        hintText: 'http://127.0.0.1:11434',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _ollamaModelCtl,
+                      onChanged: (_) => _schedulePersist(),
+                      decoration: const InputDecoration(
+                        labelText: '模型',
+                        hintText: 'qwen2.5:7b',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (widget.cfg.backend == BackendKind.baidu) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _baiduAppidCtl,
+                      onChanged: (_) => _schedulePersist(),
+                      decoration: const InputDecoration(
+                        labelText: '应用 ID',
+                        hintText: '百度翻译开放平台',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: _baiduSecretCtl,
+                      onChanged: (_) => _schedulePersist(),
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        labelText: '密钥',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (widget.cfg.backend == BackendKind.deepl) ...[
+              const SizedBox(height: 10),
+              TextField(
+                controller: _deeplKeyCtl,
+                onChanged: (_) => _schedulePersist(),
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'DeepL 密钥',
+                  hintText: '免费版 / 付费版均可',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 4),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('使用 DeepL 免费接口'),
+                value: e.deeplFree,
+                onChanged: (v) {
+                  setState(() => e.deeplFree = v);
+                  _persist();
+                },
+              ),
+            ],
+            if (widget.cfg.backend == BackendKind.freeOnline) ...[
+              const SizedBox(height: 8),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('MyMemory（国内稳定，免 Key）'),
+                value: e.useMyMemory,
+                onChanged: (v) {
+                  setState(() => e.useMyMemory = v);
+                  _persist();
+                },
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                title: const Text('Google 翻译（需可访问谷歌）'),
+                value: e.useGoogle,
+                onChanged: (v) {
+                  setState(() => e.useGoogle = v);
+                  _persist();
+                },
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _myMemoryEmailCtl,
+                onChanged: (_) => _schedulePersist(),
+                decoration: const InputDecoration(
+                  labelText: 'MyMemory 邮箱（填写后额度提升 10 倍）',
+                  hintText: '任意邮箱即可，如 yourname@example.com',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+            const SizedBox(height: 10),
+            DropdownButtonFormField<String>(
+              key: const Key('settings_target_language'),
+              initialValue: _targetLanguage,
+              isDense: true,
+              decoration: const InputDecoration(
+                labelText: '翻译目标语言',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              items: [
+                for (final lang in kTargetLanguages)
+                  DropdownMenuItem(value: lang, child: Text(lang)),
+              ],
+              onChanged: (v) {
+                if (v == null) return;
+                setState(() => _targetLanguage = v);
+                _schedulePersist();
+              },
+            ),
+            if (widget.cfg.backend == BackendKind.openai) ...[
+              const SizedBox(height: 8),
+              Text(
+                '支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / 硅基流动 / Moonshot 等）。',
+                style: TextStyle(fontSize: 11, color: c.muted),
+              ),
+            ],
+          ],
+        ),
+        _translationCard(
+          context,
+          key: const Key('translation_common_card'),
+          title: '常用选项',
+          subtitle: '日常使用只需要关心这几项，其余收在高级设置里',
+          children: [
+            _translationSwitch(
+              c,
+              title: '启用内置词库（约 10 万条，含 CFPA 标准词库）',
+              subtitle: 'MC 术语优先按内置词库对照',
+              value: widget.cfg.useBuiltinGlossary,
+              onChanged: (v) {
+                setState(() => widget.cfg.useBuiltinGlossary = v);
+                _persist();
+              },
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: _translationSwitch(
+                    c,
+                    title: '启用翻译缓存',
+                    subtitle: '相同原文直接命中，所有后端生效',
+                    value: widget.cfg.useCache,
+                    onChanged: (v) {
+                      setState(() => widget.cfg.useCache = v);
+                      _persist();
+                    },
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  key: const Key('settings_clear_translate_cache'),
+                  onPressed: () {
+                    final ok = widget.cfg.clearTranslationCache();
+                    widget.onLog(ok ? '已清除当前配置的翻译缓存' : '清除翻译缓存失败');
+                  },
+                  icon: const Icon(Icons.cleaning_services_outlined, size: 15),
+                  label: const Text(
+                    '清除当前翻译缓存',
+                    style: TextStyle(fontSize: 11.5),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                ),
+              ],
+            ),
+            _translationSwitch(
+              c,
+              key: const Key('settings_use_online_dict'),
+              title: '在线标准译文',
+              subtitle: '先查社区标准词典（dict.vmct.top），命中直接用；离线自动降级',
+              value: widget.cfg.useOnlineDict,
+              onChanged: (v) {
+                setState(() => widget.cfg.useOnlineDict = v);
+                _persist();
+              },
+            ),
+            _translationSwitch(
+              c,
+              title: '翻译后弹预览确认',
+              subtitle: '打包前看原文/译文对比，可逐条修改',
+              value: widget.cfg.showPreview,
+              onChanged: (v) {
+                setState(() => widget.cfg.showPreview = v);
+                _persist();
+              },
+            ),
+          ],
+        ),
+        _translationCard(
+          context,
+          key: const Key('settings_translation_advanced_card'),
+          title: '高级设置',
+          subtitle: advancedOpen
+              ? '系统提示词、术语匹配与性能参数'
+              : '系统提示词、术语匹配、性能参数（点击展开）',
+          children: [
+            InkWell(
+              key: const Key('settings_translation_advanced_toggle'),
+              borderRadius: BorderRadius.circular(8),
+              onTap: () => setState(() {
+                _showTranslationAdvanced = !_showTranslationAdvanced;
+              }),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Icon(
+                      advancedOpen
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      size: 18,
+                      color: c.muted,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      advancedOpen ? '收起高级设置' : '展开高级设置',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: c.grassDeep,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (advancedOpen)
+              Column(
+                key: const Key('translation_advanced_body'),
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SizedBox(height: 8),
+                  if (widget.cfg.backend == BackendKind.openai) ...[
+                    _advancedSubTitle(c, '系统提示词'),
+                    TextField(
+                      key: const Key('settings_prompt_field'),
+                      controller: _promptCtl,
+                      enabled: _promptUnlocked,
+                      minLines: 3,
+                      maxLines: 6,
+                      decoration: InputDecoration(
+                        labelText: '自定义翻译风格',
+                        alignLabelWithHint: true,
+                        border: const OutlineInputBorder(),
+                        suffixIcon: Icon(
+                          _promptUnlocked ? Icons.lock_open : Icons.lock,
+                          size: 18,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _promptUnlocked
+                          ? '编辑中：点「保存」后生效；点「恢复默认」还原为内置提示词。'
+                          : '已锁定：点「编辑」解锁后可修改；修改需点「保存」才会生效。',
+                      style: TextStyle(fontSize: 11, color: c.muted),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: const Key('settings_prompt_edit'),
+                            onPressed: _promptUnlocked ? null : _requestPromptEdit,
+                            icon: const Icon(Icons.edit_outlined, size: 16),
+                            label: const Text('编辑'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: const Key('settings_prompt_save'),
+                            onPressed: _promptUnlocked ? _savePrompt : null,
+                            icon: const Icon(Icons.save_outlined, size: 16),
+                            label: const Text('保存'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            key: const Key('settings_prompt_reset'),
+                            onPressed: _resetPrompt,
+                            icon: const Icon(Icons.restore, size: 16),
+                            label: const Text('恢复默认'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Divider(height: 1),
+                    ),
+                  ],
+                  _advancedSubTitle(c, '术语匹配'),
+                  _translationSwitch(
+                    c,
+                    key: const Key('autosave_use_fuzzy'),
+                    title: '模糊匹配术语（子短语替换）',
+                    subtitle: '在长句中替换已收录的子短语',
+                    value: widget.cfg.useFuzzy,
+                    onChanged: (v) {
+                      setState(() => widget.cfg.useFuzzy = v);
+                      _persist();
+                    },
+                  ),
+                  _translationSwitch(
+                    c,
+                    title: '翻译后回填术语表',
+                    subtitle: '把本次译文收录进本地术语表',
+                    value: widget.cfg.mergeBack,
+                    onChanged: (v) {
+                      setState(() => widget.cfg.mergeBack = v);
+                      _persist();
+                    },
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Divider(height: 1),
+                  ),
+                  _advancedSubTitle(c, '性能与限流'),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: const Key('autosave_temperature'),
+                          controller: _tempCtl,
+                          onChanged: (_) => _schedulePersist(),
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: '温度 (0~2)',
+                            hintText: '0.3',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _workersCtl,
+                          onChanged: (_) => _schedulePersist(),
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: '并发数 (1~24，建议 8)',
+                            hintText: '8',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _timeoutCtl,
+                          onChanged: (_) => _schedulePersist(),
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: '超时秒数',
+                            hintText: '120',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _rpmCtl,
+                          onChanged: (_) => _schedulePersist(),
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: '每分钟请求上限 (0=不限)',
+                            hintText: '0',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: TextField(
+                          controller: _retriesCtl,
+                          onChanged: (_) => _schedulePersist(),
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: '429/5xx 重试次数',
+                            hintText: '2',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    '限流遇 429 会按响应 Retry-After 或指数退避自动重试；0 次重试=遇到限流直接保留原文。',
+                    style: TextStyle(fontSize: 11, color: c.muted),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 皮肤模型页：皮肤工坊专用的配方模型与图像取色设置。
+  /// 接口地址与密钥仍复用「翻译服务」，这里只负责模型和对应提示。
+  Widget _skinModelContent(BuildContext context) {
+    final c = McColors.of(context);
+    final backendLabel = switch (widget.cfg.backend) {
+      BackendKind.freeOnline => '免费聚合（MyMemory→Google）',
+      BackendKind.openai => 'OpenAI 兼容',
+      BackendKind.ollama => '本地 Ollama',
+      BackendKind.baidu => '百度翻译',
+      BackendKind.deepl => 'DeepL',
+    };
+    final isOpenAi = widget.cfg.backend == BackendKind.openai;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          key: const Key('skin_model_api_hint'),
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+          decoration: BoxDecoration(
+            color: c.card2,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.line2),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Icon(Icons.link_rounded, size: 16, color: c.grass),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '皮肤工坊与汉化共用同一套接口',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: c.text,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      'API 地址与密钥在「翻译服务」中修改；这里只配置皮肤配方模型、图像取色和皮肤工坊使用的模型提示。',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: c.muted,
+                        height: 1.5,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton.icon(
+                key: const Key('skin_model_open_translation'),
+                onPressed: () => setState(
+                  () => _settingsSection = SettingsSection.translation,
+                ),
+                icon: const Icon(Icons.arrow_forward_rounded, size: 15),
+                label: const Text('去翻译服务'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (!isOpenAi)
+          Container(
+            key: const Key('skin_model_backend_hint'),
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.fromLTRB(14, 11, 14, 11),
+            decoration: BoxDecoration(
+              color: c.gold.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.gold.withValues(alpha: 0.35)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.info_outline_rounded, size: 16, color: c.gold),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '皮肤模型需要 OpenAI 兼容接口；当前翻译后端是「$backendLabel」。'
+                    '下方选项仍会保存，请先在「翻译服务」切换为 OpenAI 兼容后生效。',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: c.text2,
+                      height: 1.5,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        _translationCard(
+          context,
+          key: const Key('translation_skin_card'),
+          title: '皮肤模型',
+          subtitle: '不设置时默认跟随翻译模型和翻译接口；修改后立即保存',
+          children: [
+            _buildExpandModelPicker(c),
+            const SizedBox(height: 12),
+            _buildImageModelPicker(c),
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final e = widget.cfg.engine;
@@ -4086,6 +5015,10 @@ class _SettingsTabState extends State<SettingsTab> {
       const Divider(height: 20),
       const _SettingsAnchor(SettingsSection.downloads),
       _downloadPathsBlock(),
+      const Divider(height: 20),
+      const SizedBox(height: 12),
+      const Divider(height: 20),
+      _cfKeyBlock(context),
       const Divider(height: 20),
       const _SettingsAnchor(SettingsSection.data),
       _dataBackupBlock(),
@@ -4120,6 +5053,52 @@ class _SettingsTabState extends State<SettingsTab> {
               padding: const EdgeInsets.only(right: 10),
               child: _accentDot(opt.value, opt.label, opt.swatch),
             ),
+        ],
+      ),
+      const SizedBox(height: 10),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          _toneChip(
+            group: 'accent',
+            value: 'custom',
+            label: '自定义',
+            swatch: _accentPreviewColor(),
+            onTap: _pickCustomAccentColor,
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            width: 150,
+            child: TextField(
+              key: const Key('settings_accent_custom_hex'),
+              controller: _accentCustomCtl,
+              decoration: const InputDecoration(
+                labelText: 'HEX 强调色',
+                hintText: '#2F6FD0',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+              onChanged: (v) {
+                if (mcParseSurfaceHex(v) == null) return;
+                setState(() {
+                  widget.cfg.accentCustomHex = v.trim();
+                  widget.cfg.accentColor = 'custom';
+                });
+                widget.cfg.saveConfig();
+                widget.onThemeChanged?.call();
+              },
+            ),
+          ),
+          const SizedBox(width: 6),
+          IconButton(
+            key: const Key('settings_accent_pick_color'),
+            tooltip: '可视化拾色',
+            icon: const Icon(Icons.colorize_outlined, size: 18),
+            color: McColors.of(context).muted,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(),
+            onPressed: _pickCustomAccentColor,
+          ),
         ],
       ),
       const SizedBox(height: 16),
@@ -4373,572 +5352,9 @@ class _SettingsTabState extends State<SettingsTab> {
       const SizedBox(height: 14),
       const Divider(height: 20),
       const _SettingsAnchor(SettingsSection.translation),
-      const Text(
-        '翻译后端',
-        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 4),
-      Text(
-        '选择实际使用的翻译通道',
-        style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-      ),
-      const SizedBox(height: 8),
-      DropdownButtonFormField<BackendKind>(
-        key: const Key('settings_backend'),
-        initialValue: widget.cfg.backend,
-        decoration: const InputDecoration(
-          border: OutlineInputBorder(),
-          labelText: '翻译后端',
-        ),
-        items: const [
-          DropdownMenuItem(
-            value: BackendKind.freeOnline,
-            child: Text('免费聚合（MyMemory→Google）'),
-          ),
-          DropdownMenuItem(value: BackendKind.openai, child: Text('OpenAI 兼容')),
-          DropdownMenuItem(value: BackendKind.ollama, child: Text('本地 Ollama')),
-          DropdownMenuItem(value: BackendKind.baidu, child: Text('百度翻译')),
-          DropdownMenuItem(value: BackendKind.deepl, child: Text('DeepL')),
-        ],
-        onChanged: (v) {
-          if (v == null) return;
-          setState(() => widget.cfg.backend = v);
-          _persist();
-        },
-      ),
-
-      // CF Key 与翻译后端无关，独立成区放在条件折叠之外，任何翻译通道都能看到。
-      const Divider(height: 20),
-      const Text(
-        'CurseForge API Key（整合包补下）',
-        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 4),
-      Text(
-        '公益镜像没同步新 Mod 时回退官方 API。默认使用内置公开 Key，无需申请。',
-        style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-      ),
-      const SizedBox(height: 2),
-      Text(
-        '可以填多枚（每行一枚，或逗号分隔）：CF 的限流按 Key 计，'
-        '一枚撞 429 会自动换下一枚继续解析。',
-        style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
-      ),
-      const SizedBox(height: 8),
-      TextField(
-        key: const Key('settings_cf_api_key'),
-        controller: _cfKeyCtl,
-        enabled: _cfKeyUnlocked,
-        minLines: 1,
-        maxLines: 4,
-        decoration: InputDecoration(
-          labelText: 'CurseForge API Key',
-          hintText: '一枚起，多枚自动轮换',
-          border: const OutlineInputBorder(),
-          suffixIcon: Icon(
-            _cfKeyUnlocked ? Icons.lock_open : Icons.lock,
-            size: 18,
-          ),
-        ),
-      ),
-      const SizedBox(height: 6),
-      Text(
-        _cfKeyUnlocked
-            ? '编辑中：点「确认」后生效；点「重置默认」恢复为内置公开 Key。'
-            : "已锁定：${_cfKeySummary()}，点「编辑」可修改。",
-        style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
-      ),
-      const SizedBox(height: 8),
-      Row(
-        children: [
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const Key('settings_cf_key_edit'),
-              onPressed: _cfKeyUnlocked ? null : _requestCfKeyEdit,
-              icon: const Icon(Icons.edit_outlined, size: 16),
-              label: const Text('编辑'),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const Key('settings_cf_key_confirm'),
-              onPressed: _cfKeyUnlocked ? _confirmCfKey : null,
-              icon: const Icon(Icons.check_circle_outline, size: 16),
-              label: const Text('确认'),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: OutlinedButton.icon(
-              key: const Key('settings_cf_key_reset'),
-              onPressed: _resetCfKey,
-              icon: const Icon(Icons.restore, size: 16),
-              label: const Text('重置默认'),
-            ),
-          ),
-        ],
-      ),
-
-      // 后端配置只显示当前选中的通道，避免设置页堆满无关的密钥输入框。
-      if (widget.cfg.backend == BackendKind.openai) ...[
-        const Divider(height: 20),
-        const Text(
-          'OpenAI 兼容接口',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          key: const Key('settings_api_preset'),
-          isExpanded: true,
-          initialValue: _apiPreset,
-          decoration: const InputDecoration(
-            labelText: '服务商预设（一键填入地址与模型）',
-            border: OutlineInputBorder(),
-          ),
-          items: [
-            ...kApiPresets.map(
-              (p) => DropdownMenuItem(value: p.id, child: Text(p.label)),
-            ),
-            const DropdownMenuItem(value: 'custom', child: Text('自定义（下面手填）')),
-          ],
-          onChanged: (v) {
-            if (v == null) return;
-            final preset = presetById(v);
-            setState(() {
-              _apiPreset = v;
-              // 切供应商后汉化模型一律回到「选清单」态：新预设的默认模型确定可用。
-              _customModel = false;
-              if (preset != null) {
-                _baseCtl.text = preset.baseUrl;
-                _modelCtl.text = preset.model;
-              }
-            });
-            // 换了家：皮肤那两个模型槽跟着清空并提示重新选（见函数注释）。
-            // 自定义预设没有地址，按「认不出家门」记为 custom。
-            _blankSkinModelsOnProviderSwitch(
-              preset != null
-                  ? AppConfig.imageProviderForBaseUrl(preset.baseUrl)
-                  : 'custom',
-            );
-            if (preset != null && preset.note.isNotEmpty) {
-              widget.onLog('${preset.label}：${preset.note}');
-            }
-            _persist();
-          },
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _baseCtl,
-          focusNode: _baseFocus,
-          onChanged: (_) => _schedulePersist(),
-          decoration: const InputDecoration(
-            labelText: 'API 地址',
-            hintText: 'https://api.openai.com/v1',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          key: const Key('autosave_api_key'),
-          controller: _keyCtl,
-          onChanged: (_) => _schedulePersist(),
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'API 密钥',
-            hintText: 'sk-...',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 12),
-        _buildModelPicker(),
-        const SizedBox(height: 8),
-        _buildExpandModelPicker(McColors.of(context)),
-        const SizedBox(height: 12),
-        _buildImageModelPicker(McColors.of(context)),
-        const SizedBox(height: 12),
-        DropdownButtonFormField<String>(
-          key: const Key('settings_target_language'),
-          initialValue: _targetLanguage,
-          decoration: const InputDecoration(
-            labelText: '翻译目标语言',
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
-          items: [
-            for (final lang in kTargetLanguages)
-              DropdownMenuItem(value: lang, child: Text(lang)),
-          ],
-          onChanged: (v) {
-            if (v == null) return;
-            setState(() => _targetLanguage = v);
-            _schedulePersist();
-          },
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          key: const Key('settings_prompt_field'),
-          controller: _promptCtl,
-          enabled: _promptUnlocked,
-          minLines: 3,
-          maxLines: 6,
-          decoration: InputDecoration(
-            labelText: '系统提示词（自定义翻译风格）',
-            alignLabelWithHint: true,
-            border: const OutlineInputBorder(),
-            suffixIcon: Icon(
-              _promptUnlocked ? Icons.lock_open : Icons.lock,
-              size: 18,
-            ),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          _promptUnlocked
-              ? '编辑中：点「保存」后生效；点「恢复默认」还原为内置提示词。'
-              : '已锁定：点「编辑」解锁后可修改；修改需点「保存」才会生效。',
-          style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const Key('settings_prompt_edit'),
-                onPressed: _promptUnlocked ? null : _requestPromptEdit,
-                icon: const Icon(Icons.edit_outlined, size: 16),
-                label: const Text('编辑'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const Key('settings_prompt_save'),
-                onPressed: _promptUnlocked ? _savePrompt : null,
-                icon: const Icon(Icons.save_outlined, size: 16),
-                label: const Text('保存'),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                key: const Key('settings_prompt_reset'),
-                onPressed: _resetPrompt,
-                icon: const Icon(Icons.restore, size: 16),
-                label: const Text('恢复默认'),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        Text(
-          '支持任意 OpenAI 兼容接口（OpenAI / DeepSeek / 硅基流动 / Moonshot 等）',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-      ],
-      if (widget.cfg.backend == BackendKind.ollama) ...[
-        const Divider(height: 20),
-        const Text(
-          '本地 Ollama',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _ollamaHostCtl,
-                onChanged: (_) => _schedulePersist(),
-                decoration: const InputDecoration(
-                  labelText: 'Ollama 地址',
-                  hintText: 'http://127.0.0.1:11434',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                controller: _ollamaModelCtl,
-                onChanged: (_) => _schedulePersist(),
-                decoration: const InputDecoration(
-                  labelText: '模型',
-                  hintText: 'qwen2.5:7b',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
-      if (widget.cfg.backend == BackendKind.baidu) ...[
-        const Divider(height: 20),
-        const Text(
-          '百度翻译',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: TextField(
-                controller: _baiduAppidCtl,
-                onChanged: (_) => _schedulePersist(),
-                decoration: const InputDecoration(
-                  labelText: '应用 ID',
-                  hintText: '百度翻译开放平台',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: TextField(
-                controller: _baiduSecretCtl,
-                onChanged: (_) => _schedulePersist(),
-                obscureText: true,
-                decoration: const InputDecoration(
-                  labelText: '密钥',
-                  border: OutlineInputBorder(),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
-      if (widget.cfg.backend == BackendKind.deepl) ...[
-        const Divider(height: 20),
-        const Text(
-          'DeepL',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _deeplKeyCtl,
-          onChanged: (_) => _schedulePersist(),
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'DeepL 密钥',
-            hintText: '免费版 / 付费版均可',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          title: const Text('使用 DeepL 免费接口'),
-          value: e.deeplFree,
-          onChanged: (v) {
-            setState(() => e.deeplFree = v);
-            _persist();
-          },
-        ),
-      ],
-      if (widget.cfg.backend == BackendKind.freeOnline) ...[
-        const Divider(height: 20),
-        const Text(
-          '免费引擎（免 Key 在线翻译）',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '选择免费聚合要启用的引擎',
-          style: TextStyle(fontSize: 12, color: McColors.of(context).muted),
-        ),
-        SwitchListTile(
-          title: const Text('MyMemory（国内稳定，免 Key）'),
-          value: e.useMyMemory,
-          onChanged: (v) {
-            setState(() => e.useMyMemory = v);
-            _persist();
-          },
-        ),
-        SwitchListTile(
-          title: const Text('Google 翻译（需可访问谷歌）'),
-          value: e.useGoogle,
-          onChanged: (v) {
-            setState(() => e.useGoogle = v);
-            _persist();
-          },
-        ),
-        const SizedBox(height: 4),
-        TextField(
-          controller: _myMemoryEmailCtl,
-          onChanged: (_) => _schedulePersist(),
-          decoration: const InputDecoration(
-            labelText: 'MyMemory 邮箱（强烈建议填写，提升 10 倍额度）',
-            hintText: '任意邮箱即可，如 yourname@example.com',
-            helperText:
-                '匿名仅 5,000 字符/天，填写后提升到 50,000/天。'
-                '邮箱只用于向 MyMemory 申报额度，不发送邮件、不上传。',
-            helperMaxLines: 2,
-            border: OutlineInputBorder(),
-          ),
-        ),
-      ],
-
-      const Divider(height: 20),
-      const Text(
-        '翻译选项',
-        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-      ),
-      const SizedBox(height: 8),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('启用内置词库（约 10 万条，含 CFPA 标准词库）'),
-        value: widget.cfg.useBuiltinGlossary,
-        onChanged: (v) {
-          setState(() => widget.cfg.useBuiltinGlossary = v);
-          _persist();
-        },
-      ),
-      SwitchListTile(
-        key: const Key('autosave_use_fuzzy'),
-        contentPadding: EdgeInsets.zero,
-        title: const Text('模糊匹配术语（子短语替换）'),
-        value: widget.cfg.useFuzzy,
-        onChanged: (v) {
-          setState(() => widget.cfg.useFuzzy = v);
-          _persist();
-        },
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('启用翻译缓存'),
-        subtitle: const Text('相同英文文本下次直接命中，所有后端均生效（省重复请求）'),
-        value: widget.cfg.useCache,
-        onChanged: (v) {
-          setState(() => widget.cfg.useCache = v);
-          _persist();
-        },
-      ),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: OutlinedButton.icon(
-          key: const Key('settings_clear_translate_cache'),
-          onPressed: () {
-            final ok = widget.cfg.clearTranslationCache();
-            widget.onLog(ok ? '已清除当前配置的翻译缓存' : '清除翻译缓存失败');
-          },
-          icon: const Icon(Icons.cleaning_services_outlined, size: 16),
-          label: const Text('清除当前翻译缓存'),
-        ),
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('翻译后回填术语表'),
-        subtitle: const Text('把本次译文收录进本地术语表'),
-        value: widget.cfg.mergeBack,
-        onChanged: (v) {
-          setState(() => widget.cfg.mergeBack = v);
-          _persist();
-        },
-      ),
-      SwitchListTile(
-        key: const Key('settings_use_online_dict'),
-        contentPadding: EdgeInsets.zero,
-        title: const Text('在线标准译文'),
-        subtitle: const Text(
-          '汉化时先查社区标准词典（dict.vmct.top，CC BY-NC-SA 4.0），'
-          '命中直接用标准译文省 token；离线/失败自动降级',
-        ),
-        value: widget.cfg.useOnlineDict,
-        onChanged: (v) {
-          setState(() => widget.cfg.useOnlineDict = v);
-          _persist();
-        },
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('翻译后弹预览确认'),
-        subtitle: const Text('打包前先看原文/译文对比，可逐条修改'),
-        value: widget.cfg.showPreview,
-        onChanged: (v) {
-          setState(() => widget.cfg.showPreview = v);
-          _persist();
-        },
-      ),
-
-      const SizedBox(height: 12),
-      Row(
-        children: [
-          Expanded(
-            child: TextField(
-              key: const Key('autosave_temperature'),
-              controller: _tempCtl,
-              onChanged: (_) => _schedulePersist(),
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: '温度 (0~2)',
-                hintText: '0.3',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: _workersCtl,
-              onChanged: (_) => _schedulePersist(),
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: '并发数 (1~24，建议 8)',
-                hintText: '8',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: _timeoutCtl,
-              onChanged: (_) => _schedulePersist(),
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: '超时秒数',
-                hintText: '120',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-        ],
-      ),
-      const SizedBox(height: 10),
-      Row(
-        children: [
-          Expanded(
-            child: TextField(
-              controller: _rpmCtl,
-              onChanged: (_) => _schedulePersist(),
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: '每分钟请求上限 (0=不限)',
-                hintText: '0',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: TextField(
-              controller: _retriesCtl,
-              onChanged: (_) => _schedulePersist(),
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: '429/5xx 重试次数',
-                hintText: '2',
-                border: OutlineInputBorder(),
-              ),
-            ),
-          ),
-        ],
-      ),
-      Padding(
-        padding: EdgeInsets.only(top: 6),
-        child: Text(
-          '限流遇 429 会按响应 Retry-After 或指数退避自动重试；0 次重试=遇到限流直接保留原文。',
-          style: TextStyle(fontSize: 11, color: McColors.of(context).muted),
-        ),
-      ),
+      _translationServiceContent(context, e),
+      const _SettingsAnchor(SettingsSection.skin),
+      _skinModelContent(context),
     ];
     return _settingsLayout(c, allChildren);
   }

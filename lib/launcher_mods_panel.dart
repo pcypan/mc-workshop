@@ -20,6 +20,7 @@ class ModsPanel extends StatefulWidget {
   final void Function(List<ModEntry> mods)? onBatchTrash;
   final VoidCallback onRefresh;
   final VoidCallback onOpenDir;
+
   /// 从本机选择 .jar 安装到当前实例的 mods 目录（宿主负责文件选择与复制）。
   final Future<void> Function()? onInstallFiles;
 
@@ -30,8 +31,10 @@ class ModsPanel extends StatefulWidget {
   final Map<String, ModUpdateInfo> updateInfos;
   final bool checkingUpdates;
   final Future<void> Function()? onCheckUpdates;
+
   /// 更新单个普通 mod（宿主负责下载覆盖 + 旧版移入回收站）。
   final Future<void> Function(ModEntry mod, ModUpdateInfo info)? onUpdateMod;
+
   /// 批量更新选中的普通 mod（汉化 mod 由宿主跳过）。
   final Future<void> Function(List<ModEntry> mods)? onBatchUpdate;
 
@@ -62,6 +65,7 @@ class ModsPanel extends StatefulWidget {
 
 class _ModsPanelState extends State<ModsPanel> {
   final TextEditingController _query = TextEditingController();
+
   /// 0 = 全部，1 = 已启用，2 = 已禁用，3 = 可更新。
   int _group = 0;
 
@@ -84,9 +88,7 @@ class _ModsPanelState extends State<ModsPanel> {
 
   bool _hasUpdate(ModEntry m) {
     final u = widget.updateInfos[m.path];
-    return u != null &&
-        u.latest != null &&
-        (u.canUpdate || u.needsRetranslate);
+    return u != null && u.latest != null && (u.canUpdate || u.needsRetranslate);
   }
 
   /// 按分组 + 关键词过滤后的 mod 列表（不影响批量操作的真实选中集）。
@@ -275,9 +277,7 @@ class _ModsPanelState extends State<ModsPanel> {
                   icon: widget.checkingUpdates
                       ? Icons.hourglass_top
                       : Icons.sync,
-                  onTap: widget.checkingUpdates
-                      ? null
-                      : widget.onCheckUpdates,
+                  onTap: widget.checkingUpdates ? null : widget.onCheckUpdates,
                 ),
               if (_canMulti) ...[
                 const SizedBox(width: 8),
@@ -342,7 +342,10 @@ class _ModsPanelState extends State<ModsPanel> {
                             ? Center(
                                 child: Text(
                                   '没有匹配的 Mod',
-                                  style: TextStyle(fontSize: 12, color: c.muted),
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: c.muted,
+                                  ),
                                 ),
                               )
                             : ListView.separated(
@@ -396,13 +399,22 @@ class _ModsPanelState extends State<ModsPanel> {
                   '已选 ${_selected.length} / ${_visibleMods.length}',
                   style: TextStyle(fontSize: 12, color: c.text2),
                 ),
-                smallBtn(context, label: '全选', onTap: () {
-                  setState(() => _selected.addAll(
-                      _visibleMods.map((m) => m.path)));
-                }),
-                smallBtn(context, label: '取消全选', onTap: () {
-                  setState(() => _selected.clear());
-                }),
+                smallBtn(
+                  context,
+                  label: '全选',
+                  onTap: () {
+                    setState(
+                      () => _selected.addAll(_visibleMods.map((m) => m.path)),
+                    );
+                  },
+                ),
+                smallBtn(
+                  context,
+                  label: '取消全选',
+                  onTap: () {
+                    setState(() => _selected.clear());
+                  },
+                ),
                 if (widget.onBatchToggle != null)
                   smallBtn(
                     context,
@@ -420,67 +432,71 @@ class _ModsPanelState extends State<ModsPanel> {
                 // 有更新的（含已汉化需重译的）一起处理；下面原有的「批量更新」
                 // 保持不变，仍只处理勾选项。两者语义不同，各留一个。
                 if (widget.onBatchUpdate != null)
-                  Builder(builder: (context) {
-                    final updatableMods = widget.mods.where((m) {
-                      final u = widget.updateInfos[m.path];
-                      return u != null &&
-                          u.latest != null &&
-                          (u.canUpdate || u.needsRetranslate);
-                    }).toList();
-                    return Tooltip(
-                      message: updatableMods.isEmpty
-                          ? '列表里没有可用更新，先点「检查更新」'
-                          : '更新全部 ${updatableMods.length} 个有更新的 mod'
-                              '（含已汉化的会自动重译）',
-                      child: smallBtn(
-                        context,
-                        label: updatableMods.isEmpty
-                            ? '一键更新'
-                            : '一键更新 ${updatableMods.length}',
-                        icon: Icons.bolt,
-                        primary: updatableMods.isNotEmpty,
-                        onTap: updatableMods.isEmpty
-                            ? null
-                            : () {
-                                widget.onBatchUpdate!.call(updatableMods);
-                                setState(() {
-                                  _multi = false;
-                                  _selected.clear();
-                                });
-                              },
-                      ),
-                    );
-                  }),
+                  Builder(
+                    builder: (context) {
+                      final updatableMods = widget.mods.where((m) {
+                        final u = widget.updateInfos[m.path];
+                        return u != null &&
+                            u.latest != null &&
+                            (u.canUpdate || u.needsRetranslate);
+                      }).toList();
+                      return Tooltip(
+                        message: updatableMods.isEmpty
+                            ? '列表里没有可用更新，先点「检查更新」'
+                            : '更新全部 ${updatableMods.length} 个有更新的 mod'
+                                  '（含已汉化的会自动重译）',
+                        child: smallBtn(
+                          context,
+                          label: updatableMods.isEmpty
+                              ? '一键更新'
+                              : '一键更新 ${updatableMods.length}',
+                          icon: Icons.bolt,
+                          primary: updatableMods.isNotEmpty,
+                          onTap: updatableMods.isEmpty
+                              ? null
+                              : () {
+                                  widget.onBatchUpdate!.call(updatableMods);
+                                  setState(() {
+                                    _multi = false;
+                                    _selected.clear();
+                                  });
+                                },
+                        ),
+                      );
+                    },
+                  ),
                 if (widget.onBatchUpdate != null)
-                  Builder(builder: (context) {
-                    // 勾选的批量更新：选中项里有可更新的才亮，否则置灰并说清原因。
-                    final updatableCount = _selectedMods.where((m) {
-                      final u = widget.updateInfos[m.path];
-                      return u != null &&
-                          u.latest != null &&
-                          (u.canUpdate || u.needsRetranslate);
-                    }).length;
-                    return Tooltip(
-                      message: updatableCount > 0
-                          ? '只更新勾选的 $updatableCount 个 mod'
-                          : '勾选的 mod 没有可用更新，先点「检查更新」',
-                      child: smallBtn(
-                        context,
-                        label: '批量更新',
-                        icon: Icons.system_update_alt,
-                        onTap: updatableCount == 0
-                            ? null
-                            : () {
-                                final picked = _selectedMods;
-                                widget.onBatchUpdate!.call(picked);
-                                setState(() {
-                                  _multi = false;
-                                  _selected.clear();
-                                });
-                              },
-                      ),
-                    );
-                  }),
+                  Builder(
+                    builder: (context) {
+                      // 勾选的批量更新：选中项里有可更新的才亮，否则置灰并说清原因。
+                      final updatableCount = _selectedMods.where((m) {
+                        final u = widget.updateInfos[m.path];
+                        return u != null &&
+                            u.latest != null &&
+                            (u.canUpdate || u.needsRetranslate);
+                      }).length;
+                      return Tooltip(
+                        message: updatableCount > 0
+                            ? '只更新勾选的 $updatableCount 个 mod'
+                            : '勾选的 mod 没有可用更新，先点「检查更新」',
+                        child: smallBtn(
+                          context,
+                          label: '批量更新',
+                          icon: Icons.system_update_alt,
+                          onTap: updatableCount == 0
+                              ? null
+                              : () {
+                                  final picked = _selectedMods;
+                                  widget.onBatchUpdate!.call(picked);
+                                  setState(() {
+                                    _multi = false;
+                                    _selected.clear();
+                                  });
+                                },
+                        ),
+                      );
+                    },
+                  ),
                 if (widget.onBatchTrash != null)
                   smallBtn(
                     context,
@@ -605,8 +621,36 @@ class _ModsPanelState extends State<ModsPanel> {
     );
   }
 
-  Widget _modIcon(ModEntry m) {
-    // 没有真实 Mod 图标素材，用稳定色块 + 首字母/拼图符号替代，避免列表变成纯文字。
+  Widget _modIcon(BuildContext context, ModEntry m) {
+    final c = McColors.of(context);
+    final bytes = m.iconBytes;
+    if (bytes != null && bytes.isNotEmpty) {
+      return Container(
+        width: 34,
+        height: 34,
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: c.card,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: c.line2),
+        ),
+        child: Image.memory(
+          bytes,
+          key: ValueKey('mod_icon_${m.fileName}'),
+          width: 34,
+          height: 34,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (_, _, _) => _fallbackModIcon(m),
+        ),
+      );
+    }
+    return _fallbackModIcon(m);
+  }
+
+  Widget _fallbackModIcon(ModEntry m) {
+    // jar 里没带图标素材时，用稳定色块 + 首字母替代，避免列表变成纯文字。
     const palette = [
       Color(0xFF3B82F6),
       Color(0xFF22A06B),
@@ -672,7 +716,7 @@ class _ModsPanelState extends State<ModsPanel> {
                 ),
               ),
             ],
-            _modIcon(m),
+            _modIcon(context, m),
             const SizedBox(width: 12),
             Expanded(
               child: Column(
@@ -776,7 +820,10 @@ class _ModsPanelState extends State<ModsPanel> {
               child: _multi
                   ? (updateReady
                         ? McPill('可更新', tone: McTone.warn)
-                        : Text('—', style: TextStyle(fontSize: 11.5, color: c.muted)))
+                        : Text(
+                            '—',
+                            style: TextStyle(fontSize: 11.5, color: c.muted),
+                          ))
                   : updateReady && widget.onUpdateMod != null
                   ? Align(
                       alignment: Alignment.centerLeft,

@@ -45,7 +45,17 @@ void main() {
       ),
     ));
     await tester.pump();
-    // 系统提示词在长列表靠后位置，滚动直到输入框进入视口。
+    // 高级设置默认折叠：先展开，再滚动到系统提示词区块。
+    final toggle = find.byKey(const Key('settings_translation_advanced_toggle'));
+    for (var i = 0; i < 20 && toggle.evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -240));
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    // 系统提示词在展开区上方，滚动直到输入框进入视口。
     for (var i = 0; i < 40; i++) {
       // 以按钮为终点：输入框之上还有状态文案，输入框可见时按钮仍在视口下方。
       if (find.byKey(const Key('settings_prompt_edit')).evaluate().isNotEmpty) {
@@ -54,6 +64,8 @@ void main() {
       await tester.drag(find.byType(ListView).first, const Offset(0, -400));
       await tester.pump();
     }
+    await tester.ensureVisible(find.byKey(const Key('settings_prompt_edit')));
+    await tester.pumpAndSettle();
   }
 
   TextField promptField(WidgetTester tester) =>

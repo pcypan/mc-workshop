@@ -178,6 +178,64 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('编辑器返回皮肤库会把意图带回调用方', (tester) async {
+    final tmp = Directory.systemTemp.createTempSync('skin_craft_nav');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await tester.binding.setSurfaceSize(const Size(1100, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    String? popped;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: TextButton(
+                key: const Key('open_craft_for_nav'),
+                onPressed: () async {
+                  popped = await Navigator.of(context).push<String>(
+                    MaterialPageRoute<String>(
+                      builder: (_) => SkinCraftPage(
+                        cfg: AppConfig(dataDir: tmp.path),
+                        onLog: (_) {},
+                        onWarn: (_) {},
+                        onSaved: () {},
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('打开皮肤工坊'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const Key('open_craft_for_nav')));
+    await tester.pumpAndSettle();
+
+    // 打开皮肤编辑器，再点顶部「返回皮肤库」。
+    await tester.tap(find.byKey(const Key('skin_craft_edit_open')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('skin_edit_back_library')), findsOneWidget);
+    // 直接调用按钮回调，避开 DraggableAppBar 标题栏在无窗口测试里的手势层。
+    final backButton = tester.widget<TextButton>(
+      find.byKey(const Key('skin_edit_back_library')),
+    );
+    backButton.onPressed!();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // 皮肤工坊必须把 library 结果带回调用方，由主壳切到皮肤库页；
+    // 修复前这里只 pop 一层，从首页进入会退回主界面。
+    expect(popped, 'library');
+    expect(tester.takeException(), isNull);
+  });
+
   test('生成预览与皮肤库共用同一套 SkinFigure 渲染', () {
     // 生成器不再自绘小人：UV 分区、体型、缩放必须由 skin_preview.dart 统一提供。
     final src = File('lib/ui/skin_craft_page.dart').readAsStringSync();

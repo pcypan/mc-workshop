@@ -63,11 +63,11 @@ void main() {
     await pumpHome(tester, await cfgIn(tmp));
 
     expect(tester.takeException(), isNull);
-    for (final area in ['launch', 'download', 'localize', 'tools']) {
+    for (final area in ['launch', 'multiplayer', 'download', 'localize', 'tools']) {
       expect(find.byKey(Key('top_area_$area')), findsOneWidget);
     }
-    // 四区主导航：联机归入「启动」下的实例工作台，不再单独占顶栏。
-    expect(find.byKey(const Key('top_area_multiplayer')), findsNothing);
+    // 五区主导航：联机提升为顶栏独立入口，不再占实例工作台页签。
+    expect(find.byKey(const Key('top_area_multiplayer')), findsOneWidget);
     expect(find.byKey(const Key('home_launch_game')), findsOneWidget);
     expect(find.byKey(const Key('home_version_select')), findsOneWidget);
     expect(find.byKey(const Key('home_instance_settings')), findsOneWidget);

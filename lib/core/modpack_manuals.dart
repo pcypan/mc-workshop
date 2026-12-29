@@ -141,24 +141,39 @@ class ModpackPluginJar {
 /// 只认任意层级里名为 `plugins` 的目录（含 `server/plugins/`），
 /// 且 jar 根上要有 `plugin.yml` / `bungee.yml` / `velocity-plugin.json`；
 /// `mods/` 下的普通 Mod 不会被误当成插件重复处理。
-Future<List<ModpackPluginJar>> scanServerPluginJars(String root) async {
+///
+/// [instanceLayout] 为 true 时只查实例根下的 `plugins/` 与 `server/plugins/`，
+/// 不再整棵递归——真实 `.minecraft` 根还有 libraries / assets / versions，
+/// 整棵遍历既慢又可能误扫依赖缓存。
+Future<List<ModpackPluginJar>> scanServerPluginJars(
+  String root, {
+  bool instanceLayout = false,
+}) async {
   final dir = Directory(root);
   if (!dir.existsSync()) return const [];
   final base = dir.absolute.path.replaceAll('\\', '/').toLowerCase();
   final pluginDirs = <String>[];
-  try {
-    await for (final e in dir.list(recursive: true, followLinks: false)) {
-      if (e is! Directory) continue;
-      final norm = e.absolute.path.replaceAll('\\', '/');
-      final rel = norm.toLowerCase().startsWith(base)
-          ? norm.substring(base.length).toLowerCase()
-          : norm.toLowerCase();
-      if (rel.contains('/mods/')) continue;
-      if (rel.split('/').last != 'plugins') continue;
-      pluginDirs.add(e.path);
+  if (instanceLayout) {
+    final sep = Platform.pathSeparator;
+    for (final rel in ['plugins', 'server${sep}plugins']) {
+      final candidate = '$root$sep$rel';
+      if (Directory(candidate).existsSync()) pluginDirs.add(candidate);
     }
-  } catch (_) {
-    // 目录读不了就当作没有插件，不打断整包流水线。
+  } else {
+    try {
+      await for (final e in dir.list(recursive: true, followLinks: false)) {
+        if (e is! Directory) continue;
+        final norm = e.absolute.path.replaceAll('\\', '/');
+        final rel = norm.toLowerCase().startsWith(base)
+            ? norm.substring(base.length).toLowerCase()
+            : norm.toLowerCase();
+        if (rel.contains('/mods/')) continue;
+        if (rel.split('/').last != 'plugins') continue;
+        pluginDirs.add(e.path);
+      }
+    } catch (_) {
+      // 目录读不了就当作没有插件，不打断整包流水线。
+    }
   }
   final out = <ModpackPluginJar>[];
   final seen = <String>{};
@@ -394,32 +409,56 @@ class ModpackManualScanResult {
 /// 扫描解包目录中的手册类文本。仅扫描，不做任何写回。
 ///
 /// [unpackDir] 是整合包解包后的临时目录（overrides 已提升到根）。
-Future<ModpackManualScanResult> scanModpackManuals(String unpackDir) async {
-  final collect = await collectJarsFromDir(unpackDir);
+/// [kinds] 非空时只扫描指定类别，未选类别直接返回空结果、不做磁盘 IO；
+/// [instanceLayout] 用于真实游戏实例目录：Patchouli 只扫 `mods/*.jar`、
+/// 服务器插件只查根下 `plugins/` 与 `server/plugins/`，避免误扫 `.minecraft`
+/// 里的 libraries / assets / versions 拖慢或误判。
+Future<ModpackManualScanResult> scanModpackManuals(
+  String unpackDir, {
+  Set<ModpackManualKind>? kinds,
+  bool instanceLayout = false,
+}) async {
+  final wanted = kinds ?? ModpackManualKind.values.toSet();
   final files = <PatchouliBookFile>[];
   final bookIds = <String>{};
-  var index = 0;
-  for (final jar in collect.jars) {
-    index++;
-    // scanPatchouliBooks 是同步解压 + JSON 解析：单个 jar 几百毫秒，
-    // 几百个连续跑会把事件循环占满（实测 123 个 jar 冻结 UI 35 秒）。
-    // 每 4 个让出一帧，保证进度条与窗口消息能处理。
-    if (index % 4 == 0) await Future<void>.delayed(Duration.zero);
-    final one = scanPatchouliBooks(jar);
-    files.addAll(one.files);
-    bookIds.addAll(one.bookIds);
+  if (wanted.contains(ModpackManualKind.patchouli)) {
+    final jarRoot = instanceLayout
+        ? '$unpackDir${Platform.pathSeparator}mods'
+        : unpackDir;
+    final collect = await collectJarsFromDir(jarRoot);
+    var index = 0;
+    for (final jar in collect.jars) {
+      index++;
+      // scanPatchouliBooks 是同步解压 + JSON 解析：单个 jar 几百毫秒，
+      // 几百个连续跑会把事件循环占满（实测 123 个 jar 冻结 UI 35 秒）。
+      // 每 4 个让出一帧，保证进度条与窗口消息能处理。
+      if (index % 4 == 0) await Future<void>.delayed(Duration.zero);
+      final one = scanPatchouliBooks(jar);
+      files.addAll(one.files);
+      bookIds.addAll(one.bookIds);
+    }
+    files.sort((a, b) => a.entryName.compareTo(b.entryName));
   }
-  files.sort((a, b) => a.entryName.compareTo(b.entryName));
   // FTB / BQ / 脚本三段仍是同步目录遍历，但体量远小于 jar 扫描；
   // 每段之间让出一帧，避免几段连起来又凑成一次长冻结。
   await Future<void>.delayed(Duration.zero);
-  final ftb = scanFtbQuests(unpackDir);
+  final ftb = wanted.contains(ModpackManualKind.ftbQuests)
+      ? scanFtbQuests(unpackDir)
+      : const FtbQuestScanResult();
   await Future<void>.delayed(Duration.zero);
-  final bq = scanBqQuestsDir(unpackDir);
-  final shaders = await scanShaderPacks(unpackDir);
+  final bq = wanted.contains(ModpackManualKind.bqQuests)
+      ? scanBqQuestsDir(unpackDir)
+      : const <BqQuestFileScan>[];
+  final shaders = wanted.contains(ModpackManualKind.shader)
+      ? await scanShaderPacks(unpackDir)
+      : const <ModpackShaderPack>[];
   await Future<void>.delayed(Duration.zero);
-  final scripts = scanScriptDir(unpackDir);
-  final plugins = await scanServerPluginJars(unpackDir);
+  final scripts = wanted.contains(ModpackManualKind.script)
+      ? scanScriptDir(unpackDir)
+      : const <ScriptFileScan>[];
+  final plugins = wanted.contains(ModpackManualKind.serverPlugin)
+      ? await scanServerPluginJars(unpackDir, instanceLayout: instanceLayout)
+      : const <ModpackPluginJar>[];
   return ModpackManualScanResult(
     patchouli: PatchouliScanResult(files: files, bookIds: bookIds),
     ftb: ftb,

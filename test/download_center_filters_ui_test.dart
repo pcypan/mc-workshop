@@ -2,6 +2,7 @@
 /// 独立文件：widget binding 会拦截 HttpClient。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -14,6 +15,8 @@ Widget _buildPanel({
   DownloadCenterSeed? seed,
   CenterKind? initialKind,
   bool withModpackCenter = true,
+  bool browseOnStart = false,
+  CenterBrowseFetcher? browseFetcher,
   String gameVersion = '1.21.1',
   String loader = 'forge',
 }) {
@@ -32,7 +35,8 @@ Widget _buildPanel({
             onLog: (_) {},
             onWarn: (_) {},
             onInstalled: () {},
-            browseOnStart: false, // 离线渲染：不自动拉热门
+            browseOnStart: browseOnStart, // 默认离线渲染，不自动拉热门
+            browseFetcher: browseFetcher,
             onOpenModpackCenter: withModpackCenter ? () {} : null,
             seed: seed,
             initialKind: initialKind,
@@ -203,6 +207,91 @@ void main() {
         findsNothing);
     // 只剩下载目录的一个「更改」。
     expect(find.text('更改'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('非整合包分类不残留整合包下载/安装入口', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    for (final kind in [
+      CenterKind.mod,
+      CenterKind.resourcepack,
+      CenterKind.shader,
+      CenterKind.datapack,
+    ]) {
+      await tester.pumpWidget(
+        _buildPanel(
+          seed: DownloadCenterSeed(kind: kind, results: [
+            CenterItem(platform: 'modrinth', id: 'sample', title: '示例资源'),
+          ]),
+          initialKind: kind,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('download_modpack_footer')),
+        findsNothing,
+        reason: '${kind.name} 分类不应显示整合包目录卡',
+      );
+      expect(find.textContaining('下载目录：'), findsNothing);
+      expect(find.textContaining('本页只负责下载'), findsNothing);
+      expect(tester.takeException(), isNull);
+    }
+
+    // 整合包分类仍保留下载目录卡。
+    await tester.pumpWidget(
+      _buildPanel(seed: const DownloadCenterSeed(kind: CenterKind.modpack)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('download_modpack_footer')), findsOneWidget);
+    expect(find.textContaining('下载目录：'), findsWidgets);
+  });
+
+  testWidgets('首屏加载显示骨架屏而不是旧版单圈加载卡片', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final gate = Completer<List<CenterItem>>();
+    await tester.pumpWidget(
+      _buildPanel(
+        initialKind: CenterKind.resourcepack,
+        browseOnStart: true,
+        browseFetcher:
+            ({
+              required query,
+              required kind,
+              required platform,
+              required sort,
+              required category,
+              required gameVersion,
+              required loader,
+              required page,
+              required limit,
+            }) => gate.future,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.byKey(const Key('download_loading_skeleton')), findsOneWidget);
+    expect(find.byKey(const Key('download_modpack_footer')), findsNothing);
+    // 骨架屏内保留当前分类标题与加载提示。
+    expect(find.text('热门资源包'), findsOneWidget);
+    expect(find.textContaining('正在加载热门资源包'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    gate.complete([
+      CenterItem(
+        platform: 'modrinth',
+        id: 'fresh',
+        title: 'FreshPack',
+        zhName: '新资源包',
+      ),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('download_loading_skeleton')), findsNothing);
+    expect(find.text('新资源包'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

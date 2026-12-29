@@ -1520,6 +1520,9 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     if (s.contains('失败') || s.contains('不存在') || s.contains('未匹配')) {
       return c.red;
     }
+    if (s.contains('正在') || s.contains('加载') || s.contains('搜索')) {
+      return c.grass;
+    }
     return c.muted;
   }
 
@@ -1582,6 +1585,16 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              // 标题左侧强调色竖条：与 McPageHead / 面板保持统一视觉语汇。
+              Container(
+                width: 4,
+                height: 36,
+                margin: const EdgeInsets.only(right: 12, top: 1),
+                decoration: BoxDecoration(
+                  color: c.grass,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1589,24 +1602,25 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                     Text(
                       _pageTitle,
                       style: TextStyle(
-                        fontSize: 24,
+                        fontSize: 22,
                         fontWeight: FontWeight.w800,
                         color: c.text,
                         height: 1.15,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 5),
                     Text(
                       widget.gameVersion.isEmpty
                           ? '查找模组、整合包与游戏内容。挑好版本后即可安装，或直接交给汉化工作区。'
                           : '查找模组、整合包与游戏内容。当前实例 ${widget.gameVersion} ${widget.loader}，挑好版本后即可安装。',
-                      style: TextStyle(fontSize: 12.5, color: c.muted),
+                      style: TextStyle(fontSize: 12, color: c.muted),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(width: 12),
-              Container(
+              if (!(_busy && _results.isEmpty)) ...[
+                const SizedBox(width: 12),
+                Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 12,
                   vertical: 7,
@@ -1619,13 +1633,12 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Container(
-                      width: 7,
-                      height: 7,
-                      decoration: BoxDecoration(
-                        color: _busy || _progress != null ? c.grass : c.muted,
-                        shape: BoxShape.circle,
-                      ),
+                    McBusyIcon(
+                      busy: _busy || _progress != null,
+                      icon: Icons.circle,
+                      size: 8,
+                      color: _busy || _progress != null ? c.grass : c.muted,
+                      strokeWidth: 1.6,
                     ),
                     const SizedBox(width: 7),
                     Text(
@@ -1639,6 +1652,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                   ],
                 ),
               ),
+              ],
             ],
           ),
           const SizedBox(height: 14),
@@ -1994,7 +2008,8 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                 ),
             ],
           ),
-          if (_status.isNotEmpty) ...[
+          // 首屏加载时由下方骨架屏展示进度，不再叠加旧式状态条。
+          if (_status.isNotEmpty && !(_busy && _results.isEmpty)) ...[
             const SizedBox(height: 10),
             // 状态反馈带语义底色，贴近 PCL2 的提示块视觉（而非裸文字）。
             Container(
@@ -2187,16 +2202,21 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
     );
   }
 
-  /// 整合包下载目录与说明卡片：跟随左侧结果区滚动，不再把整页撑高。
+  /// 结果区底部说明：只有当前分类确实相关时才显示。
+  /// 整合包目录卡仅在整合包分类出现，避免资源包/光影/数据包页残留旧入口。
   Widget _footerPanels(McColors c) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
+    if (_kind != CenterKind.modpack && _kind != CenterKind.mod) {
+      return const SizedBox.shrink();
+    }
+    final children = <Widget>[];
+    if (_kind == CenterKind.modpack) {
+      children.addAll([
         const SizedBox(height: 12),
         McPanel(
-          title: '整合包',
+          key: const Key('download_modpack_footer'),
+          title: '整合包目录',
           note: widget.onOpenModpackCenter == null
-              ? 'Modrinth .mrpack / CurseForge .zip → 只下载文件，安装走弹窗'
+              ? 'Modrinth .mrpack / CurseForge .zip → 下载后可直接安装'
               : '识别 / 解包 / 补下 Mod / 安装 / 重打包 已合并',
           icon: Icons.folder_zip_outlined,
           child: widget.onOpenModpackCenter == null
@@ -2205,8 +2225,7 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                   children: [
                     Text(
                       '这里只把整合包文件（.mrpack / CurseForge .zip）下载到下方目录，'
-                      '不在本页安装，省掉安装前等这一页加载的时间。'
-                      '可点「更改」自选下载目录。',
+                      '下载完成后可在弹出的安装窗里继续安装。可点「更改」自选下载目录。',
                       style: TextStyle(fontSize: 11.5, color: c.muted),
                     ),
                     const SizedBox(height: 10),
@@ -2234,12 +2253,6 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                           ),
                         ),
                       ],
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '本页只负责下载；安装请回「游戏中心」点「安装整合包」，'
-                      '那里会直接弹出安装窗，不用再等这一页加载。',
-                      style: TextStyle(fontSize: 11, color: c.text2),
                     ),
                   ],
                 )
@@ -2289,12 +2302,21 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
                   ],
                 ),
         ),
-        const SizedBox(height: 8),
-        const McNote(
-          'Mod/整合包走 PCL 的多源镜像 + SHA1 校验；单个文件超过 256 KB 会自动分块并发，'
-          '中断后可从 .part 续传。CurseForge 使用国内镜像，无需 API Key。',
-        ),
-      ],
+      ]);
+    }
+    children.addAll([
+      const SizedBox(height: 8),
+      McNote(
+        _kind == CenterKind.modpack
+            ? '整合包走 PCL 的多源镜像 + SHA1 校验；单个文件超过 256 KB 会自动分块并发，'
+                  '中断后可从 .part 续传。CurseForge 使用国内镜像，无需 API Key。'
+            : 'Mod 走 PCL 的多源镜像 + SHA1 校验；单个文件超过 256 KB 会自动分块并发，'
+                  '中断后可从 .part 续传。CurseForge 使用国内镜像，无需 API Key。',
+      ),
+    ]);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
     );
   }
 
@@ -2790,8 +2812,180 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
   }
 
   Widget _loadingPanel(McColors c) {
+    final msg = _status.isNotEmpty
+        ? _status
+        : (_browsing ? '正在加载热门$_kindLabel…' : '正在搜索$_kindLabel…');
+    final listCard = _skeletonListCard(c, msg);
+    final detailCard = _skeletonDetailCard(c);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final wide = constraints.maxWidth >= 920;
+        if (!wide) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(height: 390, child: listCard),
+              const SizedBox(height: 12),
+              SizedBox(height: 350, child: detailCard),
+            ],
+          );
+        }
+        return SizedBox(
+          height: 470,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(flex: 3, child: listCard),
+              const SizedBox(width: 14),
+              Expanded(flex: 2, child: detailCard),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// 骨架屏色块：中性底 + 强调色高光，亮暗主题与自定义强调色自适应。
+  Widget _skeletonBar(
+    McColors c, {
+    double? width,
+    double height = 12,
+    double radius = 6,
+    bool accent = false,
+  }) {
+    final base = accent
+        ? c.grass.withValues(alpha: 0.16)
+        : Color.lerp(c.card, c.text, 0.09)!;
+    final highlight = accent
+        ? c.grass.withValues(alpha: 0.32)
+        : Color.lerp(c.card, c.text, 0.17)!;
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 14, 18, 26),
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [base, highlight, base],
+          stops: const [0.1, 0.5, 0.9],
+        ),
+      ),
+    );
+  }
+
+  Widget _skeletonListCard(McColors c, String msg) {
+    final rows = [
+      for (var i = 0; i < 6; i++)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
+          child: Row(
+            children: [
+              _skeletonBar(c, width: 38, height: 38, radius: 10, accent: true),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _skeletonBar(c, width: 150 + (i % 3) * 46, height: 13),
+                    const SizedBox(height: 8),
+                    _skeletonBar(c, width: 220 + (i % 2) * 60, height: 9),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              _skeletonBar(c, width: 54, height: 22, radius: 11),
+            ],
+          ),
+        ),
+    ];
+    return TweenAnimationBuilder<double>(
+      key: const Key('download_loading_skeleton'),
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 320),
+      curve: Curves.easeOut,
+      builder: (context, t, child) => Opacity(
+        opacity: 0.55 + 0.45 * t,
+        child: Transform.translate(offset: Offset(0, 4 * (1 - t)), child: child),
+      ),
+      child: Container(
+        decoration: BoxDecoration(
+          color: c.card,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: c.line2),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // 顶部细进度条：强调色随主题/自定义强调色变化。
+            LinearProgressIndicator(
+              minHeight: 3,
+              color: c.grass,
+              backgroundColor: c.grass.withValues(alpha: 0.14),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 11, 16, 10),
+              child: Row(
+                children: [
+                  Container(
+                    width: 3,
+                    height: 13,
+                    decoration: BoxDecoration(
+                      color: c.grass,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: 9),
+                  Text(
+                    _listTitle,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: c.text,
+                    ),
+                  ),
+                  const Spacer(),
+                  SizedBox(
+                    width: 13,
+                    height: 13,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: c.grass,
+                    ),
+                  ),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      msg,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: c.grassDeep,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 1, color: c.line2),
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: rows,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _skeletonDetailCard(McColors c) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
       decoration: BoxDecoration(
         color: c.card,
         borderRadius: BorderRadius.circular(14),
@@ -2802,43 +2996,55 @@ class _DownloadCenterPanelState extends State<DownloadCenterPanel> {
         children: [
           Row(
             children: [
-              Text(
-                _listTitle,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                  color: c.text,
+              _skeletonBar(c, width: 52, height: 52, radius: 13, accent: true),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _skeletonBar(c, width: 170, height: 16),
+                    const SizedBox(height: 9),
+                    _skeletonBar(c, width: 108, height: 10),
+                  ],
                 ),
-              ),
-              const Spacer(),
-              Text(
-                'Modrinth · CurseForge · MC百科',
-                style: TextStyle(fontSize: 10.5, color: c.muted),
               ),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 26),
-            child: Column(
-              children: [
-                SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2.4,
-                    color: c.grass,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  _status.isEmpty
-                      ? (_browsing ? '正在加载热门列表…' : '正在搜索…')
-                      : _status,
-                  style: TextStyle(fontSize: 12, color: c.text2),
-                  textAlign: TextAlign.center,
-                ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              for (final w in const [58.0, 72.0, 48.0]) ...[
+                _skeletonBar(c, width: w, height: 22, radius: 11, accent: true),
+                const SizedBox(width: 7),
               ],
+            ],
+          ),
+          const SizedBox(height: 16),
+          Divider(height: 1, color: c.line2),
+          const SizedBox(height: 16),
+          for (final f in const [1.0, 0.92, 0.78, 0.86, 0.55]) ...[
+            FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: f,
+              child: _skeletonBar(c, height: 10),
             ),
+            const SizedBox(height: 11),
+          ],
+          const Spacer(),
+          Container(
+            height: 42,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  c.grass.withValues(alpha: 0.22),
+                  c.grass.withValues(alpha: 0.12),
+                ],
+              ),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.grass.withValues(alpha: 0.30)),
+            ),
+            alignment: Alignment.center,
+            child: _skeletonBar(c, width: 96, height: 12, accent: true),
           ),
         ],
       ),

@@ -5,10 +5,9 @@
 part of 'launcher_tab.dart';
 
 extension _LauncherWorkspace on LauncherTabState {
-  static const List<String> _workspaceTabLabels = ['模组', '联机', '诊断', '实例设置'];
+  static const List<String> _workspaceTabLabels = ['模组', '诊断', '实例设置'];
   static const List<String> _workspaceTabDescs = [
     '管理当前实例的模组、更新和启停状态。',
-    '按联机场景选择入口，只展开当前需要的内容。',
     '启动前检查缺失前置、版本不符、加载器不符和重复安装。',
     'Java、内存、窗口、隔离、启动前命令和版本组件都只针对当前实例。',
   ];
@@ -18,11 +17,11 @@ extension _LauncherWorkspace on LauncherTabState {
     setState(() {
       _instanceWorkspace = true;
       _standaloneMultiplayer = false;
-      _workspaceTab = tab.clamp(0, 3);
+      _workspaceTab = tab.clamp(0, 2);
       _builtWorkspaceTabs.add(_workspaceTab);
     });
     if (_workspaceTab == 0) _loadMods();
-    if (_workspaceTab == 2 && _workspaceDiagTab == 0) {
+    if (_workspaceTab == 1 && _workspaceDiagTab == 0) {
       _ensureWorkspaceHealthScan();
     }
   }
@@ -33,7 +32,7 @@ extension _LauncherWorkspace on LauncherTabState {
       _builtWorkspaceTabs.add(tab);
     });
     if (tab == 0) _loadMods();
-    if (tab == 2 && _workspaceDiagTab == 0) {
+    if (tab == 1 && _workspaceDiagTab == 0) {
       _ensureWorkspaceHealthScan();
     }
   }
@@ -94,44 +93,20 @@ extension _LauncherWorkspace on LauncherTabState {
     );
   }
 
-  Widget _multiplayerPanel(McColors c) {
-    return MultiplayerPanel(
-      key: const ValueKey('workspace_multiplayer'),
-      c: c,
-      store: _mpStore,
-      instance: _instance,
-      modsDir: _modsDir,
-      gameVersion: _instance?.mcVersion ?? '',
-      offlineNickname: _store.username,
-      dataDir: widget.cfg.dataDir,
-      hasInstance: _instance != null,
-      onJoin: joinServer,
-      onJoinLan: (address, {forwardPort}) =>
-          joinServer(address, viaLan: true, forwardPort: forwardPort),
-      lanAddressMode: widget.cfg.lanAddressMode,
-      onLanAddressModeChanged: (mode) {
-        widget.cfg.lanAddressMode = mode;
-        widget.cfg.saveConfig();
-      },
-      onLog: widget.onLog,
-      onWarn: widget.onWarn,
-    );
-  }
-
   Widget _buildInstanceWorkspace(BuildContext context) {
     final c = McColors.of(context);
     final inst = _instance;
     final picked = selectedInstanceTitle;
     final name = picked.isNotEmpty ? picked : '未选择实例';
     final tab = _workspaceTab;
-    final suffix = tab == 2
+    final suffix = tab == 1
         ? switch (_workspaceDiagTab) {
             1 => '游戏日志',
             2 => '崩溃分析',
             _ => '诊断',
           }
         : _workspaceTabLabels[tab];
-    final desc = tab == 2
+    final desc = tab == 1
         ? switch (_workspaceDiagTab) {
             1 => '查看最近一次启动输出；异常退出时自动进入崩溃分析。',
             2 => '查看崩溃原因、相关 Mod 与可执行修复。',
@@ -272,12 +247,11 @@ extension _LauncherWorkspace on LauncherTabState {
   }
 
   Widget _workspaceBody(McColors c, InstanceInfo? inst) {
-    if (_workspaceTab != 3 && inst == null) return _workspaceEmpty(c);
+    if (_workspaceTab != 2 && inst == null) return _workspaceEmpty(c);
     return IndexedStack(
       index: _workspaceTab,
       children: lazyBuildPages([
         _modsPanel(c),
-        _multiplayerPanel(c),
         _workspaceDiagnostics(c),
         _workspaceSettings(c, inst),
       ], _builtWorkspaceTabs),
@@ -725,7 +699,7 @@ extension _LauncherWorkspace on LauncherTabState {
                                 key: const Key('version_drawer_settings'),
                                 onPressed: () {
                                   Navigator.of(dialogCtx).pop();
-                                  showInstanceWorkspace(tab: 3);
+                                  showInstanceWorkspace(tab: 2);
                                   widget.onNavigate?.call(9);
                                 },
                                 child: Text('实例设置', style: TextStyle(fontSize: 12, color: c.text2)),

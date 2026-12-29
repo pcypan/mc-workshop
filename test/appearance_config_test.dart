@@ -33,6 +33,7 @@ void main() {
     // 全新目录：不写任何 config.json，模拟首次安装启动。
     final cfg = AppConfig.loadFrom(dir.path);
     expect(cfg.accentColor, 'blue');
+    expect(cfg.accentCustomHex, '');
     expect(cfg.surfaceColor, 'cool');
     // 默认值经解析函数落到主题枚举，确认不是停留在字符串层。
     expect(mcAccentFromString(cfg.accentColor), McAccent.blue);
@@ -52,6 +53,55 @@ void main() {
     expect(reloaded.surfaceColor, 'custom');
     expect(reloaded.surfaceCustomHex, '#DCE9D9');
     expect(reloaded.textColor, 'violet');
+  });
+
+  test('自定义强调色：HEX 随配置落盘读回并解析为 custom', () async {
+    final dir = await Directory.systemTemp.createTemp('mc_accent_custom');
+    addTearDown(() => dir.delete(recursive: true));
+    final cfg = AppConfig(dataDir: dir.path);
+    cfg.accentColor = 'custom';
+    cfg.accentCustomHex = '#D94F70';
+    cfg.saveConfig();
+
+    final reloaded = AppConfig.loadFrom(dir.path);
+    expect(reloaded.accentColor, 'custom');
+    expect(reloaded.accentCustomHex, '#D94F70');
+    expect(mcAccentFromString(reloaded.accentColor), McAccent.custom);
+
+    final light = McColors.forAccent(
+      Brightness.light,
+      McAccent.custom,
+      customAccentHex: '#D94F70',
+    );
+    final dark = McColors.forAccent(
+      Brightness.dark,
+      McAccent.custom,
+      customAccentHex: '#D94F70',
+    );
+    final blue = McColors.forAccent(Brightness.light, McAccent.blue);
+    expect(light.topBarStart, isNot(blue.topBarStart));
+    expect(light.topBarStart.b, lessThan(light.topBarStart.r));
+    expect(light.grass, const Color(0xFFD94F70));
+    expect(dark.topBarStart, isNot(dark.topBarEnd));
+    expect(light.grass.b, lessThan(light.grass.r));
+  });
+
+  test('自定义强调色：浅色输入自动使用深色顶栏前景，非法 HEX 回退默认蓝', () {
+    final pale = McColors.forAccent(
+      Brightness.light,
+      McAccent.custom,
+      customAccentHex: '#F4E28A',
+    );
+    expect(pale.topBarEnd.computeLuminance(), greaterThan(0.62));
+    expect(pale.onTopBar.computeLuminance(), lessThan(0.2));
+
+    final invalid = McColors.forAccent(
+      Brightness.light,
+      McAccent.custom,
+      customAccentHex: 'not-a-color',
+    );
+    final blue = McColors.forAccent(Brightness.light, McAccent.blue);
+    expect(invalid.grass, blue.grass);
   });
 
   test('老配置缺少新字段时回退 cool 冷灰 / auto', () async {

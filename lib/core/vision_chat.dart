@@ -73,7 +73,7 @@ Future<String> chatWithImage(
 }) async {
   if (!cfg.configured) {
     throw const VisionChatException(
-      '视觉接口未配置：请在「设置 → 皮肤生成」选择多模态模型。',
+      '视觉接口未配置：请在「设置 → 皮肤模型」选择多模态模型。',
     );
   }
   if (imageBytes.isEmpty) {

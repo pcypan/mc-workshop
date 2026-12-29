@@ -36,7 +36,6 @@ import '../core/skin_reference.dart';
 import '../core/skin_batch.dart';
 import '../core/skin_aesthetics.dart';
 import '../core/skin_recipe.dart';
-import '../core/skin_prompt.dart';
 import '../core/vision_chat.dart';
 import '../launcher/pixel_skin_painter.dart';
 import '../launcher/skin_look_review.dart';
@@ -47,7 +46,7 @@ import '../launcher/skin_turnaround.dart';
 import 'draggable_app_bar.dart';
 import 'manual_skin_painter_page.dart';
 import 'skin_editor_page.dart';
-import 'skin_edit_preview.dart';
+import 'skin_craft_stage.dart';
 import '../launcher/skin_preview_page.dart';
 import '../launcher/skin_gen_skill.dart';
 import '../launcher/skin_service.dart';
@@ -180,6 +179,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   CharacterGender _gender = CharacterGender.male;
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _promptCtrl = TextEditingController();
+  final GlobalKey<SkinCraftStageState> _craftStageKey =
+      GlobalKey<SkinCraftStageState>();
   bool _busy = false;
   String _status = '';
 
@@ -288,7 +289,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   Future<void> _refreshModels() async {
     final engine = widget.cfg.engine;
     if (engine.baseUrl.trim().isEmpty || engine.apiKey.trim().isEmpty) {
-      widget.onWarn('请先在「设置 → 翻译接口」填好 API 地址与 Key。');
+      widget.onWarn('请先在「设置 → 翻译服务」填好 API 地址与 Key。');
       return;
     }
     setState(() {
@@ -410,7 +411,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
 
     final cfg = _visionConfig;
     if (cfg.baseUrl.isEmpty || cfg.apiKey.isEmpty) {
-      widget.onWarn('参考图需要多模态接口：请先到「设置 → 翻译接口」填好 API 地址与 Key。');
+      widget.onWarn('参考图需要多模态接口：请先到「设置 → 翻译服务」填好 API 地址与 Key。');
       return null;
     }
     if (cfg.model.isEmpty) {
@@ -507,7 +508,11 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           // 编辑器已关闭，露出下面的皮肤工坊页本身，不自动退回皮肤库。
           return true;
         case 'library':
-          if (Navigator.of(context).canPop()) Navigator.of(context).pop();
+          // 把「去皮肤库」意图带回调用方：从首页打开的也要能切到皮肤库，
+          // 不能只是 pop 一层回到首页。
+          if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop('library');
+          }
           return true;
         case 'account':
           if (Navigator.of(context).canPop()) Navigator.of(context).pop();
@@ -712,7 +717,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     final designModel = skinDesignModel(engine, widget.cfg.imageApiExpandModel);
     if (strengthOfExpandModel(designModel) == ExpandStrength.weak) {
       widget.onWarn('当前皮肤生成模型是 ${expandStrengthHint(ExpandStrength.weak)}；'
-          '建议到「设置 → 皮肤生成模型」换⭐强模型，配色才稳。');
+          '建议到「设置 → 皮肤模型」换⭐强模型，配色才稳。');
     }
     setState(() {
       _busy = true;
@@ -1348,7 +1353,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
   Future<void> _regenerate() async {
     final engine = widget.cfg.engine;
     if (engine.baseUrl.trim().isEmpty || engine.apiKey.trim().isEmpty) {
-      widget.onWarn('未配置翻译接口：请先到「设置 → 翻译接口」填好 API 地址与 Key。');
+      widget.onWarn('未配置翻译接口：请先到「设置 → 翻译服务」填好 API 地址与 Key。');
       return;
     }
     final prompt = _lastPrompt.isNotEmpty
@@ -1607,7 +1612,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           children: [
             TextButton.icon(
               key: const Key('skin_craft_back_library'),
-              onPressed: () => Navigator.of(context).maybePop(),
+              onPressed: () => Navigator.of(context).pop('library'),
               icon: const Icon(Icons.chevron_left_rounded, size: 18),
               label: const Text('返回皮肤库'),
               style: TextButton.styleFrom(
@@ -1670,9 +1675,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                     ),
                     const SizedBox(height: 5),
                     Text(
-                      '用一句话描述角色，AI 负责设计配色与零件，本机按 UV 逐格绘制成 64×64 贴图。'
-                      '全程不调用生图模型，没有「等出图」这一步（也可附一张参考图，交给视觉模型看懂后再画）；'
-                      '皮肤编辑则可加载库里现成的皮肤直接换色。',
+                      '输入一句描述即可让 AI 设计配色与零件，本机按 UV 逐格绘制；也可附参考图或载入现成皮肤换色。',
                       style: TextStyle(fontSize: 12, color: c.muted, height: 1.5),
                     ),
                   ],
@@ -1719,39 +1722,41 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               child: Text(_status, style: TextStyle(fontSize: 12, color: c.muted)),
             ),
 
-          // 保存（两条路共用）
-          _sectionLabel(c, Icons.save_outlined, '保存并启用'),
-          const SizedBox(height: 10),
-          TextField(
-            key: const Key('skin_craft_name'),
-            controller: _nameCtrl,
-            decoration: const InputDecoration(
-              labelText: '皮肤名称',
-              hintText: '例如：我的骑士',
-              border: OutlineInputBorder(),
+          // 保存（两条路共用）：没有成品前不占地方，生成/载入后再出现。
+          if (_skinPng != null) ...[
+            _sectionLabel(c, Icons.save_outlined, '保存并启用'),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('skin_craft_name'),
+              controller: _nameCtrl,
+              decoration: const InputDecoration(
+                labelText: '皮肤名称',
+                hintText: '例如：我的骑士',
+                border: OutlineInputBorder(),
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            key: const Key('skin_craft_save'),
-            onPressed: _busy || _skinPng == null ? null : _save,
-            icon: const Icon(Icons.check, size: 18),
-            label: const Text('保存并启用皮肤'),
-            style: FilledButton.styleFrom(
-              minimumSize: const Size(double.infinity, 44),
+            const SizedBox(height: 12),
+            FilledButton.icon(
+              key: const Key('skin_craft_save'),
+              onPressed: _busy ? null : _save,
+              icon: const Icon(Icons.check, size: 18),
+              label: const Text('保存并启用皮肤'),
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(double.infinity, 44),
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '本地皮肤单机可见；普通启动联机时其他玩家也能看到，但工坊「一键 LAN 联机」会强制用默认皮肤。皮肤版权归原作者，请仅个人使用。',
-            style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
-          ),
+            const SizedBox(height: 12),
+            Text(
+              '本地皮肤单机可见；普通启动联机时其他玩家也能看到，但工坊「一键 LAN 联机」会强制用默认皮肤。皮肤版权归原作者，请仅个人使用。',
+              style: TextStyle(fontSize: 12, color: c.muted, height: 1.6),
+            ),
+          ],
         ],
       );
         final wide = cons.maxWidth >= 980;
         if (!wide) return scroll;
         return Container(
-          color: const Color(0xFFF1F6FC),
+          color: c.page,
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1820,7 +1825,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               ),
               const SizedBox(width: 8),
               Text(
-                hasPreview ? '实时角色预览' : '候选生成后在此展示',
+                hasPreview ? '拖动旋转 · 滚轮缩放' : '候选生成后在此展示',
                 style: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w500,
@@ -1828,18 +1833,30 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                 ),
               ),
               const Spacer(),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.82),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: const Text(
-                  '3D 可拖动旋转',
-                  style: TextStyle(
+              TextButton.icon(
+                key: const Key('skin_craft_reset_view'),
+                onPressed: hasPreview
+                    ? () => _craftStageKey.currentState?.resetView()
+                    : null,
+                icon: const Icon(Icons.threed_rotation, size: 15),
+                label: const Text('复位视角'),
+                style: TextButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  foregroundColor: const Color(0xFF2F5F96),
+                  backgroundColor: Colors.white.withValues(alpha: 0.82),
+                  disabledForegroundColor: const Color(0xFF8FB4DA),
+                  textStyle: const TextStyle(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF2F5F96),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                    side: BorderSide(
+                      color: Colors.white.withValues(alpha: 0.9),
+                    ),
                   ),
                 ),
               ),
@@ -1848,15 +1865,16 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           const SizedBox(height: 10),
           Expanded(
             child: hasPreview
-                ? SkinEditPreview(
-                    skinPng: _skinPng,
+                ? SkinCraftStage(
+                    key: _craftStageKey,
+                    skinPng: _skinPng!,
                     capePng: _capePng,
-                    cacheKey: 'craft_${_skinPng?.length ?? 0}_${_skinPng?.hashCode ?? 0}',
                     slim: _gender == CharacterGender.female,
                     name: _nameCtrl.text.trim().isEmpty
                         ? '新皮肤'
                         : _nameCtrl.text.trim(),
-                    figureHeight: 360,
+                    revision:
+                        '${_skinCacheKey ?? ''}_${_skinPng!.length}_${_skinPng!.hashCode}',
                   )
                 : Center(
                     child: Column(
@@ -1876,7 +1894,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                         ),
                         const SizedBox(height: 6),
                         const Text(
-                          '在左侧输入描述或选择参考图，\n生成候选后会自动保存并在这里实时预览。',
+                          '在左侧输入描述或选择参考图，\n生成候选后会在这里实时预览。',
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontSize: 11.5,
@@ -1888,33 +1906,15 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                     ),
                   ),
           ),
-          const SizedBox(height: 10),
-          Center(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.88),
-                borderRadius: BorderRadius.circular(11),
-                border: Border.all(color: Colors.white),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Color(0x1835638F),
-                    blurRadius: 12,
-                    offset: Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _CraftPill(icon: Icons.accessibility_new_rounded, text: '站立'),
-                  _CraftPill(icon: Icons.directions_walk_rounded, text: '行走'),
-                  _CraftPill(icon: Icons.waving_hand_outlined, text: '挥手'),
-                  _CraftPill(icon: Icons.crop_portrait_rounded, text: '2D 正反面'),
-                ],
+          if (!hasPreview) ...[
+            const SizedBox(height: 8),
+            const Center(
+              child: Text(
+                '生成或载入皮肤后，可拖动旋转、切换动作与 2D 正反面',
+                style: TextStyle(fontSize: 11, color: Color(0xFF6B859E)),
               ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -2073,9 +2073,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     final analysis = _refAnalysis;
     return Container(
       key: const Key('skin_ai_reference'),
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
       decoration: BoxDecoration(
-        color: c.card2,
+        color: c.card,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
           color: image == null ? c.line2 : c.grass.withValues(alpha: 0.6),
@@ -2145,12 +2145,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             _buildRefModeChoice(c),
           ],
           if (image == null) ...[
-            const SizedBox(height: 6),
-            Text(
-              '传一张角色立绘或剧照：多模态模型先看懂（分层外观描述 + 各部位主色），'
-              '再交给配方模型写成 UV 配方，最后由本机逐像素绘制。'
-              '有图时不会命中「内置标准配方」，也不会再调文生图取色。',
-              style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Text(
+                '传角色立绘或剧照，识别分层外观与主色后按图配色。',
+                style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+              ),
             ),
           ] else ...[
             const SizedBox(height: 8),
@@ -2536,154 +2536,418 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
     widget.onLog('已选用：${card.title}');
   }
 
+  Widget _advancedSubLabel(McColors c, String text) => Text(
+        text,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w600,
+          color: c.text2,
+        ),
+      );
+
+  Widget _aiPanel(
+    McColors c, {
+    Key? key,
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required Widget child,
+  }) {
+    return Container(
+      key: key,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+      decoration: BoxDecoration(
+        color: c.card2,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.line2),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 16, color: c.grass),
+              const SizedBox(width: 7),
+              Text(
+                title,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: c.text,
+                ),
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: c.muted),
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: 10),
+          child,
+        ],
+      ),
+    );
+  }
+
+  Widget _compactSwitch(
+    McColors c, {
+    required Key key,
+    required String title,
+    required String subtitle,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: c.text,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Switch(key: key, value: value, onChanged: onChanged),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAiAdvanced(McColors c) {
+    return Material(
+      color: c.card,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: c.line2),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          key: const Key('skin_ai_advanced'),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          dense: true,
+          leading: Icon(Icons.tune_rounded, size: 16, color: c.grass),
+          title: Text(
+            '高级选项',
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: c.text,
+            ),
+          ),
+          subtitle: Text(
+            '出图复查、自动回炉、同族变体',
+            style: TextStyle(fontSize: 11, color: c.muted),
+          ),
+          children: [
+            _compactSwitch(
+              c,
+              key: const Key('skin_ai_look_review'),
+              title: '出图后用视觉模型复查',
+              subtitle: '检查脸型、背面和立体感；会多一次视觉调用',
+              value: widget.cfg.skinLookReview,
+              onChanged: _busy
+                  ? null
+                  : (v) {
+                      widget.cfg.skinLookReview = v;
+                      widget.cfg.saveConfig();
+                      setState(() {});
+                    },
+            ),
+            Divider(height: 1, color: c.line2),
+            _compactSwitch(
+              c,
+              key: const Key('skin_ai_repair_round'),
+              title: '不合格自动回炉一次',
+              subtitle: '带着问题清单重生成一次；结果更好才替换',
+              value: widget.cfg.skinRepairRound,
+              onChanged: _busy
+                  ? null
+                  : (v) {
+                      widget.cfg.skinRepairRound = v;
+                      widget.cfg.saveConfig();
+                      setState(() {});
+                    },
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  key: const Key('skin_ai_family'),
+                  onPressed: (_busy || _history.isEmpty) ? null : _spawnFamily,
+                  icon: const Icon(Icons.groups_outlined, size: 16),
+                  label: const Text('同族变体 ×3'),
+                ),
+                OutlinedButton.icon(
+                  key: const Key('skin_ai_import'),
+                  onPressed:
+                      (_busy || _skinPng == null) ? null : _importCurrentSkin,
+                  icon: const Icon(Icons.settings_backup_restore, size: 16),
+                  label: const Text('反推配方'),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _history.isEmpty
+                  ? '先出一张，再按它的造型换色'
+                  : '换色不花钱；反推会把当前图还原成可编辑配方',
+              style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAiSkillTile(McColors c) {
+    return Material(
+      color: c.card,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(color: c.line2),
+      ),
+      child: Theme(
+        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          key: const Key('skin_ai_skill'),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+          childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          dense: true,
+          leading: Icon(Icons.auto_awesome_outlined, size: 16, color: c.grass),
+          title: Text(
+            '内置技能 · ${SkinGenSkill.name} ${SkinGenSkill.version}',
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: c.text,
+            ),
+          ),
+          subtitle: Text(
+            '生成时自动调用：先定配色与零件，再按 UV 逐像素绘制',
+            style: TextStyle(fontSize: 11, color: c.muted),
+          ),
+          children: [
+            for (final section in SkinGenSkill.methodology) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 2),
+                child: Text(
+                  section.title,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: c.grass,
+                  ),
+                ),
+              ),
+              for (final point in section.points)
+                Padding(
+                  padding: const EdgeInsets.only(left: 8, top: 2),
+                  child: Text(
+                    '· $point',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: c.muted,
+                      height: 1.4,
+                    ),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildAiSource(McColors c) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _sectionLabel(c, Icons.edit_outlined, '1 · 描述角色（文字或参考图）'),
-        const SizedBox(height: 10),
-        TextField(
-          key: const Key('skin_ai_prompt'),
-          controller: _promptCtrl,
-          maxLines: 4,
-          // 输入变化要立刻反映到「有没有内置配方」的二选一上，
-          // 否则用户打完字还得点别处才看得到那个选择。
-          onChanged: (_) => setState(() {}),
-          decoration: InputDecoration(
-            hintText: '例如：迪迦奥特曼、孙悟空、红发女骑士',
-            helperText: kSkinPromptHint,
-            helperMaxLines: 3,
-            border: const OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Row(
-          children: [
-            SizedBox(
-              width: 18,
-              height: 18,
-              child: Checkbox(
-                key: const Key('skin_ai_auto_expand'),
-                value: _autoExpand,
-                onChanged: _busy || _refImage != null
-                    ? null
-                    : (v) => setState(() => _autoExpand = v ?? true),
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-            ),
-            const SizedBox(width: 4),
-            Expanded(
-              child: Text(
-                _refImage != null
-                    ? '已有参考图，自动扩写已跳过（图里已经写清长什么样，再扩写会与图冲突）'
-                    : '输入角色名/短描述时，AI 自动扩写成完整角色形象（复用已填的 API Key）',
-                style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        _buildReferenceCard(c),
-        if (_expandedPrompt.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Container(
-            key: const Key('skin_ai_expanded'),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: c.card2,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: c.grass.withValues(alpha: 0.5)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Icon(Icons.auto_awesome, size: 14, color: c.grass),
-                    const SizedBox(width: 6),
-                    Text(
-                      'AI 扩写的角色形象（可直接修改后再生成）',
-                      style: TextStyle(fontSize: 11, color: c.grass),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  _expandedPrompt,
-                  style: TextStyle(fontSize: 11.5, color: c.text, height: 1.5),
-                ),
-                const SizedBox(height: 6),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    key: const Key('skin_ai_use_expanded'),
-                    onPressed: _busy
-                        ? null
-                        : () => setState(
-                            () => _promptCtrl.text = _expandedPrompt,
-                          ),
-                    icon: const Icon(Icons.edit_outlined, size: 14),
-                    label: const Text('填入提示词框微调'),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: 20),
-        _sectionLabel(c, Icons.person_outline, '2 · 角色性别'),
-        const SizedBox(height: 10),
-        _genderSelector(c),
-        const SizedBox(height: 20),
-        _sectionLabel(c, Icons.grid_view_outlined, '3 · 一次出几张'),
-        const SizedBox(height: 10),
-        _batchCountSelector(c),
-        const SizedBox(height: 20),
-        Container(
-          decoration: BoxDecoration(
-            color: c.card2,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: c.line2),
-          ),
-          child: Material(
-            color: Colors.transparent,
-            child: ExpansionTile(
-            tilePadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            childrenPadding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-            iconColor: c.grass,
-            collapsedIconColor: c.muted,
-            leading: Icon(Icons.auto_awesome_outlined, size: 16, color: c.grass),
-            title: Text(
-              '内置技能 · ${SkinGenSkill.name} ${SkinGenSkill.version}',
-              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: Text(
-                SkinGenSkill.description,
-                style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
-              ),
-            ),
+        _aiPanel(
+          c,
+          key: const Key('skin_ai_panel_prompt'),
+          icon: Icons.edit_outlined,
+          title: '角色描述',
+          subtitle: '写一句角色名或外观描述，也可附一张参考图',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              for (final section in SkinGenSkill.methodology) ...[
-                Padding(
-                  padding: const EdgeInsets.only(top: 6, bottom: 2),
-                  child: Text(
-                    section.title,
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: c.grass),
-                  ),
+              TextField(
+                key: const Key('skin_ai_prompt'),
+                controller: _promptCtrl,
+                maxLines: 3,
+                onChanged: (_) => setState(() {}),
+                decoration: const InputDecoration(
+                  hintText: '例如：迪迦奥特曼、孙悟空、红发女骑士',
+                  helperText: '写清角色名、主色和标志性细节即可',
+                  helperMaxLines: 1,
+                  border: OutlineInputBorder(),
+                  isDense: true,
                 ),
-                for (final point in section.points)
-                  Padding(
-                    padding: const EdgeInsets.only(left: 8, top: 2),
-                    child: Text(
-                      '· $point',
-                      style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: Checkbox(
+                      key: const Key('skin_ai_auto_expand'),
+                      value: _autoExpand,
+                      onChanged: _busy || _refImage != null
+                          ? null
+                          : (v) => setState(() => _autoExpand = v ?? true),
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                   ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _refImage != null
+                          ? '已有参考图，跳过自动扩写'
+                          : '短描述自动扩写为完整角色设定',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: c.muted,
+                        height: 1.4,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              _buildReferenceCard(c),
+              if (_expandedPrompt.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  key: const Key('skin_ai_expanded'),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: c.card,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: c.grass.withValues(alpha: 0.5)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.auto_awesome, size: 14, color: c.grass),
+                          const SizedBox(width: 6),
+                          Text(
+                            'AI 扩写的角色形象（可直接修改后再生成）',
+                            style: TextStyle(fontSize: 11, color: c.grass),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        _expandedPrompt,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: c.text,
+                          height: 1.5,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          key: const Key('skin_ai_use_expanded'),
+                          onPressed: _busy
+                              ? null
+                              : () => setState(
+                                    () => _promptCtrl.text = _expandedPrompt,
+                                  ),
+                          icon: const Icon(Icons.edit_outlined, size: 14),
+                          label: const Text('填入提示词框微调'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ],
             ],
           ),
+        ),
+        const SizedBox(height: 12),
+        _aiPanel(
+          c,
+          key: const Key('skin_ai_panel_options'),
+          icon: Icons.tune_outlined,
+          title: '生成设置',
+          subtitle: '选择体型和一次生成的数量',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              LayoutBuilder(
+                builder: (ctx, box) {
+                  final gender = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _advancedSubLabel(c, '角色性别'),
+                      const SizedBox(height: 8),
+                      _genderSelector(c),
+                    ],
+                  );
+                  final batch = Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _advancedSubLabel(c, '一次出几张'),
+                      const SizedBox(height: 8),
+                      _batchCountSelector(c),
+                    ],
+                  );
+                  if (box.maxWidth >= 460) {
+                    return Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: gender),
+                        const SizedBox(width: 18),
+                        Expanded(child: batch),
+                      ],
+                    );
+                  }
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      gender,
+                      const SizedBox(height: 14),
+                      batch,
+                    ],
+                  );
+                },
+              ),
+              const SizedBox(height: 12),
+              _buildAiAdvanced(c),
+            ],
           ),
         ),
         const SizedBox(height: 12),
@@ -2706,7 +2970,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                           ? '生成 $_batchCount 张候选皮肤'
                           : '生成皮肤')),
           style: FilledButton.styleFrom(
-            minimumSize: const Size(double.infinity, 44),
+            minimumSize: const Size(double.infinity, 46),
           ),
         ),
         const SizedBox(height: 8),
@@ -2715,14 +2979,16 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           onPressed: _busy || _lastPrompt.isEmpty ? null : _regenerate,
           icon: const Icon(Icons.refresh, size: 16),
           label: Text(_lastWasReference
-              ? '换一批（复用参考图配方文本，不再看图扣费）'
-              : '换一批（复用提示词，不再扩写扣费）'),
+              ? '换一批（复用参考图描述）'
+              : '换一批（复用提示词）'),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(double.infinity, 40),
           ),
         ),
         const SizedBox(height: 12),
         _buildDirectCard(c),
+        const SizedBox(height: 12),
+        _buildAiSkillTile(c),
         if (_genStage.isNotEmpty) _buildProgress(c),
         if (_aiImage != null || _skinPng != null) ...[
           const SizedBox(height: 20),
@@ -2739,7 +3005,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               ),
             ),
         ],
-        const SizedBox(height: 20),
+        const SizedBox(height: 12),
         _buildApiSettings(c),
       ],
     );
@@ -2768,7 +3034,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               Icon(Icons.brush_outlined, size: 15, color: c.grass),
               const SizedBox(width: 6),
               Text(
-                'AI 直绘 · 本机逐像素',
+                'AI 直绘',
                 style: TextStyle(
                     fontSize: 12, fontWeight: FontWeight.w600, color: c.text),
               ),
@@ -2781,7 +3047,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
-                  '不联网 · 0 token',
+                  '本机 · 0 token',
                   style: TextStyle(fontSize: 10, color: c.grass),
                 ),
               ),
@@ -2790,11 +3056,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           const SizedBox(height: 6),
           Text(
             entry != null
-                ? '已认出「${entry.display}」：直接用定稿 IR，出 ${entry.palettes.length} 张同造型不同配色的候选（0 token）。'
-                : '名字不在定稿目录里时，会让文本模型写 3 份规格（约 150 token/份），'
-                    '编译和绘制全在本机。已定稿可免模型：'
-                    '${kDirectSkins.map((e) => e.display).join('、')}',
-            style: TextStyle(fontSize: 11, color: c.muted, height: 1.45),
+                ? '已认出「${entry.display}」，可直接出 ${entry.palettes.length} 张同造型配色候选。'
+                : '定稿角色 0 token 出图：${kDirectSkins.map((e) => e.display).join('、')}；'
+                    '其他名字让模型写规格后本机绘制。',
+            style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
           ),
           const SizedBox(height: 8),
           Wrap(
@@ -2853,7 +3118,7 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
           if (_directCards.isNotEmpty) ...[
             const SizedBox(height: 10),
             Text(
-              '点一张选用（换色不改造型，不满意可换个配色或回上面走渲染器）',
+              '点一张选用（只换配色，不改造型）',
               style: TextStyle(fontSize: 11, color: c.muted),
             ),
             const SizedBox(height: 8),
@@ -2928,7 +3193,9 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               for (final g in CharacterGender.values)
                 ChoiceChip(
                   key: Key('skin_craft_gender_${g.wire}'),
-                  label: Text('${g.label}性 · ${g == CharacterGender.female ? 'Alex' : 'Steve'}'),
+                  label: Text(
+                    '${g.label}性 · ${g == CharacterGender.female ? 'Alex' : 'Steve'}',
+                  ),
                   selected: _gender == g,
                   onSelected: _busy
                       ? null
@@ -2939,10 +3206,10 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                 ),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Text(
-            '男 = classic（宽肩宽臂），女 = slim（细臂）；保存的皮肤会用对应模型。',
-            style: TextStyle(fontSize: 12, color: c.muted, height: 1.5),
+            '男 = classic（宽肩）· 女 = slim（细臂）',
+            style: TextStyle(fontSize: 11, color: c.muted),
           ),
         ],
       );
@@ -2971,14 +3238,12 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
             _batchCount == 1
                 ? '只出 1 张，最省额度。'
                 : _refImage != null && _refCapBatch && _batchCount > 2
-                    ? '一次并发出 $_refBatchCount 张不同候选（参考图模式默认最多 2 张，省额度）；'
-                        '可在下方关闭上限，恢复 $_batchCount 张。'
-                    : '一次并发出 $_batchCount 张不同候选（扩写只扣一次费），生成后点下方缩略图任挑；'
-                        '会同时消耗 $_batchCount 倍配方额度。',
+                    ? '默认最多 2 张，可在下方关闭上限。'
+                    : '并发出 $_batchCount 张候选，扩写只扣一次费，生成后任挑。',
             style: TextStyle(fontSize: 11, color: c.muted, height: 1.4),
           ),
           if (_refImage != null && _batchCount > 2) ...[
-            const SizedBox(height: 4),
+            const SizedBox(height: 2),
             Row(
               children: [
                 Expanded(
@@ -2997,88 +3262,6 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
               ],
             ),
           ],
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '出图后用视觉模型复查一遍',
-                  style: TextStyle(fontSize: 11.5, color: c.text2),
-                ),
-              ),
-              Switch(
-                key: const Key('skin_ai_look_review'),
-                value: widget.cfg.skinLookReview,
-                onChanged: _busy
-                    ? null
-                    : (v) {
-                        widget.cfg.skinLookReview = v;
-                        widget.cfg.saveConfig();
-                        setState(() {});
-                      },
-              ),
-            ],
-          ),
-          Text(
-            '生成完成后再让视觉模型看四视图，只判三件本地测不出的事：'
-            '脸型是否扁、背面有没有专门设计、整体是不是一张纸片。'
-            '会多一次视觉调用；关掉就只做本地像素审查（免费、离线）。',
-            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '不合格自动回炉一次',
-                  style: TextStyle(fontSize: 11.5, color: c.text2),
-                ),
-              ),
-              Switch(
-                key: const Key('skin_ai_repair_round'),
-                value: widget.cfg.skinRepairRound,
-                onChanged: _busy
-                    ? null
-                    : (v) {
-                        widget.cfg.skinRepairRound = v;
-                        widget.cfg.saveConfig();
-                        setState(() {});
-                      },
-              ),
-            ],
-          ),
-          Text(
-            '配方审查没过、或上面那步复查判不合格时，带着问题清单重生成一次；'
-            '只有结果真的变好才替换原候选。关掉后只提示问题、不重画。',
-            style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              OutlinedButton.icon(
-                key: const Key('skin_ai_family'),
-                onPressed: (_busy || _history.isEmpty) ? null : _spawnFamily,
-                icon: const Icon(Icons.groups_outlined, size: 16),
-                label: const Text('同族变体 ×3'),
-              ),
-              const SizedBox(width: 8),
-              OutlinedButton.icon(
-                key: const Key('skin_ai_import'),
-                onPressed: (_busy || _skinPng == null) ? null : _importCurrentSkin,
-                icon: const Icon(Icons.settings_backup_restore, size: 16),
-                label: const Text('反推配方'),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _history.isEmpty
-                      ? '先出一张，再按它的造型换色'
-                      : '换色不花钱；反推会把当前图还原成可编辑配方',
-                  style: TextStyle(fontSize: 10.5, color: c.muted, height: 1.4),
-                ),
-              ),
-            ],
-          ),
         ],
       );
 
@@ -3164,8 +3347,8 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
                         engine.apiKey.trim().isEmpty ? '未填写' : '已配置（存系统凭据库）'),
                     const SizedBox(height: 6),
                     Text(
-                      '要改这些值请到「设置 → 翻译接口」。皮肤生成不再单独维护 Key，'
-                      '避免出现「Key 是 A 家、地址是 B 家」的错配。',
+                      '要改接口地址与 Key 请到「设置 → 翻译服务」；配方模型与图像取色在「设置 → 皮肤模型」。'
+                      '皮肤生成不再单独维护 Key，避免了「Key 是 A 家、地址是 B 家」的错配。',
                       style: TextStyle(fontSize: 11, color: c.muted, height: 1.5),
                     ),
                   ],
@@ -3719,28 +3902,3 @@ class _SkinCraftPageState extends State<SkinCraftPage> {
 }
 
 
-class _CraftPill extends StatelessWidget {
-  const _CraftPill({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(icon, size: 13, color: const Color(0xFF3E607F)),
-            const SizedBox(width: 4),
-            Text(
-              text,
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF3E607F),
-              ),
-            ),
-          ],
-        ),
-      );
-}

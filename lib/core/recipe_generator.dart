@@ -2743,7 +2743,7 @@ Future<SkinRecipe> generateRecipeFromEngine(
       recipeChatConfigFromEngine(engine, modelOverride: modelOverride);
   if (!chatCfg.configured) {
     throw const RecipeGenException(
-      '未配置翻译接口：请先到「设置 → 翻译接口」填好 API 地址与 Key。',
+      '未配置翻译接口：请先到「设置 → 翻译服务」填好 API 地址与 Key。',
     );
   }
   return _generateRecipeWithChat(

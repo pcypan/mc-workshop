@@ -14,6 +14,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_flutter_windows/webview_flutter_windows.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../core/app_config.dart';
 import '../launcher/builtin_skin_service.dart';
@@ -28,6 +29,14 @@ const Color _kInk = Color(0xFF1C2733);
 const Color _kMuted = Color(0xFF768594);
 const Color _kLine = Color(0xFFDCE6EF);
 const Color _kStage = Color(0xFFEAF4FF);
+
+/// 首页 3D 舞台只在窗口可用且游戏未启动/运行时持有 WebView2。
+///
+/// 单独提成纯函数便于验证生命周期决策；真正释放由 [LaunchHomeState] 对
+/// [WebviewController.dispose] 的调用完成。
+@visibleForTesting
+bool homeViewerShouldRun({required bool mounted, required bool suspended}) =>
+    mounted && !suspended;
 
 /// 启动首页从现有启动器状态读取的最小快照，避免首页复制启动逻辑。
 class LaunchHomeSnapshot {
@@ -94,7 +103,7 @@ class LaunchHomePage extends StatefulWidget {
   State<LaunchHomePage> createState() => LaunchHomeState();
 }
 
-class LaunchHomeState extends State<LaunchHomePage> {
+class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
   LaunchHomeSnapshot _snapshot = LaunchHomeSnapshot.empty;
   Timer? _snapshotTimer;
 
@@ -102,6 +111,11 @@ class LaunchHomeState extends State<LaunchHomePage> {
   SkinPreviewRequest? _skin;
   String? _viewerError;
   bool _pushing = false;
+  bool _viewerCreating = false;
+  bool _windowMinimized = false;
+
+  /// 每次卸载或新初始化都会递增；异步初始化/脚本推送据此丢弃过期结果。
+  int _viewerEpoch = 0;
 
   bool _showOuter = true;
   bool _showCape = true;
@@ -109,14 +123,25 @@ class LaunchHomeState extends State<LaunchHomePage> {
   bool _slim = false;
   String _animation = 'none';
 
+  bool get _gameActive => _snapshot.running || _snapshot.preparing;
+
+  bool get _viewerSuspended => _windowMinimized || _gameActive;
+
+  bool get _viewerShouldRun =>
+      homeViewerShouldRun(mounted: mounted, suspended: _viewerSuspended);
+
   @override
   void initState() {
     super.initState();
     _snapshot = widget.snapshotProvider();
+    windowManager.addListener(this);
     _snapshotTimer = Timer.periodic(const Duration(milliseconds: 700), (_) {
       if (!mounted) return;
       final next = widget.snapshotProvider();
-      if (_snapshotDiffers(_snapshot, next)) setState(() => _snapshot = next);
+      if (_snapshotDiffers(_snapshot, next)) {
+        setState(() => _snapshot = next);
+        _reconcileViewer();
+      }
     });
     unawaited(_initialize());
   }
@@ -132,32 +157,122 @@ class LaunchHomeState extends State<LaunchHomePage> {
 
   @override
   void dispose() {
+    windowManager.removeListener(this);
     _snapshotTimer?.cancel();
-    _viewer?.dispose();
+    _viewerEpoch++;
+    _pushing = false;
+    final viewer = _viewer;
+    _viewer = null;
+    if (viewer != null) unawaited(_disposeViewer(viewer));
     super.dispose();
   }
 
-  Future<void> _initialize() async {
+  @override
+  void onWindowMinimize() {
+    if (_windowMinimized) return;
+    _windowMinimized = true;
+    _reconcileViewer();
+  }
+
+  @override
+  void onWindowRestore() {
+    if (!_windowMinimized) return;
+    _windowMinimized = false;
+    _reconcileViewer();
+  }
+
+  void _reconcileViewer() {
+    if (!mounted) return;
+    if (_viewerShouldRun) {
+      if (_viewer == null && !_viewerCreating && _viewerError == null) {
+        unawaited(_initialize());
+      }
+      return;
+    }
+    _suspendViewer();
+  }
+
+  void _suspendViewer() {
+    _viewerEpoch++;
+    _pushing = false;
+    final old = _viewer;
+    if (old == null && _viewerError == null) {
+      // 可能仍在异步初始化，控制器尚未挂出；仍要重绘为暂停占位。
+      setState(() {});
+      return;
+    }
+    setState(() {
+      _viewer = null;
+      _viewerError = null;
+    });
+    if (old != null) {
+      // 先让 Webview 控件随本帧卸载，再释放原生控制器和 WebView2 环境。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_disposeViewer(old));
+      });
+    }
+  }
+
+  Future<void> _disposeViewer(WebviewController viewer) async {
     try {
-      await _loadCurrentSkin();
-      if (!mounted) return;
+      await viewer.dispose();
+    } catch (_) {
+      // 窗口/进程关闭期间原生端可能已先行释放；清理失败不能拖住页面重建。
+    }
+  }
+
+  bool _isCurrentViewer(WebviewController viewer, int epoch) =>
+      mounted &&
+      epoch == _viewerEpoch &&
+      identical(_viewer, viewer) &&
+      _viewerShouldRun;
+
+  Future<void> _initialize() async {
+    if (_viewerCreating || !_viewerShouldRun || _viewerError != null) return;
+    _viewerCreating = true;
+    final epoch = ++_viewerEpoch;
+    WebviewController? pending;
+    try {
+      if (_skin == null) await _loadCurrentSkin();
+      if (!mounted || epoch != _viewerEpoch || !_viewerShouldRun) return;
       final pageUri = await materializeSkinViewPage();
       final controller = WebviewController();
+      pending = controller;
       await controller.initialize();
       await controller.setBackgroundColor(_kStage);
       await controller.setZoomFactor(1.0);
-      if (!mounted) {
-        await controller.dispose();
+      if (!mounted || epoch != _viewerEpoch || !_viewerShouldRun) {
+        await _disposeViewer(controller);
+        pending = null;
         return;
       }
-      setState(() => _viewer = controller);
+      pending = null;
+      setState(() {
+        _viewer = controller;
+        _viewerError = null;
+      });
       final url = pageUri.toString();
-      await controller.loadUrl(
-        '$url${url.contains('?') ? '&' : '?'}embed=1',
-      );
+      await controller.loadUrl('$url${url.contains('?') ? '&' : '?'}embed=1');
+      if (!_isCurrentViewer(controller, epoch)) return;
       await _pushSkin();
     } catch (e) {
-      if (mounted) setState(() => _viewerError = '$e');
+      if (pending != null) await _disposeViewer(pending);
+      final failed = _viewer;
+      if (failed != null && epoch == _viewerEpoch) {
+        setState(() => _viewer = null);
+        await _disposeViewer(failed);
+      }
+      if (mounted && epoch == _viewerEpoch && _viewerShouldRun) {
+        setState(() => _viewerError = '$e');
+      }
+    } finally {
+      _viewerCreating = false;
+      if (mounted &&
+          _viewerShouldRun &&
+          _viewer == null &&
+          _viewerError == null) {
+        unawaited(_initialize());
+      }
     }
   }
 
@@ -171,7 +286,7 @@ class LaunchHomeState extends State<LaunchHomePage> {
     }
   }
 
-  Future<void> _loadCurrentSkin() async {
+  Future<void> _loadCurrentSkin({bool resetControls = true}) async {
     SkinPreviewRequest? request;
     final library = SkinLibrary.shared(widget.cfg.dataDir);
     await library.load();
@@ -218,10 +333,12 @@ class LaunchHomeState extends State<LaunchHomePage> {
     if (!mounted) return;
     setState(() {
       _skin = request;
-      _slim = request?.slim ?? false;
-      _showCape = request?.capePng != null;
-      _animation = 'none';
-      _spin = false;
+      if (resetControls) {
+        _slim = request?.slim ?? false;
+        _showCape = request?.capePng != null;
+        _animation = 'none';
+        _spin = false;
+      }
     });
   }
 
@@ -230,6 +347,7 @@ class LaunchHomeState extends State<LaunchHomePage> {
     final c = _viewer;
     final r = _skin;
     if (c == null || r == null) return;
+    final epoch = _viewerEpoch;
     _pushing = true;
     final payload = jsonEncode({
       'dataUrl': 'data:image/png;base64,${base64Encode(r.skinPng)}',
@@ -243,6 +361,7 @@ class LaunchHomeState extends State<LaunchHomePage> {
     });
     try {
       for (var i = 0; i < 75; i++) {
+        if (!_isCurrentViewer(c, epoch)) return;
         try {
           final ok = await c.executeScript(
             'typeof window.loadSkin === "function"',
@@ -250,8 +369,10 @@ class LaunchHomeState extends State<LaunchHomePage> {
           if (ok == true) {
             await c.executeScript('window.loadSkin($payload);');
             await Future<void>.delayed(const Duration(milliseconds: 80));
-            await _applyViewerState();
-            if (mounted && _viewerError != null) {
+            if (!_isCurrentViewer(c, epoch)) return;
+            await _applyViewerState(viewer: c);
+            if (!_isCurrentViewer(c, epoch)) return;
+            if (_viewerError != null) {
               setState(() => _viewerError = null);
             }
             return;
@@ -263,19 +384,19 @@ class LaunchHomeState extends State<LaunchHomePage> {
       }
       throw TimeoutException('3D 预览脚本未在 6 秒内就绪');
     } catch (e) {
-      if (mounted) {
+      if (_isCurrentViewer(c, epoch)) {
         setState(() {
           _viewerError = '$e\n'
               '可能是 WebView2 运行时缺失，或 assets/skinview3d 资源不完整。';
         });
       }
     } finally {
-      _pushing = false;
+      if (epoch == _viewerEpoch) _pushing = false;
     }
   }
 
-  Future<void> _applyViewerState() async {
-    final c = _viewer;
+  Future<void> _applyViewerState({WebviewController? viewer}) async {
+    final c = viewer ?? _viewer;
     if (c == null) return;
     Future<void> call(String script) async {
       try {
@@ -503,6 +624,7 @@ class LaunchHomeState extends State<LaunchHomePage> {
   Widget _buildSkinStage() {
     final skin = _skin;
     final modelLabel = _slim ? '纤细模型' : '经典模型';
+    final stageStateLabel = _viewerSuspended ? '3D 舞台已暂停' : '实时 3D';
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -546,7 +668,7 @@ class LaunchHomeState extends State<LaunchHomePage> {
                       Text(
                         skin == null
                             ? '离线皮肤与披风'
-                            : '$modelLabel · ${skin.capePng == null ? '无披风' : '支持披风'} · 实时 3D',
+                            : '$modelLabel · ${skin.capePng == null ? '无披风' : '支持披风'} · $stageStateLabel',
                         style: const TextStyle(fontSize: 11.5, color: Color(0xFF6B859E)),
                       ),
                     ],
@@ -612,10 +734,44 @@ class LaunchHomeState extends State<LaunchHomePage> {
       );
     }
     final c = _viewer;
+    if (c == null && _viewerSuspended) {
+      return _buildSuspendedViewer();
+    }
     if (c == null) {
       return const Center(child: CircularProgressIndicator(strokeWidth: 2.2));
     }
     return Webview(c);
+  }
+
+  Widget _buildSuspendedViewer() {
+    final gameActive = _gameActive;
+    return Center(
+      key: const Key('home_viewer_suspended'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 18),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _SkinFace(bytes: _skin?.skinPng),
+            const SizedBox(height: 14),
+            Text(
+              gameActive ? '游戏运行中，3D 舞台已暂停' : '窗口已最小化，3D 舞台已暂停',
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: _kInk,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              '后台 WebView2 已释放；回到首页时自动恢复，外层、披风、模型和动作保持。',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 11.5, height: 1.5, color: _kMuted),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildViewerTools() {

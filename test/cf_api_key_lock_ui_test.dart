@@ -1,5 +1,5 @@
 /// CurseForge API Key 锁定态 + 编辑警告 + 确认/重置默认流程。
-/// 关键回归：该区块必须独立于翻译后端折叠区，任何后端下都能看到。
+/// 关键回归：该区块已从翻译服务页移到“路径与存储”，与翻译后端无关。
 library;
 
 import 'dart:convert';
@@ -40,19 +40,24 @@ void main() {
           child: SettingsTab(
             cfg: cfg,
             onLog: logs.add,
-            initialSection: SettingsSection.translation,
+            initialSection: SettingsSection.downloads,
           ),
         ),
       ),
     ));
     await tester.pump();
     for (var i = 0; i < 40; i++) {
-      if (find.byKey(const Key('settings_cf_key_edit')).evaluate().isNotEmpty) {
+      if (find.byKey(const Key('settings_cf_key_reset')).evaluate().isNotEmpty) {
         break;
       }
       await tester.drag(find.byType(ListView).first, const Offset(0, -400));
       await tester.pump();
     }
+    // 区块已移到“路径与存储”底部：构建出来不代表在视口内，需要真正滚进视口。
+    await tester.ensureVisible(
+      find.byKey(const Key('settings_cf_key_edit')),
+    );
+    await tester.pumpAndSettle();
   }
 
   TextField cfField(WidgetTester tester) =>
@@ -75,7 +80,7 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('CF Key 独立于翻译后端折叠区，非 OpenAI 后端也可见', (tester) async {
+  testWidgets('CF Key 位于路径与存储分类，且不受翻译后端影响', (tester) async {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     cfg.backend = BackendKind.freeOnline;
     await pumpSettings(tester);

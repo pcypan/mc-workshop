@@ -20,14 +20,15 @@ void main() {
     return c;
   }
 
-  Widget wrap(AppConfig c) => MaterialApp(
+  Widget wrap(AppConfig c, {SettingsSection section = SettingsSection.translation}) => MaterialApp(
     theme: ThemeData(brightness: Brightness.dark),
     home: Scaffold(
       body: SizedBox.expand(
         child: SettingsTab(
+          key: ValueKey('settings_${section.name}'),
           cfg: c,
           onLog: (_) {},
-          initialSection: SettingsSection.translation,
+          initialSection: section,
         ),
       ),
     ),
@@ -51,6 +52,26 @@ void main() {
         return;
       }
       await tester.drag(find.byType(ListView).first, const Offset(0, -240));
+      await tester.pumpAndSettle();
+    }
+  }
+
+  /// 展开翻译服务页默认折叠的「高级设置」，并把列表滚回顶部，
+  /// 方便后续测试继续按从上到下的顺序查找控件。
+  Future<void> expandAdvanced(WidgetTester tester) async {
+    final toggle = find.byKey(const Key('settings_translation_advanced_toggle'));
+    for (var i = 0; i < 30 && toggle.evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -260));
+      await tester.pumpAndSettle();
+    }
+    await tester.ensureVisible(toggle);
+    await tester.pumpAndSettle();
+    if (find.byKey(const Key('translation_advanced_body')).evaluate().isEmpty) {
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+    }
+    for (var i = 0; i < 10; i++) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, 600));
       await tester.pumpAndSettle();
     }
   }
@@ -91,6 +112,7 @@ void main() {
     expect(c.useFuzzy, isTrue);
     await tester.pumpWidget(wrap(c));
     await tester.pumpAndSettle();
+    await expandAdvanced(tester);
 
     final sw = find.byKey(const Key('autosave_use_fuzzy'));
     await scrollTo(tester, sw);
@@ -98,6 +120,8 @@ void main() {
     final switchWidget = find.descendant(of: sw, matching: find.byType(Switch));
     expect(switchWidget, findsOneWidget);
     await scrollTo(tester, switchWidget); // 把 Switch 本身滚到视口内
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(switchWidget);
     await tester.pumpAndSettle();
     await tester.tap(switchWidget);
     await tester.pumpAndSettle();
@@ -165,6 +189,7 @@ void main() {
     final c = cfg(tmp.path);
     await tester.pumpWidget(wrap(c));
     await tester.pumpAndSettle();
+    await expandAdvanced(tester);
 
     final tempField = find.byKey(const Key('autosave_temperature'));
     await scrollTo(tester, tempField);
@@ -194,15 +219,16 @@ void main() {
     final expandField = find.byKey(const Key('settings_expand_model_choice'));
     await tester.pumpWidget(wrap(c));
     await tester.pumpAndSettle();
+    await expandAdvanced(tester);
 
-    // 两个下拉都必须存在（各自独立的选择项）。ListView 懒加载，
-    // 汉化下拉在上方、皮肤下拉在下方，需分别滚入视口后再断言。
+    // 翻译服务页只保留汉化模型；皮肤模型已移到独立的「皮肤模型」分类。
     final translateField = find.byKey(const Key('settings_model_choice'));
     await scrollTo(tester, translateField);
     await tester.pumpAndSettle();
     expect(translateField, findsOneWidget);
+    expect(expandField, findsNothing);
 
-    await scrollTo(tester, expandField);
+    await tester.pumpWidget(wrap(c, section: SettingsSection.skin));
     await tester.pumpAndSettle();
     expect(expandField, findsOneWidget);
 
