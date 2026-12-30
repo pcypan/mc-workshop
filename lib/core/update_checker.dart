@@ -71,6 +71,9 @@ const String kDefaultDownloadUrl =
 const String kPortableDownloadUrl =
     'https://github.com/pcypan/mc-workshop/releases/download/v1.10.37/MCWorkshop_Portable_v1.10.37.zip';
 
+/// 夸克网盘备用分享页（仅作为备用入口，不参与自动更新下载）。
+const String kBackupDownloadUrl = 'https://pan.quark.cn/s/df8e41081cb4';
+
 /// 从 version.json 文本解析出的更新信息。
 class UpdateInfo {
   final String version; // 形如 1.3.0

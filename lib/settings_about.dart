@@ -1,6 +1,15 @@
 part of 'settings_tab.dart';
 
 extension _SettingsAbout on _SettingsTabState {
+  Future<void> _copyLink(String url, String label) async {
+    if (url.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: url));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$label已复制到剪贴板')),
+    );
+  }
+
   Future<void> _openUrl(String url) async {
     if (!isHttpUrl(url)) {
       widget.onLog('打开链接失败：不是有效的 http(s) 地址');
@@ -305,6 +314,9 @@ extension _SettingsAbout on _SettingsTabState {
   }
 
   Widget _updateCard(McColors c) {
+    final downloadUrl = _downloadUrlCtl.text.trim().isEmpty
+        ? kDefaultDownloadUrl
+        : _downloadUrlCtl.text.trim();
     return _cardBox(
       c,
       child: Column(
@@ -427,43 +439,81 @@ extension _SettingsAbout on _SettingsTabState {
                 Icon(Icons.lock_outline, size: 13, color: c.muted),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: TextField(
-                    controller: _downloadUrlCtl,
-                    readOnly: true,
-                    enableInteractiveSelection: true,
-                    decoration: const InputDecoration(
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      isDense: true,
-                      contentPadding: EdgeInsets.zero,
-                      hintText: 'https://github.com/pcypan/mc-workshop/releases/download/...',
+                  child: Tooltip(
+                    message: downloadUrl,
+                    child: Text(
+                      downloadUrl,
+                      key: const Key('settings_download_url_text'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5, color: c.text2),
                     ),
-                    style: TextStyle(fontSize: 10.5, color: c.text2),
                   ),
                 ),
-                if (kDefaultDownloadUrl.isNotEmpty)
-                  Tooltip(
-                    message: '恢复内置 GitHub 链接',
-                    child: InkWell(
-                      onTap: () => _refreshUi(() {
-                        _downloadUrlCtl.text = kDefaultDownloadUrl;
-                        widget.cfg.downloadUrl = kDefaultDownloadUrl;
-                        widget.cfg.saveConfig();
-                      }),
-                      borderRadius: BorderRadius.circular(4),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 4,
-                          vertical: 2,
-                        ),
-                        child: Text(
-                          '恢复内置链接',
-                          style: TextStyle(fontSize: 10, color: c.diamond),
-                        ),
+                Tooltip(
+                  message: '复制 GitHub 下载直链',
+                  child: InkWell(
+                    key: const Key('settings_copy_download_url'),
+                    onTap: () => _copyLink(downloadUrl, '下载链接'),
+                    borderRadius: BorderRadius.circular(4),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        '复制链接',
+                        style: TextStyle(fontSize: 10, color: c.diamond),
                       ),
                     ),
                   ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: c.card2,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: c.line2),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.cloud_outlined, size: 13, color: c.muted),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Tooltip(
+                    message: kBackupDownloadUrl,
+                    child: Text(
+                      kBackupDownloadUrl,
+                      key: const Key('settings_backup_download_url'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5, color: c.text2),
+                    ),
+                  ),
+                ),
+                Tooltip(
+                  message: '复制夸克备用链接',
+                  child: InkWell(
+                    key: const Key('settings_copy_backup_url'),
+                    onTap: () => _copyLink(kBackupDownloadUrl, '备用链接'),
+                    borderRadius: BorderRadius.circular(4),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        '复制',
+                        style: TextStyle(fontSize: 10, color: c.diamond),
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
