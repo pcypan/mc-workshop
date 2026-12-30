@@ -222,7 +222,7 @@ class LocalizeAdvancedHubPage extends StatelessWidget {
     );
 
     return ColoredBox(
-      color: c.page,
+      color: Colors.transparent,
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 16, 24, 22),
         child: LayoutBuilder(

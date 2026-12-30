@@ -87,7 +87,7 @@ class SkinTabState extends State<SkinTab> {
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     return Scaffold(
-      backgroundColor: c.page,
+      backgroundColor: Colors.transparent,
       body: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 1000;

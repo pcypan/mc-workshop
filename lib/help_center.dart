@@ -178,7 +178,7 @@ class _HelpCenterState extends State<HelpCenter> {
         : (kHelpCategoryLabels[_category] ?? _category.name);
 
     return ColoredBox(
-      color: c.page,
+      color: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
         child: Column(

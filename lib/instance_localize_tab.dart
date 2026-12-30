@@ -522,7 +522,7 @@ class _InstanceLocalizeTabState extends State<InstanceLocalizeTab> {
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     return ColoredBox(
-      color: c.page,
+      color: Colors.transparent,
       child: LayoutBuilder(
         builder: (context, box) {
           final horizontal = box.maxWidth >= 900 ? 24.0 : 16.0;

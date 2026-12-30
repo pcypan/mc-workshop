@@ -188,7 +188,7 @@ extension _SettingsLayout on _SettingsTabState {
     final visible = _visibleSettingsChildren(allChildren);
     if (widget.embeddedInLocalize) {
       return ColoredBox(
-        color: c.page,
+        color: Colors.transparent,
         child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(24, 14, 24, 22),
           child: Container(
@@ -223,7 +223,7 @@ extension _SettingsLayout on _SettingsTabState {
       );
     }
     return ColoredBox(
-      color: c.page,
+      color: Colors.transparent,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(24, 16, 24, 16),
         child: Column(

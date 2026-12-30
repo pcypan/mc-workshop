@@ -1006,7 +1006,7 @@ extension _LauncherWorkspace on LauncherTabState {
         ? '纤细'
         : '经典';
     return ColoredBox(
-      color: c.page,
+      color: Colors.transparent,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

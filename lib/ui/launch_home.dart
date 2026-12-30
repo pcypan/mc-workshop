@@ -483,7 +483,7 @@ class LaunchHomeState extends State<LaunchHomePage> with WindowListener {
   Widget build(BuildContext context) {
     final c = McColors.of(context);
     return ColoredBox(
-      color: c.shell,
+      color: Colors.transparent,
       child: LayoutBuilder(
         builder: (context, constraints) {
           final leftWidth = constraints.maxWidth < 1120 ? 318.0 : 372.0;
