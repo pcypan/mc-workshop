@@ -171,7 +171,6 @@ extension _SettingsAppearance on _SettingsTabState {
       _ => '正文色',
     };
     final c = McColors.of(context);
-    final lowContrast = swatch.computeLuminance() > 0.9;
     return InkWell(
       key: Key('settings_${group}_$value'),
       borderRadius: BorderRadius.circular(20),
@@ -198,13 +197,11 @@ extension _SettingsAppearance on _SettingsTabState {
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
           color: selected
-              ? swatch.withValues(alpha: 0.12)
-              : (lowContrast ? c.page : Theme.of(context).cardTheme.color),
+              ? c.grass.withValues(alpha: 0.12)
+              : Theme.of(context).cardTheme.color,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: selected
-                ? c.grass
-                : (lowContrast ? c.line2 : swatch.withValues(alpha: 0.35)),
+            color: selected ? c.grass : c.line2,
             width: selected ? 1.6 : 1,
           ),
         ),
@@ -217,7 +214,7 @@ extension _SettingsAppearance on _SettingsTabState {
               decoration: BoxDecoration(
                 color: swatch,
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.white.withValues(alpha: 0.5)),
+                border: Border.all(color: c.line2),
               ),
             ),
             const SizedBox(width: 7),
@@ -225,7 +222,7 @@ extension _SettingsAppearance on _SettingsTabState {
               label,
               style: TextStyle(
                 fontSize: 12,
-                color: selected ? (lowContrast ? c.grassDeep : swatch) : null,
+                color: selected ? c.grassDeep : c.text,
                 fontWeight: selected ? FontWeight.w600 : null,
               ),
             ),
