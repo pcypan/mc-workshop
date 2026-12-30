@@ -2,6 +2,15 @@ part of 'about_info.dart';
 
 const List<ChangeEntry> _kChangelog1 = [
   ChangeEntry(
+    version: '1.10.38',
+    date: '2026-12-30',
+    notes:
+        '下载链接更稳：设置页「下载安装包/下载便携版」改用 GitHub Release '
+        '直链（内置加速），旧夸克链接自动迁移；新增夸克备用链接一键复制。'
+        '支持自定义壁纸与透明度遮罩；各页面根背景透明化让壁纸正确透出；'
+        '外观设置配色选项按钮样式统一；壁纸透明度为 0 时自动恢复默认可见度。',
+  ),
+  ChangeEntry(
     version: '1.10.37',
     date: '2026-12-30',
     notes:

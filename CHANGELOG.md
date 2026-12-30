@@ -4,6 +4,17 @@
 
 整理依据：`docs/version.template.json` 的 notes、README、门面站 `site/index.html` 更新日志、`Output/` 产物时间线。v1.2.0 及更早条目仅依据产物时间线与已知功能迭代归纳，精确细节以当时发布说明为准。
 
+## v1.10.38（2026-12-30）
+
+**主题：下载链接更稳 + 壁纸/外观细节。**
+
+- 设置页「下载安装包/下载便携版」改用 GitHub Release 直链（kDefaultDownloadUrl/kPortableDownloadUrl，发版需同步版本号）；内置加速镜像
+- 旧夸克分享链接自动迁移到 GitHub 直链（legacyDeadDownloadUrls）；新增夸克备用链接一键复制入口（kBackupDownloadUrl，网盘目录文件夹分享）
+- 自定义壁纸 + 透明度遮罩（默认 0.18 对应历史固定遮罩 0.82）；重新选择壁纸时透明度为 0 自动恢复默认可见度
+- 8 个页面根背景透明化（help_center/instance_localize/launcher_workspace/settings_layout/skin_tab/launch_home/localize_advanced_hub），壁纸与遮罩正确透出；无壁纸时由根层 shell 色兜底
+- 外观设置配色选项按钮样式统一（删除 lowContrast 特殊分支，选中态统一用强调色）
+- 下载安装包/便携版按钮样式统一并修正文案；设置页下载链接只读
+
 ## v1.10.37（2026-12-30）
 
 **主题：代码结构优化（纯重构，无功能变化）。**

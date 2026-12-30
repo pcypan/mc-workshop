@@ -67,6 +67,10 @@ _APP_CONFIG_FILES = [
     ROOT / "lib" / "core" / "app_config_models.dart",
     ROOT / "lib" / "core" / "app_config.dart",
 ]
+
+# 设置更新页的内置下载直链（kDefaultDownloadUrl / kPortableDownloadUrl）：
+# GitHub Release 附件地址里硬编码了版本号，每次发版必须同步，否则设置页
+# 「下载安装包/下载便携版」按钮会永远指向旧版本安装包。
 # kChangelog 首条的 `version:` 行（4 空格缩进）。只匹配首条，后面条目不碰。
 # 兼容两种结构：kChangelog 首条内联在 about_info.dart（旧），或拆到
 # about_changelog_1.dart 的 _kChangelog1 part 文件（文件拆分重构后）。

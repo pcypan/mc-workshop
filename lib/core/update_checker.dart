@@ -63,13 +63,13 @@ const List<String> kInstallerMirrorPrefixes = [
 /// 设置页「打开下载页」默认使用此地址，用户可随时覆盖。
 /// 夸克分享页仅作官网/文档备用，不再作为程序内置主地址。
 const String kDefaultDownloadUrl =
-    'https://github.com/pcypan/mc-workshop/releases/download/v1.10.37/MCWorkshop_Setup_v1.10.37.exe';
+    'https://github.com/pcypan/mc-workshop/releases/download/v1.10.38/MCWorkshop_Setup_v1.10.38.exe';
 
 /// 便携版下载直链（GitHub Release 附件）。
 /// 设置页「下载便携版」按钮优先用 version.json 的 portableUrl，
 /// 没有则用本常量。
 const String kPortableDownloadUrl =
-    'https://github.com/pcypan/mc-workshop/releases/download/v1.10.37/MCWorkshop_Portable_v1.10.37.zip';
+    'https://github.com/pcypan/mc-workshop/releases/download/v1.10.38/MCWorkshop_Portable_v1.10.38.zip';
 
 /// 夸克网盘备用分享页（仅作为备用入口，不参与自动更新下载）。
 const String kBackupDownloadUrl = 'https://pan.quark.cn/s/df8e41081cb4';
