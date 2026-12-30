@@ -1,7 +1,7 @@
 {
   "version": "1.10.38",
-  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.38/MCWorkshop_Setup_v1.10.38.exe",
-  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.38/MCWorkshop_Portable_v1.10.38.zip",
+  "url": "https://pan.quark.cn/s/9d9026205fd8",
+  "portableUrl": "https://pan.quark.cn/s/9d9026205fd8",
   "backupUrl": "https://pan.quark.cn/s/df8e41081cb4",
   "notes": "v1.10.38：下载链接更稳——设置页「下载安装包/下载便携版」改用 GitHub Release 直链（内置加速），旧夸克链接自动迁移；新增夸克备用链接一键复制。支持自定义壁纸与透明度遮罩；各页面根背景透明化让壁纸正确透出；外观设置配色选项按钮样式统一。",
   "sha256": "a5f104114612c908173338de3881ecb382a0b661242f2d833481a8a99754ef10",
