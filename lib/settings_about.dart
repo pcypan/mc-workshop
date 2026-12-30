@@ -27,7 +27,7 @@ extension _SettingsAbout on _SettingsTabState {
         () => _updateResult =
             '尚未配置更新地址。可填一个返回纯 JSON 的直链，'
             '例如自己 GitHub 公开仓库的 raw 链接；'
-            'version.json 格式见本页说明。或直接从上方「打开下载页」获取最新版。',
+            'version.json 格式见本页说明。或直接从上方「下载安装包」获取最新版。',
       );
       return;
     }
@@ -86,7 +86,7 @@ extension _SettingsAbout on _SettingsTabState {
   Future<void> _autoUpdate(UpdateInfo info) async {
     if (info.installerDownloadUrl.isEmpty) {
       if (!mounted) return;
-      _refreshUi(() => _autoUpdateStatus = '新版本未提供安装包直链，请点「打开下载页」手动安装。');
+      _refreshUi(() => _autoUpdateStatus = '新版本未提供安装包直链，请点「下载安装包」手动安装。');
       widget.onLog('自动更新：无安装包直链，转手动下载');
       return;
     }
@@ -381,6 +381,7 @@ extension _SettingsAbout on _SettingsTabState {
                 ),
               ),
               OutlinedButton.icon(
+                key: const Key('settings_download_installer'),
                 onPressed: () {
                   final u = _downloadUrlCtl.text.trim();
                   if (u.isEmpty) {
@@ -396,16 +397,17 @@ extension _SettingsAbout on _SettingsTabState {
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
                 icon: const Icon(Icons.cloud_download_outlined, size: 15),
-                label: const Text('打开下载页', style: TextStyle(fontSize: 11.5)),
+                label: const Text('下载安装包', style: TextStyle(fontSize: 11.5)),
               ),
-              TextButton(
+              OutlinedButton.icon(
                 key: const Key('settings_download_portable'),
                 onPressed: () => _openUrl(_portableUrl),
-                style: TextButton.styleFrom(
+                style: OutlinedButton.styleFrom(
                   minimumSize: const Size(0, 34),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                 ),
-                child: const Text('下载便携版', style: TextStyle(fontSize: 11.5)),
+                icon: const Icon(Icons.archive_outlined, size: 15),
+                label: const Text('下载便携版', style: TextStyle(fontSize: 11.5)),
               ),
               TextButton(
                 onPressed: _verifyingInstaller ? null : _verifyInstaller,
@@ -570,7 +572,7 @@ extension _SettingsAbout on _SettingsTabState {
                       },
                       icon: const Icon(Icons.cloud_download_outlined, size: 14),
                       label: const Text(
-                        '打开下载页重新获取',
+                        '重新下载安装包',
                         style: TextStyle(fontSize: 11),
                       ),
                     ),
