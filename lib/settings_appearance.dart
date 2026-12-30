@@ -294,7 +294,14 @@ extension _SettingsAppearance on _SettingsTabState {
       allowedExtensions: ['png', 'jpg', 'jpeg', 'webp', 'bmp'],
     );
     if (result == null || result.files.single.path == null) return;
-    _refreshUi(() => widget.cfg.wallpaperPath = result.files.single.path!);
+    _refreshUi(() {
+      widget.cfg.wallpaperPath = result.files.single.path!;
+      // 旧配置可能把透明度调成 0（完全遮住壁纸）；重新选择壁纸时
+      // 自动恢复到默认可见度，避免选完壁纸却看不到任何变化。
+      if (widget.cfg.wallpaperOpacity <= 0) {
+        widget.cfg.wallpaperOpacity = 0.18;
+      }
+    });
     widget.cfg.saveConfig();
     widget.onLog('已设置壁纸：${widget.cfg.wallpaperPath}');
     widget.onThemeChanged?.call();
