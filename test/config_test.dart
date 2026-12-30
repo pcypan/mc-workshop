@@ -234,6 +234,20 @@ void main() {
     expect(AppConfig.loadFrom(tmp.path).downloadUrl, kDefaultDownloadUrl);
   });
 
+  test('旧版失效夸克下载地址自动迁移到内置 GitHub 直链', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.downloadUrl = 'https://pan.quark.cn/s/4fd6c99d415d';
+    cfg.saveConfig();
+    expect(AppConfig.loadFrom(tmp.path).downloadUrl, kDefaultDownloadUrl);
+
+    final data = jsonDecode(
+      File(cfg.configPath).readAsStringSync(),
+    ) as Map<String, dynamic>;
+    data['downloadUrl'] = 'https://pan.quark.cn/s/fb16fd500374';
+    File(cfg.configPath).writeAsStringSync(jsonEncode(data));
+    expect(AppConfig.loadFrom(tmp.path).downloadUrl, kDefaultDownloadUrl);
+  });
+
   test('usageStatsEnabled 持久化：默认开、可关闭、缺省回退开', () {
     final cfg = AppConfig(dataDir: tmp.path);
     expect(cfg.usageStatsEnabled, isTrue);

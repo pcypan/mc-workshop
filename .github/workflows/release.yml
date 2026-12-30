@@ -149,6 +149,8 @@ jobs:
           }
           $tmpl.version = $version
           $tmpl.sha256 = $sha
+          $tmpl.url = 'https://github.com/' + $repo + '/releases/download/v' + $version + '/MCWorkshop_Setup_v' + $version + '.exe'
+          $tmpl.portableUrl = 'https://github.com/' + $repo + '/releases/download/v' + $version + '/MCWorkshop_Portable_v' + $version + '.zip'
           $tmpl.directUrl = 'https://gh-proxy.com/https://github.com/' + $repo + '/releases/download/v' + $version + '/MCWorkshop_Setup_v' + $version + '.exe'
           $tmpl.directUrlFallback = 'https://github.com/' + $repo + '/releases/download/v' + $version + '/MCWorkshop_Setup_v' + $version + '.exe'
           $body = ($tmpl | ConvertTo-Json -Depth 5) + "`n"

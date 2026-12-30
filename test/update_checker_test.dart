@@ -4,14 +4,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/update_checker.dart';
 
 void main() {
-  group('内置下载页地址', () {
-    test('默认下载链接已配置为有效的夸克分享地址', () {
+  group('内置下载地址', () {
+    test('默认安装包链接为 GitHub Release 直链', () {
       expect(kDefaultDownloadUrl, isNotEmpty);
-      expect(kDefaultDownloadUrl, startsWith('https://pan.quark.cn/s/'));
+      expect(
+        kDefaultDownloadUrl,
+        startsWith(
+          'https://github.com/pcypan/mc-workshop/releases/download/',
+        ),
+      );
+      expect(kDefaultDownloadUrl, endsWith('.exe'));
     });
-    test('便携版下载链接已配置且为有效地址', () {
+    test('便携版下载链接为 GitHub Release 直链', () {
       expect(kPortableDownloadUrl, isNotEmpty);
-      expect(kPortableDownloadUrl, startsWith('https://'));
+      expect(
+        kPortableDownloadUrl,
+        startsWith(
+          'https://github.com/pcypan/mc-workshop/releases/download/',
+        ),
+      );
+      expect(kPortableDownloadUrl, endsWith('.zip'));
     });
   });
 

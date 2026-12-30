@@ -409,7 +409,17 @@ class AppConfig with _AppConfigState, _AppConfigPaths, _AppConfigCache, _AppConf
         cfg.ignoredUpdateVersion = _str(data, 'ignoredUpdateVersion').trim();
         cfg.maxWorkersMigrated = _bool(data, 'maxWorkersMigrated', false);
         final savedDownload = _str(data, 'downloadUrl').trim();
-        cfg.downloadUrl = savedDownload.isEmpty
+        // 旧版本内置的夸克分享页已失效；老配置里保存的旧链接自动迁到
+        // GitHub Release 直链，用户自定义的其他地址保持不变。
+        const legacyDeadDownloadUrls = {
+          'https://pan.quark.cn/s/4fd6c99d415d',
+          'https://pan.quark.cn/s/fb16fd500374',
+        };
+        final normalizedDownload = savedDownload.endsWith('/')
+            ? savedDownload.substring(0, savedDownload.length - 1)
+            : savedDownload;
+        cfg.downloadUrl = savedDownload.isEmpty ||
+                legacyDeadDownloadUrls.contains(normalizedDownload)
             ? kDefaultDownloadUrl
             : savedDownload;
         cfg.useBuiltinGlossary = _bool(data, 'useBuiltinGlossary', true);

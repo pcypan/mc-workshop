@@ -148,6 +148,26 @@ def main() -> None:
         html, r'https://github\.com/pcypan/mc-workshop/releases/tag/v[\d.]+',
         f'https://github.com/pcypan/mc-workshop/releases/tag/v{version}', "Release 链接",
     )
+    # 8b. GitHub Release 附件直链（安装包 / 便携版）
+    html = replace_once(
+        html,
+        r'https://github\.com/pcypan/mc-workshop/releases/download/v[\d.]+/MCWorkshop_Setup_v[\d.]+\.exe',
+        f'https://github.com/pcypan/mc-workshop/releases/download/v{version}/MCWorkshop_Setup_v{version}.exe',
+        "GitHub 安装包直链",
+    )
+    html = replace_once(
+        html,
+        r'https://github\.com/pcypan/mc-workshop/releases/download/v[\d.]+/MCWorkshop_Portable_v[\d.]+\.zip',
+        f'https://github.com/pcypan/mc-workshop/releases/download/v{version}/MCWorkshop_Portable_v{version}.zip',
+        "GitHub 便携版直链",
+    )
+    # 8c. 备用夸克分享链接（来自模板 backupUrl，可随分享重建更新）
+    backup_url = str(meta.get("backupUrl") or "").strip()
+    if backup_url:
+        html = re.sub(
+            r'https://pan\.quark\.cn/s/[0-9a-zA-Z]+', backup_url, html,
+        )
+        print(f"  [ok] 备用夸克链接 → {backup_url}")
     # 9. 页脚版本
     html = replace_once(
         html, r'<p>免费非商业工具 · Windows x64 · v[\d.]+</p>',

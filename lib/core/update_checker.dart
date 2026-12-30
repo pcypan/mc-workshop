@@ -59,18 +59,17 @@ const List<String> kInstallerMirrorPrefixes = [
   'https://ghfast.top/',
 ];
 
-/// 内置下载页（夸克分享链接）：检查到新版本时作为兜底下载入口展示。
+/// 内置安装包下载地址（GitHub Release 直链）：检查到新版本时作为兜底下载入口。
 /// 设置页「打开下载页」默认使用此地址，用户可随时覆盖。
+/// 夸克分享页仅作官网/文档备用，不再作为程序内置主地址。
 const String kDefaultDownloadUrl =
-    'https://pan.quark.cn/s/4fd6c99d415d';
+    'https://github.com/pcypan/mc-workshop/releases/download/v1.10.37/MCWorkshop_Setup_v1.10.37.exe';
 
-/// 便携版下载页。便携 zip 与安装包放在同一个夸克分享目录
-/// （/MC模组汉化器/），故默认与 kDefaultDownloadUrl 相同；
-/// 若以后便携版单独托管，可在 version.json 里用 portableUrl 字段覆盖。
+/// 便携版下载直链（GitHub Release 附件）。
 /// 设置页「下载便携版」按钮优先用 version.json 的 portableUrl，
 /// 没有则用本常量。
 const String kPortableDownloadUrl =
-    'https://pan.quark.cn/s/4fd6c99d415d';
+    'https://github.com/pcypan/mc-workshop/releases/download/v1.10.37/MCWorkshop_Portable_v1.10.37.zip';
 
 /// 从 version.json 文本解析出的更新信息。
 class UpdateInfo {

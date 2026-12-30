@@ -77,7 +77,10 @@ def main() -> None:
         arg_shift = 0
     argv = sys.argv[1 + arg_shift:]
     version = argv[0].strip() if len(argv) > 0 else "1.5.1"
-    default_download = "https://pan.quark.cn/s/4fd6c99d415d"
+    default_download = (
+        f"https://github.com/pcypan/mc-workshop/releases/download/"
+        f"v{version}/MCWorkshop_Setup_v{version}.exe"
+    )
     download = argv[1].strip() if len(argv) > 1 else default_download
 
     # notes / directUrl 优先取命令行参数；否则读 docs/version.template.json。

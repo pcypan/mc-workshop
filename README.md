@@ -4,7 +4,7 @@
 
 **启动 · 下载 · 整合包 · 汉化 一站式**。面向中文 Minecraft 玩家的 Windows 桌面工具：管理游戏实例与 Java、下载 Mod/整合包、把模组与整合包汉化成中文，出问题还能一键导出诊断包。
 
-- 当前版本：**v1.7.47**（2026-12-12）
+- 当前版本：**v1.10.37**（2026-12-30）
 - 支持系统：Windows 10 / 11（x64）
 - 形态：安装包 + 免安装便携版，开箱即用
 - 项目主页：<https://pcypan.github.io/mc-workshop-site/>
@@ -23,12 +23,12 @@
 
 ## 下载
 
-**首选** [GitHub Releases](https://github.com/pcypan/mc-workshop/releases/latest)（无需登录，直接下载）：
+**首选** [GitHub Release](https://github.com/pcypan/mc-workshop/releases/tag/v1.10.37) 直链下载：
 
-- `MCWorkshop_Setup_v1.7.27.exe` —— 安装版
-- `MC汉化启动器_便携版_v1.7.27.zip` —— 解压即用，数据随文件夹走（GitHub 附件名为 `MCWorkshop_Portable_v1.7.27.zip`，同一份文件）
+- [`MCWorkshop_Setup_v1.10.37.exe`](https://github.com/pcypan/mc-workshop/releases/download/v1.10.37/MCWorkshop_Setup_v1.10.37.exe) —— 安装版
+- [`MCWorkshop_Portable_v1.10.37.zip`](https://github.com/pcypan/mc-workshop/releases/download/v1.10.37/MCWorkshop_Portable_v1.10.37.zip) —— 解压即用，数据随文件夹走（GitHub 附件名与夸克中文名 `MC汉化启动器_便携版_v1.10.37.zip` 是同一份文件）
 
-备用：[夸克网盘分享页](https://pan.quark.cn/s/4fd6c99d415d)（文件名带中文，功能相同）。
+备用：[夸克网盘分享页](https://pan.quark.cn/s/df8e41081cb4)（文件名带中文，功能相同）。
 
 > 软件内置官方更新地址，启动后可一键检查新版本；「设置 → 校验安装包」可核对下载完整性。
 >

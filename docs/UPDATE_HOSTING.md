@@ -25,12 +25,16 @@
    ```json
    {
      "version": "2.7.0",
-     "url": "https://pan.quark.cn/s/你的分享链接",
+     "url": "https://github.com/<你的用户名>/<仓库>/releases/download/v2.7.0/MCWorkshop_Setup_v2.7.0.exe",
+     "portableUrl": "https://github.com/<你的用户名>/<仓库>/releases/download/v2.7.0/MCWorkshop_Portable_v2.7.0.zip",
+     "backupUrl": "https://pan.quark.cn/s/你的备用分享链接",
      "notes": "本次更新说明"
    }
    ```
    - `version`：语义化版本号，如 `2.7.0`（带不带 `v` 前缀都能比较）。
-   - `url`：用户点下载时打开的地址，填夸克网盘分享链接即可。
+   - `url`：安装包下载地址，优先填 GitHub Release 附件直链（`.exe`）；夸克等网盘分享页只建议放 `backupUrl` 作备用。
+   - `portableUrl`（可选）：便携版 `.zip` 的 GitHub Release 附件直链。
+   - `backupUrl`（可选）：备用网盘分享页，供官网/文档等展示备用入口。
    - `notes`：更新说明，会显示在提示里。
    - `sha256`（可选，v2.9 起）：当前版本**安装包文件**的 SHA256（小写十六进制）。软件检查到新版后显示该值，用户下载完可在设置页点「校验安装包」选文件核对，防止下载损坏或下错版本。用 `sha256sum 安装包.exe` 或 PowerShell `Get-FileHash -Algorithm SHA256` 得到。老版本软件会忽略这个字段，不影响兼容性。
 3. 提交后，点仓库里的 `version.json` → 右上角 **Raw**，浏览器地址栏得到直链，形如：

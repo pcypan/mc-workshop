@@ -58,6 +58,8 @@ _force_utf8_stdout()
 PUBSPEC = ROOT / "pubspec.yaml"
 INSTALLER = ROOT / "build_installer.iss"
 VERSION_TEMPLATE = ROOT / "docs" / "version.template.json"
+UPDATE_CHECKER = ROOT / "lib" / "core" / "update_checker.dart"
+REPO_SLUG = "pcypan/mc-workshop"
 
 # kAppVersionShort 定义文件候选：主文件（旧）或 app_config_* part 文件
 # （文件拆分重构后移入 app_config_models.dart）。按顺序取第一个命中的。
@@ -122,6 +124,30 @@ def read_template_version() -> str | None:
     return v if isinstance(v, str) else None
 
 
+def github_installer_url(version: str) -> str:
+    return (
+        f"https://github.com/{REPO_SLUG}/releases/download/"
+        f"v{version}/MCWorkshop_Setup_v{version}.exe"
+    )
+
+
+def github_portable_url(version: str) -> str:
+    return (
+        f"https://github.com/{REPO_SLUG}/releases/download/"
+        f"v{version}/MCWorkshop_Portable_v{version}.zip"
+    )
+
+
+def read_dart_const_url(name: str) -> str | None:
+    if not UPDATE_CHECKER.is_file():
+        return None
+    m = re.search(
+        rf"const\s+String\s+{name}\s*=\s*'([^']*)'",
+        UPDATE_CHECKER.read_text(encoding="utf-8"),
+    )
+    return m.group(1) if m else None
+
+
 def find_changelog_first() -> tuple["Path", re.Match] | None:
     """在候选文件里找 kChangelog 首条的 version，返回 (文件, 匹配)。
 
@@ -178,6 +204,36 @@ def do_check() -> int:
             bad = True
         else:
             print(f"  ✓ {label}: {value}")
+
+    # 下载直链也随版本同步，避免升版后仍指向旧版本或失效的网盘分享页。
+    url_checks = [
+        ("lib/core/update_checker.dart kDefaultDownloadUrl",
+         read_dart_const_url("kDefaultDownloadUrl"),
+         github_installer_url(source)),
+        ("lib/core/update_checker.dart kPortableDownloadUrl",
+         read_dart_const_url("kPortableDownloadUrl"),
+         github_portable_url(source)),
+    ]
+    if VERSION_TEMPLATE.is_file():
+        try:
+            tpl_data = json.loads(VERSION_TEMPLATE.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as e:
+            print(f"  × docs/version.template.json: 解析失败 {e}")
+            bad = True
+        else:
+            url_checks.extend([
+                ("docs/version.template.json url",
+                 tpl_data.get("url"), github_installer_url(source)),
+                ("docs/version.template.json portableUrl",
+                 tpl_data.get("portableUrl"), github_portable_url(source)),
+            ])
+    print()
+    for label, actual, expected in url_checks:
+        if actual != expected:
+            print(f"  × {label}: {actual}  ≠  {expected}")
+            bad = True
+        else:
+            print(f"  ✓ {label}: GitHub Release 直链")
 
     if bad:
         print("\n版本号不一致。运行 `python scripts/version_sync.py --apply` 统一到 pubspec.yaml。")
@@ -242,18 +298,56 @@ def do_apply() -> int:
         except json.JSONDecodeError as e:
             print(f"  × docs/version.template.json 解析失败：{e}")
         else:
-            if data.get("version") == source:
-                print("  = docs/version.template.json 已是目标版本")
-            else:
+            tpl_changed = False
+            if data.get("version") != source:
                 data["version"] = source
+                tpl_changed = True
+            if data.get("url") != github_installer_url(source):
+                data["url"] = github_installer_url(source)
+                tpl_changed = True
+            if data.get("portableUrl") != github_portable_url(source):
+                data["portableUrl"] = github_portable_url(source)
+                tpl_changed = True
+            if tpl_changed:
                 VERSION_TEMPLATE.write_text(
                     json.dumps(data, ensure_ascii=False, indent=2) + "\n",
                     encoding="utf-8",
                 )
-                print(f"  ✓ docs/version.template.json version → {source}")
+                print(
+                    f"  ✓ docs/version.template.json version/url/portableUrl → {source}"
+                )
                 changed += 1
+            else:
+                print("  = docs/version.template.json 已是目标版本与 GitHub 直链")
     else:
         print("  ？ docs/version.template.json 不存在，跳过")
+
+    # update_checker.dart 内置下载地址（GitHub Release 直链）
+    if UPDATE_CHECKER.is_file():
+        text = UPDATE_CHECKER.read_text(encoding="utf-8")
+        new_text = text
+        missing = []
+        for name, expected in [
+            ("kDefaultDownloadUrl", github_installer_url(source)),
+            ("kPortableDownloadUrl", github_portable_url(source)),
+        ]:
+            new_text, n = re.subn(
+                rf"(const\s+String\s+{name}\s*=\s*')[^']*(';)",
+                lambda m, url=expected: m.group(1) + url + m.group(2),
+                new_text,
+            )
+            if n == 0:
+                missing.append(name)
+        if missing:
+            print(f"  × update_checker.dart: 找不到 {' / '.join(missing)} 定义")
+        elif new_text != text:
+            UPDATE_CHECKER.write_text(new_text, encoding="utf-8")
+            print(f"  ✓ update_checker.dart 内置下载直链 → v{source}")
+            changed += 1
+        else:
+            print("  = update_checker.dart 已是目标版本直链")
+    else:
+        print("  ？ lib/core/update_checker.dart 不存在，跳过")
 
     # kChangelog 首条的 version 必须等于 kAppVersionShort
     # （app_version_consistency_test 会断言）；只改版本号，notes/date 仍由

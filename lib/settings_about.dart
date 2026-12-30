@@ -437,14 +437,14 @@ extension _SettingsAbout on _SettingsTabState {
                       focusedBorder: InputBorder.none,
                       isDense: true,
                       contentPadding: EdgeInsets.zero,
-                      hintText: 'https://pan.quark.cn/s/xxxx',
+                      hintText: 'https://github.com/pcypan/mc-workshop/releases/download/...',
                     ),
                     style: TextStyle(fontSize: 10.5, color: c.text2),
                   ),
                 ),
                 if (kDefaultDownloadUrl.isNotEmpty)
                   Tooltip(
-                    message: '恢复内置夸克链接',
+                    message: '恢复内置 GitHub 链接',
                     child: InkWell(
                       onTap: () => _refreshUi(() {
                         _downloadUrlCtl.text = kDefaultDownloadUrl;
