@@ -52,6 +52,11 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
   String _animation = 'none';
   bool _tickerOn = true;
 
+  /// 初始化代次：TickerMode 关→开会重新触发 _initialize，若上一轮初始化
+  /// 还在 await 中，旧协程凭此自判过期并销毁自己创建的 controller，
+  /// 避免两个并发初始化互相覆盖 _viewer 造成 WebView2 泄漏。
+  int _initEpoch = 0;
+
   @override
   void initState() {
     super.initState();
@@ -67,8 +72,10 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
     if (on != _tickerOn) {
       _tickerOn = on;
       if (!on) {
+        _initEpoch++; // 让在途的旧初始化协程自判过期
         _disposeViewer();
       } else if (_viewer == null && _viewerError == null) {
+        _initEpoch++;
         unawaited(_initialize());
       }
     }
@@ -96,17 +103,24 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
   }
 
   Future<void> _initialize() async {
+    final epoch = _initEpoch;
+    bool stale() => !mounted || !_tickerOn || epoch != _initEpoch;
     try {
       await _loadCurrentSkin();
-      if (!mounted || !_tickerOn) return;
+      if (stale()) return;
       final pageUri = await materializeSkinViewPage();
-      if (!mounted || !_tickerOn) return;
+      if (stale()) return;
       if (_viewer != null) return;
       final controller = WebviewController();
-      await controller.initialize();
-      await controller.setBackgroundColor(_kStage);
-      await controller.setZoomFactor(1.0);
-      if (!mounted || !_tickerOn) {
+      try {
+        await controller.initialize();
+        await controller.setBackgroundColor(_kStage);
+        await controller.setZoomFactor(1.0);
+      } catch (_) {
+        await controller.dispose();
+        rethrow;
+      }
+      if (stale()) {
         await controller.dispose();
         return;
       }
@@ -115,7 +129,7 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
       await controller.loadUrl('$url${url.contains('?') ? '&' : '?'}embed=1');
       await _pushSkin();
     } catch (e) {
-      if (mounted) setState(() => _viewerError = '$e');
+      if (mounted && !stale()) setState(() => _viewerError = '$e');
     }
   }
 

@@ -116,10 +116,24 @@ void main() {
       hostPort: '10.126.126.1:25565',
     );
     final after = _servers(bytes);
-    expect(after.length, before.length + 1);
+    // upsert 语义：同名旧条目先移除再插顶部。真实文件里若启动器已经写
+    // 入过房主条目（跑过联机），长度不 +1，这里按有没有同名条目相对断言。
+    final hadSameName = before.any(
+      (e) => e['name']!.value == 'MC汉化启动器 · 房主世界',
+    );
+    expect(after.length, before.length + (hadSameName ? 0 : 1));
     expect(after.first['name']!.value, 'MC汉化启动器 · 房主世界');
-    expect(after[1]['name']!.value, before.first['name']!.value);
-    expect(after[1]['icon']!.value, before.first['icon']!.value);
+    // 同名条目存在时 after[1] 是原来的第一条；不存在时原来的第一条
+    // 整体后移到 after[1]（位置不会更靠后，因为只移除的是同名项）。
+    final officialFirst = hadSameName
+        ? before.firstWhere(
+            (e) => e['name']!.value != 'MC汉化启动器 · 房主世界',
+          )
+        : before.first;
+    expect(after[1]['name']!.value, officialFirst['name']!.value);
+    if (officialFirst['icon'] != null) {
+      expect(after[1]['icon']!.value, officialFirst['icon']!.value);
+    }
   });
 
   test('文件版：不存在时创建，已存在时保留原条目', () {
