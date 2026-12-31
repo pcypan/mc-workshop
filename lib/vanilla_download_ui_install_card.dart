@@ -26,7 +26,7 @@ extension _VanillaDownloadTabUiInstallCard on _VanillaDownloadTabState {
           : (hint != null && hint.isNotEmpty && hint != '…' ? hint : '');
       loaderTitle =
           '${_loaderLabel(kind)} Loader ${resolved.isEmpty ? '自动推荐' : resolved}';
-      loaderSubtitle = '加载器版本与游戏版本将一起校验';
+      loaderSubtitle = '点击可自选加载器版本，默认自动最新';
       loaderStatus = _loaderStatusText(kind);
     }
     final sourceTitle = _useMirror ? 'BMCLAPI 国内镜像' : 'Mojang 官方源';
@@ -159,9 +159,11 @@ extension _VanillaDownloadTabUiInstallCard on _VanillaDownloadTabState {
             label: '加载器版本',
             title: loaderTitle,
             subtitle: loaderSubtitle,
-            trailing: loaderStatus == null
-                ? null
-                : Text(
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (loaderStatus != null)
+                  Text(
                     loaderStatus,
                     style: TextStyle(
                       fontSize: 10.5,
@@ -169,6 +171,15 @@ extension _VanillaDownloadTabUiInstallCard on _VanillaDownloadTabState {
                       color: c.grassDeep,
                     ),
                   ),
+                if (kind != null && !_optifineSelected) ...[
+                  const SizedBox(width: 2),
+                  Icon(Icons.expand_more, size: 17, color: c.text2),
+                ],
+              ],
+            ),
+            onTap: kind == null || _optifineSelected || working
+                ? null
+                : () => _pickLoaderVersion(kind),
           ),
           const SizedBox(height: 10),
           _infoBox(

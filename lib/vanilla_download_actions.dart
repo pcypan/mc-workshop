@@ -50,12 +50,35 @@ extension _VanillaDownloadTabActions on _VanillaDownloadTabState {
   /// 行尾状态：解析中 / 生成 / 已选版本（PCL 的灰字状态位）。
   String _loaderStatusText(ModLoaderKind kind) {
     if (_loaderKind == kind) {
-      return _loaderVersion.isEmpty ? '已选择（自动最新）' : _loaderVersion;
+      return _loaderVersion.isEmpty ? '已选择（自动最新）' : '已选择 · 点击更换';
     }
     final hint = _loaderHints[kind];
     if (hint == '…') return '获取中……';
     if (hint != null && hint.isNotEmpty) return hint;
     return '可以添加';
+  }
+
+  /// 打开加载器版本选择弹窗：默认自动最新，也可指定某个版本。
+  Future<void> _pickLoaderVersion(ModLoaderKind kind) async {
+    final v = _picked;
+    if (v == null || _busy || _loaderBusy) return;
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (_) => _LoaderVersionDialog(
+        label: _loaderLabel(kind),
+        mcVersion: v.id,
+        selectedVersion: _loaderVersion,
+        loadVersions: () =>
+            widget.loaderVersionsFetcher?.call(kind, v.id) ??
+            listLoaderVersions(kind, v.id),
+      ),
+    );
+    if (chosen == null || !mounted || _picked?.id != v.id) return;
+    setState(() {
+      _loaderKind = kind;
+      _optifineSelected = false;
+      _loaderVersion = chosen;
+    });
   }
 
   /// 点选加载器（再点一次回到纯原版）。

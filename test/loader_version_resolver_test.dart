@@ -46,6 +46,52 @@ void main() {
     });
   });
 
+  group('parseForgeVersions', () {
+    test('只保留当前 MC 版本前缀并去掉 MC 前缀', () {
+      const xml = '''
+<metadata><versioning><versions>
+  <version>1.20.1-47.2.0</version>
+  <version>1.20.1-47.4.0</version>
+  <version>1.19.2-43.3.0</version>
+</versions></versioning></metadata>
+''';
+      expect(parseForgeVersions(xml, '1.20.1'), ['47.2.0', '47.4.0']);
+      expect(parseForgeVersions(xml, '1.18.2'), isEmpty);
+    });
+  });
+
+  group('parseFabricLikeLoaderVersions', () {
+    test('从 meta 的 loader 列表抽版本号', () {
+      const body = '''
+[
+  {"loader":{"version":"0.16.14","stable":true}},
+  {"loader":{"version":"0.16.13","stable":true}},
+  {"loader":{"version":""}}
+]
+''';
+      expect(parseFabricLikeLoaderVersions(body), ['0.16.14', '0.16.13']);
+      expect(parseFabricLikeLoaderVersions('not json'), isEmpty);
+    });
+  });
+
+  group('sortLoaderVersionsNewestFirst', () {
+    test('按数字段倒序并去重', () {
+      expect(
+        sortLoaderVersionsNewestFirst([
+          '0.16.9',
+          '0.16.14',
+          '0.16.10',
+          '0.16.14',
+        ]),
+        ['0.16.14', '0.16.10', '0.16.9'],
+      );
+      expect(
+        sortLoaderVersionsNewestFirst(['47.2.0', '47.4.0', '47.3.12']),
+        ['47.4.0', '47.3.12', '47.2.0'],
+      );
+    });
+  });
+
   group('parseForgeRecommended', () {
     test('推荐版优先于 latest', () {
       const body = '''

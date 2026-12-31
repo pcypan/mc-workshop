@@ -10,6 +10,7 @@ import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/download_center_panel.dart';
 import 'package:mc_localizer_flutter/launcher/downloader.dart';
 import 'package:mc_localizer_flutter/launcher/mod_center.dart';
+import 'package:mc_localizer_flutter/launcher/loader_missing_check.dart';
 import 'package:mc_localizer_flutter/launcher/vanilla_versions.dart';
 import 'package:mc_localizer_flutter/ui/theme.dart';
 import 'package:mc_localizer_flutter/vanilla_download_tab.dart';
@@ -142,6 +143,10 @@ void main() {
               v('1.20.6', 'release'),
               v('25w10a', 'snapshot'),
             ],
+            loaderVersionsFetcher: (kind, mc) async =>
+                kind == ModLoaderKind.fabric
+                    ? ['0.16.14', '0.16.13', '0.16.9']
+                    : ['47.4.0', '47.2.0'],
             probeLoaders: false, // 不联网解析 Forge/NeoForge 版本
           ),
         ),
@@ -166,6 +171,35 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已选择（自动最新）'), findsOneWidget);
     expect(find.text('下载并安装 1.21.1 · Fabric'), findsOneWidget);
+
+    // 点击加载器版本区域可打开版本选择弹窗并指定版本
+    await tester.tap(find.text('加载器版本'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const Key('vanilla_loader_versions_dialog')),
+      findsOneWidget,
+    );
+    expect(find.byKey(const Key('vanilla_loader_version_auto')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('vanilla_loader_version_0.16.14')));
+    await tester.pumpAndSettle();
+    expect(find.text('Fabric Loader 0.16.14'), findsOneWidget);
+    expect(find.text('已选择 · 点击更换'), findsOneWidget);
+    expect(find.text('下载并安装 1.21.1 · Fabric'), findsOneWidget);
+
+    // 再次打开可切回自动最新（并验证搜索）
+    await tester.tap(find.text('加载器版本'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const Key('vanilla_loader_versions_search')),
+      '0.16.9',
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('vanilla_loader_version_0.16.9')), findsOneWidget);
+    expect(find.byKey(const Key('vanilla_loader_version_0.16.13')), findsNothing);
+    await tester.tap(find.byKey(const Key('vanilla_loader_version_auto')));
+    await tester.pumpAndSettle();
+    expect(find.text('已选择（自动最新）'), findsOneWidget);
+
     await tester.tap(find.text('Fabric'));
     await tester.pumpAndSettle();
     expect(find.text('已选择（自动最新）'), findsNothing);

@@ -30,6 +30,7 @@ part 'vanilla_download_ui_versions.dart';
 part 'vanilla_download_ui_install_card.dart';
 part 'vanilla_download_actions.dart';
 part 'vanilla_download_dialog.dart';
+part 'vanilla_download_loader_dialog.dart';
 
 class VanillaDownloadTab extends StatefulWidget {
   const VanillaDownloadTab({
@@ -42,6 +43,7 @@ class VanillaDownloadTab extends StatefulWidget {
     this.onVersionInstalled,
     this.autoLoad = true,
     this.versionFetcher,
+    this.loaderVersionsFetcher,
     this.probeLoaders = true,
   });
 
@@ -69,6 +71,11 @@ class VanillaDownloadTab extends StatefulWidget {
   @visibleForTesting
   final Future<List<RemoteVersion>> Function(DownloadSource source)?
   versionFetcher;
+
+  /// 加载器候选版本取数入口，测试可注入；为空走真实 Fabric/Forge/NeoForge 元数据。
+  @visibleForTesting
+  final Future<List<String>> Function(ModLoaderKind kind, String mcVersion)?
+  loaderVersionsFetcher;
 
   /// 进入加载器页时是否自动解析 Forge/NeoForge 推荐版本。
   /// 离线 widget 测试传 false，免得跑联网。
