@@ -132,6 +132,7 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   // ===== 按色系替换面板 =====
   bool _recolorPanelOpen = false;
   bool _brushAdvOpen = false;
+  bool _leftPanelCollapsed = false;
   Color _recolorSrc = const Color(0xFF3A6EA5);
   Color _recolorDst = const Color(0xFFCC3344);
   double _recolorHue = 22;

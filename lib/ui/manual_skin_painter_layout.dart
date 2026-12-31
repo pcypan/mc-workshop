@@ -27,14 +27,72 @@ extension _ManualSkinPainterLayout on _ManualSkinPainterPageState {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
-            width: 360,
-            child: SingleChildScrollView(
+            width: _leftPanelCollapsed ? 50 : 360,
+            child: _leftPanelCollapsed
+                ? _manualPanelShell(
+                    c,
+                    Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          key: const Key('manual_left_panel_expand'),
+                          tooltip: '展开工具栏',
+                          padding: EdgeInsets.zero,
+                          constraints:
+                              const BoxConstraints.tightFor(width: 26, height: 26),
+                          icon: Icon(Icons.chevron_right,
+                              size: 20, color: c.grass),
+                          onPressed: () => _refreshUi(
+                              () => _leftPanelCollapsed = false),
+                        ),
+                        const SizedBox(height: 10),
+                        RotatedBox(
+                          quarterTurns: 1,
+                          child: Text(
+                            '工具与颜色',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: c.text,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : SingleChildScrollView(
               child: _manualPanelShell(
                 c,
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _sectionLabel(c, Icons.tune_rounded, '工具与颜色'),
+                    Row(
+                      children: [
+                        Icon(Icons.tune_rounded, size: 17, color: c.grass),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '工具与颜色',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: c.text,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          key: const Key('manual_left_panel_collapse'),
+                          tooltip: '收起工具栏',
+                          padding: EdgeInsets.zero,
+                          constraints:
+                              const BoxConstraints.tightFor(width: 28, height: 28),
+                          icon: Icon(Icons.chevron_left,
+                              size: 20, color: c.muted),
+                          onPressed: () => _refreshUi(
+                              () => _leftPanelCollapsed = true),
+                        ),
+                      ],
+                    ),
                     const SizedBox(height: 10),
                     Row(
                       children: [
