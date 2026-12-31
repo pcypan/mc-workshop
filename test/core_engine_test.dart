@@ -68,9 +68,10 @@ void main() {
       // 源文件无 BOM → 产物不带 BOM（修复旧版无条件加 BOM 的污染）
       expect(bytes.length >= 3 ? bytes.sublist(0, 3) : bytes, isNot([0xEF, 0xBB, 0xBF]));
       final text = utf8.decode(bytes);
-      // 只替换翻译过的，未翻译的保留原文
+      // 未翻译键不能用英文原文占满高优先级 zh_cn 文件；否则会挡住整合包/
+      // I18n/Mod 内置资源包中已有的中文译名。缺失键由 MC 自行回退。
       expect(text, contains('中文'));
-      expect(text, contains('en2'));
+      expect(text, isNot(contains('en2')));
     });
 
     test('serializeLangZh 源带 BOM → 产物带 BOM', () {
@@ -95,7 +96,7 @@ void main() {
       final text = utf8.decode(bytes);
       expect(text.startsWith('\ufeff'), isFalse, reason: '.lang 首键不应粘 BOM');
       expect(text.startsWith('item.a.name=物品甲'), isTrue);
-      expect(text, contains('item.b.name=Item B'));
+      expect(text, isNot(contains('item.b.name=')), reason: '未翻译键不应写入英文占坑');
     });
 
     test('serializeLangZh .lang 译文含换行不得长出伪条目', () {
@@ -110,17 +111,17 @@ void main() {
       final text = utf8.decode(bytes);
       final lines = text.split('\n').where((l) => l.trim().isNotEmpty).toList();
 
-      expect(lines.length, 2, reason: '换行必须被压平，行数应等于键数。实际：${text.replaceAll('\n', r'\n')}');
+      expect(lines.length, 1, reason: '未翻译的 b 键不占坑，a 的换行被压平后只剩一行。实际：${text.replaceAll('\n', r'\n')}');
       // 注：换行被压成空格后，注入串会作为「同一行内的文本」残留，
       // 这是预期的（译文内容本身不该被删）。真正的安全属性是：
       // 它不再占据独立行、不再成为一条 key=value，因此下面按「行使」断言。
       final hasPseudoLine = lines.any((l) => l.trimLeft().startsWith('item.b.name=') && l.contains('被篡改的文本'));
       expect(hasPseudoLine, isFalse, reason: '不得出现独立的伪条目行');
-      expect(text, contains('item.b.name=Item B'), reason: '原条目不应被伪条目覆盖');
+      expect(text, isNot(contains('item.b.name=Item B')), reason: '未翻译键不应以英文原文覆盖更低优先级中文包');
 
-      // 解析回来也不应出现注入的键值
+      // 解析回来时未输出的 b 键不存在；游戏会按资源包层级继续回退。
       final parsed = parseLangBytes(bytes, false);
-      expect(parsed.flat['item.b.name'], 'Item B');
+      expect(parsed.flat.containsKey('item.b.name'), isFalse);
     });
   });
 

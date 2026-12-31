@@ -97,7 +97,7 @@ void main() {
       );
       final text = utf8.decode(bytes);
       final lines = text.split('\n').where((l) => l.trim().isNotEmpty).toList();
-      expect(lines.length, 2, reason: '行数必须等于键数，实际：$text');
+      expect(lines.length, 1, reason: '未翻译的 b 键不占坑，a 的换行被压平后只剩一行，实际：$text');
       expect(lines.any((l) => l.trimLeft().startsWith('b=') && l.contains('被篡改')),
           isFalse);
     });

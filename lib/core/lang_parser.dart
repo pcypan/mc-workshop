@@ -252,13 +252,26 @@ List<int> serializeLangZh(
     for (final e in extra.entries)
       if (!flat.containsKey(e.key)) e.key: e.value,
   };
+
+  bool shouldEmitTranslation(String? value, String source) {
+    if (value == null) return false;
+    final trimmed = value.trim();
+    if (trimmed.isEmpty) return false;
+    // 翻译失败/未翻译时调用方可能用英文原文回填。不能把这种值写进最高优先级
+    // 资源包：否则它会显式覆盖整合包、I18n 或 Mod 内置的同键中文。省略后
+    // Minecraft 仍会按资源包层级与 en_us 回退，没有更低优先级中文时表现不变。
+    if (trimmed == source.trim()) return false;
+    return true;
+  }
   // BOM 只在源文件本身带 BOM 时写（豆包 B1）：
   // 旧版无条件写 BOM，会把 .lang 产物第一个键粘成 \ufeffxxx，游戏按英文键
   // 匹配不到、这一条永远回落英文。JSON 多数现代 mod 源不带 BOM，也一并修正。
   final utf8Body = switch (meta.type) {
     'json' => () {
       final zhFlat = <String, String>{
-        for (final k in flat.keys) k: translations[k] ?? flat[k] ?? '',
+        for (final k in flat.keys)
+          if (shouldEmitTranslation(translations[k], flat[k] ?? ''))
+            k: translations[k]!,
         ...extraOnly,
       };
       final obj = meta.nested ? unflattenJson(zhFlat) : zhFlat;
@@ -268,12 +281,13 @@ List<int> serializeLangZh(
       final order = meta.order.isNotEmpty ? meta.order : flat.keys.toList();
       final lines = <String>[];
       for (final key in order) {
-        final raw = translations[key] ?? flat[key] ?? '';
+        final raw = translations[key];
+        if (!shouldEmitTranslation(raw, flat[key] ?? '')) continue;
         // 安全：.lang 一行一条 key=value，行结构就是文件结构。
         // 译文来自翻译引擎（不可信），若含换行/控制字符就会「长出」新条目，
         // 绕过 batch 键集约束。这里把行分隔符与控制字符压成空格，
         // 与 JSON 分支的 JsonEncoder 转义保持等价的强度。
-        final val = raw.replaceAll(RegExp(r'[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f]'), ' ');
+        final val = raw!.replaceAll(RegExp(r'[\r\n\u0000-\u0008\u000b\u000c\u000e-\u001f]'), ' ');
         lines.add('$key=$val');
       }
       for (final e in extraOnly.entries) {
@@ -281,11 +295,11 @@ List<int> serializeLangZh(
         lines.add('${e.key}=$val');
       }
       final body = '${lines.join('\n')}\n';
-      // 结构自检：输出换行数必须恰好等于键数（每个键一行，末尾额外一个换行）。
+      // 结构自检：输出换行数必须恰好等于实际输出键数（每个键一行，末尾额外一个换行）。
       // 一旦将来有人放松上面的归一化，这里会立刻暴露。
       assert(
-        '\n'.allMatches(body).length == order.length + extraOnly.length,
-        '.lang 序列化行数与键数不一致（可能存在换行注入）',
+        '\n'.allMatches(body).length == lines.length,
+        '.lang 序列化行数与输出键数不一致（可能存在换行注入）',
       );
       return body;
     }(),

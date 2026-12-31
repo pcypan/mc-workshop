@@ -46,7 +46,7 @@ void main() {
     expect(isWorkshopPackApplied(inst, name), isTrue);
   });
 
-  test('options.txt 不存在时会创建最小启用配置', () {
+  test('options.txt 不存在时会创建最小启用配置并指定中文语言', () {
     final inst = _instance('empty');
     final pack = _pack();
     final name = pack.uri.pathSegments.last;
@@ -55,7 +55,31 @@ void main() {
 
     expect(r.optionsUpdated, isTrue);
     final text = File('$inst${sep}options.txt').readAsStringSync();
+    expect(text, contains('lang:zh_cn'));
     expect(text, contains('resourcePacks:["vanilla","file/$name"]'));
+  });
+
+  test('显式应用汉化时把英文语言项切到中文，其它语言选择保留', () {
+    final enInst = _instance('english');
+    final enOptions = File('$enInst${sep}options.txt')
+      ..writeAsStringSync('lang:en_us\nfullscreen:false\nresourcePacks:["vanilla"]\n');
+    final enPack = _pack('en-pack.zip');
+
+    applyWorkshopPack(sourceZip: enPack.path, instanceDir: enInst);
+
+    final enText = enOptions.readAsStringSync();
+    expect(enText, contains('lang:zh_cn'));
+    expect(enText, contains('fullscreen:false'));
+    expect(enText, contains('"file/en-pack.zip"'));
+
+    final jaInst = _instance('japanese');
+    final jaOptions = File('$jaInst${sep}options.txt')
+      ..writeAsStringSync('lang:ja_jp\nresourcePacks:["vanilla"]\n');
+    final jaPack = _pack('ja-pack.zip');
+
+    applyWorkshopPack(sourceZip: jaPack.path, instanceDir: jaInst);
+
+    expect(jaOptions.readAsStringSync(), contains('lang:ja_jp'));
   });
 
   test('重复应用幂等：不重复复制也不重复写 options.txt', () {

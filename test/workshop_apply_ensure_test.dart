@@ -69,6 +69,19 @@ void main() {
     expect(_readOptions(inst), before);
   });
 
+  test('启动兜底不覆盖玩家手动选择的英文语言', () {
+    final inst = _instance(
+      packs: ['MC汉化启动器_整合包汉化包.zip'],
+      options: 'lang:en_us\nresourcePacks:["vanilla","file/MC汉化启动器_整合包汉化包.zip"]\n',
+    );
+    final before = _readOptions(inst);
+
+    final r = ensureLocalizePackEnabled(inst);
+
+    expect(r.changed, isFalse);
+    expect(_readOptions(inst), before);
+  });
+
   test('options.txt 不存在 → 创建最小启用配置（vanilla 在首位）', () {
     final inst = _instance(packs: ['MC模组工坊_整合包汉化包.zip']);
 

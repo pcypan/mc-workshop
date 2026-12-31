@@ -178,12 +178,39 @@ const String _packsKeyLower = 'resourcepacks:';
   return (null, -1);
 }
 
+/// 若启用的是中文资源包，把缺失或英文的语言项切到 `zh_cn`。
+///
+/// 只主动处理 `en_*` 与空值；玩家显式选择的其它语言（例如 `ja_jp`）保留，
+/// 避免工具越权覆盖明确的非英文选择。返回是否修改了 [lines]。
+bool _ensureChineseLanguageLine(List<String> lines) {
+  final langIndex = lines.indexWhere((line) {
+    final trimmed = line.trimLeft().toLowerCase();
+    return trimmed.startsWith('lang:');
+  });
+  if (langIndex < 0) {
+    lines.add('lang:zh_cn');
+    return true;
+  }
+
+  final line = lines[langIndex];
+  final colon = line.indexOf(':');
+  final code = colon >= 0 ? line.substring(colon + 1).trim() : '';
+  if (code.isEmpty || code.toLowerCase().startsWith('en_')) {
+    lines[langIndex] = 'lang:zh_cn';
+    return true;
+  }
+  return false;
+}
+
 /// 修改 options.txt 的资源包启用列表。
 /// [remove] 为 true 时移除 [packId]，否则加入（并放到最后以覆盖其它包）。
+/// [ensureChineseLanguage] 仅用于玩家显式应用汉化包：补齐/纠正语言项；
+/// 启动前的幂等兜底不应反复覆盖玩家在游戏内手动切换的语言。
 ({bool changed, List<String> warnings}) _updateOptionsFile(
   String instanceDir,
   String packId, {
   required bool remove,
+  bool ensureChineseLanguage = false,
 }) {
   final warnings = <String>[];
   final f = File('$instanceDir${Platform.pathSeparator}options.txt');
@@ -211,6 +238,8 @@ const String _packsKeyLower = 'resourcepacks:';
   }
 
   final packs = parsed ?? <String>['vanilla'];
+  final langChanged = ensureChineseLanguage && !remove && _ensureChineseLanguageLine(lines);
+  var packChanged = true;
   // 同一个资源包在 options.txt 里有两种写法：老版本裸名、1.19.3+ 的 `file/名`。
   // 反过来的一种写法一并清掉：旧版本曾把 `file/mcworkshop_zh` 写进 1.12.2
   // 的 options.txt（游戏不认），升级后重写启用列表时顺手自愈，不留坏条目。
@@ -223,24 +252,28 @@ const String _packsKeyLower = 'resourcepacks:';
     packs.removeWhere((p) => p == packId || p == alt);
   } else {
     if (packs.contains(packId) && !hadAlt) {
-      return (changed: false, warnings: warnings);
+      packChanged = false;
+      if (!langChanged) return (changed: false, warnings: warnings);
+    } else {
+      // vanilla 必须在列表里，否则游戏可能丢掉原版资源。
+      if (!packs.contains('vanilla')) packs.insert(0, 'vanilla');
+      packs.removeWhere((p) => p == alt);
+      // 放在最后 => 资源包优先级最高，能覆盖先加载的包。
+      if (!packs.contains(packId)) packs.add(packId);
     }
-    // vanilla 必须在列表里，否则游戏可能丢掉原版资源。
-    if (!packs.contains('vanilla')) packs.insert(0, 'vanilla');
-    packs.removeWhere((p) => p == alt);
-    // 放在最后 => 资源包优先级最高，能覆盖先加载的包。
-    if (!packs.contains(packId)) packs.add(packId);
   }
 
-  final newLine = 'resourcePacks:${jsonEncode(packs)}';
-  if (index >= 0) {
-    lines[index] = newLine;
-  } else {
-    lines.add(newLine);
+  if (packChanged) {
+    final newLine = 'resourcePacks:${jsonEncode(packs)}';
+    if (index >= 0) {
+      lines[index] = newLine;
+    } else {
+      lines.add(newLine);
+    }
   }
   try {
     f.writeAsStringSync(lines.join(eol));
-    return (changed: true, warnings: warnings);
+    return (changed: packChanged || langChanged, warnings: warnings);
   } catch (e) {
     warnings.add('写入 options.txt 失败（$e）；请在游戏内手动${remove ? '关闭' : '启用'}汉化包。');
     return (changed: false, warnings: warnings);
@@ -418,8 +451,8 @@ bool _instanceUsesFilePackId(String instanceDir, String? mcVersion) {
 /// 第三方启动器装完就是启用状态；否则包在 `resourcepacks/` 里、启用列表里
 /// 没有它，玩家看到的是英文。
 ///
-/// 只改 `resourcePacks` 一行，其它设置（作者写的语言、GUI 缩放等）原样保留；
-/// options.txt 不存在时创建一个只含该行的最小文件，其余键由游戏补默认值。
+/// 显式启用中文包时会顺带补齐/纠正 `lang:zh_cn`，其它设置原样保留；
+/// options.txt 不存在时创建最小文件，其余键由游戏补默认值。
 ///
 /// 资源包 ID 按 [dir] 对应版本决定（[mcVersion] 为空时自动推断）：1.19.3 以下
 /// 写裸名，否则写 `file/<名>`。
@@ -427,9 +460,15 @@ bool _instanceUsesFilePackId(String instanceDir, String? mcVersion) {
   String dir,
   String packNameOrId, {
   String? mcVersion,
+  bool ensureChineseLanguage = true,
 }) {
   final id = packIdForInstance(dir, packNameOrId, mcVersion: mcVersion);
-  return _updateOptionsFile(dir, id, remove: false);
+  return _updateOptionsFile(
+    dir,
+    id,
+    remove: false,
+    ensureChineseLanguage: ensureChineseLanguage,
+  );
 }
 
 /// 把 [sourceZip] 应用到游戏实例 [instanceDir]。
@@ -482,7 +521,7 @@ WorkshopApplyResult applyWorkshopPack({
     copied = true;
   }
 
-  final opt = _updateOptionsFile(instanceDir, packId, remove: false);
+  final opt = _updateOptionsFile(instanceDir, packId, remove: false, ensureChineseLanguage: true);
   warnings.addAll(opt.warnings);
 
   return WorkshopApplyResult(
@@ -642,7 +681,7 @@ WorkshopApplyResult applyWorkshopPackAsFolder({
   }
 
   final packId = packIdForInstance(instanceDir, folderName, mcVersion: mcVersion);
-  final opt = _updateOptionsFile(instanceDir, packId, remove: false);
+  final opt = _updateOptionsFile(instanceDir, packId, remove: false, ensureChineseLanguage: true);
   warnings.addAll(opt.warnings);
 
   return WorkshopApplyResult(
@@ -757,7 +796,7 @@ WorkshopApplyResult undoRemoveWorkshopPack({
   // 定点重新启用；不要用 options.txt.mcworkshop.bak 整体覆盖，那会丢掉
   // 用户在这期间对 options.txt 的其它改动。
   final packId = packIdForInstance(instanceDir, packFileName, mcVersion: mcVersion);
-  final opt = _updateOptionsFile(instanceDir, packId, remove: false);
+  final opt = _updateOptionsFile(instanceDir, packId, remove: false, ensureChineseLanguage: true);
   warnings.addAll(opt.warnings);
   return WorkshopApplyResult(
     packPath: destPath,
@@ -887,7 +926,8 @@ ensureLocalizePackEnabled(String instanceDir, {String? mcVersion}) {
     if (packId == null) {
       return (changed: false, packName: null, warnings: warnings);
     }
-    final opt = _updateOptionsFile(instanceDir, packId, remove: false);
+    // 启动前兜底只补资源包启用行，不覆盖玩家可能在游戏内手动选择的语言。
+    final opt = _updateOptionsFile(instanceDir, packId, remove: false, ensureChineseLanguage: false);
     warnings.addAll(opt.warnings);
     // 对外仍回「包名」：文件夹形态去掉 file/ 前缀，日志与老口径一致。
     final name = packId.startsWith('file/') ? packId.substring(5) : packId;
