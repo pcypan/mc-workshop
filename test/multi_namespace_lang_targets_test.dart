@@ -5,6 +5,8 @@ import 'package:archive/archive.dart';
 import 'package:test/test.dart';
 
 import 'package:mc_localizer_flutter/core/workshop_localizer.dart';
+import 'package:mc_localizer_flutter/core/app_config.dart';
+import 'package:mc_localizer_flutter/core/one_click_flow.dart';
 
 void _writeMultiNamespaceJar(String path) {
   final archive = Archive();
@@ -57,6 +59,12 @@ void main() {
         'assets/xaerobetterpvp/lang/en_us.json',
         'assets/xaerominimap/lang/en_us.json',
       ]),
+    );
+    // 同一 JAR 的两个语言目标必须可区分（校对写回按 key，不按 path）。
+    expect(scan.entries.map((e) => e.key).toSet(), hasLength(2));
+    expect(
+      scan.entries.map((e) => e.displayName),
+      containsAll(['xaero.jar · xaerobetterpvp', 'xaero.jar · xaerominimap']),
     );
 
     for (final entry in scan.entries) {
@@ -124,5 +132,38 @@ void main() {
       scan.entries.single.prep?.sourceEntry,
       'assets/demo/lang/en_us.json',
     );
+  });
+
+  test('实例一键汉化：多命名空间全部进资源包，Mod 数按 JAR 去重', () async {
+    final sep = Platform.pathSeparator;
+    final instance = Directory('${tmp.path}${sep}instance')
+      ..createSync(recursive: true);
+    final modsDir = Directory('${instance.path}${sep}mods')
+      ..createSync(recursive: true);
+    _writeMultiNamespaceJar('${modsDir.path}${sep}xaero.jar');
+
+    final cfg = AppConfig(dataDir: '${tmp.path}${sep}data')
+      ..useBuiltinGlossary = false;
+    final result = await runInstanceOneClickLocalize(
+      cfg: cfg,
+      instanceDir: instance.path,
+      gameVersion: '1.20.4',
+      selection: const InstanceLocalizeSelection.none().copyWith(mods: true),
+      backend: (flat) async =>
+          (flat.map((k, v) => MapEntry(k, '中文：$v')), const <String>[]),
+    );
+
+    expect(result.ok, isTrue, reason: result.error);
+    expect(result.modCount, 1, reason: '一个 JAR 两个命名空间仍只算 1 个 Mod');
+    expect(result.appliedKeys, 2);
+    final packDir = Directory(result.packPath!);
+    for (final ns in ['xaerobetterpvp', 'xaerominimap']) {
+      expect(
+        File('${packDir.path}${sep}assets${sep}$ns${sep}lang${sep}zh_cn.json')
+            .existsSync(),
+        isTrue,
+        reason: '$ns 的中文语言文件应进入资源包',
+      );
+    }
   });
 }

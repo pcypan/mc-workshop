@@ -61,6 +61,11 @@ class WorkshopEntry {
   WorkshopEntryStatus status;
   String detail;
   LocalizationPrep? prep;
+
+  /// 同一 JAR 含多个语言命名空间时，记录该条目所属命名空间用于区分展示
+  /// 与校对结果写回；单命名空间 JAR 保持 null，不改变原有显示。
+  String? namespace;
+
   final Map<String, String> translations = {};
   List<String> warnings = [];
   int doneKeys = 0;
@@ -92,6 +97,15 @@ class WorkshopEntry {
   });
 
   String get name => path.split(Platform.pathSeparator).last;
+
+  /// 展示名：多命名空间条目附带命名空间，避免同一 JAR 多行同名难以分辨。
+  String get displayName => namespace == null ? name : '$name · $namespace';
+
+  /// 条目唯一键：同一 JAR 的多个语言目标共享 path，必须再带上来源语言文件。
+  String get key {
+    final source = prep?.sourceEntry;
+    return source == null ? path : '$path|$source';
+  }
 
   String get statusText => switch (status) {
     WorkshopEntryStatus.scanned => '待翻译',
@@ -217,6 +231,7 @@ Future<WorkshopScanResult> scanWorkshopDirectory(
           ? '${namespace ?? prep.sourceEntry} · '
           : '';
       final entry = WorkshopEntry(jar, prep: prep)
+        ..namespace = preps.length > 1 ? namespace : null
         ..totalKeys = prep.baseFlat.length
         ..existingKeys = prep.baseTranslations.length
         ..prefilledKeys = prep.prefilled.length

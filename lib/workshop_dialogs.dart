@@ -130,7 +130,7 @@ extension _WorkshopDialogs on WorkshopTabState {
           var applied = 0;
           final reviewedTerms = <String, String>{};
           for (final e in _entries) {
-            final byKey = changes[e.path];
+            final byKey = changes[e.key];
             if (byKey == null || e.prep == null) continue;
             e.translations.addAll(byKey);
             // 改完即时复检，让徽标与报告反映最新译文。

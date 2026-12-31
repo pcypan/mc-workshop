@@ -52,8 +52,13 @@ extension _WorkshopTranslate on WorkshopTabState {
           ..addAll(result.entries);
         _phase = '';
       });
+      final jarCount = result.entries
+          .where((e) => e.prep != null)
+          .map((e) => e.path)
+          .toSet()
+          .length;
       widget.onLog(
-        '汉化工坊扫描完成：${result.entries.length} 个 Mod，'
+        '汉化工坊扫描完成：$jarCount 个 Mod（${result.entries.length} 个语言目标），'
         '跳过汉化包 ${result.skippedLocalized} 个 / 禁用 ${result.skippedDisabled} 个。',
       );
       if (result.truncated) {

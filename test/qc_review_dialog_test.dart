@@ -2,6 +2,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mc_localizer_flutter/core/quality.dart';
+import 'package:mc_localizer_flutter/core/lang_parser.dart';
+import 'package:mc_localizer_flutter/core/localizer.dart';
 import 'package:mc_localizer_flutter/core/workshop_localizer.dart';
 import 'package:mc_localizer_flutter/qc_review_dialog.dart';
 
@@ -73,5 +75,46 @@ void main() {
     await tester.tap(find.text('全部'));
     await tester.pumpAndSettle();
     expect(find.byType(TextField), findsWidgets);
+  });
+
+  testWidgets('同一 JAR 的多个语言命名空间按条目键分开写回', (tester) async {
+    WorkshopEntry make(String namespace, String sourceEntry) {
+      final path = 'C:\\mods\\xaero.jar';
+      final prep = LocalizationPrep(
+        jarPath: path,
+        sourceEntry: sourceEntry,
+        meta: LangMeta(type: 'json'),
+        baseFlat: const {'item.demo.stone': 'Stone'},
+        baseTranslations: const {},
+        prefilled: const {},
+        remaining: const {},
+      );
+      final e = WorkshopEntry(path, prep: prep, status: WorkshopEntryStatus.done)
+        ..namespace = namespace;
+      e.totalKeys = 1;
+      e.translations.addAll(const {'item.demo.stone': 'Stone'});
+      e.qc = checkQuality(prep.baseFlat, e.translations);
+      return e;
+    }
+
+    final a = make('xaerominimap', 'assets/xaerominimap/lang/en_us.json');
+    final b = make('xaerobetterpvp', 'assets/xaerobetterpvp/lang/en_us.json');
+    expect(a.key, isNot(b.key));
+
+    Map<String, Map<String, String>>? captured;
+    await tester.pumpWidget(_host([a, b], (c) => captured = c));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('xaero.jar · xaerominimap'), findsWidgets);
+
+    // 只改第一条（xaerominimap），另一命名空间不能被串写。
+    await tester.enterText(find.byType(TextField).first, '石头');
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, '保存修改'));
+    await tester.pumpAndSettle();
+
+    expect(captured, isNotNull);
+    expect(captured!.keys, contains(a.key));
+    expect(captured![a.key]!['item.demo.stone'], '石头');
+    expect(captured![b.key], isNull);
   });
 }

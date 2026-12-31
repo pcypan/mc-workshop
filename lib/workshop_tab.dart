@@ -317,6 +317,8 @@ class WorkshopTabState extends State<WorkshopTab> {
         .where((e) => e.status == WorkshopEntryStatus.failed)
         .length;
     final selected = _entries.where((e) => e.selected).length;
+    // 同一 JAR 可拆成多个语言目标行，KPI 的「扫描模组」按 JAR 去重计数。
+    final scannedMods = _entries.map((e) => e.path).toSet().length;
     final applied = _entries.fold<int>(0, (sum, e) => sum + e.doneKeys);
     final failedKeysTotal = _entries.fold<int>(
       0,
@@ -342,7 +344,7 @@ class WorkshopTabState extends State<WorkshopTab> {
             padding: const EdgeInsets.symmetric(horizontal: 24),
             child: McKpiStrip(
               items: [
-                ('扫描模组', '${_entries.length}', '个'),
+                ('扫描模组', '$scannedMods', '个'),
                 ('已选', '$selected', '个'),
                 ('已处理', '$done', '个'),
                 ('失败', '$failed', '个'),

@@ -17,10 +17,12 @@ import 'ui/theme.dart';
 /// 一条可编辑的质检问题（带所属 Mod 路径）。
 class _Row {
   final String modName;
-  final String modPath;
+
+  /// 条目唯一键（[WorkshopEntry.key]）：同一 JAR 的多个语言目标互不冲突。
+  final String modKey;
   final QcIssue issue;
   final TextEditingController ctl;
-  _Row(this.modName, this.modPath, this.issue, this.ctl);
+  _Row(this.modName, this.modKey, this.issue, this.ctl);
 }
 
 class QcReviewDialog extends StatefulWidget {
@@ -55,8 +57,8 @@ class _QcReviewDialogState extends State<QcReviewDialog> {
         // 所有问题都保留在 _rows，由 _visible 按筛选器决定展示，
         // 这样切到「全部」才能看到 info 级问题。
         _rows.add(_Row(
-          e.name,
-          e.path,
+          e.displayName,
+          e.key,
           issue,
           TextEditingController(text: issue.zh),
         ));
@@ -107,7 +109,7 @@ class _QcReviewDialogState extends State<QcReviewDialog> {
         if (e.prep == null || e.qc == null) continue;
         buf.writeln(
           buildReportHtml(
-            e.name,
+            e.displayName,
             e.prep!.baseFlat,
             e.translations,
             qc: e.qc,
@@ -143,7 +145,7 @@ class _QcReviewDialogState extends State<QcReviewDialog> {
     for (final r in _rows) {
       final nv = r.ctl.text.trim();
       if (nv == r.issue.zh) continue;
-      final byKey = changes.putIfAbsent(r.modPath, () => {});
+      final byKey = changes.putIfAbsent(r.modKey, () => {});
       byKey[r.issue.key] = nv;
     }
     widget.onConfirm(changes);

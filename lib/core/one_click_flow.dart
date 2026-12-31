@@ -201,7 +201,7 @@ Future<OneClickResult> _runOneClickLocalizeImpl({
   onStage?.call(OneClickStage.done);
   return OneClickResult.success(
     packPath: resultPackPath,
-    modCount: usable.length,
+    modCount: _usableModCount(usable),
     appliedKeys: tr.appliedKeys,
     rejectedKeys: tr.rejectedKeys,
     warnings: warnings,
@@ -507,7 +507,7 @@ Future<ModpackLocalizeResult> runModpackOneClickLocalize({
 
     onStage?.call(ModpackLocalizeStage.done);
     return ModpackLocalizeResult.success(
-      modCount: usable.length,
+      modCount: _usableModCount(usable),
       appliedKeys: translateResult.appliedKeys + manualResult.appliedTexts,
       rejectedKeys: translateResult.rejectedKeys + manualResult.rejectedTexts,
       packPath: exported.path,
@@ -750,7 +750,6 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
   final sep = Platform.pathSeparator;
   final modsDir = '$instanceDir${sep}mods';
   var usable = <WorkshopEntry>[];
-  var scannedModCount = 0;
   if (selection.mods) {
     final scan = await scanWorkshopDirectory(
       modsDir,
@@ -758,7 +757,6 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
       useFuzzy: cfg.useFuzzy,
       termTypes: cfg.fuzzyTermTypes,
     );
-    scannedModCount = scan.scannedJars;
     usable = scan.entries.where((e) => e.prep != null).toList();
   }
 
@@ -788,7 +786,7 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
   var modResult = const WorkshopTranslateResult();
   if (usable.isNotEmpty) {
     onLog?.call(
-      '开始翻译 Mod 语言文件（$scannedModCount 个 JAR，'
+      '开始翻译 Mod 语言文件（${_usableModCount(usable)} 个 JAR，'
       '${usable.length} 个语言目标）…',
     );
     modResult = await translateWorkshopEntries(
@@ -869,7 +867,7 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
 
   onStage?.call(InstanceLocalizeStage.done);
   return InstanceLocalizeResult.success(
-    modCount: scannedModCount,
+    modCount: _usableModCount(usable),
     appliedKeys: modResult.appliedKeys + manualResult.appliedTexts,
     rejectedKeys: modResult.rejectedKeys + manualResult.rejectedTexts,
     packPath: resultPackPath,
@@ -883,6 +881,11 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
     manualTexts: manualResult.appliedTexts,
   );
 }
+
+/// 统计实际参与汉化的 Mod 数：同一 JAR 拆成多个语言目标时只算一个 Mod，
+/// 与「扫描到的 Mod 数」口径保持一致（不含无语言文件/解析失败的 JAR）。
+int _usableModCount(List<WorkshopEntry> usable) =>
+    usable.map((e) => e.path).toSet().length;
 
 /// 按用户配置构造翻译后端（与 workshop_tab 的 _translate 保持一致）。
 Future<WorkshopTranslateBackend> _defaultBackend(

@@ -199,6 +199,7 @@ class WorkshopSessionData {
         detail: e.detail,
       )
         ..selected = e.selected
+        ..namespace = e.namespace
         ..doneKeys = e.doneKeys
         ..totalKeys = e.totalKeys
         ..existingKeys = e.existingKeys
@@ -255,6 +256,7 @@ String saveWorkshopSession(
     'entries': data.entries.map((e) {
       return <String, dynamic>{
         'path': e.path,
+        'namespace': e.namespace,
         'selected': e.selected,
         'status': _statusName(e.status),
         'detail': e.detail,
@@ -324,6 +326,9 @@ WorkshopSessionData? _sessionDataFromJson(Map<dynamic, dynamic> m) {
       detail: '${item['detail'] ?? ''}',
     );
     e.selected = item['selected'] != false;
+    e.namespace = item['namespace'] is String
+        ? item['namespace'] as String
+        : null;
     e.translations.addAll(_strMap(item['translations']));
     e.failedKeys.addAll(_strMap(item['failedKeys']));
     e.warnings = (item['warnings'] as List? ?? const [])
