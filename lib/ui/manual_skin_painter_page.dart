@@ -49,6 +49,7 @@ part 'manual_skin_painter_layout.dart';
 part 'manual_skin_painter_layout_layers.dart';
 part 'manual_skin_painter_layout_panels.dart';
 part 'manual_skin_painter_layout_toolbar.dart';
+part 'manual_skin_painter_layout_wide_toolbar.dart';
 part 'manual_skin_painter_layout_brush.dart';
 part 'manual_skin_painter_canvas.dart';
 part 'manual_skin_painter_shelf.dart';

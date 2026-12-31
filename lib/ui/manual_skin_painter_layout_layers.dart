@@ -11,11 +11,11 @@ extension _ManualSkinPainterLayoutLayers on _ManualSkinPainterPageState {
     final activeIdx = _activeSkinLayer;
     return Container(
       key: const Key('manual_layers_panel'),
-      padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
       decoration: BoxDecoration(
-        color: c.card2,
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: c.line),
+        color: c.card2.withValues(alpha: 0.62),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: c.line.withValues(alpha: 0.72)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -184,25 +184,35 @@ extension _ManualSkinPainterLayoutLayers on _ManualSkinPainterPageState {
     required String label,
     required bool on,
     required VoidCallback onTap,
-  }) =>
-      InkWell(
-        key: key,
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: on ? const Color(0x2A4AA8FF) : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(
-                color: on ? const Color(0x8C4AA8FF) : const Color(0x33FFFFFF)),
-          ),
-          child: Text(label,
-              style: TextStyle(
-                  fontSize: 11.5,
-                  color: on ? const Color(0xFFB9DCFF) : const Color(0xFF9AA0AD))),
+  }) {
+    final c = McColors.of(context);
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+        decoration: BoxDecoration(
+          color: on
+              ? c.diamond.withValues(alpha: 0.14)
+              : c.card2.withValues(alpha: 0.72),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+              color: on
+                  ? c.diamond.withValues(alpha: 0.82)
+                  : c.line.withValues(alpha: 0.8)),
         ),
-      );
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: on ? c.diamond : c.text2,
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _manualLayerChip(McColors c, SkinEditLayer layer) {
     final on = _layer == layer;

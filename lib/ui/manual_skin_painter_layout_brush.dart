@@ -108,29 +108,38 @@ extension _ManualSkinPainterLayoutBrush on _ManualSkinPainterPageState {
   }
 
   /// 一个工具按钮。
-  Widget _toolChip(McColors c, PaintTool t) {
+  Widget _toolChip(McColors c, PaintTool t, {bool fill = false}) {
     final on = _tool == t;
     return InkWell(
       key: Key('manual_tool_${t.name}'),
       onTap: () => _selectTool(t),
       borderRadius: BorderRadius.circular(8),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+        width: fill ? double.infinity : null,
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 7),
         decoration: BoxDecoration(
-          color: on ? c.diamond.withValues(alpha: 0.18) : c.card,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: on ? c.diamond : c.line),
+          color: on ? c.diamond.withValues(alpha: 0.14) : c.card,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+              color: on
+                  ? c.diamond.withValues(alpha: 0.9)
+                  : c.line.withValues(alpha: 0.75)),
         ),
         child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(t.icon, size: 15, color: on ? c.diamond : c.muted),
+            Icon(t.icon, size: 15, color: on ? c.diamond : c.text2),
             const SizedBox(width: 5),
-            Text(
-              t.label,
-              style: TextStyle(
-                fontSize: 12,
-                color: on ? c.diamond : c.text,
+            Flexible(
+              child: Text(
+                t.label,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: on ? FontWeight.w800 : FontWeight.w600,
+                  color: on ? c.diamond : c.text,
+                ),
               ),
             ),
           ],
