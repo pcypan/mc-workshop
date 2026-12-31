@@ -36,16 +36,7 @@ class _EditorCanvasPainter extends CustomPainter {
     final cellY = size.height / viewH;
 
     // 透明棋盘底。
-    final checker = Paint();
-    for (var y = 0; y < viewH; y += 2) {
-      for (var x = 0; x < viewW; x += 2) {
-        checker.color = ((x ~/ 2 + y ~/ 2) % 2 == 0)
-            ? const Color(0xFF2A2A2E)
-            : const Color(0xFF1E1E22);
-        canvas.drawRect(
-            Rect.fromLTWH(x * cell, y * cellY, cell * 2, cellY * 2), checker);
-      }
-    }
+    paintTransparentChecker(canvas, Offset.zero & size);
 
     final p = Paint()..isAntiAlias = false;
     final px = pixels;

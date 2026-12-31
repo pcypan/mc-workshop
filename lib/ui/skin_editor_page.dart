@@ -24,6 +24,7 @@ import 'package:flutter/services.dart';
 import '../launcher/pixel_skin_painter.dart' show kOuterBlocks;
 import '../launcher/skin_service.dart' show SkinLibrary, SkinEntry, SkinModel;
 import 'color_picker_dialog.dart';
+import 'pixel_checker.dart';
 import 'draggable_app_bar.dart';
 import 'manual_skin_painter_page.dart'
     show PaintRegion, kBaseRegions, ManualSkinPainterPage, ManualPaintResult;

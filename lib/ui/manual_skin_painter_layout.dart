@@ -149,7 +149,12 @@ extension _ManualSkinPainterLayout on _ManualSkinPainterPageState {
                           ],
                         ),
                         const SizedBox(height: 8),
-                        Center(child: _buildCanvas(c, side)),
+                        Center(
+                          child: ValueListenableBuilder<int>(
+                            valueListenable: _canvasTick,
+                            builder: (_, _, _) => _buildCanvas(c, side),
+                          ),
+                        ),
                         const SizedBox(height: 12),
                         Wrap(
                           spacing: 8,
@@ -209,11 +214,14 @@ extension _ManualSkinPainterLayout on _ManualSkinPainterPageState {
                         const SizedBox(height: 10),
                         Align(
                           alignment: Alignment.centerLeft,
-                          child: Text(
-                            _hoverText(),
-                            key: const Key('manual_cursor_info'),
-                            style:
-                                TextStyle(fontSize: 11.5, color: c.muted),
+                          child: ValueListenableBuilder<String>(
+                            valueListenable: _cursorText,
+                            builder: (_, text, _) => Text(
+                              text,
+                              key: const Key('manual_cursor_info'),
+                              style:
+                                  TextStyle(fontSize: 11.5, color: c.muted),
+                            ),
                           ),
                         ),
                         if (_tool.isSelection || _selectionMask != null) ...[

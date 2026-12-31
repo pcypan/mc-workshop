@@ -248,16 +248,18 @@ extension _SkinEditorCanvasUi on _SkinEditorPageState {
           final p = _toGrid(d.localPosition, cell, region);
           if (p != null) _pickSource(p.$1, p.$2);
         },
-        child: CustomPaint(
-          painter: _EditorCanvasPainter(
-            pixels: shownPixels,
-            region: region,
-            bufferHeight: _layer.bufferRows,
-            gridLine: c.line.withValues(alpha: 0.35),
-            focusRing: c.diamond,
-            sourceColor: _sourceColor,
-            previewMask: _showOriginal ? null : _recolorMask,
-            previewColor: _targetColor,
+        child: RepaintBoundary(
+          child: CustomPaint(
+            painter: _EditorCanvasPainter(
+              pixels: shownPixels,
+              region: region,
+              bufferHeight: _layer.bufferRows,
+              gridLine: c.line.withValues(alpha: 0.35),
+              focusRing: c.diamond,
+              sourceColor: _sourceColor,
+              previewMask: _showOriginal ? null : _recolorMask,
+              previewColor: _targetColor,
+            ),
           ),
         ),
       ),

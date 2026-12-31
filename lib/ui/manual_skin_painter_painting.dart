@@ -76,7 +76,8 @@ extension _ManualSkinPainterPainting on _ManualSkinPainterPageState {
     if (_layer != SkinEditLayer.skin) return;
     final r = regionAt(gx, gy);
     if (r.isEmpty || r == _activeRegion) return;
-    setState(() => _activeRegion = r);
+    // 拖动中每过一格只更新字段，不触发整页重建；抬笔时 _strokeEnd 会统一刷新 UI。
+    _activeRegion = r;
   }
 
   /// 把「拖拽成形」的起点到终点落成正式像素（含镜像）。

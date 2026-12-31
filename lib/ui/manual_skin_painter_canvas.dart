@@ -49,32 +49,34 @@ extension _ManualSkinPainterCanvas on _ManualSkinPainterPageState {
             final next =
                 (oldZoom * factor).clamp(_ManualSkinPainterPageState._minZoom, _ManualSkinPainterPageState._maxZoom).toDouble();
             if (next == oldZoom) return;
-            _refreshUi(() {
-              _zoom = next;
-              _pan = next <= 1.001 ? Offset.zero : clampPan(_pan, next);
-            });
+            _zoom = next;
+            _pan = next <= 1.001 ? Offset.zero : clampPan(_pan, next);
+            _notifyCanvas();
           });
         },
         child: MouseRegion(
           onHover: (e) {
             final p = _toGrid(e.localPosition, cell, region, viewW);
             if (p != _hoverCell) {
-              _refreshUi(() => _hoverCell = p);
+              _hoverCell = p;
+              _notifyCanvas();
             }
           },
           onExit: (_) {
-            if (_hoverCell != null) _refreshUi(() => _hoverCell = null);
+            if (_hoverCell != null) {
+              _hoverCell = null;
+              _notifyCanvas();
+            }
           },
           child: GestureDetector(
             key: const Key('manual_canvas'),
             // 所有手势统一走 _toGrid：把画布局部坐标换成全图 64×64 坐标。
             onPanStart: (d) {
               if (_spaceDown) {
-                _refreshUi(() {
-                  _panning = true;
-                  _panStartLocal = d.localPosition;
-                  _panStartOffset = _pan;
-                });
+                _panning = true;
+                _panStartLocal = d.localPosition;
+                _panStartOffset = _pan;
+                _notifyCanvas();
                 return;
               }
               final p = _toGrid(d.localPosition, cell, region, viewW);
@@ -83,9 +85,8 @@ extension _ManualSkinPainterCanvas on _ManualSkinPainterPageState {
             onPanUpdate: (d) {
               if (_panning) {
                 final delta = d.localPosition - _panStartLocal;
-                _refreshUi(() {
-                  _pan = clampPan(_panStartOffset + delta, _zoom);
-                });
+                _pan = clampPan(_panStartOffset + delta, _zoom);
+                _notifyCanvas();
                 return;
               }
               final p = _toGrid(d.localPosition, cell, region, viewW);
@@ -93,14 +94,16 @@ extension _ManualSkinPainterCanvas on _ManualSkinPainterPageState {
             },
             onPanEnd: (_) {
               if (_panning) {
-                _refreshUi(() => _panning = false);
+                _panning = false;
+                _notifyCanvas();
                 return;
               }
               _strokeEnd();
             },
             onPanCancel: () {
               if (_panning) {
-                _refreshUi(() => _panning = false);
+                _panning = false;
+                _notifyCanvas();
                 return;
               }
               _strokeEnd();
@@ -113,8 +116,9 @@ extension _ManualSkinPainterCanvas on _ManualSkinPainterPageState {
               HapticFeedback.mediumImpact();
               _pickColor(p.$1, p.$2);
             },
-            child: CustomPaint(
-              painter: _SkinCanvasPainter(
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: _SkinCanvasPainter(
                 pixels: shownPixels,
                 region: region,
                 bufferHeight: _layer.bufferRows,
@@ -151,6 +155,7 @@ extension _ManualSkinPainterCanvas on _ManualSkinPainterPageState {
                 traceDest: _traceGeometry(canvasW, canvasH)?.dest,
                 traceClip: _traceGeometry(canvasW, canvasH)?.clip,
               ),
+            ),
             ),
           ),
         ),
@@ -201,26 +206,23 @@ extension _ManualSkinPainterCanvas on _ManualSkinPainterPageState {
         final p = _toGrid(
             box.globalToLocal(d.offset), cell, region, viewW);
         if (p != null) {
-          _refreshUi(() {
-            _ghostCell = p;
-            _ghostData = d.data;
-          });
+          _ghostCell = p;
+          _ghostData = d.data;
+          _notifyCanvas();
         }
       },
       onLeave: (_) {
         if (_ghostCell != null) {
-          _refreshUi(() {
-            _ghostCell = null;
-            _ghostData = null;
-          });
+          _ghostCell = null;
+          _ghostData = null;
+          _notifyCanvas();
         }
       },
       onAcceptWithDetails: (d) {
         final box = _canvasKey.currentContext?.findRenderObject();
-        _refreshUi(() {
-          _ghostCell = null;
-          _ghostData = null;
-        });
+        _ghostCell = null;
+        _ghostData = null;
+        _notifyCanvas();
         if (box is! RenderBox) return;
         final p = _toGrid(box.globalToLocal(d.offset), cell, region, viewW);
         if (p != null) _placeDropped(d.data, p);
@@ -408,29 +410,29 @@ extension _ManualSkinPainterCanvas on _ManualSkinPainterPageState {
         if (before == null || beforeMask == null || start == null) return;
         final dx = p.$1 - start.$1;
         final dy = p.$2 - start.$2;
-        _refreshUi(() {
-          _pixels.setAll(0, before);
-          _selectionMask = moveSelection(_pixels, beforeMask, dx, dy);
-        });
+        _pixels.setAll(0, before);
+        _selectionMask = moveSelection(_pixels, beforeMask, dx, dy);
+        _notifyCanvas();
         return;
       }
       if (_selStart != null) {
         if (_selEnd == p) return;
-        _refreshUi(() => _selEnd = p);
+        _selEnd = p;
+        _notifyCanvas();
       }
       return;
     }
     if (_tool == PaintTool.lasso) {
       if (_lassoPoints.isNotEmpty && _lassoPoints.last == p) return;
-      _refreshUi(() {
-        _lassoPoints.add(p);
-        _selEnd = p;
-      });
+      _lassoPoints.add(p);
+      _selEnd = p;
+      _notifyCanvas();
       return;
     }
     if (_tool.isShape) {
       if (_shapeEnd == p) return;
-      _refreshUi(() => _shapeEnd = p);
+      _shapeEnd = p;
+      _notifyCanvas();
       return;
     }
     if (_tool == PaintTool.picker || _tool == PaintTool.fill) {
@@ -440,10 +442,9 @@ extension _ManualSkinPainterCanvas on _ManualSkinPainterPageState {
     if (_tool == PaintTool.gradient) return;
     final key = p.$2 * 64 + p.$1;
     if (key == _dragKey) return;
-    _refreshUi(() {
-      _stampCell(p.$1, p.$2);
-      _dragKey = key;
-    });
+    _stampCell(p.$1, p.$2);
+    _dragKey = key;
+    _notifyCanvas();
   }
 
   /// 抬手：形状/选区到这里才真正完成。

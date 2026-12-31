@@ -50,11 +50,35 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
   bool _slim = false;
   bool _show2d = false;
   String _animation = 'none';
+  bool _tickerOn = true;
 
   @override
   void initState() {
     super.initState();
     unawaited(_initialize());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // 被不透明路由（皮肤工坊 / 编辑器 / 手绘页）盖住时 TickerMode 会关闭：
+    // 此时销毁 WebView，返回后重建，避免后台 3D 渲染拖慢上层页面。
+    final on = TickerMode.valuesOf(context).enabled;
+    if (on != _tickerOn) {
+      _tickerOn = on;
+      if (!on) {
+        _disposeViewer();
+      } else if (_viewer == null && _viewerError == null) {
+        unawaited(_initialize());
+      }
+    }
+  }
+
+  void _disposeViewer() {
+    final v = _viewer;
+    _viewer = null;
+    _pushing = false;
+    if (v != null) unawaited(v.dispose());
   }
 
   @override
@@ -67,20 +91,22 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
 
   @override
   void dispose() {
-    _viewer?.dispose();
+    _disposeViewer();
     super.dispose();
   }
 
   Future<void> _initialize() async {
     try {
       await _loadCurrentSkin();
-      if (!mounted) return;
+      if (!mounted || !_tickerOn) return;
       final pageUri = await materializeSkinViewPage();
+      if (!mounted || !_tickerOn) return;
+      if (_viewer != null) return;
       final controller = WebviewController();
       await controller.initialize();
       await controller.setBackgroundColor(_kStage);
       await controller.setZoomFactor(1.0);
-      if (!mounted) {
+      if (!mounted || !_tickerOn) {
         await controller.dispose();
         return;
       }
@@ -271,13 +297,15 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
         Expanded(
           child: ClipRect(
             key: const Key('skin_current_3d'),
-            child: IndexedStack(
-              index: _show2d ? 1 : 0,
-              children: [
-                ColoredBox(color: _kStage, child: _buildViewer()),
-                _build2d(),
-              ],
-            ),
+            child: !_tickerOn
+                ? _build2d()
+                : IndexedStack(
+                    index: _show2d ? 1 : 0,
+                    children: [
+                      ColoredBox(color: _kStage, child: _buildViewer()),
+                      _build2d(),
+                    ],
+                  ),
           ),
         ),
         Container(

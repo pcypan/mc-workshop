@@ -33,6 +33,7 @@ import '../launcher/pixel_skin_painter.dart';
 import '../launcher/skin_service.dart' show SkinModel;
 import 'skin_draft_store.dart';
 import 'skin_edit_layers.dart';
+import 'pixel_checker.dart';
 import 'skin_edit_preview.dart';
 import 'skin_history_strip.dart';
 import 'skin_layers.dart';
@@ -208,6 +209,12 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   String _statusHint = '';
   final GlobalKey _canvasKey = GlobalKey();
 
+  /// 画布局部刷新：只重建画布与光标信息，不重建整页（工具栏/部件货架/预览）。
+  final ValueNotifier<int> _canvasTick = ValueNotifier<int>(0);
+  final ValueNotifier<String> _cursorText = ValueNotifier<String>(
+    '悬停画布查看坐标与像素色（滚轮缩放 0.25–6.0× / 空格+拖动平移）',
+  );
+
   bool get _hasCape => _capePixels != null;
 
   Color _brush = const Color(0xFF3A6EA5);
@@ -308,7 +315,16 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
   static const int _pasteRecordLimit = 40;
 
   /// 供拆分的 part 扩展方法触发重建（extension 内不能直接调用受保护的 setState）。
-  void _refreshUi(VoidCallback fn) => setState(fn);
+  void _refreshUi(VoidCallback fn) {
+    setState(fn);
+    _cursorText.value = _hoverText();
+  }
+
+  /// 只刷新画布区域（悬停、拖动落笔、平移缩放等高频操作）。
+  void _notifyCanvas() {
+    _canvasTick.value++;
+    _cursorText.value = _hoverText();
+  }
 
 
   @override
@@ -356,6 +372,8 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
     _draftTimer?.cancel();
     _previewTimer?.cancel();
     _paint3dPreviewTimer?.cancel();
+    _canvasTick.dispose();
+    _cursorText.dispose();
     super.dispose();
   }
 
@@ -570,7 +588,12 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                   _buildRecolorPanel(c),
                 ],
                 const SizedBox(height: 12),
-                Center(child: _buildCanvas(c, side)),
+                Center(
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: _canvasTick,
+                    builder: (_, _, _) => _buildCanvas(c, side),
+                  ),
+                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -653,10 +676,13 @@ class _ManualSkinPainterPageState extends State<ManualSkinPainterPage> {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        _hoverText(),
-                        key: const Key('manual_cursor_info'),
-                        style: TextStyle(fontSize: 11.5, color: c.muted),
+                      child: ValueListenableBuilder<String>(
+                        valueListenable: _cursorText,
+                        builder: (_, text, _) => Text(
+                          text,
+                          key: const Key('manual_cursor_info'),
+                          style: TextStyle(fontSize: 11.5, color: c.muted),
+                        ),
                       ),
                     ),
                   ],

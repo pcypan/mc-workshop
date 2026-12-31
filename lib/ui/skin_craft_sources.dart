@@ -3,6 +3,9 @@ part of 'skin_craft_page.dart';
 extension _SkinCraftSources on _SkinCraftPageState {
   Widget _buildCraftPreviewCard(McColors c) {
     final hasPreview = _skinPng != null;
+    // 皮肤编辑 / 手绘页以路由压在上面时，本页不可见；主动释放内嵌 3D WebView，
+    // 避免不可见的 WebView2 继续渲染和占用 GPU 拖慢上层编辑页。
+    final visible = TickerMode.valuesOf(context).enabled;
     return Container(
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -76,7 +79,7 @@ extension _SkinCraftSources on _SkinCraftPageState {
           ),
           const SizedBox(height: 10),
           Expanded(
-            child: hasPreview
+            child: hasPreview && visible
                 ? SkinCraftStage(
                     key: _craftStageKey,
                     skinPng: _skinPng!,
@@ -88,7 +91,18 @@ extension _SkinCraftSources on _SkinCraftPageState {
                     revision:
                         '${_skinCacheKey ?? ''}_${_skinPng!.length}_${_skinPng!.hashCode}',
                   )
-                : Center(
+                : hasPreview
+                    ? const Center(
+                        child: Text(
+                          '3D 预览已暂停（返回后自动恢复）',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            color: Color(0xFF6B859E),
+                          ),
+                        ),
+                      )
+                    : Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
