@@ -13,7 +13,7 @@ import 'package:archive/archive.dart';
 
 import 'glossary_audit.dart' show GlossaryTermType;
 import 'jar_collect.dart' show collectJarsFromDir;
-import 'jar_utils.dart' show zhEntryName;
+import 'jar_utils.dart' show langNamespaceOfEntry, zhEntryName;
 import 'lang_parser.dart' show LangMeta, serializeLangZh;
 import 'localizer.dart' show LocalizationPrep, prepareLocalizationsInIsolate;
 import 'placeholders.dart' show checkTranslationKeepsPlaceholders, hasCjk;
@@ -199,8 +199,8 @@ Future<WorkshopScanResult> scanWorkshopDirectory(
   for (var i = 0; i < jars.length; i++) {
     final jar = jars[i];
     final outcome = outcomes[i];
-    final prep = outcome.prep;
-    if (prep == null) {
+    final preps = outcome.preps;
+    if (preps.isEmpty) {
       failed++;
       entries.add(
         WorkshopEntry(
@@ -211,20 +211,26 @@ Future<WorkshopScanResult> scanWorkshopDirectory(
       );
       continue;
     }
-    final entry = WorkshopEntry(jar, prep: prep)
-      ..totalKeys = prep.baseFlat.length
-      ..existingKeys = prep.baseTranslations.length
-      ..prefilledKeys = prep.prefilled.length
-      ..remainingKeys = prep.remaining.length
-      ..translations.addAll({...prep.baseTranslations, ...prep.prefilled});
-    if (prep.remaining.isEmpty) {
-      entry.status = WorkshopEntryStatus.done;
-      entry.detail = '已有译名覆盖全部条目，可直接导出';
-    } else {
-      entry.status = WorkshopEntryStatus.scanned;
-      entry.detail = '待翻译 ${prep.remaining.length} 条';
+    for (final prep in preps) {
+      final namespace = langNamespaceOfEntry(prep.sourceEntry);
+      final prefix = preps.length > 1
+          ? '${namespace ?? prep.sourceEntry} · '
+          : '';
+      final entry = WorkshopEntry(jar, prep: prep)
+        ..totalKeys = prep.baseFlat.length
+        ..existingKeys = prep.baseTranslations.length
+        ..prefilledKeys = prep.prefilled.length
+        ..remainingKeys = prep.remaining.length
+        ..translations.addAll({...prep.baseTranslations, ...prep.prefilled});
+      if (prep.remaining.isEmpty) {
+        entry.status = WorkshopEntryStatus.done;
+        entry.detail = '$prefix已有译名覆盖全部条目，可直接导出';
+      } else {
+        entry.status = WorkshopEntryStatus.scanned;
+        entry.detail = '$prefix待翻译 ${prep.remaining.length} 条';
+      }
+      entries.add(entry);
     }
-    entries.add(entry);
   }
 
   return WorkshopScanResult(

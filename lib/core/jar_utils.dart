@@ -45,6 +45,23 @@ String getLangCode(String langPath) {
   return idx < 0 ? base : base.substring(0, idx);
 }
 
+/// 从 `assets/<namespace>/lang/en_us.json` 提取命名空间；异常路径返回 null。
+String? langNamespaceOfEntry(String langPath) {
+  final parts = langPath.replaceAll('\\', '/').split('/');
+  final langIndex = parts.lastIndexOf('lang');
+  if (langIndex <= 0 || langIndex >= parts.length - 1) return null;
+  return parts[langIndex - 1];
+}
+
+/// 返回语言文件所在目录，例如 `assets/<namespace>/lang`。
+String langDirectoryOfEntry(String langPath) {
+  final normalized = langPath.replaceAll('\\', '/');
+  final index = normalized.lastIndexOf('/lang/');
+  if (index >= 0) return normalized.substring(0, index + '/lang'.length);
+  final slash = normalized.lastIndexOf('/');
+  return slash < 0 ? '' : normalized.substring(0, slash);
+}
+
 /// 读取 jar 内某个条目的字节内容
 List<int> readEntry(String jarPath, String entryName) {
   final archive = _openZip(jarPath);

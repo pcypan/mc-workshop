@@ -750,6 +750,7 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
   final sep = Platform.pathSeparator;
   final modsDir = '$instanceDir${sep}mods';
   var usable = <WorkshopEntry>[];
+  var scannedModCount = 0;
   if (selection.mods) {
     final scan = await scanWorkshopDirectory(
       modsDir,
@@ -757,6 +758,7 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
       useFuzzy: cfg.useFuzzy,
       termTypes: cfg.fuzzyTermTypes,
     );
+    scannedModCount = scan.scannedJars;
     usable = scan.entries.where((e) => e.prep != null).toList();
   }
 
@@ -785,7 +787,10 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
 
   var modResult = const WorkshopTranslateResult();
   if (usable.isNotEmpty) {
-    onLog?.call('开始翻译 Mod 语言文件（${usable.length} 个 Mod）…');
+    onLog?.call(
+      '开始翻译 Mod 语言文件（$scannedModCount 个 JAR，'
+      '${usable.length} 个语言目标）…',
+    );
     modResult = await translateWorkshopEntries(
       usable,
       translateBackend,
@@ -864,7 +869,7 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
 
   onStage?.call(InstanceLocalizeStage.done);
   return InstanceLocalizeResult.success(
-    modCount: usable.length,
+    modCount: scannedModCount,
     appliedKeys: modResult.appliedKeys + manualResult.appliedTexts,
     rejectedKeys: modResult.rejectedKeys + manualResult.rejectedTexts,
     packPath: resultPackPath,

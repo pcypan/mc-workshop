@@ -131,32 +131,23 @@ LocalizationPrep prepareLocalization(
   Map<String, String> glossary = const {},
   bool useFuzzy = true,
   Set<GlossaryTermType>? termTypes,
+  String? sourceEntry,
 }) {
   // 1. 找语言文件，选英文源
   final langFiles = findLangFiles(jarPath);
   if (langFiles.isEmpty) {
     throw Exception('jar 中未找到语言文件（assets/*/lang/）');
   }
-  String? sourceEntry;
-  String? enFallback;
-  for (final f in langFiles) {
-    final code = getLangCode(f).toLowerCase();
-    if (code == 'en_us') {
-      sourceEntry = f;
-      break;
-    }
-    // 退而求其次：任意英文变体（en_gb / en_uk / ...）也可作为源语言
-    if (enFallback == null && code.startsWith('en_')) {
-      enFallback = f;
-    }
+  final selectedSource = sourceEntry ?? selectPrimaryLangSource(langFiles);
+  if (!langFiles.contains(selectedSource)) {
+    throw ArgumentError.value(selectedSource, 'sourceEntry', '不是 JAR 内的语言文件');
   }
-  // 优先 en_us → 其次任意 en_* 英文变体 → 再首选项（避免把非英文当源语言）
-  sourceEntry ??= enFallback ?? langFiles.first;
 
   // 2. 解析源语言
-  final srcBytes = readEntry(jarPath, sourceEntry);
+  final srcBytes = readEntry(jarPath, selectedSource);
   // .snbt（1.20.4+）是 JSON 兼容结构，复用 JSON 解析即可。
-  final isJson = sourceEntry.endsWith('.json') || sourceEntry.endsWith('.snbt');
+  final isJson =
+      selectedSource.endsWith('.json') || selectedSource.endsWith('.snbt');
   final ParsedLang parsed;
   try {
     parsed = parseLangBytes(srcBytes, isJson);
@@ -169,7 +160,7 @@ LocalizationPrep prepareLocalization(
   }
 
   // 3. 合并已有中文（增量）
-  final existingZh = loadExistingZhInto(jarPath, sourceEntry);
+  final existingZh = loadExistingZhInto(jarPath, selectedSource);
   final baseFlat = <String, String>{...flat};
   final baseTranslations = <String, String>{};
   baseFlat.forEach((k, en) {
@@ -204,7 +195,7 @@ LocalizationPrep prepareLocalization(
 
   return LocalizationPrep(
     jarPath: jarPath,
-    sourceEntry: sourceEntry,
+    sourceEntry: selectedSource,
     meta: parsed.meta,
     baseFlat: baseFlat,
     baseTranslations: baseTranslations,
@@ -214,16 +205,110 @@ LocalizationPrep prepareLocalization(
   );
 }
 
+/// 选择单个语言目标使用的英文源文件。
+///
+/// 优先 en_us；没有时使用第一个 en_* 变体；再退化为扫描到的第一个语言文件。
+String selectPrimaryLangSource(List<String> langFiles) {
+  String? enFallback;
+  for (final f in langFiles) {
+    final code = getLangCode(f).toLowerCase();
+    if (code == 'en_us') return f;
+    enFallback ??= code.startsWith('en_') ? f : null;
+  }
+  return enFallback ?? langFiles.first;
+}
+
+/// 选择一个 JAR 内需要分别处理的全部英文语言目标。
+///
+/// 有些 Mod 会把多个 modid/命名空间打进同一个 JAR（例如 Xaero 同时携带
+/// `xaerominimap` 与 `xaerobetterpvp`）。这些目录会生成不同的 zh_cn 文件，
+/// 不能只取排序后的第一个 en_us，否则其余命名空间会整体漏译。
+///
+/// 同一 `lang` 目录下若遗留 `.json` / `.lang` 等多个英文变体，仍只选一个主
+/// 源文件，避免重复生成同一个命名空间的资源包条目。
+List<String> selectLangSources(List<String> langFiles) {
+  final byDirectory = <String, List<String>>{};
+  for (final file in langFiles) {
+    byDirectory.putIfAbsent(langDirectoryOfEntry(file), () => []).add(file);
+  }
+
+  final targets = <String>[];
+  for (final files in byDirectory.values) {
+    final english = files.where((f) {
+      final code = getLangCode(f).toLowerCase();
+      return code == 'en_us' || code.startsWith('en_');
+    }).toList();
+    if (english.isNotEmpty) {
+      targets.add(selectPrimaryLangSource(english));
+    }
+  }
+
+  if (targets.isEmpty) return [selectPrimaryLangSource(langFiles)];
+  targets.sort();
+  return targets;
+}
+
+/// 解析一个 JAR 内的全部语言命名空间；单个次要目标损坏时不影响其他目标。
+List<LocalizationPrep> prepareLocalizationTargets(
+  String jarPath, {
+  Map<String, String> glossary = const {},
+  bool useFuzzy = true,
+  Set<GlossaryTermType>? termTypes,
+}) {
+  final langFiles = findLangFiles(jarPath);
+  if (langFiles.isEmpty) {
+    throw Exception('jar 中未找到语言文件（assets/*/lang/）');
+  }
+
+  final targets = selectLangSources(langFiles);
+  final preps = <LocalizationPrep>[];
+  Object? firstError;
+  StackTrace? firstStack;
+
+  for (final target in targets) {
+    try {
+      preps.add(
+        prepareLocalization(
+          jarPath,
+          glossary: glossary,
+          useFuzzy: useFuzzy,
+          termTypes: termTypes,
+          sourceEntry: target,
+        ),
+      );
+    } catch (e, st) {
+      firstError ??= e;
+      firstStack ??= st;
+    }
+  }
+
+  if (preps.isEmpty) {
+    Error.throwWithStackTrace(
+      firstError ?? Exception('语言文件为空或无法解析'),
+      firstStack ?? StackTrace.current,
+    );
+  }
+  return preps;
+}
+
 /// 后台解析一个 JAR 的结果（纯数据，可跨 isolate 传递）。
 ///
 /// 失败时带错误文案（与旧实现 `catch (e)` 的 `'$e'` 一致），不抛异常，
 /// 方便批量扫描时「单个坏包不影响整批」。
 class PrepOutcome {
-  final LocalizationPrep? prep;
+  final List<LocalizationPrep> preps;
   final String? error;
 
-  const PrepOutcome.ok(LocalizationPrep this.prep) : error = null;
-  const PrepOutcome.failed(String this.error) : prep = null;
+  const PrepOutcome._(this.preps, this.error);
+
+  factory PrepOutcome.ok(LocalizationPrep prep) => PrepOutcome._([prep], null);
+
+  factory PrepOutcome.okMany(List<LocalizationPrep> preps) =>
+      PrepOutcome._(preps, null);
+
+  const PrepOutcome.failed(String error) : this._(const [], error);
+
+  LocalizationPrep? get prep => preps.isEmpty ? null : preps.first;
 }
 
 /// 在后台 isolate 里解析单个 JAR（解压 + 解析 + 词库预填）。
@@ -253,8 +338,8 @@ PrepOutcome _prepareOutcome(
   Set<GlossaryTermType>? termTypes,
 }) {
   try {
-    return PrepOutcome.ok(
-      prepareLocalization(
+    return PrepOutcome.okMany(
+      prepareLocalizationTargets(
         jarPath,
         glossary: glossary,
         useFuzzy: useFuzzy,
