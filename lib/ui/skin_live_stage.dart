@@ -17,6 +17,7 @@ import '../launcher/builtin_skin_service.dart';
 import '../launcher/skin_preview_page.dart';
 import '../launcher/skin_service.dart';
 import '../launcher/skin_view_assets.dart';
+import 'skin_preview.dart' show SkinFigure;
 
 const Color _kStage = Color(0xFFEAF4FF);
 const Color _kBlueDeep = Color(0xFF1F5FBF);
@@ -47,6 +48,7 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
   bool _showCape = true;
   bool _spin = false;
   bool _slim = false;
+  bool _show2d = false;
   String _animation = 'none';
 
   @override
@@ -232,8 +234,15 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
   }
 
   void _toggleAnimation(String value) {
-    setState(() => _animation = _animation == value ? 'none' : value);
+    setState(() {
+      _show2d = false;
+      _animation = _animation == value ? 'none' : value;
+    });
     unawaited(_applyViewerState());
+  }
+
+  void _toggle2d() {
+    setState(() => _show2d = !_show2d);
   }
 
   void _resetView() {
@@ -262,7 +271,13 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
         Expanded(
           child: ClipRect(
             key: const Key('skin_current_3d'),
-            child: ColoredBox(color: _kStage, child: _buildViewer()),
+            child: IndexedStack(
+              index: _show2d ? 1 : 0,
+              children: [
+                ColoredBox(color: _kStage, child: _buildViewer()),
+                _build2d(),
+              ],
+            ),
           ),
         ),
         Container(
@@ -327,8 +342,9 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
                   _dock(
                     '2D 正反面',
                     Icons.crop_portrait_rounded,
-                    () => unawaited(_openFullPreview()),
+                    _toggle2d,
                     key: const Key('skin_current_preview'),
+                    selected: _show2d,
                   ),
                   Container(
                     width: 1,
@@ -347,6 +363,54 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _build2d() {
+    final skin = _skin;
+    if (skin == null) {
+      return const ColoredBox(
+        color: _kStage,
+        child: Center(child: CircularProgressIndicator(strokeWidth: 2.2)),
+      );
+    }
+    return ColoredBox(
+      color: _kStage,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final h = (box.maxHeight - 24).clamp(160.0, 360.0);
+          final w = h / 2;
+          final rev = '${skin.name}_${widget.reloadToken}';
+          return Center(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                SkinFigure(
+                  key: const Key('skin_current_2d_front'),
+                  bytes: skin.skinPng,
+                  cacheKey: 'live_front_$rev',
+                  model: skin.slim ? SkinModel.slim : SkinModel.classic,
+                  showOuter: _showOuter,
+                  width: w,
+                  height: h,
+                ),
+                const SizedBox(width: 24),
+                SkinFigure(
+                  key: const Key('skin_current_2d_back'),
+                  bytes: skin.skinPng,
+                  cacheKey: 'live_back_$rev',
+                  model: skin.slim ? SkinModel.slim : SkinModel.classic,
+                  back: true,
+                  showOuter: _showOuter,
+                  width: w,
+                  height: h,
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -431,16 +495,28 @@ class _SkinLiveStageState extends State<SkinLiveStage> {
     );
   }
 
-  Widget _dock(String label, IconData icon, VoidCallback? onTap, {Key? key}) {
+  Widget _dock(
+    String label,
+    IconData icon,
+    VoidCallback? onTap, {
+    Key? key,
+    bool selected = false,
+  }) {
     return TextButton.icon(
       key: key,
       onPressed: onTap,
-      icon: Icon(icon, size: 14, color: const Color(0xFF3E607F)),
+      icon: Icon(
+        icon,
+        size: 14,
+        color: selected ? _kBlueDeep : const Color(0xFF3E607F),
+      ),
       label: Text(label),
       style: TextButton.styleFrom(
         minimumSize: const Size(0, 30),
         padding: const EdgeInsets.symmetric(horizontal: 9),
-        foregroundColor: const Color(0xFF3E607F),
+        foregroundColor: selected ? _kBlueDeep : const Color(0xFF3E607F),
+        backgroundColor:
+            selected ? Colors.white.withValues(alpha: 0.85) : Colors.transparent,
         textStyle: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),

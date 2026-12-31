@@ -68,7 +68,7 @@ class SkinEditPreview extends StatelessWidget {
           children: [
             Icon(Icons.account_box, size: 17, color: c.grass),
             const SizedBox(width: 8),
-            Text('实时预览',
+            Text('2D 正反面实时预览',
                 style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,

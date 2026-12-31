@@ -87,7 +87,7 @@ extension _SkinEditorCanvasUi on _SkinEditorPageState {
                     child: Text(
                       _showOriginal
                           ? '原图对比（只读）'
-                          : '实时 3D · 外层与披风同步显示',
+                          : '实时 2D 正反面 · 外层与披风同步编辑',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -106,7 +106,7 @@ extension _SkinEditorCanvasUi on _SkinEditorPageState {
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: const Text(
-                      '3D 可拖动旋转',
+                      '2D 正反面实时预览',
                       style: TextStyle(
                         fontSize: 10,
                         fontWeight: FontWeight.w600,
