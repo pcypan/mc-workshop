@@ -60,6 +60,7 @@ INSTALLER = ROOT / "build_installer.iss"
 VERSION_TEMPLATE = ROOT / "docs" / "version.template.json"
 UPDATE_CHECKER = ROOT / "lib" / "core" / "update_checker.dart"
 REPO_SLUG = "pcypan/mc-workshop"
+LATEST_RELEASES_URL = f"https://github.com/{REPO_SLUG}/releases/latest"
 
 # kAppVersionShort 定义文件候选：主文件（旧）或 app_config_* part 文件
 # （文件拆分重构后移入 app_config_models.dart）。按顺序取第一个命中的。
@@ -68,9 +69,9 @@ _APP_CONFIG_FILES = [
     ROOT / "lib" / "core" / "app_config.dart",
 ]
 
-# 设置更新页的内置下载直链（kDefaultDownloadUrl / kPortableDownloadUrl）：
-# GitHub Release 附件地址里硬编码了版本号，每次发版必须同步，否则设置页
-# 「下载安装包/下载便携版」按钮会永远指向旧版本安装包。
+# 设置更新页的手动下载入口（kDefaultDownloadUrl / kPortableDownloadUrl）：
+# v1.10.40 起固定指向不绑定版本的 GitHub Latest 发布页，不再随发版改版本号。
+# 版本校验只确认它们没有被误改回带版本号的直链。
 # kChangelog 首条的 `version:` 行（4 空格缩进）。只匹配首条，后面条目不碰。
 # 兼容两种结构：kChangelog 首条内联在 about_info.dart（旧），或拆到
 # about_changelog_1.dart 的 _kChangelog1 part 文件（文件拆分重构后）。
@@ -143,13 +144,20 @@ def github_portable_url(version: str) -> str:
 
 
 def read_dart_const_url(name: str) -> str | None:
+    """读取 Dart 字符串常量，支持 `const A = kLatestReleasesUrl;` 这种别名。"""
     if not UPDATE_CHECKER.is_file():
         return None
-    m = re.search(
-        rf"const\s+String\s+{name}\s*=\s*'([^']*)'",
-        UPDATE_CHECKER.read_text(encoding="utf-8"),
-    )
-    return m.group(1) if m else None
+    text = UPDATE_CHECKER.read_text(encoding="utf-8")
+    m = re.search(rf"const\s+String\s+{name}\s*=\s*(.+?);", text)
+    if not m:
+        return None
+    value = m.group(1).strip()
+    literal = re.match(r"^['\"]([^'\"]*)['\"]$", value)
+    if literal:
+        return literal.group(1)
+    if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", value):
+        return read_dart_const_url(value)
+    return None
 
 
 def find_changelog_first() -> tuple["Path", re.Match] | None:
@@ -209,14 +217,16 @@ def do_check() -> int:
         else:
             print(f"  ✓ {label}: {value}")
 
-    # 下载直链也随版本同步，避免升版后仍指向旧版本或失效的网盘分享页。
+    # 手动下载入口必须保持永久 Latest 发布页，不能退回绑定具体版本的直链；
+    # docs/version.template.json 的 url/portableUrl 是 CI 覆盖前的构建期占位，
+    # 仍随版本号校验（CI 会按真实构建资产重写）。
     url_checks = [
         ("lib/core/update_checker.dart kDefaultDownloadUrl",
          read_dart_const_url("kDefaultDownloadUrl"),
-         github_installer_url(source)),
+         LATEST_RELEASES_URL),
         ("lib/core/update_checker.dart kPortableDownloadUrl",
          read_dart_const_url("kPortableDownloadUrl"),
-         github_portable_url(source)),
+         LATEST_RELEASES_URL),
     ]
     if VERSION_TEMPLATE.is_file():
         try:
@@ -236,8 +246,10 @@ def do_check() -> int:
         if actual != expected:
             print(f"  × {label}: {actual}  ≠  {expected}")
             bad = True
-        else:
+        elif label.startswith("docs/version.template.json"):
             print(f"  ✓ {label}: GitHub Release 直链")
+        else:
+            print(f"  ✓ {label}: 永久 Latest 发布页")
 
     if bad:
         print("\n版本号不一致。运行 `python scripts/version_sync.py --apply` 统一到 pubspec.yaml。")
@@ -326,30 +338,29 @@ def do_apply() -> int:
     else:
         print("  ？ docs/version.template.json 不存在，跳过")
 
-    # update_checker.dart 内置下载地址（GitHub Release 直链）
+    # update_checker.dart 手动下载入口：固定为永久 Latest 发布页
     if UPDATE_CHECKER.is_file():
         text = UPDATE_CHECKER.read_text(encoding="utf-8")
-        new_text = text
-        missing = []
-        for name, expected in [
-            ("kDefaultDownloadUrl", github_installer_url(source)),
-            ("kPortableDownloadUrl", github_portable_url(source)),
-        ]:
-            new_text, n = re.subn(
-                rf"(const\s+String\s+{name}\s*=\s*')[^']*(';)",
-                lambda m, url=expected: m.group(1) + url + m.group(2),
-                new_text,
-            )
-            if n == 0:
-                missing.append(name)
-        if missing:
-            print(f"  × update_checker.dart: 找不到 {' / '.join(missing)} 定义")
-        elif new_text != text:
-            UPDATE_CHECKER.write_text(new_text, encoding="utf-8")
-            print(f"  ✓ update_checker.dart 内置下载直链 → v{source}")
-            changed += 1
+        new_text, n = re.subn(
+            r"(const\s+String\s+kLatestReleasesUrl\s*=\s*')[^']*(';)",
+            lambda m: m.group(1) + LATEST_RELEASES_URL + m.group(2),
+            text,
+        )
+        if n == 0:
+            print("  × update_checker.dart: 找不到 kLatestReleasesUrl 定义")
         else:
-            print("  = update_checker.dart 已是目标版本直链")
+            for name in ("kDefaultDownloadUrl", "kPortableDownloadUrl"):
+                new_text, _ = re.subn(
+                    rf"(const\s+String\s+{name}\s*=\s*)[^;]+(;)",
+                    lambda m: m.group(1) + "kLatestReleasesUrl" + m.group(2),
+                    new_text,
+                )
+            if new_text != text:
+                UPDATE_CHECKER.write_text(new_text, encoding="utf-8")
+                print(f"  ✓ update_checker.dart 下载入口 → 永久 Latest 发布页")
+                changed += 1
+            else:
+                print("  = update_checker.dart 已是永久 Latest 发布页")
     else:
         print("  ？ lib/core/update_checker.dart 不存在，跳过")
 

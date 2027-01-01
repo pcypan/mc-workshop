@@ -1,7 +1,7 @@
 {
   "version": "1.10.40",
-  "url": "https://pan.quark.cn/s/6769a02412f0",
-  "portableUrl": "https://pan.quark.cn/s/6769a02412f0",
+  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.40/MCWorkshop_Setup_v1.10.40.exe",
+  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.40/MCWorkshop_Portable_v1.10.40.zip",
   "backupUrl": "https://pan.quark.cn/s/df8e41081cb4",
   "notes": "v1.10.40：下载入口永久跟随最新版——设置页安装包与便携版按钮统一打开 GitHub Latest 发布页，旧版本固定链接自动迁移，检查更新不再把临时分享页写回下载配置；“最后更新”自动同步最新更新日志日期，避免发版后仍显示旧日期。",
   "sha256": "",
