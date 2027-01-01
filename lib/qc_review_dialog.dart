@@ -29,7 +29,7 @@ class QcReviewDialog extends StatefulWidget {
   /// 参与校对的条目（一般传入所有已翻译的 WorkshopEntry）。
   final List<WorkshopEntry> entries;
 
-  /// 用户点「保存修改」后回调：modPath -> {key: 新译文}。
+  /// 用户点「保存修改」后回调：[WorkshopEntry.key] -> {语言键: 新译文}。
   final void Function(Map<String, Map<String, String>> changes) onConfirm;
 
   const QcReviewDialog({

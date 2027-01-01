@@ -882,8 +882,10 @@ Future<InstanceLocalizeResult> _runInstanceOneClickLocalizeImpl({
   );
 }
 
-/// 统计实际参与汉化的 Mod 数：同一 JAR 拆成多个语言目标时只算一个 Mod，
-/// 与「扫描到的 Mod 数」口径保持一致（不含无语言文件/解析失败的 JAR）。
+/// 统计实际产生语言目标的 Mod 数：同一 JAR 拆成多个命名空间时只算一个 Mod。
+///
+/// 注意这不是目录收集到的全部 JAR 数：无语言文件或解析失败的 JAR 不会进入
+/// [usable]，因此也不计入这里的结果口径。
 int _usableModCount(List<WorkshopEntry> usable) =>
     usable.map((e) => e.path).toSet().length;
 

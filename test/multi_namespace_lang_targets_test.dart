@@ -159,8 +159,9 @@ void main() {
     final packDir = Directory(result.packPath!);
     for (final ns in ['xaerobetterpvp', 'xaerominimap']) {
       expect(
-        File('${packDir.path}${sep}assets${sep}$ns${sep}lang${sep}zh_cn.json')
-            .existsSync(),
+        File(
+          [packDir.path, 'assets', ns, 'lang', 'zh_cn.json'].join(sep),
+        ).existsSync(),
         isTrue,
         reason: '$ns 的中文语言文件应进入资源包',
       );
