@@ -67,6 +67,9 @@ void main() {
     // 再推进 300ms：累计 500ms，防抖触发，出现搜索状态。
     await tester.pump(const Duration(milliseconds: 300));
     expect(_searchStarted(tester), isTrue, reason: '停顿超过 450ms 后应自动发起搜索');
+    // 让 CurseForge Key 池的 250ms 节流定时器在测试结束前跑完，避免 CI 负载下
+    // 留下 pending timer 把后续用例误判成失败。
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('回车立即搜索，不等防抖', (tester) async {
@@ -77,6 +80,9 @@ void main() {
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pump(const Duration(milliseconds: 50));
     expect(_searchStarted(tester), isTrue, reason: '回车应立即触发搜索');
+    // 搜索会经过 CurseForge Key 池节流（最长 250ms）；推进到定时器结束，
+    // 否则测试框架会因 _verifyInvariants 的 !timersPending 断言失败。
+    await tester.pump(const Duration(seconds: 1));
   });
 
   testWidgets('连续输入重置定时器，最后一次才生效', (tester) async {
