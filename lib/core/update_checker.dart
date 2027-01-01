@@ -59,17 +59,17 @@ const List<String> kInstallerMirrorPrefixes = [
   'https://ghfast.top/',
 ];
 
-/// 内置安装包下载地址（GitHub Release 直链）：检查到新版本时作为兜底下载入口。
-/// 设置页「打开下载页」默认使用此地址，用户可随时覆盖。
-/// 夸克分享页仅作官网/文档备用，不再作为程序内置主地址。
-const String kDefaultDownloadUrl =
-    'https://github.com/pcypan/mc-workshop/releases/download/v1.10.39/MCWorkshop_Setup_v1.10.39.exe';
+/// 永久最新发布页：不包含具体版本号，发新版后无需随客户端改常量。
+/// 手动下载入口打开该页面，由 GitHub 展示最新安装包与便携版附件。
+const String kLatestReleasesUrl =
+    'https://github.com/pcypan/mc-workshop/releases/latest';
 
-/// 便携版下载直链（GitHub Release 附件）。
-/// 设置页「下载便携版」按钮优先用 version.json 的 portableUrl，
-/// 没有则用本常量。
-const String kPortableDownloadUrl =
-    'https://github.com/pcypan/mc-workshop/releases/download/v1.10.39/MCWorkshop_Portable_v1.10.39.zip';
+/// 设置页「下载安装包」的兜底地址。旧版本曾在这里固化具体 Release 直链，
+/// 发新版后本地配置仍停留在旧版本；统一改为永久 Latest 发布页。
+const String kDefaultDownloadUrl = kLatestReleasesUrl;
+
+/// 便携版下载入口同样进入最新发布页；检查更新拿到显式便携地址时仍可覆盖。
+const String kPortableDownloadUrl = kLatestReleasesUrl;
 
 /// 夸克网盘备用分享页（仅作为备用入口，不参与自动更新下载）。
 const String kBackupDownloadUrl = 'https://pan.quark.cn/s/df8e41081cb4';
@@ -246,6 +246,29 @@ int compareVersion(String a, String b) {
 
 /// 远端版本是否比当前版本新。
 bool isNewer(String current, String remote) => compareVersion(remote, current) > 0;
+
+/// 判断是否为旧版本自动保存的 GitHub 安装包固定链接。
+///
+/// 这类 URL 含 `/download/vX.Y.Z/` 和具体安装包文件名，属于程序自动生成、
+/// 会随发版过期的地址；迁移到永久 Latest 页面。用户手工填写的其他地址不动。
+bool isPinnedOfficialInstallerUrl(String raw) {
+  final s = raw.trim();
+  if (s.isEmpty) return false;
+  final uri = Uri.tryParse(s);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.toLowerCase() != 'github.com') {
+    return false;
+  }
+  final segments = uri.pathSegments;
+  if (segments.length < 6) return false;
+  return segments[0] == 'pcypan' &&
+      segments[1] == 'mc-workshop' &&
+      segments[2] == 'releases' &&
+      segments[3] == 'download' &&
+      segments.last.startsWith('MCWorkshop_Setup_') &&
+      segments.last.toLowerCase().endsWith('.exe');
+}
 
 /// 联网读取 version.json。失败抛异常，由调用方归类提示。
 Future<String> fetchVersionJson(

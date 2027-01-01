@@ -234,7 +234,7 @@ void main() {
     expect(AppConfig.loadFrom(tmp.path).downloadUrl, kDefaultDownloadUrl);
   });
 
-  test('旧版失效夸克下载地址自动迁移到内置 GitHub 直链', () {
+  test('旧版失效夸克下载地址自动迁移到 Latest 发布页', () {
     final cfg = AppConfig(dataDir: tmp.path);
     cfg.downloadUrl = 'https://pan.quark.cn/s/4fd6c99d415d';
     cfg.saveConfig();
@@ -246,6 +246,19 @@ void main() {
     data['downloadUrl'] = 'https://pan.quark.cn/s/fb16fd500374';
     File(cfg.configPath).writeAsStringSync(jsonEncode(data));
     expect(AppConfig.loadFrom(tmp.path).downloadUrl, kDefaultDownloadUrl);
+  });
+
+  test('旧版本固定 GitHub 安装包链接迁移到 Latest 发布页', () {
+    final cfg = AppConfig(dataDir: tmp.path);
+    cfg.downloadUrl =
+        'https://github.com/pcypan/mc-workshop/releases/download/'
+        'v1.10.37/MCWorkshop_Setup_v1.10.37.exe';
+    cfg.saveConfig();
+
+    final loaded = AppConfig.loadFrom(tmp.path);
+    expect(loaded.downloadUrl, kDefaultDownloadUrl);
+    expect(loaded.downloadUrl, contains('/releases/latest'));
+    expect(loaded.downloadUrl, isNot(contains('v1.10.37')));
   });
 
   test('usageStatsEnabled 持久化：默认开、可关闭、缺省回退开', () {

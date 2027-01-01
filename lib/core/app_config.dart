@@ -20,7 +20,8 @@ import 'jar_utils.dart' show JarBackupMode;
 import 'prompt_expander.dart' show ExpandModelOption, kExpandModelOptions;
 import 'safe_fs.dart';
 import 'target_language.dart';
-import 'update_checker.dart' show kDefaultDownloadUrl, kDefaultUpdateUrl;
+import 'update_checker.dart'
+    show kDefaultDownloadUrl, kDefaultUpdateUrl, isPinnedOfficialInstallerUrl;
 
 part 'app_config_models.dart';
 part 'app_config_state.dart';

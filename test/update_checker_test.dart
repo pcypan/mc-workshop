@@ -5,25 +5,43 @@ import 'package:mc_localizer_flutter/core/update_checker.dart';
 
 void main() {
   group('内置下载地址', () {
-    test('默认安装包链接为 GitHub Release 直链', () {
+    test('默认安装包入口为不绑定版本的 Latest 发布页', () {
       expect(kDefaultDownloadUrl, isNotEmpty);
       expect(
         kDefaultDownloadUrl,
-        startsWith(
-          'https://github.com/pcypan/mc-workshop/releases/download/',
-        ),
+        'https://github.com/pcypan/mc-workshop/releases/latest',
       );
-      expect(kDefaultDownloadUrl, endsWith('.exe'));
+      expect(kDefaultDownloadUrl, isNot(contains('/download/v')));
     });
-    test('便携版下载链接为 GitHub Release 直链', () {
+
+    test('便携版入口同样使用 Latest 发布页', () {
       expect(kPortableDownloadUrl, isNotEmpty);
       expect(
         kPortableDownloadUrl,
-        startsWith(
-          'https://github.com/pcypan/mc-workshop/releases/download/',
-        ),
+        'https://github.com/pcypan/mc-workshop/releases/latest',
       );
-      expect(kPortableDownloadUrl, endsWith('.zip'));
+      expect(kPortableDownloadUrl, isNot(contains('/download/v')));
+    });
+
+    test('能识别旧版本自动保存的官方安装包固定直链', () {
+      expect(
+        isPinnedOfficialInstallerUrl(
+          'https://github.com/pcypan/mc-workshop/releases/download/'
+          'v1.10.37/MCWorkshop_Setup_v1.10.37.exe',
+        ),
+        isTrue,
+      );
+      expect(
+        isPinnedOfficialInstallerUrl('https://pan.quark.cn/s/abc123'),
+        isFalse,
+      );
+      expect(
+        isPinnedOfficialInstallerUrl(
+          'https://github.com/other/repo/releases/download/'
+          'v1.0.0/Setup.exe',
+        ),
+        isFalse,
+      );
     });
   });
 

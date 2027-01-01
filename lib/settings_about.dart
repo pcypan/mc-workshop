@@ -54,17 +54,9 @@ extension _SettingsAbout on _SettingsTabState {
                   '${info.notes.isNotEmpty ? '\n${info.notes}' : ''}'
                   '${info.url.isNotEmpty ? '\n下载地址：${info.url}' : ''}'
                   '${info.sha256.isNotEmpty ? '\n官方 SHA256：${info.sha256}\n（下载后可用下方「校验安装包」核对完整性）' : ''}';
-        // 发现新版本且 version.json 提供了下载地址时，自动填入下载页输入框，
-        // 让「打开下载页」一键可用，无需用户手动复制 URL。
-        if (info != null && info.url.isNotEmpty) {
-          _downloadUrlCtl.text = info.url;
-          widget.cfg.downloadUrl = info.url;
-          widget.cfg.saveConfig();
-        }
-        // version.json 可单独指定便携版下载页；没有就用内置常量。
-        if (info != null && info.portableUrl.isNotEmpty) {
-          _portableUrl = info.portableUrl;
-        }
+        // 不把某次 version.json 里的版本固定链接写回下载输入框：
+        // 手动下载入口统一使用永久 Latest 发布页，避免配置停留在旧版本。
+        // 自动更新仍直接使用 info.directUrl / directUrlFallback 下载。
       });
       widget.onLog(info == null ? '检查更新：已是最新' : '检查更新：发现 v${info.version}');
       // 发现新版且有直链时直接下载安装，不再只停在「提示 + 手动打开下载页」。
@@ -453,7 +445,7 @@ extension _SettingsAbout on _SettingsTabState {
                   ),
                 ),
                 Tooltip(
-                  message: '复制 GitHub 下载直链',
+                  message: '复制 GitHub 最新发布页地址',
                   child: InkWell(
                     key: const Key('settings_copy_download_url'),
                     onTap: () => _copyLink(downloadUrl, '下载链接'),

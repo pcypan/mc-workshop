@@ -409,8 +409,9 @@ class AppConfig with _AppConfigState, _AppConfigPaths, _AppConfigCache, _AppConf
         cfg.ignoredUpdateVersion = _str(data, 'ignoredUpdateVersion').trim();
         cfg.maxWorkersMigrated = _bool(data, 'maxWorkersMigrated', false);
         final savedDownload = _str(data, 'downloadUrl').trim();
-        // 旧版本内置的夸克分享页已失效；老配置里保存的旧链接自动迁到
-        // GitHub Release 直链，用户自定义的其他地址保持不变。
+        // 旧版本内置夸克页已失效；旧 GitHub 直链绑定具体版本，发新版后会停在
+        // 旧安装包。这些程序自动生成的地址统一迁移到永久 Latest 发布页，
+        // 用户自定义的其他下载地址保持不变。
         const legacyDeadDownloadUrls = {
           'https://pan.quark.cn/s/4fd6c99d415d',
           'https://pan.quark.cn/s/fb16fd500374',
@@ -418,10 +419,11 @@ class AppConfig with _AppConfigState, _AppConfigPaths, _AppConfigCache, _AppConf
         final normalizedDownload = savedDownload.endsWith('/')
             ? savedDownload.substring(0, savedDownload.length - 1)
             : savedDownload;
-        cfg.downloadUrl = savedDownload.isEmpty ||
-                legacyDeadDownloadUrls.contains(normalizedDownload)
-            ? kDefaultDownloadUrl
-            : savedDownload;
+        final shouldResetDownloadUrl = savedDownload.isEmpty ||
+            legacyDeadDownloadUrls.contains(normalizedDownload) ||
+            isPinnedOfficialInstallerUrl(savedDownload);
+        cfg.downloadUrl =
+            shouldResetDownloadUrl ? kDefaultDownloadUrl : savedDownload;
         cfg.useBuiltinGlossary = _bool(data, 'useBuiltinGlossary', true);
         cfg.usageStatsEnabled = _bool(data, 'usageStatsEnabled', true);
         cfg.workshopInputDir = _str(data, 'workshopInputDir');

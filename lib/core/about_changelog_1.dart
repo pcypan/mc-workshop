@@ -2,6 +2,14 @@ part of 'about_info.dart';
 
 const List<ChangeEntry> _kChangelog1 = [
   ChangeEntry(
+    version: '1.10.40',
+    date: '2027-01-01',
+    notes:
+        '下载入口永久跟随最新版：设置页安装包与便携版按钮统一打开 GitHub '
+        'Latest 发布页，旧版本固定链接自动迁移，检查更新不再把临时分享页'
+        '写回下载配置；“最后更新”自动同步最新更新日志日期。',
+  ),
+  ChangeEntry(
     version: '1.10.39',
     date: '2027-01-01',
     notes:
