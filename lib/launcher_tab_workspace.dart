@@ -569,6 +569,44 @@ extension _LauncherWorkspace on LauncherTabState {
                           ),
                         ),
                         Padding(
+                          padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
+                          child: SizedBox(
+                            height: 38,
+                            width: double.infinity,
+                            child: FilledButton.icon(
+                              key: const Key('version_drawer_install_modpack'),
+                              onPressed: widget.onModpackInstall == null
+                                  ? null
+                                  : () {
+                                      Navigator.of(dialogCtx).pop();
+                                      unawaited(
+                                        Future<void>.microtask(
+                                          () => widget.onModpackInstall?.call(''),
+                                        ),
+                                      );
+                                    },
+                              icon: const Icon(
+                                Icons.inventory_2_outlined,
+                                size: 17,
+                              ),
+                              label: const Text(
+                                '安装整合包',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              style: FilledButton.styleFrom(
+                                backgroundColor: c.grass,
+                                foregroundColor: c.onGrass,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Padding(
                           padding: const EdgeInsets.fromLTRB(22, 2, 22, 8),
                           child: Row(
                             children: [

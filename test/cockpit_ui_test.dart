@@ -98,6 +98,28 @@ void main() {
     expect(find.byKey(const Key('version_drawer_search')), findsNothing);
   });
 
+  testWidgets('版本与实例抽屉可打开安装整合包窗口', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final tmp = Directory.systemTemp.createTempSync('redesign_drawer_modpack');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await pumpHome(tester, await cfgIn(tmp));
+    await tester.tap(find.byKey(const Key('home_version_select')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final btn = find.byKey(const Key('version_drawer_install_modpack'));
+    expect(btn, findsOneWidget);
+    await tester.tap(btn);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('version_drawer_search')), findsNothing);
+    expect(find.text('整合包安装'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('设置与帮助固定在顶栏，不再和侧栏重复', (tester) async {
     addTearDown(() => tester.binding.setSurfaceSize(null));
     final tmp = Directory.systemTemp.createTempSync('redesign_top_tools');
