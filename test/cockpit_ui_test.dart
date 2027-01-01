@@ -45,9 +45,22 @@ void main() {
     return cfg;
   }
 
-  Future<void> pumpHome(WidgetTester tester, AppConfig cfg) async {
+  Future<void> pumpHome(
+    WidgetTester tester,
+    AppConfig cfg, {
+    double textScale = 1.0,
+  }) async {
     await tester.binding.setSurfaceSize(const Size(1280, 800));
-    await tester.pumpWidget(MaterialApp(home: HomePage(cfg: cfg)));
+    await tester.pumpWidget(MaterialApp(
+      builder: textScale == 1.0
+          ? null
+          : (ctx, child) => MediaQuery(
+                data: MediaQuery.of(ctx)
+                    .copyWith(textScaler: TextScaler.linear(textScale)),
+                child: child!,
+              ),
+      home: HomePage(cfg: cfg),
+    ));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
   }
@@ -117,6 +130,23 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(find.byKey(const Key('version_drawer_search')), findsNothing);
     expect(find.text('整合包安装'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('版本与实例抽屉底部在 1.3 倍字号下自动换行不溢出', (tester) async {
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final tmp = Directory.systemTemp.createTempSync('redesign_drawer_scale');
+    addTearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    await pumpHome(tester, await cfgIn(tmp), textScale: 1.3);
+    await tester.tap(find.byKey(const Key('home_version_select')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.byKey(const Key('version_drawer_install_modpack')), findsOneWidget);
+    expect(find.byKey(const Key('version_drawer_settings')), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

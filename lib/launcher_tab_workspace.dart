@@ -665,53 +665,65 @@ extension _LauncherWorkspace on LauncherTabState {
                           ),
                           child: Row(
                             children: [
-                              _drawerFooterBtn(
-                                c,
-                                icon: Icons.folder_open_outlined,
-                                label: '扫描文件夹',
-                                onTap: () async {
-                                  await _scanGamesFromFolder();
-                                  setDlg(() {});
-                                },
-                              ),
-                              const SizedBox(width: 6),
-                              _drawerFooterBtn(
-                                c,
-                                icon: Icons.input_rounded,
-                                label: '导入 PCL',
-                                onTap: () async {
-                                  await _importFromPcl();
-                                  setDlg(() {});
-                                },
-                              ),
-                              const SizedBox(width: 6),
-                              _drawerFooterBtn(
-                                c,
-                                icon: Icons.refresh_rounded,
-                                label: '刷新',
-                                onTap: () async {
-                                  await _refreshAll();
-                                  setDlg(() {});
-                                },
-                              ),
-                              const SizedBox(width: 6),
-                              _drawerFooterBtn(
-                                c,
-                                key: const Key('version_drawer_install_modpack'),
-                                icon: Icons.inventory_2_outlined,
-                                label: '安装整合包',
-                                onTap: widget.onModpackInstall == null
-                                    ? null
-                                    : () {
-                                        Navigator.of(dialogCtx).pop();
-                                        unawaited(
-                                          Future<void>.microtask(
-                                            () => widget.onModpackInstall?.call(''),
-                                          ),
-                                        );
+                              // 四个操作按钮放进可换行容器：字号调大（全局支持
+                              // 0.85~1.3 倍）时自动折到第二行，不会横向溢出；
+                              // 「实例设置」固定留在右侧。
+                              Expanded(
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    _drawerFooterBtn(
+                                      c,
+                                      icon: Icons.folder_open_outlined,
+                                      label: '扫描文件夹',
+                                      onTap: () async {
+                                        await _scanGamesFromFolder();
+                                        setDlg(() {});
                                       },
+                                    ),
+                                    _drawerFooterBtn(
+                                      c,
+                                      icon: Icons.input_rounded,
+                                      label: '导入 PCL',
+                                      onTap: () async {
+                                        await _importFromPcl();
+                                        setDlg(() {});
+                                      },
+                                    ),
+                                    _drawerFooterBtn(
+                                      c,
+                                      icon: Icons.refresh_rounded,
+                                      label: '刷新',
+                                      onTap: () async {
+                                        await _refreshAll();
+                                        setDlg(() {});
+                                      },
+                                    ),
+                                    _drawerFooterBtn(
+                                      c,
+                                      key: const Key(
+                                        'version_drawer_install_modpack',
+                                      ),
+                                      icon: Icons.inventory_2_outlined,
+                                      label: '安装整合包',
+                                      onTap: widget.onModpackInstall == null
+                                          ? null
+                                          : () {
+                                              Navigator.of(dialogCtx).pop();
+                                              unawaited(
+                                                Future<void>.microtask(
+                                                  () => widget
+                                                      .onModpackInstall
+                                                      ?.call(''),
+                                                ),
+                                              );
+                                            },
+                                    ),
+                                  ],
+                                ),
                               ),
-                              const Spacer(),
                               TextButton(
                                 key: const Key('version_drawer_settings'),
                                 onPressed: () {
