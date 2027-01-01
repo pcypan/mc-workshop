@@ -97,4 +97,28 @@ void main() {
     expect(countAffectedInstances(lib, <String>{}), 0);
     expect(countDeadInsidePacks(lib, <String>{}), 0);
   });
+
+  test('删除折叠后的整包一行：一次就删整个包根并清掉包内全部版本记录', () {
+    final pack = makePack('包A', ['1.20.1', '1.20.1-forge']);
+    final a = entry(pack, '1.20.1', displayFolder: '包A');
+    final b = entry(pack, '1.20.1-forge', displayFolder: '包A');
+    final other = entry([tmp.path, 'games', '普通根'].join(sep), '1.20.1');
+    final lib = [a, b, other];
+
+    final scope = deleteScopeForEntry(a, lib);
+    expect(scope.wholePack, isTrue);
+    expect(scope.target, pack, reason: '必须删包根，不能只删 versions/<代表版本>');
+    expect(scope.affected.map((e) => e.id), unorderedEquals(['1.20.1', '1.20.1-forge']));
+    expect(scope.affected.any((e) => e.key == other.key), isFalse);
+  });
+
+  test('删除普通版本：只删自己的 versions/<id>，不影响同根其它版本', () {
+    final root = [tmp.path, 'games', '普通根'].join(sep);
+    final a = entry(root, '1.20.1');
+    final b = entry(root, '1.21.1');
+    final scope = deleteScopeForEntry(a, [a, b]);
+    expect(scope.wholePack, isFalse);
+    expect(scope.target, versionDirOf(a));
+    expect(scope.affected, [a]);
+  });
 }

@@ -577,6 +577,48 @@ String versionDirOf(GameScanEntry e) {
   return '${e.root}${sep}versions$sep${e.id}';
 }
 
+/// 版本管理里「删除」一行时要删的磁盘目标与要清掉的列表记录。
+///
+/// 侧栏把自包含整合包折叠成一行，所以删这一行必须一步删掉整个包根并清掉
+/// 包内所有版本记录；若只删代表版本的 `<包根>/versions/<id>`，另一个版本
+/// 会立刻顶上来，玩家看到的是「删了一次没成功，要删两次」。
+class VersionDeleteScope {
+  const VersionDeleteScope({
+    required this.wholePack,
+    required this.target,
+    required this.affected,
+  });
+
+  /// 是否删除整个自包含整合包根（而不只是单个 `versions/<id>`）。
+  final bool wholePack;
+
+  /// 实际要移到回收站的磁盘目录。
+  final String target;
+
+  /// 需要从版本库列表/健康缓存里一起清掉的记录。
+  final List<GameScanEntry> affected;
+}
+
+VersionDeleteScope deleteScopeForEntry(
+  GameScanEntry e,
+  Iterable<GameScanEntry> library,
+) {
+  if (!isSelfContainedPackRoot(e.root)) {
+    return VersionDeleteScope(
+      wholePack: false,
+      target: versionDirOf(e),
+      affected: [e],
+    );
+  }
+  final affected = library.where((x) => sameGameRoot(x.root, e.root)).toList();
+  if (!affected.any((x) => x.key == e.key)) affected.add(e);
+  return VersionDeleteScope(
+    wholePack: true,
+    target: e.root,
+    affected: affected,
+  );
+}
+
 /// PCL 同款隐藏标记文件：版本目录下放 `.pclignore` 即从普通列表隐藏。
 String pclIgnorePathOf(GameScanEntry e) =>
     '${versionDirOf(e)}${Platform.pathSeparator}.pclignore';

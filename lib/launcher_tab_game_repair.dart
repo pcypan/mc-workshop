@@ -207,41 +207,28 @@ extension _LauncherGameRepair on LauncherTabState {
   /// 真删磁盘：先弹二次确认警告，确认后把目录移到回收站（可恢复）。
   /// 与「移除」严格区分——这个动作不可通过重新扫描找回。
   ///
-  /// 侧栏把一个自包含整合包折叠成一行，所以这里必须区分「只删这个版本」
-  /// 和「删整个包」：旧实现永远只删 `<包根>/versions/<id>`，删完包根还在、
-  /// 另一个版本顶上来，玩家会以为删了没生效。
+  /// 侧栏把一个自包含整合包折叠成一行，所以删除这一行必须一步删掉整个包根
+  /// 并清掉包内所有版本记录；否则删完代表版本后另一个版本立刻顶上来，
+  /// 玩家看到的还是同一行，像「删了没成功」。
   Future<void> _deleteGame(GameScanEntry e) async {
-    final dir = versionDirOf(e);
-    final isPack = isSelfContainedPackRoot(e.root);
-    final packEntries = isPack
-        ? _store.gameLibrary.where((x) => sameGameRoot(x.root, e.root)).toList()
-        : <GameScanEntry>[e];
-    final offerBoth = isPack && packEntries.length > 1;
+    final scope = deleteScopeForEntry(e, _store.gameLibrary);
+    final isPack = scope.wholePack;
+    final target = scope.target;
+    final affected = scope.affected;
+    final keys = affected.map((x) => x.key).toSet();
 
-    if (!Directory(dir).existsSync()) {
-      widget.onWarn('版本目录已不存在：$dir');
+    if (!Directory(target).existsSync()) {
+      widget.onWarn('版本目录已不存在：$target');
       if (!mounted) return;
-      // 包根也整个没了时，把包内所有记录一起清掉，别留半截。
-      final gone = isPack && !Directory(e.root).existsSync()
-          ? packEntries
-          : <GameScanEntry>[e];
-      final goneKeys = gone.map((x) => x.key).toSet();
-      setState(() {
-        _store.gameLibrary.removeWhere((x) => goneKeys.contains(x.key));
-        _entryHealth.removeWhere((k, _) => goneKeys.contains(k));
-      });
-      for (final x in gone) {
-        _store.dropOverrideIfUnused(x.id, root: x.root);
-      }
-      _store.save();
+      _forgetDeletedEntries(affected, keys);
       return;
     }
     if (!mounted) return;
 
-    final hasOverride = packEntries.any(
+    final hasOverride = affected.any(
       (x) => _store.peekOverride(x.id, root: x.root) != null,
     );
-    final choice = await showDialog<String>(
+    final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Row(
@@ -256,19 +243,15 @@ extension _LauncherGameRepair on LauncherTabState {
           ],
         ),
         content: Text(
-          offerBoth
-              ? '「${versionFolderName(e)}」是自包含整合包，里面登记了 '
-                    '${packEntries.length} 个版本：\n'
-                    '${packEntries.map((x) => '· ${x.id}').join('\n')}\n\n'
-                    '· 只删本版本 → 只移走\n  $dir\n'
-                    '  包内其它版本仍在，列表里还会看到这个包。\n'
-                    '· 删除整个整合包 → 移走\n  ${e.root}\n'
-                    '  含全部版本、mods、存档、配置。\n\n'
-                    '两者都进回收站，可手动恢复；重新扫描也能找回。'
-                    '${hasOverride ? '\n· 相关实例的自定义设置（内存 / Java / 启动参数）会一并清掉' : ''}'
-              : '将把${isPack ? '整个整合包' : '版本「${versionFolderName(e)}」'}'
-                    '的目录移到回收站：\n${isPack ? e.root : dir}\n\n'
-                    '· 该${isPack ? '包' : '版本'}的模组、存档、配置可能被一并删除\n'
+          isPack
+              ? '将把整个整合包移到回收站：\n$target\n\n'
+                    '包含 ${affected.length} 个内部版本：\n'
+                    '${affected.map((x) => '· ${x.id}').join('\n')}\n\n'
+                    '模组、存档、配置会一并移走，可手动从回收站恢复。\n'
+                    '${hasOverride ? '· 相关实例的自定义设置（内存 / Java / 启动参数）会一并清掉\n' : ''}'
+                    '· 如果只想从列表去掉、保留文件，请点「移除」'
+              : '将把版本「${versionFolderName(e)}」的目录移到回收站：\n$target\n\n'
+                    '· 该版本的模组、存档、配置可能被一并删除\n'
                     '· 操作后需从回收站手动恢复，重新扫描也能找回\n'
                     '${hasOverride ? '· 该实例的自定义设置（内存 / Java / 启动参数）会一并清掉\n' : ''}'
                     '· 如果只想从列表去掉、保留文件，请点「移除」',
@@ -276,27 +259,18 @@ extension _LauncherGameRepair on LauncherTabState {
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('取消'),
           ),
-          if (offerBoth)
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop('version'),
-              child: const Text('只删本版本'),
-            ),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Colors.red),
-            onPressed: () => Navigator.of(ctx).pop(isPack ? 'pack' : 'version'),
+            onPressed: () => Navigator.of(ctx).pop(true),
             child: Text(isPack ? '删除整个整合包' : '移到回收站'),
           ),
         ],
       ),
     );
-    if (choice == null || !mounted) return;
-    final wholePack = choice == 'pack';
-    final target = wholePack ? e.root : dir;
-    final affected = wholePack ? packEntries : <GameScanEntry>[e];
-    final keys = affected.map((x) => x.key).toSet();
+    if (ok != true || !mounted) return;
     try {
       // PowerShell 调 VisualBasic 的 FileSystem，等价 PCL2 的 SendToRecycleBin：
       // 移到回收站而非永久删除，误删可恢复。路径里的单引号需双写转义。
@@ -316,9 +290,14 @@ extension _LauncherGameRepair on LauncherTabState {
               : '${result.stderr}'.trim(),
         );
       }
-      // SendToRecycleBin 也可能「返回成功但目录还在」（安全软件的文档保护
-      // 会静默拦截），不复查就会把列表清空、磁盘却毫无变化。
-      if (Directory(target).existsSync()) {
+      // 回收站删除返回后目录句柄可能延迟释放，立刻 existsSync 会误判「还在」。
+      // 轮询等待最多 5 秒；真被安全软件拦截则等满后仍报错，不假装成功。
+      var gone = !Directory(target).existsSync();
+      for (var i = 0; i < 50 && !gone; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        gone = !Directory(target).existsSync();
+      }
+      if (!gone) {
         widget.onWarn(
           '删除未生效：目录仍在 $target\n'
           '删除请求被系统静默拦截，通常是安全软件的文档保护所致。'
@@ -327,26 +306,45 @@ extension _LauncherGameRepair on LauncherTabState {
         return;
       }
       if (!mounted) return;
-      setState(() {
-        _store.gameLibrary.removeWhere((x) => keys.contains(x.key));
-        _entryHealth.removeWhere((k, _) => keys.contains(k));
-      });
-      // 目录已进回收站：它独占的 override 也一并清掉（设置无法从回收站恢复）。
-      for (final x in affected) {
-        _store.dropOverrideIfUnused(x.id, root: x.root);
-      }
-      // 目录已删，扫描缓存失效，清空以免下次复用已删结果。
-      _store.lastScanSignature = '';
-      _store.lastScanEntries = [];
-      _store.save();
+      _forgetDeletedEntries(affected, keys);
       widget.onLog(
-        wholePack
+        isPack
             ? '已删除整个整合包到回收站：${versionFolderName(e)}'
-                  '（$target，共 ${packEntries.length} 个版本）'
+                  '（$target，共 ${affected.length} 个版本）'
             : '已删除版本到回收站：${versionFolderName(e)}（$target）',
       );
     } catch (err) {
       widget.onWarn('删除失败：$err');
     }
+  }
+
+  /// 删除成功后同步清理列表、体检缓存、选中态与扫描缓存，并刷新实例。
+  void _forgetDeletedEntries(List<GameScanEntry> affected, Set<String> keys) {
+    final selected = _store.selectedVersion.trim();
+    final selectedRoot = _store.selectedRoot.trim();
+    final removedSelected = affected.any(
+      (x) =>
+          x.id == selected &&
+          (selectedRoot.isEmpty || sameGameRoot(x.root, selectedRoot)),
+    );
+    setState(() {
+      _store.gameLibrary.removeWhere((x) => keys.contains(x.key));
+      _entryHealth.removeWhere((k, _) => keys.contains(k));
+      if (removedSelected) {
+        _selectedId = null;
+        _store.selectedVersion = '';
+        _store.selectedRoot = '';
+      }
+    });
+    // 目录已进回收站：它独占的 override 也一并清掉（设置无法从回收站恢复）。
+    for (final x in affected) {
+      _store.dropOverrideIfUnused(x.id, root: x.root);
+    }
+    // 目录已删，扫描缓存失效，清空以免下次复用已删结果。
+    _store.lastScanSignature = '';
+    _store.lastScanEntries = [];
+    _store.save();
+    // 更新右侧实例与选中项，避免主面板还指着已删实例。
+    unawaited(_refreshAll());
   }
 }
