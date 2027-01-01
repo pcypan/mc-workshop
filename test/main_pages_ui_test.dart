@@ -23,6 +23,36 @@ void main() {
     ('宽屏', const Size(1280, 800)),
     ('窄屏', const Size(760, 620)),
   ]) {
+    testWidgets('版本管理栏安装整合包按钮触发宿主弹窗（$label）', (tester) async {
+      final tmp = Directory.systemTemp.createTempSync('launch_pack_ui');
+      addTearDown(() {
+        try {
+          tmp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      final fakeMc = Directory('${tmp.path}${Platform.pathSeparator}.minecraft')
+        ..createSync();
+      File('${tmp.path}${Platform.pathSeparator}launcher.json').writeAsStringSync(
+        jsonEncode({'minecraftDir': fakeMc.path}),
+      );
+      await tester.binding.setSurfaceSize(size);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final calls = <String>[];
+      await tester.pumpWidget(_wrap(LauncherTab(
+        cfg: _cfg(tmp.path),
+        onLog: (_) {},
+        onWarn: (_) {},
+        onModpackInstall: calls.add,
+      )));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      final btn = find.widgetWithText(FilledButton, '安装整合包');
+      expect(btn, findsOneWidget);
+      await tester.tap(btn);
+      expect(calls, ['']);
+      expect(tester.takeException(), isNull);
+    });
     testWidgets('启动页渲染无布局异常（$label）', (tester) async {
       final tmp = Directory.systemTemp.createTempSync('launch_ui');
       addTearDown(() {

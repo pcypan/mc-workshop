@@ -90,6 +90,38 @@ extension _LauncherUi on LauncherTabState {
               ],
             ),
           ),
+          // 整合包安装主入口：放在版本管理栏内固定可见，不随顶部快捷区
+          // 横向滚动被挤出屏幕；点开即弹本地整合包装填窗。
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+            child: Tooltip(
+              message: '选择本地整合包文件安装，装完自动登记到版本管理',
+              child: SizedBox(
+                height: 33,
+                child: FilledButton.icon(
+                  onPressed: widget.onModpackInstall == null
+                      ? null
+                      : () => widget.onModpackInstall?.call(''),
+                  icon: const Icon(Icons.inventory_2_outlined, size: 15),
+                  label: const Text(
+                    '安装整合包',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: c.grass,
+                    foregroundColor: c.onGrass,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
           // 体检提示条：只在有死记录时出现，不自动删——给「清理」按钮手动触发。
           if (_deadEntryCount > 0)
             Container(

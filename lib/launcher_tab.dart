@@ -683,14 +683,6 @@ class LauncherTabState extends State<LauncherTab> {
                       label: '安装游戏',
                       onTap: () => widget.onNavigate?.call(11),
                     ),
-                    // 整合包安装改成弹窗：点这里就地把安装窗弹出来，不再切到
-                    // 「资源下载 → 整合包」等那一页的搜索/热门列表加载完。
-                    _headBtn(
-                      context,
-                      icon: Icons.inventory_2_outlined,
-                      label: '安装整合包',
-                      onTap: () => widget.onModpackInstall?.call(''),
-                    ),
                   ],
                 ),
               ),
