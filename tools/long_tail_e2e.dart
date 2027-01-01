@@ -298,7 +298,7 @@ Future<void> main() async {
     stdout.writeln('  (本机没有带 Patchouli 手册的真实 jar，跳过 C；A 已覆盖同链路)');
   } else {
     final name = realSrc.split(sep).last;
-    final copy = '${root.path}${sep}real${sep}$name';
+    final copy = '${root.path}${sep}real$sep$name';
     final bytes = File(realSrc).readAsBytesSync();
     final saved = File('$copy.orig');
     if (!saved.existsSync()) {

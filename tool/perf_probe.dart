@@ -89,7 +89,8 @@ Future<void> _probeBatchMerge() async {
       ),
     );
     for (final p in prepared.ok) {
-      final got = tr.byJar[p.jarPath] ?? <String, String>{};
+      final got =
+          tr.forTarget(p.jarPath, p.prep.sourceEntry) ?? <String, String>{};
       p.prep.remaining.forEach((k, en) {
         checked++;
         if (got[k] != '译-$en') wrong++;

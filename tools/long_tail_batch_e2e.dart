@@ -1,6 +1,5 @@
 // 真实 jar 的「批量」端到端：直接调用批量页的三段编排 + 长尾，不再用合成样本。
 // 用法：flutter pub run tools\long_tail_batch_e2e.dart
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
@@ -57,7 +56,7 @@ Future<void> main() async {
       stdout.writeln('  跳过（不存在）: $s');
       continue;
     }
-    final target = '${modsDir.path}${sep}${s.split(sep).last}';
+    final target = '${modsDir.path}$sep${s.split(sep).last}';
     File(target).writeAsBytesSync(File(s).readAsBytesSync());
     jars.add(target);
   }
@@ -101,13 +100,16 @@ Future<void> main() async {
     items.add(ResourcePackExportItem(
       jarPath: p.jarPath,
       prep: p.prep,
-      translations: mergedTranslationsForJar(p, tr.byJar[p.jarPath]),
+      translations: mergedTranslationsForJar(
+        p,
+        tr.forTarget(p.jarPath, p.prep.sourceEntry),
+      ),
     ));
   }
   final ltMs = sw.elapsedMilliseconds;
   check('长尾：确实有 jar 因官方中文被跳过', ltSkippedZh > 0, '$ltSkippedZh 个');
   check('长尾：译文与手册条目非空', ltTexts > 0 && extra.isNotEmpty,
-      '${ltTexts} 条 / ${extra.length} 个手册条目 · ${ltMs}ms');
+      '$ltTexts 条 / ${extra.length} 个手册条目 · ${ltMs}ms');
 
   sw.reset();
   final out = await exportTranslationResourcePack(
@@ -136,7 +138,10 @@ Future<void> main() async {
   sw.reset();
   var packedOk = 0;
   for (final p in prep.ok) {
-    final merged = mergedTranslationsForJar(p, tr.byJar[p.jarPath]);
+    final merged = mergedTranslationsForJar(
+      p,
+      tr.forTarget(p.jarPath, p.prep.sourceEntry),
+    );
     await packLocalization(p.jarPath, p.prep, merged, inPlace: true);
     final scan = scanJarLongTail(p.jarPath);
     if (scan.hasPending) {
