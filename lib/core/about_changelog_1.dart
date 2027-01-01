@@ -2,6 +2,16 @@ part of 'about_info.dart';
 
 const List<ChangeEntry> _kChangelog1 = [
   ChangeEntry(
+    version: '1.10.39',
+    date: '2027-01-01',
+    notes:
+        '多命名空间汉化：同一模组 JAR 内含多个语言命名空间（如小地图及其附属）'
+        '时全部汉化，工坊、实例一键、单文件、批量与启动器模组重译全覆盖；'
+        '质检校对与 Mod 计数口径同步修正；未译文不再占坑覆盖资源包已有中文；'
+        '安装新游戏支持自选加载器版本；当前皮肤 2D 正反面按钮改为原地切换；'
+        '手绘页局部刷新提速，支持宽屏工作台与左侧工具栏折叠。',
+  ),
+  ChangeEntry(
     version: '1.10.38',
     date: '2026-12-30',
     notes:
