@@ -2,6 +2,14 @@ part of 'about_info.dart';
 
 const List<ChangeEntry> _kChangelog1 = [
   ChangeEntry(
+    version: '1.10.41',
+    date: '2027-01-02',
+    notes:
+        '修复版本管理删除自包含整合包需要删两次：一行删除直接清理整个包根，'
+        '等待回收站句柄释放后同步刷新列表；版本与实例抽屉底部新增「安装整合包」'
+        '入口，装完自动登记到版本列表；底部操作按钮支持大字号自动换行，不再横向溢出。',
+  ),
+  ChangeEntry(
     version: '1.10.40',
     date: '2027-01-01',
     notes:

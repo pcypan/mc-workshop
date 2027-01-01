@@ -1,9 +1,9 @@
 {
-  "version": "1.10.40",
-  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.40/MCWorkshop_Setup_v1.10.40.exe",
-  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.40/MCWorkshop_Portable_v1.10.40.zip",
+  "version": "1.10.41",
+  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.41/MCWorkshop_Setup_v1.10.41.exe",
+  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.41/MCWorkshop_Portable_v1.10.41.zip",
   "backupUrl": "https://pan.quark.cn/s/df8e41081cb4",
-  "notes": "v1.10.40：下载入口永久跟随最新版——设置页安装包与便携版按钮统一打开 GitHub Latest 发布页，旧版本固定链接自动迁移，检查更新不再把临时分享页写回下载配置；“最后更新”自动同步最新更新日志日期，避免发版后仍显示旧日期。",
+  "notes": "v1.10.41：修复版本管理删除自包含整合包需要删两次的问题——一次删除整个包根并等待文件句柄释放，同步清理缓存和刷新列表；版本与实例抽屉底部新增「安装整合包」入口，装完自动登记到版本列表；底部操作按钮支持大字号自动换行，不再横向溢出。",
   "sha256": "",
   "directUrl": "",
   "directUrlFallback": ""
