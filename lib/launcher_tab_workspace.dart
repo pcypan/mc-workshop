@@ -569,44 +569,6 @@ extension _LauncherWorkspace on LauncherTabState {
                           ),
                         ),
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(22, 0, 22, 10),
-                          child: SizedBox(
-                            height: 38,
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              key: const Key('version_drawer_install_modpack'),
-                              onPressed: widget.onModpackInstall == null
-                                  ? null
-                                  : () {
-                                      Navigator.of(dialogCtx).pop();
-                                      unawaited(
-                                        Future<void>.microtask(
-                                          () => widget.onModpackInstall?.call(''),
-                                        ),
-                                      );
-                                    },
-                              icon: const Icon(
-                                Icons.inventory_2_outlined,
-                                size: 17,
-                              ),
-                              label: const Text(
-                                '安装整合包',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              style: FilledButton.styleFrom(
-                                backgroundColor: c.grass,
-                                foregroundColor: c.onGrass,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Padding(
                           padding: const EdgeInsets.fromLTRB(22, 2, 22, 8),
                           child: Row(
                             children: [
@@ -697,7 +659,7 @@ extension _LauncherWorkspace on LauncherTabState {
                                 ),
                         ),
                         Container(
-                          padding: const EdgeInsets.fromLTRB(18, 10, 18, 12),
+                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
                           decoration: BoxDecoration(
                             border: Border(top: BorderSide(color: c.line2)),
                           ),
@@ -712,7 +674,7 @@ extension _LauncherWorkspace on LauncherTabState {
                                   setDlg(() {});
                                 },
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                               _drawerFooterBtn(
                                 c,
                                 icon: Icons.input_rounded,
@@ -722,7 +684,7 @@ extension _LauncherWorkspace on LauncherTabState {
                                   setDlg(() {});
                                 },
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 6),
                               _drawerFooterBtn(
                                 c,
                                 icon: Icons.refresh_rounded,
@@ -731,6 +693,23 @@ extension _LauncherWorkspace on LauncherTabState {
                                   await _refreshAll();
                                   setDlg(() {});
                                 },
+                              ),
+                              const SizedBox(width: 6),
+                              _drawerFooterBtn(
+                                c,
+                                key: const Key('version_drawer_install_modpack'),
+                                icon: Icons.inventory_2_outlined,
+                                label: '安装整合包',
+                                onTap: widget.onModpackInstall == null
+                                    ? null
+                                    : () {
+                                        Navigator.of(dialogCtx).pop();
+                                        unawaited(
+                                          Future<void>.microtask(
+                                            () => widget.onModpackInstall?.call(''),
+                                          ),
+                                        );
+                                      },
                               ),
                               const Spacer(),
                               TextButton(
@@ -934,14 +913,26 @@ extension _LauncherWorkspace on LauncherTabState {
 
   Widget _drawerFooterBtn(
     McColors c, {
+    Key? key,
     required IconData icon,
     required String label,
-    required VoidCallback onTap,
+    required VoidCallback? onTap,
   }) {
     return TextButton.icon(
+      key: key,
       onPressed: onTap,
-      icon: Icon(icon, size: 15, color: c.grassDeep),
-      label: Text(label, style: TextStyle(fontSize: 12, color: c.text2)),
+      icon: Icon(
+        icon,
+        size: 15,
+        color: onTap == null ? c.muted : c.grassDeep,
+      ),
+      label: Text(
+        label,
+        style: TextStyle(
+          fontSize: 12,
+          color: onTap == null ? c.muted : c.text2,
+        ),
+      ),
       style: TextButton.styleFrom(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         backgroundColor: c.grassSoft.withValues(alpha: 0.55),
