@@ -80,45 +80,30 @@ Future<LocalizeResult> localizeSingleJar(
     useFuzzy: useFuzzy,
     termTypes: termTypes,
   );
-  final prep = outcome.prep;
-  if (prep == null) {
+  if (outcome.preps.isEmpty) {
     final msg = (outcome.error ?? '解析失败').replaceFirst(
       RegExp(r'^Exception:\s*'),
       '',
     );
     throw Exception(msg);
   }
-  // 在线标准译文：本地词库未命中的 remaining 先查一次社区标准词典，
-  // 命中（含中文的标准译文）直接当预填结果，不再消耗 LLM token。
-  // 网络失败 / 超时 / 无结果时 queryStandardTranslations 返回空表，
-  // 静默降级到 backend —— 绝不影响汉化主流程。
-  var remaining = prep.remaining;
-  final prefilled = <String, String>{...prep.prefilled};
-  if (useOnlineDict && remaining.isNotEmpty) {
-    final std = await queryStandardTranslations(remaining);
-    if (std.isNotEmpty) {
-      remaining = Map<String, String>.from(remaining)
-        ..removeWhere((k, _) => std.containsKey(k));
-      prefilled.addAll(std);
-    }
-  }
-  final (tr, warnings1) = await backend(remaining);
-  final merged = <String, String>{
-    ...prep.baseTranslations,
-    ...prefilled,
-    ...tr,
-  };
-  return packLocalization(
+  // 多命名空间 JAR 的全部目标共用一次翻译调用（在线标准词典 + 后端）。
+  final translated = await translateLocalizationTargets(
+    outcome.preps,
+    backend: backend,
+    useOnlineDict: useOnlineDict,
+  );
+  return packLocalizationTargets(
     jarPath,
-    prep,
-    merged,
+    outcome.preps,
+    translated.mergedByPrep,
     outDir: outDir,
     noBackup: noBackup,
     // 明确透传：把「生效词库」作为回填排除底子（否则 delta 会把内置词
     // 与用户已有词误当新词），并尊重用户的 mergeBack 开关。
     glossary: glossary,
     mergeBackToGlossary: mergeBackToGlossary,
-    warnings: warnings1,
+    warnings: [...outcome.warnings, ...translated.warnings],
     backupMode: backupMode,
     inPlace: inPlace,
   );
@@ -134,7 +119,8 @@ LocalizationPrep prepareLocalization(
   String? sourceEntry,
 }) {
   // 1. 找语言文件，选英文源
-  final langFiles = findLangFiles(jarPath);
+  final reader = JarReader.open(jarPath);
+  final langFiles = reader.langFiles();
   if (langFiles.isEmpty) {
     throw Exception('jar 中未找到语言文件（assets/*/lang/）');
   }
@@ -142,9 +128,30 @@ LocalizationPrep prepareLocalization(
   if (!langFiles.contains(selectedSource)) {
     throw ArgumentError.value(selectedSource, 'sourceEntry', '不是 JAR 内的语言文件');
   }
+  return _prepareFromReader(
+    reader,
+    selectedSource,
+    glossary: glossary,
+    useFuzzy: useFuzzy,
+    termTypes: termTypes,
+  );
+}
 
+/// 在已解压的 [JarReader] 上解析一个语言目标。
+///
+/// 供多命名空间共享同一次 zip 解码（旧实现每个目标都重新打开并解压整包）。
+LocalizationPrep _prepareFromReader(
+  JarReader reader,
+  String selectedSource, {
+  Map<String, String> glossary = const {},
+  bool useFuzzy = true,
+  Set<GlossaryTermType>? termTypes,
+}) {
   // 2. 解析源语言
-  final srcBytes = readEntry(jarPath, selectedSource);
+  final srcBytes = reader.readEntryOrNull(selectedSource);
+  if (srcBytes == null) {
+    throw Exception('jar 中找不到条目: $selectedSource');
+  }
   // .snbt（1.20.4+）是 JSON 兼容结构，复用 JSON 解析即可。
   final isJson =
       selectedSource.endsWith('.json') || selectedSource.endsWith('.snbt');
@@ -160,7 +167,7 @@ LocalizationPrep prepareLocalization(
   }
 
   // 3. 合并已有中文（增量）
-  final existingZh = loadExistingZhInto(jarPath, selectedSource);
+  final existingZh = _loadExistingZhFromReader(reader, selectedSource);
   final baseFlat = <String, String>{...flat};
   final baseTranslations = <String, String>{};
   baseFlat.forEach((k, en) {
@@ -194,7 +201,7 @@ LocalizationPrep prepareLocalization(
     ..removeWhere((k, _) => baseTranslations.containsKey(k));
 
   return LocalizationPrep(
-    jarPath: jarPath,
+    jarPath: reader.jarPath,
     sourceEntry: selectedSource,
     meta: parsed.meta,
     baseFlat: baseFlat,
@@ -248,37 +255,53 @@ List<String> selectLangSources(List<String> langFiles) {
   return targets;
 }
 
-/// 解析一个 JAR 内的全部语言命名空间；单个次要目标损坏时不影响其他目标。
-List<LocalizationPrep> prepareLocalizationTargets(
+/// 一个 JAR 多语言目标的解析结果：解析出的 [preps] 与次要目标失败告警。
+typedef LocalizationTargetsResult = ({
+  List<LocalizationPrep> preps,
+  List<String> warnings,
+});
+
+/// 解析一个 JAR 内的全部语言命名空间；单个次要目标损坏时不影响其他目标，
+/// 但会记一条告警（[LocalizationTargetsResult.warnings]），不再静默跳过。
+///
+/// 所有目标共享同一个 [JarReader]：zip 只解压一次，不再按命名空间重复解码。
+LocalizationTargetsResult prepareLocalizationTargets(
   String jarPath, {
   Map<String, String> glossary = const {},
   bool useFuzzy = true,
   Set<GlossaryTermType>? termTypes,
 }) {
-  final langFiles = findLangFiles(jarPath);
+  final reader = JarReader.open(jarPath);
+  final langFiles = reader.langFiles();
   if (langFiles.isEmpty) {
     throw Exception('jar 中未找到语言文件（assets/*/lang/）');
   }
 
   final targets = selectLangSources(langFiles);
   final preps = <LocalizationPrep>[];
+  final warnings = <String>[];
   Object? firstError;
   StackTrace? firstStack;
 
   for (final target in targets) {
     try {
       preps.add(
-        prepareLocalization(
-          jarPath,
+        _prepareFromReader(
+          reader,
+          target,
           glossary: glossary,
           useFuzzy: useFuzzy,
           termTypes: termTypes,
-          sourceEntry: target,
         ),
       );
     } catch (e, st) {
       firstError ??= e;
       firstStack ??= st;
+      if (targets.length > 1) {
+        final name = langNamespaceOfEntry(target) ?? target;
+        final reason = '$e'.replaceFirst(RegExp(r'^Exception:\s*'), '');
+        warnings.add('$name 语言目标解析失败，已跳过：$reason');
+      }
     }
   }
 
@@ -288,7 +311,7 @@ List<LocalizationPrep> prepareLocalizationTargets(
       firstStack ?? StackTrace.current,
     );
   }
-  return preps;
+  return (preps: preps, warnings: warnings);
 }
 
 /// 后台解析一个 JAR 的结果（纯数据，可跨 isolate 传递）。
@@ -297,14 +320,19 @@ List<LocalizationPrep> prepareLocalizationTargets(
 /// 方便批量扫描时「单个坏包不影响整批」。
 class PrepOutcome {
   final List<LocalizationPrep> preps;
+
+  /// 次要语言目标解析失败等非致命告警（成功的条目照常处理）。
+  final List<String> warnings;
   final String? error;
 
-  const PrepOutcome._(this.preps, this.error);
+  const PrepOutcome._(this.preps, this.error, [this.warnings = const []]);
 
   factory PrepOutcome.ok(LocalizationPrep prep) => PrepOutcome._([prep], null);
 
-  factory PrepOutcome.okMany(List<LocalizationPrep> preps) =>
-      PrepOutcome._(preps, null);
+  factory PrepOutcome.okMany(
+    List<LocalizationPrep> preps, {
+    List<String> warnings = const [],
+  }) => PrepOutcome._(preps, null, warnings);
 
   const PrepOutcome.failed(String error) : this._(const [], error);
 
@@ -338,14 +366,13 @@ PrepOutcome _prepareOutcome(
   Set<GlossaryTermType>? termTypes,
 }) {
   try {
-    return PrepOutcome.okMany(
-      prepareLocalizationTargets(
-        jarPath,
-        glossary: glossary,
-        useFuzzy: useFuzzy,
-        termTypes: termTypes,
-      ),
+    final r = prepareLocalizationTargets(
+      jarPath,
+      glossary: glossary,
+      useFuzzy: useFuzzy,
+      termTypes: termTypes,
     );
+    return PrepOutcome.okMany(r.preps, warnings: r.warnings);
   } catch (e) {
     return PrepOutcome.failed('$e');
   }
@@ -674,13 +701,247 @@ Future<LocalizeResult> packLocalization(
   );
 }
 
+/// 多个语言目标的翻译结果。
+class TargetsTranslation {
+  /// 与 preps 等长：每个目标的完整译文（已有中文 + 词库预填 + 标准词典 + 机翻）。
+  final List<Map<String, String>> mergedByPrep;
+  final List<String> warnings;
+
+  const TargetsTranslation(this.mergedByPrep, this.warnings);
+}
+
+/// 为同一 JAR 的全部语言目标翻译剩余条目，后端只调用一次。
+///
+/// - 单目标：行为与旧版完全一致（[LocalizationPrep.remaining] 原样交给后端）。
+/// - 多目标：不同命名空间可能有同名键但原文不同，按源文本去重并用代表键
+///   （撞键时加 `#2` 后缀）发起请求，再按目标拆回，避免译文串写。
+/// - [useOnlineDict] 为 true 时先查一次社区标准词典（与旧单文件流程一致）。
+Future<TargetsTranslation> translateLocalizationTargets(
+  List<LocalizationPrep> preps, {
+  required Future<(Map<String, String>, List<String>)> Function(
+    Map<String, String>,
+  )
+  backend,
+  bool useOnlineDict = true,
+}) async {
+  if (preps.isEmpty) return const TargetsTranslation([], []);
+
+  if (preps.length == 1) {
+    final prep = preps.first;
+    // 在线标准译文：本地词库未命中的 remaining 先查一次社区标准词典，
+    // 命中（含中文的标准译文）直接当预填结果，不再消耗 LLM token。
+    // 网络失败 / 超时 / 无结果时 queryStandardTranslations 返回空表，
+    // 静默降级到 backend —— 绝不影响汉化主流程。
+    var remaining = prep.remaining;
+    final prefilled = <String, String>{...prep.prefilled};
+    if (useOnlineDict && remaining.isNotEmpty) {
+      final std = await queryStandardTranslations(remaining);
+      if (std.isNotEmpty) {
+        remaining = Map<String, String>.from(remaining)
+          ..removeWhere((k, _) => std.containsKey(k));
+        prefilled.addAll(std);
+      }
+    }
+    final (tr, warnings) = await backend(remaining);
+    return TargetsTranslation([
+      {...prep.baseTranslations, ...prefilled, ...tr},
+    ], warnings);
+  }
+
+  // —— 多目标：源文本去重 + 代表键避让，避免不同命名空间同名键串写 ——
+  final byText = <String, String>{}; // 源文本 -> 代表键
+  final globalFlat = <String, String>{}; // 代表键 -> 源文本
+  final targets = <String, List<(int prepIndex, String key)>>{};
+  final used = <String>{};
+
+  for (var i = 0; i < preps.length; i++) {
+    preps[i].remaining.forEach((k, en) {
+      final rep = byText.putIfAbsent(en, () {
+        var candidate = k;
+        var n = 2;
+        while (!used.add(candidate)) {
+          candidate = '$k#$n';
+          n++;
+        }
+        globalFlat[candidate] = en;
+        return candidate;
+      });
+      targets.putIfAbsent(rep, () => []).add((i, k));
+    });
+  }
+
+  // 在线标准词典：整批代表键只查一次，命中的不再交给后端。
+  final stdHits = <int, Map<String, String>>{};
+  var pending = Map<String, String>.from(globalFlat);
+  if (useOnlineDict && pending.isNotEmpty) {
+    final std = await queryStandardTranslations(pending);
+    if (std.isNotEmpty) {
+      targets.forEach((rep, ts) {
+        final zh = std[rep];
+        if (zh == null) return;
+        for (final (i, k) in ts) {
+          stdHits.putIfAbsent(i, () => {})[k] = zh;
+        }
+        pending.remove(rep);
+      });
+    }
+  }
+
+  final (tr, warnings) = await backend(pending);
+
+  final merged = [
+    for (final p in preps)
+      <String, String>{...p.baseTranslations, ...p.prefilled},
+  ];
+  stdHits.forEach((i, hits) => merged[i].addAll(hits));
+  targets.forEach((rep, ts) {
+    final zh = tr[rep];
+    if (zh == null) return; // 后端漏返：保留原文（不写入译文表），与单目标一致
+    for (final (i, k) in ts) {
+      merged[i][k] = zh;
+    }
+  });
+  return TargetsTranslation(merged, warnings);
+}
+
+/// 打包多个语言目标的译文（同一个 JAR 的多个命名空间）。
+///
+/// 一次重打包写入全部 zh 文件：旧实现若按目标逐份打包，每份都从原 jar 重建，
+/// 后写的会把先写的语言文件覆盖掉；就地模式还会重复触碰备份。
+Future<LocalizeResult> packLocalizationTargets(
+  String jarPath,
+  List<LocalizationPrep> preps,
+  List<Map<String, String>> mergedByPrep, {
+  String? outDir,
+  bool noBackup = false,
+  bool mergeBackToGlossary = true,
+  Map<String, String> glossary = const {},
+  List<String> warnings = const [],
+  JarBackupMode backupMode = JarBackupMode.copyDisabled,
+  bool inPlace = false,
+}) async {
+  if (preps.isEmpty || preps.length != mergedByPrep.length) {
+    throw ArgumentError('语言目标与译文数量不一致');
+  }
+  if (preps.length == 1) {
+    return packLocalization(
+      jarPath,
+      preps.first,
+      mergedByPrep.first,
+      outDir: outDir,
+      noBackup: noBackup,
+      mergeBackToGlossary: mergeBackToGlossary,
+      glossary: glossary,
+      warnings: warnings,
+      backupMode: backupMode,
+      inPlace: inPlace,
+    );
+  }
+
+  final zhEntries = <String, List<int>>{};
+  final zhNames = <String>[];
+  for (var i = 0; i < preps.length; i++) {
+    final prep = preps[i];
+    final zhName = zhEntryName(prep.sourceEntry);
+    zhNames.add(zhName);
+    zhEntries[prep.sourceEntry] = serializeLangZh(
+      prep.baseFlat,
+      prep.meta,
+      mergedByPrep[i],
+      extra: prep.extraZh,
+    );
+  }
+
+  final result = await repackJarMultiAsync(
+    jarPath,
+    zhEntries,
+    outDir: outDir,
+    noBackup: noBackup,
+    backupMode: backupMode,
+    inPlace: inPlace,
+  );
+
+  var totalKeys = 0;
+  var prefilledKeys = 0;
+  var translatedKeys = 0;
+  final untranslated = <UntranslatedEntry>[];
+  Map<String, String>? finalGlossary;
+  for (var i = 0; i < preps.length; i++) {
+    final prep = preps[i];
+    final merged = mergedByPrep[i];
+    totalKeys += prep.baseFlat.length;
+    prefilledKeys += prep.prefilled.length;
+    translatedKeys += countTranslatedKeys(
+      merged,
+      prep.baseTranslations,
+      prep.prefilled,
+    );
+    untranslated.addAll(findUntranslatedKeys(prep.baseFlat, merged));
+    if (mergeBackToGlossary) {
+      final delta = mergeTranslationsIntoGlossary(
+        {...glossary, ...?finalGlossary},
+        prep.baseFlat,
+        merged,
+      );
+      (finalGlossary ??= <String, String>{}).addAll(delta);
+    }
+  }
+
+  final zhEntryText = zhNames.join(',');
+  if (result.skippedSigned) {
+    // 签名 jar：不改写，语言文件交给汉化资源包，告警与单目标口径一致。
+    return LocalizeResult(
+      outPath: result.outPath,
+      signed: true,
+      signedSkipped: true,
+      totalKeys: totalKeys,
+      prefilledKeys: prefilledKeys,
+      translatedKeys: translatedKeys,
+      warnings1: [
+        ...warnings,
+        if (result.skipReason != null) result.skipReason!,
+      ],
+      sourceLangEntry: preps.first.sourceEntry,
+      zhEntry: zhEntryText,
+      untranslated: untranslated,
+    );
+  }
+  return LocalizeResult(
+    outPath: result.outPath,
+    backupPath: result.backupPath,
+    signed: result.signed,
+    totalKeys: totalKeys,
+    prefilledKeys: prefilledKeys,
+    translatedKeys: translatedKeys,
+    warnings1: [
+      ...warnings,
+      if (result.backupWarning != null) result.backupWarning!,
+    ],
+    sourceLangEntry: preps.first.sourceEntry,
+    zhEntry: zhEntryText,
+    mergedGlossary: finalGlossary,
+    untranslated: untranslated,
+  );
+}
+
 /// 读取 jar 中已有的中文（zh_cn）作为增量底子
 Map<String, String> loadExistingZhInto(String jarPath, String langEntry) {
+  try {
+    return _loadExistingZhFromReader(JarReader.open(jarPath), langEntry);
+  } catch (_) {
+    return {};
+  }
+}
+
+/// 在已解压的 [JarReader] 上读取某个语言目标既有 zh_cn（不重复解码 zip）。
+Map<String, String> _loadExistingZhFromReader(
+  JarReader reader,
+  String langEntry,
+) {
   final zhEntry = zhEntryName(langEntry);
   try {
-    final entries = listAllEntries(jarPath);
-    if (!entries.contains(zhEntry)) return {};
-    final data = readEntry(jarPath, zhEntry);
+    final data = reader.readEntryOrNull(zhEntry);
+    if (data == null) return {};
     final parsed = parseLangBytes(
       data,
       zhEntry.endsWith('.json') || zhEntry.endsWith('.snbt'),

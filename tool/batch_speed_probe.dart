@@ -204,11 +204,15 @@ Future<void> main(List<String> args) async {
   var distributed = 0;
   var emptyTargets = 0;
   for (final p in prepared.ok) {
-    final got = result.byJar[p.jarPath] ?? <String, String>{};
-    p.prep.remaining.forEach((k, _) {
-      distributed++;
-      if ((got[k] ?? '').isEmpty) emptyTargets++;
-    });
+    for (final prep in p.preps) {
+      final got =
+          result.forTarget(p.jarPath, prep.sourceEntry) ??
+          const <String, String>{};
+      prep.remaining.forEach((k, _) {
+        distributed++;
+        if ((got[k] ?? '').isEmpty) emptyTargets++;
+      });
+    }
   }
   print('译文 ${rawTr.length}/${sentFlat.length} 条 | 含中文 $zhCount 条 '
       '| 原样返回 $unchanged 条');

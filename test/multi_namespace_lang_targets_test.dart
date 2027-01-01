@@ -4,28 +4,34 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 import 'package:test/test.dart';
 
+import 'package:mc_localizer_flutter/core/localized_marker.dart'
+    show readMarkerFromJar;
+import 'package:mc_localizer_flutter/core/jar_utils.dart'
+    show readEntry, zhEntryName;
+import 'package:mc_localizer_flutter/core/localizer.dart';
 import 'package:mc_localizer_flutter/core/workshop_localizer.dart';
 import 'package:mc_localizer_flutter/core/app_config.dart';
 import 'package:mc_localizer_flutter/core/one_click_flow.dart';
 
-void _writeMultiNamespaceJar(String path) {
+/// 直接按「命名空间 → 英文条目」写一个多命名空间 JAR。
+void _writeJar(String path, Map<String, Map<String, String>> namespaces) {
   final archive = Archive();
-  void addJson(String name, Map<String, String> value) {
-    final bytes = utf8.encode(const JsonEncoder().convert(value));
-    archive.addFile(ArchiveFile(name, bytes.length, bytes));
-  }
-
-  addJson('assets/xaerobetterpvp/lang/en_us.json', {
-    'pvp.title': 'PvP Settings',
+  namespaces.forEach((ns, entries) {
+    final bytes = utf8.encode(const JsonEncoder().convert(entries));
+    archive.addFile(
+      ArchiveFile('assets/$ns/lang/en_us.json', bytes.length, bytes),
+    );
   });
-  addJson('assets/xaerominimap/lang/en_us.json', {
-    'minimap.title': 'Minimap Settings',
-  });
-
-  final bytes = ZipEncoder().encode(archive);
   File(path)
     ..parent.createSync(recursive: true)
-    ..writeAsBytesSync(bytes);
+    ..writeAsBytesSync(ZipEncoder().encode(archive));
+}
+
+void _writeMultiNamespaceJar(String path) {
+  _writeJar(path, {
+    'xaerobetterpvp': {'pvp.title': 'PvP Settings'},
+    'xaerominimap': {'minimap.title': 'Minimap Settings'},
+  });
 }
 
 void main() {
@@ -166,5 +172,75 @@ void main() {
         reason: '$ns 的中文语言文件应进入资源包',
       );
     }
+  });
+
+  test('localizeSingleJar：多命名空间 JAR 一次写回全部 zh_cn，同名键不串写', () async {
+    final jar = '${tmp.path}${Platform.pathSeparator}xaero.jar';
+    _writeJar(jar, {
+      'xaerominimap': {'title': 'Minimap', 'common': 'Shared A'},
+      'xaerobetterpvp': {'title': 'PvP', 'common': 'Shared B'},
+    });
+    final res = await localizeSingleJar(
+      jar,
+      backend: (flat) async =>
+          (flat.map((k, v) => MapEntry(k, '中文：$v')), const <String>[]),
+      outDir: tmp.path,
+      mergeBackToGlossary: false,
+      useOnlineDict: false,
+    );
+    expect(res.totalKeys, 4);
+    expect(res.translatedKeys, 4);
+    expect(res.untranslated, isEmpty);
+
+    Map<String, dynamic> zh(String ns) => jsonDecode(
+      utf8.decode(
+        readEntry(res.outPath, zhEntryName('assets/$ns/lang/en_us.json')),
+      ),
+    ) as Map<String, dynamic>;
+    expect(zh('xaerominimap')['title'], '中文：Minimap');
+    expect(zh('xaerominimap')['common'], '中文：Shared A');
+    expect(zh('xaerobetterpvp')['title'], '中文：PvP');
+    expect(zh('xaerobetterpvp')['common'], '中文：Shared B');
+
+    // 汉化指纹记录全部写入的语言条目
+    final marker = readMarkerFromJar(res.outPath);
+    expect(marker, isNotNull);
+    expect(marker!.lang, contains('xaerominimap/lang/zh_cn.json'));
+    expect(marker.lang, contains('xaerobetterpvp/lang/zh_cn.json'));
+  });
+
+  test('次要命名空间解析失败：其余目标照常处理并给出告警', () async {
+    final jar = '${tmp.path}${Platform.pathSeparator}broken_ns.jar';
+    final archive = Archive();
+    void add(String name, List<int> bytes) =>
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+    add(
+      'assets/good/lang/en_us.json',
+      utf8.encode(jsonEncode({'title': 'Good'})),
+    );
+    add('assets/bad/lang/en_us.json', utf8.encode('{not valid json'));
+    File(jar).writeAsBytesSync(ZipEncoder().encode(archive));
+
+    final outcome = await prepareLocalizationInIsolate(jar);
+    expect(outcome.preps, hasLength(1));
+    expect(outcome.preps.single.sourceEntry, 'assets/good/lang/en_us.json');
+    expect(outcome.warnings, hasLength(1));
+    expect(outcome.warnings.single, contains('bad'));
+
+    // 工坊扫描同样带出告警，而不是静默跳过
+    final modsDir = Directory('${tmp.path}${Platform.pathSeparator}mods')
+      ..createSync(recursive: true);
+    File(jar).copySync('${modsDir.path}${Platform.pathSeparator}broken_ns.jar');
+    final scan = await scanWorkshopDirectory(
+      modsDir.path,
+      glossary: const {},
+      useFuzzy: false,
+    );
+    expect(scan.entries, hasLength(1));
+    expect(scan.warnings, hasLength(1));
+    expect(
+      scan.warnings.single,
+      allOf(contains('broken_ns.jar'), contains('bad')),
+    );
   });
 }

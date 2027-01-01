@@ -101,12 +101,14 @@ void main() {
     expect(input!.length, 4);
 
     // 同 mod 内重复键、跨 mod 重复文本都拿到同一译文
-    expect(r.byJar[jarA]!['title'], '译-Yes');
-    expect(r.byJar[jarA]!['dup'], '译-Yes');
-    expect(r.byJar[jarA]!['x'], '译-Diamond');
-    expect(r.byJar[jarB]!['title'], '译-No');
-    expect(r.byJar[jarB]!['y'], '译-Diamond');
-    expect(r.byJar[jarB]!['z'], '译-Stone');
+    final trA = r.forTarget(jarA, 'assets/moda/lang/en_us.json')!;
+    final trB = r.forTarget(jarB, 'assets/modb/lang/en_us.json')!;
+    expect(trA['title'], '译-Yes');
+    expect(trA['dup'], '译-Yes');
+    expect(trA['x'], '译-Diamond');
+    expect(trB['title'], '译-No');
+    expect(trB['y'], '译-Diamond');
+    expect(trB['z'], '译-Stone');
   });
 
   test('translateBatchJars：后端漏返键时保留原文', () async {
@@ -115,8 +117,9 @@ void main() {
       preps,
       backend: (flat) async => (<String, String>{}, <String>[]),
     );
-    expect(r.byJar[jarA]!['title'], 'Yes');
-    expect(r.byJar[jarA]!['x'], 'Diamond');
+    final trA = r.forTarget(jarA, 'assets/moda/lang/en_us.json')!;
+    expect(trA['title'], 'Yes');
+    expect(trA['x'], 'Diamond');
   });
 
   test('translateBatchJars：全部命中词库时不发任何请求', () async {
@@ -140,8 +143,8 @@ void main() {
     expect(calls, 0);
     expect(r.calledBackend, isFalse);
     expect(r.uniqueTexts, 0);
-    expect(r.byJar[jarA], isEmpty);
-    expect(r.byJar[jarB], isEmpty);
+    expect(r.byJar[jarA]!.values.every((m) => m.isEmpty), isTrue);
+    expect(r.byJar[jarB]!.values.every((m) => m.isEmpty), isTrue);
   });
 
   test('mergedTranslationsForJar：词库预填优先于已有中文，机翻只补剩余', () async {
@@ -167,7 +170,10 @@ void main() {
       final result = await packLocalization(
         p.jarPath,
         p.prep,
-        mergedTranslationsForJar(p, tr.byJar[p.jarPath]),
+        mergedTranslationsForJar(
+          p,
+          tr.forTarget(p.jarPath, p.prep.sourceEntry),
+        ),
         outDir: tmp.path,
         mergeBackToGlossary: false,
       );
@@ -185,6 +191,46 @@ void main() {
         expect(obj['y'], '译-Diamond');
         expect(obj['z'], '译-Stone');
       }
+    }
+  });
+
+  test('多命名空间 JAR：合批翻译 + 一次打包写入全部 zh 文件（同名键不串写）', () async {
+    final jar = _makeMultiNamespaceJar(tmp.path, 'xaero', {
+      'xaerominimap': {'title': 'Minimap', 'common': 'Shared A'},
+      'xaerobetterpvp': {'title': 'PvP', 'common': 'Shared B'},
+    });
+    final prepared = await prepareBatchJars([jar]);
+    expect(prepared.errors, isEmpty);
+    final item = prepared.ok.single;
+    expect(item.preps, hasLength(2));
+
+    final tr = await translateBatchJars([item], backend: fakeBackend);
+    const miniEntry = 'assets/xaerominimap/lang/en_us.json';
+    const pvpEntry = 'assets/xaerobetterpvp/lang/en_us.json';
+    expect(tr.forTarget(jar, miniEntry)!['title'], '译-Minimap');
+    expect(tr.forTarget(jar, miniEntry)!['common'], '译-Shared A');
+    expect(tr.forTarget(jar, pvpEntry)!['title'], '译-PvP');
+    expect(tr.forTarget(jar, pvpEntry)!['common'], '译-Shared B');
+
+    final merged = [
+      for (final prep in item.preps)
+        mergedTranslationsForPrep(prep, tr.forTarget(jar, prep.sourceEntry)),
+    ];
+    final result = await packLocalizationTargets(
+      jar,
+      item.preps,
+      merged,
+      outDir: tmp.path,
+      mergeBackToGlossary: false,
+    );
+    expect(result.totalKeys, 4);
+    expect(result.translatedKeys, 4);
+    for (final ns in ['xaerominimap', 'xaerobetterpvp']) {
+      final obj = jsonDecode(
+        utf8.decode(readEntry(result.outPath, 'assets/$ns/lang/zh_cn.json')),
+      ) as Map<String, dynamic>;
+      expect(obj['title'], ns == 'xaerominimap' ? '译-Minimap' : '译-PvP');
+      expect(obj['common'], ns == 'xaerominimap' ? '译-Shared A' : '译-Shared B');
     }
   });
 
@@ -230,6 +276,26 @@ String _makeJar(
     File('$src${Platform.pathSeparator}readme.txt')
         .writeAsStringSync('no lang files');
   }
+  final jar = '$tmpPath${Platform.pathSeparator}$name.jar';
+  _zipDir(src, jar);
+  return jar;
+}
+
+/// 写一个含多个命名空间（每个命名空间一个 en_us.json）的 jar。
+String _makeMultiNamespaceJar(
+  String tmpPath,
+  String name,
+  Map<String, Map<String, String>> namespaces,
+) {
+  final src = '$tmpPath${Platform.pathSeparator}${name}_src';
+  namespaces.forEach((ns, entries) {
+    final lang =
+        '$src${Platform.pathSeparator}assets'
+        '${Platform.pathSeparator}$ns${Platform.pathSeparator}lang';
+    Directory(lang).createSync(recursive: true);
+    File('$lang${Platform.pathSeparator}en_us.json')
+        .writeAsStringSync(jsonEncode(entries));
+  });
   final jar = '$tmpPath${Platform.pathSeparator}$name.jar';
   _zipDir(src, jar);
   return jar;

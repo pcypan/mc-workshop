@@ -64,6 +64,9 @@ extension _WorkshopTranslate on WorkshopTabState {
       if (result.truncated) {
         widget.onWarn('目录条目超过扫描上限，结果可能不完整，请缩小目录范围。');
       }
+      for (final w in result.warnings) {
+        widget.onWarn('扫描提示：$w');
+      }
     } catch (e) {
       if (!mounted) return;
       _refreshUi(() => _phase = '');

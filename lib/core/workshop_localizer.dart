@@ -130,6 +130,9 @@ class WorkshopScanResult {
   final int failed;
   final bool truncated;
 
+  /// 非致命告警（如多命名空间 JAR 的某个次要语言目标解析失败被跳过）。
+  final List<String> warnings;
+
   const WorkshopScanResult({
     required this.entries,
     this.scannedJars = 0,
@@ -137,6 +140,7 @@ class WorkshopScanResult {
     this.skippedDisabled = 0,
     this.failed = 0,
     this.truncated = false,
+    this.warnings = const [],
   });
 }
 
@@ -209,6 +213,7 @@ Future<WorkshopScanResult> scanWorkshopDirectory(
   );
 
   final entries = <WorkshopEntry>[];
+  final warnings = <String>[];
   var failed = 0;
   for (var i = 0; i < jars.length; i++) {
     final jar = jars[i];
@@ -224,6 +229,10 @@ Future<WorkshopScanResult> scanWorkshopDirectory(
         ),
       );
       continue;
+    }
+    final jarName = jar.split(Platform.pathSeparator).last;
+    for (final w in outcome.warnings) {
+      warnings.add('$jarName：$w');
     }
     for (final prep in preps) {
       final namespace = langNamespaceOfEntry(prep.sourceEntry);
@@ -255,6 +264,7 @@ Future<WorkshopScanResult> scanWorkshopDirectory(
     skippedDisabled: collect.skippedDisabled,
     failed: failed,
     truncated: collect.truncated,
+    warnings: warnings,
   );
 }
 

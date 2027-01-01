@@ -96,6 +96,9 @@ extension _BatchRun on BatchTabState {
           jarPath: e.key,
         );
       }
+      for (final w in prepared.warnings) {
+        widget.onWarn('批量解析提示：$w');
+      }
 
       // —— 阶段 1.5（翻译前）：对原版 jar 锁定项目身份并落表 ——
       // 此刻 jar 尚未改写、哈希与官方一致，是唯一能靠哈希反查项目的窗口。
@@ -118,7 +121,7 @@ extension _BatchRun on BatchTabState {
       }
 
       // —— 阶段 2：跨 mod 合批翻译（后端只调一次，批次能装满）——
-      var batchTr = <String, Map<String, String>>{};
+      var batchTr = <String, Map<String, Map<String, String>>>{};
       var translationReady = false;
       if (prepared.ok.isNotEmpty && !_cancelled) {
         // 引擎与缓存只建一次，跨 jar 复用（豆包 B2）
@@ -266,37 +269,52 @@ extension _BatchRun on BatchTabState {
                 }
               }
             }
-            final merged = mergedTranslationsForJar(p, batchTr[p.jarPath]);
+            final mergedByPrep = [
+              for (final prep in p.preps)
+                mergedTranslationsForPrep(
+                  prep,
+                  batchTr[p.jarPath]?[prep.sourceEntry],
+                ),
+            ];
             if (widget.cfg.useResourcePackOutput) {
               // 资源包模式：本阶段只收集条目，循环结束后一次性导出一个 ZIP。
-              resourceItems.add(
-                ResourcePackExportItem(
-                  jarPath: p.jarPath,
-                  prep: p.prep,
-                  translations: merged,
-                ),
-              );
-              final untranslated = findUntranslatedKeys(
-                p.prep.baseFlat,
-                merged,
-              );
-              final itemTranslated = countTranslatedKeys(
-                merged,
-                p.prep.baseTranslations,
-                p.prep.prefilled,
-              );
+              // 多命名空间 JAR 的每个语言目标各算一个条目（各自生成 zh_cn）。
+              var itemTotal = 0;
+              var itemTranslated = 0;
+              var itemPrefilled = 0;
+              final untranslated = <UntranslatedEntry>[];
+              for (var i = 0; i < p.preps.length; i++) {
+                final prep = p.preps[i];
+                final merged = mergedByPrep[i];
+                resourceItems.add(
+                  ResourcePackExportItem(
+                    jarPath: p.jarPath,
+                    prep: prep,
+                    translations: merged,
+                  ),
+                );
+                itemTotal += prep.baseFlat.length;
+                itemPrefilled += prep.prefilled.length;
+                itemTranslated += countTranslatedKeys(
+                  merged,
+                  prep.baseTranslations,
+                  prep.prefilled,
+                );
+                untranslated.addAll(
+                  findUntranslatedKeys(prep.baseFlat, merged),
+                );
+              }
               mods++;
-              keys += p.prep.baseFlat.length;
+              keys += itemTotal;
               translated += itemTranslated;
-              glossaryHit += p.prep.prefilled.length;
+              glossaryHit += itemPrefilled;
               it.untranslated = untranslated;
               if (mounted) {
                 setState(() {
                   it.status = '完成';
-                  it.total = p.prep.baseFlat.length;
+                  it.total = itemTotal;
                   it.translated = itemTranslated;
-                  it.detail =
-                      '${p.prep.baseFlat.length} 条，翻译 $itemTranslated 条 · 已纳入资源包';
+                  it.detail = '$itemTotal 条，翻译 $itemTranslated 条 · 已纳入资源包';
                 });
               }
               if (untranslated.isNotEmpty) {
@@ -312,13 +330,14 @@ extension _BatchRun on BatchTabState {
                 }
               }
               widget.onLog(
-                '已纳入资源包：${p.jarPath.split(Platform.pathSeparator).last}',
+                '已纳入资源包：${p.jarPath.split(Platform.pathSeparator).last}'
+                '${p.preps.length > 1 ? '（${p.preps.length} 个语言目标）' : ''}',
               );
             } else {
-              final result = await packLocalization(
+              final result = await packLocalizationTargets(
                 p.jarPath,
-                p.prep,
-                merged,
+                p.preps,
+                mergedByPrep,
                 glossary: effectiveGlossary,
                 mergeBackToGlossary: widget.cfg.mergeBack,
                 backupMode: widget.cfg.jarBackupMode,
@@ -475,7 +494,10 @@ extension _BatchRun on BatchTabState {
               }
             }
             final byJarPath = {for (final it in _items) it.path: it};
+            // 同一 JAR 的多个语言目标会生成多条 resourceItems：只更新一次 UI。
+            final notifiedJars = <String>{};
             for (final item in resourceItems) {
+              if (!notifiedJars.add(item.jarPath)) continue;
               final it = byJarPath[item.jarPath];
               if (it == null) continue;
               if (mounted) {
@@ -492,9 +514,10 @@ extension _BatchRun on BatchTabState {
           } catch (e) {
             widget.onWarn('资源包导出失败：$e');
             _recordFailure('resource_pack', '', '资源包导出失败：$e', 'pack');
+            final notifiedFailed = <String>{};
             for (final item in resourceItems) {
               final it = byPath[item.jarPath];
-              if (it == null) continue;
+              if (it == null || !notifiedFailed.add(item.jarPath)) continue;
               if (mounted) {
                 setState(() {
                   it.status = '失败';

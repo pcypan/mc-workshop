@@ -22,20 +22,63 @@ const String langMarker = '/lang/';
 /// - `.lang`：1.12 及更早 Forge 格式（key=value 文本）
 /// - `.snbt`：1.20.4+ 引入的 SNBT 格式（结构与 JSON 兼容，Mojang 用 NBT 解析器读取）。
 ///   遗漏 snbt 会导致 2024 年以后的现代 mod 找不到语言文件而被整包判失败。
-List<String> findLangFiles(String jarPath) {
-  final result = <String>[];
-  final archive = _openZip(jarPath);
-  for (final file in archive.files) {
-    final name = file.name;
-    if (name.contains(langMarker) &&
-        (name.endsWith('.json') ||
-            name.endsWith('.lang') ||
-            name.endsWith('.snbt'))) {
-      result.add(name);
+List<String> findLangFiles(String jarPath) =>
+    JarReader.open(jarPath).langFiles();
+
+/// 已解压 JAR 的只读视图：同一 JAR 多次读取时只解码一次 zip。
+///
+/// 旧代码每个语言目标都要重新打开并整包解码（findLangFiles / readEntry /
+/// listAllEntries / zh 读取各一次），多命名空间 JAR 会被重复解码十余次。
+/// 解析阶段改为共享一个 [JarReader]，zip 只解一次。
+class JarReader {
+  final String jarPath;
+  final Archive _archive;
+
+  JarReader._(this.jarPath, this._archive);
+
+  factory JarReader.open(String jarPath) =>
+      JarReader._(jarPath, _openZip(jarPath));
+
+  /// 全部条目名（保持归档顺序）。
+  List<String> get entryNames => [for (final f in _archive.files) f.name];
+
+  bool hasEntry(String name) => _archive.files.any((f) => f.name == name);
+
+  /// 读取条目字节；条目不存在时返回 null。
+  List<int>? readEntryOrNull(String name) {
+    for (final f in _archive.files) {
+      if (f.name == name) return List<int>.from(f.content as List<int>);
     }
+    return null;
   }
-  result.sort();
-  return result;
+
+  /// 全部语言文件（assets/*/lang/*.json|.lang|.snbt），排序后返回。
+  List<String> langFiles() {
+    final result = <String>[];
+    for (final file in _archive.files) {
+      final name = file.name;
+      if (name.contains(langMarker) &&
+          (name.endsWith('.json') ||
+              name.endsWith('.lang') ||
+              name.endsWith('.snbt'))) {
+        result.add(name);
+      }
+    }
+    result.sort();
+    return result;
+  }
+
+  /// 是否包含签名文件（META-INF/*.SF / *.RSA / *.DSA）。
+  bool hasSignature() {
+    for (final f in _archive.files) {
+      final up = f.name.toUpperCase();
+      if (up.startsWith('META-INF/') &&
+          (up.endsWith('.SF') || up.endsWith('.RSA') || up.endsWith('.DSA'))) {
+        return true;
+      }
+    }
+    return false;
+  }
 }
 
 /// 从语言文件路径提取语言代码，例如 en_us / zh_cn
@@ -64,19 +107,14 @@ String langDirectoryOfEntry(String langPath) {
 
 /// 读取 jar 内某个条目的字节内容
 List<int> readEntry(String jarPath, String entryName) {
-  final archive = _openZip(jarPath);
-  for (final file in archive.files) {
-    if (file.name == entryName) {
-      return List<int>.from(file.content as List<int>);
-    }
-  }
+  final data = JarReader.open(jarPath).readEntryOrNull(entryName);
+  if (data != null) return data;
   throw Exception('jar 中找不到条目: $entryName');
 }
 
 /// 列出 jar 内所有条目名
-List<String> listAllEntries(String jarPath) {
-  return _openZip(jarPath).files.map((f) => f.name).toList();
-}
+List<String> listAllEntries(String jarPath) =>
+    JarReader.open(jarPath).entryNames;
 
 /// 根据源语言文件路径，推算中文语言文件路径（zh_cn 加同后缀）
 String zhEntryName(String langEntry) {
@@ -88,17 +126,7 @@ String zhEntryName(String langEntry) {
 }
 
 /// 检查 jar 是否包含签名文件（META-INF/*.SF / *.RSA / *.DSA）
-bool hasSignature(String jarPath) {
-  final archive = _openZip(jarPath);
-  for (final f in archive.files) {
-    final up = f.name.toUpperCase();
-    if (up.startsWith('META-INF/') &&
-        (up.endsWith('.SF') || up.endsWith('.RSA') || up.endsWith('.DSA'))) {
-      return true;
-    }
-  }
-  return false;
-}
+bool hasSignature(String jarPath) => JarReader.open(jarPath).hasSignature();
 
 Archive _openZip(String jarPath) {
   final bytes = File(jarPath).readAsBytesSync();
@@ -204,16 +232,15 @@ String? backupJarOriginalOrThrow(String jarPath, JarBackupMode mode) {
 /// 不碰磁盘，可安全放进 Isolate.run。
 ({List<int> bytes, bool signed}) _buildRepackedJarBytes(
   String jarPath,
-  String langEntry,
-  List<int> zhBytes,
+  Map<String, List<int>> zhBytesByEntry,
 ) {
-  final zhEntry = zhEntryName(langEntry);
   final signed = hasSignature(jarPath);
   final inArchive = _openZip(jarPath);
   final outArchive = Archive();
   for (final item in inArchive.files) {
     final name = item.name;
-    if (name == zhEntry) continue; // 跳过旧中文，稍后写入新内容
+    // 跳过旧中文（可能是多命名空间里的任意一个），稍后统一写入新内容
+    if (zhBytesByEntry.containsKey(name)) continue;
     // 旧标记一并丢弃，避免同一个 jar 里出现两份指纹。
     if (name == kLocalizedMarkerEntry) continue;
     // 注意：这里**不再**剥离 META-INF/*.SF / *.RSA / *.DSA。
@@ -228,13 +255,15 @@ String? backupJarOriginalOrThrow(String jarPath, JarBackupMode mode) {
           : CompressionType.none;
     outArchive.addFile(f);
   }
-  outArchive.addFile(ArchiveFile.bytes(zhEntry, zhBytes));
+  zhBytesByEntry.forEach((entry, zhBytes) {
+    outArchive.addFile(ArchiveFile.bytes(entry, zhBytes));
+  });
   // 写入汉化指纹：让下载/校验链路知道这个 jar 已被改写，
   // 不能再用原版清单的大小与 SHA1 去判定（否则会删掉汉化重下）。
   addMarkerToArchive(
     outArchive,
     LocalizedMarker(
-      lang: zhEntry,
+      lang: zhBytesByEntry.keys.join(','),
       sourceName: File(jarPath).uri.pathSegments.last,
       sourceSize: _safeFileLength(jarPath),
       at: DateTime.now().toIso8601String(),
@@ -273,6 +302,29 @@ JarRepackResult repackJar(
   if (hasSignature(jarPath)) {
     return JarRepackResult.skippedSigned(jarPath, langEntry);
   }
+  final result = _repackJarCore(
+    jarPath,
+    {zhEntryName(langEntry): zhBytes},
+    outDir: outDir,
+    noBackup: noBackup,
+    backupMode: backupMode,
+    inPlace: inPlace,
+  );
+  _recordLedgerFor(result, langEntry, jarPath);
+  return result;
+}
+
+/// 重打包并写入：把 [zhBytesByEntry]（zh 条目名 → 字节）一次性写进同一个新 jar。
+///
+/// 同步与 isolate 版共用的主体；不写台账（台账在 UI isolate 由调用方记录）。
+JarRepackResult _repackJarCore(
+  String jarPath,
+  Map<String, List<int>> zhBytesByEntry, {
+  String? outDir,
+  bool noBackup = false,
+  JarBackupMode? backupMode,
+  bool inPlace = false,
+}) {
   final dir = outDir ?? File(jarPath).parent.path;
   final base = File(jarPath).uri.pathSegments.last;
   final dot = base.lastIndexOf('.');
@@ -280,7 +332,7 @@ JarRepackResult repackJar(
   final sep = Platform.pathSeparator;
   // 就地模式：汉化产物直接占用原文件名（不带 _zh_cn），原版另存 .disabled。
   final outPath = inPlace ? jarPath : '$dir$sep${stem}_zh_cn.jar';
-  final built = _buildRepackedJarBytes(jarPath, langEntry, zhBytes);
+  final built = _buildRepackedJarBytes(jarPath, zhBytesByEntry);
   final signed = built.signed;
   final outBytes = built.bytes;
   if (inPlace) {
@@ -301,9 +353,7 @@ JarRepackResult repackJar(
       throw BackupFailedException('$backupWarning；已中止写回，原版 jar 未改动');
     }
     File(outPath).writeAsBytesSync(outBytes);
-    final result = JarRepackResult(outPath, backupPath, signed);
-    _recordLedgerFor(result, langEntry, jarPath);
-    return result;
+    return JarRepackResult(outPath, backupPath, signed);
   }
   // 非就地模式输出独立文件，原文件不动，备份失败只回警告不阻断。
   File(outPath).writeAsBytesSync(outBytes);
@@ -312,10 +362,8 @@ JarRepackResult repackJar(
     backupMode ??
         (noBackup ? JarBackupMode.none : JarBackupMode.copyDisabled),
   );
-  final result = JarRepackResult(outPath, backupPath, signed,
+  return JarRepackResult(outPath, backupPath, signed,
       backupWarning: backupWarning);
-  _recordLedgerFor(result, langEntry, jarPath);
-  return result;
 }
 
 /// 把「这个路径已汉化」记进台账，让后续下载校验 O(1) 认出它，
@@ -342,51 +390,53 @@ Future<JarRepackResult> repackJarAsync(
   bool noBackup = false,
   JarBackupMode? backupMode,
   bool inPlace = false,
+}) => repackJarMultiAsync(
+  jarPath,
+  {langEntry: zhBytes},
+  outDir: outDir,
+  noBackup: noBackup,
+  backupMode: backupMode,
+  inPlace: inPlace,
+);
+
+/// 一次性重打包并写入多个语言文件（多命名空间 JAR 的 isolate 版）。
+///
+/// [zhBytesByLang] 的键是**源语言条目**（如 `assets/a/lang/en_us.json`），
+/// 内部换算成对应的 `zh_cn` 路径一起写进同一个 jar：旧实现按命名空间逐份
+/// 重打包时，每份都从原 jar 重建，后写的会把先写的语言文件覆盖掉。
+Future<JarRepackResult> repackJarMultiAsync(
+  String jarPath,
+  Map<String, List<int>> zhBytesByLang, {
+  String? outDir,
+  bool noBackup = false,
+  JarBackupMode? backupMode,
+  bool inPlace = false,
 }) async {
+  if (zhBytesByLang.isEmpty) {
+    throw ArgumentError.value(zhBytesByLang, 'zhBytesByLang', '至少需要一个语言文件');
+  }
+  final firstLang = zhBytesByLang.keys.first;
   if (hasSignature(jarPath)) {
     // 与同步版同一道闸：签名 jar 不写回，改走资源包/跳过。
-    return JarRepackResult.skippedSigned(jarPath, langEntry);
+    return JarRepackResult.skippedSigned(jarPath, firstLang);
   }
-  final result = await Isolate.run(() {
-    // 与 repackJar 完全一致：备份/签名标记/store 优化全保留（签名 jar 已在上方拦掉）
-    final dir = outDir ?? File(jarPath).parent.path;
-    final base = File(jarPath).uri.pathSegments.last;
-    final dot = base.lastIndexOf('.');
-    final stem = dot < 0 ? base : base.substring(0, dot);
-    final sep = Platform.pathSeparator;
-    // 就地模式：汉化产物直接占用原文件名（不带 _zh_cn），原版另存 .disabled。
-    final outPath = inPlace ? jarPath : '$dir$sep${stem}_zh_cn.jar';
-    final built = _buildRepackedJarBytes(jarPath, langEntry, zhBytes);
-    final signed = built.signed;
-    final outBytes = built.bytes;
-    if (inPlace) {
-      // 先备份原版、再覆盖写同名文件（顺序见 repackJar 说明）。
-      // 与 repackJar 一致：disableOriginal 归一为 copyDisabled，尊重 none。
-      final mode = backupMode ??
-          (noBackup ? JarBackupMode.none : JarBackupMode.copyDisabled);
-      final effective = mode == JarBackupMode.disableOriginal
-          ? JarBackupMode.copyDisabled
-          : mode;
-      final (backupPath, backupWarning) = _applyBackup(jarPath, effective);
-      // fail-closed：与 repackJar 一致，就地覆盖前必须确认备份成功。
-      if (backupWarning != null) {
-        throw BackupFailedException('$backupWarning；已中止写回，原版 jar 未改动');
-      }
-      File(outPath).writeAsBytesSync(outBytes);
-      return JarRepackResult(outPath, backupPath, signed);
-    }
-    // 非就地模式输出独立文件，原文件不动，备份失败只回警告。
-    File(outPath).writeAsBytesSync(outBytes);
-    final (backupPath, backupWarning) = _applyBackup(
+  final lang = zhBytesByLang.keys.join(',');
+  final entries = <String, List<int>>{
+    for (final e in zhBytesByLang.entries) zhEntryName(e.key): e.value,
+  };
+  // 与 _repackJarCore 完全一致：备份/签名标记/store 优化全保留（签名 jar 已在上方拦掉）
+  final result = await Isolate.run(
+    () => _repackJarCore(
       jarPath,
-      backupMode ??
-          (noBackup ? JarBackupMode.none : JarBackupMode.copyDisabled),
-    );
-    return JarRepackResult(outPath, backupPath, signed,
-        backupWarning: backupWarning);
-  });
+      entries,
+      outDir: outDir,
+      noBackup: noBackup,
+      backupMode: backupMode,
+      inPlace: inPlace,
+    ),
+  );
   // 台账在 UI isolate 写：Isolate.run 里的单例不共享，那里写等于没写。
-  _recordLedgerFor(result, langEntry, jarPath);
+  _recordLedgerFor(result, lang, jarPath);
   return result;
 }
 

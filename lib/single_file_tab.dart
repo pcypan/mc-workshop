@@ -447,26 +447,38 @@ class _SingleFileTabState extends State<SingleFileTab> {
         useFuzzy: widget.cfg.useFuzzy,
         termTypes: widget.cfg.fuzzyTermTypes,
       );
-      final prep = outcome.prep;
-      if (prep == null) {
+      final preps = outcome.preps;
+      if (preps.isEmpty) {
         throw Exception(
           (outcome.error ?? '解析失败')
               .replaceFirst(RegExp(r'^Exception:\s*'), ''),
         );
       }
+      // 次要命名空间解析失败等非致命告警：提示用户，但不打断汉化。
+      for (final w in outcome.warnings) {
+        widget.onWarn('汉化提示：$w');
+      }
       // 2) 翻译剩余词条。机翻有真实进度（progressCb 里更新 _progress）；
       // 导入译文是瞬时操作，保持不确定态，不伪造百分比。
+      // 多命名空间 JAR 的全部语言目标合并成一次后端调用。
+      final pendingTotal = preps.fold<int>(
+        0,
+        (sum, p) => sum + p.remaining.length,
+      );
       if (mounted) {
         setState(() => _status = backend == null
             ? '译文已就绪…'
-            : '正在翻译 ${prep.remaining.length} 条词条…');
+            : '正在翻译 $pendingTotal 条词条…');
       }
-      final (tr, warnings1) = await effectiveBackend(prep.remaining);
-      final merged = <String, String>{
-        ...prep.baseTranslations,
-        ...prep.prefilled,
-        ...tr,
-      };
+      final translated = await translateLocalizationTargets(
+        preps,
+        backend: effectiveBackend,
+        // 单文件页的后端自带在线词典/缓存逻辑，这里不再重复查社区词典
+        // （与改动前直接调 effectiveBackend(prep.remaining) 保持一致）。
+        useOnlineDict: false,
+      );
+      final warnings1 = translated.warnings;
+      final mergedByPrep = translated.mergedByPrep;
       // 2.5) 手册类（jar 内 Patchouli 手册 / 服务器插件文案）：
       // 与语言文件共用同一后端、同一术语表，产物写回 jar 或并进资源包。
       var longTailTexts = 0;
@@ -491,9 +503,13 @@ class _SingleFileTabState extends State<SingleFileTab> {
       }
       // 3) 预览对话框（可修改）——设置里可关闭
       if (mounted) setState(() => _status = '等待预览确认…');
-      Map<String, String> confirmed;
+      List<Map<String, String>> confirmedByPrep;
       if (widget.cfg.showPreview) {
-        final previewed = await _showPreview(prep, merged, backend: backend);
+        final previewed = await _showPreview(
+          preps,
+          mergedByPrep,
+          backend: backend,
+        );
         if (!mounted) return;
         if (previewed == null) {
           setState(() {
@@ -502,9 +518,9 @@ class _SingleFileTabState extends State<SingleFileTab> {
           });
           return;
         }
-        confirmed = previewed;
+        confirmedByPrep = previewed;
       } else {
-        confirmed = merged;
+        confirmedByPrep = mergedByPrep;
       }
       // 4) 确认后打包（repack 在 isolate 里跑，不冻结界面）
       if (mounted) {
@@ -546,13 +562,15 @@ class _SingleFileTabState extends State<SingleFileTab> {
             );
           }
         }
-        final outcome = await exportTranslationResourcePack(
+        final packOutcome = await exportTranslationResourcePack(
           [
-            ResourcePackExportItem(
-              jarPath: _jarPath!,
-              prep: prep,
-              translations: confirmed,
-            ),
+            // 多命名空间 JAR：每个语言目标各生成一份 zh_cn 条目进同一个资源包
+            for (var i = 0; i < preps.length; i++)
+              ResourcePackExportItem(
+                jarPath: _jarPath!,
+                prep: preps[i],
+                translations: confirmedByPrep[i],
+              ),
           ],
           defaultSinglePackPath(widget.cfg.dataDir),
           packFormat: workshopPackFormatForVersion(
@@ -562,18 +580,21 @@ class _SingleFileTabState extends State<SingleFileTab> {
           mergeBackToGlossary: widget.cfg.mergeBack,
           extraEntries: extraEntries,
         );
-        outPath = outcome.path;
-        totalKeys = outcome.totalKeys;
-        prefilledKeys = outcome.prefilledKeys;
-        translatedKeys = outcome.translatedKeys;
-        finalUntranslated = outcome.untranslated;
-        finalGlossary = outcome.mergedGlossary;
-        finalWarnings = outcome.warnings;
+        outPath = packOutcome.path;
+        totalKeys = packOutcome.totalKeys;
+        prefilledKeys = packOutcome.prefilledKeys;
+        translatedKeys = packOutcome.translatedKeys;
+        finalUntranslated = packOutcome.untranslated;
+        finalGlossary = packOutcome.mergedGlossary;
+        finalWarnings = packOutcome.warnings;
       } else {
-        final result = await prep.pack(
-          confirmed,
+        final result = await packLocalizationTargets(
+          _jarPath!,
+          preps,
+          confirmedByPrep,
           mergeBackToGlossary: widget.cfg.mergeBack,
           glossary: await widget.cfg.effectiveGlossaryAsync(),
+          warnings: warnings1,
           backupMode: widget.cfg.jarBackupMode,
           // 就地模式：汉化产物直接占用原文件名，原版另存 .disabled。
           inPlace: true,
@@ -736,37 +757,71 @@ class _SingleFileTabState extends State<SingleFileTab> {
     widget.onLog(_pauseGate.isPaused ? '翻译已暂停' : '翻译已恢复');
   }
 
-  /// 弹出翻译结果预览对话框；返回用户确认后的最终译文，取消返回 null。
-  Future<Map<String, String>?> _showPreview(
-    LocalizationPrep prep,
-    Map<String, String> merged, {
+  /// 弹出翻译结果预览对话框；返回用户确认后的最终译文（与 [preps] 等长），
+  /// 取消返回 null。
+  ///
+  /// 多命名空间 JAR：各语言目标合并展示，键加「命名空间 · 」前缀区分，
+  /// 确认后按前缀拆回各自的译文表；单语言目标保持原样（不加前缀）。
+  Future<List<Map<String, String>>?> _showPreview(
+    List<LocalizationPrep> preps,
+    List<Map<String, String>> mergedByPrep, {
     Future<(Map<String, String>, List<String>)> Function(Map<String, String>)?
     backend,
   }) async {
     if (!mounted) return null;
     final glossary = await widget.cfg.effectiveGlossaryAsync();
     if (!mounted) return null;
-    return showDialog<Map<String, String>>(
+    final multiple = preps.length > 1;
+    final source = <String, String>{};
+    final translation = <String, String>{};
+    final rawKeyByDisplay = <String, String>{};
+    final prepIndexByDisplay = <String, int>{};
+    for (var i = 0; i < preps.length; i++) {
+      final prep = preps[i];
+      final namespace =
+          langNamespaceOfEntry(prep.sourceEntry) ?? prep.sourceEntry;
+      mergedByPrep[i].forEach((key, zh) {
+        final displayKey = multiple ? '$namespace · $key' : key;
+        rawKeyByDisplay[displayKey] = key;
+        prepIndexByDisplay[displayKey] = i;
+        source[displayKey] = prep.baseFlat[key] ?? key;
+        translation[displayKey] = zh;
+      });
+    }
+    final jarName = _jarPath!.split(Platform.pathSeparator).last;
+    return showDialog<List<Map<String, String>>>(
       context: context,
       barrierDismissible: false,
       builder: (context) => PreviewDialog(
-        title: '翻译预览：${_jarPath!.split(Platform.pathSeparator).last}',
-        source: prep.baseFlat,
-        translation: merged,
+        title: multiple
+            ? '翻译预览：$jarName（${preps.length} 个语言目标）'
+            : '翻译预览：$jarName',
+        source: source,
+        translation: translation,
         glossary: glossary,
-        onConfirm: (finalTranslations) =>
-            Navigator.of(context).pop(finalTranslations),
+        onConfirm: (finalTranslations) {
+          // 合并视图拆回每个语言目标自己的译文表。
+          final out = [for (final _ in preps) <String, String>{}];
+          finalTranslations.forEach((displayKey, zh) {
+            final raw = rawKeyByDisplay[displayKey] ?? displayKey;
+            final index = prepIndexByDisplay[displayKey] ?? 0;
+            out[index][raw] = zh;
+          });
+          Navigator.of(context).pop(out);
+        },
         // 单条重译：只把当前条目喂给同一 backend（自带缓存回填），不整批重跑。
         onRetranslate: backend == null
             ? null
-            : (key, source) async {
-                final (tr, _) = await backend({key: source});
-                return tr[key];
+            : (displayKey, sourceText) async {
+                final raw = rawKeyByDisplay[displayKey] ?? displayKey;
+                final (tr, _) = await backend({raw: sourceText});
+                return tr[raw];
               },
         // 人工改过的词条写回用户词库，后续重跑不会被机翻覆盖。
         onEdited: (edited) {
           var saved = 0;
-          edited.forEach((en, zh) {
+          edited.forEach((displayKey, zh) {
+            final en = rawKeyByDisplay[displayKey] ?? displayKey;
             // 人工校对结果优先于机翻与内置：同键覆盖写入我的词库。
             if (zh.isNotEmpty) {
               widget.cfg.glossary[en] = zh;
