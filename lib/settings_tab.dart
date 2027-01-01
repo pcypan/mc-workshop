@@ -388,7 +388,6 @@ class _SettingsTabState extends State<SettingsTab> {
   String _updateResult = '';
   String _officialSha256 = ''; // 检查更新时从 version.json 读取的官方安装包哈希
   Sha256CheckResult? _lastShaCheck; // 最近一次校验结果，决定失败时展示哪个降级入口
-  String _portableUrl = kPortableDownloadUrl; // 便携版下载页，检查更新后可由 version.json 覆盖
 
   /// 使用教程是否展开（默认收起，避免设置页过长）。
   bool _showGuide = false;

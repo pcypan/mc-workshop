@@ -393,7 +393,7 @@ extension _SettingsAbout on _SettingsTabState {
               ),
               OutlinedButton.icon(
                 key: const Key('settings_download_portable'),
-                onPressed: () => _openUrl(_portableUrl),
+                onPressed: () => _openUrl(kPortableDownloadUrl),
                 style: OutlinedButton.styleFrom(
                   minimumSize: const Size(0, 34),
                   padding: const EdgeInsets.symmetric(horizontal: 12),
