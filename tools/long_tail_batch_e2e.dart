@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:archive/archive.dart';
 
 import 'package:mc_localizer_flutter/core/batch_localizer.dart';
+import 'package:mc_localizer_flutter/core/jar_utils.dart';
 import 'package:mc_localizer_flutter/core/localizer.dart';
 import 'package:mc_localizer_flutter/core/long_tail_jar.dart';
 import 'package:mc_localizer_flutter/core/resource_pack_export.dart';
@@ -67,8 +68,11 @@ Future<void> main() async {
   final sw = Stopwatch()..start();
   final prep = await prepareBatchJars(jars);
   final prepMs = sw.elapsedMilliseconds;
+  final languageTargetCount =
+      prep.ok.fold<int>(0, (sum, p) => sum + p.preps.length);
   check('批量准备成功', prep.ok.isNotEmpty,
-      '${prep.ok.length} 成功 / ${prep.errors.length} 跳过 · ${prepMs}ms');
+      '${prep.ok.length} 个 JAR / $languageTargetCount 个语言目标'
+      ' / ${prep.errors.length} 跳过 · ${prepMs}ms');
   for (final e in prep.errors.entries) {
     stdout.writeln('    跳过 ${e.key.split(sep).last}: ${e.value}');
   }
@@ -83,6 +87,7 @@ Future<void> main() async {
   final extra = <String, List<int>>{};
   var ltTexts = 0;
   var ltSkippedZh = 0;
+  final expectedResourceZhEntries = <String>[];
   sw.reset();
   for (final p in prep.ok) {
     final scan = scanJarLongTail(p.jarPath);
@@ -97,14 +102,18 @@ Future<void> main() async {
         ltSkippedZh++;
       }
     }
-    items.add(ResourcePackExportItem(
-      jarPath: p.jarPath,
-      prep: p.prep,
-      translations: mergedTranslationsForJar(
-        p,
-        tr.forTarget(p.jarPath, p.prep.sourceEntry),
-      ),
-    ));
+    for (var i = 0; i < p.preps.length; i++) {
+      final target = p.preps[i];
+      expectedResourceZhEntries.add(zhEntryName(target.sourceEntry));
+      items.add(ResourcePackExportItem(
+        jarPath: p.jarPath,
+        prep: target,
+        translations: mergedTranslationsForPrep(
+          target,
+          tr.forTarget(p.jarPath, target.sourceEntry),
+        ),
+      ));
+    }
   }
   final ltMs = sw.elapsedMilliseconds;
   check('长尾：确实有 jar 因官方中文被跳过', ltSkippedZh > 0, '$ltSkippedZh 个');
@@ -121,8 +130,16 @@ Future<void> main() async {
   final expMs = sw.elapsedMilliseconds;
   final names = readJarNames(out.path);
   check('资源包内含 pack.mcmeta', names.containsKey('pack.mcmeta'));
-  check('资源包收纳全部语言文件', out.fileCount >= prep.ok.length,
-      '${out.fileCount} 个语言文件 · ${out.entryCount} 条目');
+  check('资源包收纳全部语言目标', out.fileCount >= languageTargetCount,
+      '${out.fileCount} 个包内文件 · ${out.entryCount} 个语言条目'
+      ' · $languageTargetCount 个语言目标');
+  final missingResourceZh = expectedResourceZhEntries
+      .where((name) => !names.containsKey(name))
+      .toList();
+  check('资源包包含每个命名空间的 zh_cn 文件', missingResourceZh.isEmpty,
+      missingResourceZh.isEmpty
+          ? '${expectedResourceZhEntries.length} 个路径全部存在'
+          : '缺失：${missingResourceZh.take(5).join(', ')}');
   check('资源包内含手册 zh_cn', names.keys.any((k) => k.contains('patchouli_books') && k.contains('/zh_cn/')),
       '${names.keys.where((k) => k.contains('/zh_cn/')).length} 个 zh_cn 条目');
   var unchanged = 0;
@@ -138,21 +155,39 @@ Future<void> main() async {
   sw.reset();
   var packedOk = 0;
   for (final p in prep.ok) {
-    final merged = mergedTranslationsForJar(
-      p,
-      tr.forTarget(p.jarPath, p.prep.sourceEntry),
+    final mergedByPrep = [
+      for (final target in p.preps)
+        mergedTranslationsForPrep(
+          target,
+          tr.forTarget(p.jarPath, target.sourceEntry),
+        ),
+    ];
+    await packLocalizationTargets(
+      p.jarPath,
+      p.preps,
+      mergedByPrep,
+      inPlace: true,
     );
-    await packLocalization(p.jarPath, p.prep, merged, inPlace: true);
     final scan = scanJarLongTail(p.jarPath);
     if (scan.hasPending) {
       await translateJarLongTail(scan, fake, glossary: const {});
     }
     final ap = applyJarLongTail(scan, writePatchouliIntoJar: true);
     final entries = readJarNames(p.jarPath);
-    final hasZhLang = entries.keys.any((k) => k.contains('/lang/zh_cn'));
+    final expectedZhEntries =
+        p.preps.map((target) => zhEntryName(target.sourceEntry)).toList();
+    final missingZh = expectedZhEntries
+        .where((name) => !entries.containsKey(name))
+        .toList();
+    final hasAllZhLang = missingZh.isEmpty;
     final hasBookZh = entries.keys.any((k) => k.contains('/zh_cn/'));
     final needBook = scan.hasPatchouli && scan.patchouliWithZh < scan.patchouliFiles;
-    if (hasZhLang && (!needBook || hasBookZh) && ap.warnings.isEmpty) packedOk++;
+    if (hasAllZhLang && (!needBook || hasBookZh) && ap.warnings.isEmpty) packedOk++;
+    if (missingZh.isNotEmpty) {
+      stdout.writeln(
+          '    缺少语言文件 ${p.jarPath.split(sep).last}: '
+          '${missingZh.take(5).join(', ')}');
+    }
     if (ap.warnings.isNotEmpty) {
       stdout.writeln('    警告 ${p.jarPath.split(sep).last}: ${ap.warnings.first}');
     }
@@ -167,14 +202,22 @@ Future<void> main() async {
   sw.reset();
   final prep2 = await prepareBatchJars(jars);
   var allSkip = true;
+  var remainingTargets = 0;
   for (final p in prep2.ok) {
-    if (p.prep.remaining.isNotEmpty) allSkip = false;
+    for (final target in p.preps) {
+      if (target.remaining.isNotEmpty) {
+        allSkip = false;
+        remainingTargets++;
+      }
+    }
   }
   final scanPending = jars
       .map((j) => scanJarLongTail(j))
       .where((s) => s.hasPending)
       .length;
-  check('语言文件无新待译', allSkip, '${prep2.ok.length} 个 jar · ${sw.elapsedMilliseconds}ms');
+  check('语言文件无新待译', allSkip,
+      '${prep2.ok.length} 个 JAR / $remainingTargets 个仍有待译目标'
+      ' · ${sw.elapsedMilliseconds}ms');
   check('长尾无新待译', scanPending == 0, '$scanPending 个仍有待译');
 
   section('汇总');
