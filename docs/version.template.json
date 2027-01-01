@@ -1,7 +1,7 @@
 {
   "version": "1.10.39",
-  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.39/MCWorkshop_Setup_v1.10.39.exe",
-  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.39/MCWorkshop_Portable_v1.10.39.zip",
+  "url": "https://pan.quark.cn/s/6769a02412f0",
+  "portableUrl": "https://pan.quark.cn/s/6769a02412f0",
   "backupUrl": "https://pan.quark.cn/s/df8e41081cb4",
   "notes": "v1.10.39：多命名空间汉化——同一模组 JAR 内含多个语言命名空间（如小地图及其附属）时全部汉化，工坊、实例一键、单文件、批量与启动器模组重译全覆盖；质检校对与 Mod 计数口径同步修正；未译文不再占坑覆盖资源包已有中文；安装新游戏支持自选加载器版本；当前皮肤 2D 正反面原地切换；手绘页局部刷新提速并支持宽屏工作台与工具栏折叠。",
   "sha256": "",
