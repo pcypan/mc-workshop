@@ -787,6 +787,29 @@ class EasyTierController {
     return null;
   }
 
+  /// 从 `easytier-cli -o json node` 的输出判断实例是否属于工坊。
+  ///
+  /// 提权运行的 core 在普通权限进程里读不到 CommandLine（Win32_Process
+  /// 返回空串），只能退而查 RPC 监听 PID，再用节点信息确认身份，避免误杀
+  /// 用户自己开的 EasyTier。工坊 core 的 hostname 固定是 `mc-workshop` 或
+  /// `scaffolding-mc-server-<port>`，网络名则以 `scaffolding-mc-` 开头。
+  static bool isWorkshopNodeJson(String raw) {
+    try {
+      final m = jsonDecode(raw);
+      if (m is! Map) return false;
+      final host = (m['hostname']?.toString() ?? '').toLowerCase();
+      if (host == 'mc-workshop' || host.startsWith('scaffolding-mc-server-')) {
+        return true;
+      }
+      final config = m['config']?.toString() ?? '';
+      final match = RegExp(r'network_name\s*=\s*"([^"]+)"').firstMatch(config);
+      final name = (match?.group(1) ?? '').toLowerCase();
+      return name.startsWith('scaffolding-mc-');
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// 查当前机器上是否还有用同一 RPC 端口的 core 进程。
   Future<int?> findCorePid(
     String rpcPortal, {
@@ -800,15 +823,58 @@ class EasyTierController {
         'Get-CimInstance Win32_Process -Filter "Name=\'easytier-core.exe\'" '
             '| Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress',
       ]);
-      if (r.exitCode != 0) return null;
-      return findCorePidInProcessJson(
-        r.stdout.toString(),
-        rpcPortal,
-        requireWorkshopFeature: requireWorkshopFeature,
-      );
+      if (r.exitCode == 0) {
+        final pid = findCorePidInProcessJson(
+          r.stdout.toString(),
+          rpcPortal,
+          requireWorkshopFeature: requireWorkshopFeature,
+        );
+        if (pid != null) return pid;
+      }
+    } catch (_) {}
+    // 兜底：core 是提权进程，普通权限下 CommandLine 可能为空，上面的命中
+    // 会失败；此时按监听端口拿 PID，再用 CLI 的节点信息确认是工坊实例。
+    final port = int.tryParse(rpcPortal.split(':').last);
+    if (port == null) return null;
+    int? owner;
+    try {
+      final r = await Process.run('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        'Get-NetTCPConnection -State Listen -LocalPort $port '
+            '-ErrorAction SilentlyContinue '
+            '| Select-Object -First 1 -ExpandProperty OwningProcess',
+      ]);
+      if (r.exitCode == 0) {
+        owner = int.tryParse(r.stdout.toString().trim());
+      }
+    } catch (_) {}
+    if (owner == null) return null;
+    try {
+      final r = await Process.run('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        "(Get-Process -Id $owner -ErrorAction SilentlyContinue).ProcessName",
+      ]);
+      final name = r.stdout.toString().trim().toLowerCase();
+      if (name != 'easytier-core') return null;
     } catch (_) {
       return null;
     }
+    if (!requireWorkshopFeature) return owner;
+    try {
+      final r = await Process.run(
+        repo.cliPath,
+        ['-p', rpcPortal, '-o', 'json', 'node'],
+        runInShell: false,
+      );
+      if (r.exitCode == 0 && isWorkshopNodeJson(r.stdout.toString())) {
+        return owner;
+      }
+    } catch (_) {}
+    return null;
   }
 
   /// 定点清掉升级 / 崩溃后遗留的 core。
@@ -994,6 +1060,25 @@ class EasyTierController {
     // 和网络却是旧的，房客拿新码根本进不来（实测升级后就踩了这个坑）。
     // 因此按命令行里的 --rpc-portal 定点清掉遗留进程，再起新的。
     await killOrphanCore(rpcPortal);
+    // 清理后 RPC 端口必须真的空出来；否则新 core 会绑定失败退出，而下面的
+    // _waitForRpc 会连到旧进程误判启动成功，界面显示新房间、实际仍挂在旧网。
+    for (var i = 0; i < 5; i++) {
+      if (!await _waitForRpc(
+        rpcPortal,
+        timeout: const Duration(milliseconds: 200),
+      )) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    }
+    if (await _waitForRpc(
+      rpcPortal,
+      timeout: const Duration(milliseconds: 300),
+    )) {
+      throw EasyTierProcessException(
+        '联机端口 $rpcPortal 仍被其他程序占用，请先退出其他 EasyTier/联机实例后重试',
+      );
+    }
     final state = repo.inspect();
     if (!state.ready) {
       throw EasyTierProcessException('EasyTier 尚未安装：${state.detail}');

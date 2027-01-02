@@ -115,6 +115,43 @@ void main() {
     });
   });
 
+  group('提权看不到 CommandLine 时按节点信息认工坊实例', () {
+    test('hostname mc-workshop 或 scaffolding-mc-server-* 命中', () {
+      expect(
+        EasyTierController.isWorkshopNodeJson(
+          '{"hostname":"mc-workshop","config":"network_name = \\"my-net\\""}',
+        ),
+        isTrue,
+      );
+      expect(
+        EasyTierController.isWorkshopNodeJson(
+          '{"hostname":"scaffolding-mc-server-50587"}',
+        ),
+        isTrue,
+      );
+    });
+
+    test('网络名前缀 scaffolding-mc- 命中', () {
+      expect(
+        EasyTierController.isWorkshopNodeJson(
+          '{"hostname":"pc","config":"network_name = \\"scaffolding-mc-K2HN-TSYY\\""}',
+        ),
+        isTrue,
+      );
+    });
+
+    test('用户自己开的 EasyTier 或坏 JSON 不命中', () {
+      expect(
+        EasyTierController.isWorkshopNodeJson(
+          '{"hostname":"my-pc","config":"network_name = \\"my-home\\""}',
+        ),
+        isFalse,
+      );
+      expect(EasyTierController.isWorkshopNodeJson(''), isFalse);
+      expect(EasyTierController.isWorkshopNodeJson('not json'), isFalse);
+    });
+  });
+
   group('只清工坊自己的 core，不误杀用户 EasyTier', () {
     const workshop =
         '"C:\\Users\\asus\\AppData\\Local\\MCWorkshop\\easytier\\2.6.4\\'
