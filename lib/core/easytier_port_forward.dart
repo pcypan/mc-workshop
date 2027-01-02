@@ -9,6 +9,7 @@
 /// 联机因为端口映射不可用而整体失败。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'easytier_service.dart' show EasyTierBinaryRepo, easyTierRunRoot;
@@ -83,14 +84,47 @@ class EasyTierPortForward {
     return bindPort;
   }
 
+  /// 启动端口映射保活（自动续命）。
+  ///
+  /// 周期性探活 [bindPort]；一旦发现本机监听消失（EasyTier core 重启、
+  /// RPC 重连、映射规则被清），自动用**同一本机端口**重建映射并重新探活，
+  /// 直到调用 [PortForwardKeepAlive.stop]。必须复用同一端口：LAN 伪造广播
+  /// 的 [AD] 和 MC 已缓存的局域网世界条目都钉死了这个端口号。
+  PortForwardKeepAlive startKeepAlive({
+    required int bindPort,
+    required String dstHost,
+    required int dstPort,
+    Duration interval = const Duration(seconds: 2),
+    Duration retryMax = const Duration(seconds: 8),
+    void Function()? onRebuilt,
+    void Function()? onRebuildFailed,
+  }) {
+    final keep = PortForwardKeepAlive._(
+      this,
+      interval,
+      retryMax < interval ? interval : retryMax,
+      bindPort: bindPort,
+      dstHost: dstHost.trim(),
+      dstPort: dstPort,
+      onRebuilt: onRebuilt,
+      onRebuildFailed: onRebuildFailed,
+    );
+    keep._arm(interval);
+    return keep;
+  }
+
   /// 等本机端口真正进入 LISTEN；EasyTier RPC 添加规则后监听可能稍晚就绪。
   Future<bool> _waitForListener(int port) async {
-    final check = probe ?? _probeLocalPort;
     for (var i = 0; i < 8; i++) {
-      if (await check(port)) return true;
+      if (await _probeOnce(port)) return true;
       await Future<void>.delayed(const Duration(milliseconds: 150));
     }
     return false;
+  }
+
+  Future<bool> _probeOnce(int port) {
+    final check = probe ?? _probeLocalPort;
+    return check(port);
   }
 
   Future<bool> _probeLocalPort(int port) async {
@@ -142,5 +176,141 @@ class EasyTierPortForward {
     } catch (_) {
       return false;
     }
+  }
+}
+
+/// 端口映射保活句柄（自动续命），由 [EasyTierPortForward.startKeepAlive] 创建。
+///
+/// 只在映射存续期间（房客进入游戏、LAN 广播开启）工作；房主退出游戏时
+/// 下面的 `LanWorldAnnouncer.onStop` 会先停保活再移规则，不会出现「刚移除
+/// 又被续上」的残留。
+///
+/// 续命策略：
+/// - 正常情况下每 [interval] 探活一次本机 [bindPort]；
+/// - 连续两次探不到监听才判定掉线（单次失败可能只是本机瞬时抖动）；
+/// - 掉线后先 remove 再以**同一端口**重新 add，等待本机重新进入 LISTEN；
+/// - 重建失败按 [interval] → 翻倍 → [retryMax] 退避重试，直到恢复或 [stop]；
+/// - 只在状态切换时回调 [onRebuildFailed] / [onRebuilt]，不会逐次刷屏。
+class PortForwardKeepAlive {
+  PortForwardKeepAlive._(
+    this._owner,
+    this._interval,
+    this._retryMax, {
+    required this.bindPort,
+    required this.dstHost,
+    required this.dstPort,
+    this.onRebuilt,
+    this.onRebuildFailed,
+  }) : _retryDelay = _interval;
+
+  final EasyTierPortForward _owner;
+
+  /// 本机监听端口（LAN 广播 [AD] 指向的端口，重建时必须原样复用）。
+  final int bindPort;
+  final String dstHost;
+  final int dstPort;
+  final Duration _interval;
+  final Duration _retryMax;
+
+  /// 重建成功（映射已恢复可连接）时回调。
+  final void Function()? onRebuilt;
+
+  /// 判定掉线、首次重建失败（进入重试）时回调。
+  final void Function()? onRebuildFailed;
+
+  Timer? _timer;
+  Future<void>? _inFlight;
+  Duration _retryDelay;
+  bool _stopped = false;
+  bool _down = false;
+  int _probeFails = 0;
+
+  /// 当前是否处于「已掉线、正在重试重建」状态。
+  bool get isDown => _down;
+
+  /// 停止保活并等待进行中的探活/重建收尾；返回后不会再改动 core。
+  Future<void> stop() async {
+    _stopped = true;
+    _timer?.cancel();
+    _timer = null;
+    final running = _inFlight;
+    if (running != null) {
+      try {
+        await running;
+      } catch (_) {}
+    }
+  }
+
+  void _arm(Duration delay) {
+    _timer?.cancel();
+    if (_stopped) return;
+    _timer = Timer(delay, () {
+      final run = _tick();
+      _inFlight = run;
+      run.whenComplete(() {
+        if (identical(_inFlight, run)) _inFlight = null;
+      });
+    });
+  }
+
+  Future<void> _tick() async {
+    if (_stopped) return;
+    final alive = await _owner._probeOnce(bindPort);
+    if (_stopped) return;
+    if (alive) {
+      _probeFails = 0;
+      _retryDelay = _interval;
+      _arm(_interval);
+      return;
+    }
+    _probeFails++;
+    // 单次探不到可能只是瞬时抖动；连续两次失败（或已在重试恢复中）才动手。
+    if (_probeFails < 2 && !_down) {
+      _arm(_interval);
+      return;
+    }
+    final restored = await _revive();
+    if (_stopped) return;
+    if (restored) {
+      _down = false;
+      _probeFails = 0;
+      _retryDelay = _interval;
+      onRebuilt?.call();
+      _arm(_interval);
+      return;
+    }
+    if (!_down) {
+      _down = true;
+      onRebuildFailed?.call();
+    }
+    _arm(_retryDelay);
+    final next = _retryDelay * 2;
+    _retryDelay = next > _retryMax ? _retryMax : next;
+  }
+
+  /// 用同一端口重建映射。先 remove 清掉 core 里可能残留的僵死规则，再 add。
+  Future<bool> _revive() async {
+    final removeArgs = buildPortForwardArgs(
+      add: false,
+      bindPort: bindPort,
+      rpcPortal: _owner.rpcPortal,
+    );
+    await _owner._run(removeArgs);
+    if (_stopped) return false;
+    final ok = await _owner._run(buildPortForwardArgs(
+      add: true,
+      bindPort: bindPort,
+      rpcPortal: _owner.rpcPortal,
+      dstHost: dstHost,
+      dstPort: dstPort,
+    ));
+    if (!ok) return false;
+    final listening = await _owner._waitForListener(bindPort);
+    if (_stopped) {
+      // stop 发生在重建途中：调用方可能不再执行 onStop 的 remove，这里主动清掉。
+      await _owner._run(removeArgs);
+      return false;
+    }
+    return listening;
   }
 }

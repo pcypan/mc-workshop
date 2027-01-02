@@ -142,7 +142,14 @@ extension _LauncherLaunching on LauncherTabState {
       useBuiltInProxy: !viaEasyTier,
       externalPort: forwardPort,
       multicastInterfaces: lanIfaces,
-      onStop: viaEasyTier ? () => portForward!.remove(forwardPort) : null,
+      // 先停保活（等待进行中的重建收尾），再移除规则，避免「刚移除又被续上」。
+      onStop: viaEasyTier
+          ? () async {
+              await _forwardKeepAlive?.stop();
+              _forwardKeepAlive = null;
+              await portForward!.remove(forwardPort);
+            }
+          : null,
       // 房客在列表里点了世界但代理连不上房主时，MC 只会显示「连接失败」。
       // 把真实 socket 错误转到运行日志，用户才知道该让房主重开局域网还是换端口。
       onError: (msg) {
@@ -152,6 +159,29 @@ extension _LauncherLaunching on LauncherTabState {
     try {
       final localPort = await announcer.start();
       _lanAnnouncer = announcer;
+      if (viaEasyTier) {
+        // 自动续命：EasyTier core 重连/重启会丢 port-forward 规则，本机映射
+        // 端口随之消失，此时 LAN 广播仍指向该端口 → 点 LAN 世界「连接被拒绝」。
+        // 后台周期探活，掉线后用同一端口重建规则，直到游戏退出停止广播。
+        _forwardKeepAlive = portForward!.startKeepAlive(
+          bindPort: forwardPort,
+          dstHost: parsed.host,
+          dstPort: parsed.port,
+          onRebuilt: () {
+            if (mounted) {
+              widget.onLog(
+                'EasyTier 端口映射已自动重建：本机 $forwardPort → 房主 $address',
+              );
+            }
+          },
+          onRebuildFailed: () {
+            if (mounted) {
+              widget.onWarn('EasyTier 端口映射失效（本机 $forwardPort 不再监听），'
+                  '正在自动重试重建…');
+            }
+          },
+        );
+      }
       widget.onLog(
         viaEasyTier
             ? 'LAN 广播已启用：EasyTier 映射本机 $localPort → 房主 $address'

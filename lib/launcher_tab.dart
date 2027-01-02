@@ -208,6 +208,10 @@ class LauncherTabState extends State<LauncherTab> {
   /// LAN 联机：房客端伪造广播 + 本机 TCP 代理，游戏退出后关闭。
   LanWorldAnnouncer? _lanAnnouncer;
 
+  /// EasyTier 端口映射保活（自动续命）：LAN 广播开启期间持续探活本机映射
+  /// 端口，掉线后自动用同一端口重建规则；随 [_lanAnnouncer] 停止一起关闭。
+  PortForwardKeepAlive? _forwardKeepAlive;
+
   /// 多开会话注册表：管理主 runner 之外的额外游戏实例。
   final GameSessionRegistry _sessions = GameSessionRegistry();
   List<GameSessionView> _sessionViews = const [];
