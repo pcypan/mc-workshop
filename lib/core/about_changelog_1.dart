@@ -2,6 +2,15 @@ part of 'about_info.dart';
 
 const List<ChangeEntry> _kChangelog1 = [
   ChangeEntry(
+    version: '1.10.46',
+    date: '2027-01-02',
+    notes:
+        '退出联机房间时一并清理占着 15888 端口的工坊遗留 EasyTier 进程：'
+        '先按记录的 PID 定点结束，再按 RPC 端口扫尾识别剩余工坊 core；'
+        '确认 taskkill 退出码与端口真正释放，清不掉就明确报退出失败并可重试，'
+        '不再假装已退出或误杀用户自己的 EasyTier。',
+  ),
+  ChangeEntry(
     version: '1.10.45',
     date: '2027-01-02',
     notes:

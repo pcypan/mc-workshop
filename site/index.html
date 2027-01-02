@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MC 汉化启动器 · 启动、联机、下载、汉化、皮肤，一个窗口</title>
-<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：蓝白工作台统一管理启动、联机、下载、汉化与皮肤。v1.10.45 修复对称 NAT 下联机一直超时的问题，加入可中转公共节点并随房间码同步节点列表。">
+<meta name="description" content="面向中文 Minecraft 玩家的 Windows 桌面工具：蓝白工作台统一管理启动、联机、下载、汉化与皮肤。v1.10.46 退出联机房间时自动清理占着 15888 端口的遗留 EasyTier 进程，不再残留占端口。">
 <meta name="theme-color" content="#2F6ED6">
 <meta property="og:title" content="MC 汉化启动器 · 一个窗口管好 Minecraft">
 <meta property="og:description" content="全新蓝白工作台：启动、联机、下载、实例汉化、3D 皮肤工坊，全在本机完成。">
@@ -21,7 +21,7 @@
     <a class="brand" href="#top">
       <img src="assets/brand.png" alt="">
       <span>MC 汉化启动器</span>
-      <span class="ver">v1.10.45</span>
+      <span class="ver">v1.10.46</span>
     </a>
     <nav aria-label="主导航">
       <a href="#modules">功能</a>
@@ -47,7 +47,7 @@
           翻译走你自己配的接口，文件改写只在本机完成。
         </p>
         <div class="hero-actions">
-          <a class="btn btn-solid" href="#download">下载 v1.10.45</a>
+          <a class="btn btn-solid" href="#download">下载 v1.10.46</a>
           <a class="btn btn-line" href="#localize">看看能翻什么</a>
         </div>
         <dl class="facts">
@@ -63,7 +63,7 @@
         <figure class="shot">
           <img src="assets/app-home.png"
                alt="MC 汉化启动器 v1.10.36 启动首页：蓝白顶栏、左侧账户与角色卡片、右侧实时 3D 皮肤舞台">
-          <span class="window-tag">v1.10.45</span>
+          <span class="window-tag">v1.10.46</span>
           <figcaption>启动首页 · 实时 3D 皮肤舞台</figcaption>
         </figure>
       </div>
@@ -304,20 +304,20 @@
       <div class="dl-card">
         <div class="dl-main">
           <span class="kicker">Windows x64 · 免费非商业</span>
-          <h2>下载 v1.10.45</h2>
+          <h2>下载 v1.10.46</h2>
           <p class="dl-sub">安装版与便携版均从 GitHub Release 直链下载；国内网络打不开时可用夸克网盘备用。</p>
           <ul class="file-list">
             <li>
               <span class="file-kind">安装版</span>
               <span class="file-info">
-                <code>MCWorkshop_Setup_v1.10.45.exe</code>
+                <code>MCWorkshop_Setup_v1.10.46.exe</code>
                 <small>约 28.6 MB · 装到用户目录，带卸载项与自动更新</small>
               </span>
             </li>
             <li>
               <span class="file-kind">便携版</span>
               <span class="file-info">
-                <code>MC汉化启动器_便携版_v1.10.45.zip</code>
+                <code>MC汉化启动器_便携版_v1.10.46.zip</code>
                 <small>解压即用，配置跟着文件夹走</small>
               </span>
             </li>
@@ -329,10 +329,10 @@
           </div>
         </div>
         <div class="dl-side">
-          <a class="btn btn-light wide" href="https://github.com/pcypan/mc-workshop/releases/download/v1.10.45/MCWorkshop_Setup_v1.10.45.exe" target="_blank" rel="noopener">GitHub 直链下载安装版</a>
-          <a class="btn btn-light wide" href="https://github.com/pcypan/mc-workshop/releases/download/v1.10.45/MCWorkshop_Portable_v1.10.45.zip" target="_blank" rel="noopener">GitHub 直链下载便携版</a>
+          <a class="btn btn-light wide" href="https://github.com/pcypan/mc-workshop/releases/download/v1.10.46/MCWorkshop_Setup_v1.10.46.exe" target="_blank" rel="noopener">GitHub 直链下载安装版</a>
+          <a class="btn btn-light wide" href="https://github.com/pcypan/mc-workshop/releases/download/v1.10.46/MCWorkshop_Portable_v1.10.46.zip" target="_blank" rel="noopener">GitHub 直链下载便携版</a>
           <a class="release-link" href="https://pan.quark.cn/s/df8e41081cb4" target="_blank" rel="noopener">备用：夸克网盘分享页</a>
-          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.45" target="_blank" rel="noopener">GitHub Release 与校验值</a>
+          <a class="release-link" href="https://github.com/pcypan/mc-workshop/releases/tag/v1.10.46" target="_blank" rel="noopener">GitHub Release 与校验值</a>
           <p class="dl-tip">装好后打开软件会自己检查更新，多源测速后直接在应用里下载安装。</p>
         </div>
       </div>
@@ -364,16 +364,16 @@
       </div>
       <div class="logs">
         <article class="log">
+          <div class="log-v">v1.10.46 <span>2027-01-02</span></div>
+          <p>v1.10.46：退出联机房间时一并清理占着 15888 端口的工坊遗留 EasyTier 进程——按记录的 PID 定点结束后再按 RPC 端口扫尾，确认 taskkill 退出码与端口真正释放，清不掉就明确报退出失败并可重试。</p>
+        </article>
+        <article class="log">
           <div class="log-v">v1.10.45 <span>2027-01-02</span></div>
           <p>v1.10.45：修复双方都是对称 NAT 时联机一直超时——公共节点池加入实测可中转的社区节点 udp://et.basd1.de:11010，并把房主的节点列表写入房间码，避免双方各连各的牵线节点而没有数据中转。</p>
         </article>
         <article class="log">
           <div class="log-v">v1.10.44 <span>2027-01-02</span></div>
           <p>v1.10.44：EasyTier 端口映射自动续命——联机期间后台持续探活本机映射端口，core 重连/重启或规则丢失导致端口消失时，自动用同一端口重建映射并复探，失败退避重试；玩久了 LAN 世界条目也不会「连接被拒绝」。</p>
-        </article>
-        <article class="log">
-          <div class="log-v">v1.10.43 <span>2027-01-02</span></div>
-          <p>v1.10.43：修复联机断开后二次进入时多人列表条目不可用（连接被拒绝）——EasyTier 端口映射未真正监听时不再误判成功，自动清理并回退内置代理；服务器列表顶部条目改为房主直连 IP:端口，不再依赖本机临时映射端口，和手动输入 IP:端口一样可直接进入。</p>
         </article>
       </div>
     </div>
@@ -406,7 +406,7 @@
 <footer>
   <div class="wrap footer-inner">
     <div class="brand small"><img src="assets/brand.png" alt=""><span>MC 汉化启动器</span></div>
-    <p>免费非商业工具 · Windows x64 · v1.10.45</p>
+    <p>免费非商业工具 · Windows x64 · v1.10.46</p>
     <p class="note">第三方开源项目，与 Mojang Studios、Microsoft 无关。Minecraft 是 Mojang AB 的商标。</p>
   </div>
 </footer>

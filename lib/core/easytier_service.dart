@@ -1270,49 +1270,116 @@ class EasyTierController {
     return result.stdout.toString();
   }
 
-  /// 停止组网。提权进程用 taskkill 结束；失败时给出明确提示。
+  /// 生成提权 taskkill 脚本：只按 PID 定点结束并带回 taskkill 退出码。
+  ///
+  /// 不再退回 `/IM easytier-core.exe` —— 那样会误杀用户自己打开的 EasyTier。
+  static String buildKillPidScript(int pid) =>
+      '\$proc = Start-Process -FilePath taskkill.exe '
+      "-ArgumentList @('/PID', '$pid', '/F', '/T') "
+      '-Verb RunAs -Wait -PassThru -WindowStyle Hidden; exit \$proc.ExitCode';
+
+  Future<int> _taskkillPid(int pid) async {
+    try {
+      final r = await Process.run('powershell', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        buildKillPidScript(pid),
+      ]);
+      return r.exitCode;
+    } catch (_) {
+      return -1;
+    }
+  }
+
+  /// 等 RPC 端口不再接受连接（进程退出后端口释放可能有延迟）。
+  Future<void> _waitPortalReleased(String portal) async {
+    for (var i = 0; i < 10; i++) {
+      if (!await _waitForRpc(
+        portal,
+        timeout: const Duration(milliseconds: 200),
+      )) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+  }
+
+  /// 停止组网，并把仍占着 RPC 端口的工坊遗留 core 一并清掉。
+  ///
+  /// 退出房间时 `_corePid` 可能丢失（老版本未记录 PID / 启动解析失败），或
+  /// 记录的 PID 已被更换，只杀记录 PID 会留下提权 core 占住 15888；界面显示
+  /// 已退出，下次建房却端口冲突。这里先按记录 PID 杀，再按 RPC 端口查工坊
+  /// core 扫尾；仍清不掉时回滚状态并抛错，不假装退出成功。
   Future<void> stop() async {
-    if (_rpcPortal == null) return;
+    const fallbackPortal = '127.0.0.1:15888';
     final previousPortal = _rpcPortal;
+    final portal = previousPortal ?? fallbackPortal;
     final previousPid = _corePid;
     final previousFingerprint = _activeFingerprint;
+    final wasActive = previousPortal != null;
     _rpcPortal = null;
     _corePid = null;
     _activeFingerprint = null;
-    // core 是**提权**进程，普通权限的 taskkill 会被拒绝访问
-    // （`无法终止进程 "easytier-core.exe"，其 PID 为 x。原因: 拒绝访问。`）。
-    // 这里同样提权杀，并 -Wait 等它退。
-    //
-    // 定点杀 vs 按镜像名杀：旧实现用 `/IM easytier-core.exe /F` 会把机器上
-    // **所有** EasyTier 进程一起杀掉——用户自己装的 EasyTier 客户端/其他
-    // 房间的 core 都会被误杀。start() 记录了本次启动的 PID，优先按 PID 杀；
-    // 只有拿不到 PID（老版本进程/异常路径）才退回按镜像名。
-    //
-    // 幂等：进程本来就不存在时 taskkill 返回 128，但那在提权子进程里，
-    // 我们只看 powershell 自身是否成功启动，不把它当失败。
-    final killArgs = previousPid != null
-        ? "'/PID', '$previousPid', '/F', '/T'"
-        : "'/IM', 'easytier-core.exe', '/F'";
-    final script = 'Start-Process -FilePath taskkill.exe '
-        "-ArgumentList @($killArgs) "
-        '-Verb RunAs -Wait -WindowStyle Hidden';
-    final r = await Process.run('powershell', [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      script,
-    ]);
-    if (r.exitCode != 0 && r.stderr.toString().trim().isNotEmpty) {
-      // 状态回滚：杀进程失败就恢复存活标记，否则界面显示「已退出」而 core
-      // 仍在后台占端口，下一次建房端口冲突（历史 bug）。
+
+    var killError = '';
+    final attemptedPids = <int>{};
+    Future<void> killByPid(int pid) async {
+      attemptedPids.add(pid);
+      final code = await _taskkillPid(pid);
+      if (code != 0 && code != 128) {
+        killError = 'taskkill 退出码 $code';
+      }
+    }
+
+    try {
+      if (previousPid != null) {
+        await killByPid(previousPid);
+        await _waitPortalReleased(portal);
+      }
+
+      // 扫尾：本次记录的 PID 没杀掉 / 从未拿到 PID / 上次崩溃遗留的工坊 core。
+      // 先按工坊特征认身份；RPC 卡死时 CLI 取不到节点信息，若本次确实处于
+      // 已建房状态（启动前已确认端口空闲），退而按监听端口 + 镜像名定位。
+      for (var round = 0; round < 2; round++) {
+        if (!await _waitForRpc(
+          portal,
+          timeout: const Duration(milliseconds: 250),
+        )) {
+          break;
+        }
+        var pid = await findCorePid(portal);
+        if (pid == null && wasActive) {
+          pid = await findCorePid(portal, requireWorkshopFeature: false);
+        }
+        if (pid == null) break;
+        // 已经尝试过的 PID 仍占端口（多半是取消了 UAC 授权），不再重复弹窗，
+        // 直接走下面的端口占用报错让用户重试。
+        if (!attemptedPids.add(pid)) break;
+        await killByPid(pid);
+        await _waitPortalReleased(portal);
+      }
+
+      final stillOpen = await _waitForRpc(
+        portal,
+        timeout: const Duration(milliseconds: 250),
+      );
+      if (stillOpen && wasActive) {
+        throw EasyTierProcessException(
+          '退出联机房间失败：联机端口 $portal 仍被 EasyTier 占用'
+          '${killError.isEmpty ? '（可能取消了管理员授权）' : '（$killError）'}，'
+          '请重试或手动结束占用该端口的 easytier-core.exe。',
+        );
+      }
+      _active.remove(this);
+    } catch (_) {
+      // 状态回滚：清不掉就恢复存活标记，让界面明确报退出失败，而不是显示
+      // 已退出、core 仍在后台占着端口。
       _rpcPortal = previousPortal;
       _corePid = previousPid;
       _activeFingerprint = previousFingerprint;
-      throw EasyTierProcessException(
-        '停止 EasyTier 失败：${r.stderr.toString().trim()}',
-      );
+      rethrow;
     }
-    _active.remove(this);
   }
 }
 

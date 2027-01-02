@@ -1,9 +1,9 @@
 {
-  "version": "1.10.45",
-  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.45/MCWorkshop_Setup_v1.10.45.exe",
-  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.45/MCWorkshop_Portable_v1.10.45.zip",
+  "version": "1.10.46",
+  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.46/MCWorkshop_Setup_v1.10.46.exe",
+  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.46/MCWorkshop_Portable_v1.10.46.zip",
   "backupUrl": "https://pan.quark.cn/s/df8e41081cb4",
-  "notes": "v1.10.45：修复双方都是对称 NAT 时联机一直超时——公共节点池加入实测可中转的社区节点 udp://et.basd1.de:11010，并把房主的节点列表写入房间码，避免双方各连各的牵线节点而没有数据中转。",
+  "notes": "v1.10.46：退出联机房间时一并清理占着 15888 端口的工坊遗留 EasyTier 进程——先按记录的 PID 定点结束，再按 RPC 端口扫尾识别剩余工坊 core；taskkill 退出码与端口释放都会确认，清不掉就明确报退出失败并可重试，不再假装已退出或误杀用户自己的 EasyTier。",
   "sha256": "",
   "directUrl": "",
   "directUrlFallback": ""

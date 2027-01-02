@@ -152,6 +152,17 @@ void main() {
     });
   });
 
+  group('退出房间定点清理 core', () {
+    test('kill 脚本按 PID 结束并回传 taskkill 退出码，不按镜像名误杀', () {
+      final script = EasyTierController.buildKillPidScript(46480);
+      expect(script, contains("'/PID', '46480'"));
+      expect(script, contains("'/F'"));
+      expect(script, contains("'/T'"));
+      expect(script, contains('exit \$proc.ExitCode'));
+      expect(script, isNot(contains("'/IM'")));
+    });
+  });
+
   group('只清工坊自己的 core，不误杀用户 EasyTier', () {
     const workshop =
         '"C:\\Users\\asus\\AppData\\Local\\MCWorkshop\\easytier\\2.6.4\\'
