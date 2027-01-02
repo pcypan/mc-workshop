@@ -3,7 +3,7 @@
 part of 'app_config.dart';
 
 /// 与 pubspec.yaml 的 version 保持一致（标题栏徽标 / 诊断信息用）。
-const String kAppVersionShort = '1.10.43';
+const String kAppVersionShort = '1.10.44';
 
 /// 启动时路径归一化的结果（两步各自的改动条数）。
 class PathNormalizeResult {
