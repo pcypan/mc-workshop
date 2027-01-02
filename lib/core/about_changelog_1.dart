@@ -2,6 +2,14 @@ part of 'about_info.dart';
 
 const List<ChangeEntry> _kChangelog1 = [
   ChangeEntry(
+    version: '1.10.42',
+    date: '2027-01-02',
+    notes:
+        '修复联机遗留 EasyTier 进程占用 15888 端口导致的「假启动」：'
+        '提权进程命令行读不到时，改用监听端口 PID 与节点信息识别并清理工坊实例，'
+        '启动前确认端口真正释放；新建房间后好友可正常加入。',
+  ),
+  ChangeEntry(
     version: '1.10.41',
     date: '2027-01-02',
     notes:
