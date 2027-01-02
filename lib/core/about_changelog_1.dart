@@ -2,6 +2,15 @@ part of 'about_info.dart';
 
 const List<ChangeEntry> _kChangelog1 = [
   ChangeEntry(
+    version: '1.10.43',
+    date: '2027-01-02',
+    notes:
+        '修复联机断开后二次进入时多人列表里的房主世界不可用（连接被拒绝）：'
+        'EasyTier 端口映射未真正监听时不再误判成功，自动清理并回退内置代理；'
+        '服务器列表顶部条目改为房主直连 IP:端口，不再依赖本机临时映射端口，'
+        '和手动输入 IP:端口一样可直接进入。',
+  ),
+  ChangeEntry(
     version: '1.10.42',
     date: '2027-01-02',
     notes:
