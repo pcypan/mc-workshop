@@ -1,9 +1,9 @@
 {
-  "version": "1.10.44",
-  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.44/MCWorkshop_Setup_v1.10.44.exe",
-  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.44/MCWorkshop_Portable_v1.10.44.zip",
+  "version": "1.10.45",
+  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.45/MCWorkshop_Setup_v1.10.45.exe",
+  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.45/MCWorkshop_Portable_v1.10.45.zip",
   "backupUrl": "https://pan.quark.cn/s/df8e41081cb4",
-  "notes": "v1.10.44：EasyTier 端口映射自动续命——联机期间后台持续探活本机映射端口，core 重连/重启或规则丢失导致端口消失时，自动用同一端口重建映射并复探，失败退避重试；玩久了 LAN 世界条目也不会「连接被拒绝」。",
+  "notes": "v1.10.45：修复双方都是对称 NAT 时联机一直超时——公共节点池加入实测可中转的社区节点 udp://et.basd1.de:11010，并把房主的节点列表写入房间码，避免双方各连各的牵线节点而没有数据中转。",
   "sha256": "",
   "directUrl": "",
   "directUrlFallback": ""

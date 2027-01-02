@@ -2,6 +2,14 @@ part of 'about_info.dart';
 
 const List<ChangeEntry> _kChangelog1 = [
   ChangeEntry(
+    version: '1.10.45',
+    date: '2027-01-02',
+    notes:
+        '修复双方都是对称 NAT 时联机一直超时：公共节点池加入实测可中转的社区节点 '
+        'udp://et.basd1.de:11010；房间码始终携带房主的节点列表，'
+        '避免双方各连各的牵线节点、没有节点中继数据。',
+  ),
+  ChangeEntry(
     version: '1.10.44',
     date: '2027-01-02',
     notes:
