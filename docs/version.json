@@ -1,10 +1,10 @@
 {
-  "version": "1.10.42",
-  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.42/MCWorkshop_Setup_v1.10.42.exe",
-  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.42/MCWorkshop_Portable_v1.10.42.zip",
+  "version": "1.10.43",
+  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.43/MCWorkshop_Setup_v1.10.43.exe",
+  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.43/MCWorkshop_Portable_v1.10.43.zip",
   "backupUrl": "https://pan.quark.cn/s/df8e41081cb4",
-  "notes": "v1.10.42：修复联机遗留 EasyTier 进程占用 15888 端口导致的「假启动」——提权进程命令行读不到时，改用监听端口 PID 与节点信息识别并清理工坊实例，启动前确认端口真正释放；新建房间后好友可正常加入。",
-  "sha256": "2fe878c73e9f6afc73268b41f2a7aeeca26b1f6f8b11f42c1efde2eaa832bed9",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.42/MCWorkshop_Setup_v1.10.42.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.42/MCWorkshop_Setup_v1.10.42.exe"
+  "notes": "v1.10.43：修复联机断开后二次进入时多人列表条目不可用（连接被拒绝）——EasyTier 端口映射未真正监听时不再误判成功，自动清理并回退内置代理；服务器列表顶部条目改为房主直连 IP:端口，不再依赖本机临时映射端口，和手动输入 IP:端口一样可直接进入。",
+  "sha256": "2cbbe34e2150d16c978ffb19fc5d6a9a6db5ff372d704917e84319bb53f7bc2c",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.43/MCWorkshop_Setup_v1.10.43.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.43/MCWorkshop_Setup_v1.10.43.exe"
 }
