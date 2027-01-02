@@ -1,10 +1,10 @@
 {
-  "version": "1.10.41",
-  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.41/MCWorkshop_Setup_v1.10.41.exe",
-  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.41/MCWorkshop_Portable_v1.10.41.zip",
+  "version": "1.10.42",
+  "url": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.42/MCWorkshop_Setup_v1.10.42.exe",
+  "portableUrl": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.42/MCWorkshop_Portable_v1.10.42.zip",
   "backupUrl": "https://pan.quark.cn/s/df8e41081cb4",
-  "notes": "v1.10.41：修复版本管理删除自包含整合包需要删两次的问题——一次删除整个包根并等待文件句柄释放，同步清理缓存和刷新列表；版本与实例抽屉底部新增「安装整合包」入口，装完自动登记到版本列表；底部操作按钮支持大字号自动换行，不再横向溢出。",
-  "sha256": "e28b044bce6690f05e42d40d1daeab23ae27705bb7f3ec8eb25a2fc590792391",
-  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.41/MCWorkshop_Setup_v1.10.41.exe",
-  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.41/MCWorkshop_Setup_v1.10.41.exe"
+  "notes": "v1.10.42：修复联机遗留 EasyTier 进程占用 15888 端口导致的「假启动」——提权进程命令行读不到时，改用监听端口 PID 与节点信息识别并清理工坊实例，启动前确认端口真正释放；新建房间后好友可正常加入。",
+  "sha256": "2fe878c73e9f6afc73268b41f2a7aeeca26b1f6f8b11f42c1efde2eaa832bed9",
+  "directUrl": "https://gh-proxy.com/https://github.com/pcypan/mc-workshop/releases/download/v1.10.42/MCWorkshop_Setup_v1.10.42.exe",
+  "directUrlFallback": "https://github.com/pcypan/mc-workshop/releases/download/v1.10.42/MCWorkshop_Setup_v1.10.42.exe"
 }
