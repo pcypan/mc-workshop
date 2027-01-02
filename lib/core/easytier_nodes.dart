@@ -61,7 +61,12 @@ const List<EasyTierNode> kEasyTierNodePool = [
   EasyTierNode(
     address: 'tcp://183.66.27.22:39409',
     tier: EasyTierNodeTier.verified,
-    note: '陶瓦 / PCL Proto 实测可用；2026-12 本机 TCP 66ms',
+    note: '陶瓦 / PCL Proto 实测可用；2026-12 本机 TCP 66ms（仅当牵线节点，双方对称 NAT 时不中转数据）',
+  ),
+  EasyTierNode(
+    address: 'udp://et.basd1.de:11010',
+    tier: EasyTierNodeTier.verified,
+    note: '2027-01 社区公共节点监控：枣庄 BGP / 可中转，本机 UDP 直连成功；双方对称 NAT 打洞失败时由它中继数据',
   ),
   EasyTierNode(
     address: 'tcp://public.easytier.top:11010',
@@ -78,6 +83,7 @@ const List<String> kEasyTierDefaultNodes = [
   'tcp://public.easytier.cn:11010',
   'udp://public.easytier.cn:11010',
   'tcp://183.66.27.22:39409',
+  'udp://et.basd1.de:11010',
   'tcp://public.easytier.top:11010',
 ];
 

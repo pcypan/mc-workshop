@@ -63,6 +63,17 @@ void main() {
       expect(back.relayEndpoint, 'tcp://1.2.3.4:11010');
     });
 
+    test('默认节点也随房间码传递，旧版好友按房主节点列表入网', () {
+      final code = RoomCode.create(gamePort: 25565);
+      final encoded = code.encode();
+      var payload = encoded.substring(4);
+      while (payload.length % 4 != 0) {
+        payload += '=';
+      }
+      final json = jsonDecode(utf8.decode(base64Url.decode(payload))) as Map;
+      expect(json['e'], kEasyTierDefaultNodes);
+    });
+
     test('自定义节点随房间码传递', () {
       final nodes = ['tcp://my-relay.example:11010'];
       final code = RoomCode.create(

@@ -517,8 +517,10 @@ class RoomCode {
         'p': gamePort,
         if (modFingerprint.isNotEmpty) 'd': modFingerprint,
         if (relayEndpoint.isNotEmpty) 'r': relayEndpoint,
-        if (nodes.isNotEmpty && nodes.length != kEasyTierDefaultNodes.length)
-          'e': nodes,
+        // 始终把节点列表写进房间码：即使本机用的是默认池，房客也可能还是
+        // 旧版本、不知道后来新增的中转节点；按房主给的列表入网才能保证
+        // 双方连到同一个可中转的公共节点，而不是各连各的。
+        if (nodes.isNotEmpty) 'e': nodes,
       };
 
   /// 编码为可复制文本。base64url 去掉 `=` 便于聊天软件传输。
