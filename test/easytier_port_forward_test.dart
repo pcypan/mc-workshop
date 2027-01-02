@@ -52,6 +52,7 @@ void main() {
           seen = args;
           return true;
         },
+        probe: (_) async => true,
       );
       final port = await pf.add('10.144.144.1', 25565);
       expect(port, isNotNull);
@@ -62,10 +63,27 @@ void main() {
       expect(seen, contains('add'));
     });
 
+    test('CLI 报成功但本机端口没监听时返回 null 并清理规则', () async {
+      final calls = <List<String>>[];
+      final pf = EasyTierPortForward(
+        dataDir: 'D:/tmp',
+        runner: (args) async {
+          calls.add(args);
+          return true; // 复现 easytier-cli 在 core 未运行时也返回 0
+        },
+        probe: (_) async => false,
+      );
+      expect(await pf.add('10.144.144.1', 25565), isNull);
+      expect(calls.where((a) => a.contains('add')).length, 1);
+      expect(calls.where((a) => a.contains('remove')).length, 1,
+          reason: '假成功后必须移除无效规则，避免 core 里残留端口映射');
+    });
+
     test('CLI 失败返回 null（调用方据此回退内置代理）', () async {
       final pf = EasyTierPortForward(
         dataDir: 'D:/tmp',
         runner: (_) async => false,
+        probe: (_) async => false,
       );
       expect(await pf.add('10.144.144.1', 25565), isNull);
     });
@@ -78,6 +96,7 @@ void main() {
           calls++;
           return true;
         },
+        probe: (_) async => true,
       );
       expect(await pf.add('', 25565), isNull);
       expect(await pf.add('1.2.3.4', 0), isNull);

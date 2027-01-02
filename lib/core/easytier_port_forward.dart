@@ -41,6 +41,7 @@ class EasyTierPortForward {
     required this.dataDir,
     this.rpcPortal = '127.0.0.1:15888',
     this.runner,
+    this.probe,
   });
 
   final String dataDir;
@@ -48,6 +49,9 @@ class EasyTierPortForward {
 
   /// 仅供测试注入 CLI 执行器；生产保持 null，走 [Process.run]。
   final Future<bool> Function(List<String> args)? runner;
+
+  /// 仅供测试注入本机端口探活；生产保持 null，走 TCP 连接本机端口。
+  final Future<bool> Function(int port)? probe;
 
   late final EasyTierBinaryRepo _repo =
       EasyTierBinaryRepo(dataDir, runRoot: easyTierRunRoot(dataDir: dataDir));
@@ -65,7 +69,44 @@ class EasyTierPortForward {
       dstHost: dstHost.trim(),
       dstPort: dstPort,
     ));
-    return ok ? bindPort : null;
+    if (!ok) return null;
+    // easytier-cli 在 RPC 连不上 / core 没启动时也会返回退出码 0 并打印
+    // “Port forward rule add”，实际根本没有监听端口。若直接把它当成功，
+    // 调用方会进入 EasyTier 映射模式而不启动内置代理，只发一个指向死端口
+    // 的 LAN 广播，并把 127.0.0.1:死端口 写进 servers.dat：表现就是多人
+    // 列表里的世界/服务器条目「连接被拒绝」，但手动输入房主 IP:端口能进。
+    // 因此必须探活本机监听端口，失败则清理规则并回退到内置代理。
+    if (!await _waitForListener(bindPort)) {
+      await remove(bindPort);
+      return null;
+    }
+    return bindPort;
+  }
+
+  /// 等本机端口真正进入 LISTEN；EasyTier RPC 添加规则后监听可能稍晚就绪。
+  Future<bool> _waitForListener(int port) async {
+    final check = probe ?? _probeLocalPort;
+    for (var i = 0; i < 8; i++) {
+      if (await check(port)) return true;
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+    }
+    return false;
+  }
+
+  Future<bool> _probeLocalPort(int port) async {
+    Socket? socket;
+    try {
+      socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        port,
+        timeout: const Duration(milliseconds: 400),
+      );
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      socket?.destroy();
+    }
   }
 
   /// 移除映射。幂等、失败静默——游戏退出时 core 可能已经停了。

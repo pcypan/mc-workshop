@@ -37,20 +37,22 @@ extension _LauncherLaunching on LauncherTabState {
     _store.pendingJoinViaLan = viaLan;
     _store.pendingLanAddress = address;
     if (viaLan) {
-      final lanLocalPort =
-          await _startLanAnnouncerIfNeeded(address, forwardPort: forwardPort);
+      await _startLanAnnouncerIfNeeded(address, forwardPort: forwardPort);
       // 整合包自带大量官方服务器条目，LAN 世界排在列表最底部，
       // FancyMenu 也可能接管多人界面。把房主世界直接写入服务器列表顶部，
       // 保证一打开多人游戏就能看到并点击加入，不依赖 LAN 世界是否渲染。
-      // 优先写 LAN 世界实际可达的入口（转发成功后是本机代理端口），
-      // 再退回房主直连地址。
+      //
+      // 写房主直连地址，而不是本机代理/映射端口：后者（如 127.0.0.1:64437）
+      // 会随启动器退出、EasyTier 重连或映射规则丢失而失效，二次进入时
+      // 点服务器列表就「连接被拒绝」；房主虚拟 IP:端口只要房间还在就可达，
+      // 和用户手动输入 IP:端口能进的路径完全一致。LAN 伪造广播仍指向本机
+      // 转发端口（MC 用广播源 IP 作为地址，必须走本机代理）。
       final inst = _instance;
       final parsed = parseHostPort(address);
       if (inst != null) {
         try {
-          final endpoint = lanLocalPort != null
-              ? '127.0.0.1:$lanLocalPort'
-              : (parsed != null ? '${parsed.host}:${parsed.port}' : null);
+          final endpoint =
+              parsed != null ? '${parsed.host}:${parsed.port}' : null;
           if (endpoint != null) {
             final isolation =
                 _store.isolationFor(inst.id, root: inst.gameRoot);
